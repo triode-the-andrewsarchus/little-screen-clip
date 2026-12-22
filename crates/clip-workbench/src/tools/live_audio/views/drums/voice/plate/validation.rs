@@ -608,6 +608,29 @@ fn edge_scattering_opens_with_strike_energy_without_rescaling_the_tail() {
 }
 
 #[test]
+fn china_flange_loses_more_wash_per_cycle_at_high_motion() {
+    let (p, solved) = on_blank(CHINA, Template::Plain);
+    for mut voice in [Voice::new(CHINA, p), solved] {
+        let mut retention = |level| {
+            voice.wash.rest();
+            voice.rasp = level;
+            for _ in 0..4800 {
+                voice.metal_detail(p, 0., 0., 0., 1.);
+            }
+            voice.rasp / level
+        };
+        let quiet = retention(0.02);
+        let loud = retention(1.);
+        assert!(quiet < 1. && loud > 0. && quiet > 1.02 * loud);
+    }
+    let flat = Piece {
+        plate: Plate { lip: 0., ..p.plate },
+        ..p
+    };
+    assert_eq!(Voice::new(CHINA, flat).wash.edge_loss, 0.);
+}
+
+#[test]
 fn splash_scatter_rotates_free_disc_pairs_but_never_the_axisymmetric_modes() {
     let p = Kit::default().pieces[SPLASH];
     let mut v = Voice::new(SPLASH, p);

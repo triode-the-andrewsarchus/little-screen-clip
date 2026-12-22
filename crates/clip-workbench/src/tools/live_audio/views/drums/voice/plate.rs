@@ -110,7 +110,12 @@ fn radiation(id: usize, p: Piece, hz: f32, solved: bool) -> f32 {
             (1.06 * (1. + pulse * shoulder), 2180. * 18. / p.size)
         }
         SPLASH => (0.58, 2550. * 18. / p.size),
-        CHINA if p.holes == 0 => (0.94 * (1. + 0.86 * shoulder), 2750. * 18. / p.size),
+        CHINA if p.holes == 0 => {
+            // The fitted flange has a much stronger long-wave ring than
+            // the integrated pressure from the solved shell.
+            let pulse = if solved { 0.40 } else { -0.44 };
+            (0.94 * (1. + pulse * shoulder), 2750. * 18. / p.size)
+        }
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         CRASH if p.holes == 0 => {
@@ -2139,13 +2144,20 @@ impl Wash {
                 (CRASH, 0) => 0.42 / (1. + g.hammer),
                 (CRASH, _) => 0.65 / (1. + g.hammer + 0.80 * vent),
                 _ => {
-                    let (duration, spray) = match (id, p.holes) {
-                        (SPLASH, 0) => (0.48, 0.66),
-                        (CHINA, 0) => (0.39, 1.14),
-                        _ => (0.59, 1.),
+                    let (duration, spray, crossover) = match (id, p.holes) {
+                        (SPLASH, 0) => (0.48, 0.66, 0.5),
+                        (CHINA, 0) => {
+                            // A flexing flange scatters the loud packet more
+                            // strongly than the quiet midrange left behind.
+                            // Scale encounter rate by bending travel time.
+                            self.edge_loss = 1.45 * (g.lip / Plate::factory(CHINA).lip)
+                                / (RATE * travel.clamp(0.25, 3.));
+                            (0.39, 0.64, 0.64)
+                        }
+                        _ => (0.59, 1., 0.),
                     };
                     self.spray_loss = spray;
-                    self.crossover = if p.holes == 0 { 0.5 } else { 0. };
+                    self.crossover = crossover;
                     duration * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
                 }
             };

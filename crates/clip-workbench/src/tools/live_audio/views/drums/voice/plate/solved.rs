@@ -252,7 +252,14 @@ impl Wash {
                 CHINA => 0.45,
                 _ => 0.24,
             };
-            self.edge_loss = rate / RATE * top.scatter * (18. / p.size).powi(2) * (1. - top.fine);
+            // As holes interrupt the flange, replace its level-dependent
+            // loss progressively with the scattering of the openings.
+            if id == CHINA {
+                self.spray_loss += mix * (1.14 - self.spray_loss);
+                self.crossover += mix * (0.5 - self.crossover);
+            }
+            self.edge_loss = (1. - mix) * self.edge_loss
+                + rate / RATE * top.scatter * (18. / p.size).powi(2) * (1. - top.fine);
             self.vented_bands(id, p, mix);
         }
         for (k, band) in self.bands.iter_mut().enumerate() {

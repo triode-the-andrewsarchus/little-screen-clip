@@ -3806,3 +3806,54 @@ with the corresponding recorded drum stems. Average absolute relative
 power error over six bands (30, 100, 320, 850, 2100, 5500, 12000 Hz)
 moves only from 3.82 to 3.80 dB. All three FusionJazz windows worsen
 slightly. No perceptual conclusion follows from the mix comparison.
+
+### China flange and late shimmer
+
+The first listening quiz paired a 0.40 solved hit with CrocellKit
+10-ChinaL, about 7 dB below the strongest take by first-half-second
+RMS. This was a mismatch in likely effort. The quiz used a subset
+of takes and sorted filenames lexically. Its soft, middle and hard
+comparisons cannot establish velocity dependence. The listener
+identified a single surviving pitch. Check that separately across
+strengths and positions.
+
+Against d952ddd58, keep the oscillator decay times and bright-band
+lifetime. Reduce the slow wash's small-signal loss and use the
+existing motion-dependent edge scattering to shed more energy while
+the plate flexes strongly. Scale the additional rate with lip height
+and inverse bending travel time. Blend into the previous vented
+response as the solved sheet opens. Reduce long-wave projection,
+especially on the analytical flange, and move more of the second
+wash band onto the fast envelope. These are broadband fits. An
+experiment with a single longer wash time left the loud tail too
+strong. Cutting the long mode lifetimes also weakened the remaining
+pitches on quiet strokes too much.
+
+Repeat the 24-hit splash variation with radii 0.63–0.87. Use a Hann
+window from 1.0 to 1.6 s, 24 kHz audio, 1 Hz FFT spacing and the
+strongest contiguous 24 Hz relative to 0–11.4 kHz power. Medians
+across 18 development and five reserved China product recordings
+were −10.3 and −11.7 dB. Both CrocellKit instruments were near
+−10.5 dB. They differ strongly in sustain. Relative to 100–320 ms,
+the later window is down 19.8 dB on ChinaL and 12.5 dB on ChinaR.
+
+| Model | Peak share before → after | Quiet eight | Relative level |
+| --- | --- | --- | --- |
+| Analytical | −5.5 → −9.6 dB | −4.9 → −7.2 dB | −20.4 → −21.1 dB |
+| Solved | −10.2 → −11.4 dB | −6.0 → −8.1 dB | −24.2 → −21.2 dB |
+
+Across all 15 MDB China annotations, the same 600 ms six-band mix
+comparison used for splash moves from 3.76 to 3.74 dB. Use the
+standard kit for ModalJazz here because its compact jazz layout
+substitutes a crash. The seven FusionJazz windows all get slightly
+worse. This supports only a small change in mixed spectral balance.
+
+On three standard velocities, pooled six-band error against the
+development products improves from 3.41 to 2.67 dB analytical and
+1.88 to 1.82 dB solved. On reserved products it improves from 4.25
+to 3.72 dB analytical but worsens from 2.46 to 2.66 dB solved.
+Against the isolated kit selection it improves from 3.08 to 2.38
+and 2.57 to 2.37 dB respectively. The default is still brighter
+and shorter than ChinaR, and some quiet hits still have too distinct
+a tone. Across 132 exported comparisons per model, only China and
+its hand choke changed. These revisions still need a listening check.
