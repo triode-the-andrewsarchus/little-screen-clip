@@ -4535,3 +4535,46 @@ All 144 solved comparison files remained finite, non-silent and
 within full scale. Only the nine close bell, overhead bell and bell
 roll files changed. A regression test covers overlapping tip loads,
 saturation, decay and reset.
+
+### Repeated bell strokes and spectral stability
+
+Check whether the bell sounds artificial simply because it always
+rings at the same frequencies. Compare three takes in each of
+Virtuosity layers 1–3, and three groups of four Crocell hits in
+order of increasing sample number. Play eight strikes at each of
+0.4, 0.73 and 1.0 on the solved ride at radius 0.12, angle zero,
+three seconds apart, keeping the engine running. Compare every
+pair within each group. Take the median cosine similarity between
+Hann spectral magnitudes in each group, then average over groups.
+Identical shapes give 1. The simulation retains its natural tip
+variation even at the same requested position.
+
+| Perspective | 25–100 ms, 950–4000 Hz | 25–100 ms, 4–10 kHz | 300–650 ms, 950–4000 Hz | 300–650 ms, 4–10 kHz |
+| --- | ---: | ---: | ---: | ---: |
+| Crocell close | .95 | .82 | .91 | .92 |
+| Simulated close | .91 | .91 | .93 | .94 |
+| Virtuosity overheads | .94 | .82 | .93 | .81 |
+| Simulated overheads | .87 | .86 | .90 | .91 |
+
+There is no general lack of variation. The 4134 Hz branch does
+dominate the late close sound above 4 kHz. At 300–650 ms it accounts
+for about −2.2 dB of the 4–10 kHz band in a 12 Hz interval, versus
+−3.5 for the strongest line in Crocell and −8.8 in Virtuosity.
+The same comparison overhead is −5.2 dB. The earlier short waves
+have a different problem. At 110–270 ms the strongest 12 Hz above
+5.5 kHz and below 11 kHz is −10.3 dB relative to total close power,
+compared with −17.9 and −17.3 in the two Paiste groups.
+
+I tried rotating the short-wave quadratures by an angle proportional
+to the magnitude of the ringing cup modes. On the three standard
+hits the dominant short wave moved down by a median 33 Hz between
+the first and last five frames of a 45 ms analysis stepped every
+10 ms from 36 through 166 ms. All four recorded group medians were
+within 6 Hz of zero. A second trial used the smoothed tip grain
+to diffuse the phase with no fixed direction. This reduced the
+strongest line on hard varied overhead hits from −7.34 to −9.9 dB
+in the 30–100 ms test above. Five-window errors against Virtuosity
+improved from 2.68 to 2.50 dB but both Paiste groups and Crocell
+close worsened (1.73/1.60/2.50 to 1.76/1.65/2.62 dB). Neither
+experiment is enabled. Independent random tuning on every stroke
+would damage the observed stability of the lower partials.
