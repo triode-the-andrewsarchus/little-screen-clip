@@ -327,9 +327,31 @@ impl Target<'_> {
         Some(out)
     }
 
-    /// Visit the exact same per-pupil, per-path adaptive interpolation meshes for
-    /// display and detector backtracking. Receiver coordinates and slide
-    /// modulation belong to a single route and never mix across branches.
+    pub(super) fn projection_meshes(
+        &self,
+        (nm, power): (f64, f64),
+        pupil: V,
+        cancel: &AtomicBool,
+        mut visit: impl FnMut(Option<u64>, &FieldMesh, &[bool], bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !self.general {
+            let mesh = self.sequential_mesh(nm, pupil, power);
+            return visit(None, &mesh, &[], false);
+        }
+        let routes = self
+            .route_meshes(nm, pupil, power, cancel)
+            .ok_or("Cancelled ray tracing")?;
+        let union = routes.len() > 1;
+        for (route, (mesh, slides)) in routes {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled ray tracing".into());
+            }
+            visit(Some(route), &mesh, &slides, union)?;
+        }
+        Ok(())
+    }
+
+    /// Image formation and detector replay use the same per-pupil, per-path mesh.
     pub(super) fn projections(
         &self,
         sample: (f64, f64),
@@ -339,24 +361,15 @@ impl Target<'_> {
         cancel: &AtomicBool,
         mut visit: impl FnMut(Option<u64>, &FieldMesh, &[[f32; 4]]),
     ) -> Option<()> {
-        let (nm, power) = sample;
-        if !self.general {
-            let mesh = self.sequential_mesh(nm, pupil, power);
-            visit(None, &mesh, &pixels.data);
-            return Some(());
-        }
-        let routes = self.route_meshes(nm, pupil, power, cancel)?;
-        for (route, (mesh, slides_meta)) in routes {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            if self.camera.source.is_photo_source() && slides_meta.is_empty() {
-                visit(Some(route), &mesh, &pixels.data);
+        self.projection_meshes(sample, pupil, cancel, |route, mesh, slides, _| {
+            if slides.is_empty() {
+                visit(route, mesh, &pixels.data);
             } else {
-                let masked = self.through_slides_mesh(&mesh, &slides_meta, pixels, depth);
-                visit(Some(route), &mesh, &masked);
+                let masked = self.through_slides_mesh(mesh, slides, pixels, depth);
+                visit(route, mesh, &masked);
             }
-        }
-        Some(())
+            Ok(())
+        })
+        .ok()
     }
 }

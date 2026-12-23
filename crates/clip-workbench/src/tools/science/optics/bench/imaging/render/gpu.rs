@@ -1,4 +1,4 @@
-//! GPU rasterization of CPU-traced, single-depth sequential ray meshes.
+//! GPU rasterization of CPU-traced optical paths.
 //! The two progressive replicas remain on the device for a complete batch.
 use super::{FieldMesh, Target, owned_pixels};
 use bytemuck::{Pod, Zeroable, cast_slice};
@@ -12,6 +12,7 @@ use std::{
 };
 use wgpu as gpu;
 
+mod angular;
 mod batch;
 
 const LANES: usize = 64;
@@ -134,6 +135,12 @@ fn with_errors<T>(
 struct Cell {
     bounds: [u32; 4],
     grid: [f32; 4],
+    geometry: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Layer {
     positions: [[f32; 4]; 4],
     weights: [[f32; 4]; 4],
 }
@@ -142,12 +149,14 @@ struct Cell {
 struct MeshUpload {
     cells: Vec<Cell>,
     tiles: Vec<[u32; 2]>,
+    layers: Vec<Layer>,
 }
 
 impl MeshUpload {
-    fn build(&mut self, mesh: &FieldMesh, [w, h]: [usize; 2]) {
+    fn build(&mut self, mesh: &FieldMesh, [w, h]: [usize; 2], slides: &[bool]) {
         self.cells.clear();
         self.tiles.clear();
+        self.layers.clear();
         for cell in &mesh.cells {
             let x = owned_pixels(cell.qu0, cell.qu0 + cell.span, mesh.denom, w);
             let y = owned_pixels(cell.qv0, cell.qv0 + cell.span, mesh.denom, h);
@@ -155,8 +164,9 @@ impl MeshUpload {
                 continue;
             }
             let s = (cell.span as f32).recip();
-            let corners = cell.corners[0];
             let id = self.cells.len() as u32;
+            let start = self.layers.len() as u32;
+            let n = cell.corners.len();
             self.cells.push(Cell {
                 bounds: [
                     x.start as u32,
@@ -165,14 +175,24 @@ impl MeshUpload {
                     y.len() as u32,
                 ],
                 grid: [
-                    cell.qu0 as f32 * s,
-                    cell.qv0 as f32 * s,
-                    mesh.denom as f32 / w as f32 * s,
-                    mesh.denom as f32 / h as f32 * s,
+                    cell.qu0 as f32,
+                    cell.qv0 as f32,
+                    mesh.denom as f32 / w as f32,
+                    mesh.denom as f32 / h as f32,
                 ],
-                positions: corners.map(|p| [p.x, p.y, p.valid, 0.]),
-                weights: corners.map(|p| p.weight),
+                geometry: [start, n as u32, slides.len() as u32, s.to_bits()],
             });
+            let packed = |corners: &[_; 4], polarity| Layer {
+                positions: corners.map(|p: super::Landing| [p.x, p.y, p.valid, polarity]),
+                weights: corners.map(|p| p.weight),
+            };
+            self.layers
+                .extend(cell.corners.iter().map(|c| packed(c, 0.)));
+            for (&negative, layers) in slides.iter().zip(cell.slides.chunks_exact(n)) {
+                let polarity = u8::from(negative) as f32;
+                self.layers
+                    .extend(layers.iter().map(|c| packed(c, polarity)));
+            }
             self.tiles.extend(
                 (0..x.len() * y.len())
                     .step_by(LANES)

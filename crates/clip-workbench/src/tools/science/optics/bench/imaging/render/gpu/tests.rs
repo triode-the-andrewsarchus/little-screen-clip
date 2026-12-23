@@ -42,12 +42,29 @@ fn gpu_raster_matches_clipped_rotated_folded_and_point_footprints() {
         bilerp(&corners, 0.5, 0.5).deposit_quad(quad, stokes, &mut expected, 16);
     }
 
-    let mut batch = batch::Batch::new(&device, size, &source, mesh.cells.len()).unwrap();
-    batch.dispatch(&mesh, false).unwrap();
-    batch.dispatch(&mesh, true).unwrap();
-    batch.dispatch(&mesh, true).unwrap();
+    let source = super::super::Channel {
+        angular: None,
+        data: source,
+        slides: [None; 2],
+        band: 0,
+    };
+    let config = batch::RasterConfig {
+        size,
+        max_cells: mesh.cells.len(),
+        depth_layers: 1,
+        general: true,
+        slides: false,
+    };
+    let mut batch = batch::Batch::new(&device, config, &source, &[], &cancel).unwrap();
+    batch.dispatch(&mesh, &[], false, false, &cancel).unwrap();
+    // Two arms of the same pupil sample add their energy, but a source
+    // pixel can only contribute to coverage once.
+    batch.dispatch(&mesh, &[], true, true, &cancel).unwrap();
+    batch.dispatch(&mesh, &[], true, true, &cancel).unwrap();
+    batch.reduce_coverage(&cancel).unwrap();
+    batch.reduce_coverage(&cancel).unwrap();
     let (even, odd, covered) = batch.read(&cancel).unwrap();
-    assert_eq!(covered, 15.);
+    assert_eq!(covered, 10.);
     for ((even, odd), expected) in even.into_iter().zip(odd).zip(expected) {
         assert!((even - expected).abs() < 2e-5, "{even} vs {expected}");
         assert!((odd - expected * 2.).abs() < 4e-5);

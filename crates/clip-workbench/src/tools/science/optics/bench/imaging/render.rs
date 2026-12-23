@@ -587,6 +587,7 @@ fn needs_subdivision(c: &[Landing; 4], mid: Landing, tol_px: f32) -> bool {
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
+    slides: bool,
     raster: Option<&'a gpu::Device>,
     meter: Parameter,
     camera: &'a Train<'a>,
@@ -948,10 +949,8 @@ impl Target<'_> {
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
-        if let Some(device) = self.raster
-            && pixels.angular.is_none()
-        {
-            match device.channel(self, pixels, single, cancel) {
+        if let Some(device) = self.raster {
+            match device.channel(self, pixels, single, depth, cancel) {
                 Ok(halves) => {
                     self.progress.record_gpu_raster();
                     return Some(halves);
@@ -962,6 +961,7 @@ impl Target<'_> {
                 }
             }
         }
+        self.progress.record_cpu_raster();
         let count = self.width * self.height;
         let mut out_even = vec![0.; count];
         let mut out_odd = vec![0.; count];
@@ -1395,24 +1395,6 @@ impl<'a> Plan<'a> {
         })
     }
 
-    fn raster_device(
-        &self,
-        requested: bool,
-        source: &Samples<'_>,
-    ) -> Option<std::sync::Arc<gpu::Device>> {
-        if !requested
-            || self.setup.general
-            || !self.depth.is_empty()
-            || source.angular(false).is_some()
-            || source.angular(true).is_some()
-        {
-            return None;
-        }
-        gpu::Device::shared()
-            .inspect_err(|error| tracing::debug!(%error, "Full-field GPU rasterizer unavailable"))
-            .ok()
-    }
-
     fn targets<'b>(
         &'b self,
         progress: &'b Progress,
@@ -1426,6 +1408,7 @@ impl<'a> Plan<'a> {
             .map(|camera| {
                 let photo = camera.source.is_photo_source();
                 let target = Target {
+                    slides: self.setup.slides,
                     raster,
                     refined_bands: 0,
                     meter,
@@ -1484,7 +1467,13 @@ pub(in super::super) fn expose_batch(
     let (w, h) = (plan.w, plan.h);
     let (reference, plate) = (setup.reference, setup.plate);
     let source = input.prepare(scene, [w, h], cancel)?;
-    let device = plan.raster_device(gpu_raster, &source);
+    let device = gpu_raster
+        .then(|| {
+            gpu::Device::shared().inspect_err(
+                |error| tracing::debug!(%error, "Full-field GPU rasterizer unavailable"),
+            )
+        })
+        .and_then(Result::ok);
     let targets = plan.targets(progress, map.is_some(), query, device.as_deref());
     progress.begin(
         "Pupil samples",
@@ -1493,15 +1482,7 @@ pub(in super::super) fn expose_batch(
     let mut halves = combine_halves(&targets, &source, &plan.depth, single, batch, cancel)?;
     drop(source);
     if !setup.slides {
-        let mut aux: [(Vec<f32>, f32); 3] =
-            std::array::from_fn(|_| (vec![0.; (w * h) as usize], 0.));
-        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut aux)?;
-        for (c, (add, _)) in aux.into_iter().enumerate() {
-            for ((e, o), v) in halves[c].0.iter_mut().zip(&mut halves[c].1).zip(add) {
-                *e += v;
-                *o += v;
-            }
-        }
+        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut halves)?;
     }
     let fraction = halves.iter().map(|c| c.2).sum::<f32>() / 3.;
     let mut mean_even = Rgb32FImage::new(w, h);

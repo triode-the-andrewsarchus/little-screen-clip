@@ -2,8 +2,12 @@
 // the exact clipped area of its mapped footprint, preserving signed light.
 struct Cell {
     bounds: vec4<u32>,
-    // Object grid origin and pixel scale, both normalized by the cell span.
+    // Object grid origin and scale. geometry = layer start, depth count, slide count, inverse span bits.
     grid: vec4<f32>,
+    geometry: vec4<u32>,
+}
+
+struct Layer {
     positions: array<vec4<f32>, 4>, // x, y, validity, padding
     weights: array<vec4<f32>, 4>,
 }
@@ -13,7 +17,7 @@ struct Params {
     tiles: u32,
     columns: u32,
     replica: u32,
-    padding: u32,
+    mode: u32,
     padding2: vec2<u32>,
 }
 
@@ -23,6 +27,14 @@ struct Params {
 @group(0) @binding(3) var<storage, read_write> plate: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> statistics: array<atomic<u32>>;
 @group(0) @binding(5) var<uniform> params: Params;
+@group(0) @binding(6) var<storage, read> layers: array<Layer>;
+@group(0) @binding(7) var<storage, read> auxiliary: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> directions: array<vec4<u32>>;
+
+const STATS_WORDS = 257u;
+const UNION = 1u;
+const REDUCE = 2u;
+const ANGULAR = 4u;
 
 var<workgroup> covered: array<f32, 64>;
 
@@ -184,6 +196,59 @@ fn deposit(q: array<vec2<f32>, 4>, center: vec2<f32>, flux: f32) {
     }
 }
 
+fn on_plate(p: vec2<f32>) -> bool {
+    return all(p >= vec2(-0.5)) && all(p < vec2<f32>(params.size) - 0.5);
+}
+
+fn at_depth(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
+    return a + (b - a) * t;
+}
+
+fn landing_patch(base: u32, span: vec2<u32>, t: f32) -> array<vec4<f32>, 4> {
+    var corners = layers[base + span.x].positions;
+    if span.x != span.y {
+        let far = layers[base + span.y].positions;
+        for (var k = 0u; k < 4u; k++) {
+            corners[k] = at_depth(corners[k], far[k], t);
+        }
+    }
+    return corners;
+}
+
+fn incident(pixel: vec2<u32>, index: u32) -> vec4<f32> {
+    if (params.mode & ANGULAR) == 0u {
+        return source[index];
+    }
+    let horizontal = directions[pixel.x];
+    let vertical = directions[params.size.x + pixel.y];
+    let area = params.size.x * params.size.y;
+    var sum = vec4(0.0);
+    for (var x = 0u; x < 2u; x++) {
+        for (var y = 0u; y < 2u; y++) {
+            let view = horizontal[x] + vertical[y];
+            let weight = bitcast<f32>(horizontal[x + 2u]) * bitcast<f32>(vertical[y + 2u]);
+            sum += source[view * area + index] * weight;
+        }
+    }
+    return sum;
+}
+
+fn slide_value(landing: vec4<f32>) -> f32 {
+    if !on_plate(landing.xy) {
+        return 0.0;
+    }
+    let p = max(landing.xy, vec2(0.0));
+    let a = vec2<u32>(p);
+    let b = min(a + 1u, params.size - 1u);
+    let t = fract(p);
+    let c = select(1u, 2u, landing.w > 0.5);
+    let top = auxiliary[a.y * params.size.x + a.x][c] * (1.0 - t.x)
+        + auxiliary[a.y * params.size.x + b.x][c] * t.x;
+    let bottom = auxiliary[b.y * params.size.x + a.x][c] * (1.0 - t.x)
+        + auxiliary[b.y * params.size.x + b.x][c] * t.x;
+    return top * (1.0 - t.y) + bottom * t.y;
+}
+
 fn sample_pixel(cell: Cell, index: u32) -> f32 {
     let extent = cell.bounds.zw;
     if index >= extent.x * extent.y {
@@ -191,22 +256,57 @@ fn sample_pixel(cell: Cell, index: u32) -> f32 {
     }
     let pixel = cell.bounds.xy + vec2(index % extent.x, index / extent.x);
     let xy = vec2<f32>(pixel);
-    let uv0 = clamp((xy * cell.grid.zw - cell.grid.xy), vec2(0.0), vec2(1.0));
-    let uv1 = clamp(((xy + 1.0) * cell.grid.zw - cell.grid.xy), vec2(0.0), vec2(1.0));
-    let mid = clamp(((xy + 0.5) * cell.grid.zw - cell.grid.xy), vec2(0.0), vec2(1.0));
-    let landing = interpolate(cell.positions, mid);
-    let inside = all(landing.xy >= vec2(-0.5)) && all(landing.xy < vec2<f32>(params.size) - 0.5);
-    if landing.z > 1e-5 {
-        let q = array(
-            interpolate(cell.positions, uv0).xy + 0.5,
-            interpolate(cell.positions, vec2(uv1.x, uv0.y)).xy + 0.5,
-            interpolate(cell.positions, uv1).xy + 0.5,
-            interpolate(cell.positions, vec2(uv0.x, uv1.y)).xy + 0.5,
-        );
-        let flux = dot(interpolate(cell.weights, mid), source[pixel.y * params.size.x + pixel.x]);
-        deposit(q, landing.xy, flux);
+    let i = pixel.y * params.size.x + pixel.x;
+    let base = cell.geometry.x;
+    let depth_count = cell.geometry.y;
+    let inv_span = bitcast<f32>(cell.geometry.w);
+    let uv0 = clamp((xy * cell.grid.zw - cell.grid.xy) * inv_span, vec2(0.0), vec2(1.0));
+    let uv1 = clamp(((xy + 1.0) * cell.grid.zw - cell.grid.xy) * inv_span, vec2(0.0), vec2(1.0));
+    let mid = clamp(((xy + 0.5) * cell.grid.zw - cell.grid.xy) * inv_span, vec2(0.0), vec2(1.0));
+
+    var span = vec2(0u);
+    var t = 0.0;
+    if depth_count > 1u {
+        let z = auxiliary[i].x * f32(depth_count - 1u);
+        span.x = min(u32(z), depth_count - 1u);
+        span.y = min(span.x + 1u, depth_count - 1u);
+        t = fract(z);
     }
-    return select(0.0, landing.z, inside);
+    let patch_positions = landing_patch(base, span, t);
+    let landing = interpolate(patch_positions, mid);
+    if landing.z > 1e-5 {
+        var light = incident(pixel, i);
+        for (var slide = 0u; slide < cell.geometry.z; slide++) {
+            let slide_base = base + (slide + 1u) * depth_count;
+            light *= slide_value(interpolate(landing_patch(slide_base, span, t), mid));
+        }
+        var weights = interpolate(layers[base + span.x].weights, mid);
+        if span.x != span.y {
+            weights = at_depth(weights, interpolate(layers[base + span.y].weights, mid), t);
+        }
+        let q = array(
+            interpolate(patch_positions, uv0).xy + 0.5,
+            interpolate(patch_positions, vec2(uv1.x, uv0.y)).xy + 0.5,
+            interpolate(patch_positions, uv1).xy + 0.5,
+            interpolate(patch_positions, vec2(uv0.x, uv1.y)).xy + 0.5,
+        );
+        deposit(q, landing.xy, dot(weights, light));
+    }
+    let validity = select(0.0, landing.z, on_plate(landing.xy));
+    if (params.mode & UNION) != 0u {
+        // Positive floats sort in bit order. The CPU also uses maximum validity
+        // across routes, including fractional validity at an adaptive boundary.
+        atomicMax(&statistics[STATS_WORDS + i], bitcast<u32>(max(0.0, validity)));
+        return 0.0;
+    }
+    return validity;
+}
+
+fn collect_coverage(index: u32) -> f32 {
+    if index >= params.size.x * params.size.y {
+        return 0.0;
+    }
+    return bitcast<f32>(atomicExchange(&statistics[STATS_WORDS + index], 0u));
 }
 
 @compute @workgroup_size(64)
@@ -215,8 +315,15 @@ fn raster(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     if id >= params.tiles {
         return;
     }
-    let tile = tiles[id];
-    covered[lane] = sample_pixel(cells[tile.x], tile.y + lane);
+    if params.mode == REDUCE {
+        covered[lane] = collect_coverage(id * 64u + lane);
+    } else {
+        let tile = tiles[id];
+        covered[lane] = sample_pixel(cells[tile.x], tile.y + lane);
+    }
+    if (params.mode & UNION) != 0u {
+        return;
+    }
     workgroupBarrier();
     for (var stride = 32u; stride > 0u; stride /= 2u) {
         if lane < stride {

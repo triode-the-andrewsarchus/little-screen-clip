@@ -1045,10 +1045,25 @@ fn gpu_raster_matches_cpu_full_field_plate_and_replicas() {
         detector::{Parameter, Request},
         plate::{BatchSpec, Budget, Progress},
     };
-    let mut project = Project::default();
+    let mut project = if let Ok(layout) = std::env::var("LITTLE_CLIP_OPTICS_BENCH_LAYOUT") {
+        let (g, i) = presets::GROUPS
+            .iter()
+            .enumerate()
+            .find_map(|(group, (_, names))| {
+                names
+                    .iter()
+                    .position(|&name| name == layout)
+                    .map(|i| (group, i))
+            })
+            .expect("known optics photo layout");
+        presets::make(g, i)
+    } else {
+        let mut p = Project::default();
+        p.scene[2].pos.x -= 24.;
+        p
+    };
     project.imaging.active = true;
     project.imaging.rays = 16;
-    project.scene[2].pos.x -= 24.;
     let width = std::env::var("LITTLE_CLIP_OPTICS_BENCH_WIDTH")
         .ok()
         .and_then(|s| s.parse::<u32>().ok())
@@ -1102,5 +1117,177 @@ fn gpu_raster_matches_cpu_full_field_plate_and_replicas() {
                 .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
             assert!(max_error < 0.001, "{spec:?} GPU raster error {max_error}");
         }
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_matches_all_photo_layouts_and_layered_depth() {
+    use super::super::{
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+    };
+    let photo = RgbaImage::from_fn(56, 40, |x, y| {
+        Rgba([(x * 7) as u8, (y * 9) as u8, ((x + y) * 3) as u8, 255])
+    });
+    let depth = GrayImage::from_fn(56, 40, |x, y| image::Luma([(11 * x + 5 * y) as u8]));
+    let cancel = AtomicBool::new(false);
+    let compare = |project: &Project, name: &str, depth: Option<&GrayImage>| {
+        let mut settings = project.imaging;
+        settings.active = true;
+        settings.rays = 6;
+        let render = |gpu| {
+            let progress = Progress::default();
+            let out = super::render::expose_batch(
+                Request {
+                    scene: &project.scene,
+                    input: Input {
+                        depth,
+                        ..(&photo).into()
+                    },
+                    single: Some(550.),
+                    quality: Quality::Render(56, Budget::HIGH),
+                    cancel: &cancel,
+                    progress: &progress,
+                    query: Parameter::I,
+                },
+                &settings,
+                BatchSpec::Full,
+                gpu,
+            )
+            .unwrap_or_else(|| panic!("Failed to render {name}"));
+            assert_eq!(progress.used_gpu_raster(), gpu, "{name}");
+            assert_eq!(progress.used_cpu_raster(), !gpu, "{name}");
+            out
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!(
+            (cpu.fraction - gpu.fraction).abs() < 0.001,
+            "{name} coverage {:?} vs {:?}",
+            cpu.fraction,
+            gpu.fraction
+        );
+        for (a, b) in [(cpu.mean_even, gpu.mean_even), (cpu.mean_odd, gpu.mean_odd)] {
+            let peak = a.iter().fold(1.0_f32, |peak, v| peak.max(v.abs()));
+            let error = a
+                .iter()
+                .zip(b.iter())
+                .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+            assert!(
+                error < 0.002 * peak,
+                "{name} pixel error {error}, peak {peak}"
+            );
+        }
+    };
+    let mut count = 0;
+    for (group, (_, names)) in presets::GROUPS.iter().enumerate() {
+        for (i, name) in names.iter().enumerate() {
+            let project = presets::make(group, i);
+            if project.photo() {
+                compare(&project, name, None);
+                count += 1;
+            }
+        }
+    }
+    compare(&Project::default(), "sequential depth", Some(&depth));
+    compare(
+        &presets::make(2, 16),
+        "calcite with layered depth",
+        Some(&depth),
+    );
+    eprintln!(
+        "CPU/GPU plate and coverage parity across {count} photo layouts and two depth fixtures"
+    );
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_samples_resident_directional_stokes_views() {
+    use super::super::{
+        capture::solve::{Map, Pixel},
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+        sampling::Cache,
+    };
+    use clip_optics::{
+        archive::Origin,
+        lightfield::{Array, Frame, Plane, Stack},
+    };
+    use std::sync::Arc;
+
+    let size = [48, 36];
+    let cancel = AtomicBool::new(false);
+    let mut project = Project::default();
+    project.scene[2].pos.x -= 18.;
+    project.imaging.rays = 8;
+    let mut cache = Cache::new(Arc::new(RgbaImage::from_pixel(
+        size[0],
+        size[1],
+        Rgba([255; 4]),
+    )));
+    // One case includes a singleton axis. The other exercises stride offsets
+    // into a rectangular view array and clipping at its angular edges.
+    for count in [[1, 3], [3, 2]] {
+        let array = Array {
+            count,
+            step: [0.25, 0.21],
+            plane: Plane::Slopes,
+            ..Default::default()
+        };
+        let frames = (0..array.views())
+            .map(|view| {
+                Arc::new(
+                    Frame::stokes(size, Origin::Generated, None, &cancel, |i| {
+                        let intensity = 0.3 + 0.08 * view as f32 + 0.02 * (i % 9) as f32;
+                        [
+                            [intensity; 3],
+                            [-0.11, 0.04, -0.06],
+                            [0.052; 3],
+                            [-0.025; 3],
+                        ]
+                    })
+                    .unwrap(),
+                )
+            })
+            .collect();
+        cache.angular = Some(Arc::new(Stack::new(array, 0.1, frames).unwrap()));
+        let map = Map::new(
+            size,
+            vec![Pixel::default(); (size[0] * size[1]) as usize],
+            Origin::Generated,
+        );
+        let render = |gpu| {
+            let progress = Progress::default();
+            let out = super::render::expose_batch(
+                Request {
+                    scene: &project.scene,
+                    input: cache.input(Some(&map), None),
+                    single: Some(550.),
+                    quality: Quality::Render(size[0], Budget::HIGH),
+                    cancel: &cancel,
+                    progress: &progress,
+                    query: Parameter::Q,
+                },
+                &project.imaging,
+                BatchSpec::Slice {
+                    offset: 3,
+                    count: 8,
+                },
+                gpu,
+            )
+            .unwrap();
+            assert_eq!(progress.used_gpu_raster(), gpu);
+            assert_eq!(progress.used_cpu_raster(), !gpu);
+            out.combined_linear()
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!(cpu.iter().any(|p| p.abs() > 0.001));
+        let error = cpu
+            .iter()
+            .zip(gpu.iter())
+            .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+        assert!(error < 0.0002, "{count:?} directional sample error {error}");
     }
 }

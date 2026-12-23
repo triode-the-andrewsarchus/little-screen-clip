@@ -103,6 +103,7 @@ struct Accumulation {
     fraction_weight: usize,
     coarse: Option<Rgb32FImage>,
     used_gpu_raster: bool,
+    used_cpu_raster: bool,
 }
 
 impl Accumulation {
@@ -127,6 +128,7 @@ impl Accumulation {
             fraction_weight: weight,
             coarse: None,
             used_gpu_raster: false,
+            used_cpu_raster: false,
         };
         if record_coarse {
             accum.coarse = Some(accum.combined_linear());
@@ -336,10 +338,10 @@ impl Key {
         Some(Frame {
             options: self.options,
             raster_label: (self.imaging.active && self.options.gpu_raster).then_some(
-                if accum.used_gpu_raster {
-                    "GPU raster"
-                } else {
-                    "CPU raster"
+                match (accum.used_cpu_raster, accum.used_gpu_raster) {
+                    (true, true) => "GPU + CPU raster",
+                    (false, true) => "GPU raster",
+                    (_, false) => "CPU raster",
                 },
             ),
             delta,
@@ -410,6 +412,7 @@ impl Key {
             };
             if let Some(mut accum) = accum {
                 accum.used_gpu_raster |= progress.used_gpu_raster();
+                accum.used_cpu_raster |= progress.used_cpu_raster();
                 let frame =
                     key_clone.develop_accumulated(&ctx, cache, depth, &accum, &progress, cancel)?;
                 return Some(TaskOutput {
