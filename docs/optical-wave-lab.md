@@ -299,6 +299,24 @@ The other choices let you prepare a map.
 
 On a depth map, white is nearer. RGB normals encode XYZ from −1 to +1 with green pointing up and blue toward the camera. Imported maps stretch to the source extent. A material mask mixes A at black and B at white. The depth model supplies relative relief. The estimated mode uses Fresnel reflection and approximate body, specular and transmitted shares while retaining the input RGB intensity. A steep change in brightness can be a shadow or paint, so inferred geometry and polarization remain editable hypotheses. These models supply one view. Changing the emission cone cannot uncover hidden surfaces.
 
+### Merge a RAW exposure bracket
+
+Choose **Photo light… → Merge RAW bracket…** and add one to six original RAW exposures of the same view. Keep focus, aperture, ISO and lighting fixed. Vary shutter speed and aim for one exposure that keeps important highlights below sensor saturation. The total input budget is 150 megapixels. The bracket decoder accepts supported integer Bayer, X-Trans and monochrome camera data. Open prepared radiance maps in float TIFF, EXR or Radiance HDR through **Open original / RAW…**.
+
+Check the shutter times read from the files, or enter a duration such as `1/125`. Enter ND attenuation in stops for each frame when it varies. The middle exposure is the automatic reference. Select a different reference to preserve its moment in areas with motion. Alignment corrects small translations while keeping the reference frame's full extent. Enable **Frames already aligned** for a fixed, registered camera.
+
+Choose **Merge radiance**. **Capture quality** marks highlights recovered from other exposures, exposure disagreement, clipping that remains in the result and low sensor signal. Disagreement can also indicate illumination changes or bad registration. In those areas the merge uses the reference capture. Where all measurements clip it uses the shortest available exposure's clipped reading. Preview exposure changes only the display. **Use on bench** passes native floating-point RGB directly to the Full field renderer. **Save TIFF** exports the relative radiance before optical or sensor simulation.
+
+Scene values are scaled to the bracket's median effective shutter time. The source is camera-relative RGB in sRGB primaries, with one shared color transform and no tone curve. Radiance and capture-quality flags share one reference pixel grid. The TIFF contains the RGB plane. Source files and the quality mask stay in the editing session.
+
+On the validation captures, the tripod bracket recovered highlights in 0.23% of pixels and retained clipping in 0.03%. The handheld bracket corrected translations up to 27 pixels and used the reference for 4.78% of pixels flagged for disagreement. Across both sets, each frame's median difference in unsaturated overlap was within 0.11 EV after shutter normalization.
+
+Validation uses synthetic linear exposures and two external CC BY-SA 4.0 RAW sets, [Piney sunrise by lphilpot](https://discuss.pixls.us/t/39443) and [Car at sunrise by zhopudey](https://discuss.pixls.us/t/21441). The [fixture index](https://raw.githubusercontent.com/pch/rawmakase-dataset/main/index/play-raw.json) lists the original files and checksums. Download the `frame` entries for `39443-piney-sunrise` and `21441-car-at-sunrise` into one directory, then run:
+
+```sh
+LSC_TEST_RAW_BRACKETS=/path/to/raws cargo test -p clip-workbench --lib actual_raw_brackets -- --ignored --nocapture
+```
+
 ### Measure the simulated Stokes plate
 
 Turn on a photograph and a receiving plate. Set the plate resolution and wait for the image to settle. Choose **Stokes plate…** next to **Save TIFF**. The workbench traces up to four passes in the background. **Back to bench** cancels a running calculation. Your camera capture stays in its own session.

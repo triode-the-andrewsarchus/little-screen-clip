@@ -158,6 +158,10 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         self.preview.close_polarimeter();
+        if self.capture.bracket.open {
+            self.capture.bracket.drop_file(path.to_owned());
+            return true;
+        }
         use data::media::Media;
         let media = path
             .extension()
@@ -605,7 +609,7 @@ impl Bench {
             return;
         }
         if self.author.editing
-            || self.capture.editing
+            || self.capture.is_editing()
             || self.project.wave.active
             || !self.project.imaging.active
             || self.page != imaging::Page::Quality
@@ -616,7 +620,7 @@ impl Bench {
             self.source_editor(ui, h, photo, item, save);
             return;
         }
-        if self.capture.editing {
+        if self.capture.is_editing() {
             self.capture_editor(ui, h, photo.hovering, save);
             return;
         }
