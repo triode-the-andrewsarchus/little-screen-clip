@@ -56,6 +56,9 @@ pub(super) struct Scan {
 }
 
 impl Scan {
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
     pub fn new(target: Option<Target>, scale: f64) -> Self {
         Self {
             target,

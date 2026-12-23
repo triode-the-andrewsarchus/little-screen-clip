@@ -1,4 +1,4 @@
-mod glow;
+pub(super) mod glow;
 use super::*;
 
 fn spectral_palette(source: &Part, glow: bool, dark: bool) -> impl Iterator<Item = (f64, Color32)> {
@@ -256,10 +256,11 @@ impl Bench {
                     surface.draw_part(part, ui.visuals().text_color());
                 }
             }
+            let study_nm = project.nm;
             self.draw_beams(
                 ui,
                 &surface,
-                project.nm,
+                study_nm,
                 accent(ui),
                 &mut polarization::Scan::new(None, surface.scale),
             );
@@ -512,6 +513,63 @@ impl Bench {
         }
     }
     fn draw_beams(
+        &mut self,
+        ui: &Ui,
+        surface: &Surface,
+        nm: f64,
+        color: Color32,
+        scan: &mut polarization::Scan,
+    ) {
+        if self.glow {
+            let studying = self.studying();
+            let spec = {
+                let project = self.study.preview(&self.project, studying);
+                let profile = project
+                    .scene
+                    .iter()
+                    .any(|p| p.kind == Source && !p.muted && p.emission == Emission::Photo)
+                    .then(|| self.capture.photo_row_profile())
+                    .flatten();
+                glow::engine::GlowSceneSpec::from_project(project, profile)
+            };
+            self.glow_state.sync(ui.ctx(), spec, self.grab.is_some());
+            glow::paint_field(ui, surface, &mut self.glow_state, self.glow_exposure);
+            if scan.has_target() {
+                self.trace_scan_targets(ui, surface, nm, color, scan);
+            }
+            if let Some(shader) = &surface.glow {
+                shader.flush(&surface.paint);
+            }
+            if self.glow_state.is_refining() {
+                let fmt_rays = |n: usize| {
+                    if n >= 1000 {
+                        format!("{:.1}k", n as f64 / 1000.0)
+                    } else {
+                        n.to_string()
+                    }
+                };
+                surface.pill(
+                    ui,
+                    surface.rect.left_top() + vec2(8., 8.),
+                    format!(
+                        "Glow · refining {} / {} rays",
+                        fmt_rays(self.glow_state.total_samples),
+                        fmt_rays(self.glow_state.target_samples),
+                    ),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+            return;
+        }
+
+        self.glow_state.suspend();
+        self.trace_scan_targets(ui, surface, nm, color, scan);
+        if let Some(shader) = &surface.glow {
+            shader.flush(&surface.paint);
+        }
+    }
+
+    fn trace_scan_targets(
         &self,
         ui: &Ui,
         surface: &Surface,
@@ -554,17 +612,6 @@ impl Bench {
                 }
             }
         }
-        if let Some(shader) = &surface.glow {
-            shader.flush(&surface.paint);
-        }
-        if dispersion == glow::Dispersion::Capped {
-            surface.pill(
-                ui,
-                surface.rect.left_top() + vec2(8., 8.),
-                "Glow · RGB only · Reduce to 41 rays or fewer for dispersion".to_owned(),
-                ui.visuals().weak_text_color(),
-            );
-        }
     }
     fn draw_rays(
         &self,
@@ -596,16 +643,15 @@ impl Bench {
             let mut path = trace::Path::launch(source, ray, row, wavelength);
             path.sample = sample;
             scan.trace(traced, path, wavelength, |a, b, power| {
+                if self.glow {
+                    return;
+                }
                 let (width, gain) = if single { (2., 0.75) } else { (1.2, 0.53) };
                 let brightness = gain * (power.sqrt().min(1.) as f32).max(0.09);
                 let (a, b) = (surface.map(a), surface.map(b));
-                if let Some(shader) = &surface.glow {
-                    shader.beam(a, b, color, brightness, single);
-                } else {
-                    surface
-                        .paint
-                        .line_segment([a, b], (width, color.gamma_multiply(brightness)));
-                }
+                surface
+                    .paint
+                    .line_segment([a, b], (width, color.gamma_multiply(brightness)));
             });
         };
         if single {

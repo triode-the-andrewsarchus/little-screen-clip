@@ -45,6 +45,7 @@ impl eframe::App for WorkbenchApp {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.tools.release_gpu(gl);
         crate::release_vectors(&mut self.vector_runtime, gl);
     }
 

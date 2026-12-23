@@ -1,6 +1,7 @@
 //! Small-angle and geometric rays share the same interactive work surface.
 mod branch;
 mod canvas;
+pub(crate) use canvas::glow::GlowGpuRuntime;
 mod capture;
 mod catalog;
 mod controls;
@@ -72,6 +73,8 @@ pub(in crate::tools::science) struct Bench {
     fraction: f32,
     pub(in crate::tools::science) detached: bool,
     glow: bool,
+    glow_state: canvas::glow::engine::State,
+    glow_exposure: f32,
     peek_bench: bool,
     observer: observer::Viewer,
     preview: preview::Preview,
@@ -101,6 +104,8 @@ impl Default for Bench {
             fraction: 0.52,
             detached: false,
             glow: false,
+            glow_state: Default::default(),
+            glow_exposure: 1.0,
             peek_bench: false,
             observer: Default::default(),
             preview: Default::default(),
@@ -443,7 +448,7 @@ impl Bench {
             }
             ui.separator();
             ui.toggle_value(&mut self.glow, "Glow").on_hover_text(
-                "Additive beams and polished glass. Dispersive diagrams use extra wavelengths. This can slow drawing. Detector settings stay unchanged.",
+                "Progressive HDR continuous beams, dispersion, and bloom. Refines after moving components. Detector settings stay unchanged.",
             );
             if ui
                 .button("Fit")

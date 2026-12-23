@@ -474,6 +474,19 @@ impl Bench {
                 if self.project.count != 3 {
                     rays_resp.on_hover_text("Double-click to reset (7 rays)");
                 }
+                if self.glow {
+                    let exp_resp = ui.add(
+                        egui::Slider::new(&mut self.glow_exposure, 0.25..=4.0)
+                            .logarithmic(true)
+                            .text("Glow exposure"),
+                    );
+                    if slider_double_clicked(ui, &exp_resp) {
+                        self.glow_exposure = 1.0;
+                    }
+                    if (self.glow_exposure - 1.0).abs() > 1e-3 {
+                        exp_resp.on_hover_text("Double-click to reset (1.0)");
+                    }
+                }
             },
         );
         let env_active = (self.project.temp_c - 20.0).abs() > 1e-3

@@ -2,9 +2,16 @@
 //! interpolates the transverse profile and multiplies by additive vertex
 //! color. One lookup per fragment, independent of the number of rays.
 //! The same mesh works with the desktop GL and offscreen wgpu painters.
+pub(in super::super) mod engine;
+pub(in super::super) mod gpu;
 use super::*;
 use egui::{Mesh, TextureHandle, epaint::Vertex, pos2};
+pub(crate) use gpu::Runtime as GlowGpuRuntime;
 use std::{cell::RefCell, rc::Rc};
+
+const MAX_CPU_W: usize = 1280;
+const MAX_CPU_H: usize = 960;
+const CPU_BLOOM_STRENGTH: f32 = 0.20;
 
 pub(super) struct Glow {
     texture: TextureHandle,
@@ -79,11 +86,6 @@ impl Glow {
         mesh.add_triangle(i + 2, i + 1, i + 3);
     }
 
-    pub fn beam(&self, a: Pos2, b: Pos2, color: Color32, gain: f32, single: bool) {
-        let ink = Color32::from_rgb_additive(color.r(), color.g(), color.b()).gamma_multiply(gain);
-        self.strip(a, b, if single { 25. } else { 14. }, ink);
-    }
-
     pub fn glass(&self, paint: &Painter, points: &[Pos2], kind: Kind) {
         if points.len() < 3 {
             return;
@@ -127,6 +129,119 @@ impl Glow {
         if !mesh.vertices.is_empty() {
             paint.add(Shape::mesh(mesh));
         }
+    }
+}
+
+pub(super) fn paint_field(ui: &Ui, surface: &Surface, state: &mut engine::State, exposure: f32) {
+    if state.batches.is_empty() {
+        return;
+    }
+    let effective_exposure = exposure / state.total_samples.max(1) as f32;
+    let center = [surface.center.x as f32, surface.center.y as f32];
+    if gpu::paint(
+        &surface.paint,
+        surface.rect,
+        state,
+        center,
+        surface.scale,
+        effective_exposure,
+    )
+    .is_ok()
+    {
+        return;
+    }
+
+    // Headless / wgpu / non-GL fallback: progressive CPU SIMD HDR splatting + bloom + tone map.
+    let ppp = ui.ctx().pixels_per_point().max(0.5);
+    let raw_w = (surface.rect.width() * ppp).round().max(1.0) as usize;
+    let raw_h = (surface.rect.height() * ppp).round().max(1.0) as usize;
+    let down = (raw_w as f32 / MAX_CPU_W as f32)
+        .max(raw_h as f32 / MAX_CPU_H as f32)
+        .max(1.0);
+    let w = ((raw_w as f32 / down).round().max(1.0) as usize).min(MAX_CPU_W);
+    let h = ((raw_h as f32 / down).round().max(1.0) as usize).min(MAX_CPU_H);
+    let scale_px = (surface.scale as f32) * (w as f32 / surface.rect.width().max(1.0));
+    let n_batches = state.batches.len();
+
+    let cache = state.cpu_cache.get_or_insert_with(|| engine::CpuCache {
+        key: 0,
+        batches: 0,
+        width: 0,
+        height: 0,
+        center: [0.0; 2],
+        scale: 0.0,
+        exposure: -1.0,
+        hdr: Vec::new(),
+        texture: None,
+    });
+    let camera_same = cache.key == state.key
+        && cache.width == w
+        && cache.height == h
+        && cache.center.map(f32::to_bits) == center.map(f32::to_bits)
+        && cache.scale.to_bits() == scale_px.to_bits();
+    let mut dirty = false;
+    if !camera_same || cache.batches > n_batches {
+        cache.key = state.key;
+        cache.batches = 0;
+        cache.width = w;
+        cache.height = h;
+        cache.center = center;
+        cache.scale = scale_px;
+        cache.hdr.resize(w * h, [0.0; 3]);
+        cache.hdr.fill([0.0; 3]);
+        dirty = true;
+    }
+    if cache.batches < n_batches {
+        for batch in &state.batches[cache.batches..] {
+            clip_kernels::glow::splat_segments_simd(
+                &mut cache.hdr,
+                w,
+                h,
+                &batch.segments,
+                center,
+                scale_px,
+            );
+        }
+        cache.batches = n_batches;
+        dirty = true;
+    }
+    if dirty || cache.exposure.to_bits() != effective_exposure.to_bits() || cache.texture.is_none()
+    {
+        let mut rgba = vec![0u8; w * h * 4];
+        clip_kernels::glow::tonemap_with_bloom_simd(
+            &cache.hdr,
+            w,
+            h,
+            effective_exposure,
+            CPU_BLOOM_STRENGTH,
+            &mut rgba,
+        );
+        let pixels = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, _]| Color32::from_rgb_additive(r, g, b))
+            .collect();
+        let img = egui::ColorImage::new([w, h], pixels);
+        match &mut cache.texture {
+            Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
+            slot => {
+                *slot = Some(ui.ctx().load_texture(
+                    "optics-glow-hdr",
+                    img,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        cache.exposure = effective_exposure;
+    }
+    if let Some(tex) = &cache.texture {
+        surface.paint.image(
+            tex.id(),
+            surface.rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
 }
 

@@ -3,6 +3,7 @@ mod astronomy;
 mod chemistry;
 mod constants;
 mod optics;
+pub(crate) use optics::GlowGpuRuntime;
 mod speakers;
 mod waves;
 

@@ -1,5 +1,6 @@
 //! Thin-lens photography and an interactive radial distortion chart.
 mod bench;
+pub(crate) use bench::GlowGpuRuntime;
 mod diffraction;
 mod photo;
 use super::{accent, value};

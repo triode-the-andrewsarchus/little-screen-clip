@@ -1095,11 +1095,23 @@ pub(super) fn walk(
     scene: &[Part],
     initial: Path,
     nm: f64,
+    draw: impl FnMut(Segment),
+    end: impl FnMut(End, &Path),
+) -> usize {
+    let mut pending = Vec::new();
+    walk_with_scratch(scene, initial, nm, &mut pending, draw, end)
+}
+
+pub(super) fn walk_with_scratch(
+    scene: &[Part],
+    initial: Path,
+    nm: f64,
+    pending: &mut Vec<Path>,
     mut draw: impl FnMut(Segment),
     mut end: impl FnMut(End, &Path),
 ) -> usize {
+    pending.clear();
     let mut budget = Budget::new(initial.limits, initial.light.i);
-    let mut pending = Vec::new();
     let mut next = Some(initial);
     let mut index = 0;
     let mut record = |s| {
@@ -1144,17 +1156,17 @@ pub(super) fn walk(
             let start = pending.len();
             let result = match segment.interface {
                 Some(Interface::Surface(contact)) => {
-                    path.refract(i, contact.scatter(&scene[i], nm), &mut pending);
+                    path.refract(i, contact.scatter(&scene[i], nm), pending);
                     None
                 }
-                Some(Interface::Crystal(contact)) => path.crystal(i, contact, &mut pending),
-                None => path.interact(&scene[i], hit, nm, &mut pending),
+                Some(Interface::Crystal(contact)) => path.crystal(i, contact, pending),
+                None => path.interact(&scene[i], hit, nm, pending),
             };
             if let Some(result) = result {
                 end(result, &path);
                 break;
             }
-            budget.admit(&mut pending, start, |p| p.light.i);
+            budget.admit(pending, start, |p| p.light.i);
         }
         next = pending.pop();
     }

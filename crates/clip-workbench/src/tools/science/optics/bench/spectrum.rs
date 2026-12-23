@@ -223,6 +223,34 @@ pub(super) fn wavelength_to_srgb(nm: f64) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// Non-negative CIE linear RGB across 400..=700 nm, normalized so equal-power white integrates to `[1, 1, 1]`.
+pub(super) fn glow_spectral_rgb(nm: f64) -> [f32; 3] {
+    static TABLE: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut rows: Vec<[f32; 3]> = resolved_bands(4)
+            .iter()
+            .map(|b| b.rgb.map(|v| v.max(0.0)))
+            .collect();
+        let n = rows.len().max(1) as f64;
+        let mut mean = [0.0_f64; 3];
+        for r in &rows {
+            for c in 0..3 {
+                mean[c] += f64::from(r[c]) / n;
+            }
+        }
+        for r in &mut rows {
+            for c in 0..3 {
+                r[c] = (f64::from(r[c]) / mean[c].max(1e-9)) as f32;
+            }
+        }
+        rows
+    });
+    let t = ((nm - 400.0) / 2.5).clamp(0.0, (table.len() - 1) as f64);
+    let k = (t as usize).min(table.len() - 2);
+    let f = (t - k as f64) as f32;
+    std::array::from_fn(|c| table[k][c] + f * (table[k + 1][c] - table[k][c]))
+}
+
 pub(super) fn uses_spectral(scene: &[Part]) -> bool {
     scene.iter().any(|p| {
         !p.muted && (p.light.spectral || p.light.curve != super::imaging::Curve::default())

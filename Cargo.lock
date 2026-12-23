@@ -2148,6 +2148,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rand 0.9.5",
  "raw-window-handle",
+ "rayon",
  "regex",
  "regex-automata",
  "rodio",

@@ -74,6 +74,15 @@ impl Drops {
 impl Tools {
     pub(crate) fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
         self.drops.target = wayland_drop::Target::new(cc);
+        if let Some((gl, _)) = cc.gl.as_ref().zip(cc.get_proc_address.as_deref()) {
+            self.optics_glow = Some(super::science::GlowGpuRuntime::install(&cc.egui_ctx, gl));
+        }
+    }
+    pub(crate) fn release_gpu(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(mut runtime), Some(gl)) = (self.optics_glow.take(), gl) {
+            // SAFETY: eframe retains the owning GL context as current during on_exit.
+            unsafe { runtime.destroy(gl) };
+        }
     }
     pub(crate) fn poll_files(&mut self, ctx: &egui::Context, visible: Option<Category>) {
         let owner = match visible.filter(|_| !self.finder.open && !self.art.capturing()) {

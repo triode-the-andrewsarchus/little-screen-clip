@@ -94,6 +94,7 @@ pub(super) struct Tools {
     closing: bool,
     time: time_tools::State,
     science: science::State,
+    optics_glow: Option<science::GlowGpuRuntime>,
     extra: calc_extra::State,
 
     words: words::Words,

@@ -270,6 +270,31 @@ impl Capture {
         source.light.ellipticity = 0.5 * v.atan2(q.hypot(u)).to_degrees();
         source
     }
+    /// Row-averaged linear RGB along the photo source height for continuous Glow emission.
+    pub fn photo_row_profile(&self) -> Option<Vec<[f32; 3]>> {
+        let Some(Active::Map(result)) = &self.active else {
+            return None;
+        };
+        let [w, h] = result.preview.size;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let inv_w = 1.0 / w as f32;
+        Some(
+            (0..h as usize)
+                .map(|y| {
+                    let row = &result.preview.pixels[y * w as usize..][..w as usize];
+                    let mut acc = [0.0_f32; 3];
+                    for p in row {
+                        for c in 0..3 {
+                            acc[c] += p.i[c].max(0.0);
+                        }
+                    }
+                    acc.map(|v| v * inv_w)
+                })
+                .collect(),
+        )
+    }
     fn slot(&mut self, ui: &mut Ui, i: usize) {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         let mut frame = egui::Frame::group(ui.style()).inner_margin(5.);
