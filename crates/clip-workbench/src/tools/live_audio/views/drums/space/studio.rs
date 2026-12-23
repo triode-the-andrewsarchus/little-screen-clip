@@ -24,6 +24,7 @@ pub(in super::super) struct Editor {
     pub(super) camera: view::Camera,
     pub(in super::super) tab: Tab,
     pub(super) target: Destination,
+    pub(in super::super) solo_mic: bool,
     pub(super) focus: Handle,
     pub(super) path: [Option<Wall>; 2],
     pub(super) rear: bool,
@@ -37,6 +38,7 @@ impl Default for Editor {
             camera: Default::default(),
             tab: Tab::default(),
             target: Destination::Room(0),
+            solo_mic: false,
             focus: Handle::Mic(Destination::Room(0)),
             path: [Some(Wall::Floor), None],
             rear: false,
@@ -200,6 +202,26 @@ impl Editor {
 }
 
 impl Drums {
+    // Audition is a temporary override. Never retarget the strike or edit
+    // the user's mixer solo mask while comparing microphones.
+    pub(in super::super) fn monitor_play(&mut self) -> Play {
+        let mut play = self.play;
+        if self.desk != Desk::Room || play.bypass_mics || self.pad_view.visible {
+            self.room.solo_mic = false;
+        }
+        if self.room.solo_mic {
+            let (group, bus, side) = match self.room.target {
+                Destination::Close(id, bottom) => (1 + usize::from(bottom), id, None),
+                Destination::Overhead(side) => (3, OVERHEAD, Some(side)),
+                Destination::Room(side) => (4, ROOM, Some(side)),
+            };
+            play.solo = group;
+            play.solos = 1 << bus;
+            play.solo_side = side;
+        }
+        play
+    }
+
     fn path_bar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Source");
@@ -240,36 +262,10 @@ impl Drums {
             ui.separator();
             ui.label("Mic");
             self.room.choose_mic(ui, &self.kit, id);
-            let solo_group = match self.room.target {
-                Destination::Room(_) => 4,
-                Destination::Overhead(_) => 3,
-                Destination::Close(_, bottom) => {
-                    if bottom {
-                        2
-                    } else {
-                        1
-                    }
-                }
-            };
-            let matches_selected = !matches!(self.room.target, Destination::Close(m, _) if m != id);
-            let soloing =
-                !self.play.bypass_mics && self.play.solo == solo_group && matches_selected;
-            if ui
-                .selectable_label(soloing, "Solo mic")
-                .on_hover_text("Isolate this microphone group in playback.")
-                .clicked()
-            {
+            if ui.toggle_value(&mut self.room.solo_mic, "Solo mic")
+                .on_hover_text("Hear only this microphone, including spill. Keeps the strike source and mixer solos intact.")
+                .changed() && self.room.solo_mic {
                 self.play.bypass_mics = false;
-                if soloing {
-                    self.play.solo = 0;
-                } else {
-                    if let Destination::Close(m, _) = self.room.target
-                        && m != id
-                    {
-                        self.select(m);
-                    }
-                    self.play.solo = solo_group;
-                }
             }
             if self.play.bypass_mics {
                 if ui.button("Hear microphones").clicked() {

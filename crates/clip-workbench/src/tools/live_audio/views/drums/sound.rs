@@ -43,6 +43,7 @@ pub struct Play {
     pub protect_output: bool,
     pub solo: usize,
     pub solos: u32,
+    pub solo_side: Option<usize>,
     pub percussion: bool,
     pub grips: [u8; N],
 }
@@ -74,6 +75,7 @@ impl Default for Play {
             protect_output: true,
             solo: 0,
             solos: 0,
+            solo_side: None,
             percussion: false,
             grips: [0; N],
         }

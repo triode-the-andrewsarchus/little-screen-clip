@@ -136,9 +136,13 @@ impl Drums {
         self.builder.plates.voiced(kit)
     }
     fn trigger(&mut self, a: Action) {
+        self.send_performance(Some(a));
+    }
+    fn send_performance(&mut self, action: Option<Action>) {
         self.publish_pads();
+        let play = self.monitor_play();
         self.audio
-            .send(self.playing_kit(), self.play, Some(a), &self.builder.plates);
+            .send(self.playing_kit(), play, action, &self.builder.plates);
     }
     fn strike(&mut self) {
         if self.play.selected != HAT || self.play.stroke != Stroke::Shoulder {
@@ -857,9 +861,7 @@ impl Drums {
         }
         self.analysis
             .overlay(ui, area, !self.pad_view.visible && self.desk == Desk::Kit);
-        self.publish_pads();
-        self.audio
-            .send(self.playing_kit(), self.play, None, &self.builder.plates);
+        self.send_performance(None);
         if self.audio.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
@@ -961,7 +963,10 @@ impl Drums {
                 }
             }
         }
-        if (self.play.solos != 0 || self.play.solo != 0) && ui.button("Clear solo").clicked() {
+        if (self.play.solos != 0 || self.play.solo != 0 || self.room.solo_mic)
+            && ui.button("Clear solo").clicked()
+        {
+            self.room.solo_mic = false;
             self.play.solos = 0;
             self.play.solo = 0;
         }
