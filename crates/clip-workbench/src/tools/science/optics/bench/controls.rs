@@ -132,6 +132,7 @@ pub(in super::super) fn reset_field(
             let resp = ui.add(Label::new(label).sense(Sense::click()));
             lbl_resp = Some(resp);
         }
+        let label_id = lbl_resp.as_ref().map(|r| r.id);
         if let Some(resp) = lbl_resp {
             if resp.double_clicked() {
                 *number = default;
@@ -155,6 +156,10 @@ pub(in super::super) fn reset_field(
                     format!(" {unit}")
                 }),
         );
+        let r = match label_id {
+            Some(id) => r.labelled_by(id),
+            None => r,
+        };
         if r.middle_clicked() || (r.clicked() && ui.input(|i| i.modifiers.alt)) {
             *number = default;
         }
@@ -301,12 +306,7 @@ mod tests {
                     time: Some(t + start),
                     events: vec![
                         egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
+                        super::super::primary_button(pos, pressed, egui::Modifiers::NONE),
                     ],
                     ..Default::default()
                 };

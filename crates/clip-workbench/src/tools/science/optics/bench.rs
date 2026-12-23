@@ -128,6 +128,16 @@ fn back_to_bench(ui: &mut Ui) -> bool {
 }
 
 #[cfg(test)]
+fn primary_button(pos: Pos2, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    }
+}
+
+#[cfg(test)]
 fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();

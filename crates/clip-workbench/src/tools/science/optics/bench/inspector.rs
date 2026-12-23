@@ -4,8 +4,6 @@ use super::*;
 
 impl Bench {
     fn imaging_controls(&mut self, ui: &mut Ui) {
-        let full_rgb = self.project.rgb;
-        let mut enable_rgb = false;
         let settings = &mut self.project.imaging;
         let pupil_active = settings.blades > 0 || settings.squeeze < 1. || settings.rays != 48;
         section(
@@ -38,50 +36,8 @@ impl Bench {
             settings.depth,
             |ui| settings.depth_controls(ui),
         );
-        let selected_curve_active = self
-            .project
-            .scene
-            .get(self.selected)
-            .is_some_and(|p| p.light.spectral || p.light.curve != imaging::Curve::default());
-        let spectrum_active = settings.spectrum != Default::default() || selected_curve_active;
-        section(
-            ui,
-            "drawer_spectrum",
-            "Spectrum",
-            if spectrum_active { "Custom" } else { "Default" },
-            spectrum_active,
-            false,
-            |ui| {
-                settings.spectrum.controls(ui);
-                if !full_rgb && ui.button("Use full spectrum").clicked() {
-                    enable_rgb = true;
-                }
-                if let Some(p) = self.project.scene.get_mut(self.selected) {
-                    if matches!(p.kind, Source | Filter | Dichroic)
-                        || p.refractive() && p.crystal.is_none()
-                    {
-                        ui.weak(format!("{}   {}", self.selected + 1, p.name()));
-                        if p.light.spectral {
-                            ui.weak("Edit the spectrum on the Part tab.");
-                        } else if ui.button("Enable custom spectrum on this part").clicked() {
-                            if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
-                                p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
-                            }
-                            p.light.spectral = true;
-                            enable_rgb = true;
-                        }
-                        if p.light.curve != imaging::Curve::default() {
-                            p.light.curve.controls(ui);
-                        }
-                    } else {
-                        ui.weak("Select a source, filter, dichroic or glass to edit its spectrum.");
-                    }
-                }
-            },
-        );
-        if enable_rgb {
-            self.project.rgb = true;
-        }
+        self.spectrum_controls(ui);
+        let settings = &mut self.project.imaging;
         section(
             ui,
             "drawer_camera",
@@ -112,6 +68,53 @@ impl Bench {
             self.page == imaging::Page::Ghosts,
             |ui| settings.stray.controls(ui),
         );
+    }
+
+    fn spectrum_controls(&mut self, ui: &mut Ui) {
+        let settings = &mut self.project.imaging;
+        let full_rgb = self.project.rgb;
+        let mut enable_rgb = false;
+        let selected_curve_active = self
+            .project
+            .scene
+            .get(self.selected)
+            .is_some_and(|p| p.light.spectral || p.light.curve != imaging::Curve::default());
+        let spectrum_active = settings.spectrum != Default::default() || selected_curve_active;
+        section(
+            ui,
+            "drawer_spectrum",
+            "Spectrum",
+            if spectrum_active { "Custom" } else { "Default" },
+            spectrum_active,
+            false,
+            |ui| {
+                settings.spectrum.controls(ui);
+                if !full_rgb && ui.button("Use full spectrum").clicked() {
+                    enable_rgb = true;
+                }
+                if let Some(p) = self.project.scene.get_mut(self.selected) {
+                    if matches!(p.kind, Source | Filter | Dichroic)
+                        || p.refractive() && p.crystal.is_none()
+                    {
+                        ui.weak(format!("{}   {}", self.selected + 1, p.name()));
+                        if p.light.spectral {
+                            ui.weak("Edit the spectrum on the Part tab.");
+                        } else if ui.button("Enable custom spectrum on this part").clicked() {
+                            enable_spectrum(p);
+                            enable_rgb = true;
+                        }
+                        if p.light.curve != imaging::Curve::default() {
+                            p.light.curve.controls(ui);
+                        }
+                    } else {
+                        ui.weak("Select a source, filter, dichroic or glass to edit its spectrum.");
+                    }
+                }
+            },
+        );
+        if enable_rgb {
+            self.project.rgb = true;
+        }
     }
 
     fn coating_controls(&mut self, ui: &mut Ui, nm: f64) {
@@ -203,7 +206,7 @@ impl Bench {
                 }
                 if !self.has_active_trace() {
                     self.inspector_tab = InspectorTab::Part;
-                    ui.weak("Click any ray on the bench or pixel on the plate to inspect.");
+                    ui.weak("Click a ray or plate pixel to inspect it. Ctrl-click a component to trace its surface.");
                 }
             }
         }
@@ -240,7 +243,9 @@ impl Bench {
                             format!("{} · {}", idx + 1, part.name()),
                         );
                     }
-                });
+                })
+                .response
+                .accessible_name("Selected component");
             if ui
                 .add_enabled(count > 1, egui::Button::new(">").small())
                 .on_hover_text("Next part (Tab)")
@@ -291,7 +296,6 @@ impl Bench {
             .and_then(|s| s.map)
             .map(|m| m.source_name());
         let selected = self.selected;
-        let page = self.page;
         let Some(p) = self.project.scene.get_mut(selected) else {
             return;
         };
@@ -304,75 +308,7 @@ impl Bench {
         ui.push_id((selected, p.name()), |ui| {
             let mut defaults = Part::new(p.kind, p.pos.x);
             defaults.emission = p.emission;
-            let xform_dirty = p.pos.y != 0.
-                || (p.angle - defaults.angle).abs() > 1e-6
-                || (p.half - defaults.half).abs() > 1e-6
-                || p.group != 0;
-            section(
-                ui,
-                ("xform", selected),
-                "Transform & aperture",
-                &format!("X {:.1} · Tilt {:.1}°", p.pos.x, p.angle),
-                xform_dirty,
-                true,
-                |ui| {
-                    reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
-                    reset_field(ui, "Y", &mut p.pos.y, 0., -10000.0..=10000., "mm", 0.5);
-                    reset_field(
-                        ui,
-                        "Tilt",
-                        &mut p.angle,
-                        defaults.angle,
-                        -180.0..=180.,
-                        "°",
-                        0.5,
-                    );
-                    if !matches!(p.kind, GlassShape)
-                        && !(p.kind == Source
-                            && matches!(p.emission, Emission::Point | Emission::SingleRay))
-                    {
-                        let min_half = p.min_half();
-                        reset_field(
-                            ui,
-                            if p.kind == Stop {
-                                "Opening radius"
-                            } else {
-                                "Half height"
-                            },
-                            &mut p.half,
-                            defaults.half,
-                            min_half..=500.,
-                            "mm",
-                            0.2,
-                        );
-                    }
-                    if matches!(p.kind, Thick | Slab | Grin | Fresnel) {
-                        reset_field(
-                            ui,
-                            "Center thickness",
-                            &mut p.thick,
-                            defaults.thick,
-                            1.0..=200.,
-                            "mm",
-                            0.2,
-                        );
-                    }
-                    ui.horizontal(|ui| {
-                        reset_drag(ui, "Move group", &mut p.group, 0, |v| {
-                            v.range(0..=32).custom_formatter(|v, _| {
-                                if v == 0. {
-                                    "None".to_owned()
-                                } else {
-                                    format!("{}", v as u8)
-                                }
-                            })
-                        })
-                        .on_hover_text(
-                            "Components with the same nonzero number move together. Double-click to type.",
-                        );
-                    });
-                },
-            );
+            transform_controls(ui, p, &defaults, selected);
             section(
                 ui,
                 ("optics_geom", selected),
@@ -405,29 +341,7 @@ impl Bench {
                 );
             }
             if show_finish {
-                let finish_dirty = p.finish.roughness > 0. || p.finish.metal;
-                section(
-                    ui,
-                    ("finish", selected),
-                    "Surface finish",
-                    if p.finish.metal { "Metallic" } else { "Polished" },
-                    finish_dirty,
-                    false,
-                    |ui| {
-                        p.finish.controls(ui, mirror, p.kind == Diffuser);
-                        if mirror && p.finish.metal {
-                            material::constants(
-                                ui,
-                                material::Medium::Opaque,
-                                &mut p.spectra.bulk[0],
-                                nm,
-                            );
-                            if p.spectra.bulk[0].is_none() {
-                                p.finish.bands(ui);
-                            }
-                        }
-                    },
-                );
+                finish_controls(ui, p, selected, nm, mirror);
             }
             if show_limits {
                 section(
@@ -449,7 +363,6 @@ impl Bench {
         if probe {
             self.probe_readout(ui, nm);
         }
-        let _ = page;
         self.coating_controls(ui, nm);
     }
 
@@ -653,6 +566,151 @@ impl Bench {
         }
     }
 }
+fn transform_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, selected: usize) {
+    let xform_dirty = p.pos.y != 0.
+        || (p.angle - defaults.angle).abs() > 1e-6
+        || (p.half - defaults.half).abs() > 1e-6
+        || p.group != 0;
+    section(
+        ui,
+        ("xform", selected),
+        "Transform & aperture",
+        &format!("X {:.1} · Tilt {:.1}°", p.pos.x, p.angle),
+        xform_dirty,
+        true,
+        |ui| {
+            reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
+            reset_field(ui, "Y", &mut p.pos.y, 0., -10000.0..=10000., "mm", 0.5);
+            reset_field(
+                ui,
+                "Tilt",
+                &mut p.angle,
+                defaults.angle,
+                -180.0..=180.,
+                "°",
+                0.5,
+            );
+            if !matches!(p.kind, GlassShape)
+                && !(p.kind == Source
+                    && matches!(p.emission, Emission::Point | Emission::SingleRay))
+            {
+                let min_half = p.min_half();
+                reset_field(
+                    ui,
+                    if p.kind == Stop {
+                        "Opening radius"
+                    } else {
+                        "Half height"
+                    },
+                    &mut p.half,
+                    defaults.half,
+                    min_half..=500.,
+                    "mm",
+                    0.2,
+                );
+            }
+            if matches!(p.kind, Thick | Slab | Grin | Fresnel) {
+                reset_field(
+                    ui,
+                    "Center thickness",
+                    &mut p.thick,
+                    defaults.thick,
+                    1.0..=200.,
+                    "mm",
+                    0.2,
+                );
+            }
+            ui.horizontal(|ui| {
+                reset_drag(ui, "Move group", &mut p.group, 0, |v| {
+                    v.range(0..=32).custom_formatter(|v, _| {
+                        if v == 0. {
+                            "None".to_owned()
+                        } else {
+                            format!("{}", v as u8)
+                        }
+                    })
+                })
+                .on_hover_text(
+                    "Components with the same nonzero number move together. Double-click to type.",
+                );
+            });
+        },
+    );
+}
+
+fn finish_controls(ui: &mut Ui, p: &mut Part, selected: usize, nm: f64, mirror: bool) {
+    let finish_dirty = p.finish.roughness > 0. || p.finish.metal;
+    section(
+        ui,
+        ("finish", selected),
+        "Surface finish",
+        if p.finish.metal {
+            "Metallic"
+        } else {
+            "Polished"
+        },
+        finish_dirty,
+        false,
+        |ui| {
+            p.finish.controls(ui, mirror, p.kind == Diffuser);
+            if mirror && p.finish.metal {
+                material::constants(ui, material::Medium::Opaque, &mut p.spectra.bulk[0], nm);
+                if p.spectra.bulk[0].is_none() {
+                    p.finish.bands(ui);
+                }
+            }
+        },
+    );
+}
+
+fn enable_spectrum(p: &mut Part) {
+    if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
+        p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
+    }
+    p.light.spectral = true;
+}
+
+fn tint_swatches(ui: &mut Ui, tint: &mut [u8; 3]) {
+    let gap = ui.spacing().item_spacing.x;
+    let columns = if ui.available_width() >= 4. * 72. + 3. * gap {
+        4
+    } else {
+        3
+    };
+    let width = (ui.available_width() + gap) / columns as f32 - gap;
+    for row in GEL_PRESETS.chunks(columns) {
+        ui.horizontal(|ui| {
+            for &(name, rgb) in row {
+                let [r, g, b] = rgb;
+                let selected = *tint == rgb;
+                let mut button =
+                    egui::Button::new(egui::RichText::new(format!("   {name}")).small())
+                        .min_size(vec2(width, ui.spacing().interact_size.y))
+                        .fill(ui.visuals().faint_bg_color);
+                if selected {
+                    button = button.stroke(Stroke::new(1.5, ui.visuals().strong_text_color()));
+                }
+                let response = ui.add(button);
+                let swatch = Rect::from_center_size(
+                    egui::pos2(response.rect.left() + 11., response.rect.center().y),
+                    vec2(12., 12.),
+                );
+                ui.painter()
+                    .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
+                ui.painter().rect_stroke(
+                    swatch,
+                    2.,
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                    egui::StrokeKind::Outside,
+                );
+                if response.clicked() {
+                    *tint = rgb;
+                }
+            }
+        });
+    }
+}
+
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
@@ -774,9 +832,6 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable
             }
         }
         _ => optical_controls(ui, p, &defaults, measured, enable_rgb),
-    }
-    if p.refractive() {
-        material(ui, p, &defaults, nm, enable_rgb);
     }
 }
 fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
@@ -932,18 +987,6 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
             }
         });
     }
-    if p.spectra.bulk[0].is_none() {
-        let low = p.min_index_offset();
-        reset_field(
-            ui,
-            "Index offset",
-            &mut p.index_offset,
-            0.,
-            low..=0.1,
-            "",
-            0.0001,
-        );
-    }
     if p.spectra.bulk[0].is_none() && p.glass == catalog::CUSTOM {
         reset_field(
             ui,
@@ -966,6 +1009,19 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
     } else if p.spectra.bulk[0].is_none() && p.glass == catalog::AGED {
         ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
     }
+    // Re-evaluate after editing n or Abbe, including when the previous
+    // offset is no longer valid for this glass.
+    let low = p.min_index_offset();
+    reset_field(
+        ui,
+        "Index offset",
+        &mut p.index_offset,
+        0.,
+        low..=0.1,
+        "",
+        0.0001,
+    );
+    p.index_offset = p.index_offset.max(low);
     value(
         ui,
         &format!("Index · {nm:.0} nm"),
@@ -1033,10 +1089,7 @@ fn tint(
                     .clicked()
                     && !p.light.spectral
                 {
-                    if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
-                        p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
-                    }
-                    p.light.spectral = true;
+                    enable_spectrum(p);
                     *enable_rgb = true;
                 }
             });
@@ -1052,45 +1105,7 @@ fn tint(
                 )
                 .on_hover_text("Edited in Full-Field Spectrum drawer");
             }
-            let gap = ui.spacing().item_spacing.x;
-            let columns = if ui.available_width() >= 4. * 72. + 3. * gap {
-                4
-            } else {
-                3
-            };
-            let width = (ui.available_width() + gap) / columns as f32 - gap;
-            for row in GEL_PRESETS.chunks(columns) {
-                ui.horizontal(|ui| {
-                    for &(name, rgb) in row {
-                        let [r, g, b] = rgb;
-                        let selected = p.light.tint == rgb;
-                        let mut button =
-                            egui::Button::new(egui::RichText::new(format!("   {name}")).small())
-                                .min_size(vec2(width, ui.spacing().interact_size.y))
-                                .fill(ui.visuals().faint_bg_color);
-                        if selected {
-                            button =
-                                button.stroke(Stroke::new(1.5, ui.visuals().strong_text_color()));
-                        }
-                        let response = ui.add(button);
-                        let swatch = Rect::from_center_size(
-                            egui::pos2(response.rect.left() + 11., response.rect.center().y),
-                            vec2(12., 12.),
-                        );
-                        ui.painter()
-                            .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
-                        ui.painter().rect_stroke(
-                            swatch,
-                            2.,
-                            ui.visuals().widgets.noninteractive.bg_stroke,
-                            egui::StrokeKind::Outside,
-                        );
-                        if response.clicked() {
-                            p.light.tint = rgb;
-                        }
-                    }
-                });
-            }
+            tint_swatches(ui, &mut p.light.tint);
         },
     );
 }
@@ -1582,8 +1597,8 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
                 glass: before,
                 ..p.clone()
             };
-            p.light.nd = prev.ior(587.56);
-            p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
+            p.light.nd = prev.base_index(587.56);
+            p.light.abbe = (p.light.nd - 1.) / (prev.base_index(486.1) - prev.base_index(656.3));
         } else if p.glass == catalog::AGED {
             p.light.tint = AGED_TINT;
         } else if before == catalog::AGED && p.light.tint == AGED_TINT {
@@ -1602,11 +1617,48 @@ pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part, nm: f64) {
     let name = if p.lens.is_some() { "Glass 1" } else { "Glass" };
     catalog::select(ui, &mut p.glass, true, name);
     apply_glass_choice(p, before);
+    p.index_offset = p.index_offset.max(p.min_index_offset());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_glass_preserves_offset_once() {
+        let mut p = Part::new(Thick, 100.);
+        p.index_offset = 0.05;
+        let index = p.ior(587.56);
+        let before = p.glass;
+        p.glass = catalog::CUSTOM;
+        apply_glass_choice(&mut p, before);
+        assert!((p.ior(587.56) - index).abs() < 1e-10);
+        assert_eq!(p.index_offset, 0.05);
+    }
+
+    #[test]
+    fn editing_custom_glass_keeps_one_accessible_material_editor_and_reloadable_layout() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut b = Bench::default();
+        let mut part = Part::new(Thick, 160.);
+        part.glass = catalog::CUSTOM;
+        part.light.nd = 1.05;
+        part.light.abbe = 50.;
+        part.index_offset = -0.1;
+        b.project.scene[1] = part;
+        let mut h = Harness::builder()
+            .with_size(vec2(380., 2500.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, b: &mut Bench| b.inspector(ui), b);
+        h.run_steps(3);
+        h.get_by_label("Water");
+        h.get_by_label("Selected component");
+        let p = &h.state().project;
+        assert!(p.scene[1].ior(780.) >= 1.);
+        let bytes = serde_json::to_vec_pretty(p).unwrap();
+        let loaded = Project::decode(&bytes).unwrap();
+        assert_eq!(loaded.scene[1].index_offset, p.scene[1].index_offset);
+    }
 
     #[test]
     fn glass_choice_preserves_custom_tint_and_toggles_aged_preset() {
