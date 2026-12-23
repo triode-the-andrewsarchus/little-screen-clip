@@ -246,7 +246,13 @@ impl Part {
             Mirror => "Curved mirror",
             Retroreflector => "Retroreflector",
             Flat => "Plane mirror",
-            Slab if self.crystal.is_some() => "Uniaxial crystal",
+            Slab if self.crystal.is_some() => {
+                if self.crystal.is_some_and(|c| c.material.is_biaxial()) {
+                    "Biaxial crystal"
+                } else {
+                    "Uniaxial crystal"
+                }
+            }
             Slab => "Glass block",
             Filter => "Color filter",
             Slide => "Photo slide",

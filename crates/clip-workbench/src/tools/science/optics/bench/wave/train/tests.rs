@@ -91,6 +91,7 @@ fn coherent_plate_replaces_air_and_shifted_input_face_invalidates_cache() {
             ordinary: 1.5,
             extraordinary: 1.6,
         },
+        ..Default::default()
     });
     let mut cache = PrefixCache::default();
     let mut prev = None;

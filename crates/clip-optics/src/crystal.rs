@@ -1,13 +1,14 @@
-//! Lossless uniaxial plates in air. Tangential wave vector, E and H are
-//! continuous at each plane boundary. Each channel carries unit normal
-//! Poynting flux, so the real scattering matrix conserves the sum of powers.
-//! See Weidlich & Wilkie, "Realistic rendering of birefringency in
-//! uniaxial crystals" (2008). Optical activity is omitted.
+//! Lossless uniaxial and biaxial plates in air. Tangential wave vector, E and H
+//! are continuous at each plane boundary. Each channel carries unit normal
+//! Poynting flux, so the scattering matrix conserves the sum of powers.
+//! Uniaxial mode solves follow Weidlich & Wilkie (2008); biaxial crystals use
+//! a 4x4 Berreman propagation solver. Optical activity is omitted.
+mod biaxial;
 mod coherent;
 mod film;
 mod ray;
 use crate::{C, field::jones::reference};
-use nalgebra::{Matrix4, Vector3, Vector4};
+use nalgebra::{Matrix3, Matrix4, Vector3, Vector4};
 pub use ray::Arm;
 use serde::{Deserialize, Serialize};
 type V = Vector3<f64>;
@@ -18,9 +19,52 @@ pub enum Material {
     Calcite,
     Quartz,
     Constant { ordinary: f64, extraordinary: f64 },
+    Ktp,
+    Aragonite,
+    Topaz,
+    Mica,
+    Biaxial { nx: f64, ny: f64, nz: f64 },
 }
 
 impl Material {
+    pub fn is_biaxial(self) -> bool {
+        matches!(
+            self,
+            Self::Ktp | Self::Aragonite | Self::Topaz | Self::Mica | Self::Biaxial { .. }
+        )
+    }
+
+    /// Principal refractive indices `[nx, ny, nz]` at wavelength `nm`.
+    /// - Calcite & SiO2 quartz: Ghosh (1999), DOI 10.1016/S0030-4018(99)00091-7.
+    /// - KTP (KTiOPO4): Kato & Takaoka (2002), Appl. Opt. 41, 5040-5044.
+    /// - Aragonite, Topaz, and Muscovite Mica: standard D-line (589.3 nm) principal values.
+    pub fn principal_indices(self, nm: f64) -> Option<[f64; 3]> {
+        let l2 = (nm * 1e-3).powi(2);
+        let ktp = |[a, b, c, d, e]: [f64; 5]| (a + b / (l2 - c) + d / (l2 - e)).sqrt();
+        match self {
+            Self::Calcite | Self::Quartz | Self::Constant { .. } => {
+                let [no, ne] = self.indices(nm)?;
+                Some([no, no, ne])
+            }
+            Self::Ktp if (380.0..=3540.).contains(&nm) => Some([
+                ktp([3.29100, 0.04140, 0.03978, 9.35522, 31.45571]),
+                ktp([3.45018, 0.04341, 0.04597, 16.98825, 39.43799]),
+                ktp([4.59423, 0.06206, 0.04763, 110.80672, 86.12171]),
+            ]),
+            Self::Aragonite if (380.0..=2500.).contains(&nm) => Some([1.530, 1.681, 1.686]),
+            Self::Topaz if (380.0..=2500.).contains(&nm) => Some([1.607, 1.610, 1.618]),
+            Self::Mica if (380.0..=2500.).contains(&nm) => Some([1.560, 1.594, 1.598]),
+            Self::Biaxial { nx, ny, nz } => {
+                let indices = [nx, ny, nz];
+                indices
+                    .iter()
+                    .all(|v| (1.0..=4.).contains(v))
+                    .then_some(indices)
+            }
+            _ => None,
+        }
+    }
+
     /// Dispersion at room temperature from Ghosh (1999), DOI
     /// 10.1016/S0030-4018(99)00091-7. Sellmeier coefficients from the
     /// CC0 refractiveindex.info database, CaCO3 and SiO2, Ghosh-o/e.
@@ -57,6 +101,8 @@ pub struct Crystal {
     axis: V,
     ordinary: f64,
     extraordinary: f64,
+    tensor: Matrix3<f64>,
+    biaxial: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -136,12 +182,37 @@ fn evanescent_air_modes(n: V, tangent: V, c2: f64) -> [Wave; 2] {
 
 impl Crystal {
     pub fn new(material: Material, nm: f64, axis: V) -> Option<Self> {
-        let [ordinary, extraordinary] = material.indices(nm)?;
+        let z = axis.try_normalize(1e-12)?;
+        let x = reference(z);
+        let y = z.cross(&x);
+        Self::from_basis(material, nm, Matrix3::from_columns(&[x, y, z]))
+    }
+
+    pub fn from_basis(material: Material, nm: f64, basis: Matrix3<f64>) -> Option<Self> {
+        let [nx, ny, nz] = material.principal_indices(nm)?;
+        if !basis.iter().all(|v| v.is_finite())
+            || (basis.transpose() * basis - Matrix3::identity()).norm() > 1e-4
+        {
+            return None;
+        }
+        let z = basis.column(2).try_normalize(1e-12)?;
+        let x = basis.column(0).try_normalize(1e-12)?;
+        let y = z.cross(&x).try_normalize(1e-12)?;
+        let x = y.cross(&z);
+        let rot = Matrix3::from_columns(&[x, y, z]);
+        let diag = Matrix3::from_diagonal(&V::new(nx * nx, ny * ny, nz * nz));
+        let tensor = rot * diag * rot.transpose();
         Some(Self {
-            axis: axis.try_normalize(1e-12)?,
-            ordinary,
-            extraordinary,
+            axis: z,
+            ordinary: nx,
+            extraordinary: nz,
+            tensor,
+            biaxial: material.is_biaxial(),
         })
+    }
+
+    pub fn is_biaxial(self) -> bool {
+        self.biaxial
     }
 
     // The extraordinary wave surface is kᵀ M k = 1. The normal M k is
@@ -154,6 +225,14 @@ impl Crystal {
     }
 
     fn waves(self, n: V, u: V) -> [Wave; 2] {
+        if self.biaxial {
+            biaxial::waves_biaxial(&self.tensor, n, u)
+        } else {
+            self.waves_uniaxial(n, u)
+        }
+    }
+
+    fn waves_uniaxial(self, n: V, u: V) -> [Wave; 2] {
         let ordinary_dir = |k_re: V| {
             self.axis
                 .cross(&k_re)

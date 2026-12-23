@@ -78,6 +78,7 @@ fn calcite_prism_and_curved_thick_lens_split_o_and_e_beams_and_conserve_flux() {
     prism_scene[1].crystal = Some(Plate {
         material: Material::Calcite,
         axis_deg: 90.,
+        ..Default::default()
     });
     assert!(prism_scene[1].valid_dims());
     let mut prism_proj = super::super::Project::default();
@@ -121,6 +122,7 @@ fn calcite_prism_and_curved_thick_lens_split_o_and_e_beams_and_conserve_flux() {
     lens_scene[1].crystal = Some(Plate {
         material: Material::Calcite,
         axis_deg: 90.,
+        ..Default::default()
     });
     assert!(lens_scene[1].valid_dims());
     let mut lens_proj = super::super::Project::default();
@@ -193,5 +195,67 @@ fn coated_calcite_slab_reduces_reflection_and_conserves_flux() {
     assert!(
         r_coat < r_bare * 0.45,
         "expected coated calcite reflection reduction: bare={r_bare} coat={r_coat}"
+    );
+}
+
+#[test]
+fn biaxial_aragonite_splits_rays_out_of_plane_and_presets_load() {
+    // 1) Calcite prism (2, 19) & Biaxial aragonite (2, 20) presets build, encode/decode, and split.
+    let prism_proj = presets::make(2, 19);
+    assert_eq!(prism_proj.scene[1].name(), "Crystal prism");
+    let bia_proj = presets::make(2, 20);
+    assert_eq!(bia_proj.scene[1].name(), "Biaxial crystal");
+    for proj in [&prism_proj, &bia_proj] {
+        assert!(proj.scene.iter().all(|p| p.valid_dims()));
+        let bytes = serde_json::to_vec(proj).unwrap();
+        assert!(super::super::Project::decode(&bytes).is_ok());
+
+        let mut p = Path::launch(&proj.scene[0], proj.scene[0].launch(0.), 0., proj.nm);
+        p.mode = Mode::Enumerate;
+        let mut total = 0.;
+        let mut plate_hits = vec![];
+        trace::walk(
+            &proj.scene,
+            p,
+            proj.nm,
+            |_| {},
+            |end, end_p| {
+                if let End::Plate(_) = end {
+                    plate_hits.push((end_p.ray.p.y, end_p.light));
+                }
+                total += end_p.light.i;
+            },
+        );
+        assert!((total - 1.).abs() < 1e-4, "total={total}");
+        assert!(
+            plate_hits.len() >= 2,
+            "expected two polarized hits: {plate_hits:?}"
+        );
+        plate_hits.sort_by(|a, b| b.1.i.total_cmp(&a.1.i));
+        assert!(
+            plate_hits[0].1.i > 0.3 && plate_hits[1].1.i > 0.3,
+            "expected two main split beams: {plate_hits:?}"
+        );
+        assert!(
+            (plate_hits[0].0 - plate_hits[1].0).abs() > 0.25,
+            "expected spatial separation on detector: {plate_hits:?}"
+        );
+    }
+
+    // 2) Verify 3D out-of-plane walk-off in the tilted + rolled biaxial aragonite crystal.
+    let part = &bia_proj.scene[1];
+    let n = part.axis().push(0.);
+    let contact = Contact::new(part, bia_proj.nm, n, n, None).unwrap();
+    let arms = contact
+        .arms(Stokes {
+            i: 1.,
+            q: 0.,
+            u: 0.,
+            v: 0.,
+        })
+        .unwrap();
+    assert!(
+        arms[1].direction.z.abs() > 1e-3 || arms[2].direction.z.abs() > 1e-3,
+        "expected out-of-plane 3D walk-off in rotated biaxial aragonite: {arms:?}"
     );
 }

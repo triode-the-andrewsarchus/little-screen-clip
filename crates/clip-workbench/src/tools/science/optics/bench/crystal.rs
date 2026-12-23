@@ -18,6 +18,12 @@ pub(super) struct Plate {
     pub material: Material,
     /// Measured from the block normal toward the bench tangent.
     pub axis_deg: f64,
+    /// Out-of-plane tilt toward +z (normal to the bench plane), in degrees (-90..=90).
+    #[serde(default)]
+    pub tilt_deg: f64,
+    /// Roll of x/y principal axes around the tilted z axis, in degrees (-180..=180).
+    #[serde(default)]
+    pub roll_deg: f64,
 }
 
 impl Default for Plate {
@@ -25,26 +31,50 @@ impl Default for Plate {
         Self {
             material: Material::Calcite,
             axis_deg: 42.,
+            tilt_deg: 0.,
+            roll_deg: 0.,
         }
     }
 }
 
 impl Plate {
     pub fn valid(self) -> bool {
-        self.axis_deg.abs() <= 180. && self.material.indices(550.).is_some()
+        self.axis_deg.abs() <= 180.
+            && self.tilt_deg.abs() <= 90.
+            && self.roll_deg.abs() <= 180.
+            && self.material.principal_indices(550.).is_some()
+    }
+
+    pub fn basis(self, p: &Part) -> nalgebra::Matrix3<f64> {
+        let (sa, ca) = self.axis_deg.to_radians().sin_cos();
+        let (st, ct) = self.tilt_deg.to_radians().sin_cos();
+        let z_ax = (p.axis() * (ca * ct) + p.tangent() * (sa * ct))
+            .push(st)
+            .normalize();
+        let y0 = if ct.abs() > 1e-6 {
+            Vec3::new(-z_ax.y, z_ax.x, 0.).normalize()
+        } else {
+            p.tangent().push(0.)
+        };
+        let x0 = y0.cross(&z_ax);
+        let (sr, cr) = self.roll_deg.to_radians().sin_cos();
+        let x = x0 * cr + y0 * sr;
+        let y = y0 * cr - x0 * sr;
+        nalgebra::Matrix3::from_columns(&[x, y, z_ax])
     }
 
     pub fn axis(self, p: &Part) -> Vec3 {
-        let (s, c) = self.axis_deg.to_radians().sin_cos();
-        (p.axis() * c + p.tangent() * s).push(0.)
+        self.basis(p).column(2).into_owned()
     }
 
     pub fn medium(self, p: &Part, nm: f64) -> Option<Crystal> {
-        Crystal::new(self.material, nm, self.axis(p))
+        Crystal::from_basis(self.material, nm, self.basis(p))
     }
 
     pub fn mean_index(self, nm: f64) -> Option<f64> {
-        self.material.indices(nm).map(|[o, e]| 0.5 * (o + e))
+        self.material
+            .principal_indices(nm)
+            .map(|[nx, ny, nz]| (nx + ny + nz) / 3.)
     }
 }
 

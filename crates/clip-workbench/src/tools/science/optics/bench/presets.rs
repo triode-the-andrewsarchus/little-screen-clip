@@ -66,6 +66,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Double image",
             "Photoelastic hole",
             "Polarization split focus",
+            "Calcite prism",
+            "Biaxial aragonite",
         ],
     ),
     (
@@ -153,6 +155,16 @@ pub(super) fn make(group: usize, i: usize) -> Project {
                 plate.light.stress = Some(Default::default());
             }
         }
+        2 if i == 19 => {
+            project.rgb = false;
+            project.nm = 589.3;
+            calcite_prism(s);
+        }
+        2 if i == 20 => {
+            project.rgb = false;
+            project.nm = 589.3;
+            biaxial_aragonite(s);
+        }
         2 if i >= 15 => {
             project.rgb = false;
             project.nm = 589.3;
@@ -239,6 +251,12 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         }
         SPLIT_SPOT => {
             "Open the Jones pupil. A gradient retarder splits the focal spot. Rotate the analyzer to +45° or −45° to isolate each image."
+        }
+        (2, 19) => {
+            "A 26° calcite prism splitting unpolarized light into orthogonally polarized ordinary and extraordinary refracted beams"
+        }
+        (2, 20) => {
+            "A 3D-tilted biaxial aragonite slab (nₓ 1.530, nᵧ 1.681, n_z 1.686) showing double refraction and out-of-plane walk-off"
         }
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",
@@ -485,6 +503,37 @@ fn crystal(s: &mut Vec<Part>, photo: bool) {
     let p = add(s, Slab, if photo { 220. } else { 90. });
     p.crystal = Some(Default::default());
     p.thick = if photo { 32. } else { 48. };
+}
+
+fn calcite_prism(s: &mut Vec<Part>) {
+    s.truncate(1);
+    s[0].limits.threshold = 1e-7;
+    s[0].emission = Emission::SingleRay;
+    s[0].light.power = 1.;
+    let p = add(s, Prism, 90.);
+    p.apex = 26.;
+    p.crystal = Some(super::crystal::Plate {
+        material: clip_optics::crystal::Material::Calcite,
+        axis_deg: 90.,
+        ..Default::default()
+    });
+    add(s, Plate, 210.);
+}
+
+fn biaxial_aragonite(s: &mut Vec<Part>) {
+    s.truncate(1);
+    s[0].limits.threshold = 1e-7;
+    s[0].emission = Emission::SingleRay;
+    s[0].light.power = 1.;
+    let p = add(s, Slab, 90.);
+    p.thick = 48.;
+    p.crystal = Some(super::crystal::Plate {
+        material: clip_optics::crystal::Material::Aragonite,
+        axis_deg: 42.,
+        tilt_deg: 15.,
+        roll_deg: 65.,
+    });
+    add(s, Plate, 160.);
 }
 
 fn reflection(s: &mut Vec<Part>, i: usize, nm: f64) {

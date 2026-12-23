@@ -245,3 +245,140 @@ fn coated_isotropic_crystal_matches_fresnel_layers_exactly_and_ar_reduces_calcit
         "non-passive coated cavity: {max_gain}"
     );
 }
+
+#[test]
+fn biaxial_solver_matches_uniaxial_across_orientations_and_obliquities() {
+    use nalgebra::Matrix3;
+    for mat in [Material::Calcite, Material::Quartz] {
+        let [no, ne] = mat.indices(589.3).unwrap();
+        let axes = [
+            V::x(),
+            V::y(),
+            V::z(),
+            V::new(0.4, -0.7, 0.59).normalize(),
+            V::new(-0.2, 0.3, 0.93).normalize(),
+        ];
+        for axis in axes {
+            let uni = Crystal::new(mat, 589.3, axis).unwrap();
+            let x = reference(axis);
+            let y = axis.cross(&x);
+            let bia = Crystal::from_basis(
+                Material::Biaxial {
+                    nx: no,
+                    ny: no,
+                    nz: ne,
+                },
+                589.3,
+                Matrix3::from_columns(&[x, y, axis]),
+            )
+            .unwrap();
+            assert!(bia.is_biaxial());
+            for (n, u) in [
+                (V::x(), V::zeros()),
+                (V::x(), V::new(0., 0.35, -0.25)),
+                (V::y(), V::new(0.42, 0., 0.51)),
+                (axis, V::zeros()),
+                (
+                    V::new(0.6, 0.8, 0.).normalize(),
+                    V::new(-0.8, 0.6, 0.) * 0.72,
+                ),
+            ] {
+                let mut wu = uni.waves(n, u);
+                let mut wb = bia.waves(n, u);
+                wu.sort_by(|a, b| a.k.norm_squared().total_cmp(&b.k.norm_squared()));
+                wb.sort_by(|a, b| a.k.norm_squared().total_cmp(&b.k.norm_squared()));
+                for (a, b) in wu.iter().zip(&wb) {
+                    assert_eq!(a.propagating, b.propagating);
+                    assert!(
+                        (a.k - b.k).norm() < 1e-10,
+                        "k mismatch for {mat:?}: {} vs {}",
+                        a.k,
+                        b.k
+                    );
+                    assert!(
+                        (a.ray - b.ray).norm() < 1e-10,
+                        "ray mismatch for {mat:?}: {} vs {}",
+                        a.ray,
+                        b.ray
+                    );
+                }
+
+                // Air-side reflection & slab transmission matrices must match to < 1e-10.
+                let fu = uni.face(n, u).unwrap();
+                let fb = bia.face(n, u).unwrap();
+                let ru = fu.ports.fixed_view::<2, 2>(0, 0);
+                let rb = fb.ports.fixed_view::<2, 2>(0, 0);
+                assert!((ru - rb).norm() < 1e-10, "R mismatch: {ru} vs {rb}");
+
+                let tu = uni.transmission_coated(n, u, 8.5, &[], 589.3).unwrap();
+                let tb = bia.transmission_coated(n, u, 8.5, &[], 589.3).unwrap();
+                assert!((tu - tb).norm() < 1e-10, "T mismatch: {tu} vs {tb}");
+            }
+        }
+    }
+}
+
+#[test]
+fn biaxial_aragonite_and_ktp_conserve_flux_including_optic_axis_and_tir() {
+    use nalgebra::Rotation3;
+    // Rotate crystal axes into an arbitrary 3D orientation (yaw, pitch, roll).
+    let basis = Rotation3::from_euler_angles(0.37, -0.52, 0.81).into_inner();
+    for mat in [
+        Material::Ktp,
+        Material::Aragonite,
+        Material::Topaz,
+        Material::Mica,
+    ] {
+        let [nx, ny, nz] = mat.principal_indices(532.0).unwrap();
+        assert!(nx <= ny && ny <= nz);
+        let c = Crystal::from_basis(mat, 532.0, basis).unwrap();
+        for (n, u) in [
+            (V::x(), V::zeros()),
+            (V::x(), V::new(0., 0.45, -0.35)),
+            (V::y(), V::new(-0.5, 0., 0.6)),
+        ] {
+            let f = c.face(n, u).unwrap();
+            assert!(
+                (f.ports.adjoint() * f.ports - Matrix4::identity()).norm() < 1e-10,
+                "unitarity failed for {mat:?}"
+            );
+            // Generic oblique propagation in biaxial crystal exhibits two distinct walk-off rays.
+            if u.norm() > 0.1 {
+                assert!(
+                    (f.inner[0].k - f.inner[1].k).norm() > 1e-4,
+                    "{mat:?} split collapsed"
+                );
+            }
+        }
+    }
+
+    // Optic-axis incidence in aragonite: k aligned along primary optic axis in x-z plane
+    // where n_eff == ny for both orthogonal D polarizations (conical refraction degeneracy).
+    let [nx, ny, nz] = Material::Aragonite.principal_indices(589.3).unwrap();
+    let sin2 = (nx.powi(-2) - ny.powi(-2)) / (nx.powi(-2) - nz.powi(-2));
+    let omega = V::new(sin2.sqrt(), 0., (1. - sin2).sqrt());
+    let aragonite = Crystal::from_basis(Material::Aragonite, 589.3, Matrix3::identity()).unwrap();
+    let optic_waves = aragonite.waves(omega, V::zeros());
+    assert!(optic_waves[0].propagating && optic_waves[1].propagating);
+    assert!((optic_waves[0].k.norm() - ny).abs() < 1e-8);
+    assert!((optic_waves[1].k.norm() - ny).abs() < 1e-8);
+    let optic_face = aragonite.face(omega, V::zeros()).unwrap();
+    assert!((optic_face.ports.adjoint() * optic_face.ports - Matrix4::identity()).norm() < 1e-10);
+
+    // Crystal-to-air TIR and single-mode cutoff in aragonite (`nx = 1.530, nz = 1.686`):
+    // - `|u| = 1.25 < nx`: both crystal modes propagate and experience 2x2 unitary TIR at air.
+    let tir_both = aragonite.face(V::x(), V::y() * 1.25).unwrap();
+    assert!(tir_both.inner[0].propagating && tir_both.inner[1].propagating);
+    let r_cryst = tir_both.ports.fixed_view::<2, 2>(2, 2);
+    assert!((r_cryst.adjoint() * r_cryst - nalgebra::Matrix2::identity()).norm() < 1e-10);
+
+    // - `nx < |u| = 1.60 < nz`: fast mode is evanescent or slow mode propagates; single
+    //   propagating crystal channel reflects with unit flux back into the crystal.
+    let partial = aragonite.face(V::x(), V::y() * 1.60).unwrap();
+    assert!(partial.inner[0].propagating && !partial.inner[1].propagating);
+    assert!((partial.ports[(2, 2)].norm_sqr() - 1.).abs() < 1e-10);
+
+    // - `|u| = 1.75 > nz`: both crystal eigenwaves become evanescent.
+    let full = aragonite.face(V::x(), V::y() * 1.75).unwrap();
+    assert!(!full.inner[0].propagating && !full.inner[1].propagating);
+}
