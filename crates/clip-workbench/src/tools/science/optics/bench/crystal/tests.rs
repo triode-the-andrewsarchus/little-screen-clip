@@ -5,6 +5,38 @@ use super::super::{
 use super::*;
 
 #[test]
+fn direct_mode_preserves_total_internal_reflection() {
+    for material in [Material::Calcite, Material::Aragonite] {
+        let mut slab = Part::new(super::super::Kind::Slab, 30.);
+        slab.crystal = Some(Plate {
+            material,
+            ..Plate::default()
+        });
+        let light = Stokes {
+            i: 1.,
+            q: 0.,
+            u: 0.,
+            v: 0.,
+        };
+        let entry = Contact::new(&slab, 550., Vec3::x(), Vec3::x(), None).unwrap();
+        for arm in entry.branch(light, Mode::Direct, 0., 0).unwrap() {
+            let oblique = Vec3::new(0.5, 0.75_f64.sqrt(), 0.);
+            let exit = Contact::new(&slab, 550., arm.out.direction, oblique, arm.transit).unwrap();
+            let outgoing = exit
+                .branch(arm.out.light, Mode::Direct, 0., 1)
+                .unwrap()
+                .collect::<Vec<_>>();
+            assert!(outgoing.iter().all(|ray| ray.reflected));
+            let power = outgoing.iter().map(|ray| ray.out.light.i).sum::<f64>();
+            assert!(
+                (power - arm.out.light.i).abs() < 1e-8,
+                "{material:?}: {power}"
+            );
+        }
+    }
+}
+
+#[test]
 fn split_section_rays_have_the_analytic_displacement_and_conserve_energy_through_many_bounces() {
     let p = presets::make(2, 15);
     let source = &p.scene[0];

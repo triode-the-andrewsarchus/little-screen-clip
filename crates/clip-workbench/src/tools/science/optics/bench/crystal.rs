@@ -158,12 +158,13 @@ impl Contact {
                 .cmp(&reflected(b))
                 .then(b.probability.total_cmp(&a.probability))
         });
+        let total_reflection = self.input.is_some() && 1. - self.tangent.norm_squared() <= 1e-14;
         let mut pick = random(sample, depth, 0);
         Some(arms.into_iter().filter_map(move |arm| {
             let reflect = reflected(&arm);
             let mut light = stokes(arm.stokes);
             match mode {
-                Mode::Direct if reflect => return None,
+                Mode::Direct if reflect && !total_reflection => return None,
                 Mode::Sample => {
                     let previous = pick;
                     pick -= arm.probability;
