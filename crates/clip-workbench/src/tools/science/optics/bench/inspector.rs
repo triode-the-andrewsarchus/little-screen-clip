@@ -1709,7 +1709,7 @@ mod film_controls_tests {
     use egui_kittest::{Harness, kittest::Queryable};
 
     #[test]
-    fn apply_all_in_section_mode_includes_gradient_glass_and_skips_crystals() {
+    fn apply_all_in_section_mode_includes_gradient_glass_and_crystals() {
         let mut b = Bench::default();
         b.project.scene[1] = Part::new(Slab, 80.);
         b.project.scene.push(Part::new(Grin, 140.));
@@ -1730,6 +1730,6 @@ mod film_controls_tests {
         let scene = &h.state().project.scene;
         assert_ne!(scene[1].film, imaging::Stack::default());
         assert_eq!(scene[1].film, scene[3].film);
-        assert_eq!(scene[4].film, imaging::Stack::default());
+        assert_eq!(scene[1].film, scene[4].film);
     }
 }

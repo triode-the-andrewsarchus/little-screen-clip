@@ -62,6 +62,19 @@ impl Stack {
     pub(in super::super) fn coated(&self) -> bool {
         self.count > 0
     }
+    pub(in super::super) fn to_layers(&self) -> [Layer; 6] {
+        std::array::from_fn(|i| {
+            if i < self.count {
+                let [n, thickness_nm] = self.layers[i];
+                Layer {
+                    index: C::new(n, self.extinction[i]),
+                    thickness_nm,
+                }
+            } else {
+                Layer::default()
+            }
+        })
+    }
     pub fn valid(&self) -> bool {
         self.count <= 6
             && self.extinction.iter().all(|k| (0.0..=20.).contains(k))
@@ -72,7 +85,11 @@ impl Stack {
     }
     fn presets(&mut self, ui: &mut Ui, part: &mut Part, nm: f64) -> bool {
         let mut apply_all = false;
-        let substrate = (!part.reflector()).then(|| part.ior(nm));
+        let substrate = (!part.reflector()).then(|| {
+            part.crystal
+                .and_then(|c| c.mean_index(nm))
+                .unwrap_or_else(|| part.ior(nm))
+        });
         let curves = &mut part.spectra.layers;
         let def = Self::default();
         ui.horizontal_wrapped(|ui| {
@@ -111,7 +128,7 @@ impl Stack {
                 apply_all = ui
                     .button("Apply to all glass")
                     .on_hover_text(
-                        "Copy this stack to all isotropic glass surfaces, including gradient glass",
+                        "Copy this stack to all refractive surfaces, including gradient glass and crystals",
                     )
                     .clicked();
             }

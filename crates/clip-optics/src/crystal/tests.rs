@@ -132,3 +132,116 @@ fn total_internal_reflection_conserves_flux_including_partial_mode_conversion_an
         );
     }
 }
+
+#[test]
+fn coated_isotropic_crystal_matches_fresnel_layers_exactly_and_ar_reduces_calcite_reflection() {
+    use crate::fresnel::layers::{self, Layer};
+    let n_glass = 1.52;
+    let iso = Crystal::new(
+        Material::Constant {
+            ordinary: n_glass,
+            extraordinary: n_glass,
+        },
+        550.,
+        V::new(0.4, 0.7, 0.2),
+    )
+    .unwrap();
+    let stacks = [
+        [
+            Layer {
+                index: C::from(1.38),
+                thickness_nm: 99.64,
+            },
+            Layer::default(),
+        ],
+        [
+            Layer {
+                index: C::from(1.38),
+                thickness_nm: 95.0,
+            },
+            Layer {
+                index: C::from(2.05),
+                thickness_nm: 67.0,
+            },
+        ],
+        [
+            Layer {
+                index: C::new(0.43, 3.2),
+                thickness_nm: 19.0,
+            },
+            Layer::default(),
+        ],
+    ];
+    for (idx, stack) in stacks.iter().enumerate() {
+        for cos in [1.0_f64, 0.78, 0.45] {
+            let sin = (1. - cos * cos).sqrt();
+            let u = V::y() * sin;
+            let f = iso.face_coated(V::x(), u, stack, 550.).unwrap();
+            let resp = layers::solve(1.0, C::from(n_glass), *stack, cos, 550.);
+            let [a_s, o_s, e_s] = f.separate(None, [1., 1., 0., 0.]);
+            let [a_p, o_p, e_p] = f.separate(None, [1., -1., 0., 0.]);
+            let r_s = resp.ports.r[0].norm_sqr();
+            let t_s = resp.ports.t[0].norm_sqr();
+            let r_p = resp.ports.r[1].norm_sqr();
+            let t_p = resp.ports.t[1].norm_sqr();
+            assert!(
+                (a_s.stokes[0] - r_s).abs() < 1e-10
+                    && ((o_s.stokes[0] + e_s.stokes[0]) - t_s).abs() < 1e-10,
+                "stack={idx} cos={cos}: crystal S=({}, {}) vs layers=({r_s}, {t_s})",
+                a_s.stokes[0],
+                o_s.stokes[0] + e_s.stokes[0]
+            );
+            assert!(
+                (a_p.stokes[0] - r_p).abs() < 1e-10
+                    && ((o_p.stokes[0] + e_p.stokes[0]) - t_p).abs() < 1e-10,
+                "stack={idx} cos={cos}: crystal P=({}, {}) vs layers=({r_p}, {t_p})",
+                a_p.stokes[0],
+                o_p.stokes[0] + e_p.stokes[0]
+            );
+            if idx < 2 {
+                assert!((f.ports.adjoint() * f.ports - Matrix4::identity()).norm() < 1e-10);
+            } else {
+                // Absorbing lossy coating stays passive.
+                assert!(a_s.stokes[0] + o_s.stokes[0] + e_s.stokes[0] < 0.99);
+            }
+        }
+    }
+
+    // Calcite with quarter-wave MgF2 coating reduces bare reflection cleanly.
+    let calcite = plate(V::x() + V::y());
+    let bare = calcite.face(V::x(), V::zeros()).unwrap();
+    let ar = [Layer {
+        index: C::from(1.38),
+        thickness_nm: 550. / (4. * 1.38),
+    }];
+    let coated = calcite.face_coated(V::x(), V::zeros(), &ar, 550.).unwrap();
+    assert!((coated.ports.adjoint() * coated.ports - Matrix4::identity()).norm() < 1e-10);
+    let r_bare = bare.separate(None, [1., 0., 0., 0.])[0].stokes[0];
+    let r_coat = coated.separate(None, [1., 0., 0., 0.])[0].stokes[0];
+    assert!(r_coat < r_bare * 0.4, "bare={r_bare} coated={r_coat}");
+
+    // Coherent asymmetric-2-layer coated calcite cavity stays strictly passive/unitary at |T| <= 1.
+    let two = [
+        Layer {
+            index: C::from(1.38),
+            thickness_nm: 95.0,
+        },
+        Layer {
+            index: C::from(2.05),
+            thickness_nm: 67.0,
+        },
+    ];
+    let t = calcite
+        .transmission_coated(V::x(), V::y() * 0.25, 12.5, &two, 550.)
+        .unwrap();
+    let max_gain = (t.adjoint() * t)
+        .eigenvalues()
+        .unwrap()
+        .iter()
+        .map(|z| z.re)
+        .fold(0., f64::max);
+    assert!(
+        max_gain <= 1. + 1e-10,
+        "non-passive coated cavity: {max_gain}"
+    );
+}

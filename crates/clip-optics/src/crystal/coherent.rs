@@ -3,6 +3,7 @@ use super::{Crystal, Face, V};
 use crate::{
     C,
     field::{jones::Jones, phasor},
+    fresnel::layers::Layer,
 };
 use nalgebra::Matrix2;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,8 +27,20 @@ impl Crystal {
     /// From entrance to exit, including all coherent internal reflections
     /// in the two coupled channels. `waves` is thickness in vacuum wavelengths.
     pub fn transmission(self, n: V, tangent: V, waves: f64) -> Option<Matrix2<C>> {
-        let front = self.face(n, tangent)?;
-        let back = self.face(-n, tangent)?;
+        self.transmission_coated(n, tangent, waves, &[], 550.)
+    }
+
+    pub fn transmission_coated(
+        self,
+        n: V,
+        tangent: V,
+        waves: f64,
+        layers: &[Layer],
+        nm: f64,
+    ) -> Option<Matrix2<C>> {
+        let front = self.face_coated(n, tangent, layers, nm)?;
+        // Both faces point from air into the crystal, so `layers` keeps air-to-crystal order.
+        let back = self.face_coated(-n, tangent, layers, nm)?;
         let forward = front.phase(n, waves);
         let reverse = back.phase(-n, waves);
         let round_trip = front.block(2, 2) * reverse * back.block(2, 2) * forward;
@@ -45,9 +58,20 @@ impl Crystal {
         thickness_mm: f64,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
+        self.propagate_coated(field, thickness_mm, &[], cancel)
+    }
+
+    pub fn propagate_coated(
+        self,
+        field: &mut Jones,
+        thickness_mm: f64,
+        layers: &[Layer],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         if !thickness_mm.is_finite() || thickness_mm <= 0. {
             return Err("A crystal plate requires positive thickness.".into());
         }
+        let nm = field.grid().nm();
         let lambda = field.grid().wavelength_mm();
         let waves = thickness_mm / lambda;
         field.try_spectrum(|[fx, fy], [s, p]| {
@@ -59,7 +83,7 @@ impl Crystal {
                 return Ok([C::default(); 2]);
             }
             let t = self
-                .transmission(V::x(), u, waves)
+                .transmission_coated(V::x(), u, waves, layers, nm)
                 .ok_or("The crystal boundary is singular at this frequency.")?;
             Ok([t[(0, 0)] * s + t[(0, 1)] * p, t[(1, 0)] * s + t[(1, 1)] * p])
         })

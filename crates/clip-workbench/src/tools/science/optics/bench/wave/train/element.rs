@@ -250,7 +250,8 @@ fn crystal(
             notes.push(format!("Crystal shifts the extraordinary beam by {shift:.3} mm. Enlarge the padded window to avoid periodic copies."));
         }
     }
-    c.propagate(field, p.thick, cancel)?;
+    let layers = p.film_at(g.nm()).to_layers();
+    c.propagate_coated(field, p.thick, &layers, cancel)?;
     field.map(stop);
     notes.push("Crystal includes coherent internal reflections and stops at both faces. Internal clipping and optical activity are omitted.".into());
     Ok(())

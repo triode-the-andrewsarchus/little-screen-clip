@@ -4,6 +4,7 @@
 //! See Weidlich & Wilkie, "Realistic rendering of birefringency in
 //! uniaxial crystals" (2008). Optical activity is omitted.
 mod coherent;
+mod film;
 mod ray;
 use crate::{C, field::jones::reference};
 use nalgebra::{Matrix4, Vector3, Vector4};

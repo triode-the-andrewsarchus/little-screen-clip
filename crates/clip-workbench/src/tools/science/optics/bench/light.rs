@@ -112,7 +112,7 @@ impl Part {
         )
     }
     pub fn coatable(&self) -> bool {
-        self.refractive() && self.crystal.is_none()
+        self.refractive()
     }
     pub fn reflector(&self) -> bool {
         matches!(self.kind, Kind::Mirror | Kind::Flat | Kind::Retroreflector)

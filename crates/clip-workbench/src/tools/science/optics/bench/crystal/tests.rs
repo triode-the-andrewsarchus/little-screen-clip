@@ -153,3 +153,45 @@ fn calcite_prism_and_curved_thick_lens_split_o_and_e_beams_and_conserve_flux() {
         "expected distinct o/e focal planes: {crosses:?}"
     );
 }
+
+#[test]
+fn coated_calcite_slab_reduces_reflection_and_conserves_flux() {
+    let mut bare_scene = presets::make(2, 15);
+    let slab_idx = bare_scene
+        .scene
+        .iter()
+        .position(|p| p.crystal.is_some())
+        .unwrap();
+    let trace_refl = |scene: &[Part]| -> (f64, f64) {
+        let mut p = Path::launch(&scene[0], scene[0].launch(0.), 0., 550.);
+        p.mode = Mode::Enumerate;
+        let mut refl = 0.;
+        let mut total = 0.;
+        trace::walk(
+            scene,
+            p,
+            550.,
+            |_| {},
+            |_, end_p| {
+                total += end_p.light.i;
+                if end_p.ray.d.x < 0. {
+                    refl += end_p.light.i;
+                }
+            },
+        );
+        (refl, total)
+    };
+    let (r_bare, t_bare) = trace_refl(&bare_scene.scene);
+    assert!((t_bare - 1.).abs() < 1e-5);
+    bare_scene.scene[slab_idx].film = Default::default();
+    bare_scene.scene[slab_idx].film = serde_json::from_str(
+        r#"{"count":1,"layers":[[1.38,99.64],[1.7,80.88],[1.44,95.5],[2.05,67.07],[1.44,95.5],[2.05,67.07]]}"#,
+    )
+    .unwrap();
+    let (r_coat, t_coat) = trace_refl(&bare_scene.scene);
+    assert!((t_coat - 1.).abs() < 1e-5, "t_coat={t_coat}");
+    assert!(
+        r_coat < r_bare * 0.45,
+        "expected coated calcite reflection reduction: bare={r_bare} coat={r_coat}"
+    );
+}

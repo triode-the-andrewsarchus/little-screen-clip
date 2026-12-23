@@ -89,7 +89,7 @@ impl Part {
                 ),
             );
         }
-        ui.weak("Replaces isotropic glass & thin-film coatings. Clear uncoated faces in air; ray views add separated powers.");
+        ui.weak("Replaces isotropic glass. Supports thin-film coatings; ray views add separated powers.");
         true
     }
 }

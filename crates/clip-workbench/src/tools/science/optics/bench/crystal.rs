@@ -7,7 +7,10 @@ use super::{
     lens::Vec3,
     light::Stokes,
 };
-use clip_optics::crystal::{Arm, Crystal, Eigenwave, Material};
+use clip_optics::{
+    crystal::{Arm, Crystal, Eigenwave, Material},
+    fresnel::layers::Layer,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -39,6 +42,10 @@ impl Plate {
     pub fn medium(self, p: &Part, nm: f64) -> Option<Crystal> {
         Crystal::new(self.material, nm, self.axis(p))
     }
+
+    pub fn mean_index(self, nm: f64) -> Option<f64> {
+        self.material.indices(nm).map(|[o, e]| 0.5 * (o + e))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +60,8 @@ pub(super) struct Contact {
     normal: Vec3,
     tangent: Vec3,
     input: Option<Eigenwave>,
+    layers: [Layer; 6],
+    nm: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -90,13 +99,15 @@ impl Contact {
             normal,
             tangent,
             input: inside.map(|t| t.mode),
+            layers: p.film_at(nm).to_layers(),
+            nm,
         })
     }
 
     fn arms(self, s: Stokes) -> Option<[Arm; 3]> {
         Some(
             self.medium
-                .face(self.normal, self.tangent)?
+                .face_coated(self.normal, self.tangent, &self.layers, self.nm)?
                 .separate(self.input, [s.i, s.q, s.u, s.v]),
         )
     }

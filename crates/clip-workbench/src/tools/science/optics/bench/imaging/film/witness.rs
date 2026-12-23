@@ -101,7 +101,10 @@ impl Probe {
                 ..Boundary::mirror(p, cosine, nm)
             };
         }
-        let n = p.ior(nm);
+        let n = p
+            .crystal
+            .and_then(|c| c.mean_index(nm))
+            .unwrap_or_else(|| p.ior(nm));
         let media = if self.back { [n, 1.] } else { [1., n] };
         Boundary::new(media, cosine, s, nm)
     }
