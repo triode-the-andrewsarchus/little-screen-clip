@@ -78,6 +78,10 @@ fn surface(ui: &mut Ui, m: &mut Surface) {
 
 impl Editor {
     fn paint_controls(&mut self, ui: &mut Ui, d: &mut Design) {
+        let b = &mut self.brush;
+        if d.mode == Mode::Painted && !matches!(b.paint, Paint::State(_) | Paint::Restore) {
+            b.paint = Paint::State(b.saved_state);
+        }
         let count_summary = format!("{} strokes", d.marks.len());
         super::super::section(
             ui,
@@ -87,10 +91,6 @@ impl Editor {
             !d.marks.is_empty(),
             true,
             |ui| {
-                let b = &mut self.brush;
-                if d.mode == Mode::Painted && !matches!(b.paint, Paint::State(_) | Paint::Restore) {
-                    b.paint = Paint::State(b.saved_state);
-                }
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .selectable_label(matches!(b.paint, Paint::State(_)), "Polarization")
