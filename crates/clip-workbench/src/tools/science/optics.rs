@@ -50,6 +50,11 @@ impl Default for Optics {
     }
 }
 
+enum CameraPage {
+    Focus,
+    Diffraction,
+}
+
 struct Focus {
     image: f64,
     hyperfocal: f64,
@@ -153,61 +158,71 @@ impl Optics {
         }
     }
 
-    fn lens(&mut self, ui: &mut Ui) {
+    fn camera_controls(&mut self, ui: &mut Ui, page: CameraPage) {
         ui.spacing_mut().item_spacing.y = 6.;
-        let dirty = (self.focal - 50.).abs() > 1e-6
-            || (self.aperture - 2.8).abs() > 1e-6
-            || (self.distance - 3.).abs() > 1e-6
-            || (self.sensor - 36.).abs() > 1e-6
-            || (self.height - 24.).abs() > 1e-6
-            || (self.coc - 0.03).abs() > 1e-6
-            || (self.wavelength - 550.).abs() > 1e-6;
-        let summary = format!(
-            "{:.0} mm · f/{:.1} · {:.0}×{:.0} mm",
-            self.focal, self.aperture, self.sensor, self.height
-        );
-        section(
-            ui,
-            "optics-focus-inputs",
-            "Lens & sensor",
-            &summary,
-            dirty,
-            true,
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    self.sensor_presets(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Reset").clicked() {
-                            self.focal = 50.;
-                            self.aperture = 2.8;
+        let focus = matches!(page, CameraPage::Focus);
+        let (id, title, details, changed) = match page {
+            CameraPage::Focus => (
+                "optics-focus-inputs",
+                "Lens & sensor",
+                format!("{:.0}×{:.0} mm", self.sensor, self.height),
+                self.distance != 3. || self.coc != 0.03 || self.dispersion != 0.012,
+            ),
+            CameraPage::Diffraction => (
+                "optics-diff-camera",
+                "Camera & sensor",
+                format!("{:.2} µm", self.pitch),
+                self.pitch != 4.,
+            ),
+        };
+        let dirty = changed
+            || self.focal != 50.
+            || self.aperture != 2.8
+            || self.sensor != 36.
+            || self.height != 24.
+            || self.wavelength != 550.;
+        let summary = format!("{:.0} mm · f/{:.1} · {details}", self.focal, self.aperture);
+        section(ui, id, title, &summary, dirty, true, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                self.sensor_presets(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Reset").clicked() {
+                        self.focal = 50.;
+                        self.aperture = 2.8;
+
+                        self.sensor = 36.;
+                        self.height = 24.;
+                        if focus {
                             self.distance = 3.;
-                            self.sensor = 36.;
-                            self.height = 24.;
                             self.coc = 0.03;
                             self.dispersion = 0.012;
-                            self.wavelength = 550.;
+                        } else {
+                            self.pitch = 4.;
                         }
-                    });
+                        self.wavelength = 550.;
+                    }
                 });
-                ui.separator();
-                reset_field(
-                    ui,
-                    "Focal length",
-                    &mut self.focal,
-                    50.,
-                    1.0..=2000.,
-                    "mm",
-                    0.5,
-                );
-                reset_field(
-                    ui,
-                    "Aperture (f/)",
-                    &mut self.aperture,
-                    2.8,
-                    0.5..=128.,
-                    "",
-                    0.1,
-                );
+            });
+            ui.separator();
+            reset_field(
+                ui,
+                "Focal length",
+                &mut self.focal,
+                50.,
+                1.0..=2000.,
+                "mm",
+                0.5,
+            );
+            reset_field(
+                ui,
+                "Aperture (f/)",
+                &mut self.aperture,
+                2.8,
+                0.5..=128.,
+                "",
+                0.1,
+            );
+            if focus {
                 reset_field(
                     ui,
                     "Subject distance",
@@ -217,34 +232,36 @@ impl Optics {
                     "m",
                     0.05,
                 );
-                reset_field(
-                    ui,
-                    "Wavelength",
-                    &mut self.wavelength,
-                    550.,
-                    380.0..=780.,
-                    "nm",
-                    1.,
-                );
-                ui.separator();
-                reset_field(
-                    ui,
-                    "Sensor width",
-                    &mut self.sensor,
-                    36.,
-                    0.1..=400.,
-                    "mm",
-                    0.1,
-                );
-                reset_field(
-                    ui,
-                    "Sensor height",
-                    &mut self.height,
-                    24.,
-                    0.1..=400.,
-                    "mm",
-                    0.1,
-                );
+            }
+            reset_field(
+                ui,
+                "Wavelength",
+                &mut self.wavelength,
+                550.,
+                380.0..=780.,
+                "nm",
+                1.,
+            );
+            ui.separator();
+            reset_field(
+                ui,
+                "Sensor width",
+                &mut self.sensor,
+                36.,
+                0.1..=400.,
+                "mm",
+                0.1,
+            );
+            reset_field(
+                ui,
+                "Sensor height",
+                &mut self.height,
+                24.,
+                0.1..=400.,
+                "mm",
+                0.1,
+            );
+            if focus {
                 reset_field(
                     ui,
                     "Circle of confusion",
@@ -254,8 +271,21 @@ impl Optics {
                     "mm",
                     0.001,
                 );
-            },
-        );
+            } else {
+                reset_field(
+                    ui,
+                    "Pixel pitch",
+                    &mut self.pitch,
+                    4.,
+                    0.5..=50.,
+                    "µm",
+                    0.05,
+                );
+            }
+        });
+    }
+    fn lens(&mut self, ui: &mut Ui) {
+        self.camera_controls(ui, CameraPage::Focus);
         let f = self.focal;
         let d = self.distance * 1000.;
         let angle = |size: f64| 2. * (size / (2. * f)).atan().to_degrees();
@@ -423,26 +453,42 @@ fn show_renders_all_top_level_optical_pages_across_viewport_sizes() {
     let mut optics = Optics::default();
     let ctx = egui::Context::default();
     for (width, height) in [(1150., 740.), (1680., 980.)] {
-        for index in 0..PAGES.len() {
+        for (index, name) in PAGES.iter().enumerate() {
             optics.diagram.index = index;
-            let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(width, height),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(raw, |ui| {
-                optics.show(ui, None, height - 20.);
+            check_optical_frame(&ctx, width, height, name, |ui| {
+                optics.show(ui, None, height - 20.)
             });
-            out.textures_delta.clear();
-            let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
-            assert!(!primitives.is_empty());
-            for item in primitives {
-                if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
-                    assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
-                }
-            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn check_optical_frame(
+    ctx: &egui::Context,
+    width: f32,
+    height: f32,
+    name: &str,
+    show: impl FnMut(&mut Ui),
+) {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(width, height),
+        )),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, show);
+    let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+    assert!(
+        !primitives.is_empty(),
+        "{name} at {width}×{height} rendered no primitives"
+    );
+    for item in primitives {
+        if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
+            assert!(
+                mesh.vertices.iter().all(|v| v.pos.is_finite()),
+                "{name} at {width}×{height} emitted a nonfinite vertex"
+            );
         }
     }
 }

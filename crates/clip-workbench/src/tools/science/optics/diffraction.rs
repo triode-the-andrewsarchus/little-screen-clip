@@ -1,5 +1,5 @@
 //! Diffraction and sampling at infinity focus, incoherent monochromatic light.
-use super::bench::{reset_field, section};
+use super::bench::section;
 use super::{Optics, accent, value, view};
 use egui::{Align2, Color32, FontId, Rect, Sense, Shape, Ui, pos2, vec2};
 use std::f64::consts::PI;
@@ -45,95 +45,7 @@ impl Optics {
     pub(super) fn diffraction(&mut self, ui: &mut Ui, height: f32) {
         let left_w = (ui.available_width() * 0.34).clamp(330., 420.);
         crate::tools::layout::split(ui, height, left_w, |left, right| {
-            left.spacing_mut().item_spacing.y = 6.;
-            let dirty = (self.focal - 50.).abs() > 1e-6
-                || (self.aperture - 2.8).abs() > 1e-6
-                || (self.wavelength - 550.).abs() > 1e-6
-                || (self.sensor - 36.).abs() > 1e-6
-                || (self.height - 24.).abs() > 1e-6
-                || (self.pitch - 4.).abs() > 1e-6;
-            let summary = format!(
-                "{:.0} mm · f/{:.1} · {:.2} µm",
-                self.focal, self.aperture, self.pitch
-            );
-            section(
-                left,
-                "optics-diff-camera",
-                "Camera & sensor",
-                &summary,
-                dirty,
-                true,
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        self.sensor_presets(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Reset").clicked() {
-                                self.focal = 50.;
-                                self.aperture = 2.8;
-                                self.wavelength = 550.;
-                                self.sensor = 36.;
-                                self.height = 24.;
-                                self.pitch = 4.;
-                            }
-                        });
-                    });
-                    ui.separator();
-                    reset_field(
-                        ui,
-                        "Focal length",
-                        &mut self.focal,
-                        50.,
-                        1.0..=2000.,
-                        "mm",
-                        0.5,
-                    );
-                    reset_field(
-                        ui,
-                        "Aperture (f/)",
-                        &mut self.aperture,
-                        2.8,
-                        0.5..=128.,
-                        "",
-                        0.1,
-                    );
-                    reset_field(
-                        ui,
-                        "Wavelength",
-                        &mut self.wavelength,
-                        550.,
-                        380.0..=780.,
-                        "nm",
-                        1.,
-                    );
-                    reset_field(
-                        ui,
-                        "Sensor width",
-                        &mut self.sensor,
-                        36.,
-                        0.1..=400.,
-                        "mm",
-                        0.1,
-                    );
-                    reset_field(
-                        ui,
-                        "Sensor height",
-                        &mut self.height,
-                        24.,
-                        0.1..=400.,
-                        "mm",
-                        0.1,
-                    );
-                    reset_field(
-                        ui,
-                        "Pixel pitch",
-                        &mut self.pitch,
-                        4.,
-                        0.5..=50.,
-                        "µm",
-                        0.05,
-                    );
-                },
-            );
+            self.camera_controls(left, super::CameraPage::Diffraction);
             self.equivalence(left);
             let model = Sampling {
                 pitch: self.pitch,

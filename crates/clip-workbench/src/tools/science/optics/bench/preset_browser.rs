@@ -141,11 +141,11 @@ impl PresetBrowser {
             return Some(Action::NewBench);
         }
         ui.separator();
-        let mut action = None;
+        let mut chosen = None;
         let filtered = self.filter();
         if filtered.is_empty() {
             ui.weak("No presets match your filter.");
-            return action;
+            return None;
         }
         let max_h = (ui.ctx().content_rect().height() * 0.56).clamp(180., 360.);
         let mut list = egui::ScrollArea::vertical().id_salt("preset_browser_list");
@@ -208,30 +208,19 @@ impl PresetBrowser {
                     ui.ctx()
                         .data_mut(|d| d.insert_temp(hover_id, resp.hovered()));
                     if resp.clicked() {
-                        action = Some(Action::Load {
-                            group: entry.group,
-                            index: entry.index,
-                            name: entry.name,
-                            project: Box::new(presets::make(entry.group, entry.index)),
-                        });
+                        chosen = Some(entry);
                     }
                 }
             });
-        if action.is_none()
-            && enter_pick
-            && let Some(entry) = first
-        {
-            action = Some(Action::Load {
-                group: entry.group,
-                index: entry.index,
-                name: entry.name,
-                project: Box::new(presets::make(entry.group, entry.index)),
-            });
-        }
-        if action.is_some() {
-            self.query.clear();
-        }
-        action
+        let entry = chosen.or(first.filter(|_| enter_pick))?;
+        let action = Action::Load {
+            group: entry.group,
+            index: entry.index,
+            name: entry.name,
+            project: Box::new(presets::make(entry.group, entry.index)),
+        };
+        self.query.clear();
+        Some(action)
     }
 }
 

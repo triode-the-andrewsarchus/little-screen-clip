@@ -479,29 +479,21 @@ impl Settings {
         {
             self.pupil.segment = i;
         }
-        let hovered = r.hover_pos().and_then(segment_at);
-        if let Some(i) = hovered {
+        let mark = |i, stroke: (f32, Color32)| {
+            let [x, y] = clip_optics::observer::segment_center(i);
+            let pos = r.rect.center()
+                + vec2((x * c - y * s) as f32, (y * c + x * s) as f32) * r.rect.width();
+            ui.painter()
+                .circle_stroke(pos, r.rect.width() * 0.052, stroke);
+        };
+        if let Some(i) = r.hover_pos().and_then(segment_at) {
             if i != self.pupil.segment {
-                let [x, y] = clip_optics::observer::segment_center(i);
-                let pos = r.rect.center()
-                    + vec2((x * c - y * s) as f32, (y * c + x * s) as f32) * r.rect.width();
-                ui.painter().circle_stroke(
-                    pos,
-                    r.rect.width() * 0.052,
-                    (1.5, Color32::from_white_alpha(190)),
-                );
+                mark(i, (1.5, Color32::from_white_alpha(190)));
             }
             r.clone()
                 .on_hover_text(format!("Segment {} · Click to select", i + 1));
         }
-        let [x, y] = clip_optics::observer::segment_center(self.pupil.segment);
-        let pos =
-            r.rect.center() + vec2((x * c - y * s) as f32, (y * c + x * s) as f32) * r.rect.width();
-        ui.painter().circle_stroke(
-            pos,
-            r.rect.width() * 0.052,
-            (2., Color32::from_rgb(240, 155, 40)),
-        );
+        mark(self.pupil.segment, (2., Color32::from_rgb(240, 155, 40)));
     }
 }
 

@@ -98,6 +98,31 @@ impl Photo {
         }
     }
 
+    fn distortion_presets(ui: &mut Ui, l: &mut RadialLens) {
+        ui.scope(|ui| {
+            ui.spacing_mut().button_padding.x = 6.;
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.horizontal_wrapped(|ui| {
+                for (name, k1, k2) in [
+                    ("Straight", 0., 0.),
+                    ("Barrel", -0.22, 0.03),
+                    ("Pincushion", 0.16, 0.),
+                    ("Mustache", -0.18, 0.21),
+                ] {
+                    let selected =
+                        (l.k1, l.k2) == (k1, k2) && (name != "Straight" || l.lateral == 0.);
+                    if ui.selectable_label(selected, name).clicked() {
+                        l.k1 = k1;
+                        l.k2 = k2;
+                        if name == "Straight" {
+                            l.lateral = 0.;
+                        }
+                    }
+                }
+            });
+        });
+    }
+
     fn controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             history(ui, &mut self.undo, &mut self.lens);
@@ -117,28 +142,7 @@ impl Photo {
             dist_dirty,
             true,
             |ui| {
-                ui.scope(|ui| {
-                    ui.spacing_mut().button_padding.x = 6.;
-                    ui.spacing_mut().item_spacing.x = 3.;
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, k1, k2) in [
-                            ("Straight", 0., 0.),
-                            ("Barrel", -0.22, 0.03),
-                            ("Pincushion", 0.16, 0.),
-                            ("Mustache", -0.18, 0.21),
-                        ] {
-                            let selected =
-                                (l.k1, l.k2) == (k1, k2) && (name != "Straight" || l.lateral == 0.);
-                            if ui.selectable_label(selected, name).clicked() {
-                                l.k1 = k1;
-                                l.k2 = k2;
-                                if name == "Straight" {
-                                    l.lateral = 0.;
-                                }
-                            }
-                        }
-                    });
-                });
+                Self::distortion_presets(ui, l);
                 ui.spacing_mut().slider_width = (ui.available_width() - 96.).max(90.);
                 let mut slider = |name: &str, v: &mut f32, default, range| {
                     ui.label(name);

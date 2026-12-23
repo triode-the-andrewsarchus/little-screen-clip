@@ -663,6 +663,47 @@ impl Preview {
         }
     }
 
+    fn trace_rows(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        p: &egui::Painter,
+        source: Option<(Rect, Rect)>,
+        plate: Option<(Rect, Rect)>,
+    ) {
+        let hovered_row = response.hover_pos().and_then(|pointer| {
+            if let Some((image, clip)) = source.filter(|(_, clip)| clip.contains(pointer)) {
+                pointer_row_in(p, pointer, image, clip, false)
+            } else if let Some((image, clip)) = plate.filter(|(_, clip)| clip.contains(pointer)) {
+                pointer_row_in(p, pointer, image, clip, self.flip)
+            } else {
+                None
+            }
+        });
+        if response.clicked() && hovered_row.is_some() {
+            if p.ctx().input(|i| i.modifiers.shift) && self.pinned_row.is_some() {
+                self.pinned_row = None;
+            } else {
+                self.pinned_row = hovered_row;
+            }
+        }
+        if let Some(pinned) = self.pinned_row {
+            let accent_color = crate::tools::science::accent(ui);
+            if let Some((source, left)) = source {
+                paint_row_line(p, source, left, pinned, false, accent_color);
+            }
+            if let Some((plate, right)) = plate
+                && self.last.is_some()
+            {
+                paint_row_line(p, plate, right, pinned, self.flip, accent_color);
+            }
+        }
+        let next_row = hovered_row.or(self.pinned_row);
+        if self.row != next_row {
+            self.row = next_row;
+            p.ctx().request_repaint();
+        }
+    }
     fn canvas(&mut self, ui: &mut Ui, art: &Source<'_>, height: f32, blink: bool) {
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
@@ -740,40 +781,9 @@ impl Preview {
             paint_badge(right, "Plate");
         }
 
-        let hovered_row = if response.hovered()
-            && let Some(pointer) = p.ctx().pointer_hover_pos()
-        {
-            if (pair || slider || blink) && left.contains(pointer) {
-                pointer_row_in(&p, pointer, source, left, false)
-            } else if !blink && right.contains(pointer) {
-                pointer_row_in(&p, pointer, plate, right, self.flip)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        if response.clicked() && hovered_row.is_some() {
-            if ui.input(|i| i.modifiers.shift) && self.pinned_row.is_some() {
-                self.pinned_row = None;
-            } else {
-                self.pinned_row = hovered_row;
-            }
-        }
-        if let Some(pinned) = self.pinned_row {
-            let accent_color = crate::tools::science::accent(ui);
-            if pair || slider || blink {
-                paint_row_line(&p, source, left, pinned, false, accent_color);
-            }
-            if !blink && self.last.is_some() {
-                paint_row_line(&p, plate, right, pinned, self.flip, accent_color);
-            }
-        }
-        let next_row = hovered_row.or(self.pinned_row);
-        if self.row != next_row {
-            self.row = next_row;
-            ui.ctx().request_repaint();
-        }
+        let source_view = (pair || slider || blink).then_some((source, left));
+        let plate_view = (!blink).then_some((plate, right));
+        self.trace_rows(ui, &response, &p, source_view, plate_view);
         self.hover_pixel = if !blink
             && let Some(frame) = &self.last
             && response.hovered()
@@ -787,11 +797,7 @@ impl Preview {
             None
         };
         self.inspect_pixel(&response);
-        self.markers(
-            &p,
-            (pair || slider || blink).then_some((source, left)),
-            (!blink).then_some((plate, right)),
-        );
+        self.markers(&p, source_view, plate_view);
     }
 }
 

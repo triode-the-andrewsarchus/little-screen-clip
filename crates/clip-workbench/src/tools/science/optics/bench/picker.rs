@@ -286,9 +286,7 @@ pub(super) enum Action {
 }
 
 impl Picker {
-    pub fn show(&mut self, ui: &mut Ui, scene: &[Part]) -> Option<Action> {
-        let mut chosen = None;
-        let has_plate = scene.iter().any(|p| p.kind == Plate);
+    fn filters(&mut self, ui: &mut Ui) -> bool {
         let frame = ui.ctx().cumulative_pass_nr();
         let just_opened = self.last_frame == 0 || frame > self.last_frame + 1;
         self.last_frame = frame;
@@ -323,11 +321,14 @@ impl Picker {
                 ui.selectable_value(&mut self.category, Some(idx), cat);
             }
         });
-        if self.category != prev_cat {
-            reset_scroll = true;
-        }
         ui.add_space(4.);
+        reset_scroll || self.category != prev_cat
+    }
 
+    pub fn show(&mut self, ui: &mut Ui, scene: &[Part]) -> Option<Action> {
+        let mut chosen = None;
+        let has_plate = scene.iter().any(|p| p.kind == Plate);
+        let reset_scroll = self.filters(ui);
         let q = self.query.trim().to_ascii_lowercase();
         let shift = ui.input(|i| i.modifiers.shift);
         let enter_pick = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -359,23 +360,9 @@ impl Picker {
                     any = true;
                     ui.strong(cat);
                     ui.add_space(2.);
-                    let cols = ((ui.available_width() + 6.) / 124.).floor().max(2.) as usize;
-                    for row in entries.chunks(cols) {
-                        ui.horizontal(|ui| {
-                            for meta in row {
-                                let allowed = meta.kind != Plate || !has_plate;
-                                if allowed && first_allowed.is_none() {
-                                    first_allowed = Some((meta.kind, meta.emission));
-                                }
-                                if card(ui, meta, allowed, has_plate) {
-                                    chosen = Some(if self.place_mode || shift {
-                                        Action::ArmPlace(meta.kind, meta.emission)
-                                    } else {
-                                        Action::Insert(meta.kind, meta.emission)
-                                    });
-                                }
-                            }
-                        });
+                    if let Some(pick) = category_cards(ui, &entries, has_plate, &mut first_allowed)
+                    {
+                        chosen = Some(pick);
                     }
                     ui.add_space(6.);
                 }
@@ -383,22 +370,42 @@ impl Picker {
                     ui.weak("No matching optical components.");
                 }
             });
-        if chosen.is_none()
-            && enter_pick
-            && !q.is_empty()
-            && let Some((kind, emission)) = first_allowed
-        {
-            chosen = Some(if self.place_mode || shift {
-                Action::ArmPlace(kind, emission)
-            } else {
-                Action::Insert(kind, emission)
-            });
+        if chosen.is_none() && enter_pick && !q.is_empty() {
+            chosen = first_allowed;
         }
-        if chosen.is_some() {
-            self.query.clear();
-        }
-        chosen
+        let (kind, emission) = chosen?;
+        self.query.clear();
+        Some(if self.place_mode || shift {
+            Action::ArmPlace(kind, emission)
+        } else {
+            Action::Insert(kind, emission)
+        })
     }
+}
+
+fn category_cards(
+    ui: &mut Ui,
+    entries: &[&ComponentMeta],
+    has_plate: bool,
+    first_allowed: &mut Option<(Kind, Option<Emission>)>,
+) -> Option<(Kind, Option<Emission>)> {
+    let mut chosen = None;
+    let cols = ((ui.available_width() + 6.) / 124.).floor().max(2.) as usize;
+    for row in entries.chunks(cols) {
+        ui.horizontal(|ui| {
+            for meta in row {
+                let allowed = meta.kind != Plate || !has_plate;
+
+                if allowed {
+                    first_allowed.get_or_insert((meta.kind, meta.emission));
+                }
+                if card(ui, meta, allowed, has_plate) {
+                    chosen = Some((meta.kind, meta.emission));
+                }
+            }
+        });
+    }
+    chosen
 }
 
 fn matches_query(m: &ComponentMeta, q: &str) -> bool {

@@ -317,6 +317,10 @@ impl Capture {
                 }
             });
         }
+        self.registration_report(ui);
+    }
+
+    fn registration_report(&self, ui: &mut Ui) {
         let Some(r) = &self.result else {
             return;
         };

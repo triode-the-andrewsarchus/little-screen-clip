@@ -967,28 +967,17 @@ mod tests {
             for (active, page) in pages {
                 bench.project.imaging.active = active;
                 bench.page = page;
-                let raw = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(raw, |ui| {
-                    bench.show(ui, height - 20., &mut save, &mut photo, None);
+                super::super::check_optical_frame(&ctx, width, height, "Bench", |ui| {
+                    bench.show(ui, height - 20., &mut save, &mut photo, None)
                 });
-                out.textures_delta.clear();
-                let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
-                assert!(!primitives.is_empty());
-                for item in primitives {
-                    if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
-                        assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
-                    }
-                }
             }
         }
     }
 
     #[test]
     fn show_renders_all_studios_without_panic_or_nonfinite_meshes() {
-        let studios: [(&str, fn(&mut Bench)); 5] = [
+        type Studio = (&'static str, fn(&mut Bench));
+        let studios: [Studio; 5] = [
             ("wave", |b| b.project.wave.active = true),
             ("observer", |b| b.observer.active = true),
             ("source", |b| b.author.editing = true),
@@ -1002,27 +991,9 @@ mod tests {
                 let mut save = super::super::ToolExport::default();
                 let mut photo = super::super::photo::Photo::default();
                 enter(&mut bench);
-                let raw = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(raw, |ui| {
-                    bench.show(ui, height - 20., &mut save, &mut photo, None);
+                super::super::check_optical_frame(&ctx, width, height, name, |ui| {
+                    bench.show(ui, height - 20., &mut save, &mut photo, None)
                 });
-                out.textures_delta.clear();
-                let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
-                assert!(
-                    !primitives.is_empty(),
-                    "studio {name} at {width}x{height} rendered empty primitives"
-                );
-                for item in primitives {
-                    if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
-                        assert!(
-                            mesh.vertices.iter().all(|v| v.pos.is_finite()),
-                            "studio {name} at {width}x{height} emitted non-finite mesh vertex"
-                        );
-                    }
-                }
                 bench.light_field.close();
             }
         }

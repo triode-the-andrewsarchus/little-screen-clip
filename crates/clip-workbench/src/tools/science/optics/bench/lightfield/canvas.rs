@@ -210,10 +210,14 @@ impl Inspection {
             self.area = Some(area);
         }
         let plot = Plot::new(field, self.vertical);
-        if let Some(origin) = ui.input(|i| i.pointer.press_origin())
-            && hit.dragged()
-            && let Some(p) = hit.interact_pointer_pos()
-        {
+        let drag = hit
+            .dragged()
+            .then(|| {
+                ui.input(|i| i.pointer.press_origin())
+                    .zip(hit.interact_pointer_pos())
+            })
+            .flatten();
+        if let Some((origin, p)) = drag {
             let delta = (p - origin) / area.size();
             if delta.y.abs() * plot.count as f32 > 0.55 {
                 let start = (origin - area.min) / area.size();
@@ -269,10 +273,7 @@ impl Inspection {
         });
         p.line_segment(endpoints, Stroke::new(3., Color32::BLACK));
         p.line_segment(endpoints, Stroke::new(1.4, GOLD));
-        if hit.dragged()
-            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-            && let Some(pos) = hit.interact_pointer_pos()
-        {
+        if let Some((origin, pos)) = drag {
             p.line_segment(
                 [area.clamp(origin), area.clamp(pos)],
                 Stroke::new(2., Color32::from_rgb(100, 220, 255)),
