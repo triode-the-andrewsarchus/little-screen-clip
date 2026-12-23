@@ -2,7 +2,6 @@
 //! launch an exact ray at the contributing object pixel for path inspection.
 use super::super::super::detector::{self as probe, Footprint, Path, Report, Request};
 use super::*;
-use std::ops::Range;
 
 /// Bilinear interpolation and depth interpolation are convex. Skip cells
 /// whose projected bounds cannot reach even the fringe of this photosite.
@@ -25,31 +24,18 @@ impl Window {
         Self { lo, hi }
     }
 
-    pub(super) fn columns(
-        self,
-        top_lines: &[Landing],
-        bot_lines: &[Landing],
-        grid: usize,
-        width: usize,
-    ) -> Range<usize> {
-        let mut range = width..0;
-        for i in 0..grid {
-            let mut lo = [f32::INFINITY; 2];
-            let mut hi = [f32::NEG_INFINITY; 2];
-            for lines in [top_lines, bot_lines] {
-                for layer in lines.chunks_exact(grid + 1) {
-                    for v in &layer[i..=i + 1] {
-                        lo = [lo[0].min(v.x), lo[1].min(v.y)];
-                        hi = [hi[0].max(v.x), hi[1].max(v.y)];
-                    }
-                }
-            }
-            if (0..2).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k]) {
-                range.start = range.start.min((width * i / grid).saturating_sub(1));
-                range.end = (width * (i + 1) / grid + 1).min(width);
+    pub(super) fn overlaps_layers(self, layers: &[[Landing; 4]]) -> bool {
+        let mut lo = [f32::INFINITY; 2];
+        let mut hi = [f32::NEG_INFINITY; 2];
+        for row in layers {
+            for v in row {
+                lo[0] = lo[0].min(v.x);
+                lo[1] = lo[1].min(v.y);
+                hi[0] = hi[0].max(v.x);
+                hi[1] = hi[1].max(v.y);
             }
         }
-        range
+        (0..2).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k])
     }
 }
 
@@ -153,8 +139,8 @@ impl Read<'_> {
                 &src,
                 self.depth,
                 r.cancel,
-                |route, grid, pixels| {
-                    target.raster_in(grid, self.depth, Some(self.window), |index, p, quad| {
+                |route, mesh, pixels| {
+                    target.raster_mesh_in(mesh, self.depth, Some(self.window), |index, p, quad| {
                         if p.valid <= 1e-5 {
                             return;
                         }

@@ -34,6 +34,7 @@ struct Contact {
     distance: f64,
     point: Vec3,
     normal: Vec3,
+    facet: usize,
 }
 
 impl Surface<'_> {
@@ -41,10 +42,10 @@ impl Surface<'_> {
         let p = self.part;
         let start = self.local(ray.point - self.origin);
         let d = self.local(ray.direction);
-        let (distance, normal) = match p.kind {
+        let (distance, normal, facet) = match p.kind {
             Thick | Mirror | Thin => {
                 let (t, n) = self.profile.intersect(start, d, p.half, self.form)?;
-                (t, self.vector(n))
+                (t, self.vector(n), 0)
             }
             // These components have a user-defined vertical profile, extruded
             // along Z. Intersect its section but keep the true 3D path length.
@@ -53,7 +54,7 @@ impl Surface<'_> {
                     p: ray.point.xy(),
                     d: ray.direction.xy(),
                 })?;
-                (hit.distance, hit.normal.push(0.))
+                (hit.distance, hit.normal.push(0.), hit.face.unwrap_or(0))
             }
             _ => {
                 if d.x.abs() < 1e-10 {
@@ -67,22 +68,23 @@ impl Surface<'_> {
                 if !matches!(p.kind, Stop | Blocker | SlitMask) && h.abs() > p.half + 1e-8 {
                     return None;
                 }
-                (t, self.axis)
+                (t, self.axis, 0)
             }
         };
         Some(Contact {
             distance,
             point: start + d * distance,
             normal,
+            facet,
         })
     }
 }
 
 impl Beam {
-    fn visit(&mut self, number: usize, reflected: bool) {
-        // Field interpolation must never join different branches of a splitter.
-        self.route =
-            self.route.wrapping_mul(0x100000001b3) ^ (2 * number as u64 + 1 + u64::from(reflected));
+    fn visit(&mut self, number: usize, facet: usize, reflected: bool) {
+        // Field interpolation must never join different branches or facets.
+        let tag = ((number as u64) << 16) ^ ((facet as u64) << 1) ^ u64::from(reflected);
+        self.route = self.route.wrapping_mul(0x100000001b3) ^ (tag + 1);
     }
     fn crystal_arm(&mut self, surface: Surface<'_>, d: crystal::Departure) {
         self.ray.direction = d.out.direction;
@@ -93,9 +95,13 @@ impl Beam {
         // A crystal can have two different transmitted landing maps at
         // the same surface. Keep their meshes separate through exit.
         if let Some(t) = d.transit {
-            self.visit(super::super::super::MAX_PARTS * 4 + t.mode as usize, false);
+            self.visit(
+                super::super::super::MAX_PARTS * 4 + t.mode as usize,
+                0,
+                false,
+            );
         }
-        self.visit(surface.number * 4 + surface.face, d.reflected);
+        self.visit(surface.number * 4 + surface.face, 0, d.reflected);
     }
 
     fn refract_crystal(&mut self, s: Surface<'_>, nm: f64, pending: &mut Vec<Self>) -> Option<()> {
@@ -161,7 +167,7 @@ impl Beam {
             let mut b = self.clone();
             b.ray.direction = arm.direction;
             b.light = arm.light;
-            b.visit(s.number * 4 + s.face, true);
+            b.visit(s.number * 4 + s.face, hit.facet, true);
             pending.push(b);
         }
         self.ray.direction = out.direction;
@@ -181,6 +187,7 @@ impl Beam {
         leg: Option<&mut Leg>,
     ) -> Option<()> {
         let p = s.part;
+        let facet = hit.facet;
         let backward = self.ray.direction.dot(&hit.normal) < 0.;
         let mut returned = false;
         match p.kind {
@@ -206,7 +213,7 @@ impl Beam {
                 let side = p.split_ports(self.ray.direction, hit.normal, &mut self.light, nm);
                 reflected.ray.direction = side.direction;
                 reflected.light = side.light;
-                reflected.visit(s.number * 4 + s.face, true);
+                reflected.visit(s.number * 4 + s.face, facet, true);
                 if reflected.light.i > 1e-10 {
                     pending.push(reflected);
                 }
@@ -230,7 +237,7 @@ impl Beam {
                 )?;
             }
         }
-        self.visit(s.number * 4 + s.face, returned);
+        self.visit(s.number * 4 + s.face, facet, returned);
         Some(())
     }
 }
@@ -397,6 +404,7 @@ impl<'a> Train<'a> {
                 distance: exit.length_mm,
                 point: exit.last.end,
                 normal: s.vector(exit.normal),
+                facet: 0,
             };
             return Some((i, hit));
         }

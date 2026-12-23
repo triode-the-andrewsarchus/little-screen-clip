@@ -1,25 +1,25 @@
-//! Build one landing map per optical path. Only populated grid nodes are
-//! stored until projection, so a sparse reflected arm costs very little.
+//! Build one adaptive landing mesh per optical path. Only populated cells
+//! are emitted, so sparse reflected or Fresnel branches stay sharp and fast.
 use super::super::train::Arrival;
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-struct Node {
-    index: usize,
+#[derive(Clone)]
+struct RouteHit {
     point: Landing,
     slides: Vec<(V, bool)>,
 }
 
-type Routes = BTreeMap<u64, Vec<Node>>;
+type LayerRoutes = BTreeMap<u64, RouteHit>;
 
 impl Target<'_> {
     pub(super) fn pilot_routes(&self, obj: V, pupil: V, nm: f64) -> Vec<Landing> {
-        let mut routes = Routes::new();
-        self.trace_node(obj, pupil, 0., nm, 0, &mut routes);
-        routes.values().map(|nodes| nodes[0].point).collect()
+        let mut routes = LayerRoutes::new();
+        self.trace_vertex(obj, pupil, 0., nm, &mut routes);
+        routes.values().map(|h| h.point).collect()
     }
 
-    fn trace_node(&self, obj: V, pupil: V, z: f64, nm: f64, index: usize, paths: &mut Routes) {
+    fn trace_vertex(&self, obj: V, pupil: V, z: f64, nm: f64, paths: &mut LayerRoutes) {
         let camera = self.camera;
         let Some(ray) = camera.emit(obj, pupil, z) else {
             return;
@@ -53,17 +53,12 @@ impl Target<'_> {
                     }
                     let energy = self.meter.read(hit.light);
                     let point = self.landing(hit, coeff.map(|v| v * energy), cos);
-                    let nodes = paths.entry(route).or_default();
-                    if let Some(last) = nodes.last_mut().filter(|n| n.index == index) {
-                        for (weight, w) in last.point.weight.iter_mut().zip(point.weight) {
+                    if let Some(existing) = paths.get_mut(&route) {
+                        for (weight, w) in existing.point.weight.iter_mut().zip(point.weight) {
                             *weight += w;
                         }
                     } else {
-                        nodes.push(Node {
-                            index,
-                            point,
-                            slides,
-                        });
+                        paths.insert(route, RouteHit { point, slides });
                     }
                 },
             );
@@ -87,19 +82,6 @@ impl Target<'_> {
                 }
             }
         }
-    }
-
-    fn route_grid(&self, nodes: &[Node], f: impl Fn(&Node) -> Landing) -> Vec<Vec<Landing>> {
-        let side = self.grid + 1;
-        let count = side * side;
-        let mut grid = vec![vec![Landing::default(); count]; self.layers];
-        for n in nodes {
-            grid[n.index / count][n.index % count] = f(n);
-        }
-        for g in &mut grid {
-            extend_edges(g, side);
-        }
-        grid
     }
 
     pub(super) fn slide_position(&self, pos: V) -> Landing {
@@ -129,38 +111,223 @@ impl Target<'_> {
         row(y) * (1. - u) + row(y + 1) * u
     }
 
-    fn through_slides(&self, nodes: &[Node], pixels: &Channel<'_>, depth: &[u8]) -> Vec<[f32; 4]> {
+    fn through_slides_mesh(
+        &self,
+        mesh: &FieldMesh,
+        slides_meta: &[bool],
+        pixels: &Channel<'_>,
+        depth: &[u8],
+    ) -> Vec<[f32; 4]> {
         let mut src = pixels.data.clone();
-        for (k, &(_, negative)) in nodes[0].slides.iter().enumerate() {
-            let uv = self.route_grid(nodes, |node| self.slide_position(node.slides[k].0));
-            self.raster(&uv, depth, |i, p, _| {
-                let factor = self.slide_value(pixels, p, negative);
-                src[i] = src[i].map(|v| v * factor);
-            });
+        for (k, &negative) in slides_meta.iter().enumerate() {
+            let stride = self.layers;
+            self.raster_corners_in(
+                mesh.denom,
+                mesh.cells.iter().map(|c| {
+                    let slice = &c.slides[k * stride..(k + 1) * stride];
+                    (c.qu0, c.qv0, c.span, slice)
+                }),
+                depth,
+                None,
+                &mut |i, p, _| {
+                    let factor = self.slide_value(pixels, p, negative);
+                    src[i] = src[i].map(|v| v * factor);
+                },
+            );
         }
         src
     }
 
-    fn routes(&self, nm: f64, pupil: V, cancel: &AtomicBool) -> Option<Routes> {
-        let mut paths = Routes::new();
-        let coord = |k| self.camera.source.half * (2. * k as f64 / self.grid as f64 - 1.);
-        let mut index = 0;
-        for l in 0..self.layers {
-            for y in 0..=self.grid {
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
+    fn route_meshes(
+        &self,
+        nm: f64,
+        pupil: V,
+        power: f64,
+        cancel: &AtomicBool,
+    ) -> Option<BTreeMap<u64, (FieldMesh, Vec<bool>)>> {
+        let denom = self.grid_base << self.max_depth;
+        let step0 = 1usize << self.max_depth;
+        let scale = self.camera.source.half;
+        let aspect = self.width as f64 / self.height as f64;
+        let coord = |q: usize| scale * (2. * q as f64 / denom as f64 - 1.);
+
+        let mut cache: HashMap<(usize, usize), Vec<LayerRoutes>> = HashMap::new();
+        let sample_vertex =
+            |cache: &mut HashMap<(usize, usize), Vec<LayerRoutes>>, qu: usize, qv: usize| {
+                if cache.contains_key(&(qu, qv)) {
+                    return;
                 }
-                for x in 0..=self.grid {
-                    let obj = V::new(coord(x) * self.width as f64 / self.height as f64, coord(y));
-                    self.trace_node(obj, pupil, self.depth(l), nm, index, &mut paths);
-                    index += 1;
+                let obj = V::new(coord(qu) * aspect, coord(qv));
+                let layers = (0..self.layers)
+                    .map(|l| {
+                        let mut map = LayerRoutes::new();
+                        self.trace_vertex(obj, pupil, self.depth(l), nm, &mut map);
+                        map
+                    })
+                    .collect();
+                cache.insert((qu, qv), layers);
+            };
+
+        let mut stack = Vec::with_capacity(self.grid_base * self.grid_base);
+        for gy in (0..self.grid_base).rev() {
+            for gx in (0..self.grid_base).rev() {
+                stack.push((gx * step0, gy * step0, step0, 0u8));
+            }
+        }
+        let mut leaves = Vec::new();
+        let mut route_ids = BTreeSet::new();
+        while let Some((qu0, qv0, span, depth)) = stack.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let px_x = owned_pixels(qu0, qu0 + span, denom, self.width);
+            let px_y = owned_pixels(qv0, qv0 + span, denom, self.height);
+            if px_x.is_empty() || px_y.is_empty() {
+                continue;
+            }
+            let corners_q = [
+                (qu0, qv0),
+                (qu0 + span, qv0),
+                (qu0 + span, qv0 + span),
+                (qu0, qv0 + span),
+            ];
+            for &(qu, qv) in &corners_q {
+                sample_vertex(&mut cache, qu, qv);
+            }
+            let px_w = (span * self.width) as f32 / denom as f32;
+            let px_h = (span * self.height) as f32 / denom as f32;
+            let can_split = depth < self.max_depth && (px_w > 1.25 || px_h > 1.25);
+            let mut split = false;
+            if can_split {
+                let half = span / 2;
+                let mid_q = (qu0 + half, qv0 + half);
+                sample_vertex(&mut cache, mid_q.0, mid_q.1);
+
+                let mut cell_routes = BTreeSet::new();
+                for q in corners_q.into_iter().chain(std::iter::once(mid_q)) {
+                    for layer in &cache[&q] {
+                        cell_routes.extend(layer.keys().copied());
+                    }
+                }
+                if cell_routes.is_empty() {
+                    continue;
+                }
+                'check: for route in cell_routes {
+                    for l in 0..self.layers {
+                        let get = |q: (usize, usize)| {
+                            cache[&q][l]
+                                .get(&route)
+                                .map_or(Landing::default(), |h| h.point)
+                        };
+                        let corners = corners_q.map(get);
+                        let mid = get(mid_q);
+                        if needs_subdivision(&corners, mid, self.tol_px) {
+                            split = true;
+                            break 'check;
+                        }
+                    }
+                }
+            }
+            if split {
+                let half = span / 2;
+                let d = depth + 1;
+                stack.push((qu0, qv0 + half, half, d));
+                stack.push((qu0 + half, qv0 + half, half, d));
+                stack.push((qu0 + half, qv0, half, d));
+                stack.push((qu0, qv0, half, d));
+            } else {
+                let mut cell_routes = BTreeSet::new();
+                for q in corners_q {
+                    for layer in &cache[&q] {
+                        cell_routes.extend(layer.keys().copied());
+                    }
+                }
+                if !cell_routes.is_empty() {
+                    route_ids.extend(cell_routes);
+                    leaves.push((qu0, qv0, span));
                 }
             }
         }
-        Some(paths)
+
+        let mut out = BTreeMap::new();
+        for route in route_ids {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let mut cells = Vec::new();
+            let mut slides_meta: Option<Vec<bool>> = None;
+            for &(qu0, qv0, span) in &leaves {
+                let corners_q = [
+                    (qu0, qv0),
+                    (qu0 + span, qv0),
+                    (qu0 + span, qv0 + span),
+                    (qu0, qv0 + span),
+                ];
+                let mut has_route = false;
+                let mut cell_corners = Vec::with_capacity(self.layers);
+                for l in 0..self.layers {
+                    let row = corners_q.map(|q| {
+                        cache[&q][l].get(&route).map_or(Landing::default(), |h| {
+                            has_route = true;
+                            let mut pt = h.point;
+                            pt.weight = pt.weight.map(|w| w * power as f32);
+                            if slides_meta.is_none() {
+                                slides_meta = Some(h.slides.iter().map(|s| s.1).collect());
+                            }
+                            pt
+                        })
+                    });
+                    cell_corners.push(row);
+                }
+                if !has_route {
+                    continue;
+                }
+                let n_slides = slides_meta.as_ref().map_or(0, Vec::len);
+                let mut cell_slides = Vec::with_capacity(n_slides * self.layers);
+                for s_idx in 0..n_slides {
+                    for l in 0..self.layers {
+                        let row = corners_q.map(|q| {
+                            cache[&q][l]
+                                .get(&route)
+                                .and_then(|h| h.slides.get(s_idx))
+                                .map_or(Landing::default(), |s| self.slide_position(s.0))
+                        });
+                        cell_slides.push(row);
+                    }
+                }
+                cells.push(FieldCell {
+                    qu0,
+                    qv0,
+                    span,
+                    corners: cell_corners,
+                    slides: cell_slides,
+                });
+            }
+            let n_slides = slides_meta.as_ref().map_or(0, Vec::len);
+            for l in 0..self.layers {
+                finalize_layer_extrapolation(cells.iter_mut().map(|c| {
+                    let center = c.center_q();
+                    (center, c.qu0, c.qv0, c.span, &mut c.corners[l])
+                }));
+            }
+            for s_idx in 0..n_slides {
+                for l in 0..self.layers {
+                    let slot = s_idx * self.layers + l;
+                    finalize_layer_extrapolation(cells.iter_mut().map(|c| {
+                        let center = c.center_q();
+                        (center, c.qu0, c.qv0, c.span, &mut c.slides[slot])
+                    }));
+                }
+            }
+            out.insert(
+                route,
+                (FieldMesh { denom, cells }, slides_meta.unwrap_or_default()),
+            );
+        }
+        Some(out)
     }
 
-    /// Visit the exact same per-pupil, per-path interpolation grids for
+    /// Visit the exact same per-pupil, per-path adaptive interpolation meshes for
     /// display and detector backtracking. Receiver coordinates and slide
     /// modulation belong to a single route and never mix across branches.
     pub(super) fn projections(
@@ -170,33 +337,24 @@ impl Target<'_> {
         pixels: &Channel<'_>,
         depth: &[u8],
         cancel: &AtomicBool,
-        mut visit: impl FnMut(Option<u64>, &[Vec<Landing>], &[[f32; 4]]),
+        mut visit: impl FnMut(Option<u64>, &FieldMesh, &[[f32; 4]]),
     ) -> Option<()> {
         let (nm, power) = sample;
         if !self.general {
-            let mut grid: Vec<_> = (0..self.layers)
-                .map(|l| self.grid_plane(nm, pupil, self.depth(l)))
-                .collect();
-            for v in grid.iter_mut().flatten() {
-                v.weight = v.weight.map(|x| x * power as f32);
-            }
-            visit(None, &grid, &pixels.data);
+            let mesh = self.sequential_mesh(nm, pupil, power);
+            visit(None, &mesh, &pixels.data);
             return Some(());
         }
-        let routes = self.routes(nm, pupil, cancel)?;
-        for (route, nodes) in routes {
+        let routes = self.route_meshes(nm, pupil, power, cancel)?;
+        for (route, (mesh, slides_meta)) in routes {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let grid = self.route_grid(&nodes, |n| Landing {
-                weight: n.point.weight.map(|v| v * power as f32),
-                ..n.point
-            });
-            if self.camera.source.is_photo_source() && nodes[0].slides.is_empty() {
-                visit(Some(route), &grid, &pixels.data);
+            if self.camera.source.is_photo_source() && slides_meta.is_empty() {
+                visit(Some(route), &mesh, &pixels.data);
             } else {
-                let masked = self.through_slides(&nodes, pixels, depth);
-                visit(Some(route), &grid, &masked);
+                let masked = self.through_slides_mesh(&mesh, &slides_meta, pixels, depth);
+                visit(Some(route), &mesh, &masked);
             }
         }
         Some(())

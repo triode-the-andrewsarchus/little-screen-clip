@@ -319,6 +319,10 @@ impl CustomGlass {
     }
 
     pub fn intersect(&self, origin: V, dir: V) -> Option<(f64, V)> {
+        self.intersect_facet(origin, dir).map(|(t, n, _)| (t, n))
+    }
+
+    pub fn intersect_facet(&self, origin: V, dir: V) -> Option<(f64, V, usize)> {
         match self {
             Self::Contour { nodes } => intersect_contour(nodes, origin, dir),
             Self::Inequality {
@@ -435,12 +439,12 @@ fn intersect_segment(origin: V, dir: V, a: V, b: V) -> Option<(f64, V)> {
     (dist > 1e-6 && (0.0..=1.0).contains(&u)).then(|| (dist, V::new(-v.y, v.x).normalize()))
 }
 
-fn intersect_contour(nodes: &[ContourNode], origin: V, dir: V) -> Option<(f64, V)> {
+fn intersect_contour(nodes: &[ContourNode], origin: V, dir: V) -> Option<(f64, V, usize)> {
     let n = nodes.len();
     if n < 2 {
         return None;
     }
-    let mut best: Option<(f64, V)> = None;
+    let mut best: Option<(f64, V, usize)> = None;
     for i in 0..n {
         let a = V::new(nodes[i].x, nodes[i].y);
         let b = V::new(nodes[(i + 1) % n].x, nodes[(i + 1) % n].y);
@@ -450,9 +454,9 @@ fn intersect_contour(nodes: &[ContourNode], origin: V, dir: V) -> Option<(f64, V
             intersect_segment(origin, dir, a, b)
         };
         if let Some((t, normal)) = hit
-            && best.is_none_or(|(bt, _)| t < bt)
+            && best.is_none_or(|(bt, _, _)| t < bt)
         {
-            best = Some((t, normal));
+            best = Some((t, normal, i));
         }
     }
     best
@@ -531,32 +535,32 @@ fn intersect_inequality(
     upper_src: &str,
     x_min: f64,
     x_max: f64,
-) -> Option<(f64, V)> {
+) -> Option<(f64, V, usize)> {
     if x_min >= x_max {
         return None;
     }
     let f = Scope::Profile.cached(lower_src).ok()?;
     let g = Scope::Profile.cached(upper_src).ok()?;
-    let mut best: Option<(f64, V)> = None;
-    let mut consider = |t: f64, normal: V| {
-        if t > 1e-6 && best.is_none_or(|(bt, _)| t < bt) {
-            best = Some((t, normal));
+    let mut best: Option<(f64, V, usize)> = None;
+    let mut consider = |t: f64, normal: V, facet: usize| {
+        if t > 1e-6 && best.is_none_or(|(bt, _, _)| t < bt) {
+            best = Some((t, normal, facet));
         }
     };
 
     let (t_lo, t_hi) = ray_domain(origin, dir, x_min, x_max)?;
     if dir.x.abs() >= 1e-14 {
-        for x in [x_min, x_max] {
+        for (facet, x) in [x_min, x_max].into_iter().enumerate() {
             let t = (x - origin.x) / dir.x;
             if let Some((lo, hi)) = interval(&f, &g, x)
                 && (lo..=hi).contains(&(origin.y + dir.y * t))
             {
-                consider(t, V::x());
+                consider(t, V::x(), facet);
             }
         }
     }
     const STEPS: usize = 72;
-    for curve in [&f, &g] {
+    for (curve_idx, curve) in [&f, &g].into_iter().enumerate() {
         let eval_phi = |t: f64| {
             let x = (origin.x + dir.x * t).clamp(x_min, x_max);
             let y_curve = curve.eval(x).clamp(-500., 500.);
@@ -578,7 +582,7 @@ fn intersect_inequality(
                         - curve.eval(x - h).clamp(-500., 500.))
                         / (2. * h);
                     if df.is_finite() {
-                        consider(t_hit, V::new(-df, 1.).normalize());
+                        consider(t_hit, V::new(-df, 1.).normalize(), 2 + curve_idx);
                         break;
                     }
                 }

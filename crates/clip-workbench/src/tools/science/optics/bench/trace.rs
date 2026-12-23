@@ -544,8 +544,15 @@ impl Part {
                 let b = self.world(self.half, 0.);
                 let c = self.world(0., self.half);
                 segment(ray, a, b, false)
+                    .map(|mut h| {
+                        h.face = Some(0);
+                        h
+                    })
                     .into_iter()
-                    .chain(segment(ray, b, c, false))
+                    .chain(segment(ray, b, c, false).map(|mut h| {
+                        h.face = Some(1);
+                        h
+                    }))
                     .min_by(|u, v| u.distance.total_cmp(&v.distance))
             }
             Slab | Grin => {
@@ -558,7 +565,12 @@ impl Part {
                     self.world(-x, y),
                 ];
                 (0..4)
-                    .filter_map(|i| segment(ray, corners[i], corners[(i + 1) % 4], false))
+                    .filter_map(|i| {
+                        segment(ray, corners[i], corners[(i + 1) % 4], false).map(|mut h| {
+                            h.face = Some(i);
+                            h
+                        })
+                    })
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
             Thin | Stop | Blocker | SlitMask | Grating | Diffuser | Plate | Flat | Filter
@@ -598,7 +610,12 @@ impl Part {
             Prism => {
                 let tri = self.triangle();
                 (0..3)
-                    .filter_map(|i| segment(ray, tri[i], tri[(i + 1) % 3], false))
+                    .filter_map(|i| {
+                        segment(ray, tri[i], tri[(i + 1) % 3], false).map(|mut h| {
+                            h.face = Some(i);
+                            h
+                        })
+                    })
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
             Fresnel => {
@@ -612,6 +629,10 @@ impl Part {
                             self.world(pts[(i + 1) % n].x, pts[(i + 1) % n].y),
                             false,
                         )
+                        .map(|mut h| {
+                            h.face = Some(i);
+                            h
+                        })
                     })
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
@@ -622,12 +643,12 @@ impl Part {
                 let delta = ray.p - self.pos;
                 let local_origin = V::new(delta.dot(&axis), delta.dot(&tangent));
                 let local_dir = V::new(ray.d.dot(&axis), ray.d.dot(&tangent));
-                let (distance, n_local) = shape.intersect(local_origin, local_dir)?;
+                let (distance, n_local, facet) = shape.intersect_facet(local_origin, local_dir)?;
                 Some(Hit {
                     distance,
                     normal: (axis * n_local.x + tangent * n_local.y).normalize(),
                     rim: false,
-                    face: None,
+                    face: Some(facet),
                 })
             }
         }
@@ -652,7 +673,7 @@ pub(super) struct Hit {
     pub distance: f64,
     pub normal: V,
     rim: bool,
-    face: Option<usize>,
+    pub face: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ray {

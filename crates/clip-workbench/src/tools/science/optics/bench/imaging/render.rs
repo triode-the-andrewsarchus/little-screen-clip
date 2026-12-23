@@ -109,7 +109,7 @@ enum QuadKind {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct QuadFootprint {
+struct QuadFootprint {
     lo: [f64; 2],
     hi: [f64; 2],
     kind: QuadKind,
@@ -208,7 +208,7 @@ fn is_convex_quad(q: &[[f64; 2]; 4]) -> bool {
 }
 
 impl QuadFootprint {
-    pub(super) fn new(quad: [[f32; 2]; 4]) -> Option<Self> {
+    fn new(quad: [[f32; 2]; 4]) -> Option<Self> {
         if quad.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
             return None;
         }
@@ -253,7 +253,7 @@ impl QuadFootprint {
         Some(Self { lo, hi, kind })
     }
 
-    pub(super) fn pixel_weight(&self, ix: usize, iy: usize) -> f32 {
+    fn pixel_weight(&self, ix: usize, iy: usize) -> f32 {
         let fx = ix as f64;
         let fy = iy as f64;
         if self.hi[0] <= fx || self.lo[0] >= fx + 1. || self.hi[1] <= fy || self.lo[1] >= fy + 1. {
@@ -293,12 +293,7 @@ impl QuadFootprint {
         share as f32
     }
 
-    pub(super) fn for_each_pixel(
-        &self,
-        w: usize,
-        h: usize,
-        mut visit: impl FnMut(usize, usize, f32),
-    ) {
+    fn for_each_pixel(&self, w: usize, h: usize, mut visit: impl FnMut(usize, usize, f32)) {
         if self.hi[0] <= 0. || self.hi[1] <= 0. || self.lo[0] >= w as f64 || self.lo[1] >= h as f64
         {
             return;
@@ -384,32 +379,212 @@ impl QuadFootprint {
     }
 }
 
-// Extend just the coordinates into vignetted cells. Interpolating to the
-// origin, or renormalizing positions, collapses the cell into a bright line.
-fn extend_edges(grid: &mut [Landing], side: usize) {
-    if grid.iter().all(|p| p.valid > 0.) {
+#[derive(Clone, Copy)]
+struct AffineFrame {
+    dp_du: [f32; 2],
+    dp_dv: [f32; 2],
+}
+
+impl AffineFrame {
+    fn from_corners(corners: &[Landing; 4], span: usize) -> Option<Self> {
+        let inv = 1. / span as f32;
+        let v = corners.map(|c| c.valid > 0.);
+        let (dp_du, dp_dv) = match v {
+            [true, true, _, true] => (
+                [
+                    (corners[1].x - corners[0].x) * inv,
+                    (corners[1].y - corners[0].y) * inv,
+                ],
+                [
+                    (corners[3].x - corners[0].x) * inv,
+                    (corners[3].y - corners[0].y) * inv,
+                ],
+            ),
+            [false, true, true, true] => {
+                let p0x = corners[1].x + corners[3].x - corners[2].x;
+                let p0y = corners[1].y + corners[3].y - corners[2].y;
+                (
+                    [(corners[1].x - p0x) * inv, (corners[1].y - p0y) * inv],
+                    [(corners[3].x - p0x) * inv, (corners[3].y - p0y) * inv],
+                )
+            }
+            [true, false, true, true] => (
+                [
+                    (corners[2].x - corners[3].x) * inv,
+                    (corners[2].y - corners[3].y) * inv,
+                ],
+                [
+                    (corners[3].x - corners[0].x) * inv,
+                    (corners[3].y - corners[0].y) * inv,
+                ],
+            ),
+            [true, true, true, false] => (
+                [
+                    (corners[1].x - corners[0].x) * inv,
+                    (corners[1].y - corners[0].y) * inv,
+                ],
+                [
+                    (corners[2].x - corners[1].x) * inv,
+                    (corners[2].y - corners[1].y) * inv,
+                ],
+            ),
+            _ => return None,
+        };
+        Some(Self { dp_du, dp_dv })
+    }
+
+    fn extrapolate(self, corners: &mut [Landing; 4], qu0: usize, qv0: usize, span: usize) {
+        let coords = [
+            [qu0 as f32, qv0 as f32],
+            [(qu0 + span) as f32, qv0 as f32],
+            [(qu0 + span) as f32, (qv0 + span) as f32],
+            [qu0 as f32, (qv0 + span) as f32],
+        ];
+        let Some(anchor) = corners.iter().position(|c| c.valid > 0.) else {
+            return;
+        };
+        let aq = coords[anchor];
+        let ap = [corners[anchor].x, corners[anchor].y];
+        for (i, c) in corners.iter_mut().enumerate() {
+            if c.valid > 0. {
+                continue;
+            }
+            let du = coords[i][0] - aq[0];
+            let dv = coords[i][1] - aq[1];
+            c.x = ap[0] + self.dp_du[0] * du + self.dp_dv[0] * dv;
+            c.y = ap[1] + self.dp_du[1] * du + self.dp_dv[1] * dv;
+        }
+    }
+}
+
+struct FieldCell {
+    qu0: usize,
+    qv0: usize,
+    span: usize,
+    corners: Vec<[Landing; 4]>,
+    slides: Vec<[Landing; 4]>,
+}
+
+impl FieldCell {
+    fn center_q(&self) -> [f32; 2] {
+        [
+            self.qu0 as f32 + 0.5 * self.span as f32,
+            self.qv0 as f32 + 0.5 * self.span as f32,
+        ]
+    }
+}
+
+struct FieldMesh {
+    denom: usize,
+    cells: Vec<FieldCell>,
+}
+
+fn fill_invalid_with_mean(corners: &mut [Landing; 4]) {
+    let mut sum = [0f32; 2];
+    let mut count = 0usize;
+    for c in corners.iter() {
+        if c.valid > 0. {
+            sum[0] += c.x;
+            sum[1] += c.y;
+            count += 1;
+        }
+    }
+    if count == 0 || count == 4 {
         return;
     }
-    for i in 0..grid.len() {
-        if grid[i].valid > 0. {
-            continue;
-        }
-        let x = i % side;
-        for delta in [1, -1, side as isize, -(side as isize)] {
-            if (delta == 1 && x + 2 >= side) || (delta == -1 && x < 2) {
-                continue;
-            }
-            let Some(b) = grid.get(i.wrapping_add_signed(2 * delta)).copied() else {
-                continue;
-            };
-            let a = grid[i.wrapping_add_signed(delta)];
-            if a.valid > 0. && b.valid > 0. {
-                grid[i].x = 2. * a.x - b.x;
-                grid[i].y = 2. * a.y - b.y;
-                break;
-            }
+    let mean = [sum[0] / count as f32, sum[1] / count as f32];
+    for c in corners.iter_mut() {
+        if c.valid <= 0. {
+            c.x = mean[0];
+            c.y = mean[1];
         }
     }
+}
+
+fn finalize_layer_extrapolation<'a>(
+    items: impl Iterator<Item = ([f32; 2], usize, usize, usize, &'a mut [Landing; 4])>,
+) {
+    let mut collected: Vec<([f32; 2], usize, usize, usize, &mut [Landing; 4])> = items.collect();
+    let mut frames: Vec<([f32; 2], AffineFrame)> = Vec::new();
+    for (center, _, _, span, corners) in &collected {
+        if let Some(frame) = AffineFrame::from_corners(corners, *span) {
+            frames.push((*center, frame));
+        }
+    }
+    for (center, qu0, qv0, span, corners) in &mut collected {
+        let valid_count = corners.iter().filter(|c| c.valid > 0.).count();
+        if valid_count == 0 || valid_count == 4 {
+            continue;
+        }
+        if let Some(local) = AffineFrame::from_corners(corners, *span) {
+            local.extrapolate(corners, *qu0, *qv0, *span);
+        } else if let Some((_, nearest)) = frames.iter().min_by(|a, b| {
+            let da = (a.0[0] - center[0]).powi(2) + (a.0[1] - center[1]).powi(2);
+            let db = (b.0[0] - center[0]).powi(2) + (b.0[1] - center[1]).powi(2);
+            da.total_cmp(&db)
+        }) {
+            nearest.extrapolate(corners, *qu0, *qv0, *span);
+        } else {
+            fill_invalid_with_mean(corners);
+        }
+    }
+}
+
+fn owned_pixels(q0: usize, q1: usize, denom: usize, dim: usize) -> std::ops::Range<usize> {
+    if dim == 0 || denom == 0 || q0 >= q1 {
+        return 0..0;
+    }
+    let lo_num = q0 * 2 * dim;
+    let mut start = if lo_num <= denom {
+        0
+    } else {
+        (lo_num - denom).div_ceil(2 * denom)
+    };
+    while start > 0 && (2 * (start - 1) + 1) * denom >= lo_num {
+        start -= 1;
+    }
+    while start < dim && (2 * start + 1) * denom < lo_num {
+        start += 1;
+    }
+    let hi_num = q1 * 2 * dim;
+    let mut end = (hi_num + denom).saturating_sub(1) / (2 * denom);
+    end = end.min(dim);
+    while end < dim && (2 * end + 1) * denom < hi_num {
+        end += 1;
+    }
+    while end > start && (2 * (end - 1) + 1) * denom >= hi_num {
+        end -= 1;
+    }
+    start..end
+}
+
+fn bilerp(corners: &[Landing; 4], u: f32, v: f32) -> Landing {
+    corners[0]
+        .lerp(corners[1], u)
+        .lerp(corners[3].lerp(corners[2], u), v)
+}
+
+fn needs_subdivision(c: &[Landing; 4], mid: Landing, tol_px: f32) -> bool {
+    let valid_count = c.iter().filter(|p| p.valid > 0.).count() + usize::from(mid.valid > 0.);
+    if valid_count == 0 {
+        return false;
+    }
+    if valid_count < 5 {
+        return true;
+    }
+    let pred_x = 0.25 * (c[0].x + c[1].x + c[2].x + c[3].x);
+    let pred_y = 0.25 * (c[0].y + c[1].y + c[2].y + c[3].y);
+    if (pred_x - mid.x).hypot(pred_y - mid.y) > tol_px {
+        return true;
+    }
+    let mut lo_w = f32::INFINITY;
+    let mut hi_w = 0f32;
+    for p in c.iter().chain(std::iter::once(&mid)) {
+        let w = p.weight[0].abs();
+        lo_w = lo_w.min(w);
+        hi_w = hi_w.max(w);
+    }
+    hi_w > 1e-3 && (hi_w - lo_w) > 0.25 * hi_w
 }
 
 #[derive(Clone, Copy)]
@@ -420,7 +595,9 @@ struct Target<'a> {
     progress: &'a Progress,
     width: usize,
     height: usize,
-    grid: usize,
+    grid_base: usize,
+    max_depth: u8,
+    tol_px: f32,
     layers: usize,
     rays: usize,
     measured: bool,
@@ -483,18 +660,103 @@ impl Target<'_> {
             (i as f64 / (self.layers - 1) as f64 - settings.focus) * settings.span
         }
     }
-    fn grid_plane(&self, nm: f64, pupil: V, depth: f64) -> Vec<Landing> {
+    fn sequential_mesh(&self, nm: f64, pupil: V, power: f64) -> FieldMesh {
+        let denom = self.grid_base << self.max_depth;
+        let step0 = 1usize << self.max_depth;
         let scale = self.camera.source.half;
-        let coord = |k| scale * (2. * k as f64 / self.grid as f64 - 1.);
-        let mut points = Vec::with_capacity((self.grid + 1).pow(2));
-        for y in 0..=self.grid {
-            for x in 0..=self.grid {
-                let obj = V::new(coord(x) * self.width as f64 / self.height as f64, coord(y));
-                points.push(self.point(obj, pupil, depth, nm).unwrap_or_default());
+        let aspect = self.width as f64 / self.height as f64;
+        let coord = |q: usize| scale * (2. * q as f64 / denom as f64 - 1.);
+        let mut cache: std::collections::HashMap<(usize, usize), Vec<Landing>> =
+            std::collections::HashMap::new();
+        let sample = |cache: &mut std::collections::HashMap<(usize, usize), Vec<Landing>>,
+                      qu: usize,
+                      qv: usize|
+         -> Vec<Landing> {
+            cache
+                .entry((qu, qv))
+                .or_insert_with(|| {
+                    let obj = V::new(coord(qu) * aspect, coord(qv));
+                    (0..self.layers)
+                        .map(|l| {
+                            self.point(obj, pupil, self.depth(l), nm)
+                                .map(|mut pt| {
+                                    pt.weight = pt.weight.map(|w| w * power as f32);
+                                    pt
+                                })
+                                .unwrap_or_default()
+                        })
+                        .collect()
+                })
+                .clone()
+        };
+        let mut stack = Vec::with_capacity(self.grid_base * self.grid_base);
+        for gy in (0..self.grid_base).rev() {
+            for gx in (0..self.grid_base).rev() {
+                stack.push((gx * step0, gy * step0, step0, 0u8));
             }
         }
-        extend_edges(&mut points, self.grid + 1);
-        points
+        let mut cells = Vec::new();
+        while let Some((qu0, qv0, span, depth)) = stack.pop() {
+            let px_x = owned_pixels(qu0, qu0 + span, denom, self.width);
+            let px_y = owned_pixels(qv0, qv0 + span, denom, self.height);
+            if px_x.is_empty() || px_y.is_empty() {
+                continue;
+            }
+            let c00 = sample(&mut cache, qu0, qv0);
+            let c10 = sample(&mut cache, qu0 + span, qv0);
+            let c11 = sample(&mut cache, qu0 + span, qv0 + span);
+            let c01 = sample(&mut cache, qu0, qv0 + span);
+            let px_w = (span * self.width) as f32 / denom as f32;
+            let px_h = (span * self.height) as f32 / denom as f32;
+            let can_split = depth < self.max_depth && (px_w > 1.25 || px_h > 1.25);
+            let mut split = false;
+            if can_split {
+                let half = span / 2;
+                let mid = sample(&mut cache, qu0 + half, qv0 + half);
+                let mut any_valid = false;
+                for l in 0..self.layers {
+                    let corners = [c00[l], c10[l], c11[l], c01[l]];
+                    any_valid |= corners.iter().any(|p| p.valid > 0.) || mid[l].valid > 0.;
+                    if needs_subdivision(&corners, mid[l], self.tol_px) {
+                        split = true;
+                    }
+                }
+                if !any_valid {
+                    continue;
+                }
+            }
+            if split {
+                let half = span / 2;
+                let d = depth + 1;
+                stack.push((qu0, qv0 + half, half, d));
+                stack.push((qu0 + half, qv0 + half, half, d));
+                stack.push((qu0 + half, qv0, half, d));
+                stack.push((qu0, qv0, half, d));
+            } else {
+                let corners: Vec<[Landing; 4]> = (0..self.layers)
+                    .map(|l| [c00[l], c10[l], c11[l], c01[l]])
+                    .collect();
+                if corners
+                    .iter()
+                    .any(|layer| layer.iter().any(|p| p.valid > 0.))
+                {
+                    cells.push(FieldCell {
+                        qu0,
+                        qv0,
+                        span,
+                        corners,
+                        slides: vec![],
+                    });
+                }
+            }
+        }
+        for l in 0..self.layers {
+            finalize_layer_extrapolation(cells.iter_mut().map(|c| {
+                let center = c.center_q();
+                (center, c.qu0, c.qv0, c.span, &mut c.corners[l])
+            }));
+        }
+        FieldMesh { denom, cells }
     }
     fn exposures(&self) -> (super::ghosts::Stray, Vec<(Self, f32)>) {
         let mut stray = self.camera.settings.stray;
@@ -639,8 +901,8 @@ impl Target<'_> {
                 &pixels,
                 depth,
                 cancel,
-                |_, grid, src| {
-                    self.raster(grid, depth, |idx, p, quad| {
+                |_, mesh, src| {
+                    self.raster_mesh(mesh, depth, |idx, p, quad| {
                         if self.on_plate(p) {
                             if self.general {
                                 received[idx] = received[idx].max(p.valid);
@@ -672,81 +934,91 @@ impl Target<'_> {
             && p.y < self.height as f32 - 0.5
     }
 
-    fn raster(
+    fn raster_mesh(
         &self,
-        grids: &[Vec<Landing>],
+        mesh: &FieldMesh,
         depth: &[u8],
         visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
-        self.raster_in(grids, depth, None, visit)
+        self.raster_mesh_in(mesh, depth, None, visit)
     }
-    fn raster_in(
+
+    fn raster_mesh_in(
         &self,
-        grids: &[Vec<Landing>],
+        mesh: &FieldMesh,
         depth: &[u8],
         window: Option<detector::Window>,
         mut visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
-        let stride = self.grid + 1;
-        let sample_line = |fy: f32, out: &mut [Landing]| {
-            let gy = (fy.floor() as usize).min(self.grid - 1);
-            let ty = (fy - gy as f32).clamp(0., 1.);
-            let row = gy * stride;
-            for (line, grid) in out.chunks_mut(stride).zip(grids) {
-                for k in 0..stride {
-                    line[k] = grid[row + k].lerp(grid[row + k + stride], ty);
-                }
+        self.raster_corners_in(
+            mesh.denom,
+            mesh.cells
+                .iter()
+                .map(|c| (c.qu0, c.qv0, c.span, c.corners.as_slice())),
+            depth,
+            window,
+            &mut visit,
+        );
+    }
+
+    fn raster_corners_in<'b>(
+        &self,
+        denom: usize,
+        cells: impl Iterator<Item = (usize, usize, usize, &'b [[Landing; 4]])>,
+        depth: &[u8],
+        window: Option<detector::Window>,
+        visit: &mut impl FnMut(usize, Landing, [[f32; 2]; 4]),
+    ) {
+        for (qu0, qv0, span, layers) in cells {
+            if let Some(roi) = window
+                && !roi.overlaps_layers(layers)
+            {
+                continue;
             }
-        };
-        let eval_row_col = |line: &[Landing], fx: f32, z: Option<f32>| -> Landing {
-            let gx = (fx.floor() as usize).min(self.grid - 1);
-            let tx = (fx - gx as f32).clamp(0., 1.);
-            let at = |layer: usize| {
-                let k = layer * stride + gx;
-                line[k].lerp(line[k + 1], tx)
+            let px_x = owned_pixels(qu0, qu0 + span, denom, self.width);
+            let px_y = owned_pixels(qv0, qv0 + span, denom, self.height);
+            if px_x.is_empty() || px_y.is_empty() {
+                continue;
+            }
+            let inv_span = 1. / span as f32;
+            let scale_x = denom as f32 / self.width as f32;
+            let scale_y = denom as f32 / self.height as f32;
+            let eval_corner = |u: f32, v: f32, z: Option<f32>| -> Landing {
+                match z {
+                    None => bilerp(&layers[0], u, v),
+                    Some(z) => {
+                        let lo = (z as usize).min(self.layers - 1);
+                        let hi = (lo + 1).min(self.layers - 1);
+                        bilerp(&layers[lo], u, v).lerp(bilerp(&layers[hi], u, v), z.fract())
+                    }
+                }
             };
-            match z {
-                None => at(0),
-                Some(z) => {
-                    let lo = (z as usize).min(self.layers - 1);
-                    let hi = (lo + 1).min(self.layers - 1);
-                    at(lo).lerp(at(hi), z.fract())
+            for y in px_y {
+                let v0 = ((y as f32 * scale_y - qv0 as f32) * inv_span).clamp(0., 1.);
+                let v_mid = (((y as f32 + 0.5) * scale_y - qv0 as f32) * inv_span).clamp(0., 1.);
+                let v1 = (((y + 1) as f32 * scale_y - qv0 as f32) * inv_span).clamp(0., 1.);
+                for x in px_x.clone() {
+                    let idx = y * self.width + x;
+                    let u0 = ((x as f32 * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
+                    let u_mid =
+                        (((x as f32 + 0.5) * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
+                    let u1 = (((x + 1) as f32 * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
+                    let z = (self.layers > 1)
+                        .then(|| depth[idx] as f32 * (self.layers - 1) as f32 / 255.);
+                    let center = eval_corner(u_mid, v_mid, z);
+                    let c00 = eval_corner(u0, v0, z);
+                    let c10 = eval_corner(u1, v0, z);
+                    let c11 = eval_corner(u1, v1, z);
+                    let c01 = eval_corner(u0, v1, z);
+                    let quad = [
+                        [c00.x + 0.5, c00.y + 0.5],
+                        [c10.x + 0.5, c10.y + 0.5],
+                        [c11.x + 0.5, c11.y + 0.5],
+                        [c01.x + 0.5, c01.y + 0.5],
+                    ];
+                    visit(idx, center, quad);
                 }
             }
-        };
-        let mut top_lines = vec![Landing::default(); stride * self.layers];
-        let mut mid_lines = vec![Landing::default(); stride * self.layers];
-        let mut bot_lines = vec![Landing::default(); stride * self.layers];
-        sample_line(0., &mut top_lines);
-        for y in 0..self.height {
-            let fy_mid = (y as f32 + 0.5) * self.grid as f32 / self.height as f32;
-            let fy_bot = (y + 1) as f32 * self.grid as f32 / self.height as f32;
-            sample_line(fy_mid, &mut mid_lines);
-            sample_line(fy_bot, &mut bot_lines);
-            let columns = window.map_or(0..self.width, |roi| {
-                roi.columns(&top_lines, &bot_lines, self.grid, self.width)
-            });
-            for x in columns {
-                let idx = y * self.width + x;
-                let fx0 = x as f32 * self.grid as f32 / self.width as f32;
-                let fx_mid = (x as f32 + 0.5) * self.grid as f32 / self.width as f32;
-                let fx1 = (x + 1) as f32 * self.grid as f32 / self.width as f32;
-                let z =
-                    (self.layers > 1).then(|| depth[idx] as f32 * (self.layers - 1) as f32 / 255.);
-                let center = eval_row_col(&mid_lines, fx_mid, z);
-                let c00 = eval_row_col(&top_lines, fx0, z);
-                let c10 = eval_row_col(&top_lines, fx1, z);
-                let c11 = eval_row_col(&bot_lines, fx1, z);
-                let c01 = eval_row_col(&bot_lines, fx0, z);
-                let quad = [
-                    [c00.x + 0.5, c00.y + 0.5],
-                    [c10.x + 0.5, c10.y + 0.5],
-                    [c11.x + 0.5, c11.y + 0.5],
-                    [c01.x + 0.5, c01.y + 0.5],
-                ];
-                visit(idx, center, quad);
-            }
-            std::mem::swap(&mut top_lines, &mut bot_lines);
         }
     }
 }
@@ -793,7 +1065,9 @@ struct Sampling {
     single: Option<f64>,
     rays: usize,
     static_rays: usize,
-    grid: usize,
+    grid_base: usize,
+    max_depth: u8,
+    tol_px: f32,
     spectral: bool,
 }
 
@@ -826,14 +1100,50 @@ impl Sampling {
         } else {
             rays.min(required)
         };
-        let grid = if live { 4 } else { 10 };
-        let mask = scene.iter().any(|p| !p.muted && p.kind == Kind::SlitMask);
+        let draft = matches!(quality, Quality::Draft(_));
+        let mut grid_base = if live {
+            4
+        } else if draft {
+            6
+        } else {
+            8
+        };
+        if scene.iter().any(|p| !p.muted && p.kind == Kind::SlitMask) {
+            grid_base = grid_base.max(16);
+        }
+        let fresnel_zones = scene
+            .iter()
+            .filter(|p| !p.muted && p.kind == Kind::Fresnel)
+            .map(|p| usize::from(p.fresnel_zones))
+            .max()
+            .unwrap_or(0);
+        if fresnel_zones > 0 {
+            grid_base = grid_base.max(
+                (fresnel_zones * 2).clamp(if live { 6 } else { 8 }, if live { 12 } else { 20 }),
+            );
+        }
+        let max_depth = if grid_base >= 16 && live {
+            1
+        } else if grid_base >= 16 || live || draft {
+            2
+        } else {
+            3
+        };
+        let tol_px = if live {
+            0.75
+        } else if draft {
+            0.5
+        } else {
+            0.35
+        };
         Self {
             quality,
             single,
             rays,
             static_rays,
-            grid: if mask { grid * 4 } else { grid },
+            grid_base,
+            max_depth,
+            tol_px,
             spectral,
         }
     }
@@ -1004,7 +1314,9 @@ impl<'a> Plan<'a> {
                     plate_width: self.plate_width,
                     width: self.w as usize,
                     height: self.h as usize,
-                    grid: self.sampling.grid,
+                    grid_base: self.sampling.grid_base,
+                    max_depth: self.sampling.max_depth,
+                    tol_px: self.sampling.tol_px,
                     layers: if !self.depth.is_empty() && photo {
                         3
                     } else {

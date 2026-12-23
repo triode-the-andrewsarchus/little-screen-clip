@@ -700,3 +700,62 @@ fn three_x_magnified_full_field_gradient_has_no_combing() {
         "expected minimal 1px combing at 3x mag (baseline was 66646 / 8114), got comb_h={comb_h}, comb_v={comb_v}"
     );
 }
+
+#[test]
+fn fresnel_lens_full_field_avoids_cross_zone_seams() {
+    use super::super::{Kind, Part, plate::Budget};
+    let mut p = Project::default();
+    p.imaging.active = true;
+    p.imaging.rays = 48;
+    p.scene[1] = Part::new(Kind::Fresnel, 160.);
+    p.scene[1].focal = 70.;
+    p.scene[1].fresnel_zones = 6;
+    p.scene[1].half = 30.;
+    let gradient = RgbaImage::from_fn(128, 96, |x, y| {
+        let r = (60 + x * 160 / 127) as u8;
+        let g = (60 + y * 160 / 95) as u8;
+        Rgba([r, g, 140, 255])
+    });
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        (&gradient).into(),
+        Some(550.),
+        Quality::Render(128, Budget::HIGH),
+        &AtomicBool::new(false),
+        &Default::default(),
+    )
+    .unwrap();
+    let (comb_h, comb_v) = combing_score(&out.linear);
+    assert!(
+        comb_v < 200 && comb_h < 700,
+        "expected Fresnel mesh to suppress coarse cross-zone seams (baseline comb_v=8505), got comb_h={comb_h}, comb_v={comb_v}"
+    );
+}
+
+#[test]
+fn vignetted_circular_stop_does_not_collapse_to_top_left_corner() {
+    use super::super::{Kind, Part, plate::Budget};
+    let mut p = Project::default();
+    p.imaging.active = true;
+    p.imaging.rays = 8;
+    let mut stop = Part::new(Kind::Stop, 155.);
+    stop.half = 4.5;
+    p.scene.insert(1, stop);
+    let white = RgbaImage::from_pixel(64, 64, Rgba([200; 4]));
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        (&white).into(),
+        Some(550.),
+        Quality::Render(64, Budget::HIGH),
+        &AtomicBool::new(false),
+        &Default::default(),
+    )
+    .unwrap();
+    let corner = out.linear[(0, 0)][1];
+    assert!(
+        corner < 0.05,
+        "vignetted corner at (0,0) should stay dark instead of collecting collapsed cells, got {corner}"
+    );
+}
