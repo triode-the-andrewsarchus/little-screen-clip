@@ -153,82 +153,40 @@ impl<'a> Drawing<'a> {
         }
     }
 
-    fn shell(&self, a: &[Pos2], c: &[Pos2], ink: Color32, ghost: bool) {
-        self.p.add(Shape::convex_polygon(
-            c.to_vec(),
-            self.bg.gamma_multiply(if ghost { 0.40 } else { 1. }),
-            (1., ink),
-        ));
-        let normal = (a[0] - c[0]).rot90();
-        let top = (0..a.len())
-            .max_by(|&i, &j| {
-                a[i].to_vec2()
-                    .dot(normal)
-                    .total_cmp(&a[j].to_vec2().dot(normal))
-            })
-            .unwrap_or(0);
-        let n = (top + a.len() / 2) % a.len();
-        self.p.add(Shape::convex_polygon(
-            vec![a[top], c[top], c[n], a[n]],
-            self.bg.gamma_multiply(if ghost { 0.5 } else { 1. }),
-            Stroke::NONE,
-        ));
-        self.p.add(Shape::convex_polygon(
-            vec![a[top], c[top], c[n], a[n]],
-            self.aqua.gamma_multiply(0.14),
-            Stroke::NONE,
-        ));
-        for i in [n, top] {
-            self.p.line_segment([a[i], c[i]], (1., ink));
-        }
-    }
-
-    fn body(&self, b: Instrument, active: bool, hot: bool, ghost: bool) {
-        let ink = if hot {
-            self.ink
-        } else if active {
-            self.gold
-        } else if metal(b.role) {
-            self.gold.gamma_multiply(0.72)
-        } else {
-            self.faint
-        };
+    fn body(&self, id: usize, k: &Kit, b: Instrument, active: bool, hot: bool, ghost: bool) {
         let floor = self.q.project(Point::new(b.center.x, b.center.y, 0.));
         self.p.line_segment(
             [floor, self.q.project(b.center)],
             (1.3, self.faint.gamma_multiply(0.5)),
         );
-        let front = usize::from(self.q.depth(b.faces[1]) > self.q.depth(b.faces[0]));
-        let rim = |face: usize, r: f32| -> Vec<Pos2> {
-            (0..40)
+        let opts = super::super::super::stage3d::render::InstrumentRenderOpts {
+            alpha: if ghost { 0.42 } else { 1.0 },
+            draw_stands: false,
+            draw_shadow: false,
+            draw_details: !ghost,
+            ..Default::default()
+        };
+        let mut pedal = None;
+        super::super::super::stage3d::render::paint_instrument_3d(
+            &self.p,
+            self.q,
+            id,
+            k.pieces[id],
+            &b,
+            &opts,
+            &mut pedal,
+        );
+        if active || hot {
+            let ink = if hot { self.ink } else { self.gold };
+            let front = usize::from(self.q.depth(b.faces[1]) > self.q.depth(b.faces[0]));
+            let rim: Vec<Pos2> = (0..40)
                 .map(|n| {
                     let a = TAU * n as f32 / 40.;
-                    self.q
-                        .project(b.faces[face] + b.axes.radial(a) * b.radius * r)
+                    self.q.project(b.faces[front] + b.axes.radial(a) * b.radius)
                 })
-                .collect()
-        };
-        let a = rim(front, 1.);
-        let face = if metal(b.role) { self.gold } else { self.aqua };
-        if !metal(b.role) {
-            self.shell(&a, &rim(1 - front, 1.), ink, ghost);
-        }
-        let edge = if active || hot { 2.2 } else { 1. };
-        self.p.add(Shape::convex_polygon(
-            a.clone(),
-            self.bg.gamma_multiply(if ghost { 0.45 } else { 1. }),
-            Stroke::NONE,
-        ));
-        self.p.add(Shape::convex_polygon(
-            a,
-            face.gamma_multiply(if active { 0.36 } else { 0.14 }),
-            (edge, ink),
-        ));
-        if b.radius * self.q.scale > 13. {
-            self.p.add(Shape::closed_line(
-                rim(front, if metal(b.role) { 0.22 } else { 0.83 }),
-                (1., ink.gamma_multiply(0.65)),
-            ));
+                .collect();
+            self.p
+                .add(Shape::closed_line(rim, (if hot { 2.2 } else { 1.6 }, ink)));
         }
         if active {
             let base = self.q.project(b.anchor);
@@ -388,6 +346,8 @@ impl<'a> Drawing<'a> {
         });
         for i in order {
             self.body(
+                i,
+                k,
                 s.g.instruments[i],
                 i == s.id,
                 hot == Some(Handle::Body(i)),

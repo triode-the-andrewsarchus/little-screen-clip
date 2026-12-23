@@ -79,7 +79,6 @@ impl Editor {
         if r.clicked() {
             if let Some(i) = sheet.cut_at(p) {
                 self.focus = Selection::Single(sheet.cuts[i].origin);
-                self.tool = Tool::Move;
             } else if self.tool == Tool::Punch {
                 self.place(
                     ui,
@@ -106,7 +105,6 @@ impl Editor {
                 let h = &sheet.cuts[i];
                 self.focus = Selection::Single(h.origin);
                 self.surface.drag = Some(h.bore.center - start);
-                self.tool = Tool::Move;
             }
         }
         if let (Some(offset), Selection::Single(origin)) = (self.surface.drag, self.focus)

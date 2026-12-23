@@ -488,7 +488,7 @@ impl Drums {
         }
         c.hold = self.hold;
         c.open = self.kit.pieces[HAT].open;
-        c.follow = self.desk == Desk::Focus && self.pad_view.follow && !self.pad_view.visible;
+        c.follow = self.desk == Desk::Kit && self.pad_view.follow && !self.pad_view.visible;
         if c.learned.is_none() {
             c.pads = self.kit.pads;
             c.learning = self.pad_view.learning;

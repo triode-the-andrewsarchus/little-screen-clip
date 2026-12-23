@@ -18,7 +18,12 @@ fn lab(size: [f32; 2]) -> Harness<'static, Drums> {
 
 #[test]
 fn room_inspection_never_edits_the_kit_and_uses_all_of_the_available_height() {
-    for [w, h] in [[1870., 1000.], [2470., 1300.], [3730., 1100.]] {
+    for [w, h] in [
+        [1280., 800.],
+        [1870., 1000.],
+        [2470., 1300.],
+        [3730., 1100.],
+    ] {
         let mut ui = lab([w, h]);
         let saved = ui.state().kit;
         for label in [
@@ -31,6 +36,7 @@ fn room_inspection_never_edits_the_kit_and_uses_all_of_the_available_height() {
             "Paths",
             "Arrivals",
             "Modes",
+            "Acoustics",
             "Placement",
         ] {
             ui.get_by_role_and_label(egui::Role::Button, label).click();
@@ -69,7 +75,7 @@ fn room_microphones_can_be_unlinked_aimed_and_returned_to_the_bar() {
     ui.get_by_label("Stereo bar").click();
     ui.run_steps(3);
     assert!(ui.state().kit == original);
-    ui.get_by_label("Cymbals").click();
+    ui.get_by_label("Craft").click();
     ui.run_steps(3);
     assert!(ui.state().desk == Desk::Cymbals);
 }
@@ -126,4 +132,32 @@ fn spot_spill_inspects_only_the_emitter_and_its_floor_image() {
     for p in &s.paths {
         assert!((s.ms(p) - milliseconds(p.ray.distance - s.direct.advance)).abs() < 1e-4);
     }
+}
+
+#[test]
+fn solo_mic_follows_the_receiver_without_stealing_the_strike_or_mixer_solos() {
+    let mut ui = lab([1890., 988.]);
+    ui.get_by_label("Room").click();
+    ui.run_steps(3);
+    let d = ui.state_mut();
+    d.select(SNARE);
+    d.play.solos = 1 << SNARE;
+    d.room.focus_mic(Destination::Close(KICK, true));
+    ui.run_steps(2);
+    ui.get_by_label("Solo mic").click();
+    ui.run_steps(2);
+    let d = ui.state_mut();
+    let p = d.monitor_play();
+    assert_eq!((p.selected, p.solo, p.solos), (SNARE, 2, 1 << KICK));
+    d.room.focus_mic(Destination::Overhead(1));
+    let p = d.monitor_play();
+    assert_eq!((p.solo, p.solos, p.solo_side), (3, 1 << OVERHEAD, Some(1)));
+    d.room.focus_mic(Destination::Room(0));
+    let p = d.monitor_play();
+    assert_eq!((p.solo, p.solos, p.solo_side), (4, 1 << ROOM, Some(0)));
+    ui.run_steps(3);
+    ui.get_by_label("Solo mic").click();
+    ui.run_steps(2);
+    let p = ui.state_mut().monitor_play();
+    assert_eq!((p.selected, p.solo, p.solos), (SNARE, 0, 1 << SNARE));
 }

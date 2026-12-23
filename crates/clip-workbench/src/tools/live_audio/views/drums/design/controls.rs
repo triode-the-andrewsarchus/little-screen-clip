@@ -19,52 +19,116 @@ impl Editor {
             .id_salt("physical-stock")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                panel(ui, "Surface", GOLD, |ui| {
-                    if self.bottom {
-                        self.lower_link(ui, d, face);
-                    }
-                    self.templates(ui, d, face);
-                    self.sound_choice(ui, d, builder);
-                });
-                panel(ui, "Stock", AQUA, |ui| {
-                    build::stock(ui, role, p, &base);
-                    build::slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
-                });
-                panel(ui, "Profile & mount", GOLD, |ui| {
-                    ui.checkbox(&mut face.flat, "Flat disc")
-                        .on_hover_text("Removes the bell, bow and flange from this face.");
-                    if !face.flat {
-                        let mut preview = *p;
+                let surface_sum = if d.enabled { "Simulated" } else { "Calibrated" };
+                build::section(
+                    ui,
+                    ("craft-surface", self.slot, self.bottom),
+                    "Surface",
+                    surface_sum,
+                    GOLD,
+                    true,
+                    |ui| {
                         if self.bottom {
-                            preview.thickness *= p.plate.bottom_ratio;
+                            self.lower_link(ui, d, face);
                         }
-                        profiles::profile(ui, role, &mut preview, self.bottom);
-                        p.plate = preview.plate;
-                        build::contour(ui, p, &base);
-                    } else {
-                        build::slider(
-                            ui,
-                            "Taper",
-                            &mut p.plate.taper,
-                            0.,
-                            0.75,
-                            base.plate.taper,
-                            "",
-                        );
-                        build::slider(
-                            ui,
-                            "Clamp",
-                            &mut p.plate.mount,
-                            0.,
-                            1.,
-                            base.plate.mount,
-                            "",
-                        );
-                    }
-                });
-                panel(ui, "Rim", AQUA, |ui| edge(ui, &mut face.outline));
+                        self.templates(ui, d, face);
+                        self.sound_choice(ui, d, builder);
+                    },
+                );
+                let stock_sum = format!("{:.1}″ · {:.2} mm", p.size, p.thickness);
+                build::section(
+                    ui,
+                    ("craft-stock", self.slot),
+                    "Stock & Damping",
+                    &stock_sum,
+                    AQUA,
+                    true,
+                    |ui| {
+                        build::stock(ui, role, p, &base);
+                        build::slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
+                    },
+                );
+                let prof_sum = if face.flat {
+                    "Flat disc".to_string()
+                } else {
+                    format!("Bell {:.0}% · Bow {:.2}", p.plate.bell * 100., p.plate.bow)
+                };
+                build::section(
+                    ui,
+                    ("craft-profile", self.slot, self.bottom),
+                    "Profile & Mount",
+                    &prof_sum,
+                    GOLD,
+                    true,
+                    |ui| {
+                        ui.checkbox(&mut face.flat, "Flat disc")
+                            .on_hover_text("Removes the bell, bow and flange from this face.");
+                        if !face.flat {
+                            let mut preview = *p;
+                            if self.bottom {
+                                preview.thickness *= p.plate.bottom_ratio;
+                            }
+                            profiles::profile(ui, role, &mut preview, self.bottom);
+                            p.plate = preview.plate;
+                            build::contour(ui, p, &base);
+                        } else {
+                            build::slider(
+                                ui,
+                                "Taper",
+                                &mut p.plate.taper,
+                                0.,
+                                0.75,
+                                base.plate.taper,
+                                "",
+                            );
+                            build::slider(
+                                ui,
+                                "Clamp",
+                                &mut p.plate.mount,
+                                0.,
+                                1.,
+                                base.plate.mount,
+                                "",
+                            );
+                        }
+                    },
+                );
+                let rim_sum = if face.outline.sides == 0 && face.outline.waves == 0 {
+                    "Round".to_string()
+                } else {
+                    format!(
+                        "{}{}",
+                        if face.outline.sides > 0 {
+                            format!("{} sides", face.outline.sides)
+                        } else {
+                            "Round".into()
+                        },
+                        if face.outline.waves > 0 {
+                            format!(" · {} waves", face.outline.waves)
+                        } else {
+                            String::new()
+                        }
+                    )
+                };
+                build::section(
+                    ui,
+                    ("craft-rim", self.slot, self.bottom),
+                    "Rim",
+                    &rim_sum,
+                    AQUA,
+                    face.outline.sides > 0 || face.outline.waves > 0,
+                    |ui| edge(ui, &mut face.outline),
+                );
                 if role == HAT {
-                    panel(ui, "Pedal & clutch", BLUE, |ui| build::seat(ui, p, &base));
+                    build::section(
+                        ui,
+                        "craft-hat-pedal",
+                        "Pedal & Clutch",
+                        &format!("Open {:.0}%", p.open * 100.),
+                        BLUE,
+                        false,
+                        |ui| build::seat(ui, p, &base),
+                    );
                 }
             });
     }
@@ -134,11 +198,13 @@ impl Editor {
                 (Page::Modes, "Modes"),
             ] {
                 if ui.selectable_value(&mut self.page, tab, label).clicked() {
-                    self.tool = match tab {
-                        Page::Holes => Tool::Move,
-                        Page::Finish => Tool::Hammer,
-                        Page::Modes => Tool::Strike,
-                    };
+                    if !matches!(self.tool, Tool::Strike | Tool::Erase) {
+                        self.tool = match tab {
+                            Page::Holes => Tool::Move,
+                            Page::Finish => Tool::Hammer,
+                            Page::Modes => Tool::Strike,
+                        };
+                    }
                     self.surface.cancel();
                 }
             }
@@ -241,37 +307,62 @@ impl Editor {
     }
 
     fn finish(&mut self, ui: &mut Ui, sheet: &Sheet, face: &mut Face) {
-        panel(ui, "Hammer", GOLD, |ui| {
-            hammer(ui, &mut face.hammer, sheet.radius_mm);
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(self.tool == Tool::Hammer, "Paint dents")
-                    .clicked()
-                {
-                    self.choose(Tool::Hammer);
-                }
-                if ui
-                    .add_enabled(
-                        !face.painted.is_empty(),
-                        egui::Button::new(format!("Clear painted ({})", face.painted.len())),
-                    )
-                    .clicked()
-                {
-                    face.painted.clear();
-                }
-            });
-            ui.checkbox(&mut self.show_dents, "Highlight impressions")
-                .on_hover_text("Faint outlines also appear while painting and erasing.");
-            ui.weak("Erase lifts painted dents. Density controls generated marks.");
-        });
-        panel(ui, "Lathing", AQUA, |ui| {
-            let l = &mut face.lathe;
-            percent(ui, "Inside", &mut l.inner, 1., 0.);
-            distance(ui, "Transition", &mut l.boundary, 0.0..=1., sheet.radius_mm);
-            percent(ui, "Outside", &mut l.outer, 1., 0.);
-            ui.weak("0% is raw metal. 100% is fully turned.");
-        });
+        let hammer_sum = format!(
+            "{:.0} mm · {:.0} / 100cm²",
+            face.hammer.diameter_mm, face.hammer.density
+        );
+        build::section(
+            ui,
+            ("craft-hammer", self.slot, self.bottom),
+            "Hammer",
+            &hammer_sum,
+            GOLD,
+            true,
+            |ui| {
+                hammer(ui, &mut face.hammer, sheet.radius_mm);
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .selectable_label(self.tool == Tool::Hammer, "Paint dents")
+                        .clicked()
+                    {
+                        self.choose(Tool::Hammer);
+                    }
+                    if ui
+                        .add_enabled(
+                            !face.painted.is_empty(),
+                            egui::Button::new(format!("Clear painted ({})", face.painted.len())),
+                        )
+                        .clicked()
+                    {
+                        face.painted.clear();
+                    }
+                });
+                ui.checkbox(&mut self.show_dents, "Highlight impressions")
+                    .on_hover_text("Faint outlines also appear while painting and erasing.");
+                ui.weak("Erase lifts painted dents. Density controls generated marks.");
+            },
+        );
+        let lathe_sum = format!(
+            "In {:.0}% · Out {:.0}%",
+            face.lathe.inner * 100.,
+            face.lathe.outer * 100.
+        );
+        build::section(
+            ui,
+            ("craft-lathe", self.slot, self.bottom),
+            "Lathing",
+            &lathe_sum,
+            AQUA,
+            true,
+            |ui| {
+                let l = &mut face.lathe;
+                percent(ui, "Inside", &mut l.inner, 1., 0.);
+                distance(ui, "Transition", &mut l.boundary, 0.0..=1., sheet.radius_mm);
+                percent(ui, "Outside", &mut l.outer, 1., 0.);
+                ui.weak("0% is raw metal. 100% is fully turned.");
+            },
+        );
     }
 }
 

@@ -124,13 +124,13 @@ impl Drums {
     pub fn mixer(&mut self, ui: &mut Ui, height: f32) {
         self.transport(ui);
         let h = (height - 45.).max(510.);
-        crate::tools::layout::split(
+        split_right(
             ui,
             h,
-            (ui.available_width() * 0.21).clamp(342., 445.),
-            |left, right| {
-                self.mix_inspector(left);
-                self.channel_bank(right, h);
+            (ui.available_width() * 0.27).clamp(360., 440.),
+            |console, inspector| {
+                self.channel_bank(console, h);
+                self.mix_inspector(inspector);
             },
         );
     }
@@ -218,6 +218,21 @@ impl Drums {
             ui.checkbox(&mut self.play.protect_output, "Protect output")
                 .on_hover_text("Soften peaks above −1.4 dBFS on both the mix and raw instruments. Turn off for linear floating-point takes. Levels above 0 dBFS may clip at the playback device.");
             ui.separator();
+            let diag_open = !self.mix_hide_diagnostics;
+            if ui
+                .selectable_label(
+                    diag_open,
+                    if diag_open {
+                        "Diagnostics ▾"
+                    } else {
+                        "Diagnostics ▸"
+                    },
+                )
+                .on_hover_text("Show or hide phase pair, overhead image and L/R output scope below the console")
+                .clicked()
+            {
+                self.mix_hide_diagnostics = diag_open;
+            }
             if self.play.bypass_mics {
                 ui.colored_label(
                     trace_color(ui, GOLD),
@@ -230,14 +245,18 @@ impl Drums {
         let bank = self.kit.bank(self.play.percussion);
         let count = bank.clone().count() + 3;
         let gap = if ui.available_width() < 120. * count as f32 {
-            3.
+            4.
         } else {
             6.
         };
         let width = ((ui.available_width() + gap) / count as f32 - gap)
             .floor()
-            .clamp(81., 202.);
-        let rail = (h * 0.55 - 105.).clamp(175., 620.);
+            .clamp(94., 202.);
+        let rail = if self.mix_hide_diagnostics {
+            (h - 140.).clamp(200., 620.)
+        } else {
+            (h * 0.55 - 105.).clamp(175., 620.)
+        };
         ScrollArea::horizontal()
             .id_salt("drum_console")
             .auto_shrink([false, true])
@@ -273,20 +292,22 @@ impl Drums {
                     }
                 });
             });
-        let h = (ui.available_height() - 35.).clamp(120., 350.);
-        if self.mix_channel <= OVERHEAD {
-            ui.columns(2, |cols| {
-                let id = self.mix_channel;
-                if id == OVERHEAD {
-                    self.overhead_image(&mut cols[0], h);
-                } else {
-                    self.analysis
-                        .pair_view(&mut cols[0], h, id, &mut self.kit.pieces[id]);
-                }
-                self.scope(&mut cols[1], h);
-            });
-        } else {
-            self.scope(ui, h);
+        if !self.mix_hide_diagnostics {
+            let dh = (ui.available_height() - 35.).clamp(120., 350.);
+            if self.mix_channel <= OVERHEAD {
+                ui.columns(2, |cols| {
+                    let id = self.mix_channel;
+                    if id == OVERHEAD {
+                        self.overhead_image(&mut cols[0], dh);
+                    } else {
+                        self.analysis
+                            .pair_view(&mut cols[0], dh, id, &mut self.kit.pieces[id]);
+                    }
+                    self.scope(&mut cols[1], dh);
+                });
+            } else {
+                self.scope(ui, dh);
+            }
         }
     }
     fn strip(&mut self, ui: &mut Ui, i: usize, h: f32, active: bool) {
@@ -361,14 +382,41 @@ impl Drums {
     }
     fn mix_inspector(&mut self, ui: &mut Ui) {
         let id = self.mix_channel;
-        let sources = self.kit.bank(self.play.percussion);
-        ui.heading(name(&self.kit.pieces, id));
+        if id >= N && self.mix_tab == 2 {
+            self.mix_tab = 0;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(name(&self.kit.pieces, id));
+            ui.separator();
+            ui.selectable_value(&mut self.mix_tab, 0, "Channel");
+            let fx_count = self.kit.channels[id].inserts.active_count();
+            let fx_label = if fx_count > 0 {
+                format!("FX ({fx_count})")
+            } else {
+                "FX".to_string()
+            };
+            ui.selectable_value(&mut self.mix_tab, 1, fx_label);
+            if id < N {
+                ui.selectable_value(&mut self.mix_tab, 2, "Routing");
+            }
+        });
+        ui.separator();
+        match self.mix_tab {
+            1 => {
+                self.kit.channels[id].inserts.edit(ui, id);
+            }
+            2 if id < N => self.mix_routing_tab(ui, id),
+            _ => self.mix_channel_tab(ui, id),
+        }
+    }
+
+    fn mix_channel_tab(&mut self, ui: &mut Ui, id: usize) {
         if id < N {
             let geometry = placement::Geometry::new(&self.kit);
             let p = &mut self.kit.pieces[id];
             let base = Kit::default().pieces[p.role(id)];
             let mut place = false;
-            panel(ui, "Microphones", color(p.role(id)), |ui| {
+            panel(ui, "Input & Mics", color(p.role(id)), |ui| {
                 if p.role(id) == KICK {
                     pickup::kick_pair(ui, id, p, &geometry);
                 }
@@ -379,38 +427,20 @@ impl Drums {
                     &mut p.invert,
                     format!("Reverse {} polarity", rear.to_lowercase()),
                 );
-                place = ui.button("Place microphones").clicked();
+                place = ui
+                    .button("Place in Room 3D →")
+                    .on_hover_text("Inspect and position this mic inside the 3D Room studio")
+                    .clicked();
             });
             if place {
-                self.desk = Desk::Kit;
                 self.select(id);
-                self.page = 2;
-                self.motion.show_mics = true;
+                self.open_room_mic(placement::Destination::Close(id, false));
+                return;
             }
         } else {
             self.bus_controls(ui, id);
         }
         let channel = &mut self.kit.channels[id];
-        panel(ui, "Insert FX", AQUA, |ui| channel.inserts.edit(ui, id));
-        panel(ui, "Compressor", GOLD, |ui| {
-            let c = &mut channel.dynamics;
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut c.enabled, "Enabled")
-                    .on_hover_text("Bypass or engage compression for this channel");
-                ui.monospace(format!(
-                    "Reduction  {:.1} dB",
-                    if c.enabled {
-                        self.audio.reductions[id]
-                    } else {
-                        0.
-                    }
-                ));
-            });
-            reduction_meter(ui, self.audio.reductions[id], c.enabled);
-            if c.enabled {
-                super::super::dynamics::settings_panel(ui, c, false);
-            }
-        });
         panel(ui, "Tone", AQUA, |ui| {
             slider(ui, "Low cut", &mut channel.low_cut, 0., 360., 0., " Hz");
             slider(ui, "150 Hz", &mut channel.bass, -12., 12., 0., " dB");
@@ -421,62 +451,127 @@ impl Drums {
                 channel.air = 0.;
             }
         });
-        if id < N {
-            panel(ui, "Pickup in other mics", BLUE, |ui| {
-                slider(ui, "Overheads", &mut channel.overhead, 0., 1., 1., "");
-                slider(ui, "Room", &mut channel.room, 0., 1., 1., "");
-            });
-            panel(ui, "Bleed into this mic", GOLD, |ui| {
-                slider(
-                    ui,
-                    "Kit bleed",
-                    &mut self.kit.bleed,
-                    0.,
-                    1.,
-                    Kit::MIC_BLEED,
-                    "",
-                );
-                ui.horizontal(|ui| {
-                    if ui.button("All").clicked() {
-                        channel.spill.fill(1.);
-                    }
-                    if ui.button("None").clicked() {
-                        channel.spill.fill(0.);
-                    }
+        let comp_sum = if channel.dynamics.enabled {
+            format!("Active · -{:.1} dB GR", self.audio.reductions[id])
+        } else {
+            "Bypassed".to_string()
+        };
+        let gr = self.audio.reductions[id];
+        controls::section(
+            ui,
+            ("mix-comp", id),
+            "Compressor",
+            &comp_sum,
+            GOLD,
+            channel.dynamics.enabled,
+            |ui| {
+                let c = &mut channel.dynamics;
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut c.enabled, "Enabled")
+                        .on_hover_text("Bypass or engage compression for this channel");
+                    ui.monospace(format!(
+                        "Reduction  {:.1} dB",
+                        if c.enabled { gr } else { 0. }
+                    ));
                 });
-                for src in sources.filter(|&i| i != id) {
-                    slider(
-                        ui,
-                        name(&self.kit.pieces, src),
-                        &mut channel.spill[src],
-                        0.,
-                        1.,
-                        1.,
-                        "",
-                    );
+                reduction_meter(ui, gr, c.enabled);
+                if c.enabled {
+                    super::super::dynamics::settings_panel(ui, c, false);
+                }
+            },
+        );
+    }
+
+    fn mix_routing_tab(&mut self, ui: &mut Ui, id: usize) {
+        let sources = self.kit.bank(self.play.percussion);
+        let names: [_; N] = std::array::from_fn(|i| name(&self.kit.pieces, i));
+        let channel = &mut self.kit.channels[id];
+        panel(ui, "Bus Sends", BLUE, |ui| {
+            slider(ui, "Overheads", &mut channel.overhead, 0., 1., 1., "");
+            slider(ui, "Room", &mut channel.room, 0., 1., 1., "");
+        });
+        panel(ui, "Global Kit Bleed", GOLD, |ui| {
+            slider(
+                ui,
+                "Kit bleed",
+                &mut self.kit.bleed,
+                0.,
+                1.,
+                Kit::MIC_BLEED,
+                "",
+            );
+            ui.weak("Applies to all close mics across the kit.");
+        });
+        panel(ui, "Spill into this mic", AQUA, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("All").clicked() {
+                    self.kit.channels[id].spill.fill(1.);
+                }
+                if ui.button("None").clicked() {
+                    self.kit.channels[id].spill.fill(0.);
                 }
             });
-        }
+            for src in sources.filter(|&i| i != id) {
+                slider(
+                    ui,
+                    names[src],
+                    &mut self.kit.channels[id].spill[src],
+                    0.,
+                    1.,
+                    1.,
+                    "",
+                );
+            }
+        });
     }
+
     fn bus_controls(&mut self, ui: &mut Ui, i: usize) {
         if i == ROOM {
             self.room_panel(ui);
             return;
         }
-        let k = &mut self.kit;
-        panel(ui, "Pickup", BLUE, |ui| {
-            slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
-            controls::overheads(ui, k, self.play.selected);
-            if i != OVERHEAD {
-                slider(ui, "Room", &mut k.room, 0., 1., 0.19, "");
-            }
+        if i == MASTER {
+            panel(ui, "Master Bus", GOLD, |ui| {
+                slider(ui, "Overheads", &mut self.kit.overhead, 0., 1., 0.45, "");
+                slider(ui, "Room", &mut self.kit.room, 0., 1., 0.19, "");
+                ui.add_enabled_ui(!self.play.bypass_mics && !self.kit.mono, |ui| {
+                    ui.label("Stereo width");
+                    value_slider(
+                        ui,
+                        "100%",
+                        &mut self.kit.stereo_width,
+                        Kit::full_width(),
+                        |v| {
+                            egui::Slider::new(v, 0.0..=Kit::full_width())
+                                .fixed_decimals(0)
+                                .suffix("%")
+                        },
+                    );
+                });
+                ui.checkbox(&mut self.kit.mono, "Mono");
+                ui.checkbox(&mut self.play.protect_output, "Protect output");
+            });
+            return;
+        }
+        let mut jump_oh = false;
+        panel(ui, "Overheads Pair", BLUE, |ui| {
+            slider(ui, "Overheads", &mut self.kit.overhead, 0., 1., 0.45, "");
+            controls::overheads(ui, &mut self.kit, self.play.selected);
+            jump_oh = ui
+                .button("Place in Room 3D →")
+                .on_hover_text("Inspect overhead placement and reflections in 3D Room")
+                .clicked();
         });
+        if jump_oh {
+            self.open_room_mic(placement::Destination::Overhead(0));
+        }
     }
 }
 
 impl Drums {
     fn room_panel(&mut self, ui: &mut Ui) {
-        panel(ui, "Room mics", BLUE, |ui| {
+        let mut open_room = false;
+        panel(ui, "Room Mics", BLUE, |ui| {
             let source = &mut self.kit.ambience;
             egui::ComboBox::from_id_salt("drum-space")
                 .width(ui.available_width())
@@ -494,37 +589,57 @@ impl Drums {
             };
             ui.weak(note).on_hover_text("Recorded spaces use a fixed stereo pair from OpenAIR, University of York. Each instrument sends to the same position.");
             slider(ui, "Room level", &mut self.kit.room, 0., 1., 0.19, "");
+            open_room = ui.button("Open Room 3D Studio →").clicked();
         });
+        if open_room {
+            self.open_room_mic(placement::Destination::Room(0));
+            return;
+        }
         if self.kit.ambience != Ambience::Modeled {
             return;
         }
-        let ids = self.kit.bank(self.play.percussion);
+        let ids: Vec<usize> = self.kit.bank(self.play.percussion).collect();
         let geometry = placement::Geometry::new(&self.kit);
-        panel(ui, "Live room", BLUE, |ui| {
-            space::preset(ui, &mut self.kit.space);
-            space::quality(ui, &mut self.kit.space);
-            if space::mount(ui, &mut self.kit, placement::Pair::Room) {
-                space::pair_positions(ui, &mut self.kit, self.play.selected, placement::Pair::Room);
-                return;
-            }
-            let s = &mut self.kit.space;
-            room_plan(
-                &self.kit.pieces,
-                ui,
-                s,
-                self.play.selected,
-                &geometry,
-                ids,
-                self.kit.placement.room_yaw,
-            );
-            space::room_bar(ui, s);
-        });
-        let s = &mut self.kit.space;
-        panel(ui, "Dimensions & decay", GOLD, |ui| {
-            space::dimensions(ui, s);
-            space::decay(ui, s);
-        });
-        space::surfaces(ui, s);
+        let summary = format!(
+            "{:.1}×{:.1}×{:.1} m",
+            self.kit.space.width, self.kit.space.depth, self.kit.space.ceiling
+        );
+        controls::section(
+            ui,
+            "mix-quick-room",
+            "Quick Room Setup",
+            &summary,
+            BLUE,
+            false,
+            |ui| {
+                space::preset(ui, &mut self.kit.space);
+                space::quality(ui, &mut self.kit.space);
+                if space::mount(ui, &mut self.kit, placement::Pair::Room) {
+                    space::pair_positions(
+                        ui,
+                        &mut self.kit,
+                        self.play.selected,
+                        placement::Pair::Room,
+                    );
+                } else {
+                    let s = &mut self.kit.space;
+                    room_plan(
+                        &self.kit.pieces,
+                        ui,
+                        s,
+                        self.play.selected,
+                        &geometry,
+                        ids.into_iter(),
+                        self.kit.placement.room_yaw,
+                    );
+                    space::room_bar(ui, s);
+                }
+                let s = &mut self.kit.space;
+                space::dimensions(ui, s);
+                space::decay(ui, s);
+                space::surfaces(ui, s);
+            },
+        );
     }
 }
 
@@ -561,6 +676,10 @@ fn room_plan(
         hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
             "Drag either room mic to set distance and spacing. The other mic mirrors it.",
         );
+    } else {
+        ui.weak(format!(
+            "2D drag locked while Room yaw = {yaw:.0}° (reset or edit in Room 3D)"
+        ));
     }
     for i in ids {
         let point = pos(geometry.instruments[i].anchor);

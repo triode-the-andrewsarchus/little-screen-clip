@@ -111,10 +111,10 @@ impl Editor {
         p.rect_filled(frame, 7., bg);
         let sheet = view.sheet;
         let center = map.rect.center();
-        let tint = self
-            .surface
-            .metal
-            .texture(ui.ctx(), map.rect.width(), sheet, view.piece);
+        let (tint, relighting) =
+            self.surface
+                .metal
+                .texture(ui.ctx(), map.rect.width(), sheet, view.piece);
         let outline = || {
             sheet
                 .outline
@@ -127,8 +127,21 @@ impl Editor {
                 id,
                 map.rect,
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
+                if relighting {
+                    Color32::from_white_alpha(200)
+                } else {
+                    Color32::WHITE
+                },
             );
+            if relighting {
+                p.text(
+                    frame.left_top() + vec2(10., 8.),
+                    Align2::LEFT_TOP,
+                    "Relighting…",
+                    FontId::proportional(11.5),
+                    ui.visuals().weak_text_color(),
+                );
+            }
         } else {
             p.add(Shape::convex_polygon(
                 outline(),

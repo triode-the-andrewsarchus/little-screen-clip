@@ -287,6 +287,20 @@ impl Projection {
     }
 }
 
+impl super::super::stage3d::render::Project3D for Projection {
+    fn project_point(&self, world: Point) -> Option<(Pos2, f32, f32)> {
+        Some((self.project(world), self.depth(world), self.scale))
+    }
+
+    fn camera_eye(&self) -> Point {
+        self.origin + self.u.cross(&self.v) * 50.0
+    }
+
+    fn depth_of(&self, world: Point) -> f32 {
+        self.depth(world)
+    }
+}
+
 fn move_object(k: &mut Kit, g: &Geometry, h: Handle, delta: Point) {
     let room = g.bounds.size;
     match h {
@@ -403,12 +417,19 @@ fn gesture(
     if res.double_clicked() && hot.is_none() {
         e.camera.lenses[slot].reset(false);
     }
+    let vertical = ui.input(|i| i.modifiers.ctrl);
     if res.dragged_by(egui::PointerButton::Secondary) {
         e.camera.lenses[slot].orbit(res.drag_delta());
     } else if res.dragged_by(egui::PointerButton::Primary) {
         if let Some(h) = e.camera.dragging {
             e.focus(h);
-            move_object(k, &s.g, h, q.world_delta(res.drag_delta()));
+            let delta = if vertical && matches!(e.camera.lenses[slot].view, View::Orbit | View::Top)
+            {
+                Point::new(0., 0., -res.drag_delta().y / q.scale)
+            } else {
+                q.world_delta(res.drag_delta())
+            };
+            move_object(k, &s.g, h, delta);
         } else {
             e.camera.lenses[slot].pan += res.drag_delta();
         }
@@ -434,7 +455,7 @@ pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, chart_he
     });
     ui.horizontal_wrapped(|ui| {
         ui.weak(match e.camera.lenses[e.camera.active].view {
-            View::Orbit | View::Top => "Drag stands across the floor · Front / Side for height",
+            View::Orbit | View::Top => "Drag across floor · Ctrl+drag for height",
             View::Front | View::Side => "Drag stands to change height and position",
         });
         ui.separator();
@@ -448,6 +469,34 @@ fn viewport(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, h: f32, slot: u
     let hot = gesture(ui, &res, k, s, e, &q, slot);
     let drawing = draw::Drawing::new(ui, &q, area);
     drawing.scene(k, s, e, hot);
+    if res.dragged_by(egui::PointerButton::Primary)
+        && ui.input(|i| i.modifiers.ctrl)
+        && matches!(e.camera.lenses[slot].view, View::Orbit | View::Top)
+        && let Some(h) = e.camera.dragging
+    {
+        let pos = match h {
+            Handle::Mic(d) => Some(d.mic(&s.g).position),
+            Handle::Body(i) => Some(s.g.instruments[i].anchor),
+            Handle::Kit | Handle::Rug => None,
+        };
+        if let Some(pos) = pos {
+            let floor_pt = q.project(Point::new(pos.x, pos.y, 0.));
+            let obj_pt = q.project(pos);
+            drawing.p.add(egui::Shape::dashed_line(
+                &[floor_pt, obj_pt],
+                (1.4, drawing.gold),
+                4.,
+                4.,
+            ));
+            drawing.p.text(
+                obj_pt + vec2(12., -10.),
+                Align2::LEFT_BOTTOM,
+                format!("{:.1} cm high", pos.z * 100.0),
+                FontId::monospace(12.),
+                drawing.gold,
+            );
+        }
+    }
     if multi && slot == e.camera.active {
         drawing
             .p

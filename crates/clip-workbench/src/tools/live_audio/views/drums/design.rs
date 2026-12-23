@@ -36,6 +36,14 @@ enum Page {
     Modes,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum CraftView {
+    #[default]
+    Metal,
+    DualModes,
+    Motion3D,
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     pub slot: usize,
@@ -43,6 +51,7 @@ pub(super) struct Editor {
     show_dents: bool,
     page: Page,
     tool: Tool,
+    pub(super) view: CraftView,
     focus: Selection,
     cutter: mw::Cutter,
     surface: Surface,
@@ -130,7 +139,7 @@ impl Drums {
     pub(super) fn design_link(&mut self, ui: &mut Ui, id: usize) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Design cymbal…")
+                .button("Sculpt in Craft →")
                 .on_hover_text("Cutouts, hammering, lathing and vibration modes")
                 .clicked()
             {
@@ -163,7 +172,8 @@ impl Drums {
                 }
             }
             let id = self.designer.slot;
-            if self.kit.role(id) == HAT {
+            let role = self.kit.role(id);
+            if role == HAT {
                 ui.separator();
                 for (bottom, name) in [(false, "Top"), (true, "Bottom")] {
                     if ui
@@ -173,8 +183,29 @@ impl Drums {
                         self.designer.switch(id, bottom);
                     }
                 }
+                if self.designer.bottom {
+                    ui.colored_label(trace_color(ui, GOLD), "Editing bottom hat");
+                }
             }
             ui.separator();
+            egui::ComboBox::from_id_salt("craft-stick")
+                .width(115.)
+                .selected_text(STICKS[self.kit.pieces[id].stick])
+                .show_ui(ui, |ui| {
+                    for (k, name) in STICKS.iter().enumerate() {
+                        ui.selectable_value(&mut self.kit.pieces[id].stick, k, *name);
+                    }
+                });
+            if self.kit.pieces[id].brush_span().is_none() {
+                egui::ComboBox::from_id_salt("craft-tip")
+                    .width(96.)
+                    .selected_text(TIPS[self.kit.pieces[id].tip])
+                    .show_ui(ui, |ui| {
+                        for (k, name) in TIPS.iter().enumerate() {
+                            ui.selectable_value(&mut self.kit.pieces[id].tip, k, *name);
+                        }
+                    });
+            }
             if ui
                 .button("Strike")
                 .on_hover_text("Space · Repeat the last hit")
@@ -183,12 +214,28 @@ impl Drums {
                 self.select(id);
                 self.strike();
             }
-            ui.spacing_mut().slider_width = 125.;
+            if role == HAT {
+                for (name, v) in [
+                    ("Closed", 0.),
+                    ("Sizzle", 0.1),
+                    ("Loose", 0.4),
+                    ("Open", 1.),
+                ] {
+                    if ui
+                        .selectable_label((self.kit.pieces[id].open - v).abs() < 0.01, name)
+                        .clicked()
+                    {
+                        self.kit.pieces[id].open = v;
+                        self.pedal_open = None;
+                    }
+                }
+            }
+            ui.spacing_mut().slider_width = 110.;
             value_slider(ui, "0.00", &mut self.play.strength, 0.76, |v| {
                 egui::Slider::new(v, 0.05..=1.)
                     .clamping(egui::SliderClamping::Edits)
                     .fixed_decimals(2)
-                    .text("Velocity")
+                    .text("Vel")
             });
             let repeating = self.play.looping
                 && self.play.groove == Pattern::Repeat
@@ -201,6 +248,32 @@ impl Drums {
             if self.play.looping && ui.button("Stop").clicked() {
                 self.play.looping = false;
             }
+            ui.separator();
+            for (v, label, tip) in [
+                (
+                    CraftView::Metal,
+                    "Metal",
+                    "Single shaded cymbal canvas (or mode heatmap)",
+                ),
+                (
+                    CraftView::DualModes,
+                    "+ Modes",
+                    "Show shaded metal and modal displacement side-by-side",
+                ),
+                (
+                    CraftView::Motion3D,
+                    "+ 3D Motion",
+                    "Show live 3D modal vibration wireframe beside the cymbal",
+                ),
+            ] {
+                if ui
+                    .selectable_label(self.designer.view == v, label)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.designer.view = v;
+                }
+            }
         });
     }
 
@@ -208,16 +281,21 @@ impl Drums {
         self.cymbal_selector(ui);
         ui.separator();
         let id = self.designer.slot;
-        let old = self.library.designs.get(&id);
-        let mut p = self.kit.pieces[id];
+        let show_motion = self.designer.view == design::CraftView::Motion3D;
+        if show_motion && self.play.selected != id {
+            self.select(id);
+        }
+        let old = self.library.designs.get(&id).cloned();
+        let orig = self.kit.pieces[id];
+        let mut p = orig;
         let mut d = old
-            .cloned()
+            .clone()
             .unwrap_or_else(|| Design::preview(p.role(id), p));
         let pointer = Vec2::angled(self.play.angle[id]) * self.play.radius[id];
         let last = self.flash[id];
         let mut sheet = d.face(self.designer.bottom).clone();
         let mut gesture = None;
-        let width = (ui.available_width() * 0.22).clamp(330., 460.);
+        let width = (ui.available_width() * 0.22).clamp(320., 440.);
         let h = (ui.available_height() - 3.).max(450.);
         crate::tools::layout::panes(ui, h, width, |left, rest| {
             self.designer
@@ -226,26 +304,61 @@ impl Drums {
                 .builder
                 .lookup(id, p, &d)
                 .filter(|_| d.face(self.designer.bottom) == &sheet);
-            gesture = self.designer.work_area(
-                rest,
-                &mut sheet,
-                p,
-                solution.map(Arc::as_ref),
-                pointer,
-                last,
-            );
+            if show_motion && rest.available_width() >= 760. {
+                let mw = (rest.available_width() * 0.34).clamp(240., 420.);
+                let (c_rect, m_rect) = {
+                    let full = rest.available_rect_before_wrap();
+                    let split_x = full.right() - mw - 12.;
+                    (full.with_max_x(split_x), full.with_min_x(split_x + 12.))
+                };
+                let mut canvas_ui = rest.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("craft-canvas")
+                        .max_rect(c_rect),
+                );
+                gesture = self.designer.work_area(
+                    &mut canvas_ui,
+                    &mut sheet,
+                    p,
+                    solution.map(Arc::as_ref),
+                    pointer,
+                    last,
+                );
+                let mut motion_ui = rest.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("craft-motion")
+                        .max_rect(m_rect),
+                );
+                self.closeup(&mut motion_ui, m_rect.height().max(260.));
+            } else {
+                gesture = self.designer.work_area(
+                    rest,
+                    &mut sheet,
+                    p,
+                    solution.map(Arc::as_ref),
+                    pointer,
+                    last,
+                );
+            }
         });
         let edited = d.face(self.designer.bottom) != &sheet;
         if edited {
             *d.face_mut(self.designer.bottom) = sheet;
         }
-        if edited || p != self.kit.pieces[id] {
+        let shape_changed = edited
+            || p.size != orig.size
+            || p.thickness != orig.thickness
+            || p.material != orig.material
+            || p.plate != orig.plate
+            || p.holes != orig.holes
+            || p.variant != orig.variant;
+        if shape_changed {
             d.enabled = true;
         }
-        if old.map_or(d.enabled, |v| *v != d) {
+        if old.as_ref().map_or(d.enabled, |v| *v != d) {
             Arc::make_mut(&mut self.library.designs).insert(id, d);
         }
-        if id == HAT && self.kit.pieces[id].open != p.open {
+        if self.kit.role(id) == HAT && orig.open != p.open {
             self.pedal_open = None;
         }
         self.kit.pieces[id] = p;

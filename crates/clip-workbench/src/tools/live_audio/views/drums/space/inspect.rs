@@ -4,10 +4,11 @@ use super::*;
 use egui::{RichText, ScrollArea};
 
 pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, reference: f32) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut e.tab, Tab::Place, "Placement");
         ui.selectable_value(&mut e.tab, Tab::Paths, "Paths");
         ui.selectable_value(&mut e.tab, Tab::Modes, "Modes");
+        ui.selectable_value(&mut e.tab, Tab::Room, "Acoustics");
     });
     ScrollArea::vertical()
         .id_salt(("measure", e.tab as usize))
@@ -16,6 +17,7 @@ pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, referenc
             Tab::Place => place(ui, k, e, s),
             Tab::Paths => paths(ui, k, e, s),
             Tab::Modes => modes(ui, k, e, s, reference),
+            Tab::Room => room_settings(ui, k),
         });
 }
 
@@ -33,7 +35,7 @@ fn place(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study) {
         }
     });
     match e.focus {
-        Handle::Mic(_) => mic_settings(ui, k, s),
+        Handle::Mic(_) => mic_settings(ui, k, e, s),
         Handle::Body(id) => source_settings(ui, k, id, s),
         Handle::Kit => kit_settings(ui, k, s),
         Handle::Rug => rug_settings(ui, &mut k.space),
@@ -58,7 +60,96 @@ fn warn(ui: &mut Ui, limit: Option<Limit>) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
 
-fn mic_settings(ui: &mut Ui, k: &mut Kit, s: &Study) {
+fn room_settings(ui: &mut Ui, k: &mut Kit) {
+    panel(ui, "Capture mode", AQUA, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Room ambience");
+            egui::ComboBox::from_id_salt("room-ambience-mode")
+                .width(180.)
+                .selected_text(k.ambience.label())
+                .show_ui(ui, |ui| {
+                    for (mode, name) in Ambience::ALL {
+                        ui.selectable_value(&mut k.ambience, mode, name);
+                    }
+                });
+        });
+        if k.ambience != Ambience::Modeled {
+            ui.weak("Fixed impulse response active for the room mics.");
+        }
+    });
+    let env_summary = format!(
+        "{:.1} × {:.1} × {:.1} m",
+        k.space.width, k.space.depth, k.space.ceiling
+    );
+    controls::section(
+        ui,
+        "room-acoustics-env",
+        "Environment",
+        &env_summary,
+        AQUA,
+        true,
+        |ui| {
+            preset(ui, &mut k.space);
+            dimensions(ui, &mut k.space);
+            ui.separator();
+            quality(ui, &mut k.space);
+        },
+    );
+    let surf_summary = format!(
+        "Floor {} · Ceiling {}",
+        k.space.treatment.walls[Wall::Floor as usize].label(),
+        k.space.treatment.walls[Wall::Ceiling as usize].label()
+    );
+    controls::section(
+        ui,
+        "room-acoustics-surfaces",
+        "Surfaces",
+        &surf_summary,
+        BLUE,
+        false,
+        |ui| wall_assemblies(ui, &mut k.space),
+    );
+    let rug_summary = if k.space.treatment.rug.enabled {
+        format!(
+            "{:.1} × {:.1} m · {}",
+            k.space.treatment.rug.size[0],
+            k.space.treatment.rug.size[1],
+            k.space.treatment.rug.material.label()
+        )
+    } else {
+        "Off".to_string()
+    };
+    controls::section(
+        ui,
+        "room-acoustics-rug",
+        "Drum rug",
+        &rug_summary,
+        GOLD,
+        k.space.treatment.rug.enabled,
+        |ui| rug_body(ui, &mut k.space),
+    );
+    let mid_t60 = k.space.decay().seconds[1];
+    let rev_summary = format!(
+        "Mid {:.2} s · {}",
+        mid_t60,
+        if k.space.treatment.physical {
+            "From surfaces"
+        } else {
+            "Manual"
+        }
+    );
+    controls::section(
+        ui,
+        "room-acoustics-reverb",
+        "Reverberation",
+        &rev_summary,
+        GOLD,
+        true,
+        |ui| decay(ui, &mut k.space),
+    );
+}
+
+fn mic_settings(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study) {
     panel(ui, &studio::mic_name(s.target, k), AQUA, |ui| {
         coordinates(ui, s.mic.position);
         warn(ui, s.mic.limit);
@@ -73,16 +164,31 @@ fn mic_settings(ui: &mut Ui, k: &mut Kit, s: &Study) {
             }
         }
         if let Destination::Close(id, bottom) = s.target {
-            let p = &mut k.pieces[id];
             if s.g.instruments[id].role == KICK && !bottom {
-                pickup::kick_pair(ui, id, p, &s.g);
+                pickup::kick_pair(ui, id, &mut k.pieces[id], &s.g);
             }
-            let mut mic = p.mic(bottom);
             let base = Kit::default().pieces[id].mic(bottom);
-            ui.horizontal(|ui| pickup::polar(ui, &mut mic.polar, AQUA));
+            let present = k.present;
+            let mut mic = k.pieces[id].mic(bottom);
+            ui.horizontal_wrapped(|ui| {
+                pickup::polar(ui, &mut mic.polar, AQUA);
+                ui.add_enabled_ui(mic.polar != Polar::Omni, |ui| {
+                    ui.checkbox(&mut mic.proximity, "Proximity").on_hover_text(
+                        "Add bass lift for nearby sources. Strongest on axis with a figure 8.",
+                    );
+                });
+                if bottom {
+                    ui.checkbox(&mut k.pieces[id].invert, "Reverse polarity");
+                }
+            });
             pickup::placement_controls(ui, &mut mic, base);
             slider(ui, "Mic level", &mut mic.level, 0., 1., base.level, "");
-            p.position_mic(mic, bottom);
+            if let Some(src) =
+                pickup::pick_spill_source(ui, id, (present, &NAMES), &mut e.spill_from)
+            {
+                pickup::rejection(ui, &s.g, id, (src, NAMES[src]), &mut mic, bottom);
+            }
+            k.pieces[id].position_mic(mic, bottom);
         } else if let Some((pair, _)) = s.target.pair() {
             pair_settings(ui, k, s, pair);
         }
@@ -101,6 +207,7 @@ fn pair_settings(ui: &mut Ui, k: &mut Kit, s: &Study, pair: Pair) {
         Pair::Overheads => {
             controls::overhead_setups(ui, k);
             slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
+            slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
         }
     }
     if free && pair.stands(&mut k.placement).is_some() {

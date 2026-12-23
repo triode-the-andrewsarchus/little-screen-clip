@@ -144,6 +144,27 @@ impl Gate {
 mod tests {
     use super::*;
     #[test]
+    fn collapsed_tuning_panel_releases_continuous_capture() {
+        let mut drums = Drums::default();
+        drums.select(SNARE);
+        drums.page = 1;
+        drums.tuner.job = Some(Session {
+            task: Task::start_unbounded(BackgroundJobs::global(), |_| Ok(())),
+            events: sync_channel(1).1,
+            rate: 48000,
+            continuous: true,
+        });
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let id = ui.make_persistent_id(("tune-balance", SNARE));
+            ui.data_mut(|data| data.insert_temp(id, false));
+            drums.inspector(ui, &Setup::default(), 440.);
+            assert!(drums.tuner.job.is_none());
+            assert!(drums.tuner.current.is_none(), "hidden panel must not poll");
+        });
+    }
+
+    #[test]
     fn a_whole_tom_reports_the_settled_note_unless_it_fades() {
         let sample = |tom, tail| {
             let mut gate = Gate::new(48000, 75., tom);

@@ -90,6 +90,7 @@ pub(super) struct Console {
     pub transport_gain: f32,
     width: f32,
     width_goal: f32,
+    stereo_input: [f32; 2],
     pub peaks: Levels,
 }
 impl Console {
@@ -125,12 +126,21 @@ impl Console {
         self.protection = f32::from(play.protect_output);
         self.transport_gain = 1.;
         self.width = self.width_goal;
+        self.stereo_input = [0, 1].map(|side| f32::from(play.solo_side.is_none_or(|s| s == side)));
         for s in &mut self.strips {
             s.gain = s.target;
         }
     }
-    pub fn mix(&mut self, buses: Levels, source: f32, play: &Play) -> [f32; 2] {
+    pub fn mix(&mut self, mut buses: Levels, source: f32, play: &Play) -> [f32; 2] {
         let mut sum = [0.; 2];
+        // Isolate a single room/overhead capsule before linked dynamics
+        // and inserts. Leave the acoustic engine and its history running.
+        for (side, gain) in self.stereo_input.iter_mut().enumerate() {
+            let target = f32::from(play.solo_side.is_none_or(|s| s == side));
+            *gain += (target - *gain).clamp(-STEP, STEP);
+            buses[OVERHEAD][side] *= *gain;
+            buses[ROOM][side] *= *gain;
+        }
         for (i, signal) in buses.into_iter().take(MASTER).enumerate() {
             let pair = self.strips[i].sample(signal.map(|v| v * INPUT_GAIN), &mut self.peaks[i]);
             sum[0] += pair[0];
@@ -321,5 +331,33 @@ fn spill_bursts_match_individual_reads_at_every_short_distance() {
             path.feed(h, &mut out);
             assert_eq!(out, [expected; 2]);
         }
+    }
+}
+
+#[test]
+fn stereo_solo_rejects_the_opposite_capsule_and_releases_smoothly() {
+    for bus in [OVERHEAD, ROOM] {
+        let mut console = Console::default();
+        let mut kit = Kit::default();
+        kit.channels.fill(Channel::default());
+        let mut play = Play {
+            solos: 1 << bus,
+            solo_side: Some(1),
+            ..Play::default()
+        };
+        console.set(&kit, play.solos);
+        console.settle(&play);
+        let mut buses = [[0.; 2]; CHANNELS];
+        buses[bus] = [0.1; 2];
+        console.mix(buses, 0., &play);
+        assert_eq!(console.peaks[bus][0], 0.);
+        assert!(console.peaks[bus][1] > 0.);
+        play.solo_side = None;
+        console.mix(buses, 0., &play);
+        assert!(console.stereo_input[0] > 0. && console.stereo_input[0] < 1.);
+        for _ in 1..256 {
+            console.mix(buses, 0., &play);
+        }
+        assert_eq!(console.stereo_input, [1.; 2]);
     }
 }
