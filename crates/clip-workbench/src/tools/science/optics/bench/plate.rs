@@ -11,6 +11,53 @@ use egui::ecolor::linear_f32_from_gamma_u8;
 use image::{Rgb32FImage, RgbaImage};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BatchSpec {
+    Full,
+    Coarse,
+    Slice { offset: usize, count: usize },
+}
+
+impl BatchSpec {
+    pub(super) fn range(self, base_target: usize, aligned_half: usize) -> (usize, usize) {
+        match self {
+            Self::Full => (0, base_target),
+            Self::Coarse => (0, aligned_half.min(base_target).max(1)),
+            Self::Slice { offset, count } => (offset, count.max(1)),
+        }
+    }
+}
+
+pub(super) struct BatchExposure {
+    pub mean_even: Rgb32FImage,
+    pub mean_odd: Rgb32FImage,
+    pub count_even: usize,
+    pub count_odd: usize,
+    pub nominal: usize,
+    pub next_offset: usize,
+    pub base_target: usize,
+    pub height_ratio: f32,
+    pub fraction: f32,
+}
+
+impl BatchExposure {
+    pub fn combined_linear(&self) -> Rgb32FImage {
+        let (w, h) = self.mean_even.dimensions();
+        let mut out = Rgb32FImage::new(w, h);
+        let ce = self.count_even as f32;
+        let co = self.count_odd as f32;
+        let denom = (ce + co).max(1.);
+        for (y, row) in out.rows_mut().enumerate() {
+            for (x, px) in row.enumerate() {
+                let a = self.mean_even[(x as u32, y as u32)].0;
+                let b = self.mean_odd[(x as u32, y as u32)].0;
+                px.0 = [0, 1, 2].map(|c| (a[c] * ce + b[c] * co) / denom);
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Quality {
     Render(u32, Budget),
@@ -208,10 +255,12 @@ pub(super) fn taps_box(y: f64, w_px: f64, height: usize, mut visit: impl FnMut(u
 
 struct Impulse {
     meter: Parameter,
-    weights: Vec<Energy>,
+    weights_even: Vec<Energy>,
+    weights_odd: Vec<Energy>,
     touched_flag: Vec<bool>,
     touched: Vec<usize>,
-    masked: std::collections::HashMap<(usize, Masks), Energy>,
+    masked_even: std::collections::HashMap<(usize, Masks), Energy>,
+    masked_odd: std::collections::HashMap<(usize, Masks), Energy>,
     received: f64,
     slopes: SlopeTracker,
 }
@@ -229,30 +278,40 @@ fn bin(y: f64, n: usize) -> usize {
     (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1)
 }
 impl Impulse {
-    fn deposit(&mut self, dest: usize, energy: Energy) {
+    fn deposit(&mut self, dest: usize, energy: Energy, even: bool) {
         if !self.touched_flag[dest] {
             self.touched_flag[dest] = true;
             self.touched.push(dest);
         }
-        for (w, v) in self.weights[dest].iter_mut().zip(energy) {
+        let target = if even {
+            &mut self.weights_even[dest]
+        } else {
+            &mut self.weights_odd[dest]
+        };
+        for (w, v) in target.iter_mut().zip(energy) {
             *w += v;
         }
     }
-    fn record(&mut self, end: End, path: &Path, weight: Energy, w_px: f64) {
+    fn record(&mut self, end: End, path: &Path, weight: Energy, w_px: f64, even: bool) {
         let End::Plate(y) = end else { return };
-        let n = self.weights.len();
+        let n = self.weights_even.len();
         let power = self.meter.read(path.light) as f32;
         taps_box(y, w_px, n, |dest, share| {
             let energy = weight.map(|v| v * power * share);
             if path.slides.is_empty() {
-                self.deposit(dest, energy);
+                self.deposit(dest, energy, even);
             } else {
                 let masks = path
                     .slides
                     .iter()
                     .map(|&(h, neg)| (bin(h, n), neg))
                     .collect();
-                let weights = self.masked.entry((dest, masks)).or_default();
+                let masked = if even {
+                    &mut self.masked_even
+                } else {
+                    &mut self.masked_odd
+                };
+                let weights = masked.entry((dest, masks)).or_default();
                 for (w, v) in weights.iter_mut().zip(energy) {
                     *w += v;
                 }
@@ -260,10 +319,11 @@ impl Impulse {
         });
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
-        let height = self.weights.len();
+        let height = self.weights_even.len();
         let ds = setup.stratum_width();
         let mut launch_idx = 0usize;
-        setup.launches(row, height, |path, nm, weight, lum| {
+        setup.launches_with_sample_index(row, height, |sample_idx, path, nm, weight, lum| {
+            let even = (sample_idx & 1) == 0;
             let mut arrived = false;
             let start = self.slopes.begin_launch();
             let mut branch = 0usize;
@@ -277,7 +337,7 @@ impl Impulse {
                     if let End::Plate(y) = end {
                         let w_px = self.slopes.width(launch_idx, branch, y, height, ds);
                         branch += 1;
-                        self.record(end, path, weight, w_px);
+                        self.record(end, path, weight, w_px, even);
                     }
                 },
             );
@@ -301,8 +361,65 @@ impl Setup<'_> {
         }
     }
     fn launches(&self, row: f64, height: usize, mut launch: impl FnMut(Path, f64, Energy, f64)) {
+        self.launches_with_sample_index(row, height, |_, path, nm, weight, lum| {
+            launch(path, nm, weight, lum);
+        });
+    }
+    fn launches_with_sample_index(
+        &self,
+        row: f64,
+        height: usize,
+        mut launch: impl FnMut(usize, Path, f64, Energy, f64),
+    ) {
         let setup = self;
         let source = setup.source;
+        if setup.offset > 0 {
+            let resolved = if setup.spectral && setup.single.is_none() {
+                Some(super::spectrum::resolved_bands(setup.divisions))
+            } else {
+                None
+            };
+            for i in 0..setup.samples {
+                let sample_idx = setup.offset + i;
+                let qmc = super::qmc::sample(sample_idx, 0x3f84_2195);
+                let t = 2. * qmc.u0 - 1.;
+                let subrow = (2. * qmc.subrow_u - 1.) / height as f64;
+                let ray = match source.emission {
+                    Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
+                    Emission::Point | Emission::Collimated => {
+                        source.launch((row + t / height as f64).clamp(-1., 1.))
+                    }
+                    _ => source.launch(row),
+                };
+                let mut send = |nm, weight, lum| {
+                    let mut path = Path::launch(source, ray, row, nm);
+                    path.mode = source.limits.image;
+                    path.sample = qmc.u0;
+                    path.scatter_phase = Some(qmc.scatter_u);
+                    launch(sample_idx, path, nm, weight, lum);
+                };
+                if let Some(nm) = setup.single {
+                    send(nm, [1.; 3], 3.0);
+                } else if let Some(bands) = resolved {
+                    let idx = ((qmc.lambda_u * bands.len() as f64) as usize).min(bands.len() - 1);
+                    let band = &bands[idx];
+                    if source.transmission(band.nm) * source.light.power > 1e-5 {
+                        send(
+                            band.nm,
+                            band.rgb.map(|v| v * bands.len() as f32),
+                            band.lum * bands.len() as f64,
+                        );
+                    }
+                } else {
+                    for (c, nm) in RGB.into_iter().enumerate() {
+                        let mut weight = [0.; 3];
+                        weight[c] = 1.;
+                        send(nm, weight, 1.0);
+                    }
+                }
+            }
+            return;
+        }
         // Interleave sub-bands over the angular samples of extended sources.
         // Every complete cycle visits all wavelengths once.
         let stride = if source.is_photo_source() && setup.divisions > 1 {
@@ -333,7 +450,7 @@ impl Setup<'_> {
                     path.scatter_phase =
                         Some(((i * 17 % setup.samples) as f64 + 0.5) / setup.samples as f64);
                 }
-                launch(path, nm, weight, lum);
+                launch(setup.offset + i, path, nm, weight, lum);
             };
             if let Some(nm) = setup.single {
                 send(nm, [1.; 3], 3.0);
@@ -370,6 +487,7 @@ struct Setup<'a> {
     progress: &'a Progress,
     source: &'a Part,
     scene: &'a [Part],
+    offset: usize,
     samples: usize,
     single: Option<f64>,
     spectral: bool,
@@ -386,15 +504,20 @@ struct Film<'a> {
     samples: Samples<'a>,
     width: usize,
     out: Vec<Energy>,
+    out_even: Vec<Energy>,
+    out_odd: Vec<Energy>,
 }
 impl<'a> Film<'a> {
     fn new(input: Input<'a>, scene: &[Part], size: [u32; 2], cancel: &AtomicBool) -> Option<Self> {
         let [w, h] = size;
+        let len = (w * h) as usize;
         Some(Self {
             meter: Parameter::I,
             samples: input.prepare(scene, size, cancel)?,
             width: w as usize,
-            out: vec![[0.; 3]; (w * h) as usize],
+            out: vec![[0.; 3]; len],
+            out_even: vec![[0.; 3]; len],
+            out_odd: vec![[0.; 3]; len],
         })
     }
     fn new_white(h: usize) -> Self {
@@ -403,6 +526,8 @@ impl<'a> Film<'a> {
             samples: Samples::default(),
             width: 1,
             out: vec![[0.; 3]; h],
+            out_even: Vec::new(),
+            out_odd: Vec::new(),
         }
     }
     fn row(&self, y: usize, neg: bool) -> Option<&[Energy]> {
@@ -413,6 +538,25 @@ impl<'a> Film<'a> {
         for (pixel, src) in self.out[dest * self.width..].iter_mut().zip(line) {
             for c in 0..3 {
                 pixel[c] += src[c] * weights[c];
+            }
+        }
+    }
+    fn accumulate_half(
+        &mut self,
+        even: bool,
+        dest: usize,
+        line: &[Energy],
+        weights: Energy,
+        scale: f32,
+    ) {
+        let buf = if even {
+            &mut self.out_even
+        } else {
+            &mut self.out_odd
+        };
+        for (pixel, src) in buf[dest * self.width..].iter_mut().zip(line) {
+            for c in 0..3 {
+                pixel[c] += src[c] * weights[c] * scale;
             }
         }
     }
@@ -517,7 +661,14 @@ impl<'a> Film<'a> {
         }
         Some(())
     }
-    fn write_row(&mut self, setup: &Setup<'_>, dest: usize, line: &[Energy], weights: Energy) {
+    fn write_row(
+        &mut self,
+        setup: &Setup<'_>,
+        dest: usize,
+        line: &[Energy],
+        weights: Energy,
+        target_buf: Option<bool>,
+    ) {
         // CIE color matching can yield out-of-gamut intensity. Signed
         // Stokes coordinates retain both signs down to the detector.
         let energy = weights.map(|v| {
@@ -528,23 +679,47 @@ impl<'a> Film<'a> {
             };
             value * setup.gain
         });
+        let write = |film: &mut Self, k: usize, w: Energy| match target_buf {
+            None => film.accumulate(k, line, w),
+            Some(even) => {
+                if setup.samples == 1 {
+                    film.accumulate_half(true, k, line, w, 1.);
+                    film.accumulate_half(false, k, line, w, 1.);
+                } else {
+                    let count_half = if even {
+                        (setup.offset..setup.offset + setup.samples)
+                            .filter(|idx| idx & 1 == 0)
+                            .count()
+                    } else {
+                        (setup.offset..setup.offset + setup.samples)
+                            .filter(|idx| idx & 1 == 1)
+                            .count()
+                    };
+                    let scale = setup.samples as f32 / count_half.max(1) as f32;
+                    film.accumulate_half(even, k, line, w, scale);
+                }
+            }
+        };
         if setup.source.emission == Emission::SingleRay {
             for (k, weight) in ray_footprint(dest, self.out.len() / self.width) {
-                self.accumulate(k, line, energy.map(|v| v * weight));
+                write(self, k, energy.map(|v| v * weight));
             }
         } else {
-            self.accumulate(dest, line, energy);
+            write(self, dest, energy);
         }
     }
 
     fn pass(&mut self, setup: Setup<'_>, component: Component, cancel: &AtomicBool) -> Option<f64> {
         let h = self.out.len() / self.width;
+        let split_halves = !self.out_even.is_empty();
         let mut impulse = Impulse {
             meter: self.meter,
-            weights: vec![[0.; 3]; h],
+            weights_even: vec![[0.; 3]; h],
+            weights_odd: vec![[0.; 3]; h],
             touched_flag: vec![false; h],
             touched: Vec::new(),
-            masked: Default::default(),
+            masked_even: Default::default(),
+            masked_odd: Default::default(),
             received: 0.,
             slopes: SlopeTracker::default(),
         };
@@ -567,10 +742,35 @@ impl<'a> Film<'a> {
             self.illuminate(&mut line, setup.source, y, component)?;
             for dest in impulse.touched.drain(..) {
                 impulse.touched_flag[dest] = false;
-                let weights = std::mem::take(&mut impulse.weights[dest]);
-                self.write_row(&setup, dest, &line, weights);
+                let we = std::mem::take(&mut impulse.weights_even[dest]);
+                let wo = std::mem::take(&mut impulse.weights_odd[dest]);
+                if split_halves {
+                    self.write_row(&setup, dest, &line, we, Some(true));
+                    self.write_row(&setup, dest, &line, wo, Some(false));
+                } else {
+                    let combined = [0, 1, 2].map(|c| we[c] + wo[c]);
+                    self.write_row(&setup, dest, &line, combined, None);
+                }
             }
-            for ((dest, masks), weights) in impulse.masked.drain() {
+            for ((dest, masks), we) in impulse.masked_even.drain() {
+                filtered.copy_from_slice(&line);
+                for (mask, neg) in &masks {
+                    for (pixel, m) in filtered.iter_mut().zip(self.row(*mask, *neg)?) {
+                        for c in 0..3 {
+                            pixel[c] *= m[c];
+                        }
+                    }
+                }
+                let wo = impulse.masked_odd.remove(&(dest, masks)).unwrap_or([0.; 3]);
+                if split_halves {
+                    self.write_row(&setup, dest, &filtered, we, Some(true));
+                    self.write_row(&setup, dest, &filtered, wo, Some(false));
+                } else {
+                    let combined = [0, 1, 2].map(|c| we[c] + wo[c]);
+                    self.write_row(&setup, dest, &filtered, combined, None);
+                }
+            }
+            for ((dest, masks), wo) in impulse.masked_odd.drain() {
                 filtered.copy_from_slice(&line);
                 for (mask, neg) in masks {
                     for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)?) {
@@ -579,7 +779,11 @@ impl<'a> Film<'a> {
                         }
                     }
                 }
-                self.write_row(&setup, dest, &filtered, weights);
+                if split_halves {
+                    self.write_row(&setup, dest, &filtered, wo, Some(false));
+                } else {
+                    self.write_row(&setup, dest, &filtered, wo, None);
+                }
             }
         }
         Some(impulse.received / (rows * setup.samples * 3) as f64)
@@ -662,6 +866,7 @@ impl<'a> Plan<'a> {
             progress,
             scene: self.scene,
             source,
+            offset: 0,
             single: self.single,
             spectral: self.spectral,
             samples,
@@ -689,7 +894,10 @@ pub(super) fn expose(
     })
 }
 
-pub(super) fn record(request: Request<'_, Parameter>) -> Option<Exposure> {
+pub(super) fn expose_batch(
+    request: Request<'_, Parameter>,
+    batch: BatchSpec,
+) -> Option<BatchExposure> {
     let Request {
         scene,
         input,
@@ -701,26 +909,67 @@ pub(super) fn record(request: Request<'_, Parameter>) -> Option<Exposure> {
     } = request;
     let (plan, mut film) = Plan::prepare(scene, single, input, quality, cancel)?;
     film.meter = query;
-    let (w, h) = (film.width as u32, (film.out.len() / film.width) as u32);
+    let (w, h) = (film.width as u32, (film.out_even.len() / film.width) as u32);
     let plate = plan.plate;
     let count = plan.count;
     let mut total = 0.;
-    let sources = scene.iter().filter(|p| p.kind == Kind::Source && !p.muted);
-    let steps = sources.clone().map(|s| film.rows(s) * film.passes(s)).sum();
+    let sources: Vec<&Part> = scene
+        .iter()
+        .filter(|p| p.kind == Kind::Source && !p.muted)
+        .collect();
+    let steps = sources.iter().map(|s| film.rows(s) * film.passes(s)).sum();
     progress.begin("Rows", steps);
+    let mut primary_base = 0usize;
+    let mut primary_offset = 0usize;
+    let mut primary_count = 0usize;
     for source in sources {
-        total += film.project(plan.setup(source, progress), cancel)?;
+        let base_setup = plan.setup(source, progress);
+        let aligned_half = ((base_setup.samples / 2).max(base_setup.strata) / base_setup.strata)
+            * base_setup.strata;
+        let (offset, run_count) = batch.range(base_setup.samples, aligned_half);
+        if source.is_photo_source() || primary_base == 0 {
+            primary_base = base_setup.samples;
+            primary_offset = offset;
+            primary_count = run_count;
+        }
+        let setup = if source.is_photo_source() || base_setup.samples > 1 {
+            Setup {
+                offset,
+                samples: run_count,
+                gain: base_setup.gain * base_setup.samples as f32 / run_count as f32,
+                ..base_setup
+            }
+        } else {
+            base_setup
+        };
+        total += film.project(setup, cancel)?;
     }
     let ref_source = Part::active_photo(scene)
         .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
-    let linear = Rgb32FImage::from_raw(w, h, film.out.into_flattened())?;
-    Exposure::develop(
-        linear,
-        (plate.half / ref_source.half) as f32,
-        (total / count as f64) as f32,
-        true,
-        cancel,
-    )
+    let count_even = (primary_offset..primary_offset + primary_count)
+        .filter(|idx| idx & 1 == 0)
+        .count();
+    let count_odd = primary_count - count_even;
+    let mean_even = Rgb32FImage::from_raw(w, h, film.out_even.into_flattened())?;
+    let mean_odd = Rgb32FImage::from_raw(w, h, film.out_odd.into_flattened())?;
+    Some(BatchExposure {
+        mean_even,
+        mean_odd,
+        count_even,
+        count_odd,
+        nominal: primary_count,
+        next_offset: primary_offset + primary_count,
+        base_target: primary_base,
+        height_ratio: (plate.half / ref_source.half) as f32,
+        fraction: (total / count as f64) as f32,
+    })
+}
+
+pub(super) fn record(request: Request<'_, Parameter>) -> Option<Exposure> {
+    let cancel = request.cancel;
+    let batch = expose_batch(request, BatchSpec::Full)?;
+    let linear = batch.combined_linear();
+    Exposure::develop(linear, batch.height_ratio, batch.fraction, true, cancel)
 }
 
 fn aux_or_photo_params(
@@ -809,6 +1058,7 @@ pub(super) fn bleed_aux_sources(
                 strata: 8,
                 progress,
                 source,
+                offset: 0,
                 scene,
                 samples,
                 single,

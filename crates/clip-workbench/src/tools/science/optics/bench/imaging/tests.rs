@@ -759,3 +759,90 @@ fn vignetted_circular_stop_does_not_collapse_to_top_left_corner() {
         "vignetted corner at (0,0) should stay dark instead of collecting collapsed cells, got {corner}"
     );
 }
+
+#[test]
+fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_exactly() {
+    use super::super::{
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget},
+    };
+    let mut p = Project::default();
+    p.imaging.active = true;
+    p.imaging.rays = 48;
+    p.scene[2].pos.x -= 28.;
+    let gradient = RgbaImage::from_fn(128, 96, |x, y| {
+        let r = (40 + x * 180 / 127) as u8;
+        let g = (40 + y * 180 / 95) as u8;
+        Rgba([r, g, 128, 255])
+    });
+    let quality = Quality::Render(128, Budget::HIGH);
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        (&gradient).into(),
+        Some(550.),
+        quality,
+        &AtomicBool::new(false),
+        &Default::default(),
+    )
+    .unwrap();
+    let (comb_h, comb_v) = combing_score(&out.linear);
+    assert!(
+        comb_h < 20 && comb_v < 20,
+        "expected QMC defocused gradient to avoid Moire lattice (baseline 1161/1697), got comb_h={comb_h}, comb_v={comb_v}"
+    );
+
+    p.imaging.rays = 96;
+    let cancel = AtomicBool::new(false);
+    let progress = Default::default();
+    let req = Request {
+        scene: &p.scene,
+        input: (&gradient).into(),
+        single: Some(550.),
+        quality,
+        cancel: &cancel,
+        progress: &progress,
+        query: Parameter::I,
+    };
+    let full_batch = super::render::expose_batch(req, &p.imaging, BatchSpec::Full).unwrap();
+    let full = full_batch.combined_linear();
+    let base = full_batch.base_target;
+    let half = base / 2;
+    let b0 = super::render::expose_batch(
+        req,
+        &p.imaging,
+        BatchSpec::Slice {
+            offset: 0,
+            count: half,
+        },
+    )
+    .unwrap();
+    let b1 = super::render::expose_batch(
+        req,
+        &p.imaging,
+        BatchSpec::Slice {
+            offset: half,
+            count: base - half,
+        },
+    )
+    .unwrap();
+    let total = (b0.count_even + b0.count_odd + b1.count_even + b1.count_odd) as f32;
+    let ce0 = b0.count_even as f32;
+    let co0 = b0.count_odd as f32;
+    let ce1 = b1.count_even as f32;
+    let co1 = b1.count_odd as f32;
+    let mut max_err = 0f32;
+    for y in 0..96u32 {
+        for x in 0..128u32 {
+            for c in 0..3 {
+                let sum = (b0.mean_even[(x, y)][c] * ce0
+                    + b0.mean_odd[(x, y)][c] * co0
+                    + b1.mean_even[(x, y)][c] * ce1
+                    + b1.mean_odd[(x, y)][c] * co1)
+                    / total;
+                max_err = max_err.max((sum - full[(x, y)][c]).abs());
+            }
+        }
+    }
+    assert!(max_err < 1e-5, "batch sum differed by {max_err}");
+}

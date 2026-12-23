@@ -5,13 +5,10 @@ use super::super::{
     Kind, Part, V,
     detector::{Parameter, Request},
     light::Stokes,
-    plate::{Exposure, Progress, Quality},
+    plate::{BatchExposure, BatchSpec, Exposure, Progress, Quality},
     sampling::Samples,
 };
-use super::{
-    Settings,
-    train::{Train, pupil_sample},
-};
+use super::{Settings, train::Train};
 mod detector;
 mod paths;
 mod refine;
@@ -599,6 +596,7 @@ struct Target<'a> {
     max_depth: u8,
     tol_px: f32,
     layers: usize,
+    offset: usize,
     rays: usize,
     measured: bool,
     general: bool,
@@ -758,80 +756,158 @@ impl Target<'_> {
         }
         FieldMesh { denom, cells }
     }
-    fn exposures(&self) -> (super::ghosts::Stray, Vec<(Self, f32)>) {
+    fn qmc_seed(&self) -> u32 {
+        match self.path {
+            None => 0x517c_c1b7,
+            Some([a, b]) => {
+                ((a as u32).wrapping_mul(0x9e37_79b1)) ^ ((b as u32).wrapping_mul(0x85eb_ca6b))
+            }
+        }
+    }
+
+    fn effective_bands(&self, single: Option<f64>) -> usize {
+        let mut bands = self.camera.settings.spectrum.bands;
+        if self.spectral && single.is_none() && bands == 3 {
+            bands = 31;
+        }
+        bands.max(self.refined_bands)
+    }
+
+    pub(super) fn sample_at(
+        &self,
+        channel: usize,
+        single: Option<f64>,
+        sample_idx: usize,
+    ) -> (V, (f64, f64)) {
+        let qmc = super::super::qmc::sample(sample_idx, self.qmc_seed());
+        let bands = self.effective_bands(single);
+        let spec = self
+            .camera
+            .settings
+            .spectrum
+            .sample_at(channel, single, qmc.lambda_u, bands);
+        (qmc.pupil, spec)
+    }
+
+    fn exposures_for_batch(
+        &self,
+        batch: BatchSpec,
+    ) -> (super::ghosts::Stray, Vec<(Self, f32)>, usize, usize) {
         let mut stray = self.camera.settings.stray;
         stray.isolate(
             stray
                 .only
                 .filter(|path| self.pairs.iter().any(|p| p.0 == *path)),
         );
+        let photo = self.camera.source.is_photo_source();
+        let (p_offset, p_count) = batch.range(self.rays, (self.rays / 2).max(2));
+        let (direct_offset, direct_rays) = if !photo && self.rays == 1 {
+            (0, 1)
+        } else {
+            (p_offset, p_count)
+        };
         let mut paths = vec![];
         if !stray.active || stray.only.is_none() {
-            paths.push((*self, 1.));
+            paths.push((
+                Self {
+                    offset: direct_offset,
+                    rays: direct_rays,
+                    ..*self
+                },
+                1.,
+            ));
         }
         if stray.active {
+            let full_ghost = self.rays.clamp(4, 64);
+            let (g_offset, g_rays) = if stray.only.is_some() {
+                (direct_offset, direct_rays)
+            } else {
+                match batch {
+                    BatchSpec::Full => (0, full_ghost),
+                    BatchSpec::Coarse => (0, (full_ghost / 2).max(2).min(full_ghost)),
+                    BatchSpec::Slice { offset, count } => {
+                        if offset < self.rays && offset + count <= self.rays {
+                            let coarse_g = (full_ghost / 2).max(2).min(full_ghost);
+                            (coarse_g, (full_ghost - coarse_g).max(2))
+                        } else {
+                            (offset, count.clamp(4, 64))
+                        }
+                    }
+                }
+            };
             for &(pair, _) in self.pairs {
                 if stray.only.is_some_and(|path| path != pair) {
                     continue;
                 }
-                let rays = if stray.only.is_some() {
-                    self.rays
-                } else {
-                    self.rays.clamp(4, 12)
-                };
                 paths.push((
                     Self {
                         path: Some(pair),
-                        rays,
+                        offset: g_offset,
+                        rays: g_rays,
                         ..*self
                     },
                     stray.boost as f32,
                 ));
             }
         }
-        (stray, paths)
+        (stray, paths, p_offset, p_count)
     }
 
-    fn composite(
+    fn composite_halves(
         &self,
         source: &Samples<'_>,
         c: usize,
         single: Option<f64>,
         depth: &[u8],
+        batch: BatchSpec,
         cancel: &AtomicBool,
-    ) -> Option<(Vec<f32>, f32)> {
-        let (stray, exposures) = self.exposures();
+    ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
+        let (stray, exposures, _, _) = self.exposures_for_batch(batch);
         let pixels = self.components(source, c);
-        let mut sum: Option<Vec<f32>> = None;
+        let mut sum_even: Option<Vec<f32>> = None;
+        let mut sum_odd: Option<Vec<f32>> = None;
         let mut fraction = 0.;
         for (target, weight) in exposures {
-            let (mut image, coverage) = target.channel(&pixels, single, depth, cancel)?;
-            if sum.is_none() {
+            let (mut even, mut odd, coverage) =
+                target.channel_halves(&pixels, single, depth, cancel)?;
+            if sum_even.is_none() {
                 fraction = coverage;
             }
-            if let Some(ref mut total) = sum {
-                for (v, w) in image.iter().zip(total) {
-                    *w += v * weight;
+            if let (Some(te), Some(to)) = (&mut sum_even, &mut sum_odd) {
+                for (a, b) in even.iter().zip(te) {
+                    *b += a * weight;
+                }
+                for (a, b) in odd.iter().zip(to) {
+                    *b += a * weight;
                 }
             } else {
                 if weight != 1. {
-                    for v in &mut image {
+                    for v in &mut even {
+                        *v *= weight;
+                    }
+                    for v in &mut odd {
                         *v *= weight;
                     }
                 }
-                sum = Some(image);
+                sum_even = Some(even);
+                sum_odd = Some(odd);
             }
         }
-        let mut image = sum?;
+        let mut even = sum_even?;
+        let mut odd = sum_odd?;
         if self.meter == Parameter::I {
-            stray.diffuse(&mut image, self.width);
+            stray.diffuse(&mut even, self.width);
+            stray.diffuse(&mut odd, self.width);
         } else {
-            // The lumped barrel and diffuse veil are unpolarized.
-            for value in &mut image {
-                *value *= 1. - stray.scatter as f32;
+            let factor = 1. - stray.scatter as f32;
+            for value in &mut even {
+                *value *= factor;
+            }
+            for value in &mut odd {
+                *value *= factor;
             }
         }
-        Some((image, fraction))
+        Some((even, odd, fraction))
     }
 
     fn gain(&self, n: usize) -> f32 {
@@ -843,15 +919,6 @@ impl Target<'_> {
             (radius / distance * 140. / 29.).powi(2)
         };
         (camera.plate.light.power * aperture / n as f64) as f32
-    }
-
-    fn bands(&self, channel: usize, single: Option<f64>) -> Vec<(f64, f64)> {
-        let mut spec = self.camera.settings.spectrum;
-        if self.spectral && single.is_none() && spec.bands == 3 {
-            spec.bands = 31;
-        }
-        spec.bands = spec.bands.max(self.refined_bands);
-        spec.samples(channel, single, self.rays)
     }
 
     fn components<'b>(&self, source: &'b Samples<'_>, band: usize) -> Channel<'b> {
@@ -872,29 +939,43 @@ impl Target<'_> {
             band,
         }
     }
-    fn channel(
+    fn channel_halves(
         &self,
         pixels: &Channel<'_>,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
-    ) -> Option<(Vec<f32>, f32)> {
+    ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
         let count = self.width * self.height;
-        let mut out = vec![0.; count];
+        let mut out_even = vec![0.; count];
+        let mut out_odd = vec![0.; count];
         let mut accepted = 0.;
-        let samples = self.bands(pixels.band, single);
         let mut received = if self.general {
             vec![0_f32; count]
         } else {
             vec![]
         };
-        let n = samples.len();
-        for (i, (nm, power)) in samples.into_iter().enumerate() {
+        let n = self.rays.max(1);
+        let mut count_even = 0usize;
+        let mut count_odd = 0usize;
+        for i in 0..n {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let pupil = pupil_sample(i, n);
+            let sample_idx = self.offset + i;
+            let even = (sample_idx & 1) == 0;
+            if even {
+                count_even += 1;
+            } else {
+                count_odd += 1;
+            }
+            let (pupil, (nm, power)) = self.sample_at(pixels.band, single, sample_idx);
             let pixels = pixels.incident(self, pupil, cancel)?;
+            let out_buf = if n == 1 || even {
+                &mut out_even
+            } else {
+                &mut out_odd
+            };
             self.projections(
                 (nm, power),
                 pupil,
@@ -910,7 +991,7 @@ impl Target<'_> {
                                 accepted += f64::from(p.valid);
                             }
                         }
-                        p.deposit_quad(quad, src[idx], &mut out, self.width);
+                        p.deposit_quad(quad, src[idx], out_buf, self.width);
                     });
                 },
             )?;
@@ -920,11 +1001,23 @@ impl Target<'_> {
             }
             self.progress.advance();
         }
-        let gain = self.gain(n);
-        for v in &mut out {
-            *v *= gain;
+        if n == 1 {
+            let gain = self.gain(1);
+            for v in &mut out_even {
+                *v *= gain;
+            }
+            out_odd.copy_from_slice(&out_even);
+        } else {
+            let gain_e = self.gain(count_even.max(1));
+            for v in &mut out_even {
+                *v *= gain_e;
+            }
+            let gain_o = self.gain(count_odd.max(1));
+            for v in &mut out_odd {
+                *v *= gain_o;
+            }
         }
-        Some((out, (accepted / (n * count) as f64) as f32))
+        Some((out_even, out_odd, (accepted / (n * count) as f64) as f32))
     }
 
     fn on_plate(&self, p: Landing) -> bool {
@@ -1058,7 +1151,7 @@ impl Channel<'_> {
     }
 }
 
-type Channels = [(Vec<f32>, f32); 3];
+type HalfChannels = [(Vec<f32>, Vec<f32>, f32); 3];
 
 struct Sampling {
     quality: Quality,
@@ -1150,27 +1243,21 @@ impl Sampling {
 }
 
 impl Target<'_> {
-    fn samples(&self) -> usize {
-        let isolated = self
-            .pairs
-            .iter()
-            .any(|v| Some(v.0) == self.camera.settings.stray.only);
-        if isolated {
-            self.rays
-        } else {
-            self.rays + self.pairs.len() * self.rays.clamp(4, 12)
-        }
+    fn samples(&self, batch: BatchSpec) -> usize {
+        let (_, paths, _, _) = self.exposures_for_batch(batch);
+        paths.into_iter().map(|(t, _)| t.rays).sum()
     }
-    fn channels(
+    fn channels_halves(
         &self,
         source: &Samples<'_>,
         single: Option<f64>,
         depth: &[u8],
+        batch: BatchSpec,
         cancel: &AtomicBool,
-    ) -> Option<Channels> {
+    ) -> Option<HalfChannels> {
         std::thread::scope(|scope| {
             let jobs = std::array::from_fn::<_, 3, _>(|c| {
-                scope.spawn(move || self.composite(source, c, single, depth, cancel))
+                scope.spawn(move || self.composite_halves(source, c, single, depth, batch, cancel))
             });
             jobs.into_iter()
                 .map(|job| job.join().ok().flatten())
@@ -1181,22 +1268,26 @@ impl Target<'_> {
     }
 }
 
-fn combine(
+fn combine_halves(
     targets: &[Target<'_>],
     source: &Samples<'_>,
     depth: &[u8],
     single: Option<f64>,
+    batch: BatchSpec,
     cancel: &AtomicBool,
-) -> Option<Channels> {
-    let mut sum: Option<Channels> = None;
+) -> Option<HalfChannels> {
+    let mut sum: Option<HalfChannels> = None;
     for target in targets {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let channels = target.channels(source, single, depth, cancel)?;
+        let channels = target.channels_halves(source, single, depth, batch, cancel)?;
         if let Some(total) = &mut sum {
-            for ((dst, fraction), (add, f)) in total.iter_mut().zip(channels) {
-                for (a, b) in dst.iter_mut().zip(add) {
+            for ((dst_e, dst_o, fraction), (add_e, add_o, f)) in total.iter_mut().zip(channels) {
+                for (a, b) in dst_e.iter_mut().zip(add_e) {
+                    *a += b;
+                }
+                for (a, b) in dst_o.iter_mut().zip(add_o) {
                     *a += b;
                 }
                 *fraction += f;
@@ -1206,7 +1297,7 @@ fn combine(
         }
     }
     let mut channels = sum?;
-    for (_, f) in &mut channels {
+    for (_, _, f) in &mut channels {
         *f /= targets.len() as f32;
     }
     Some(channels)
@@ -1322,6 +1413,7 @@ impl<'a> Plan<'a> {
                     } else {
                         1
                     },
+                    offset: 0,
                     rays: if photo {
                         self.sampling.rays
                     } else {
@@ -1338,6 +1430,120 @@ impl<'a> Plan<'a> {
             })
             .collect()
     }
+}
+
+pub(in super::super) fn expose_batch(
+    request: Request<'_, Parameter>,
+    settings: &Settings,
+    batch: BatchSpec,
+) -> Option<BatchExposure> {
+    let Request {
+        scene,
+        input,
+        single,
+        quality,
+        cancel,
+        progress,
+        query,
+    } = request;
+    let plan = Plan::new(scene, settings, input, single, quality)?;
+    let Input { map, .. } = input;
+    let setup = &plan.setup;
+    let (w, h) = (plan.w, plan.h);
+    let (reference, plate) = (setup.reference, setup.plate);
+    let targets = plan.targets(progress, map.is_some(), query);
+    progress.begin(
+        "Pupil samples",
+        3 * targets.iter().map(|t| t.samples(batch)).sum::<usize>(),
+    );
+    let source = input.prepare(scene, [w, h], cancel)?;
+    let mut halves = combine_halves(&targets, &source, &plan.depth, single, batch, cancel)?;
+    drop(source);
+    if !setup.slides {
+        let mut aux: [(Vec<f32>, f32); 3] =
+            std::array::from_fn(|_| (vec![0.; (w * h) as usize], 0.));
+        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut aux)?;
+        for (c, (add, _)) in aux.into_iter().enumerate() {
+            for ((e, o), v) in halves[c].0.iter_mut().zip(&mut halves[c].1).zip(add) {
+                *e += v;
+                *o += v;
+            }
+        }
+    }
+    let fraction = halves.iter().map(|c| c.2).sum::<f32>() / 3.;
+    let mut mean_even = Rgb32FImage::new(w, h);
+    let mut mean_odd = Rgb32FImage::new(w, h);
+    for y in 0..h as usize {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        for x in 0..w as usize {
+            let idx = y * w as usize + x;
+            mean_even[(x as u32, y as u32)].0 = [0, 1, 2].map(|c| halves[c].0[idx]);
+            mean_odd[(x as u32, y as u32)].0 = [0, 1, 2].map(|c| halves[c].1[idx]);
+        }
+    }
+    drop(halves);
+    let base_target = targets
+        .iter()
+        .find(|t| t.camera.source.is_photo_source())
+        .or_else(|| targets.first())
+        .map_or(1, |t| t.rays);
+    let (offset, nominal) = batch.range(base_target, (base_target / 2).max(2));
+    let count_even = (offset..offset + nominal)
+        .filter(|idx| idx & 1 == 0)
+        .count();
+    let count_odd = nominal - count_even;
+    Some(BatchExposure {
+        mean_even,
+        mean_odd,
+        count_even,
+        count_odd,
+        nominal,
+        next_offset: offset + nominal,
+        base_target,
+        height_ratio: (plate.half / reference.half) as f32,
+        fraction,
+    })
+}
+
+pub(in super::super) fn develop_linear(
+    scene: &[Part],
+    settings: &Settings,
+    linear: Rgb32FImage,
+    height_ratio: f32,
+    fraction: f32,
+    cancel: &AtomicBool,
+    progress: &Progress,
+) -> Option<Exposure> {
+    if settings.camera.active {
+        let (w, h) = linear.dimensions();
+        let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
+        let reference = Part::active_photo(scene)
+            .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
+        let plate_width = 2. * reference.half * f64::from(w) / f64::from(h);
+        let mm = [plate_width, 2. * plate.half];
+        let count = (w * h) as usize;
+        let channels: [(Vec<f32>, f32); 3] = std::array::from_fn(|c| {
+            let mut ch = Vec::with_capacity(count);
+            for px in linear.pixels() {
+                ch.push(px.0[c]);
+            }
+            (ch, fraction)
+        });
+        return settings.camera.capture(
+            super::sensor::Plate {
+                progress,
+                channels: &channels,
+                w: w as usize,
+                h: h as usize,
+                mm,
+            },
+            (w.max(h) as usize).clamp(2, 4096),
+            cancel,
+        );
+    }
+    Exposure::develop(linear, height_ratio, fraction, true, cancel)
 }
 
 pub(in super::super) fn expose(
@@ -1367,61 +1573,18 @@ pub(in super::super) fn record(
     request: Request<'_, Parameter>,
     settings: &Settings,
 ) -> Option<Exposure> {
-    let Request {
+    let cancel = request.cancel;
+    let progress = request.progress;
+    let scene = request.scene;
+    let batch = expose_batch(request, settings, BatchSpec::Full)?;
+    let linear = batch.combined_linear();
+    develop_linear(
         scene,
-        input,
-        single,
-        quality,
+        settings,
+        linear,
+        batch.height_ratio,
+        batch.fraction,
         cancel,
         progress,
-        query,
-    } = request;
-    let plan = Plan::new(scene, settings, input, single, quality)?;
-    let Input { map, .. } = input;
-    let setup = &plan.setup;
-    let (w, h) = (plan.w, plan.h);
-    let (plate_width, reference, plate) = (plan.plate_width, setup.reference, setup.plate);
-    let targets = plan.targets(progress, map.is_some(), query);
-    progress.begin(
-        "Pupil samples",
-        3 * targets.iter().map(Target::samples).sum::<usize>(),
-    );
-    let source = input.prepare(scene, [w, h], cancel)?;
-    let mut channels = combine(&targets, &source, &plan.depth, single, cancel)?;
-    drop(source);
-    if !setup.slides {
-        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut channels)?;
-    }
-    if settings.camera.active {
-        let mm = [plate_width, 2. * plate.half];
-        return settings.camera.capture(
-            super::sensor::Plate {
-                progress,
-                channels: &channels,
-                w: w as usize,
-                h: h as usize,
-                mm,
-            },
-            (w.max(h) as usize).clamp(2, 4096),
-            cancel,
-        );
-    }
-    let fraction = channels.iter().map(|c| c.1).sum::<f32>() / 3.;
-    let mut linear = Rgb32FImage::new(w, h);
-    for (y, row) in linear.rows_mut().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        for (x, target) in row.enumerate() {
-            target.0 = [0, 1, 2].map(|c| channels[c].0[y * w as usize + x]);
-        }
-    }
-    drop(channels);
-    Exposure::develop(
-        linear,
-        (plate.half / reference.half) as f32,
-        fraction,
-        true,
-        cancel,
     )
 }

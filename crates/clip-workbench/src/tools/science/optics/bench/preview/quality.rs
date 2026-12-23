@@ -30,7 +30,7 @@ impl Mode {
 pub(super) struct Options {
     mode: Mode,
     custom: Budget,
-    progressive: bool,
+    pub(super) progressive: bool,
     pub diagnose: bool,
     threshold: f32,
     dither: bool,
@@ -60,6 +60,10 @@ impl Default for Options {
 }
 
 impl Options {
+    pub(super) fn same_sampling(self, other: Self) -> bool {
+        self.mode == other.mode && self.custom == other.custom
+    }
+
     pub fn target(self, size: Quality) -> Quality {
         let edge = match size {
             Quality::Full => u32::MAX,

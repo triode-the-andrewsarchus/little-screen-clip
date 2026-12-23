@@ -4,8 +4,9 @@ mod quality;
 use super::{
     Project,
     capture::solve::Map,
+    detector::{Parameter, Request},
     imaging,
-    plate::{Progress, Quality, expose},
+    plate::{BatchExposure, BatchSpec, Progress, Quality, expose, expose_batch},
     sampling::{Cache, Exposure, Radiance},
     trace::Part,
 };
@@ -55,6 +56,7 @@ impl Source<'_> {
 }
 
 const SETTLE: Duration = Duration::from_millis(120);
+const MAX_REFINE_SAMPLES: usize = 65_536;
 
 #[derive(PartialEq)]
 struct Key {
@@ -64,6 +66,134 @@ struct Key {
     imaging: imaging::Settings,
     source: egui::TextureId,
     single: Option<f64>,
+}
+
+impl Key {
+    fn same_optical(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.scene == other.scene
+            && self.imaging == other.imaging
+            && self.source == other.source
+            && self.single == other.single
+            && self.options.same_sampling(other.options)
+            && self.options.target(self.target) == other.options.target(other.target)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Live,
+    Coarse,
+    Target,
+    Refine,
+}
+
+#[derive(Clone)]
+struct Accumulation {
+    sum_even: Rgb32FImage,
+    sum_odd: Rgb32FImage,
+    count_even: usize,
+    count_odd: usize,
+    nominal_samples: usize,
+    next_offset: usize,
+    base_target: usize,
+    height_ratio: f32,
+    fraction_sum: f64,
+    fraction_weight: usize,
+    coarse: Option<Arc<Rgb32FImage>>,
+}
+
+impl Accumulation {
+    fn from_batch(batch: &BatchExposure, record_coarse: bool) -> Self {
+        let (w, h) = batch.mean_even.dimensions();
+        let mut accum = Self {
+            sum_even: Rgb32FImage::new(w, h),
+            sum_odd: Rgb32FImage::new(w, h),
+            count_even: 0,
+            count_odd: 0,
+            nominal_samples: 0,
+            next_offset: 0,
+            base_target: batch.base_target,
+            height_ratio: batch.height_ratio,
+            fraction_sum: 0.,
+            fraction_weight: 0,
+            coarse: None,
+        };
+        accum.add_batch(batch);
+        if record_coarse {
+            accum.coarse = Some(Arc::new(accum.combined_linear()));
+        }
+        accum
+    }
+
+    fn add_batch(&mut self, batch: &BatchExposure) {
+        let ce = batch.count_even as f32;
+        let co = batch.count_odd as f32;
+        for (y, row) in self.sum_even.rows_mut().enumerate() {
+            for (x, dst) in row.enumerate() {
+                let add = batch.mean_even[(x as u32, y as u32)].0;
+                for c in 0..3 {
+                    dst.0[c] += add[c] * ce;
+                }
+            }
+        }
+        for (y, row) in self.sum_odd.rows_mut().enumerate() {
+            for (x, dst) in row.enumerate() {
+                let add = batch.mean_odd[(x as u32, y as u32)].0;
+                for c in 0..3 {
+                    dst.0[c] += add[c] * co;
+                }
+            }
+        }
+        self.count_even += batch.count_even;
+        self.count_odd += batch.count_odd;
+        self.nominal_samples += batch.nominal;
+        self.next_offset = batch.next_offset;
+        self.base_target = self.base_target.max(batch.base_target);
+        let weight = batch.nominal.max(1);
+        self.fraction_sum += f64::from(batch.fraction) * weight as f64;
+        self.fraction_weight += weight;
+    }
+
+    fn fraction(&self) -> f32 {
+        (self.fraction_sum / self.fraction_weight.max(1) as f64) as f32
+    }
+
+    fn combined_linear(&self) -> Rgb32FImage {
+        let (w, h) = self.sum_even.dimensions();
+        let mut out = Rgb32FImage::new(w, h);
+        let inv = 1. / (self.count_even + self.count_odd).max(1) as f32;
+        for (y, row) in out.rows_mut().enumerate() {
+            for (x, px) in row.enumerate() {
+                let e = self.sum_even[(x as u32, y as u32)].0;
+                let o = self.sum_odd[(x as u32, y as u32)].0;
+                px.0 = [0, 1, 2].map(|c| (e[c] + o[c]) * inv);
+            }
+        }
+        out
+    }
+
+    #[allow(dead_code)]
+    fn variance_map(&self) -> Vec<f32> {
+        let (w, h) = self.sum_even.dimensions();
+        let count = (w * h) as usize;
+        if self.count_even == 0 || self.count_odd == 0 {
+            return vec![0.; count];
+        }
+        let inv_e = 1. / self.count_even as f32;
+        let inv_o = 1. / self.count_odd as f32;
+        let mut var = Vec::with_capacity(count);
+        for (e, o) in self.sum_even.pixels().zip(self.sum_odd.pixels()) {
+            let max_sq = (0..3)
+                .map(|c| {
+                    let diff = e.0[c] * inv_e - o.0[c] * inv_o;
+                    0.25 * diff * diff
+                })
+                .fold(0f32, f32::max);
+            var.push(max_sq);
+        }
+        var
+    }
 }
 
 pub(super) fn export_plate_rgba(pixels: &RgbaImage, flip: bool) -> RgbaImage {
@@ -101,58 +231,171 @@ pub(super) fn zoom_controls(ui: &mut Ui, label: &str, viewport: &mut Viewport, f
 }
 
 impl Key {
+    fn develop_accumulated(
+        &self,
+        ctx: &egui::Context,
+        cache: Arc<Cache>,
+        depth: Option<Arc<image::GrayImage>>,
+        accum: &Accumulation,
+        final_pass: bool,
+        progress: &Progress,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Option<Frame> {
+        let linear = accum.combined_linear();
+        let mut exposure = if self.imaging.active {
+            imaging::develop_linear(
+                &self.scene,
+                &self.imaging,
+                linear,
+                accum.height_ratio,
+                accum.fraction(),
+                cancel,
+                progress,
+            )?
+        } else {
+            super::plate::Exposure::develop(
+                linear,
+                accum.height_ratio,
+                accum.fraction(),
+                true,
+                cancel,
+            )?
+        };
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        progress.begin("Preparing texture", 0);
+        let delta = if self.options.diagnose
+            && let Some(coarse) = &accum.coarse
+        {
+            Some(
+                self.options
+                    .overlay(ctx, coarse, &exposure.linear, cancel)?,
+            )
+        } else {
+            None
+        };
+        if final_pass {
+            self.options.finish(
+                &mut exposure,
+                self.imaging.active && self.imaging.camera.active,
+                cancel,
+            )?;
+        }
+        let image = display_image(ctx, &exposure.pixels);
+        let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
+        ctx.request_repaint();
+        Some(Frame {
+            delta,
+            cache,
+            texture,
+            pixels: Arc::new(exposure.pixels),
+            linear: Arc::new(exposure.linear),
+            height_ratio: exposure.height_ratio,
+            fraction: exposure.fraction,
+            samples: accum.nominal_samples,
+            depth,
+        })
+    }
+
     fn render(
         &self,
         ctx: &egui::Context,
         cache: Arc<Cache>,
         quality: Quality,
+        batch: Option<BatchSpec>,
+        existing_accum: Option<Accumulation>,
         map: Option<Arc<Map>>,
         depth: Option<Arc<image::GrayImage>>,
         pass: &Pass,
-    ) -> Task<Option<Frame>> {
+    ) -> Task<Option<TaskOutput>> {
         let ctx = ctx.clone();
-        let scene = self.scene.clone();
-        let nm = self.single;
-        let settings = self.imaging;
+        let key_clone = Self {
+            options: self.options,
+            target: self.target,
+            scene: self.scene.clone(),
+            imaging: self.imaging,
+            source: self.source,
+            single: self.single,
+        };
         let progress = pass.progress.clone();
-        let options = self.options;
-        let previous = pass.previous.clone();
-        let final_pass = quality == self.target;
+        let stage = pass.stage;
+        let final_pass = stage != Stage::Live;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
             let input = cache.input(map.as_deref(), depth.as_deref());
-            let mut exposure = if settings.active {
-                imaging::expose(&scene, &settings, input, nm, quality, cancel, &progress)?
+            if let Some(batch_spec) = batch {
+                let req = Request {
+                    scene: &key_clone.scene,
+                    input,
+                    single: key_clone.single,
+                    quality,
+                    cancel,
+                    progress: &progress,
+                    query: Parameter::I,
+                };
+                let batch_out = if key_clone.imaging.active {
+                    imaging::expose_batch(req, &key_clone.imaging, batch_spec)?
+                } else {
+                    expose_batch(req, batch_spec)?
+                };
+                let mut accum = match existing_accum {
+                    Some(mut prev) => {
+                        prev.add_batch(&batch_out);
+                        prev
+                    }
+                    None => Accumulation::from_batch(&batch_out, stage == Stage::Coarse),
+                };
+                if stage == Stage::Coarse && accum.coarse.is_none() {
+                    accum.coarse = Some(Arc::new(accum.combined_linear()));
+                }
+                let frame = key_clone.develop_accumulated(
+                    &ctx, cache, depth, &accum, final_pass, &progress, cancel,
+                )?;
+                return Some(TaskOutput {
+                    frame,
+                    accum: Some(accum),
+                });
+            }
+            let exposure = if key_clone.imaging.active {
+                imaging::expose(
+                    &key_clone.scene,
+                    &key_clone.imaging,
+                    input,
+                    key_clone.single,
+                    quality,
+                    cancel,
+                    &progress,
+                )?
             } else {
-                expose(&scene, nm, input, quality, cancel, &progress)?
+                expose(
+                    &key_clone.scene,
+                    key_clone.single,
+                    input,
+                    quality,
+                    cancel,
+                    &progress,
+                )?
             };
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return None;
             }
             progress.begin("Preparing texture", 0);
-            let delta = if let Some(old) = previous {
-                Some(options.overlay(&ctx, &old, &exposure.linear, cancel)?)
-            } else {
-                None
-            };
-            if final_pass {
-                options.finish(
-                    &mut exposure,
-                    settings.active && settings.camera.active,
-                    cancel,
-                )?;
-            }
             let image = display_image(&ctx, &exposure.pixels);
             let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
             ctx.request_repaint();
-            Some(Frame {
-                delta,
-                cache,
-                texture,
-                pixels: Arc::new(exposure.pixels),
-                linear: Arc::new(exposure.linear),
-                height_ratio: exposure.height_ratio,
-                fraction: exposure.fraction,
-                depth,
+            Some(TaskOutput {
+                frame: Frame {
+                    delta: None,
+                    cache,
+                    texture,
+                    pixels: Arc::new(exposure.pixels),
+                    linear: Arc::new(exposure.linear),
+                    height_ratio: exposure.height_ratio,
+                    fraction: exposure.fraction,
+                    samples: 0,
+                    depth,
+                },
+                accum: None,
             })
         })
     }
@@ -173,6 +416,11 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([shown.width() as usize, shown.height() as usize], shown)
 }
 
+struct TaskOutput {
+    frame: Frame,
+    accum: Option<Accumulation>,
+}
+
 struct Frame {
     delta: Option<quality::Delta>,
     cache: Arc<Cache>,
@@ -182,6 +430,7 @@ struct Frame {
     linear: Arc<Rgb32FImage>,
     height_ratio: f32,
     fraction: f32,
+    samples: usize,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -193,7 +442,7 @@ enum Compare {
 }
 
 struct Pass {
-    previous: Option<Arc<Rgb32FImage>>,
+    stage: Stage,
     quality: Quality,
     progress: Arc<Progress>,
 }
@@ -216,8 +465,11 @@ pub(super) struct Preview {
     key: Option<Key>,
     due: Option<Instant>,
     live_needed: bool,
-    task: Option<AsyncSlot<Pass, Option<Frame>>>,
+    task: Option<AsyncSlot<Pass, Option<TaskOutput>>>,
     last: Option<Frame>,
+    accumulation: Option<Accumulation>,
+    refine_goal: Option<usize>,
+    grinding: bool,
     cache: Option<Arc<Cache>>,
     error: Option<String>,
 }
@@ -244,6 +496,9 @@ impl Default for Preview {
             live_needed: false,
             task: None,
             last: None,
+            accumulation: None,
+            refine_goal: None,
+            grinding: false,
             cache: None,
             error: None,
         }
@@ -262,15 +517,57 @@ impl Preview {
             ..Self::default()
         };
     }
-    fn change(&mut self, key: Key, now: Instant) {
+    fn change(&mut self, ctx: &egui::Context, key: Key, now: Instant) {
         if let Some(previous) = self.key.as_mut() {
             let resized = previous.target != key.target;
+            if *previous == key {
+                return;
+            }
+            if previous.same_optical(&key) {
+                previous.options = key.options;
+                let need_coarse = key.options.diagnose
+                    && self
+                        .accumulation
+                        .as_ref()
+                        .is_none_or(|a| a.coarse.is_none());
+                if need_coarse {
+                    self.task = None;
+                    self.accumulation = None;
+                    self.refine_goal = None;
+                    self.grinding = false;
+                    self.error = None;
+                    self.live_needed = false;
+                    self.intermediate = true;
+                    self.due = Some(now);
+                    return;
+                }
+                if let (Some(accum), Some(last)) = (&self.accumulation, &self.last) {
+                    let progress = Progress::default();
+                    let cancel = std::sync::atomic::AtomicBool::new(false);
+                    if let Some(frame) = previous.develop_accumulated(
+                        ctx,
+                        last.cache.clone(),
+                        last.depth.clone(),
+                        accum,
+                        true,
+                        &progress,
+                        &cancel,
+                    ) {
+                        self.last = Some(frame);
+                    }
+                }
+                return;
+            }
             previous.target = key.target;
+            previous.options = key.options;
             if *previous == key {
                 if resized {
                     self.inspection = None;
                     // The existing frame is already a valid preview of this scene.
                     self.task = None;
+                    self.accumulation = None;
+                    self.refine_goal = None;
+                    self.grinding = false;
                     self.error = None;
                     self.live_needed = false;
                     self.intermediate = true;
@@ -280,6 +577,9 @@ impl Preview {
             }
         }
         self.inspection = None;
+        self.accumulation = None;
+        self.refine_goal = None;
+        self.grinding = false;
         // Let a short live pass finish even when input is faster than rendering.
         // Only the newest position is kept for the next pass.
         let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
@@ -305,11 +605,24 @@ impl Preview {
 
     fn update(&mut self, ui: &Ui, key: Key, art: &Source<'_>) {
         let now = Instant::now();
-        self.change(key, now);
-        if let Some((_, result)) = AsyncSlot::take_ready(&mut self.task) {
+        self.change(ui.ctx(), key, now);
+        if let Some((pass, result)) = AsyncSlot::take_ready(&mut self.task) {
             match result {
-                Ok(frame) => self.last = frame,
-                Err(error) => self.error = Some(error.to_string()),
+                Ok(Some(out)) => {
+                    self.last = Some(out.frame);
+                    if let Some(accum) = out.accum {
+                        if pass.stage == Stage::Coarse && accum.next_offset >= accum.base_target {
+                            self.due = None;
+                        }
+                        self.accumulation = Some(accum);
+                    }
+                }
+                Ok(None) => self.last = None,
+                Err(error) => {
+                    self.grinding = false;
+                    self.refine_goal = None;
+                    self.error = Some(error.to_string());
+                }
             }
         }
         if self.task.is_some() {
@@ -317,7 +630,6 @@ impl Preview {
             ui.ctx().request_repaint_after(Duration::from_millis(10));
             return;
         }
-        let Some(deadline) = self.due else { return };
         let depth = if let Some(key) = &self.key
             && key.imaging.active
             && key.imaging.depth
@@ -332,6 +644,8 @@ impl Preview {
                     self.error = Some(reason);
                     self.estimating = false;
                     self.due = None;
+                    self.grinding = false;
+                    self.refine_goal = None;
                     return;
                 }
             }
@@ -339,24 +653,81 @@ impl Preview {
             None
         };
         self.estimating = false;
-        let quality = if self.live_needed {
-            self.live_needed = false;
-            Quality::Live
-        } else if now >= deadline {
-            let target = self.options.target(self.target);
-            if self.intermediate
-                && let Some(coarse) = self.options.intermediate(target)
-            {
-                self.intermediate = false;
-                coarse
+
+        let (stage, quality, batch) = if let Some(deadline) = self.due {
+            if self.live_needed {
+                self.live_needed = false;
+                (Stage::Live, Quality::Live, None)
+            } else if now >= deadline {
+                let target = self.options.target(self.target);
+                if self.intermediate && self.options.intermediate(target).is_some() {
+                    self.intermediate = false;
+                    (Stage::Coarse, target, Some(BatchSpec::Coarse))
+                } else {
+                    self.due = None;
+                    let batch = match &self.accumulation {
+                        Some(accum) if accum.next_offset < accum.base_target => BatchSpec::Slice {
+                            offset: accum.next_offset,
+                            count: accum.base_target - accum.next_offset,
+                        },
+                        Some(_) => return,
+                        None => BatchSpec::Full,
+                    };
+                    (Stage::Target, target, Some(batch))
+                }
             } else {
-                self.due = None;
-                target
+                ui.ctx().request_repaint_after(deadline - now);
+                return;
             }
+        } else if let Some(goal) = self.refine_goal {
+            let Some(accum) = &self.accumulation else {
+                self.refine_goal = None;
+                return;
+            };
+            if accum.nominal_samples >= goal || accum.nominal_samples >= MAX_REFINE_SAMPLES {
+                self.refine_goal = None;
+                return;
+            }
+            let max_chunk = if self.key.as_ref().is_some_and(|k| k.imaging.active) {
+                128
+            } else {
+                1024
+            };
+            let count = (goal.min(MAX_REFINE_SAMPLES) - accum.nominal_samples).min(max_chunk);
+            (
+                Stage::Refine,
+                self.options.target(self.target),
+                Some(BatchSpec::Slice {
+                    offset: accum.next_offset,
+                    count,
+                }),
+            )
+        } else if self.grinding {
+            let Some(accum) = &self.accumulation else {
+                return;
+            };
+            if accum.nominal_samples >= MAX_REFINE_SAMPLES {
+                self.grinding = false;
+                return;
+            }
+            let max_chunk = if self.key.as_ref().is_some_and(|k| k.imaging.active) {
+                64
+            } else {
+                512
+            };
+            let count = (MAX_REFINE_SAMPLES - accum.nominal_samples).min(max_chunk);
+            (
+                Stage::Refine,
+                self.options.target(self.target),
+                Some(BatchSpec::Slice {
+                    offset: accum.next_offset,
+                    count,
+                }),
+            )
         } else {
-            ui.ctx().request_repaint_after(deadline - now);
             return;
         };
+
         if let Some(key) = &self.key {
             self.error = None;
             let progress = Arc::new(Progress::default());
@@ -375,17 +746,34 @@ impl Preview {
                     Arc::new(samples)
                 });
             self.cache = Some(cache.clone());
-            let previous = if quality == key.target && key.options.diagnose {
-                self.last.as_ref().map(|frame| frame.linear.clone())
+            let existing_accum = if matches!(stage, Stage::Target | Stage::Refine) {
+                self.accumulation.clone()
             } else {
                 None
             };
-            let pass = Pass {
-                quality,
-                progress,
-                previous,
+            let display_quality = if stage == Stage::Coarse {
+                Quality::Draft(match quality {
+                    Quality::Render(edge, _) | Quality::Draft(edge) | Quality::Limit(edge) => edge,
+                    _ => u32::MAX,
+                })
+            } else {
+                quality
             };
-            let task = key.render(ui.ctx(), cache, quality, map, depth, &pass);
+            let pass = Pass {
+                stage,
+                quality: display_quality,
+                progress,
+            };
+            let task = key.render(
+                ui.ctx(),
+                cache,
+                quality,
+                batch,
+                existing_accum,
+                map,
+                depth,
+                &pass,
+            );
             self.task = Some(AsyncSlot::new(pass, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
@@ -500,6 +888,7 @@ impl Preview {
                 .as_ref()
                 .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
             self.options.controls(ui, camera);
+            self.refine_controls(ui);
             self.polarimeter_button(ui, art);
             self.export(ui, save);
             ui.separator();
@@ -525,6 +914,42 @@ impl Preview {
         (blink, clear_ghost)
     }
 
+    fn refine_controls(&mut self, ui: &mut Ui) {
+        let settled = self.ready_frame().is_some();
+        let can_refine_more = self
+            .accumulation
+            .as_ref()
+            .is_some_and(|a| a.nominal_samples < MAX_REFINE_SAMPLES);
+        if ui
+            .add_enabled(
+                settled && !self.grinding && can_refine_more,
+                egui::Button::new("Refine 2×"),
+            )
+            .on_hover_text(
+                "Double the accumulated ray samples cleanly without discarding previous work",
+            )
+            .clicked()
+            && let Some(accum) = &self.accumulation
+        {
+            self.refine_goal = Some((accum.nominal_samples * 2).min(MAX_REFINE_SAMPLES));
+            ui.ctx().request_repaint();
+        }
+        let grind_enabled = self.grinding || (settled && can_refine_more);
+        let was_grinding = self.grinding;
+        ui.add_enabled_ui(grind_enabled, |ui| {
+            ui.toggle_value(&mut self.grinding, "Keep refining")
+                .on_hover_text(
+                    "Continuously accumulate ray samples until paused or the bench changes",
+                );
+        });
+        if self.grinding != was_grinding {
+            if !self.grinding {
+                self.refine_goal = None;
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn export(&self, ui: &mut Ui, save: &mut super::super::ToolExport) {
         const PNG: &str = "optical-plate.png";
         const TIFF: &str = "optical-plate-linear.tiff";
@@ -548,6 +973,8 @@ impl Preview {
     fn ready_frame(&self) -> Option<&Frame> {
         if self.task.is_some()
             || self.due.is_some()
+            || self.refine_goal.is_some()
+            || self.grinding
             || self.error.is_some()
             || self.key.as_ref()?.target != self.options.target(self.target)
             || self.key.as_ref()?.options != self.options
@@ -597,10 +1024,17 @@ impl Preview {
         } else if self.estimating {
             ui.weak("Estimating depth…");
         } else if let Some(task) = &self.task {
-            let pass = match task.key.quality {
-                Quality::Live => "Preview",
-                Quality::Draft(_) => "Coarse",
-                _ => "Render",
+            let pass = match task.key.stage {
+                Stage::Live => "Preview",
+                Stage::Coarse => "Coarse",
+                Stage::Target => "Render",
+                Stage::Refine => "Refining",
+            };
+            let samples = self.accumulation.as_ref().map_or(0, |a| a.nominal_samples);
+            let prefix = if samples > 0 && task.key.stage == Stage::Refine {
+                format!("{pass} ({samples}) · ")
+            } else {
+                format!("{pass} · ")
             };
             let (stage, done, total) = task.key.progress.read();
             if total > 0 {
@@ -618,7 +1052,7 @@ impl Preview {
                 ui.painter().text(
                     rect.left_top(),
                     egui::Align2::LEFT_TOP,
-                    format!("{pass} · {stage} {done} / {total}"),
+                    format!("{prefix}{stage} {done} / {total}"),
                     egui::TextStyle::Body.resolve(ui.style()),
                     ui.visuals().text_color(),
                 );
@@ -646,13 +1080,18 @@ impl Preview {
                     format!("{:.2}% above Δ", delta.percent),
                 );
             }
+            let sample_prefix = if last.samples > 0 {
+                format!("{} samples · ", last.samples)
+            } else {
+                String::new()
+            };
             if last.fraction == 0. {
-                ui.weak("No rays reached the plate");
+                ui.weak(format!("{sample_prefix}No rays reached the plate"));
             } else {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(format!(
-                            "{:.1}% of rays received",
+                            "{sample_prefix}{:.1}% of rays received",
                             100. * last.fraction
                         ))
                         .weak(),

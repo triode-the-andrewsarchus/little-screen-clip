@@ -607,4 +607,56 @@ mod tests {
         h.step();
         assert!(h.state().preview.inspection.is_none());
     }
+
+    #[test]
+    fn refine_2x_doubles_samples_and_keep_refining_stops_cleanly() {
+        let mut p = Project::default();
+        p.rgb = false;
+        p.imaging.active = true;
+        p.imaging.rays = 16;
+        p.scene[2].pos.x -= 20.;
+        let state = Rig {
+            preview: Preview::default(),
+            project: p,
+            save: Default::default(),
+            image: Arc::new(RgbaImage::from_fn(24, 24, |x, y| {
+                image::Rgba([(x * 10) as u8, (y * 10) as u8, 128, 255])
+            })),
+            original: None,
+            target: Pos2::ZERO,
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1060., 820.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, s: &mut Rig| s.show(ui), state);
+        wait(&mut h, |p| p.ready_frame().is_some());
+        let initial_samples = h.state().preview.ready_frame().unwrap().samples;
+        assert!(initial_samples >= 16);
+
+        h.get_by_label("Refine 2×").click();
+        h.run_steps(2);
+        wait(&mut h, |p| p.ready_frame().is_some());
+        let doubled = h.state().preview.ready_frame().unwrap().samples;
+        assert_eq!(doubled, initial_samples * 2);
+
+        h.get_by_label("Keep refining").click();
+        h.run_steps(2);
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while h
+            .state()
+            .preview
+            .last
+            .as_ref()
+            .is_none_or(|f| f.samples <= doubled)
+        {
+            assert!(Instant::now() < deadline, "Keep refining did not advance");
+            std::thread::sleep(Duration::from_millis(6));
+            h.step();
+        }
+        assert!(h.state().preview.grinding);
+        h.get_by_label("Keep refining").click();
+        h.run_steps(2);
+        wait(&mut h, |p| p.ready_frame().is_some());
+        assert!(!h.state().preview.grinding);
+    }
 }

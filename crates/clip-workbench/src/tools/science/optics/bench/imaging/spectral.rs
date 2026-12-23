@@ -63,6 +63,39 @@ impl Spectrum {
         };
         ratio(nm) / ratio(550.)
     }
+
+    pub fn sample_at(
+        self,
+        c: usize,
+        single: Option<f64>,
+        u: f64,
+        effective_bands: usize,
+    ) -> (f64, f64) {
+        if single.is_some() || effective_bands <= 3 {
+            let nm = single.unwrap_or(RGB[c]);
+            return (nm, self.lamp(nm));
+        }
+        let (center, width) = [(610., 46.), (542., 35.), (460., 29.)][c];
+        let bands = effective_bands.max(4);
+        let weights: Vec<(f64, f64)> = (0..bands)
+            .map(|i| {
+                let nm = 380. + 400. * i as f64 / (bands - 1) as f64;
+                let w = (-0.5 * ((nm - center) / width).powi(2)).exp();
+                (nm, w)
+            })
+            .collect();
+        let sum: f64 = weights.iter().map(|b| b.1).sum();
+        let mut target = u.clamp(0., 1. - 1e-12) * sum;
+        for &(nm, w) in &weights {
+            target -= w;
+            if target <= 0. {
+                return (nm, self.lamp(nm));
+            }
+        }
+        let last = weights.last().unwrap().0;
+        (last, self.lamp(last))
+    }
+
     pub fn samples(self, c: usize, single: Option<f64>, budget: usize) -> Vec<(f64, f64)> {
         if single.is_some() || self.bands == 3 {
             let nm = single.unwrap_or(RGB[c]);
@@ -290,5 +323,28 @@ mod tests {
         assert!((bins[4] - 0.2).abs() < 1e-12);
         assert!((bins[5] - 0.5).abs() < 1e-12);
         assert!((bins[6] - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sample_at_converges_neutrals_to_unity_and_weights_cct() {
+        let mut s = Spectrum {
+            bands: 31,
+            kelvin: 0.,
+        };
+        for c in 0..3 {
+            let mean: f64 = (0..128)
+                .map(|i| s.sample_at(c, None, (i as f64 + 0.5) / 128., 31).1)
+                .sum::<f64>()
+                / 128.;
+            assert!((mean - 1.).abs() < 1e-12);
+        }
+        s.kelvin = 2856.;
+        let mean_c = |c| {
+            (0..256)
+                .map(|i| s.sample_at(c, None, (i as f64 + 0.5) / 256., 31).1)
+                .sum::<f64>()
+                / 256.
+        };
+        assert!(mean_c(0) > mean_c(1) && mean_c(1) > mean_c(2));
     }
 }

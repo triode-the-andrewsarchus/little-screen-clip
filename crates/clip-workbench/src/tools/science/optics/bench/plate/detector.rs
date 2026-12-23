@@ -208,6 +208,7 @@ pub(in super::super) fn lamps(
             scene: r.scene,
             progress: r.progress,
             source,
+            offset: 0,
             spectral,
             samples,
             gain,

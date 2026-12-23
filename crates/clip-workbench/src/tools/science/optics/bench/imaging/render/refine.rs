@@ -44,7 +44,7 @@ impl Target<'_> {
         // Keep the joint sample count bounded even for highly dispersive glass.
         if dispersion > 1. {
             let wanted = 40 * budget.divisions(dispersion) + 1;
-            self.rays = self.rays.max(wanted.min(64 * budget.angular));
+            self.rays = self.rays.max(wanted.min(128 * budget.angular));
             self.refined_bands = wanted.min(self.rays);
         }
         self

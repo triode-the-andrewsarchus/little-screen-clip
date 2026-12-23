@@ -124,14 +124,13 @@ impl Read<'_> {
         src: &Channel<'_>,
     ) -> Option<()> {
         let r = self.query;
-        let samples = target.bands(r.query.channel, r.single);
-        let n = samples.len();
+        let n = target.rays.max(1);
         let gain = f64::from(target.gain(n) * boost);
-        for (i, sample) in samples.into_iter().enumerate() {
+        for i in 0..n {
             if r.cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let pupil = pupil_sample(i, n);
+            let (pupil, sample) = target.sample_at(r.query.channel, r.single, target.offset + i);
             let src = src.incident(target, pupil, r.cancel)?;
             target.projections(
                 sample,
@@ -204,7 +203,7 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
     let targets = plan.targets(r.progress, r.input.map.is_some(), Parameter::I);
     r.progress.begin(
         "Inspecting pupil",
-        targets.iter().map(Target::samples).sum(),
+        targets.iter().map(|t| t.samples(BatchSpec::Full)).sum(),
     );
     let mut read = Read {
         query: r,
@@ -218,7 +217,7 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
         let source = target.camera.source;
         let id = r.scene.iter().position(|p| std::ptr::eq(p, source))?;
         let src = target.components(&samples, r.query.channel);
-        for (exposure, boost) in target.exposures().1 {
+        for (exposure, boost) in target.exposures_for_batch(BatchSpec::Full).1 {
             read.collect(&exposure, id, boost, &src)?;
         }
     }

@@ -32,7 +32,7 @@ use super::controls::{reset_field, reset_slider, reset_value_slider};
 use super::view;
 pub(super) use depth::Depth;
 use egui::Ui;
-pub(super) use render::{Input, expose, readout, record};
+pub(super) use render::{Input, develop_linear, expose, expose_batch, readout, record};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -91,7 +91,7 @@ impl Settings {
             && (0.0..=1.).contains(&self.roundness)
             && self.rotation.abs() <= 180.
             && (0.1..=1.).contains(&self.squeeze)
-            && (8..=256).contains(&self.rays)
+            && (8..=4096).contains(&self.rays)
             && (0.0..=500.).contains(&self.span)
             && (0.0..=1.).contains(&self.focus)
     }
@@ -175,7 +175,7 @@ impl Settings {
         }
         ui.horizontal_wrapped(|ui| {
             ui.weak("Rays");
-            for n in [16, 48, 96, 192] {
+            for n in [16, 48, 96, 192, 384] {
                 ui.selectable_value(&mut self.rays, n, n.to_string());
             }
         });
