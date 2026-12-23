@@ -136,6 +136,11 @@ pub(super) struct Camera {
     zoom: f64,
 }
 impl Camera {
+    fn pan(&mut self, ui: &Ui, response: &egui::Response, scale: f64) {
+        let d = response.drag_delta();
+        self.center = bounded(self.center - V::new(d.x as f64, d.y as f64) / scale);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
     pub(super) fn zoom_pct(&self) -> f64 {
         if self.zoom == 0. {
             100.
@@ -232,8 +237,35 @@ impl Bench {
     pub fn canvas(&mut self, ui: &mut Ui, h: f32, nm: f64) {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
+        let studying = self.studying();
+        let project = self.study.preview(&self.project, studying);
         if self.camera.zoom == 0. {
-            self.camera.fit(&self.project.scene);
+            self.camera.fit(&project.scene);
+        }
+        if studying {
+            let before = Surface::new(ui, rect, &self.camera);
+            if response.double_clicked() {
+                self.camera.fit(&project.scene);
+            } else if response.dragged() {
+                self.camera.pan(ui, &response, before.scale);
+            }
+            self.camera.zoom_under_pointer(ui, &response, &before);
+            let surface = self.background(ui, rect);
+            for part in &project.scene {
+                if !part.muted {
+                    surface.draw_part(part, ui.visuals().text_color());
+                }
+            }
+            self.draw_beams(
+                ui,
+                &surface,
+                project.nm,
+                accent(ui),
+                &mut polarization::Scan::new(None, surface.scale),
+            );
+            self.zoom_controls(ui, rect);
+            ui.weak("Read-only · Drag to pan · Scroll to zoom · Double-click to fit");
+            return;
         }
         let reference = if self.project.rgb { 546.1 } else { nm };
         let sys_focus = snap::system_focus(&self.project.traced_scene(), reference);
@@ -247,21 +279,11 @@ impl Bench {
         }
         if self.handle_placement(ui, &response, &before, sys_focus, reference) {
             self.snap_hud = None;
-            self.camera.zoom_under_pointer(ui, &response, &before);
         } else {
             self.drag(ui, &response, &before, sys_focus, reference);
-            self.camera.zoom_under_pointer(ui, &response, &before);
         }
-        let mut surface = Surface::new(ui, rect, &self.camera);
-        if self.glow {
-            surface.glow = Some(glow::Glow::new(ui));
-            surface
-                .paint
-                .rect_filled(rect, 5., Color32::from_rgb(6, 9, 14));
-            surface.glow_axes(ui);
-        } else {
-            surface.grid(ui);
-        }
+        self.camera.zoom_under_pointer(ui, &response, &before);
+        let surface = self.background(ui, rect);
         let color = accent(ui);
         let neutral = ui.visuals().text_color();
         let hovered_part = if self.grab.is_none() && self.picker.placement.is_none() {
@@ -322,20 +344,21 @@ impl Bench {
         self.draw_probe_readouts(ui, &surface, nm, color);
         let mut grip_tip = None;
         self.draw_rotation_handle(ui, &response, &surface, color, &mut grip_tip);
-        self.draw_aperture_and_focal_handles(ui, &response, &surface, color, &mut grip_tip);
-        self.draw_contour_handles(ui, &response, &surface, color, &mut grip_tip);
+        if let Some(part) = self.project.scene.get(self.selected) {
+            self.draw_aperture_and_focal_handles(
+                part,
+                ui,
+                &response,
+                &surface,
+                color,
+                &mut grip_tip,
+            );
+            self.draw_contour_handles(part, ui, &response, &surface, color, &mut grip_tip);
+        }
         self.draw_snap_hud(ui, &response, &surface, color);
         self.draw_measure_hud(ui, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
         self.draw_rotation_hud(ui, &response, &surface, color);
-        if self.glow && glow::disperse(&self.project.scene, self.project.count) {
-            surface.pill(
-                ui,
-                rect.left_top() + vec2(8., 8.),
-                "Glow · dispersion capped (>41 rays)".to_owned(),
-                ui.visuals().weak_text_color(),
-            );
-        }
         if let Some(tip) = grip_tip {
             response.clone().on_hover_text(tip);
         } else if let Some(i) = hovered_part
@@ -344,39 +367,7 @@ impl Bench {
             if self.grab.is_none() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            let status = if p.muted { " · bypassed" } else { "" };
-            let detail = match p.kind {
-                Thin | Fresnel => format!(
-                    " · f = {}{} mm",
-                    if p.negative { "−" } else { "+" },
-                    p.focal
-                ),
-                Mirror | Thick if p.lens.is_none() => {
-                    if p.kind == Mirror && p.mirror_conic != 0. {
-                        format!(" · R = {:.1} mm · k = {:.2}", p.curv(), p.mirror_conic)
-                    } else {
-                        format!(" · R = {:.1} mm", p.curv())
-                    }
-                }
-                Prism => format!(" · apex {:.1}°", p.apex),
-                Grating => format!(
-                    " · {:.0}/mm{}",
-                    p.grating_lines,
-                    if p.grating_reflective { " · refl" } else { "" }
-                ),
-                Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
-                SlitMask => format!(" · {} slits", p.slit_count),
-                Grin => format!(" · {} · Δn {:+.2}", p.profile_label(), p.grin_delta),
-                _ => String::new(),
-            };
-            response.clone().on_hover_text(format!(
-                "{} · {}{detail}{status}\n({:.1}, {:.1}) mm · Tilt {:.1}° · Right-click for actions",
-                i + 1,
-                p.name(),
-                p.pos.x,
-                p.pos.y,
-                p.angle
-            ));
+            response.clone().on_hover_text(part_tip(i, p));
         } else if matches!(self.grab, Some(DragMode::Translate { .. })) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if let Some((caption, stokes)) = hover_ray {
@@ -385,6 +376,30 @@ impl Bench {
                 .on_hover_ui(|ui| polarization::draw_ray_hover(ui, &caption, stokes));
         }
         self.component_context_menu(&response, sys_focus);
+        self.zoom_controls(ui, rect);
+        let cursor_xy = response
+            .hover_pos()
+            .map(|p| surface.unmap(p))
+            .map(|w| format!(" · ({:.1}, {:.1}) mm", w.x, w.y))
+            .unwrap_or_default();
+        ui.weak(format!(
+            "Click ray · Ctrl-click surface · Drag move · Mid-drag pan · Shift rotate · Ctrl free · Alt ruler{cursor_xy}"
+        ));
+    }
+    fn background(&self, ui: &Ui, rect: Rect) -> Surface {
+        let mut surface = Surface::new(ui, rect, &self.camera);
+        if self.glow {
+            surface.glow = Some(glow::Glow::new(ui));
+            surface
+                .paint
+                .rect_filled(rect, 5., Color32::from_rgb(6, 9, 14));
+            surface.glow_axes(ui);
+        } else {
+            surface.grid(ui);
+        }
+        surface
+    }
+    fn zoom_controls(&mut self, ui: &mut Ui, rect: Rect) {
         if rect.width() > 260. && rect.height() > 140. {
             let hud_rect = Rect::from_min_max(
                 egui::pos2(rect.right() - 156., rect.bottom() - 32.),
@@ -411,20 +426,13 @@ impl Bench {
                             self.camera.zoom_step(1.25);
                         }
                         if ui.small_button("Fit").on_hover_text("Fit bench").clicked() {
-                            self.camera.fit(&self.project.scene);
+                            self.camera = Default::default();
                         }
                     });
                 });
         }
-        let cursor_xy = response
-            .hover_pos()
-            .map(|p| surface.unmap(p))
-            .map(|w| format!(" · ({:.1}, {:.1}) mm", w.x, w.y))
-            .unwrap_or_default();
-        ui.weak(format!(
-            "Click ray · Drag move · Mid-drag pan · Shift rotate · Ctrl free · Alt ruler{cursor_xy}"
-        ));
     }
+
     fn inspect_beams(
         &mut self,
         ui: &Ui,
@@ -434,15 +442,23 @@ impl Bench {
         color: Color32,
     ) -> Option<(String, super::light::Stokes)> {
         let clicked = response.clicked() && self.picker.placement.is_none();
-        let hover = response.hover_pos().map(|pos| {
-            let part = surface.select(&self.project.scene, pos).filter(|&i| {
-                self.project.scene[i].refractive() || self.project.scene[i].kind == Plate
+        let hit = response
+            .hover_pos()
+            .and_then(|pos| surface.select(&self.project.scene, pos));
+        // Components own ordinary clicks, including when a ray passes through them.
+        let trace_surface = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+        let hover = response
+            .hover_pos()
+            .filter(|_| hit.is_none() || trace_surface)
+            .map(|pos| {
+                let part = hit.filter(|&i| {
+                    self.project.scene[i].refractive() || self.project.scene[i].kind == Plate
+                });
+                polarization::Target {
+                    point: surface.unmap(pos),
+                    part,
+                }
             });
-            polarization::Target {
-                point: surface.unmap(pos),
-                part,
-            }
-        });
         let target = if clicked {
             hover
         } else {
@@ -450,9 +466,6 @@ impl Bench {
         };
         let mut scan = polarization::Scan::new(target, surface.scale);
         self.draw_beams(ui, surface, nm, color, &mut scan);
-        if let Some(shader) = &surface.glow {
-            shader.flush(&surface.paint);
-        }
         let hovered_sample = if !clicked
             && self.ray_inspector.target.is_none()
             && self.grab.is_none()
@@ -470,6 +483,9 @@ impl Bench {
             self.preview.unpin_detector();
         }
         self.ray_inspector.update(target, scan, clicked);
+        if clicked && self.ray_inspector.target.is_some() {
+            self.inspector_tab = InspectorTab::Trace;
+        }
         self.highlight_path(ui, surface, color);
         hovered_sample
     }
@@ -503,16 +519,14 @@ impl Bench {
         color: Color32,
         scan: &mut polarization::Scan,
     ) {
-        let traced = self.project.traced_scene();
-        let sources = self
-            .project
+        let project = self.study.preview(&self.project, self.studying());
+        let traced = project.traced_scene();
+        let sources = project
             .scene
             .iter()
             .filter(|p| p.kind == Source && !p.muted);
-        if self.project.rgb
-            && (spectrum::uses_spectral(&self.project.scene)
-                || self.glow && glow::disperse(&self.project.scene, self.project.count))
-        {
+        let dispersion = glow::dispersion(project, self.glow);
+        if dispersion == glow::Dispersion::Spectral {
             for source in sources {
                 for (wavelength, ray_color) in
                     spectral_palette(source, self.glow, ui.visuals().dark_mode)
@@ -521,13 +535,13 @@ impl Bench {
                 }
             }
         } else {
-            let wavelengths = if self.project.rgb {
+            let wavelengths = if project.rgb {
                 &plate::RGB[..]
             } else {
                 std::slice::from_ref(&nm)
             };
             for (k, wavelength) in wavelengths.iter().enumerate() {
-                let ray_color = if !self.project.rgb {
+                let ray_color = if !project.rgb {
                     color
                 } else if ui.visuals().dark_mode {
                     let [r, g, b, _] = CHANNELS[k].0.to_array();
@@ -540,6 +554,17 @@ impl Bench {
                 }
             }
         }
+        if let Some(shader) = &surface.glow {
+            shader.flush(&surface.paint);
+        }
+        if dispersion == glow::Dispersion::Capped {
+            surface.pill(
+                ui,
+                surface.rect.left_top() + vec2(8., 8.),
+                "Glow · RGB only · Reduce to 41 rays or fewer for dispersion".to_owned(),
+                ui.visuals().weak_text_color(),
+            );
+        }
     }
     fn draw_rays(
         &self,
@@ -550,7 +575,8 @@ impl Bench {
         source: &Part,
         scan: &mut polarization::Scan,
     ) {
-        let color = if !self.project.rgb {
+        let project = self.study.preview(&self.project, self.studying());
+        let color = if !project.rgb {
             if source.light.spectral || self.glow {
                 spectrum::wavelength_to_srgb(wavelength)
             } else {
@@ -586,7 +612,7 @@ impl Bench {
             paint(source, source.launch(0.), 0., 0.5);
             return;
         }
-        let count = self.project.count as i32;
+        let count = project.count as i32;
         if source.emission == Emission::Point && source.half_angle >= 179.5 {
             let n = (2 * count + 1).max(3);
             for k in 0..n {
@@ -608,10 +634,10 @@ impl Bench {
         let channel = plate::RGB
             .iter()
             .position(|&nm| nm == wavelength)
-            .filter(|_| self.project.rgb);
+            .filter(|_| project.rgb);
         for &row in rows {
             let source = self.capture.diagram_source(source.clone(), row, channel);
-            let (lo, hi) = fan_slopes(&self.project.scene, &source, row);
+            let (lo, hi) = fan_slopes(&project.scene, &source, row);
             for i in -count..=count {
                 let t = i as f64 / count as f64;
                 let f = (t + 1.) * 0.5;
@@ -721,6 +747,10 @@ impl Bench {
             .or_else(|| r.interact_pointer_pos())?;
         let at = s.unmap(p);
         let modifiers = r.ctx.input(|i| i.modifiers);
+        if r.clicked() && (modifiers.ctrl || modifiers.command) {
+            // Tracing a surface must never edit it, even on a double-click.
+            return None;
+        }
         if modifiers.alt && r.drag_started() {
             return Some(DragMode::Measure {
                 start: at,
@@ -750,6 +780,7 @@ impl Bench {
             return r.drag_started().then_some(DragMode::Pan);
         };
         self.selected = i;
+        self.inspector_tab = InspectorTab::Part;
         let part = &scene[i];
         Some(if modifiers.shift {
             s.start_rotation(part, p)
@@ -770,16 +801,13 @@ impl Bench {
     ) {
         self.snap_hud = None;
         if r.dragged_by(egui::PointerButton::Middle) {
-            let d = r.drag_delta();
-            self.camera.center =
-                bounded(self.camera.center - V::new(d.x as f64, d.y as f64) / s.scale);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            self.camera.pan(ui, r, s.scale);
             return;
         }
         if r.drag_started_by(egui::PointerButton::Primary)
             || r.clicked_by(egui::PointerButton::Primary)
         {
-            self.grab = self.begin_drag(r, s);
+            self.grab = self.begin_drag(r, s).filter(|_| r.drag_started());
         }
         if r.drag_stopped() {
             self.grab = None;
@@ -807,11 +835,7 @@ impl Bench {
                 self.snap_hud = guide.zip(label);
             }
             Some(DragMode::Measure { current, .. }) => *current = s.unmap(point),
-            Some(DragMode::Pan) | None => {
-                let d = r.drag_delta();
-                self.camera.center =
-                    bounded(self.camera.center - V::new(d.x as f64, d.y as f64) / s.scale);
-            }
+            Some(DragMode::Pan) | None => self.camera.pan(ui, r, s.scale),
             Some(mode) => {
                 if let Some(part) = self.project.scene.get_mut(self.selected) {
                     mode.edit(part, s, point, free);
@@ -822,15 +846,13 @@ impl Bench {
 
     fn draw_aperture_and_focal_handles(
         &self,
+        part: &Part,
         ui: &Ui,
         r: &egui::Response,
         s: &Surface,
         color: Color32,
         tip: &mut Option<String>,
     ) {
-        let Some(part) = self.project.scene.get(self.selected) else {
-            return;
-        };
         if let Some(grip) = s.aperture_handle(part) {
             let hovered = r.hover_pos().is_some_and(|p| p.distance(grip) <= 9.);
             let active = matches!(self.grab, Some(DragMode::Aperture));
@@ -908,15 +930,13 @@ impl Bench {
     }
     fn draw_contour_handles(
         &self,
+        part: &Part,
         ui: &Ui,
         r: &egui::Response,
         s: &Surface,
         color: Color32,
         tip: &mut Option<String>,
     ) {
-        let Some(part) = self.project.scene.get(self.selected) else {
-            return;
-        };
         if part.kind != GlassShape {
             return;
         }
@@ -1335,6 +1355,41 @@ impl Bench {
 
 // For the diagram, distribute the sample rays over the first pupil. The
 // exposure always samples the full cone, including light that misses the pupil.
+fn part_tip(i: usize, p: &Part) -> String {
+    let status = if p.muted { " · bypassed" } else { "" };
+    let detail = match p.kind {
+        Thin | Fresnel => format!(
+            " · f = {}{} mm",
+            if p.negative { "−" } else { "+" },
+            p.focal
+        ),
+        Mirror | Thick if p.lens.is_none() => {
+            if p.kind == Mirror && p.mirror_conic != 0. {
+                format!(" · R = {:.1} mm · k = {:.2}", p.curv(), p.mirror_conic)
+            } else {
+                format!(" · R = {:.1} mm", p.curv())
+            }
+        }
+        Prism => format!(" · apex {:.1}°", p.apex),
+        Grating => format!(
+            " · {:.0}/mm{}",
+            p.grating_lines,
+            if p.grating_reflective { " · refl" } else { "" }
+        ),
+        Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
+        SlitMask => format!(" · {} slits", p.slit_count),
+        Grin => format!(" · {} · Δn {:+.2}", p.profile_label(), p.grin_delta),
+        _ => String::new(),
+    };
+    format!(
+        "{} · {}{detail}{status}\n({:.1}, {:.1}) mm · Tilt {:.1}° · Ctrl-click to trace · Right-click for actions",
+        i + 1,
+        p.name(),
+        p.pos.x,
+        p.pos.y,
+        p.angle
+    )
+}
 fn fan_slopes(scene: &[Part], src: &Part, row: f64) -> (f64, f64) {
     let origin = src.world(0., row * src.half);
     let limit = src.photo_slope();
@@ -1602,6 +1657,47 @@ impl Surface {
         let d = p - self.rect.center();
         self.center + V::new(d.x as f64, d.y as f64) / self.scale
     }
+    fn draw_filter(&self, p: &Part, stroke: Stroke) {
+        let point = |x, y| self.map(p.world(x, y));
+        let h = p.half;
+        if p.kind == Filter && p.filter_grad {
+            const STEPS: usize = 12;
+            for k in 0..STEPS {
+                let u0 = k as f64 / STEPS as f64;
+                let u1 = (k + 1) as f64 / STEPS as f64;
+                let um = 0.5 * (u0 + u1);
+                let mix =
+                    |a: u8, b: u8| (f64::from(a) * (1. - um) + f64::from(b) * um).round() as u8;
+                let opacity =
+                    (p.filter_density_a * (1. - um) + p.filter_density_b * um).clamp(0.15, 1.);
+                let c = Color32::from_rgb(
+                    mix(p.light.tint[0], p.filter_tint_b[0]),
+                    mix(p.light.tint[1], p.filter_tint_b[1]),
+                    mix(p.light.tint[2], p.filter_tint_b[2]),
+                )
+                .gamma_multiply(opacity as f32);
+                let y0 = h * (2. * u0 - 1.);
+                let y1 = h * (2. * u1 - 1.);
+                self.paint
+                    .line_segment([point(0., y0), point(0., y1)], (6., c));
+            }
+        } else {
+            let tint = match p.kind {
+                Filter => Color32::from_rgb(p.light.tint[0], p.light.tint[1], p.light.tint[2])
+                    .gamma_multiply(p.filter_density_a.clamp(0.2, 1.) as f32),
+                Slide => Color32::from_rgb(243, 174, 64),
+                _ => Color32::from_rgb(180, 134, 245),
+            };
+            self.paint
+                .line_segment([point(0., -h), point(0., h)], (6., tint));
+        }
+        for i in -4..=4 {
+            let y = h * i as f64 / 4.;
+            self.paint
+                .line_segment([point(-0.03 * h, y), point(0.03 * h, y)], stroke);
+        }
+    }
+
     fn draw_part(&self, p: &Part, ink: Color32) {
         let point = |x, y| self.map(p.world(x, y));
         let stroke = Stroke::new(2., ink);
@@ -1623,26 +1719,19 @@ impl Surface {
                 point(x, y)
             })
         };
+        let slab_corners = || {
+            vec![
+                point(-p.thick / 2., -h),
+                point(p.thick / 2., -h),
+                point(p.thick / 2., h),
+                point(-p.thick / 2., h),
+            ]
+        };
         let shape = match p.kind {
-            Slab => Shape::closed_line(
-                [
-                    point(-p.thick / 2., -h),
-                    point(p.thick / 2., -h),
-                    point(p.thick / 2., h),
-                    point(-p.thick / 2., h),
-                ]
-                .to_vec(),
-                stroke,
-            ),
+            Slab => Shape::closed_line(slab_corners(), stroke),
             Grin => {
-                let corners = vec![
-                    point(-p.thick / 2., -h),
-                    point(p.thick / 2., -h),
-                    point(p.thick / 2., h),
-                    point(-p.thick / 2., h),
-                ];
                 self.paint.add(Shape::convex_polygon(
-                    corners,
+                    slab_corners(),
                     ink.gamma_multiply(0.06),
                     stroke,
                 ));
@@ -1656,45 +1745,7 @@ impl Surface {
                 return;
             }
             Filter | Slide | Retarder | Polarizer | Rotator | Depolarizer => {
-                if p.kind == Filter && p.filter_grad {
-                    const STEPS: usize = 12;
-                    for k in 0..STEPS {
-                        let u0 = k as f64 / STEPS as f64;
-                        let u1 = (k + 1) as f64 / STEPS as f64;
-                        let um = 0.5 * (u0 + u1);
-                        let mix = |a: u8, b: u8| {
-                            (f64::from(a) * (1. - um) + f64::from(b) * um).round() as u8
-                        };
-                        let opacity = (p.filter_density_a * (1. - um) + p.filter_density_b * um)
-                            .clamp(0.15, 1.);
-                        let c = Color32::from_rgb(
-                            mix(p.light.tint[0], p.filter_tint_b[0]),
-                            mix(p.light.tint[1], p.filter_tint_b[1]),
-                            mix(p.light.tint[2], p.filter_tint_b[2]),
-                        )
-                        .gamma_multiply(opacity as f32);
-                        let y0 = h * (2. * u0 - 1.);
-                        let y1 = h * (2. * u1 - 1.);
-                        self.paint
-                            .line_segment([point(0., y0), point(0., y1)], (6., c));
-                    }
-                } else {
-                    let tint = match p.kind {
-                        Filter => {
-                            Color32::from_rgb(p.light.tint[0], p.light.tint[1], p.light.tint[2])
-                                .gamma_multiply(p.filter_density_a.clamp(0.2, 1.) as f32)
-                        }
-                        Slide => Color32::from_rgb(243, 174, 64),
-                        _ => Color32::from_rgb(180, 134, 245),
-                    };
-                    self.paint
-                        .line_segment([point(0., -h), point(0., h)], (6., tint));
-                }
-                for i in -4..=4 {
-                    let y = h * i as f64 / 4.;
-                    self.paint
-                        .line_segment([point(-0.03 * h, y), point(0.03 * h, y)], stroke);
-                }
+                self.draw_filter(p, stroke);
                 return;
             }
             Flat | CopyBeam | Splitter | PolarSplit | Dichroic => {
@@ -1979,6 +2030,67 @@ fn paint_snap_guide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lens_click_selects_part_and_study_drag_only_pans() {
+        use egui::{Context, Event, Modifiers};
+        let ctx = Context::default();
+        let mut bench = Bench {
+            selected: 0,
+            inspector_tab: InspectorTab::Bench,
+            ..Default::default()
+        };
+        bench.project.scene[1] = Part::new(Thick, 160.);
+        bench.project.scene[1].angle = 3.;
+        let mut point = Pos2::ZERO;
+        let mut frame = |b: &mut Bench, events: Vec<Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 920.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| {
+                let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 490.));
+                b.canvas(ui, 490., 550.);
+                point = Surface::new(ui, area, &b.camera).map(b.project.scene[1].pos);
+                b.inspector(ui);
+            });
+            point
+        };
+        frame(&mut bench, vec![]);
+        let lens = frame(&mut bench, vec![]);
+        let button = |pos, pressed| primary_button(pos, pressed, Modifiers::NONE);
+        frame(
+            &mut bench,
+            vec![Event::PointerMoved(lens), button(lens, true)],
+        );
+        frame(&mut bench, vec![button(lens, false)]);
+        assert_eq!(bench.selected, 1);
+        assert!(bench.inspector_tab == InspectorTab::Part);
+        assert!(bench.grab.is_none() && bench.ray_inspector.target.is_none());
+        frame(&mut bench, vec![Event::ModifiersChanged(Modifiers::CTRL)]);
+        for pressed in [true, false] {
+            frame(
+                &mut bench,
+                vec![primary_button(lens, pressed, Modifiers::CTRL)],
+            );
+        }
+        frame(&mut bench, vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(bench.project.scene[1].angle, 3.);
+        assert!(bench.inspector_tab == InspectorTab::Trace);
+        assert_eq!(bench.ray_inspector.target.and_then(|t| t.part), Some(1));
+        bench.project.imaging.active = true;
+        bench.page = imaging::Page::Optimize;
+        bench.peek_bench = true;
+        let project = bench.project.clone();
+        let start = bench.camera.center.x;
+        let end = lens + vec2(80., 0.);
+        frame(&mut bench, vec![button(lens, true)]);
+        frame(&mut bench, vec![Event::PointerMoved(end)]);
+        frame(&mut bench, vec![button(end, false)]);
+        assert!(bench.project == project);
+        assert_ne!(start, bench.camera.center.x);
+    }
 
     #[test]
     fn angle_snapping_uses_10_degree_steps_and_45_detents_unless_bypassed() {

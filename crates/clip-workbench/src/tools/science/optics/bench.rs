@@ -243,7 +243,9 @@ impl Bench {
         scene.push(part);
     }
     fn place_kind(&mut self, kind: Kind, emission: Option<Emission>, at: Option<V>) {
-        if kind == Plate && self.project.scene.iter().any(|p| p.kind == Plate) {
+        if self.project.scene.len() >= MAX_PARTS
+            || (kind == Plate && self.project.scene.iter().any(|p| p.kind == Plate))
+        {
             return;
         }
         let mut part = Part::new(kind, 0.);
@@ -266,9 +268,6 @@ impl Bench {
             }
         }
         if let Some(pos) = at {
-            if self.project.scene.len() >= MAX_PARTS {
-                return;
-            }
             part.pos = pos;
             self.selected = self.project.scene.len();
             self.project.scene.push(part);
@@ -278,6 +277,9 @@ impl Bench {
     }
     fn add_menu(&mut self, ui: &mut Ui) {
         if let Some(action) = self.picker.show(ui, &self.project.scene) {
+            // Insertion (including click-to-place) requires the editable diagram.
+            self.page = imaging::Page::Diagram;
+            self.inspector_tab = InspectorTab::Part;
             match action {
                 picker::Action::Insert(kind, emission) => {
                     self.picker.placement = None;
@@ -458,12 +460,15 @@ impl Bench {
                     );
             }
         });
+        self.workspace_tabs(ui);
+        self.selected = self
+            .selected
+            .min(self.project.scene.len().saturating_sub(1));
+        self.handle_shortcuts(ui);
+    }
+    fn workspace_tabs(&mut self, ui: &mut Ui) {
         if self.project.imaging.active {
-            let sequential = self.project.imaging.sequential(&self.project.scene);
-            if !sequential {
-                self.page = imaging::Page::Diagram;
-            }
-            if sequential {
+            if self.project.imaging.sequential(&self.project.scene) {
                 ui.horizontal_wrapped(|ui| {
                     ui.weak("Workspace");
                     ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
@@ -473,6 +478,7 @@ impl Bench {
                     ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
                 });
             } else {
+                self.page = imaging::Page::Diagram;
                 egui::Frame::new()
                     .fill(view::plot_bg(ui))
                     .corner_radius(4.)
@@ -481,14 +487,13 @@ impl Bench {
                         ui.weak("Full field · Following individual paths — single-train analysis (Quality, Optimize, Tolerances, Ghosts) requires one axial lens train");
                     });
             }
-        }
-        if !self.project.imaging.active {
+        } else {
             self.page = imaging::Page::Diagram;
         }
-        self.selected = self
-            .selected
-            .min(self.project.scene.len().saturating_sub(1));
-        self.handle_shortcuts(ui);
+        if self.page != imaging::Page::Diagram {
+            self.picker.placement = None;
+            self.grab = None;
+        }
     }
     fn handle_shortcuts(&mut self, ui: &Ui) {
         if ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx()) {
@@ -823,9 +828,12 @@ impl Bench {
             available
         };
         if self.studying() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.peek_bench, false, "Study report");
                 ui.selectable_value(&mut self.peek_bench, true, "Peek bench");
+                if self.peek_bench {
+                    self.study.peek_controls(ui);
+                }
             });
             if self.peek_bench {
                 self.canvas(ui, diagram, self.project.nm);
@@ -871,11 +879,7 @@ impl Bench {
                 ui.weak("Loading source photo…");
                 return;
             };
-            let p = if self.studying() {
-                self.study.preview(&self.project)
-            } else {
-                &self.project
-            };
+            let p = self.study.preview(&self.project, self.studying());
             if self.preview.show(ui, p, source, space, save) {
                 self.project.imaging.stray.isolate(None);
             }
@@ -914,31 +918,34 @@ mod tests {
 
     #[test]
     fn escape_cancels_placement_and_analysis_pages_ignore_delete() {
-        let ctx = egui::Context::default();
         let mut bench = Bench::default();
+        bench.project.imaging.active = true;
         let original = bench.project.clone();
         bench.picker.placement = Some((Thin, None));
-        for key in [egui::Key::Escape, egui::Key::Delete] {
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    events: vec![egui::Event::Key {
-                        key,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    }],
-                    ..Default::default()
-                },
-                |ui| {
-                    bench.handle_shortcuts(ui);
-                    assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
-                },
-            );
-            out.textures_delta.clear();
-            assert!(bench.picker.placement.is_none());
-            assert!(bench.project == original);
-            bench.page = imaging::Page::Ghosts;
+        let mut h = egui_kittest::Harness::builder().build_ui_state(
+            |ui, b: &mut Bench| {
+                b.workspace_tabs(ui);
+                b.handle_shortcuts(ui);
+                assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
+            },
+            bench,
+        );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(h.state().picker.placement.is_none());
+        for page in [
+            imaging::Page::Optimize,
+            imaging::Page::Tolerances,
+            imaging::Page::Ghosts,
+            imaging::Page::Quality,
+        ] {
+            h.state_mut().picker.placement = Some((Thin, None));
+            h.state_mut().page = page;
+            h.key_press(egui::Key::Delete);
+            h.run_steps(3);
+            assert!(h.state().page == page);
+            assert!(h.state().picker.placement.is_none());
+            assert!(h.state().project == original);
         }
     }
 

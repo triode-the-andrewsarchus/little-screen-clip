@@ -319,6 +319,25 @@ impl Study {
             move |stop| search::run(&original, &vars, &options, stop, &progress, &best_bits),
         ));
     }
+    fn preview_choice(ui: &mut Ui, candidate: &mut bool, tolerance: bool) {
+        ui.strong("Preview");
+        ui.selectable_value(candidate, false, "Current");
+        ui.selectable_value(
+            candidate,
+            true,
+            if tolerance {
+                "Worst valid trial"
+            } else {
+                "Proposal"
+            },
+        );
+    }
+    pub fn peek_controls(&mut self, ui: &mut Ui) {
+        if self.report.is_some() {
+            ui.separator();
+            Self::preview_choice(ui, &mut self.candidate, self.options.tolerance);
+        }
+    }
     pub fn review(&mut self, ui: &mut Ui, h: f32) -> Option<Project> {
         let Some(r) = &self.report else {
             ui.weak("The geometric checks use the center, ±50% and ±100% vertical field. Review the result before applying changes.");
@@ -330,17 +349,7 @@ impl Study {
         let tolerance = self.options.tolerance;
         let mut apply = false;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Plate preview");
-            ui.selectable_value(&mut self.candidate, false, "Current");
-            ui.selectable_value(
-                &mut self.candidate,
-                true,
-                if tolerance {
-                    "Worst valid trial"
-                } else {
-                    "Proposal"
-                },
-            );
+            Self::preview_choice(ui, &mut self.candidate, tolerance);
             if !tolerance {
                 let changed = self.original.as_ref() != Some(&r.project);
                 if changed {
@@ -388,10 +397,10 @@ impl Study {
         });
         apply.then(|| r.project.clone())
     }
-    pub fn preview<'a>(&'a self, p: &'a Project) -> &'a Project {
+    pub fn preview<'a>(&'a self, p: &'a Project, studying: bool) -> &'a Project {
         self.report
             .as_ref()
-            .filter(|_| self.candidate)
+            .filter(|_| studying && self.candidate)
             .map_or(p, |r| &r.project)
     }
 }
@@ -585,6 +594,15 @@ mod tests {
         assert!(p.scene[1] == r.project.scene[1]);
         assert!(r.after.worst() < r.before.worst() * 0.01);
         assert!(r.samples.windows(2).all(|x| x[0] >= x[1]));
+        let mut study = Study {
+            candidate: true,
+            report: Some(r),
+            ..Default::default()
+        };
+        assert_ne!(study.preview(&p, true).scene[2].pos.x, 307.);
+        assert!(std::ptr::eq(study.preview(&p, false), &p));
+        study.candidate = false;
+        assert!(std::ptr::eq(study.preview(&p, true), &p));
     }
     #[test]
     fn repeatable_tolerance_trials_and_cancellation() {
