@@ -112,6 +112,7 @@ fn hash_scene(scene: &[Part], rgb: bool, nm: f64, photo_profile: Option<&[[f32; 
             &p.custom_glass,
             &p.grin_profile,
             &p.finish,
+            &p.film,
             &p.spectra,
             &p.crystal,
             &p.limits,
@@ -133,18 +134,15 @@ fn hash_scene(scene: &[Part], rgb: bool, nm: f64, photo_profile: Option<&[[f32; 
 
 struct WavelengthSampler {
     cdf: [f64; CDF_BINS + 1],
-    trans: [f64; CDF_BINS],
 }
 
 impl WavelengthSampler {
     fn for_source(source: &Part) -> Self {
         let mut cdf = [0.0_f64; CDF_BINS + 1];
-        let mut trans = [0.0_f64; CDF_BINS];
         let mut total = 0.0_f64;
         for i in 0..CDF_BINS {
             let nm = 400.0 + ((i as f64 + 0.5) / CDF_BINS as f64) * 300.0;
             let tr = source.transmission(nm).max(0.0);
-            trans[i] = tr;
             let rgb = spectrum::glow_spectral_rgb(nm);
             let energy = f64::from(rgb[0] + rgb[1] + rgb[2]);
             let w = (tr * energy).max(1e-6);
@@ -156,7 +154,7 @@ impl WavelengthSampler {
             *v *= inv;
         }
         cdf[CDF_BINS] = 1.0;
-        Self { cdf, trans }
+        Self { cdf }
     }
 
     fn sample(&self, u: f64) -> (f64, [f32; 3], f64) {
@@ -172,22 +170,8 @@ impl WavelengthSampler {
         let nm = 400.0 + ((idx as f64 + frac) / CDF_BINS as f64) * 300.0;
         let pdf = ((hi - lo) * CDF_BINS as f64).max(1e-12);
         let rgb = spectrum::glow_spectral_rgb(nm);
-        (nm, rgb, self.trans[idx] / pdf)
+        (nm, rgb, pdf.recip())
     }
-}
-
-fn source_flat_rgb(source: &Part) -> [f32; 3] {
-    let mut acc = [0.0_f64; 3];
-    let bands = spectrum::integration_bands();
-    for b in bands {
-        let t = source.transmission(b.nm).max(0.0);
-        let c = spectrum::glow_spectral_rgb(b.nm);
-        for k in 0..3 {
-            acc[k] += t * f64::from(c[k]);
-        }
-    }
-    let inv = 1.0 / bands.len().max(1) as f64;
-    acc.map(|v| (v * inv) as f32)
 }
 
 struct PreparedSource {
@@ -195,7 +179,6 @@ struct PreparedSource {
     part: Part,
     seed: u32,
     spectral: bool,
-    flat_rgb: [f32; 3],
     sampler: WavelengthSampler,
 }
 
@@ -208,10 +191,7 @@ pub(in super::super::super) struct GlowPlan {
 
 impl GlowPlan {
     pub fn build(spec: GlowSceneSpec) -> Self {
-        let has_dispersive = spec
-            .scene
-            .iter()
-            .any(|p| !p.muted && (p.refractive() || p.kind == Kind::Grating));
+        let has_dispersive = spec.scene.iter().any(|p| !p.muted && p.dispersive());
         let has_diffuser = spec
             .scene
             .iter()
@@ -233,7 +213,7 @@ impl GlowPlan {
             if p.muted || p.kind != Kind::Source {
                 continue;
             }
-            let spectral = spec.rgb && (has_dispersive || p.light.spectral);
+            let spectral = spec.rgb && has_dispersive;
             any_spectral |= spectral;
             if p.emission == Emission::SingleRay {
                 any_single = true;
@@ -245,7 +225,6 @@ impl GlowPlan {
                 part: p.clone(),
                 seed: 0x9e37_79b9u32.wrapping_mul(idx as u32 + 1) ^ 0x4b1d_6c31,
                 spectral,
-                flat_rgb: source_flat_rgb(p),
                 sampler: WavelengthSampler::for_source(p),
             });
         }
@@ -312,26 +291,21 @@ impl GlowPlan {
             let p = &src.part;
             let q = qmc::sample(sample_idx, src.seed);
             let (nm, color_rgb, spec_weight) = if !self.spec.rgb {
-                let rgb = if p.light.spectral {
-                    spectrum::glow_spectral_rgb(self.spec.nm)
-                } else {
-                    p.light.tint.map(|c| f32::from(c) / 255.0)
-                };
-                (self.spec.nm, rgb, 1.0)
+                (self.spec.nm, spectrum::glow_spectral_rgb(self.spec.nm), 1.0)
             } else if !src.spectral {
-                (546.1, src.flat_rgb, 1.0)
+                (546.1, [1.0; 3], 1.0)
             } else {
                 src.sampler.sample(q.lambda_u)
             };
 
             let (ray, row, flux, width_px, extra_rgb) = match p.emission {
-                Emission::SingleRay => (p.launch(0.), 0., p.light.power * 1.15, -2.2_f32, [1.0; 3]),
+                Emission::SingleRay => (p.launch(0.), 0., 1.15, -2.2_f32, [1.0; 3]),
                 Emission::Collimated => {
                     let t = 2.0 * q.u0 - 1.0;
                     (
                         p.launch(t),
                         t,
-                        p.light.power * (2.0 * p.half).max(1.0) * 0.45,
+                        (2.0 * p.half).max(1.0) * 0.45,
                         1.35_f32,
                         [1.0; 3],
                     )
@@ -347,13 +321,7 @@ impl GlowPlan {
                         p: p.pos,
                         d: p.axis() * theta.cos() + p.tangent() * theta.sin(),
                     };
-                    (
-                        ray,
-                        theta,
-                        p.light.power * span * 40.0 * 0.45,
-                        1.35_f32,
-                        [1.0; 3],
-                    )
+                    (ray, theta, span * 40.0 * 0.45, 1.35_f32, [1.0; 3])
                 }
                 Emission::Photo => {
                     let row = 2.0 * q.subrow_u - 1.0;
@@ -375,15 +343,10 @@ impl GlowPlan {
                             prof[idx]
                         })
                         .unwrap_or([1.0; 3]);
-                    let angular = p.angular_radiance(theta.cos());
                     (
                         ray,
                         row,
-                        p.light.power
-                            * (2.0 * p.half).max(1.0)
-                            * (span / 0.76).max(0.25)
-                            * 0.35
-                            * angular,
+                        (2.0 * p.half).max(1.0) * (span / 0.76).max(0.25) * 0.35,
                         1.35_f32,
                         photo_rgb,
                     )
@@ -391,6 +354,8 @@ impl GlowPlan {
             };
 
             let _ = src.index;
+            // Launch supplies source power, angular radiance and the spectrum.
+            // Here the weights account for the sampled domain and wavelength PDF.
             let mut path = trace::Path::launch(p, ray, row, nm);
             path.sample = q.scatter_u;
             let base_rgb = [
@@ -646,6 +611,60 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glow_counts_power_spectrum_and_photo_directivity_once() {
+        let mut p = Project::default();
+        p.scene.truncate(1);
+        p.scene[0].light.spectral = true;
+        let trace = |p: &Project| {
+            GlowPlan::build(GlowSceneSpec::from_project(p, None))
+                .trace_batch(0, 1, None)
+                .unwrap()[0]
+        };
+        let baseline = trace(&p);
+        p.scene[0].light.power = 0.5;
+        p.scene[0].light.spd.0.fill(0.5);
+        p.scene[0].light.cosine_power = 3.;
+        let dim = trace(&p);
+        let direction = dim.b[0] - dim.a[0];
+        let length = direction.hypot(dim.b[1] - dim.a[1]);
+        let expected = 0.25 * (direction / length).powi(3);
+        for (original, actual) in baseline.rgb.into_iter().zip(dim.rgb) {
+            assert!((actual - original * expected).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn glow_uses_spectral_transport_through_colored_filters() {
+        let mut p = Project::default();
+        let mut source = Part::new(Kind::Source, 0.);
+        source.emission = Emission::SingleRay;
+        let mut filter = Part::new(Kind::Filter, 60.);
+        filter.light.tint = [255, 150, 40];
+        p.scene = vec![source, filter];
+        let plan = GlowPlan::build(GlowSceneSpec::from_project(&p, None));
+        let mut rgb = [0.; 3];
+        for segment in plan.trace_batch(0, 512, None).unwrap() {
+            if segment.a[0] > 59. {
+                for (sum, value) in rgb.iter_mut().zip(segment.rgb) {
+                    *sum += value;
+                }
+            }
+        }
+        assert!(rgb[0] > rgb[1] && rgb[1] > 2. * rgb[2], "{rgb:?}");
+    }
+
+    #[test]
+    fn coating_edits_invalidate_glow() {
+        let mut p = Project::default();
+        p.scene[1] = Part::new(Kind::Slab, 160.);
+        let before = GlowSceneSpec::from_project(&p, None).key;
+        let mut film = serde_json::to_value(p.scene[1].film).unwrap();
+        film["count"] = serde_json::json!(1);
+        p.scene[1].film = serde_json::from_value(film).unwrap();
+        assert_ne!(before, GlowSceneSpec::from_project(&p, None).key);
+    }
 
     #[test]
     fn point_and_collimated_glow_fill_interior_continuously_without_ray_gaps() {
