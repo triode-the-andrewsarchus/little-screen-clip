@@ -17,11 +17,17 @@ impl Target<'_> {
         let mut dispersion = 0f64;
         let broadband =
             single.is_none() && (self.spectral || self.camera.settings.spectrum.bands > 3);
-        for pos in [V::zeros(), V::new(0.6, 0.), V::new(0., -0.6)] {
+        for pos in [
+            V::zeros(),
+            V::new(0.75, 0.),
+            V::new(0., -0.75),
+            V::new(0.75, 0.75),
+            V::new(-0.75, 0.75),
+        ] {
             let obj = pos * self.camera.source.half;
             let nm = single.unwrap_or(550.);
             let center = self.pilot(obj, V::zeros(), nm);
-            for pupil in [V::new(0.7, 0.), V::new(0., -0.7)] {
+            for pupil in [V::new(0.8, 0.), V::new(0., -0.8)] {
                 angle = angle.max(motion(&center, &self.pilot(obj, pupil, nm)));
             }
             if broadband {
@@ -33,7 +39,6 @@ impl Target<'_> {
                 }
             }
         }
-        self.spatial = budget.spatial;
         self.rays *= (angle.ceil() as usize).clamp(1, budget.angular);
         // Each sample carries both a wavelength and a pupil coordinate.
         // Keep the joint sample count bounded even for highly dispersive glass.
@@ -44,33 +49,6 @@ impl Target<'_> {
         }
         self
     }
-
-    pub(super) fn subdivisions(&self, grids: &[Vec<Landing>]) -> usize {
-        if self.spatial == 1 {
-            return 1;
-        }
-        let side = self.grid + 1;
-        let mut scale = 1f32;
-        for grid in grids {
-            for (i, p) in grid.iter().enumerate().filter(|(_, p)| p.valid > 0.) {
-                if i % side != 0 {
-                    scale = scale.max(stretch(p, &grid[i - 1], self.width, self.grid));
-                }
-                if i >= side {
-                    scale = scale.max(stretch(p, &grid[i - side], self.height, self.grid));
-                }
-            }
-        }
-        // Ignore roundoff at unit magnification.
-        ((scale - 0.01).ceil() as usize).clamp(1, self.spatial)
-    }
-}
-
-fn stretch(a: &Landing, b: &Landing, pixels: usize, grid: usize) -> f32 {
-    if b.valid == 0. {
-        return 0.;
-    }
-    (a.x - b.x).hypot(a.y - b.y) * grid as f32 / pixels as f32
 }
 
 fn motion(a: &[Landing], b: &[Landing]) -> f64 {

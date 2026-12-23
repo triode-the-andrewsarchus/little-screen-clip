@@ -642,3 +642,61 @@ fn both_geometric_plates_retain_an_hdr_exposure_even_where_the_preview_is_white(
         assert!(bright > 0);
     }
 }
+
+fn combing_score(img: &image::Rgb32FImage) -> (usize, usize) {
+    let (w, h) = img.dimensions();
+    let mut comb_h = 0usize;
+    let mut comb_v = 0usize;
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let c = img[(x, y)][1];
+            let l = img[(x - 1, y)][1];
+            let r = img[(x + 1, y)][1];
+            let u = img[(x, y - 1)][1];
+            let d = img[(x, y + 1)][1];
+            if (l - c) * (r - c) > 0. && (0.5 * (l + r) - c).abs() > 0.025 {
+                comb_h += 1;
+            }
+            if (u - c) * (d - c) > 0. && (0.5 * (u + d) - c).abs() > 0.025 {
+                comb_v += 1;
+            }
+        }
+    }
+    (comb_h, comb_v)
+}
+
+#[test]
+fn three_x_magnified_full_field_gradient_has_no_combing() {
+    use super::super::{Kind, Part, plate::Budget};
+    let mut p = Project::default();
+    p.imaging.active = true;
+    p.imaging.rays = 8;
+    // 3x magnification relay: source at 0, f=75 lens at 100, plate at 400.
+    p.scene[0].pos.x = 0.;
+    p.scene[0].half = 10.;
+    p.scene[1] = Part::new(Kind::Thin, 100.);
+    p.scene[1].focal = 75.;
+    p.scene[1].half = 40.;
+    p.scene[2].pos.x = 400.;
+    p.scene[2].half = 30.;
+    let gradient = RgbaImage::from_fn(192, 128, |x, y| {
+        let r = (x * 255 / 191) as u8;
+        let g = (y * 255 / 127) as u8;
+        Rgba([r, g, ((r as u16 + g as u16) / 2) as u8, 255])
+    });
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        (&gradient).into(),
+        Some(550.),
+        Quality::Render(192, Budget::HIGH),
+        &AtomicBool::new(false),
+        &Default::default(),
+    )
+    .unwrap();
+    let (comb_h, comb_v) = combing_score(&out.linear);
+    assert!(
+        comb_h < 25 && comb_v < 45,
+        "expected minimal 1px combing at 3x mag (baseline was 66646 / 8114), got comb_h={comb_h}, comb_v={comb_v}"
+    );
+}

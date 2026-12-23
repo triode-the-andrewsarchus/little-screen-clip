@@ -34,9 +34,9 @@ impl Column<'_> {
             .row(bin(h, self.height), negative)
             .map_or(0., |row| f64::from(row[self.x][self.channel]))
     }
-    fn weight(&self, setup: &Setup<'_>, path: &Path, at: f64) -> f64 {
+    fn weight(&self, setup: &Setup<'_>, path: &Path, at: f64, w_px: f64) -> f64 {
         let mut factor = 0.;
-        for (dest, t) in setup.taps(at, self.height) {
+        taps_box(at, w_px, self.height, |dest, t| {
             for &([_, row], weight) in &self.footprint.taps {
                 let share = if setup.source.emission == Emission::SingleRay {
                     ray_footprint(dest, self.height)
@@ -49,7 +49,7 @@ impl Column<'_> {
                 };
                 factor += weight * share * f64::from(t);
             }
-        }
+        });
         factor * path.slides.iter().map(|s| self.slide(s)).product::<f64>()
     }
 
@@ -61,7 +61,11 @@ impl Column<'_> {
         cancel: &AtomicBool,
     ) -> Option<()> {
         let src = setup.source;
-        for y in 0..self.film.rows(src) {
+        let rows = self.film.rows(src);
+        let ds = setup.stratum_width();
+        let mut slopes = SlopeTracker::default();
+        slopes.seed(&setup, rows, self.height);
+        for y in 0..rows {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
@@ -76,9 +80,13 @@ impl Column<'_> {
                     .samples
                     .channel(src, y * self.film.width + self.x, self.channel)
             });
+            let mut launch_idx = 0usize;
             setup.launches(row, self.height, |mut path, nm, weight, _| {
                 let gain = f64::from(weight[self.channel] * setup.gain);
+                let start = slopes.begin_launch();
                 if gain == 0. {
+                    slopes.end_launch(start);
+                    launch_idx += 1;
                     return;
                 }
                 if let Some(pixel) = pixel {
@@ -89,9 +97,8 @@ impl Column<'_> {
                         self.film.samples.map(src.negative).is_some(),
                     );
                 }
-                if path.light.i <= 0. {
-                    return;
-                }
+                let mut branch = 0usize;
+                let active = path.light.i > 0.;
                 propagate(
                     setup.scene,
                     path.clone(),
@@ -101,7 +108,12 @@ impl Column<'_> {
                         let End::Plate(at) = end else {
                             return;
                         };
-                        let power = gain * arm.light.i * self.weight(&setup, arm, at);
+                        let w_px = slopes.width(launch_idx, branch, at, self.height, ds);
+                        branch += 1;
+                        if !active {
+                            return;
+                        }
+                        let power = gain * arm.light.i * self.weight(&setup, arm, at, w_px);
                         report.offer(power, || probe::Path {
                             source: source_id,
                             uv: photo.then(|| {
@@ -127,7 +139,10 @@ impl Column<'_> {
                         });
                     },
                 );
+                slopes.end_launch(start);
+                launch_idx += 1;
             });
+            slopes.finish_row();
             setup.progress.advance();
         }
         Some(())

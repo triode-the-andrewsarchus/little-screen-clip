@@ -49,7 +49,13 @@ impl Landing {
         let x = self.x;
         let y = self.y;
         let h = out.len() / w;
-        if x <= -1. || y <= -1. || x >= w as f32 || y >= h as f32 {
+        if !x.is_finite()
+            || !y.is_finite()
+            || x <= -1.
+            || y <= -1.
+            || x >= w as f32
+            || y >= h as f32
+        {
             return;
         }
         let ix = x.floor() as isize;
@@ -57,15 +63,322 @@ impl Landing {
         let (fx, fy) = (x - ix as f32, y - iy as f32);
         let flux = self.energy(src);
         for (row, wy) in [(iy, 1. - fy), (iy + 1, fy)] {
-            if row as usize >= h {
+            if row < 0 || row as usize >= h {
                 continue;
             }
             let offset = row as usize * w;
-            if (ix as usize) < w {
+            if ix >= 0 && (ix as usize) < w {
                 out[offset + ix as usize] += flux * (1. - fx) * wy;
             }
-            if ((ix + 1) as usize) < w {
+            if ix + 1 >= 0 && ((ix + 1) as usize) < w {
                 out[offset + (ix + 1) as usize] += flux * fx * wy;
+            }
+        }
+    }
+
+    fn deposit_quad(&self, quad: [[f32; 2]; 4], src: [f32; 4], out: &mut [f32], w: usize) {
+        if self.valid <= 1e-5 {
+            return;
+        }
+        let Some(footprint) = QuadFootprint::new(quad) else {
+            self.deposit(src, out, w);
+            return;
+        };
+        let flux = self.energy(src);
+        let h = out.len() / w;
+        footprint.for_each_pixel(w, h, |ix, iy, share| {
+            out[iy * w + ix] += flux * share;
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+enum QuadKind {
+    Rect {
+        inv_area: f64,
+    },
+    Convex {
+        vertices: [[f64; 2]; 4],
+        inv_area: f64,
+    },
+    Split {
+        tri_a: [[f64; 2]; 3],
+        tri_b: [[f64; 2]; 3],
+        inv_area: f64,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct QuadFootprint {
+    lo: [f64; 2],
+    hi: [f64; 2],
+    kind: QuadKind,
+}
+
+#[derive(Clone, Copy)]
+struct StackPoly {
+    vertices: [[f64; 2]; 8],
+    len: usize,
+}
+
+impl StackPoly {
+    fn clip(points: &[[f64; 2]], axis: usize, edge: f64, keep_high: bool) -> Self {
+        let mut next = Self {
+            vertices: [[0.; 2]; 8],
+            len: 0,
+        };
+        let Some(&last) = points.last() else {
+            return next;
+        };
+        let mut prev = last;
+        let mut prev_in = (prev[axis] >= edge) == keep_high;
+        for &pt in points {
+            let inside = (pt[axis] >= edge) == keep_high;
+            if inside != prev_in {
+                let denom = pt[axis] - prev[axis];
+                if denom.abs() > 1e-18 {
+                    let t = ((edge - prev[axis]) / denom).clamp(0., 1.);
+                    next.push([
+                        prev[0] + (pt[0] - prev[0]) * t,
+                        prev[1] + (pt[1] - prev[1]) * t,
+                    ]);
+                }
+            }
+            if inside {
+                next.push(pt);
+            }
+            prev = pt;
+            prev_in = inside;
+        }
+        next
+    }
+
+    fn push(&mut self, v: [f64; 2]) {
+        if self.len < 8 {
+            self.vertices[self.len] = v;
+            self.len += 1;
+        }
+    }
+
+    fn slice(&self) -> &[[f64; 2]] {
+        &self.vertices[..self.len]
+    }
+
+    fn strip(points: &[[f64; 2]], axis: usize, k: usize) -> Self {
+        let lower = Self::clip(points, axis, k as f64, true);
+        Self::clip(lower.slice(), axis, k as f64 + 1., false)
+    }
+}
+
+fn poly_area(points: &[[f64; 2]]) -> f64 {
+    if points.len() < 3 {
+        return 0.;
+    }
+    let b = points[0];
+    let mut twice = 0.;
+    for pair in points[1..].windows(2) {
+        let u = [pair[0][0] - b[0], pair[0][1] - b[1]];
+        let v = [pair[1][0] - b[0], pair[1][1] - b[1]];
+        twice += u[0] * v[1] - u[1] * v[0];
+    }
+    twice.abs() * 0.5
+}
+
+fn overlap_1d(i: usize, lo: f64, hi: f64) -> f64 {
+    (hi.min(i as f64 + 1.) - lo.max(i as f64)).max(0.)
+}
+
+fn is_convex_quad(q: &[[f64; 2]; 4]) -> bool {
+    let mut sign = 0i8;
+    for k in 0..4 {
+        let a = q[k];
+        let b = q[(k + 1) % 4];
+        let c = q[(k + 2) % 4];
+        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if cross.abs() > 1e-12 {
+            let s = if cross > 0. { 1 } else { -1 };
+            if sign == 0 {
+                sign = s;
+            } else if sign != s {
+                return false;
+            }
+        }
+    }
+    sign != 0
+}
+
+impl QuadFootprint {
+    pub(super) fn new(quad: [[f32; 2]; 4]) -> Option<Self> {
+        if quad.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+            return None;
+        }
+        let q = quad.map(|p| [f64::from(p[0]), f64::from(p[1])]);
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for p in q {
+            lo[0] = lo[0].min(p[0]);
+            lo[1] = lo[1].min(p[1]);
+            hi[0] = hi[0].max(p[0]);
+            hi[1] = hi[1].max(p[1]);
+        }
+        let kind = if is_convex_quad(&q) {
+            let area = poly_area(&q);
+            if area < 1e-4 {
+                return None;
+            }
+            let bounding = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+            if (bounding - area).abs() <= 1e-5 * area {
+                QuadKind::Rect {
+                    inv_area: 1. / area,
+                }
+            } else {
+                QuadKind::Convex {
+                    vertices: q,
+                    inv_area: 1. / area,
+                }
+            }
+        } else {
+            let tri_a = [q[0], q[1], q[2]];
+            let tri_b = [q[0], q[2], q[3]];
+            let total = poly_area(&tri_a) + poly_area(&tri_b);
+            if total < 1e-4 {
+                return None;
+            }
+            QuadKind::Split {
+                tri_a,
+                tri_b,
+                inv_area: 1. / total,
+            }
+        };
+        Some(Self { lo, hi, kind })
+    }
+
+    pub(super) fn pixel_weight(&self, ix: usize, iy: usize) -> f32 {
+        let fx = ix as f64;
+        let fy = iy as f64;
+        if self.hi[0] <= fx || self.lo[0] >= fx + 1. || self.hi[1] <= fy || self.lo[1] >= fy + 1. {
+            return 0.;
+        }
+        let share = match self.kind {
+            QuadKind::Rect { inv_area } => {
+                overlap_1d(ix, self.lo[0], self.hi[0])
+                    * overlap_1d(iy, self.lo[1], self.hi[1])
+                    * inv_area
+            }
+            QuadKind::Convex { vertices, inv_area } => {
+                let row = StackPoly::strip(&vertices, 1, iy);
+                if row.len < 3 {
+                    0.
+                } else {
+                    let cell = StackPoly::strip(row.slice(), 0, ix);
+                    poly_area(cell.slice()) * inv_area
+                }
+            }
+            QuadKind::Split {
+                tri_a,
+                tri_b,
+                inv_area,
+            } => {
+                let mut sum = 0.;
+                for tri in [&tri_a[..], &tri_b[..]] {
+                    let row = StackPoly::strip(tri, 1, iy);
+                    if row.len >= 3 {
+                        let cell = StackPoly::strip(row.slice(), 0, ix);
+                        sum += poly_area(cell.slice());
+                    }
+                }
+                sum * inv_area
+            }
+        };
+        share as f32
+    }
+
+    pub(super) fn for_each_pixel(
+        &self,
+        w: usize,
+        h: usize,
+        mut visit: impl FnMut(usize, usize, f32),
+    ) {
+        if self.hi[0] <= 0. || self.hi[1] <= 0. || self.lo[0] >= w as f64 || self.lo[1] >= h as f64
+        {
+            return;
+        }
+        let x0 = (self.lo[0].floor() as isize).clamp(0, w as isize) as usize;
+        let x1 = (self.hi[0].ceil() as isize).clamp(0, w as isize) as usize;
+        let y0 = (self.lo[1].floor() as isize).clamp(0, h as isize) as usize;
+        let y1 = (self.hi[1].ceil() as isize).clamp(0, h as isize) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        match self.kind {
+            QuadKind::Rect { inv_area } => {
+                for iy in y0..y1 {
+                    let wy = overlap_1d(iy, self.lo[1], self.hi[1]) * inv_area;
+                    if wy <= 0. {
+                        continue;
+                    }
+                    for ix in x0..x1 {
+                        let share = (wy * overlap_1d(ix, self.lo[0], self.hi[0])) as f32;
+                        if share > 0. {
+                            visit(ix, iy, share);
+                        }
+                    }
+                }
+            }
+            QuadKind::Convex { vertices, inv_area } => {
+                for iy in y0..y1 {
+                    let row = StackPoly::strip(&vertices, 1, iy);
+                    if row.len < 3 {
+                        continue;
+                    }
+                    let mut r_lo = f64::INFINITY;
+                    let mut r_hi = f64::NEG_INFINITY;
+                    for pt in row.slice() {
+                        r_lo = r_lo.min(pt[0]);
+                        r_hi = r_hi.max(pt[0]);
+                    }
+                    let a = x0.max((r_lo.floor() as isize).max(0) as usize);
+                    let b = x1.min((r_hi.ceil() as isize).clamp(0, w as isize) as usize);
+                    for ix in a..b {
+                        let cell = StackPoly::strip(row.slice(), 0, ix);
+                        let share = (poly_area(cell.slice()) * inv_area) as f32;
+                        if share > 0. {
+                            visit(ix, iy, share);
+                        }
+                    }
+                }
+            }
+            QuadKind::Split {
+                tri_a,
+                tri_b,
+                inv_area,
+            } => {
+                for iy in y0..y1 {
+                    let mut row_a = StackPoly::strip(&tri_a, 1, iy);
+                    let mut row_b = StackPoly::strip(&tri_b, 1, iy);
+                    if row_a.len < 3 {
+                        row_a.len = 0;
+                    }
+                    if row_b.len < 3 {
+                        row_b.len = 0;
+                    }
+                    if row_a.len == 0 && row_b.len == 0 {
+                        continue;
+                    }
+                    for ix in x0..x1 {
+                        let mut area = 0.;
+                        if row_a.len >= 3 {
+                            area += poly_area(StackPoly::strip(row_a.slice(), 0, ix).slice());
+                        }
+                        if row_b.len >= 3 {
+                            area += poly_area(StackPoly::strip(row_b.slice(), 0, ix).slice());
+                        }
+                        let share = (area * inv_area) as f32;
+                        if share > 0. {
+                            visit(ix, iy, share);
+                        }
+                    }
+                }
             }
         }
     }
@@ -115,7 +428,6 @@ struct Target<'a> {
     plate_width: f64,
     spectral: bool,
     path: Option<[usize; 2]>,
-    spatial: usize,
     refined_bands: usize,
 }
 impl Target<'_> {
@@ -328,7 +640,7 @@ impl Target<'_> {
                 depth,
                 cancel,
                 |_, grid, src| {
-                    self.raster(grid, depth, |idx, p| {
+                    self.raster(grid, depth, |idx, p, quad| {
                         if self.on_plate(p) {
                             if self.general {
                                 received[idx] = received[idx].max(p.valid);
@@ -336,7 +648,7 @@ impl Target<'_> {
                                 accepted += f64::from(p.valid);
                             }
                         }
-                        p.deposit(src[idx], &mut out, self.width);
+                        p.deposit_quad(quad, src[idx], &mut out, self.width);
                     });
                 },
             )?;
@@ -360,7 +672,12 @@ impl Target<'_> {
             && p.y < self.height as f32 - 0.5
     }
 
-    fn raster(&self, grids: &[Vec<Landing>], depth: &[u8], visit: impl FnMut(usize, Landing)) {
+    fn raster(
+        &self,
+        grids: &[Vec<Landing>],
+        depth: &[u8],
+        visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
+    ) {
         self.raster_in(grids, depth, None, visit)
     }
     fn raster_in(
@@ -368,45 +685,68 @@ impl Target<'_> {
         grids: &[Vec<Landing>],
         depth: &[u8],
         window: Option<detector::Window>,
-        mut visit: impl FnMut(usize, Landing),
+        mut visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
         let stride = self.grid + 1;
-        let mut lines = vec![Landing::default(); stride * self.layers];
-        let n = self.subdivisions(grids);
-        let fraction = 1. / (n * n) as f32;
-        for sy in 0..self.height * n {
-            let y = sy / n;
-            let fy = (sy as f32 + 0.5) * self.grid as f32 / (self.height * n) as f32;
-            let row = fy as usize * stride;
-            for (line, grid) in lines.chunks_mut(stride).zip(grids) {
+        let sample_line = |fy: f32, out: &mut [Landing]| {
+            let gy = (fy.floor() as usize).min(self.grid - 1);
+            let ty = (fy - gy as f32).clamp(0., 1.);
+            let row = gy * stride;
+            for (line, grid) in out.chunks_mut(stride).zip(grids) {
                 for k in 0..stride {
-                    line[k] = grid[row + k].lerp(grid[row + k + stride], fy.fract());
+                    line[k] = grid[row + k].lerp(grid[row + k + stride], ty);
                 }
             }
+        };
+        let eval_row_col = |line: &[Landing], fx: f32, z: Option<f32>| -> Landing {
+            let gx = (fx.floor() as usize).min(self.grid - 1);
+            let tx = (fx - gx as f32).clamp(0., 1.);
+            let at = |layer: usize| {
+                let k = layer * stride + gx;
+                line[k].lerp(line[k + 1], tx)
+            };
+            match z {
+                None => at(0),
+                Some(z) => {
+                    let lo = (z as usize).min(self.layers - 1);
+                    let hi = (lo + 1).min(self.layers - 1);
+                    at(lo).lerp(at(hi), z.fract())
+                }
+            }
+        };
+        let mut top_lines = vec![Landing::default(); stride * self.layers];
+        let mut mid_lines = vec![Landing::default(); stride * self.layers];
+        let mut bot_lines = vec![Landing::default(); stride * self.layers];
+        sample_line(0., &mut top_lines);
+        for y in 0..self.height {
+            let fy_mid = (y as f32 + 0.5) * self.grid as f32 / self.height as f32;
+            let fy_bot = (y + 1) as f32 * self.grid as f32 / self.height as f32;
+            sample_line(fy_mid, &mut mid_lines);
+            sample_line(fy_bot, &mut bot_lines);
             let columns = window.map_or(0..self.width, |roi| {
-                roi.columns(&lines, self.grid, self.width)
+                roi.columns(&top_lines, &bot_lines, self.grid, self.width)
             });
-            for sx in columns.start * n..columns.end * n {
-                let idx = y * self.width + sx / n;
-                let fx = (sx as f32 + 0.5) * self.grid as f32 / (self.width * n) as f32;
-                let at = |layer: usize| {
-                    let k = layer * stride + fx as usize;
-                    lines[k].lerp(lines[k + 1], fx.fract())
-                };
-                let p = if self.layers == 1 {
-                    at(0)
-                } else {
-                    let z = depth[idx] as f32 * (self.layers - 1) as f32 / 255.;
-                    let near = (z as usize + 1).min(self.layers - 1);
-                    at(z as usize).lerp(at(near), z.fract())
-                };
-                let mut point = p;
-                point.weight = p.weight.map(|w| w * fraction);
-                if !self.general {
-                    point.valid *= fraction;
-                }
-                visit(idx, point);
+            for x in columns {
+                let idx = y * self.width + x;
+                let fx0 = x as f32 * self.grid as f32 / self.width as f32;
+                let fx_mid = (x as f32 + 0.5) * self.grid as f32 / self.width as f32;
+                let fx1 = (x + 1) as f32 * self.grid as f32 / self.width as f32;
+                let z =
+                    (self.layers > 1).then(|| depth[idx] as f32 * (self.layers - 1) as f32 / 255.);
+                let center = eval_row_col(&mid_lines, fx_mid, z);
+                let c00 = eval_row_col(&top_lines, fx0, z);
+                let c10 = eval_row_col(&top_lines, fx1, z);
+                let c11 = eval_row_col(&bot_lines, fx1, z);
+                let c01 = eval_row_col(&bot_lines, fx0, z);
+                let quad = [
+                    [c00.x + 0.5, c00.y + 0.5],
+                    [c10.x + 0.5, c10.y + 0.5],
+                    [c11.x + 0.5, c11.y + 0.5],
+                    [c01.x + 0.5, c01.y + 0.5],
+                ];
+                visit(idx, center, quad);
             }
+            std::mem::swap(&mut top_lines, &mut bot_lines);
         }
     }
 }
@@ -655,7 +995,6 @@ impl<'a> Plan<'a> {
             .map(|camera| {
                 let photo = camera.source.is_photo_source();
                 let target = Target {
-                    spatial: 1,
                     refined_bands: 0,
                     meter,
                     progress,

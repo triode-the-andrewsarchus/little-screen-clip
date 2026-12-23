@@ -111,6 +111,101 @@ impl Exposure {
 type Energy = [f32; 3];
 type Masks = Vec<(usize, bool)>;
 
+#[derive(Default)]
+struct SlopeTracker {
+    prev_vals: Vec<f64>,
+    prev_bounds: Vec<(usize, usize)>,
+    curr_vals: Vec<f64>,
+    curr_bounds: Vec<(usize, usize)>,
+}
+
+impl SlopeTracker {
+    fn seed(&mut self, setup: &Setup<'_>, rows: usize, height: usize) {
+        self.clear();
+        if rows <= 1 || height <= 1 || setup.source.emission == Emission::SingleRay {
+            return;
+        }
+        let row1 = 1.5 * 2. / height as f64 - 1.;
+        setup.launches(row1, height, |path, nm, _, _| {
+            let start = self.curr_vals.len();
+            propagate(
+                setup.scene,
+                path,
+                nm,
+                |_, _, _| {},
+                |end, _| {
+                    if let End::Plate(at) = end {
+                        self.curr_vals.push((at + 1.) * 0.5 * height as f64);
+                    }
+                },
+            );
+            self.curr_bounds.push((start, self.curr_vals.len()));
+        });
+        self.finish_row();
+    }
+
+    fn clear(&mut self) {
+        self.prev_vals.clear();
+        self.prev_bounds.clear();
+        self.curr_vals.clear();
+        self.curr_bounds.clear();
+    }
+
+    fn finish_row(&mut self) {
+        std::mem::swap(&mut self.prev_vals, &mut self.curr_vals);
+        std::mem::swap(&mut self.prev_bounds, &mut self.curr_bounds);
+        self.curr_vals.clear();
+        self.curr_bounds.clear();
+    }
+
+    fn begin_launch(&self) -> usize {
+        self.curr_vals.len()
+    }
+
+    fn end_launch(&mut self, start: usize) {
+        self.curr_bounds.push((start, self.curr_vals.len()));
+    }
+
+    fn width(
+        &mut self,
+        launch_idx: usize,
+        branch_idx: usize,
+        at: f64,
+        height: usize,
+        ds: f64,
+    ) -> f64 {
+        let center_px = (at + 1.) * 0.5 * height as f64;
+        self.curr_vals.push(center_px);
+        let mag = self
+            .prev_bounds
+            .get(launch_idx)
+            .and_then(|&(s, e)| self.prev_vals[s..e].get(branch_idx).copied())
+            .map(|prev| (center_px - prev).abs())
+            .filter(|&m| m > 1e-4 && m < 24.0)
+            .unwrap_or(1.);
+        (mag * ds).max(1e-4)
+    }
+}
+
+pub(super) fn taps_box(y: f64, w_px: f64, height: usize, mut visit: impl FnMut(usize, f32)) {
+    if height == 0 || !y.is_finite() {
+        return;
+    }
+    let center_px = (y + 1.) * 0.5 * height as f64;
+    let half = 0.5 * w_px.max(1e-4);
+    let lo = center_px - half;
+    let hi = center_px + half;
+    let start = (lo.floor() as isize).clamp(0, height as isize) as usize;
+    let end = (hi.ceil() as isize).clamp(0, height as isize) as usize;
+    let inv_w = 1. / (2. * half);
+    for d in start..end {
+        let overlap = (hi.min((d + 1) as f64) - lo.max(d as f64)).max(0.);
+        if overlap > 0. {
+            visit(d, (overlap * inv_w) as f32);
+        }
+    }
+}
+
 struct Impulse {
     meter: Parameter,
     weights: Vec<Energy>,
@@ -118,6 +213,7 @@ struct Impulse {
     touched: Vec<usize>,
     masked: std::collections::HashMap<(usize, Masks), Energy>,
     received: f64,
+    slopes: SlopeTracker,
 }
 /// Both replay and forward projection fold the triangular footprint
 /// onto the nearest detector row at either edge of the plate.
@@ -142,14 +238,11 @@ impl Impulse {
             *w += v;
         }
     }
-    fn record(&mut self, end: End, path: &Path, weight: Energy, setup: &Setup<'_>) {
+    fn record(&mut self, end: End, path: &Path, weight: Energy, w_px: f64) {
         let End::Plate(y) = end else { return };
         let n = self.weights.len();
         let power = self.meter.read(path.light) as f32;
-        for (dest, share) in setup.taps(y, n) {
-            if share <= 0. {
-                continue;
-            }
+        taps_box(y, w_px, n, |dest, share| {
             let energy = weight.map(|v| v * power * share);
             if path.slides.is_empty() {
                 self.deposit(dest, energy);
@@ -164,11 +257,16 @@ impl Impulse {
                     *w += v;
                 }
             }
-        }
+        });
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
-        setup.launches(row, self.weights.len(), |path, nm, weight, lum| {
+        let height = self.weights.len();
+        let ds = setup.stratum_width();
+        let mut launch_idx = 0usize;
+        setup.launches(row, height, |path, nm, weight, lum| {
             let mut arrived = false;
+            let start = self.slopes.begin_launch();
+            let mut branch = 0usize;
             propagate(
                 setup.scene,
                 path,
@@ -176,27 +274,31 @@ impl Impulse {
                 |_, _, _| {},
                 |end, path| {
                     arrived |= matches!(end, End::Plate(_));
-                    self.record(end, path, weight, setup);
+                    if let End::Plate(y) = end {
+                        let w_px = self.slopes.width(launch_idx, branch, y, height, ds);
+                        branch += 1;
+                        self.record(end, path, weight, w_px);
+                    }
                 },
             );
+            self.slopes.end_launch(start);
+            launch_idx += 1;
             if arrived {
                 self.received += lum;
             }
         });
+        self.slopes.finish_row();
     }
 }
 impl Setup<'_> {
-    // A photo sample already integrates a sub-row. Split its box only
-    // where it overlaps a pixel boundary, keeping a focused 1:1 relay sharp.
-    fn taps(&self, y: f64, height: usize) -> [(usize, f32); 2] {
-        let at = ((y + 1.) * 0.5 * height as f64 - 0.5).clamp(0., (height - 1) as f64);
-        let scale = if self.source.is_photo_source() {
-            self.strata as f64
-        } else {
+    fn stratum_width(&self) -> f64 {
+        if self.source.is_photo_source() {
+            1. / self.strata.max(1) as f64
+        } else if self.source.emission == Emission::SingleRay {
             1.
-        };
-        let t = ((at.fract() - 0.5) * scale + 0.5).clamp(0., 1.) as f32;
-        [(at as usize, 1. - t), (at.ceil() as usize, t)]
+        } else {
+            1. / self.samples.max(1) as f64
+        }
     }
     fn launches(&self, row: f64, height: usize, mut launch: impl FnMut(Path, f64, Energy, f64)) {
         let setup = self;
@@ -444,11 +546,13 @@ impl<'a> Film<'a> {
             touched: Vec::new(),
             masked: Default::default(),
             received: 0.,
+            slopes: SlopeTracker::default(),
         };
         let mut line = vec![[1.; 3]; self.width];
         let mut filtered = line.clone();
         let single_ray = setup.source.emission == Emission::SingleRay;
         let rows = self.rows(setup.source);
+        impulse.slopes.seed(&setup, rows, h);
         for y in 0..rows {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -1011,6 +1115,40 @@ mod tests {
         assert!(
             lum_led < 0.30 * lum_flat && filtered_led[1] < 25,
             "RGB LED should drop sharply in linear luminance & 589nm yellow/green: flat={filtered_flat:?} ({lum_flat:.3}), led={filtered_led:?} ({lum_led:.3})"
+        );
+    }
+
+    #[test]
+    fn tilted_flint_lens_section_eliminates_horizontal_corduroy_striping() {
+        let mut scene = Bench::default().project.scene;
+        scene[1] = Part::new(Kind::Thick, 160.);
+        scene[1].glass = 1;
+        scene[1].angle = 32.;
+        let gradient = RgbaImage::from_fn(16, 128, |_, y| {
+            let v = (40 + y * 170 / 127) as u8;
+            Rgba([v, v, v, 255])
+        });
+        let out = expose(
+            &scene,
+            Some(550.),
+            (&gradient).into(),
+            Quality::Render(128, Budget::HIGH),
+            &AtomicBool::new(false),
+            &Default::default(),
+        )
+        .unwrap();
+        let mut comb_v = 0usize;
+        for y in 1..127 {
+            let c = out.linear[(8, y)][1];
+            let u = out.linear[(8, y - 1)][1];
+            let d = out.linear[(8, y + 1)][1];
+            if (u - c) * (d - c) > 0. && (0.5 * (u + d) - c).abs() > 0.02 {
+                comb_v += 1;
+            }
+        }
+        assert!(
+            comb_v <= 2,
+            "expected smooth tilted-flint gradient, got comb_v={comb_v}"
         );
     }
 }

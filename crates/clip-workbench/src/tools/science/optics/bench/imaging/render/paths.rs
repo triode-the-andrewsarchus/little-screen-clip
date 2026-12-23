@@ -133,11 +133,7 @@ impl Target<'_> {
         let mut src = pixels.data.clone();
         for (k, &(_, negative)) in nodes[0].slides.iter().enumerate() {
             let uv = self.route_grid(nodes, |node| self.slide_position(node.slides[k].0));
-            Self {
-                spatial: 1,
-                ..*self
-            }
-            .raster(&uv, depth, |i, p| {
+            self.raster(&uv, depth, |i, p, _| {
                 let factor = self.slide_value(pixels, p, negative);
                 src[i] = src[i].map(|v| v * factor);
             });

@@ -88,9 +88,9 @@ impl Setup<'_> {
         let mut dispersion = 0f64;
         let mut spread = 0f64;
         let nm = self.single.unwrap_or(550.);
-        for row in [-0.65, 0., 0.65] {
+        for row in [-0.85, -0.45, 0., 0.45, 0.85] {
             let mid = hits(self, row, 0., nm);
-            for a in [-0.35, 0.35] {
+            for a in [-0.75, -0.35, 0.35, 0.75] {
                 spread = spread.max(shift(&mid, &hits(self, row, a, nm)) * px);
             }
             if self.spectral && self.single.is_none() {

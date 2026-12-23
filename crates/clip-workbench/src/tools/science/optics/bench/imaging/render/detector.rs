@@ -25,15 +25,23 @@ impl Window {
         Self { lo, hi }
     }
 
-    pub(super) fn columns(self, lines: &[Landing], grid: usize, width: usize) -> Range<usize> {
+    pub(super) fn columns(
+        self,
+        top_lines: &[Landing],
+        bot_lines: &[Landing],
+        grid: usize,
+        width: usize,
+    ) -> Range<usize> {
         let mut range = width..0;
         for i in 0..grid {
             let mut lo = [f32::INFINITY; 2];
             let mut hi = [f32::NEG_INFINITY; 2];
-            for layer in lines.chunks_exact(grid + 1) {
-                for v in &layer[i..=i + 1] {
-                    lo = [lo[0].min(v.x), lo[1].min(v.y)];
-                    hi = [hi[0].max(v.x), hi[1].max(v.y)];
+            for lines in [top_lines, bot_lines] {
+                for layer in lines.chunks_exact(grid + 1) {
+                    for v in &layer[i..=i + 1] {
+                        lo = [lo[0].min(v.x), lo[1].min(v.y)];
+                        hi = [hi[0].max(v.x), hi[1].max(v.y)];
+                    }
                 }
             }
             if (0..2).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k]) {
@@ -146,11 +154,19 @@ impl Read<'_> {
                 self.depth,
                 r.cancel,
                 |route, grid, pixels| {
-                    target.raster_in(grid, self.depth, Some(self.window), |index, p| {
+                    target.raster_in(grid, self.depth, Some(self.window), |index, p, quad| {
                         if p.valid <= 1e-5 {
                             return;
                         }
-                        let weight = self.footprint.bilinear(p.x, p.y);
+                        let weight = match QuadFootprint::new(quad) {
+                            Some(q) => self
+                                .footprint
+                                .taps
+                                .iter()
+                                .map(|&([ix, iy], w)| f64::from(q.pixel_weight(ix, iy)) * w)
+                                .sum::<f64>(),
+                            None => self.footprint.bilinear(p.x, p.y),
+                        };
                         if weight == 0. {
                             return;
                         }
