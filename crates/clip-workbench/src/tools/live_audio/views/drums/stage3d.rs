@@ -8,6 +8,8 @@ use egui::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod pick;
+const NEAR: f32 = 0.08;
 pub(super) mod render;
 use render::{InstrumentRenderOpts, Project3D, draw_capsule_3d, paint_instrument_3d};
 
@@ -37,9 +39,8 @@ pub(super) struct Camera3D {
     pub distance: f32,
     pub pan: Point,
     pub show_labels: bool,
-    pub active_mic_drag: Option<(usize, bool)>,
-    pub active_oh_drag: Option<usize>,
-    pub drag_piece: Option<(usize, Vec2, Point)>,
+    orbit_drag: bool,
+    pub drag_piece: Option<(usize, Point)>,
     pub height_drag: Option<(usize, f32, f32)>,
 }
 
@@ -60,8 +61,7 @@ impl Camera3D {
             distance,
             pan: Point::zeros(),
             show_labels: true,
-            active_mic_drag: None,
-            active_oh_drag: None,
+            orbit_drag: false,
             drag_piece: None,
             height_drag: None,
         }
@@ -82,8 +82,40 @@ impl Camera3D {
         self.pitch = (self.pitch + delta.y * 0.008).clamp(0.08, 1.50);
     }
 
+    fn navigate(&mut self, ui: &Ui, response: &egui::Response, area: Rect, origin: Point) -> bool {
+        use egui::PointerButton::{Middle, Primary, Secondary};
+        if response.hovered() {
+            let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+            if wheel != 0. {
+                self.zoom_by(wheel);
+            }
+        }
+        // Latch the gesture at drag start. Releasing Alt first must not
+        // turn the rest of an orbit into a stroke or an arrangement edit.
+        if response.drag_started_by(Primary) {
+            self.orbit_drag = ui.input(|i| i.modifiers.alt);
+        }
+        let orbit = self.orbit_drag && response.dragged_by(Primary);
+        if !response.dragged_by(Primary) {
+            self.orbit_drag = false;
+        }
+        if !(orbit || response.dragged_by(Middle) || response.dragged_by(Secondary)) {
+            return false;
+        }
+        let d = response.drag_delta();
+        if ui.input(|i| i.modifiers.ctrl) {
+            let proj = Perspective::new(area, self, origin);
+            self.pan -= (proj.right * d.x - proj.up * d.y) * (self.distance / proj.focal);
+            self.preset = CameraPreset::Custom;
+        } else {
+            self.orbit(d);
+        }
+        true
+    }
+
     pub fn zoom_by(&mut self, wheel_y: f32) {
         let factor = (-wheel_y * 0.0025).exp();
+        self.preset = CameraPreset::Custom;
         self.distance = (self.distance * factor).clamp(1.15, 6.2);
     }
 }
@@ -159,7 +191,7 @@ impl Project3D for Perspective {
     fn project_point(&self, world: Point) -> Option<(Pos2, f32, f32)> {
         let d = world - self.eye;
         let depth = d.dot(&self.forward);
-        if depth <= 0.08 {
+        if depth <= NEAR {
             return None;
         }
         let scale = self.focal / depth;
@@ -177,30 +209,13 @@ impl Project3D for Perspective {
     }
 }
 
-fn ray_hit_instrument(
-    ray: (Point, Point),
-    inst: &Instrument,
-    outline: metalwork::Outline,
-) -> Option<(f32, Vec2)> {
-    let (ro, rd) = ray;
-    let denom = rd.dot(&inst.axes.normal);
-    if denom.abs() < 1e-4 {
-        return None;
-    }
-    // Try batter face first, then check cylinder wall hit for occlusion.
-    let t = (inst.faces[0] - ro).dot(&inst.axes.normal) / denom;
-    if t > 0.05 {
-        let hit = ro + rd * t;
-        let local = inst.axes.local(hit - inst.faces[0]);
-        let uv = vec2(
-            local.x / inst.radius.max(0.01),
-            local.y / inst.radius.max(0.01),
-        );
-        if uv.length() <= outline.radius(uv.angle()) {
-            return Some((t, uv));
-        }
-    }
-    None
+fn overhead_spacing(kit: &Kit, g: &Geometry, side: usize, hit: Point) -> f32 {
+    let bar = &kit.placement;
+    let axis = placement::Frame::new(0., bar.bar_yaw).right;
+    let center =
+        g.bounds.origin + Point::new(kit.bar.offset * 0.01, bar.bar_y, kit.overhead_height());
+    let sign = if side == 0 { -1. } else { 1. };
+    ((hit - center).dot(&axis) * 200. * sign).clamp(0., 240.)
 }
 
 fn arrange_destination(kit: &Kit, id: usize, stage_xy: [f32; 2]) -> (Option<usize>, [f32; 2]) {
@@ -224,25 +239,19 @@ fn paint_floor_and_rug(p: &Painter, proj: &Perspective, kit: &Kit, bounds: &Boun
     let rug = kit.space.treatment.rug;
     let o = bounds.origin;
     let grid_col = plot_grid(ui).gamma_multiply(0.55);
-    let extent_x = 1.6_f32;
-    let extent_y = 1.4_f32;
-    let step = 0.25_f32;
-    for ix in -6..=6 {
-        let x = o.x + ix as f32 * step;
-        let a = Point::new(x, o.y - extent_y, 0.0);
-        let b = Point::new(x, o.y + extent_y, 0.0);
-        if let (Some((sa, _, _)), Some((sb, _, _))) = (proj.project_point(a), proj.project_point(b))
-        {
-            p.line_segment([sa, sb], (1.0, grid_col));
-        }
-    }
-    for iy in -5..=5 {
-        let y = o.y + iy as f32 * step;
-        let a = Point::new(o.x - extent_x, y, 0.0);
-        let b = Point::new(o.x + extent_x, y, 0.0);
-        if let (Some((sa, _, _)), Some((sb, _, _))) = (proj.project_point(a), proj.project_point(b))
-        {
-            p.line_segment([sa, sb], (1.0, grid_col));
+    let floor = Point::new(o.x, o.y, 0.);
+    for (count, step, span) in [
+        (6, Point::x() * 0.25, Point::y() * 1.4),
+        (5, Point::y() * 0.25, Point::x() * 1.6),
+    ] {
+        for n in -count..=count {
+            let mid = floor + step * n as f32;
+            if let (Some((a, _, _)), Some((b, _, _))) = (
+                proj.project_point(mid - span),
+                proj.project_point(mid + span),
+            ) {
+                p.line_segment([a, b], (1., grid_col));
+            }
         }
     }
     if rug.enabled {
@@ -266,7 +275,6 @@ fn paint_floor_and_rug(p: &Painter, proj: &Perspective, kit: &Kit, bounds: &Boun
             ));
         }
     }
-    let _ = extent_x;
 }
 
 impl Drums {
@@ -300,12 +308,12 @@ impl Drums {
                 (
                     StageMode::Play,
                     "Play",
-                    "Click pieces to strike, right-click to damp, drag to orbit",
+                    "Click to strike · Right-click to damp · Right-drag to orbit · Ctrl+right-drag to pan",
                 ),
                 (
                     StageMode::Arrange,
                     "Arrange",
-                    "Drag drums & cymbals in 3D space (Shift+drag for height)",
+                    "Drag drums & cymbals in 3D space (Ctrl+drag for height)",
                 ),
             ] {
                 if ui
@@ -353,78 +361,38 @@ impl Drums {
         response: &egui::Response,
         arrange: bool,
     ) -> Kit {
-        // Camera navigation (orbit, pan, zoom, double-click reset).
-        if response.hovered() {
-            let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
-            if wheel != 0.0 {
-                self.camera3d.zoom_by(wheel);
-            }
-        }
-        let shift = ui.input(|i| i.modifiers.shift);
-        let alt = ui.input(|i| i.modifiers.alt);
-        if response.dragged_by(egui::PointerButton::Middle)
-            || (arrange && response.dragged_by(egui::PointerButton::Secondary))
-            || (!arrange && response.dragged_by(egui::PointerButton::Secondary))
-        {
-            let d = response.drag_delta();
-            if d != Vec2::ZERO {
-                if shift {
-                    let g = Geometry::new(&self.kit);
-                    let proj = Perspective::new(area, &self.camera3d, g.bounds.origin);
-                    self.camera3d.pan -= (proj.right * d.x - proj.up * d.y) * 0.004;
-                } else {
-                    self.camera3d.orbit(d);
-                }
-            }
-        } else if alt && response.dragged_by(egui::PointerButton::Primary) {
-            self.camera3d.orbit(response.drag_delta());
-        } else if response.double_clicked() {
-            let target_preset = if self.camera3d.preset == CameraPreset::Custom {
-                CameraPreset::Drummer
-            } else {
-                self.camera3d.preset
-            };
-            self.camera3d.apply_preset(target_preset);
-        }
-
         let base_g = Geometry::new(&self.kit);
+        let navigating = self
+            .camera3d
+            .navigate(ui, response, area, base_g.bounds.origin);
         let proj = Perspective::new(area, &self.camera3d, base_g.bounds.origin);
+        let preview = self.handle_stage3d_interaction(
+            ui,
+            p,
+            response,
+            &proj,
+            &base_g,
+            arrange && !navigating,
+        );
+        let g = if arrange && (response.dragged() || response.drag_stopped()) {
+            Geometry::new(&preview)
+        } else {
+            base_g
+        };
 
-        // Preview kit while arranging so delay lines don't click mid-drag.
-        let preview =
-            self.handle_stage3d_interaction(ui, p, area, response, &proj, &base_g, arrange);
-        let g = Geometry::new(&preview);
-        let p_proj = Perspective::new(area, &self.camera3d, g.bounds.origin);
-
-        paint_floor_and_rug(p, &p_proj, &preview, &g.bounds, ui);
+        paint_floor_and_rug(p, &proj, &preview, &g.bounds, ui);
 
         // Depth-sort all pieces in active bank far -> near.
         let mut order: Vec<(usize, f32)> = preview
             .bank(self.play.percussion)
-            .map(|i| (i, p_proj.depth_of(g.instruments[i].center)))
+            .map(|i| (i, proj.depth_of(g.instruments[i].center)))
             .collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
 
-        let hovered_piece = if !arrange
-            && self.camera3d.active_mic_drag.is_none()
-            && self.camera3d.active_oh_drag.is_none()
-        {
-            response.hover_pos().and_then(|pt| {
-                let ray = p_proj.screen_ray(pt);
-                // Check near -> far for ray intersection.
-                for &(i, _) in order.iter().rev() {
-                    if let Some((_t, uv)) =
-                        ray_hit_instrument(ray, &g.instruments[i], self.outline(i))
-                    {
-                        return Some((i, uv));
-                    }
-                }
-                None
-            })
-        } else {
-            None
-        };
-
+        let hovered_piece = response
+            .hover_pos()
+            .filter(|_| !arrange && !navigating)
+            .and_then(|pt| self.pick_stage(&g, &proj, pt));
         let now = ui.input(|i| i.time);
         let mut pedal_clicked = None;
         for &(i, _) in &order {
@@ -439,7 +407,7 @@ impl Drums {
             };
             paint_instrument_3d(
                 p,
-                &p_proj,
+                &proj,
                 i,
                 preview.pieces[i],
                 &g.instruments[i],
@@ -467,7 +435,7 @@ impl Drums {
             self.mark_piece_3d(
                 ui,
                 p,
-                &p_proj,
+                &proj,
                 i,
                 &preview,
                 &g.instruments[i],
@@ -487,8 +455,8 @@ impl Drums {
             let source = g.instruments[sel].anchor;
             for (capsule, label) in g.overhead.into_iter().zip(["L", "R"]) {
                 if let (Some((sa, _, _)), Some((sb, _, _))) = (
-                    p_proj.project_point(source),
-                    p_proj.project_point(capsule.position),
+                    proj.project_point(source),
+                    proj.project_point(capsule.position),
                 ) {
                     p.add(Shape::dashed_line(
                         &[sa, sb],
@@ -508,17 +476,17 @@ impl Drums {
             }
         }
         if self.motion.show_mics {
-            self.interact_mics_3d(ui, p, &p_proj, &g);
+            self.interact_mics_3d(ui, p, &proj, &g);
         }
 
         // Subtle HUD hint in bottom-left corner of canvas.
-        if let Some((i, uv)) = hovered_piece {
-            self.handle_play_at_3d(ui, response, &p_proj, &g, (i, uv));
+        if let Some(hit) = hovered_piece {
+            self.handle_play_at_3d(ui, response, &proj, &g, hit);
         } else if response.hovered() && !arrange {
             p.text(
                 area.left_bottom() + vec2(10.0, -8.0),
                 egui::Align2::LEFT_BOTTOM,
-                "Click piece to strike · Right-click to damp · Right/Mid-drag to orbit · Wheel to zoom",
+                "Click piece to strike · Right-click to damp · Right-drag to orbit · Ctrl+right-drag to pan · Wheel to zoom",
                 FontId::proportional(11.5),
                 ui.visuals().weak_text_color(),
             );
@@ -532,7 +500,6 @@ impl Drums {
         &mut self,
         ui: &Ui,
         p: &Painter,
-        _area: Rect,
         response: &egui::Response,
         proj: &Perspective,
         g: &Geometry,
@@ -544,34 +511,24 @@ impl Drums {
             return self.kit;
         }
         let mut preview = self.kit;
-        let shift = ui.input(|i| i.modifiers.shift);
+        let vertical = ui.input(|i| i.modifiers.ctrl);
 
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(pt) = ui.input(|i| i.pointer.press_origin())
+            && let Some((id, _)) = self.pick_stage(g, proj, pt)
         {
-            let ray = proj.screen_ray(pt);
-            let mut best: Option<(usize, f32)> = None;
-            for i in self.kit.bank(self.play.percussion) {
-                if let Some((t, _)) = ray_hit_instrument(ray, &g.instruments[i], self.outline(i))
-                    && best.is_none_or(|(_, bt)| t < bt)
-                {
-                    best = Some((i, t));
-                }
-            }
-            if let Some((id, _)) = best {
-                self.select(id);
-                if shift {
-                    let cur_z = self.kit.placement.stands[id].height.unwrap_or_else(|| {
-                        placement::Stand::nominal_height(id, self.kit.pieces[id])
-                    });
-                    self.camera3d.height_drag = Some((id, cur_z, pt.y));
-                } else {
-                    let anchor = g.instruments[id].anchor;
-                    let hit_w = proj
-                        .intersect_plane(pt, anchor, Point::z())
-                        .unwrap_or(anchor);
-                    self.camera3d.drag_piece = Some((id, Vec2::ZERO, anchor - hit_w));
-                }
+            self.select(id);
+            if vertical {
+                let cur_z = self.kit.placement.stands[id]
+                    .height
+                    .unwrap_or_else(|| placement::Stand::nominal_height(id, self.kit.pieces[id]));
+                self.camera3d.height_drag = Some((id, cur_z, pt.y));
+            } else {
+                let anchor = g.instruments[id].anchor;
+                let hit_w = proj
+                    .intersect_plane(pt, anchor, Point::z())
+                    .unwrap_or(anchor);
+                self.camera3d.drag_piece = Some((id, anchor - hit_w));
             }
         }
 
@@ -605,7 +562,7 @@ impl Drums {
             return preview;
         }
 
-        if let Some((id, _, offset_w)) = self.camera3d.drag_piece
+        if let Some((id, offset_w)) = self.camera3d.drag_piece
             && let Some(pt) = response.interact_pointer_pos()
         {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -632,20 +589,13 @@ impl Drums {
 
         if response.clicked()
             && let Some(pt) = response.hover_pos()
+            && let Some((id, hit)) = self.pick_stage(g, proj, pt)
         {
-            let ray = proj.screen_ray(pt);
-            let mut best: Option<(usize, f32)> = None;
-            for i in self.kit.bank(self.play.percussion) {
-                if let Some((t, _)) = ray_hit_instrument(ray, &g.instruments[i], self.outline(i))
-                    && best.is_none_or(|(_, bt)| t < bt)
-                {
-                    best = Some((i, t));
-                }
-            }
-            if let Some((id, _)) = best {
-                self.select(id);
-                self.strike();
-            }
+            self.select(id);
+            let uv = self.contact(id, hit.uv);
+            self.play.angle[id] = uv.angle();
+            self.play.radius[id] = uv.length();
+            self.strike();
         }
         preview
     }
@@ -656,14 +606,12 @@ impl Drums {
         response: &egui::Response,
         proj: &Perspective,
         g: &Geometry,
-        (i, raw_uv): (usize, Vec2),
+        (i, hit): (usize, pick::Hit),
     ) {
         let p = ui.painter_at(proj.rect);
-        let delta = self.contact(i, raw_uv);
+        let delta = self.contact(i, hit.uv);
         let inst = g.instruments[i];
-        let world_pt =
-            inst.faces[0] + (inst.axes.right * delta.x + inst.axes.toward * delta.y) * inst.radius;
-        if let Some((pt, _, _)) = proj.project_point(world_pt) {
+        if let Some(pt) = response.hover_pos() {
             p.circle_stroke(pt, 5.0, (1.6, Color32::BLACK));
             p.circle_stroke(pt, 6.5, (1.2, Color32::WHITE));
         }
@@ -693,7 +641,12 @@ impl Drums {
             FontId::proportional(11.5),
             ui.visuals().text_color(),
         );
-        self.sweep_at(ui, response, i, delta, response.drag_delta() * 0.012);
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(pt) = response.hover_pos()
+        {
+            let movement = proj.stroke_delta(&inst, pt, response.drag_delta(), hit);
+            self.sweep_at(ui, response, i, delta, movement);
+        }
         if response.clicked() {
             self.select(i);
             self.play.angle[i] = delta.angle();
@@ -789,8 +742,7 @@ impl Drums {
         }
         if selected {
             let delta = self.contact(i, Vec2::angled(self.play.angle[i]) * self.play.radius[i]);
-            let w = inst.faces[0]
-                + (inst.axes.right * delta.x + inst.axes.toward * delta.y) * inst.radius;
+            let w = inst.strike(delta.length(), delta.angle());
             if let Some((dot, _, _)) = proj.project_point(w) {
                 p.circle_stroke(dot, 4.5, (2.0, Color32::BLACK));
                 p.circle_stroke(dot, 6.2, (1.4, Color32::WHITE));
@@ -800,7 +752,22 @@ impl Drums {
 
     fn interact_mics_3d(&mut self, ui: &mut Ui, p: &Painter, proj: &Perspective, g: &Geometry) {
         let sel = self.play.selected;
-        let shift = ui.input(|i| i.modifiers.shift);
+        let modifiers = ui.input(|i| i.modifiers);
+        let vertical = modifiers.ctrl;
+        let drag = |sp, size, id, hint: &'static str| {
+            let res = ui
+                .interact(
+                    Rect::from_center_size(sp, Vec2::splat(size)),
+                    id,
+                    Sense::drag(),
+                )
+                .on_hover_cursor(CursorIcon::Grab)
+                .on_hover_text(hint);
+            if modifiers.alt || !res.dragged_by(egui::PointerButton::Primary) {
+                return None;
+            }
+            Some((res.interact_pointer_pos()?, res.drag_delta()))
+        };
         // Close mics on selected instrument.
         for bottom in [false, true] {
             let mic = self.kit.pieces[sel].mic(bottom);
@@ -809,30 +776,23 @@ impl Drums {
             }
             let cap = &g.close[sel][usize::from(bottom)];
             let col = trace_color(ui, if bottom { GOLD } else { AQUA });
-            if let Some(sp) = draw_capsule_3d(p, proj, cap, col, 6.0) {
-                let res = ui
-                    .interact(
-                        Rect::from_center_size(sp, vec2(22.0, 22.0)),
-                        ui.scope_id().with(("mic3d", bottom)),
-                        Sense::drag(),
-                    )
-                    .on_hover_cursor(CursorIcon::Grab)
-                    .on_hover_text("Drag to position close mic (Shift+drag for distance)");
-                if res.dragged()
-                    && let Some(pt) = res.interact_pointer_pos()
-                {
-                    let inst = &g.instruments[sel];
-                    if shift {
-                        let [lo, hi] = mic.mic_limits();
-                        let next_close = (mic.close - res.drag_delta().y * 0.2).clamp(lo, hi);
-                        let mut m = mic;
-                        m.close = next_close;
-                        self.kit.pieces[sel].position_mic(m, bottom);
-                    } else if let Some(hit) =
-                        proj.intersect_plane(pt, cap.position, inst.axes.normal)
-                    {
-                        placement::Destination::Close(sel, bottom).move_to(&mut self.kit, g, hit);
-                    }
+            if let Some(sp) = draw_capsule_3d(p, proj, cap, col, 6.0)
+                && let Some((pt, delta)) = drag(
+                    sp,
+                    22.,
+                    ui.scope_id().with(("mic3d", bottom)),
+                    "Drag to position close mic (Ctrl+drag for distance)",
+                )
+            {
+                let inst = &g.instruments[sel];
+                if vertical {
+                    let [lo, hi] = mic.mic_limits();
+                    let next_close = (mic.close - delta.y * 0.2).clamp(lo, hi);
+                    let mut m = mic;
+                    m.close = next_close;
+                    self.kit.pieces[sel].position_mic(m, bottom);
+                } else if let Some(hit) = proj.intersect_plane(pt, cap.position, inst.axes.normal) {
+                    placement::Destination::Close(sel, bottom).move_to(&mut self.kit, g, hit);
                 }
             }
         }
@@ -847,44 +807,29 @@ impl Drums {
         }
         for (side, cap) in oh.iter().enumerate() {
             let col = trace_color(ui, GOLD);
-            if let Some(sp) = draw_capsule_3d(p, proj, cap, col, 6.5) {
-                let res = ui
-                    .interact(
-                        Rect::from_center_size(sp, vec2(24.0, 24.0)),
-                        ui.scope_id().with(("oh3d", side)),
-                        Sense::drag(),
-                    )
-                    .on_hover_cursor(CursorIcon::Grab)
-                    .on_hover_text("Drag overhead mic (Shift+drag for height)");
-                if res.dragged()
-                    && let Some(pt) = res.interact_pointer_pos()
-                {
-                    let d = res.drag_delta();
-                    if shift {
-                        let dz = -d.y * 0.005;
-                        if self.kit.placement.overhead_stands.is_none() {
-                            self.kit
-                                .set_overhead_height(self.kit.overhead_height() + dz);
-                        } else {
-                            placement::Destination::Overhead(side).move_to(
-                                &mut self.kit,
-                                g,
-                                cap.position + Point::new(0.0, 0.0, dz),
-                            );
-                        }
-                    } else if let Some(hit) = proj.intersect_plane(pt, cap.position, Point::z()) {
-                        if self.kit.placement.overhead_stands.is_none() {
-                            let sign = if side == 0 { -1.0 } else { 1.0 };
-                            let next_spread = ((hit.x
-                                - (g.bounds.origin.x + self.kit.bar.offset * 0.01))
-                                * 200.0
-                                * sign)
-                                .clamp(0.0, 240.0);
-                            self.kit.spread = next_spread;
-                        } else {
-                            placement::Destination::Overhead(side).move_to(&mut self.kit, g, hit);
-                        }
-                    }
+            let Some((pt, delta)) = draw_capsule_3d(p, proj, cap, col, 6.5).and_then(|sp| {
+                drag(
+                    sp,
+                    24.,
+                    ui.scope_id().with(("oh3d", side)),
+                    "Drag overhead mic (Ctrl+drag for height)",
+                )
+            }) else {
+                continue;
+            };
+            let dest = placement::Destination::Overhead(side);
+            if vertical {
+                // The placement model translates linked bars as a unit.
+                dest.move_to(
+                    &mut self.kit,
+                    g,
+                    cap.position - Point::z() * (delta.y * 0.005),
+                );
+            } else if let Some(hit) = proj.intersect_plane(pt, cap.position, Point::z()) {
+                if self.kit.placement.overhead_stands.is_none() {
+                    self.kit.spread = overhead_spacing(&self.kit, g, side, hit);
+                } else {
+                    dest.move_to(&mut self.kit, g, hit);
                 }
             }
         }
@@ -991,8 +936,9 @@ mod tests {
             let (sp, depth, ppm) = proj.project_point(center).expect("visible");
             assert!(depth > 0.2 && ppm > 50.0);
             let ray = proj.screen_ray(sp);
-            let (_t, uv) = ray_hit_instrument(ray, &g.instruments[id], Default::default())
-                .expect("ray hits projected center");
+            let pick::Hit { uv, .. } =
+                pick::instrument(ray, &g.instruments[id], &kit.pieces[id], Default::default())
+                    .expect("ray hits projected center");
             assert!(uv.length() < 0.15, "piece {id} uv={uv:?}");
         }
     }
@@ -1025,6 +971,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn spread_uses_the_rotated_stereo_axis() {
+        let mut kit = Kit::default();
+        kit.bar.offset = 15.;
+        kit.placement.bar_y = 0.22;
+        for yaw in [0., 45., 90., -135.] {
+            kit.placement.bar_yaw = yaw;
+            let g = Geometry::new(&kit);
+            for side in 0..2 {
+                let value = overhead_spacing(&kit, &g, side, g.overhead[side].position);
+                assert!((value - kit.spread).abs() < 0.001, "{yaw} {side} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn releasing_alt_mid_orbit_does_not_move_the_drum_under_the_pointer() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = egui::Context::default();
+        let mut d = Drums::default();
+        d.camera3d.mode = StageMode::Arrange;
+        d.motion.show_mics = false;
+        let original = d.kit;
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1500., 900.));
+        let g = Geometry::new(&d.kit);
+        let proj = Perspective::new(area, &d.camera3d, g.bounds.origin);
+        let start = proj.project_point(g.instruments[SNARE].faces[0]).unwrap().0;
+        assert!(d.pick_stage(&g, &proj, start).is_some());
+        for (x, pressed, modifiers) in [
+            (0., None, Modifiers::NONE),
+            (0., Some(true), Modifiers::ALT),
+            (32., None, Modifiers::ALT),
+            (54., None, Modifiers::NONE),
+            (54., Some(false), Modifiers::NONE),
+        ] {
+            let pos = start + vec2(x, 0.);
+            let mut events = vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    pressed,
+                    modifiers,
+                    button: PointerButton::Primary,
+                });
+            }
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let res = ui.interact(
+                        area,
+                        ui.make_persistent_id("stage-test"),
+                        Sense::click_and_drag(),
+                    );
+                    let p = ui.painter_at(area);
+                    d.render_stage_3d(ui, &p, area, &res, true);
+                },
+            );
+            assert!(d.camera3d.drag_piece.is_none() && d.kit == original);
+        }
+        assert_ne!(d.camera3d.yaw, 0.);
     }
 
     #[test]

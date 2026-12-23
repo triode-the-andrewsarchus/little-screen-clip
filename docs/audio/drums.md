@@ -7,7 +7,7 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 1. Pick a kit. Strike a head or cymbal anywhere on its surface. Move from the center toward the rim to hear the attack change. Right-click to damp it. Each piece remembers its own strike point for the session. Press its letter to play there again, or Space to repeat the selected stroke. **Percussion** switches to timpani, taiko and rototom.
 2. Start **Repeat selected** on the kick or a tom. Nearby hits can vibrate the snare head and make its wires buzz. Turn **Sympathy** down to zero to hear the same hit without that coupling. **Mic bleed** controls how much the other close mics pick up. It leaves the drum vibrations alone.
 3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
-4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Each side keeps an independent history. To recover the setup overwritten by **Copy A → B**, switch to B and undo. A dot before the name marks unsaved edits.
+4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Each side keeps an independent history. To recover the setup overwritten by **Copy A → B**, switch to B and undo. A dot before the name marks unsaved edits. To delete a saved kit, load it, open **Save kit…** and confirm **Delete…** with the name unchanged. Both working copies stay open.
 
 ### Build a custom kit
 
@@ -60,11 +60,11 @@ If **Playback gaps** appears, the audio device ran out of queued drum sound. The
 
 ## Compare recorded takes
 
-Press **Record** before playing or starting a loop. Recording starts with the first strike or audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
+Open **Takes** and press **Record**, or use **Rec** in the header before playing or starting a loop. Recording starts with the first strike or audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
 
 Drag across the waveform to select a shorter section for playback and export. Double-click it to restore the whole take. **Save WAV** writes 48 kHz stereo floating-point audio to a new file. Takes stay in memory only. **Retake** replaces that side's audio when sound is captured. Cancelling while waiting for a hit preserves the previous recording. If capture falls behind, the take ends at the last uninterrupted frame.
 
-Use **Play take** to hear the original mix. For a controlled comparison, record a passage on A, switch to B and choose **Play A hits**. Change the tuning, mics or mix while it plays, or switch A and B during playback. Try the same comparison starting from B with **Play B hits**. A live strike or starting a loop takes over. Both stereo recordings stay intact.
+Use **Play take** to hear the original mix. For a controlled comparison, record a passage on A, switch to B and choose **Play A hits**. Change the tuning, mics or mix while it plays, or switch A and B during playback. Try the same comparison starting from B with **Play B hits**. A live strike or starting a loop takes over. Both stereo recordings stay intact. Closing the drawer lets replay finish. Use **Stop hits** in the header to end it early.
 
 The new performance starts from rest. It uses only the strikes, pedal and grip movements in the waveform selection. Earlier ringing tails and changes to kit settings during recording stay in the original audio. If the event buffer fills, the stereo take remains available and the other side displays **Audio only**.
 
@@ -144,7 +144,13 @@ The trials are estimates. They omit ringing from earlier hits and sympathetic vi
 
 ## Arrange the kit
 
-Choose **Kit → Arrange**. The view looks down from the player's side. Click to audition a piece, drag into open space to reposition it or drop it over a neighbour to exchange places. **Mirror** switches handedness for the current kit or percussion group. The grid marks 15 cm. The instrument drawings are sized for playing, so use the centres and distance readout for placement.
+On **Kit**, choose a camera or right-drag to orbit. Ctrl+right-drag pans and the wheel zooms. **Reset view** returns to the drummer’s position. Shift operates the hi-hat pedal.
+
+Choose **Arrange** to move pieces. Click to audition, drag into open space to reposition, or drop onto another piece to swap positions. Ctrl+drag changes height. **Mirror** switches handedness for the current kit or percussion group. The grid marks 25 cm.
+
+Turn on **Mics** to drag close and overhead microphones. Ctrl+drag changes close-mic distance or overhead height. Drag along a linked overhead bar to set its spacing. In **Room**, Ctrl+drag changes height in the 3D and top views.
+
+To check bleed, choose a source in **Room** and a close mic on another drum. Enable **Solo mic** and strike the source. Solo follows the receiver as you change mics, including the individual left and right overhead and room channels. Turn it off to return to your mixer solos.
 
 The two lines show the paths to the overhead pair. Dragging previews the arrival times. Releasing moves the piece and both close mics together. Listen to the changes in stereo timing, spill and sympathetic vibration with the same repeating groove. The modeled room also follows the positions. Recorded ambience uses one fixed stereo response.
 
@@ -261,7 +267,7 @@ To hear an uneven head, select **Batter** or **Resonant** and raise two opposite
 
 The model follows the symmetry principle described in [Worland's work on nonuniform tension](https://doi.org/10.1121/1.4783456). It estimates mean tension from squared tap frequencies, interpolates between lugs and projects the variation onto each angular pair of waves. A rotated pattern rotates the axes that ring at different pitches. The calculation approximates the transmission from the lower head and omits coupling between different angular orders. A tap measurement is a tuning proxy, not a direct measurement of stress at a bolt.
 
-For a real drum, pause playback. In **Tune**, choose a PipeWire input and select a head. Mute the opposite head, click a lug and press **Listen once** or **Keep listening**. Wait a moment for the noise reading, then tap near that lug. The tuner looks for a sustained peak near the target and shows the difference in Hz. **Match this lug** copies a reading within ±300 cents into the model. **Next opposite** walks the drum in opposing pairs.
+For a real drum, pause playback. In **Tune → Lug Balance & Live Mic**, choose a PipeWire input and select a head. Collapsing this section stops capture. Mute the opposite head, click a lug and press **Listen once** or **Keep listening**. Wait a moment for the noise reading, then tap near that lug. The tuner looks for a sustained peak near the target and shows the difference in Hz. **Match this lug** copies a reading within ±300 cents into the model. **Next opposite** walks the drum in opposing pairs.
 
 For a hands-free pass, turn on **Advance on target** and choose **Keep listening**. Leave about a second between taps. The highlighted lug changes when the measured pitch is within 2 Hz of the target. If the pitch is off, the mic clips or the note is unclear, adjust and try that lug again. The mic stops after one pass. Recheck the first pair since adjusting other lugs can move them. For **Whole drum**, let the instrument ring freely. Give double-headed toms at least a second between strikes so the tuner can hear the note settle. A detected peak can be an overtone, particularly on timpani. Treat corrections as guidance. [Drumtune PRO](https://www.drumtunepro.com/) and [Tune-Bot Studio](https://tune-bot.com/instructions-tune-bot-studio/) informed the lug display and target comparison.
 

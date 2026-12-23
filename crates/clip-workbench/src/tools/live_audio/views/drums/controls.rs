@@ -1273,17 +1273,7 @@ impl Drums {
                     true,
                     |ui| {
                         dimensions(ui, role, p, &base);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_sized(
-                                [105., 24.],
-                                egui::Label::new("Lugs").halign(egui::Align::LEFT),
-                            );
-                            for n in [4, 6, 8, 10, 12] {
-                                if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
-                                    p.offsets = [[0; 12]; 2];
-                                }
-                            }
-                        });
+                        lug_count(ui, p);
                     },
                 );
                 let heads_summary = if p.two_heads(role) {
@@ -1436,6 +1426,20 @@ impl Drums {
     }
 }
 
+fn lug_count(ui: &mut Ui, p: &mut Piece) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add_sized(
+            [105., 24.],
+            egui::Label::new("Lugs").halign(egui::Align::LEFT),
+        );
+        for n in [4, 6, 8, 10, 12] {
+            if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
+                p.offsets = [[0; 12]; 2];
+            }
+        }
+    });
+}
+
 fn target_inner(ui: &mut Ui, p: &mut Piece, base: &Piece, id: usize, reference: f32) {
     pitch_control(ui, p, id, reference);
     if tom(id) && p.two_heads(id) {
@@ -1454,17 +1458,7 @@ fn target_inner(ui: &mut Ui, p: &mut Piece, base: &Piece, id: usize, reference: 
             }
         });
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.add_sized(
-            [105., 24.],
-            egui::Label::new("Lugs").halign(egui::Align::LEFT),
-        );
-        for n in [4, 6, 8, 10, 12] {
-            if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
-                p.offsets = [[0; 12]; 2];
-            }
-        }
-    });
+    lug_count(ui, p);
     ui.separator();
     let both = p.two_heads(id);
     for side in 0..if both { 2 } else { 1 } {

@@ -417,13 +417,14 @@ fn gesture(
     if res.double_clicked() && hot.is_none() {
         e.camera.lenses[slot].reset(false);
     }
-    let shift = ui.input(|i| i.modifiers.shift);
+    let vertical = ui.input(|i| i.modifiers.ctrl);
     if res.dragged_by(egui::PointerButton::Secondary) {
         e.camera.lenses[slot].orbit(res.drag_delta());
     } else if res.dragged_by(egui::PointerButton::Primary) {
         if let Some(h) = e.camera.dragging {
             e.focus(h);
-            let delta = if shift && matches!(e.camera.lenses[slot].view, View::Orbit | View::Top) {
+            let delta = if vertical && matches!(e.camera.lenses[slot].view, View::Orbit | View::Top)
+            {
                 Point::new(0., 0., -res.drag_delta().y / q.scale)
             } else {
                 q.world_delta(res.drag_delta())
@@ -454,7 +455,7 @@ pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, chart_he
     });
     ui.horizontal_wrapped(|ui| {
         ui.weak(match e.camera.lenses[e.camera.active].view {
-            View::Orbit | View::Top => "Drag across floor · Shift+drag for height",
+            View::Orbit | View::Top => "Drag across floor · Ctrl+drag for height",
             View::Front | View::Side => "Drag stands to change height and position",
         });
         ui.separator();
@@ -469,7 +470,7 @@ fn viewport(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, h: f32, slot: u
     let drawing = draw::Drawing::new(ui, &q, area);
     drawing.scene(k, s, e, hot);
     if res.dragged_by(egui::PointerButton::Primary)
-        && ui.input(|i| i.modifiers.shift)
+        && ui.input(|i| i.modifiers.ctrl)
         && matches!(e.camera.lenses[slot].view, View::Orbit | View::Top)
         && let Some(h) = e.camera.dragging
     {

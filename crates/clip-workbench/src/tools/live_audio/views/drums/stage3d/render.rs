@@ -170,6 +170,24 @@ pub(super) fn draw_stand_3d<P: Project3D>(
         }
     };
 
+    let footboard = |corners: [Point; 4]| -> Option<FloorPedalHit> {
+        let projected: Vec<Pos2> = corners
+            .into_iter()
+            .map(|v| proj.project_point(v).map(|(sp, _, _)| sp))
+            .collect::<Option<_>>()?;
+        let rect = Rect::from_points(&projected).expand(4.);
+        p.add(Shape::convex_polygon(
+            projected,
+            apply_alpha(Color32::from_gray(58), alpha),
+            Stroke::new(1.5, chrome_mid),
+        ));
+        Some(FloorPedalHit {
+            id,
+            rect,
+            is_kick: role == KICK,
+        })
+    };
+
     if role == KICK {
         // Two front spurs touching the floor + batter footboard pedal.
         let low = inst.center - Point::new(0.0, 0.0, inst.radius * 0.85);
@@ -194,17 +212,8 @@ pub(super) fn draw_stand_3d<P: Project3D>(
             pedal_front + right * hw,
             pedal_front - right * hw,
         ];
-        let projected: Vec<Pos2> = corners
-            .iter()
-            .filter_map(|&v| proj.project_point(v).map(|(sp, _, _)| sp))
-            .collect();
-        if projected.len() == 4 {
-            let hit_rect = Rect::from_points(&projected).expand(4.0);
-            p.add(Shape::convex_polygon(
-                projected,
-                apply_alpha(Color32::from_gray(58), alpha),
-                Stroke::new(1.5, chrome_mid),
-            ));
+        *pedal_out = footboard(corners);
+        if pedal_out.is_some() {
             // Beater shaft & head rising toward kick center.
             let beater_head = inst.faces[0] + inst.axes.normal * 0.035;
             seg(pedal_rear, beater_head, 2.4, chrome_hi);
@@ -213,11 +222,6 @@ pub(super) fn draw_stand_3d<P: Project3D>(
                 p.circle_filled(sb, br, apply_alpha(Color32::from_gray(224), alpha));
                 p.circle_stroke(sb, br, (1.4, chrome_dark));
             }
-            *pedal_out = Some(FloorPedalHit {
-                id,
-                rect: hit_rect,
-                is_kick: true,
-            });
         }
         return;
     }
@@ -270,23 +274,7 @@ pub(super) fn draw_stand_3d<P: Project3D>(
             front + Point::x() * hw,
             front - Point::x() * hw,
         ];
-        let projected: Vec<Pos2> = corners
-            .iter()
-            .filter_map(|&v| proj.project_point(v).map(|(sp, _, _)| sp))
-            .collect();
-        if projected.len() == 4 {
-            let hit_rect = Rect::from_points(&projected).expand(4.0);
-            p.add(Shape::convex_polygon(
-                projected,
-                apply_alpha(Color32::from_gray(58), alpha),
-                Stroke::new(1.5, chrome_mid),
-            ));
-            *pedal_out = Some(FloorPedalHit {
-                id,
-                rect: hit_rect,
-                is_kick: false,
-            });
-        }
+        *pedal_out = footboard(corners);
     }
 }
 
@@ -349,11 +337,11 @@ fn paint_drum_3d<P: Project3D>(
     } else {
         (inst.faces[1], inst.faces[0], -inst.axes.normal)
     };
-    let r_front = inst.radius;
-    let r_back = if role == TIMP {
-        inst.radius * 0.48
+    let radii = (inst.radius, pick::rear_radius(inst));
+    let (r_front, r_back) = if batter_faces_cam {
+        radii
     } else {
-        inst.radius
+        (radii.1, radii.0)
     };
 
     const SEGS: usize = 40;
@@ -492,7 +480,7 @@ fn paint_cymbal_3d<P: Project3D>(
     let role = piece.role(id);
     if role == HAT {
         // Bottom hi-hat cymbal first (bowl downward).
-        let gap = 0.008 + piece.open.clamp(0.0, 1.0) * 0.032;
+        let gap = pick::hat_gap(&piece);
         let bottom_center = inst.center - inst.axes.normal * gap;
         paint_single_plate_3d(
             p,
@@ -536,19 +524,22 @@ fn paint_single_plate_3d<P: Project3D>(
     const A_STEPS: usize = 44;
     let elev_scale = inst.radius * 0.44 * profile_sign;
 
-    if let Some(tex) = thumbnail {
-        let mut mesh = Mesh::with_texture(tex);
-        for ri in 0..=R_STEPS {
-            let r_frac = ri as f32 / R_STEPS as f32;
-            let [h_raw, _, _] = piece.plate.section(f64::from(r_frac));
-            let z_off = h_raw as f32 * elev_scale;
-            for ai in 0..A_STEPS {
-                let a = TAU * ai as f32 / A_STEPS as f32;
-                let radial_r = r_frac * outline.radius(a);
-                let world = center
-                    + inst.axes.radial(a) * (radial_r * inst.radius)
-                    + inst.axes.normal * z_off;
-                let sp = proj.project_point(world).map_or(Pos2::ZERO, |(s, _, _)| s);
+    let mut mesh = thumbnail.map(Mesh::with_texture).unwrap_or_default();
+    let mut indices = [[None; A_STEPS]; R_STEPS + 1];
+    for (ri, row) in indices.iter_mut().enumerate() {
+        let r_frac = ri as f32 / R_STEPS as f32;
+        let [h_raw, slope, _] = piece.plate.section(f64::from(r_frac));
+        let z_off = h_raw as f32 * elev_scale;
+        for (ai, index) in row.iter_mut().enumerate() {
+            let a = TAU * ai as f32 / A_STEPS as f32;
+            let radial_r = r_frac * outline.radius(a);
+            let radial = inst.axes.radial(a);
+            let world = center + radial * (radial_r * inst.radius) + inst.axes.normal * z_off;
+            let Some((sp, _, _)) = proj.project_point(world) else {
+                continue;
+            };
+            *index = Some(mesh.vertices.len() as u32);
+            if thumbnail.is_some() {
                 let u = 0.5 + 0.5 * radial_r * a.cos();
                 let v = 0.5 + 0.5 * radial_r * a.sin();
                 let shine = (2.0 * a + 1.1).sin() * 0.14 + 0.92;
@@ -558,30 +549,7 @@ fn paint_single_plate_3d<P: Project3D>(
                     uv: pos2(u, v),
                     color: apply_alpha(tint, alpha),
                 });
-            }
-        }
-        for ri in 0..R_STEPS {
-            let r0 = (ri * A_STEPS) as u32;
-            let r1 = ((ri + 1) * A_STEPS) as u32;
-            for ai in 0..A_STEPS as u32 {
-                let an = (ai + 1) % A_STEPS as u32;
-                mesh.add_triangle(r0 + ai, r1 + ai, r1 + an);
-                mesh.add_triangle(r0 + ai, r1 + an, r0 + an);
-            }
-        }
-        p.add(mesh);
-    } else {
-        let mut mesh = Mesh::default();
-        for ri in 0..=R_STEPS {
-            let r_frac = ri as f32 / R_STEPS as f32;
-            let [h_raw, slope, _] = piece.plate.section(f64::from(r_frac));
-            let z_off = h_raw as f32 * elev_scale;
-            for ai in 0..A_STEPS {
-                let a = TAU * ai as f32 / A_STEPS as f32;
-                let radial_r = r_frac * outline.radius(a);
-                let radial = inst.axes.radial(a);
-                let world = center + radial * (radial_r * inst.radius) + inst.axes.normal * z_off;
-                let sp = proj.project_point(world).map_or(Pos2::ZERO, |(s, _, _)| s);
+            } else {
                 let surf_n = (inst.axes.normal * profile_sign - radial * (slope as f32 * 0.44))
                     .try_normalize(1e-5)
                     .unwrap_or(inst.axes.normal);
@@ -594,16 +562,22 @@ fn paint_single_plate_3d<P: Project3D>(
                 mesh.colored_vertex(sp, shade_surface(base_col, surf_n, alpha));
             }
         }
-        for ri in 0..R_STEPS {
-            let r0 = (ri * A_STEPS) as u32;
-            let r1 = ((ri + 1) * A_STEPS) as u32;
-            for ai in 0..A_STEPS as u32 {
-                let an = (ai + 1) % A_STEPS as u32;
-                mesh.add_triangle(r0 + ai, r1 + ai, r1 + an);
-                mesh.add_triangle(r0 + ai, r1 + an, r0 + an);
+    }
+    // Drop triangles crossing the near plane rather than connecting
+    // unprojectable vertices to the window origin.
+    for [inner, outer] in indices.array_windows() {
+        for a in 0..A_STEPS {
+            let b = (a + 1) % A_STEPS;
+            if let (Some(i), Some(j), Some(k)) = (inner[a], outer[a], outer[b]) {
+                mesh.add_triangle(i, j, k);
+            }
+            if let (Some(i), Some(j), Some(k)) = (inner[a], outer[b], inner[b]) {
+                mesh.add_triangle(i, j, k);
             }
         }
-        p.add(mesh);
+    }
+    p.add(mesh);
+    if thumbnail.is_none() {
         for (center_uv, size) in super::super::stage::cutout_centers(piece.holes) {
             let cw = center
                 + (inst.axes.right * center_uv.x + inst.axes.toward * center_uv.y) * inst.radius;
