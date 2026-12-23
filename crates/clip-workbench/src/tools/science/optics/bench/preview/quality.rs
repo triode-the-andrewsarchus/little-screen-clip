@@ -115,7 +115,7 @@ impl Options {
             ui.checkbox(&mut self.diagnose, "Convergence overlay");
             if self.diagnose {
                 ui.add(egui::Slider::new(&mut self.threshold,0.001..=0.2).logarithmic(true).text("Linear Δ"));
-                ui.weak("Orange marks pixels where any linear channel changed by more than Δ between coarse and final passes. This is an estimate. Exports exclude the overlay.");
+                ui.weak("Orange marks changes in linear light between coarse and current samples, before denoising and sensor electronics. Exports exclude the overlay.");
             }
             ui.separator();
             ui.checkbox(&mut self.denoise, "Denoise (variance-guided)")
@@ -184,21 +184,21 @@ impl Options {
     pub fn overlay(
         self,
         ctx: &egui::Context,
-        a: &Rgb32FImage,
-        b: &Rgb32FImage,
+        [w, h]: [u32; 2],
+        difference: impl Fn(u32, u32) -> [f32; 3],
         cancel: &AtomicBool,
     ) -> Option<Delta> {
-        if a.dimensions() != b.dimensions() {
-            return None;
-        }
-        let mut mask = RgbaImage::new(a.width(), a.height());
+        let mut mask = RgbaImage::new(w, h);
         let mut changed = 0usize;
-        for ((old, new), row) in a.rows().zip(b.rows()).zip(mask.rows_mut()) {
+        for (y, row) in mask.rows_mut().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            for ((x, y), color) in old.zip(new).zip(row) {
-                let err = (0..3).map(|c| (x[c] - y[c]).abs()).fold(0., f32::max);
+            for (x, color) in row.enumerate() {
+                let err = difference(x as u32, y as u32)
+                    .into_iter()
+                    .map(f32::abs)
+                    .fold(0., f32::max);
                 if err > self.threshold {
                     changed += 1;
                     color.0 = [
@@ -217,7 +217,7 @@ impl Options {
         );
         Some(Delta {
             texture,
-            percent: changed as f32 * 100. / (a.width() as f32 * a.height() as f32),
+            percent: changed as f32 * 100. / (w as f32 * h as f32),
         })
     }
 }

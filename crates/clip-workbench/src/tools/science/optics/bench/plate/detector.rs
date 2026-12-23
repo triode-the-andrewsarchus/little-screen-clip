@@ -149,7 +149,7 @@ impl Column<'_> {
     }
 }
 
-pub(in super::super) fn readout(r: Request<'_>) -> Option<Report> {
+pub(in super::super) fn readout(r: Request<'_>, samples: usize) -> Option<Report> {
     let (plan, film) = Plan::prepare(r.scene, r.single, r.input, r.quality, r.cancel)?;
     let height = film.out.len() / film.width;
     let x = r.query.x as usize;
@@ -164,17 +164,22 @@ pub(in super::super) fn readout(r: Request<'_>) -> Option<Report> {
         channel: r.query.channel,
     };
     let mut report = Report::default();
-    let sources = r
-        .scene
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.kind == Kind::Source && !p.muted);
+    let setups = plan.setups(r.progress);
+    let batch = if samples > 0 {
+        BatchSpec::Slice {
+            offset: 0,
+            count: samples,
+        }
+    } else {
+        BatchSpec::Full
+    };
+    let interval = SectionBatch::new(&setups, batch);
     r.progress.begin(
         "Tracing rows",
-        sources.clone().map(|(_, s)| film.rows(s)).sum(),
+        setups.iter().map(|(_, s)| film.rows(s.source)).sum(),
     );
-    for (id, src) in sources {
-        column.trace(plan.setup(src, r.progress), id, &mut report, r.cancel)?;
+    for (id, setup) in setups {
+        column.trace(interval.apply(setup, r.quality), id, &mut report, r.cancel)?;
     }
     Some(report)
 }
@@ -209,6 +214,7 @@ pub(in super::super) fn lamps(
             progress: r.progress,
             source,
             offset: 0,
+            qmc_base: None,
             spectral,
             samples,
             gain,
@@ -249,15 +255,18 @@ mod tests {
                 y: target,
                 channel: 1,
             };
-            let report = readout(Request {
-                scene: &scene,
-                input: (&photo).into(),
-                single: Some(550.),
-                quality: Quality::Live,
-                cancel: &cancel,
-                progress: &progress,
-                query,
-            })
+            let report = readout(
+                Request {
+                    scene: &scene,
+                    input: (&photo).into(),
+                    single: Some(550.),
+                    quality: Quality::Live,
+                    cancel: &cancel,
+                    progress: &progress,
+                    query,
+                },
+                0,
+            )
             .unwrap();
             let linear = frame.linear[(6, target)][1];
             assert!(

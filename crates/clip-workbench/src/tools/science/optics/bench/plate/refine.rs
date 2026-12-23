@@ -155,6 +155,7 @@ mod tests {
             scene,
             source: lamp,
             offset: 0,
+            qmc_base: None,
             samples: 4,
             gain: 1.,
             spectral: true,

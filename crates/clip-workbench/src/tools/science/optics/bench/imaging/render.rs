@@ -1507,6 +1507,16 @@ pub(in super::super) fn expose_batch(
     })
 }
 
+pub(in super::super) fn plate_extent(scene: &[Part], w: u32, h: u32) -> Option<[f64; 2]> {
+    let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
+    let reference = Part::active_photo(scene)
+        .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
+    Some([
+        2. * reference.half * f64::from(w) / f64::from(h),
+        2. * plate.half,
+    ])
+}
+
 pub(in super::super) fn develop_linear(
     scene: &[Part],
     settings: &Settings,
@@ -1518,11 +1528,7 @@ pub(in super::super) fn develop_linear(
 ) -> Option<Exposure> {
     if settings.camera.active {
         let (w, h) = linear.dimensions();
-        let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
-        let reference = Part::active_photo(scene)
-            .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
-        let plate_width = 2. * reference.half * f64::from(w) / f64::from(h);
-        let mm = [plate_width, 2. * plate.half];
+        let mm = plate_extent(scene, w, h)?;
         let count = (w * h) as usize;
         let channels: [(Vec<f32>, f32); 3] = std::array::from_fn(|c| {
             let mut ch = Vec::with_capacity(count);

@@ -302,8 +302,8 @@ pub(super) struct Plate<'a> {
     pub mm: [f64; 2],
 }
 #[derive(Clone, Copy)]
-struct SensorGrid {
-    size: [usize; 2],
+pub(in super::super) struct SensorGrid {
+    pub size: [usize; 2],
     bin: f64,
     offset: [f64; 2],
     pitch_mm: f64,
@@ -315,6 +315,25 @@ impl SensorGrid {
         std::array::from_fn(|i| {
             (([x, y][i] as f64 + 0.5) * self.bin + self.offset[i]) * self.pitch_mm
         })
+    }
+
+    pub fn visit_taps(
+        self,
+        [x, y]: [usize; 2],
+        mm: [f64; 2],
+        [w, h]: [usize; 2],
+        mut visit: impl FnMut(usize, usize, f32),
+    ) {
+        let [u, v] = self.position(x, y);
+        photosite(u, v, self.radius, |a, b, weight| {
+            if let Some([(l, r, fx), (t, d, fy)]) = interpolation(a, b, mm, w, h) {
+                for (i, wi) in [(l, 1. - fx), (r, fx)] {
+                    for (j, wj) in [(t, 1. - fy), (d, fy)] {
+                        visit(i, j, weight * wi * wj);
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -450,7 +469,7 @@ impl Camera {
         let levels = ((1_u32 << self.bits) - 1) as f64;
         ((noisy / (self.well * bin * bin)).clamp(0., 1.) * levels).round() as f32 / levels as f32
     }
-    fn grid(&self, limit: usize) -> SensorGrid {
+    pub(in super::super) fn grid(&self, limit: usize) -> SensorGrid {
         let [nx, ny] = self.dimensions().map(|n| n as usize);
         let bin = if self.native {
             1.
@@ -489,16 +508,9 @@ impl Camera {
         if x >= grid.size[0] || y >= grid.size[1] {
             return None;
         }
-        let [u, v] = grid.position(x, y);
         let mut footprint = Footprint::default();
-        photosite(u, v, grid.radius, |a, b, weight| {
-            if let Some([(l, r, fx), (t, d, fy)]) = interpolation(a, b, mm, w, h) {
-                for (i, wi) in [(l, 1. - fx), (r, fx)] {
-                    for (j, wj) in [(t, 1. - fy), (d, fy)] {
-                        footprint.add([i, j], f64::from(weight * wi * wj));
-                    }
-                }
-            }
+        grid.visit_taps([x, y], mm, [w, h], |i, j, weight| {
+            footprint.add([i, j], f64::from(weight));
         });
         Some(footprint)
     }

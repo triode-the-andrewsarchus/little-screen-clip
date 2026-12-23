@@ -357,7 +357,7 @@ impl Setup<'_> {
         } else if self.source.emission == Emission::SingleRay {
             1.
         } else {
-            1. / self.samples.max(1) as f64
+            1. / self.qmc_base.unwrap_or(self.samples).max(1) as f64
         }
     }
     fn launches(&self, row: f64, height: usize, mut launch: impl FnMut(Path, f64, Energy, f64)) {
@@ -373,7 +373,7 @@ impl Setup<'_> {
     ) {
         let setup = self;
         let source = setup.source;
-        if setup.offset > 0 {
+        if setup.qmc_base.is_some() {
             let resolved = if setup.spectral && setup.single.is_none() {
                 Some(super::spectrum::resolved_bands(setup.divisions))
             } else {
@@ -488,6 +488,7 @@ struct Setup<'a> {
     source: &'a Part,
     scene: &'a [Part],
     offset: usize,
+    qmc_base: Option<usize>,
     samples: usize,
     single: Option<f64>,
     spectral: bool,
@@ -682,7 +683,7 @@ impl<'a> Film<'a> {
         let write = |film: &mut Self, k: usize, w: Energy| match target_buf {
             None => film.accumulate(k, line, w),
             Some(even) => {
-                if setup.samples == 1 {
+                if setup.qmc_base.is_none() {
                     film.accumulate_half(true, k, line, w, 1.);
                     film.accumulate_half(false, k, line, w, 1.);
                 } else {
@@ -807,6 +808,50 @@ struct Plan<'a> {
     count: usize,
 }
 
+// Photo sources share the progressive sample interval. Auxiliary lamps keep
+// their own quadrature, with the same contribution in both replicas.
+struct SectionBatch {
+    base: usize,
+    offset: usize,
+    count: usize,
+    has_photo: bool,
+}
+
+impl SectionBatch {
+    fn new(setups: &[(usize, Setup<'_>)], batch: BatchSpec) -> Self {
+        let has_photo = setups.iter().any(|(_, s)| s.source.is_photo_source());
+        let base = setups
+            .iter()
+            .filter(|(_, s)| !has_photo || s.source.is_photo_source())
+            .map(|(_, s)| s.samples)
+            .max()
+            .unwrap_or(1);
+        let (offset, count) = batch.range(base, (base / 2).max(2));
+        Self {
+            base,
+            offset,
+            count,
+            has_photo,
+        }
+    }
+
+    fn apply<'a>(&self, setup: Setup<'a>, quality: Quality) -> Setup<'a> {
+        if setup.samples == 1
+            || self.has_photo && !setup.source.is_photo_source()
+            || quality.sampling().is_none()
+        {
+            return setup;
+        }
+        Setup {
+            offset: self.offset,
+            samples: self.count,
+            qmc_base: Some(self.base),
+            gain: setup.gain * setup.samples as f32 / self.count as f32,
+            ..setup
+        }
+    }
+}
+
 impl<'a> Plan<'a> {
     fn prepare<'b>(
         scene: &'a [Part],
@@ -850,6 +895,15 @@ impl<'a> Plan<'a> {
         ))
     }
 
+    fn setups(&self, progress: &'a Progress) -> Vec<(usize, Setup<'a>)> {
+        self.scene
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == Kind::Source && !p.muted)
+            .map(|(id, source)| (id, self.setup(source, progress)))
+            .collect()
+    }
+
     fn setup(&self, source: &'a Part, progress: &'a Progress) -> Setup<'a> {
         let (samples, gain) = aux_or_photo_params(
             source,
@@ -867,6 +921,7 @@ impl<'a> Plan<'a> {
             scene: self.scene,
             source,
             offset: 0,
+            qmc_base: None,
             single: self.single,
             spectral: self.spectral,
             samples,
@@ -913,43 +968,22 @@ pub(super) fn expose_batch(
     let plate = plan.plate;
     let count = plan.count;
     let mut total = 0.;
-    let sources: Vec<&Part> = scene
+    let setups = plan.setups(progress);
+    let interval = SectionBatch::new(&setups, batch);
+    let steps = setups
         .iter()
-        .filter(|p| p.kind == Kind::Source && !p.muted)
-        .collect();
-    let steps = sources.iter().map(|s| film.rows(s) * film.passes(s)).sum();
+        .map(|(_, setup)| film.rows(setup.source) * film.passes(setup.source))
+        .sum();
     progress.begin("Rows", steps);
-    let mut primary_base = 0usize;
-    let mut primary_offset = 0usize;
-    let mut primary_count = 0usize;
-    for source in sources {
-        let base_setup = plan.setup(source, progress);
-        let aligned_half = ((base_setup.samples / 2).max(base_setup.strata) / base_setup.strata)
-            * base_setup.strata;
-        let (offset, run_count) = batch.range(base_setup.samples, aligned_half);
-        if source.is_photo_source() || primary_base == 0 {
-            primary_base = base_setup.samples;
-            primary_offset = offset;
-            primary_count = run_count;
-        }
-        let setup = if source.is_photo_source() || base_setup.samples > 1 {
-            Setup {
-                offset,
-                samples: run_count,
-                gain: base_setup.gain * base_setup.samples as f32 / run_count as f32,
-                ..base_setup
-            }
-        } else {
-            base_setup
-        };
-        total += film.project(setup, cancel)?;
+    for (_, setup) in setups {
+        total += film.project(interval.apply(setup, quality), cancel)?;
     }
     let ref_source = Part::active_photo(scene)
         .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
-    let count_even = (primary_offset..primary_offset + primary_count)
+    let count_even = (interval.offset..interval.offset + interval.count)
         .filter(|idx| idx & 1 == 0)
         .count();
-    let count_odd = primary_count - count_even;
+    let count_odd = interval.count - count_even;
     let mean_even = Rgb32FImage::from_raw(w, h, film.out_even.into_flattened())?;
     let mean_odd = Rgb32FImage::from_raw(w, h, film.out_odd.into_flattened())?;
     Some(BatchExposure {
@@ -957,9 +991,9 @@ pub(super) fn expose_batch(
         mean_odd,
         count_even,
         count_odd,
-        nominal: primary_count,
-        next_offset: primary_offset + primary_count,
-        base_target: primary_base,
+        nominal: interval.count,
+        next_offset: interval.offset + interval.count,
+        base_target: interval.base,
         height_ratio: (plate.half / ref_source.half) as f32,
         fraction: (total / count as f64) as f32,
     })
@@ -1059,6 +1093,7 @@ pub(super) fn bleed_aux_sources(
                 progress,
                 source,
                 offset: 0,
+                qmc_base: None,
                 scene,
                 samples,
                 single,
@@ -1102,6 +1137,81 @@ mod tests {
             &Default::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn section_batches_and_detector_share_the_same_samples() {
+        let mut scene = Bench::default().project.scene;
+        scene[2].pos.x -= 28.;
+        let mut lamp = Part::new(Kind::Source, 44.);
+        lamp.emission = Emission::Point;
+        lamp.pos.y = 10.;
+        scene.push(lamp);
+        let gradient = RgbaImage::from_fn(13, 48, |x, y| {
+            Rgba([(x * 17) as u8, (y * 5) as u8, 120, 255])
+        });
+        let progress = Progress::default();
+        let cancel = AtomicBool::new(false);
+        let request = Request {
+            scene: &scene,
+            input: (&gradient).into(),
+            single: Some(550.),
+            quality: Quality::Render(48, Budget::HIGH),
+            progress: &progress,
+            cancel: &cancel,
+            query: Parameter::I,
+        };
+        let base = expose_batch(request, BatchSpec::Full).unwrap();
+        let coarse = expose_batch(request, BatchSpec::Coarse).unwrap();
+        assert!(coarse.nominal < base.nominal);
+        let total = base.nominal + 3;
+        let reference = expose_batch(
+            request,
+            BatchSpec::Slice {
+                offset: 0,
+                count: total,
+            },
+        )
+        .unwrap();
+        let extended = expose_batch(
+            request,
+            BatchSpec::Slice {
+                offset: coarse.next_offset,
+                count: total - coarse.nominal,
+            },
+        )
+        .unwrap();
+        let reference_linear = reference.combined_linear();
+        let coarse_linear = coarse.combined_linear();
+        let extended_linear = extended.combined_linear();
+        let t = coarse.nominal as f32 / total as f32;
+        for ((want, a), b) in reference_linear
+            .as_raw()
+            .iter()
+            .zip(coarse_linear.as_raw())
+            .zip(extended_linear.as_raw())
+        {
+            assert!((want - (t * a + (1. - t) * b)).abs() < 2e-5);
+        }
+        let query = super::super::detector::Query {
+            x: 6,
+            y: 20,
+            channel: 1,
+        };
+        let report = readout(
+            Request {
+                scene: request.scene,
+                input: request.input,
+                single: request.single,
+                quality: request.quality,
+                progress: request.progress,
+                cancel: request.cancel,
+                query,
+            },
+            total,
+        )
+        .unwrap();
+        assert!((report.signal as f32 - reference_linear[(6, 20)][1]).abs() < 2e-5);
     }
 
     #[test]

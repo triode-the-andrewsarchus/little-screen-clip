@@ -38,6 +38,7 @@ impl Inspection {
 
     fn start(&mut self, ctx: &egui::Context, key: &Key, art: &Source<'_>, frame: &Frame) {
         let cache = frame.cache.clone();
+        let samples = frame.samples;
         let map = art.map.cloned();
         let depth = frame.depth.clone();
         let ctx = ctx.clone();
@@ -59,7 +60,7 @@ impl Inspection {
             let result = if settings.active {
                 imaging::readout(request, &settings)
             } else {
-                plate::readout(request)
+                plate::readout(request, samples)
             };
             ctx.request_repaint();
             result
@@ -494,7 +495,7 @@ mod tests {
             let v = &h.state().preview;
             if v.task
                 .as_ref()
-                .is_some_and(|t| matches!(t.key.quality, Quality::Render(..)))
+                .is_some_and(|t| t.key.stage == Stage::Target)
             {
                 draft = v.last.as_ref().map(|f| f.pixels.clone());
             }
@@ -634,9 +635,26 @@ mod tests {
         assert!(initial_samples >= 16);
 
         h.get_by_label("Refine 2×").click();
-        h.run_steps(2);
+        wait(&mut h, |p| {
+            p.task
+                .as_ref()
+                .is_some_and(|job| job.key.stage == Stage::Refine)
+        });
+        let preview = &mut h.state_mut().preview;
+        assert!(
+            preview.accumulation.is_none(),
+            "the worker owns the buffers"
+        );
+        preview.options.denoise = true;
+        h.step();
+        assert!(h.state().preview.ready_frame().is_none());
         wait(&mut h, |p| p.ready_frame().is_some());
-        let doubled = h.state().preview.ready_frame().unwrap().samples;
+        let frame = h.state().preview.ready_frame().unwrap();
+        assert!(
+            frame.options.denoise,
+            "completed export uses the latest processing"
+        );
+        let doubled = frame.samples;
         assert_eq!(doubled, initial_samples * 2);
 
         h.get_by_label("Keep refining").click();
