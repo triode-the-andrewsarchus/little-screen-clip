@@ -152,13 +152,10 @@ impl QualityPanel {
         ui.add_enabled_ui(self.job.is_none(), |ui| self.geometric(ui, p, h));
     }
 
-    fn geometric(&mut self, ui: &mut Ui, p: &mut Project, h: f32) {
-        self.index = self.index.min(self.spots.len().saturating_sub(1));
-        let top = ui.cursor().top();
-        let radius = self.spot_grid(ui, h);
+    fn spot_legend(ui: &mut Ui, p: &Project, radius: f64) {
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!(
-                "RMS radius   ·   frame ±{:.2} µm   ·   dashed ring = Airy disk",
+                "RMS radius · ±{:.2} µm · dashed = Airy disk",
                 radius * 1000.
             ));
             if p.rgb {
@@ -170,7 +167,23 @@ impl QualityPanel {
             ui.colored_label(view::trace_color(ui, AQUA), "Horizontal");
             ui.colored_label(view::trace_color(ui, GOLD), "Vertical");
         });
-        self.enlargement(ui);
+    }
+
+    fn geometric(&mut self, ui: &mut Ui, p: &mut Project, h: f32) {
+        self.index = self.index.min(self.spots.len().saturating_sub(1));
+        let top = ui.cursor().top();
+        if self.enlarged.is_some() && ui.available_width() >= 680. {
+            ui.columns(2, |cols| {
+                let (left, right) = cols.split_at_mut(1);
+                let radius = self.spot_grid(&mut left[0], h);
+                Self::spot_legend(&mut left[0], p, radius);
+                self.enlargement(&mut right[0]);
+            });
+        } else {
+            let radius = self.spot_grid(ui, h);
+            Self::spot_legend(ui, p, radius);
+            self.enlargement(ui);
+        }
         let dh = (h - (ui.cursor().top() - top) - 140.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
             let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
@@ -529,9 +542,13 @@ fn details(
         {
             offset = Some(m.focus());
         }
-        ui.weak("Click through focus to move the plate. Click a field plot to inspect that point.");
+        if *selected == 1 {
+            ui.weak("Click through focus to move the plate.");
+        } else {
+            ui.weak("Click a field plot to inspect that field position.");
+        }
     });
-    ui.weak("Geometric point spread · MTF includes an equivalent circular diffraction limit · Color compares red and blue.");
+    ui.weak("Geometric point spread · MTF includes equivalent circular diffraction limit.");
     offset
 }
 

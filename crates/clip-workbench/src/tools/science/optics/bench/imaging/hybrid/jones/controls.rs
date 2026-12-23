@@ -90,17 +90,28 @@ impl Session {
             return Ok((v, Some(map.origin)));
         }
         ui.collapsing("Edit source on the sphere", |ui| {
+            let def = light::Settings::default();
             ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut l.degree, 0.0..=1.).text("DoP"));
-                ui.add(
-                    Slider::new(&mut l.axis, -90.0..=90.)
-                        .text("Axis")
-                        .suffix("°"),
+                crate::tools::science::optics::bench::controls::reset_slider(
+                    ui,
+                    &mut l.degree,
+                    def.degree,
+                    0.0..=1.,
+                    "DoP",
                 );
-                ui.add(
-                    Slider::new(&mut l.ellipticity, -45.0..=45.)
-                        .text("Ellipticity")
-                        .suffix("°"),
+                crate::tools::science::optics::bench::controls::reset_slider(
+                    ui,
+                    &mut l.axis,
+                    def.axis,
+                    -90.0..=90.,
+                    "Axis °",
+                );
+                crate::tools::science::optics::bench::controls::reset_slider(
+                    ui,
+                    &mut l.ellipticity,
+                    def.ellipticity,
+                    -45.0..=45.,
+                    "Ellipticity °",
                 );
             });
             polarization::graphics(ui, state(launch(*l)), Some(l));

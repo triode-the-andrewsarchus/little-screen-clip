@@ -534,16 +534,22 @@ fn model_notes(ui: &mut Ui, r: &Report) {
         Model::Paraxial => "Paraxial slopes",
         Model::Refracted => "Refracted direction cosines",
     };
-    ui.weak(format!("{kind} · {:.1} nm · Unpolarized point, direct path only · Scalar angular pupil · PSF pitch {:.3} µm",b.key.nm,1000.*r.focus.wave.psf.grid().pitch_mm()));
-    if b.mixed {
-        ui.weak("Ideal lenses here are quadratic phase plates. Their off-axis bending can differ from geometric thin lenses.");
-    }
-    if b.coating {
-        ui.weak("Coatings use the mean S/P transmitted phase relative to normal incidence.");
-    }
-    if r.display.page == Page::Pupil {
-        ui.weak("Angular pupil at a 1 mm reference distance · blue for negative OPD, red for positive. Phase wraps at 360°.");
-    }
+    ui.collapsing("Model & optical notes", |ui| {
+        ui.weak(format!(
+            "{kind} · {:.1} nm · Unpolarized point, direct path only · Scalar angular pupil · PSF pitch {:.3} µm",
+            b.key.nm,
+            1000. * r.focus.wave.psf.grid().pitch_mm()
+        ));
+        if b.mixed {
+            ui.weak("Ideal lenses here are quadratic phase plates. Their off-axis bending can differ from geometric thin lenses.");
+        }
+        if b.coating {
+            ui.weak("Coatings use the mean S/P transmitted phase relative to normal incidence.");
+        }
+        if r.display.page == Page::Pupil {
+            ui.weak("Angular pupil at a 1 mm reference distance · blue for negative OPD, red for positive. Phase wraps at 360°.");
+        }
+    });
 }
 #[cfg(test)]
 mod tests;

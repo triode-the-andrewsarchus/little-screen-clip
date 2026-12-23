@@ -130,22 +130,46 @@ impl Glow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dispersion {
+    Off,
+    Spectral,
+    Capped,
+}
+
 // Keep calibrated photographic rays on the detector's RGB channels.
 // Count launched rays per wavelength, including both sides of each fan.
-pub(super) fn disperse(scene: &[Part], count: usize) -> bool {
+pub(super) fn dispersion(project: &Project, glow: bool) -> Dispersion {
+    if !project.rgb {
+        return Dispersion::Off;
+    }
+    let scene = &project.scene;
+    if spectrum::uses_spectral(scene) {
+        return Dispersion::Spectral;
+    }
+    if !glow {
+        return Dispersion::Off;
+    }
+    let count = project.count;
     let mut rays = 0;
     let mut glass = false;
     for p in scene.iter().filter(|p| !p.muted) {
         glass |= p.refractive();
         if p.kind == Source {
             rays += match p.emission {
-                Emission::Photo => return false,
+                Emission::Photo => return Dispersion::Off,
                 Emission::SingleRay => 1,
                 _ => 2 * count + 1,
             };
         }
     }
-    glass && rays <= 41
+    if !glass {
+        Dispersion::Off
+    } else if rays > 41 {
+        Dispersion::Capped
+    } else {
+        Dispersion::Spectral
+    }
 }
 
 #[cfg(test)]
@@ -154,15 +178,26 @@ mod tests {
 
     #[test]
     fn spectral_glow_respects_ray_budget_and_preserves_photo_channels() {
-        let mut scene = [Part::new(Source, 0.), Part::new(Prism, 50.)];
-        scene[0].emission = Emission::Photo;
-        assert!(!disperse(&scene, 1));
-        scene[0].emission = Emission::Collimated;
-        assert!(disperse(&scene, 20));
-        assert!(!disperse(&scene, 21));
-        scene[0].emission = Emission::SingleRay;
-        assert!(disperse(&scene, 50));
-        scene[1].muted = true;
-        assert!(!disperse(&scene, 1));
+        use Dispersion::*;
+        let mut p = Project::default();
+        p.scene[1] = Part::new(Prism, 50.);
+        assert_eq!(dispersion(&p, true), Off);
+        p.scene[0].emission = Emission::Collimated;
+        p.count = 20;
+        assert_eq!(dispersion(&p, true), Spectral);
+        let mut extra = Part::new(Source, 10.);
+        extra.emission = Emission::SingleRay;
+        p.scene.push(extra);
+        assert_eq!(dispersion(&p, true), Capped);
+        assert_eq!(dispersion(&p, false), Off);
+        p.rgb = false;
+        assert_eq!(dispersion(&p, true), Off);
+        p.rgb = true;
+        p.scene[0].light.spectral = true;
+        assert_eq!(dispersion(&p, true), Spectral);
+        p.scene[0].muted = true;
+        assert_eq!(dispersion(&p, true), Spectral);
+        p.scene[1].muted = true;
+        assert_eq!(dispersion(&p, true), Off);
     }
 }

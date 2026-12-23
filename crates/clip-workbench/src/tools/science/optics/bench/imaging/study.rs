@@ -1,4 +1,4 @@
-use super::super::controls::{reset_drag, reset_slider};
+use super::super::controls::{reset_drag, reset_slider, section};
 mod merit;
 use merit::{Merit, Objective};
 mod search;
@@ -125,66 +125,94 @@ impl Study {
     pub fn config(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
         self.sync(p, tolerance);
         self.run_controls(ui, p, tolerance);
-        ui.separator();
         let old = self.options.clone();
         ui.add_enabled_ui(self.job.is_none(), |ui| {
-            self.options.merit.controls(ui, p, tolerance);
-            let kind = self.options.merit.kind;
-            if kind != old.merit.kind {
-                self.limit = kind.default_limit();
-            }
-            if tolerance {
-                self.tolerance_controls(ui, kind);
-            } else {
-                self.options.targets(ui);
-            }
-            ui.separator();
+            let merit_summary = match self.options.merit.kind {
+                Objective::Spot => "Spot radius".to_owned(),
+                Objective::Wavefront => format!("RMS WFE · {}²", self.options.merit.grid),
+                Objective::Contrast => format!("MTF · {}²", self.options.merit.grid),
+            };
+            section(
+                ui,
+                ("study-merit", tolerance),
+                "Merit & targets",
+                &merit_summary,
+                false,
+                true,
+                |ui| {
+                    self.options.merit.controls(ui, p, tolerance);
+                    let kind = self.options.merit.kind;
+                    if kind != old.merit.kind {
+                        self.limit = kind.default_limit();
+                    }
+                    ui.separator();
+                    if tolerance {
+                        self.tolerance_controls(ui, kind);
+                    } else {
+                        self.options.targets(ui);
+                    }
+                },
+            );
+            let active = self.vars.iter().filter(|v| v.enabled).count();
             let mut changed = false;
-            ui.horizontal(|ui| {
-                ui.strong(if tolerance {
-                    "Tolerance ±"
+            section(
+                ui,
+                ("study-vars", tolerance),
+                if tolerance {
+                    "Perturbations ±"
                 } else {
                     "Adjust within ±"
-                });
-                if ui.small_button("All").clicked() {
-                    for v in &mut self.vars {
-                        v.enabled = true;
-                    }
-                    changed = true;
-                }
-                if ui.small_button("None").clicked() {
-                    for v in &mut self.vars {
-                        v.enabled = false;
-                    }
-                    changed = true;
-                }
-            });
-            ui.weak("Unchecked values stay fixed.");
-            let mut previous = usize::MAX;
-            for v in &mut self.vars {
-                let name = v.name();
-                if v.part != previous {
-                    previous = v.part;
-                    ui.strong(format!("{}   {}", v.part + 1, p.scene[v.part].name()));
-                }
-                let nominal = v.value(p);
-                ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut v.enabled, name).changed();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let speed = (v.extent * 0.02).max(0.000001);
-                        changed |= ui
-                            .add_enabled(
-                                v.enabled,
-                                DragValue::new(&mut v.extent)
-                                    .range(0.000001..=20000.)
-                                    .speed(speed)
-                                    .max_decimals(6),
-                            )
-                            .changed();
-                        ui.weak(format!("{nominal:.2}"));
+                },
+                &format!("{active}/{} active", self.vars.len()),
+                active > 0,
+                true,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("All").clicked() {
+                            for v in &mut self.vars {
+                                v.enabled = true;
+                            }
+                            changed = true;
+                        }
+                        if ui.small_button("None").clicked() {
+                            for v in &mut self.vars {
+                                v.enabled = false;
+                            }
+                            changed = true;
+                        }
+                        ui.weak("Unchecked values stay fixed.");
                     });
-                });
-            }
+                    let mut previous = usize::MAX;
+                    for v in &mut self.vars {
+                        let name = v.name();
+                        if v.part != previous {
+                            previous = v.part;
+                            ui.add_space(3.);
+                            ui.strong(format!("{}   {}", v.part + 1, p.scene[v.part].name()));
+                        }
+                        let nominal = v.value(p);
+                        ui.horizontal(|ui| {
+                            changed |= ui.checkbox(&mut v.enabled, name).changed();
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let speed = (v.extent * 0.02).max(0.000001);
+                                    changed |= ui
+                                        .add_enabled(
+                                            v.enabled,
+                                            DragValue::new(&mut v.extent)
+                                                .range(0.000001..=20000.)
+                                                .speed(speed)
+                                                .max_decimals(6),
+                                        )
+                                        .changed();
+                                    ui.weak(format!("{nominal:.2}"));
+                                },
+                            );
+                        });
+                    }
+                },
+            );
             if changed || old != self.options {
                 self.report = None;
                 self.error = None;
@@ -291,6 +319,25 @@ impl Study {
             move |stop| search::run(&original, &vars, &options, stop, &progress, &best_bits),
         ));
     }
+    fn preview_choice(ui: &mut Ui, candidate: &mut bool, tolerance: bool) {
+        ui.strong("Preview");
+        ui.selectable_value(candidate, false, "Current");
+        ui.selectable_value(
+            candidate,
+            true,
+            if tolerance {
+                "Worst valid trial"
+            } else {
+                "Proposal"
+            },
+        );
+    }
+    pub fn peek_controls(&mut self, ui: &mut Ui) {
+        if self.report.is_some() {
+            ui.separator();
+            Self::preview_choice(ui, &mut self.candidate, self.options.tolerance);
+        }
+    }
     pub fn review(&mut self, ui: &mut Ui, h: f32) -> Option<Project> {
         let Some(r) = &self.report else {
             ui.weak("The geometric checks use the center, ±50% and ±100% vertical field. Review the result before applying changes.");
@@ -302,17 +349,7 @@ impl Study {
         let tolerance = self.options.tolerance;
         let mut apply = false;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Plate preview");
-            ui.selectable_value(&mut self.candidate, false, "Current");
-            ui.selectable_value(
-                &mut self.candidate,
-                true,
-                if tolerance {
-                    "Worst valid trial"
-                } else {
-                    "Proposal"
-                },
-            );
+            Self::preview_choice(ui, &mut self.candidate, tolerance);
             if !tolerance {
                 let changed = self.original.as_ref() != Some(&r.project);
                 if changed {
@@ -360,10 +397,10 @@ impl Study {
         });
         apply.then(|| r.project.clone())
     }
-    pub fn preview<'a>(&'a self, p: &'a Project) -> &'a Project {
+    pub fn preview<'a>(&'a self, p: &'a Project, studying: bool) -> &'a Project {
         self.report
             .as_ref()
-            .filter(|_| self.candidate)
+            .filter(|_| studying && self.candidate)
             .map_or(p, |r| &r.project)
     }
 }
@@ -557,6 +594,15 @@ mod tests {
         assert!(p.scene[1] == r.project.scene[1]);
         assert!(r.after.worst() < r.before.worst() * 0.01);
         assert!(r.samples.windows(2).all(|x| x[0] >= x[1]));
+        let mut study = Study {
+            candidate: true,
+            report: Some(r),
+            ..Default::default()
+        };
+        assert_ne!(study.preview(&p, true).scene[2].pos.x, 307.);
+        assert!(std::ptr::eq(study.preview(&p, false), &p));
+        study.candidate = false;
+        assert!(std::ptr::eq(study.preview(&p, true), &p));
     }
     #[test]
     fn repeatable_tolerance_trials_and_cancellation() {

@@ -114,24 +114,7 @@ impl Capture {
     }
 
     fn acquisition(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button("Car window")
-                .on_hover_text("Bundled OPID029 capture · Luo et al. · CC BY 4.0")
-                .clicked()
-            {
-                self.start(ui.ctx(), Request::Demo);
-            }
-            if ui.button("Open Stokes map…").clicked() {
-                let path = (!clip_studios::ui_ext::is_zenity_available())
-                    .then(|| PathBuf::from(self.path.trim()));
-                self.start(ui.ctx(), Request::Map(path));
-            }
-            if ui.button("Paste Stokes map").clicked() {
-                self.start(ui.ctx(), Request::Clipboard);
-            }
-        });
-        self.virtual_capture(ui);
+        self.acquisition_header(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Linear · 4").clicked() {
                 self.options = Options {
@@ -191,54 +174,119 @@ impl Capture {
         }
     }
 
-    fn processing(&mut self, ui: &mut Ui) {
-        ui.separator();
-        let o = &mut self.options;
-        ui.horizontal(|ui| {
-            ui.strong("Integer RGB");
-            ui.selectable_value(&mut o.linear, false, "sRGB");
-            ui.selectable_value(&mut o.linear, true, "Linear");
+    fn acquisition_header(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Car window")
+                .on_hover_text("Bundled OPID029 capture · Luo et al. · CC BY 4.0")
+                .clicked()
+            {
+                self.start(ui.ctx(), Request::Demo);
+            }
+            if ui.button("Open Stokes map…").clicked() {
+                let path = (!clip_studios::ui_ext::is_zenity_available())
+                    .then(|| PathBuf::from(self.path.trim()));
+                self.start(ui.ctx(), Request::Map(path));
+            }
+            if ui.button("Paste Stokes map").clicked() {
+                self.start(ui.ctx(), Request::Clipboard);
+            }
         });
-        ui.weak("TIFF keeps 16-bit samples. RAW is developed to floating linear RGB. Floating input is always treated as linear.");
-        ui.checkbox(&mut o.align, "Align subpixel translations");
-        if o.align {
-            ui.checkbox(&mut o.rotate, "Refine rotation up to 3°");
-        }
-        let auto = o.pair_calibration();
-        if !auto {
-            o.calibrate = false;
-        }
-        ui.add_enabled(
-            auto,
-            egui::Checkbox::new(&mut o.calibrate, "Match opposing exposures"),
-        )
-        .on_hover_text("Estimates relative gain for the standard linear four-shot sequence.");
-        ui.checkbox(&mut o.recover_clipped,"Refit without clipped readings")
-            .on_hover_text("Include shorter exposures at calibrated gains. Each color needs three independent analyzer readings, or four for full Stokes. Insufficient data keeps zero confidence.");
-        ui.checkbox(&mut o.protect,"Suppress unreliable polarization")
-            .on_hover_text("Attenuate Q, U and V per channel when clipping, disagreement or noise lowers confidence.");
-        ui.checkbox(&mut o.reverse, "Reverse analyzer and retarder angles");
-        component(ui, "Clip level", &mut o.white, 0.0001..=1e6, 0.005, "");
-        component(ui, "Noise RMS", &mut o.noise, 0.0..=1., 0.0001, "");
-        ui.weak("Standard deviation in registered linear readings after gain matching. Zero disables uncertainty estimates.");
-        component(
+    }
+
+    fn processing(&mut self, ui: &mut Ui) {
+        let defaults = Options::default();
+        let o = &mut self.options;
+        super::super::section(
             ui,
-            "Source pitch",
-            &mut o.pitch_um,
-            0.0..=10000.,
-            0.1,
-            " µm",
+            "capture-input-proc",
+            "Input & alignment",
+            if o.align {
+                "Subpixel align"
+            } else {
+                "Fixed grid"
+            },
+            o.align || o.linear,
+            true,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("Integer RGB");
+                    ui.selectable_value(&mut o.linear, false, "sRGB");
+                    ui.selectable_value(&mut o.linear, true, "Linear");
+                });
+                ui.weak("TIFF keeps 16-bit samples. RAW is developed to floating linear RGB. Floating input is always treated as linear.");
+                ui.checkbox(&mut o.align, "Align subpixel translations");
+                if o.align {
+                    ui.checkbox(&mut o.rotate, "Refine rotation up to 3°");
+                }
+                let auto = o.pair_calibration();
+                if !auto {
+                    o.calibrate = false;
+                }
+                ui.add_enabled(
+                    auto,
+                    egui::Checkbox::new(&mut o.calibrate, "Match opposing exposures"),
+                )
+                .on_hover_text(
+                    "Estimates relative gain for the standard linear four-shot sequence.",
+                );
+                ui.checkbox(&mut o.recover_clipped, "Refit without clipped readings")
+                    .on_hover_text("Include shorter exposures at calibrated gains. Each color needs three independent analyzer readings, or four for full Stokes. Insufficient data keeps zero confidence.");
+                ui.checkbox(&mut o.protect, "Suppress unreliable polarization")
+                    .on_hover_text("Attenuate Q, U and V per channel when clipping, disagreement or noise lowers confidence.");
+                ui.checkbox(&mut o.reverse, "Reverse analyzer and retarder angles");
+            },
         );
-        ui.weak(
-            "Pitch is per original pixel at the virtual source. Zero keeps the current bench size.",
+        super::super::section(
+            ui,
+            "capture-sensor-model",
+            "Sensor & scale",
+            &format!("Clip {:.2} · Noise {:.4}", o.white, o.noise),
+            (o.white - defaults.white).abs() > 1e-6 || (o.noise - defaults.noise).abs() > 1e-6,
+            true,
+            |ui| {
+                super::super::reset_drag(ui, "Clip level", &mut o.white, defaults.white, |v| {
+                    v.range(0.0001..=1e6).speed(0.005).max_decimals(6)
+                });
+                super::super::reset_drag(ui, "Noise RMS", &mut o.noise, defaults.noise, |v| {
+                    v.range(0.0..=1.).speed(0.0001).max_decimals(6)
+                });
+                ui.weak("Standard deviation in registered linear readings after gain matching. Zero disables uncertainty estimates.");
+                super::super::reset_drag(
+                    ui,
+                    "Source pitch",
+                    &mut o.pitch_um,
+                    defaults.pitch_um,
+                    |v| {
+                        v.range(0.0..=10000.)
+                            .speed(0.1)
+                            .suffix(" µm")
+                            .max_decimals(4)
+                    },
+                );
+                ui.weak("Pitch is per original pixel at the virtual source. Zero keeps the current bench size.");
+                ui.weak("Confidence uses these recorded linear levels. Adjust them to the actual sensor and development.");
+            },
         );
-        ui.weak("Confidence uses these recorded linear levels. Adjust them to the actual sensor and development.");
     }
 
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         let before = self.options;
-        self.acquisition(ui);
-        self.processing(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Exposures, "Exposures");
+            ui.selectable_value(&mut self.tab, Tab::Processing, "Processing");
+            ui.selectable_value(&mut self.tab, Tab::Virtual, "Virtual");
+        });
+        ui.separator();
+        match self.tab {
+            Tab::Exposures => self.acquisition(ui),
+            Tab::Processing => self.processing(ui),
+            Tab::Virtual => {
+                self.acquisition_header(ui);
+                ui.separator();
+                self.virtual_capture(ui);
+            }
+        }
         if self.options != before {
             self.dirty = self.ready();
             self.auto_fit = self.dirty;
@@ -259,6 +307,7 @@ impl Capture {
             self.start(ui.ctx(), Request::Process);
         }
         if self.ready() && self.job.is_none() {
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Preview fit").clicked() {
                     self.start(ui.ctx(), Request::Process);
@@ -268,6 +317,10 @@ impl Capture {
                 }
             });
         }
+        self.registration_report(ui);
+    }
+
+    fn registration_report(&self, ui: &mut Ui) {
         let Some(r) = &self.result else {
             return;
         };

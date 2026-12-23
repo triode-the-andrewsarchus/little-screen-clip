@@ -1,4 +1,4 @@
-use super::super::{controls::reset_field, polarization::state};
+use super::super::{controls::reset_field, polarization::state, value};
 use super::*;
 use egui::Ui;
 
@@ -41,6 +41,17 @@ impl Part {
                 0.0001,
             );
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Quick axis");
+            for (lbl, deg) in [("0°", 0.), ("45°", 45.), ("90°", 90.)] {
+                if ui
+                    .selectable_label((p.axis_deg - deg).abs() < 0.05, lbl)
+                    .clicked()
+                {
+                    p.axis_deg = deg;
+                }
+            }
+        });
         reset_field(
             ui,
             "Axis from normal",
@@ -52,7 +63,11 @@ impl Part {
         );
         let crystal = *p;
         if let Some([no, ne]) = crystal.material.indices(nm) {
-            ui.monospace(format!("{nm:.1} nm · n_o {no:.5} · n_e {ne:.5}"));
+            value(
+                ui,
+                &format!("Index · {nm:.1} nm"),
+                format!("nₒ {no:.5} · nₑ {ne:.5}"),
+            );
         }
         if let Some(hit) = Contact::new(self, nm, self.axis().push(0.), None)
             && let Some([_, _, e]) = hit.arms(Stokes {
@@ -63,13 +78,17 @@ impl Part {
             })
         {
             let slope = e.direction.xy().dot(&self.tangent()) / e.direction.dot(&hit.normal);
-            ui.label(format!(
-                "At normal incidence · walk-off {:+.3}° · shift {:+.4} mm",
-                slope.atan().to_degrees(),
-                slope * self.thick
-            ));
+            value(
+                ui,
+                "Walk-off (0°)",
+                format!(
+                    "{:+.3}° · shift {:+.4} mm",
+                    slope.atan().to_degrees(),
+                    slope * self.thick
+                ),
+            );
         }
-        ui.weak("Clear uncoated faces in air. Axis in the bench section. Ray views add separated powers. Use the wave train for overlapping modes and internal interference.");
+        ui.weak("Replaces isotropic glass & thin-film coatings. Clear uncoated faces in air; ray views add separated powers.");
         true
     }
 }

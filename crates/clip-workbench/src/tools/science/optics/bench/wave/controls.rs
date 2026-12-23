@@ -192,10 +192,13 @@ impl Lab {
             }
             if relay {
                 self.relay_tabs(ui, s);
-            }
-            if native {
-                ui.selectable_value(&mut self.panel, Pane::Native, "Render")
-                    .on_hover_text("Render at the original photograph size");
+                ui.add_enabled_ui(native, |ui| {
+                    ui.selectable_value(&mut self.panel, Pane::Native, "Render")
+                        .on_hover_text("Render at the original photograph size")
+                        .on_disabled_hover_text(
+                            "Load a Photo or Stokes map input to enable full-resolution rendering.",
+                        );
+                });
             }
         });
         if self.panel != Pane::Design {
@@ -284,27 +287,38 @@ impl Lab {
             ui.separator();
         }
         let offer_patch = s.patch.is_none() && s.coherence() > 0.;
-        let m = &mut s.mask;
-        self.mask_preset(ui, m);
-        if offer_patch {
-            ui.weak("Drag a box in Input to find repeated textures.");
-        }
-        let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
-        mask_fields(ui, m, units);
-        self.mask_presets(ui, s);
-        ui.collapsing("Mask files", |ui| {
-            self.mask_files(ui, s, save);
-        });
-        ui.collapsing("Image mask", |ui| {
-            self.image_controls(ui, s, item, nm, units)
-        });
-        ui.separator();
-        if self.editor.tool == editor::Tool::Plate
-            && (s.image_plate.is_none() || s.image_mask == ImageMask::Off)
-        {
-            self.editor.tool = editor::Tool::Inspect;
-        }
-        self.editor.controls(ui, &mut s.mask, units, false);
+        let preset_name = s.mask.preset.name().to_owned();
+        super::super::section(
+            ui,
+            "wave-mask-section",
+            "Mask & filter",
+            &preset_name,
+            s.mask.preset != Preset::Clear,
+            true,
+            |ui| {
+                let m = &mut s.mask;
+                self.mask_preset(ui, m);
+                if offer_patch {
+                    ui.weak("Drag a box in Input to find repeated textures.");
+                }
+                let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
+                mask_fields(ui, m, units);
+                self.mask_presets(ui, s);
+                ui.collapsing("Mask files", |ui| {
+                    self.mask_files(ui, s, save);
+                });
+                ui.collapsing("Image mask", |ui| {
+                    self.image_controls(ui, s, item, nm, units)
+                });
+                if self.editor.tool == editor::Tool::Plate
+                    && (s.image_plate.is_none() || s.image_mask == ImageMask::Off)
+                {
+                    self.editor.tool = editor::Tool::Inspect;
+                }
+                ui.separator();
+                self.editor.controls(ui, &mut s.mask, units, false);
+            },
+        );
     }
 
     fn light(
@@ -378,9 +392,6 @@ impl Lab {
         if s.input.independent() || s.jones_relay() {
             polarized::controls(ui, s, nm);
         }
-        if !s.input.independent() && (s.coherence() > 0. || s.patch.is_some()) {
-            self.patch_controls(ui, s);
-        }
     }
 
     fn complex_input(&mut self, ui: &mut Ui, nm: f64, s: &mut Settings) {
@@ -409,127 +420,163 @@ impl Lab {
 
     fn sampling(&self, ui: &mut Ui, project: &mut Project) {
         let s = &mut project.wave;
-        ui.strong("Sampling");
-        ui.add_enabled_ui(s.input != Input::Complex, |ui| {
-            if !s.rgb {
-                ui.add(Slider::new(&mut project.nm, 380.0..=780.).text("λ · nm"));
-            }
-            number(
-                ui,
-                "Object width",
-                &mut s.width_mm,
-                0.001..=1000.,
-                " mm",
-                0.01,
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Grid");
-                for n in [64, 128, 256, 512, 1024] {
-                    if ui
-                        .selectable_value(&mut s.samples, n, n.to_string())
-                        .clicked()
-                    {
-                        s.padding = s.padding.min(1024 / n);
+        let summary = format!(
+            "{}² · {:.2} mm · {:.0} nm",
+            s.samples * s.padding,
+            s.width_mm,
+            s.reference_nm(project.nm)
+        );
+        super::super::section(
+            ui,
+            "wave-sampling",
+            "Sampling",
+            &summary,
+            false,
+            false,
+            |ui| {
+                ui.add_enabled_ui(s.input != Input::Complex, |ui| {
+                    if !s.rgb {
+                        ui.add(Slider::new(&mut project.nm, 380.0..=780.).text("λ · nm"));
                     }
+                    number(
+                        ui,
+                        "Object width",
+                        &mut s.width_mm,
+                        0.001..=1000.,
+                        " mm",
+                        0.01,
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Grid");
+                        for n in [64, 128, 256, 512, 1024] {
+                            if ui
+                                .selectable_value(&mut s.samples, n, n.to_string())
+                                .clicked()
+                            {
+                                s.padding = s.padding.min(1024 / n);
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Padding");
+                        for n in [1, 2, 4] {
+                            if s.samples * n <= 1024 {
+                                ui.selectable_value(&mut s.padding, n, format!("{n}×"));
+                            }
+                        }
+                    });
+                });
+                if let Ok(g) = s.grid(s.reference_nm(project.nm)) {
+                    ui.weak(format!(
+                        "{}² FFT · Δx {:.3} µm · Nyquist {:.1} lp/mm",
+                        g.side(),
+                        g.pitch_mm() * 1000.,
+                        0.5 / g.pitch_mm()
+                    ));
                 }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Padding");
-                for n in [1, 2, 4] {
-                    if s.samples * n <= 1024 {
-                        ui.selectable_value(&mut s.padding, n, format!("{n}×"));
-                    }
-                }
-            });
-        });
-        if let Ok(g) = s.grid(s.reference_nm(project.nm)) {
-            ui.weak(format!(
-                "{}² FFT · Δx {:.3} µm · Nyquist {:.1} lp/mm",
-                g.side(),
-                g.pitch_mm() * 1000.,
-                0.5 / g.pitch_mm()
-            ));
-        }
-        ui.collapsing("Display exposure", |ui| {
-            ui.checkbox(&mut s.normalize, "Normalize output peak");
-            ui.add(Slider::new(&mut s.exposure, -8.0..=24.).text("EV"));
-            ui.add(Slider::new(&mut s.log_span, 1.0..=14.).text("Log decades"));
-            ui.weak("Only display images and PNG exports use these settings.");
-        });
+                ui.collapsing("Display exposure", |ui| {
+                    ui.checkbox(&mut s.normalize, "Normalize output peak");
+                    ui.add(Slider::new(&mut s.exposure, -8.0..=24.).text("EV"));
+                    ui.add(Slider::new(&mut s.log_span, 1.0..=14.).text("Log decades"));
+                    ui.weak("Only display images and PNG exports use these settings.");
+                });
+            },
+        );
     }
 
     fn optics(&mut self, ui: &mut Ui, project: &mut Project) {
         let s = &mut project.wave;
-        ui.strong("Relay model");
-        ui.horizontal_wrapped(|ui| {
-            for (v, title) in [
-                (Model::Ideal, "Ideal FFT"),
-                (Model::Fresnel, "Fresnel"),
-                (Model::Angular, "Angular"),
-                (Model::BandLimited, "Band-limited"),
-            ] {
-                ui.selectable_value(&mut s.relay.model, v, title);
-            }
-        });
-        let general = s.relay.model != Model::Ideal;
-        ensemble::controls(ui, s);
-        ui.weak(if general {"Explicit free-space steps through finite paraxial lenses. The mask is at its actual axial position."}
-            else {"Infinite thin lenses at the exact focal distances. The image inverts in both axes."});
+        let model_label = match s.relay.model {
+            Model::Ideal => "Ideal FFT",
+            Model::Fresnel => "Fresnel",
+            Model::Angular => "Angular",
+            Model::BandLimited => "Band-limited",
+        };
         let nm = s.reference_nm(project.nm);
-        ui.label(format!(
-            "Signed magnification {:+.3}×",
-            s.relay.magnification(nm)
-        ));
+        let mag = s.relay.magnification(nm);
+        let general = s.relay.model != Model::Ideal;
+        super::super::section(
+            ui,
+            "wave-relay-model",
+            "Relay model",
+            &format!("{model_label} · {mag:+.2}×"),
+            general,
+            true,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (v, title) in [
+                        (Model::Ideal, "Ideal FFT"),
+                        (Model::Fresnel, "Fresnel"),
+                        (Model::Angular, "Angular"),
+                        (Model::BandLimited, "Band-limited"),
+                    ] {
+                        ui.selectable_value(&mut s.relay.model, v, title);
+                    }
+                });
+                ui.weak(if general {
+                    "Explicit free-space steps through finite paraxial lenses. The mask is at its actual axial position."
+                } else {
+                    "Infinite thin lenses at the exact focal distances. The image inverts in both axes."
+                });
+                ui.label(format!("Signed magnification {mag:+.3}×"));
+            },
+        );
         for (i, l) in s.relay.lenses.iter_mut().enumerate() {
-            ui.push_id(i, |ui| {
-                ui.separator();
-                ui.strong(format!("Lens {}", i + 1));
-                number(
-                    ui,
-                    "Focal length",
-                    &mut l.focal_mm,
-                    0.01..=10000.,
-                    " mm",
-                    0.25,
-                );
-                number(
-                    ui,
-                    "Δf/f per 100 nm",
-                    &mut l.dispersion,
-                    -0.2..=0.2,
-                    "",
-                    0.001,
-                );
-                if general {
+            super::super::section(
+                ui,
+                ("wave-lens", i),
+                &format!("Lens {}", i + 1),
+                &format!("{:.1} mm", l.focal_mm),
+                false,
+                true,
+                |ui| {
                     number(
                         ui,
-                        "Clear radius",
-                        &mut l.radius_mm,
-                        0.001..=5000.,
+                        "Focal length",
+                        &mut l.focal_mm,
+                        0.01..=10000.,
                         " mm",
-                        0.01,
+                        0.25,
                     );
-                    for k in 0..2 {
+                    number(
+                        ui,
+                        "Δf/f per 100 nm",
+                        &mut l.dispersion,
+                        -0.2..=0.2,
+                        "",
+                        0.001,
+                    );
+                    if general {
                         number(
                             ui,
-                            ["Shift X", "Shift Y"][k],
-                            &mut l.center_mm[k],
-                            -100.0..=100.,
+                            "Clear radius",
+                            &mut l.radius_mm,
+                            0.001..=5000.,
                             " mm",
-                            0.001,
+                            0.01,
                         );
-                        number(
-                            ui,
-                            ["Before · Δz", "After · Δz"][k],
-                            &mut l.offsets_mm[k],
-                            -l.focal_mm + 1e-5..=1000.,
-                            " mm",
-                            0.1,
-                        );
+                        for k in 0..2 {
+                            number(
+                                ui,
+                                ["Shift X", "Shift Y"][k],
+                                &mut l.center_mm[k],
+                                -100.0..=100.,
+                                " mm",
+                                0.001,
+                            );
+                            number(
+                                ui,
+                                ["Before · Δz", "After · Δz"][k],
+                                &mut l.offsets_mm[k],
+                                -l.focal_mm + 1e-5..=1000.,
+                                " mm",
+                                0.1,
+                            );
+                        }
+                        aberrations(ui, &mut l.aberration);
                     }
-                    aberrations(ui, &mut l.aberration);
-                }
-            });
+                },
+            );
         }
         if general && ui.button("Balance sampling for lens 1").clicked() {
             let n = (s.samples * s.padding) as f64;

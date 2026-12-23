@@ -320,6 +320,10 @@ impl Path {
 }
 
 impl Preview {
+    pub fn has_trace(&self) -> bool {
+        self.inspection.is_some()
+    }
+
     pub fn detector_panel(&mut self, ui: &mut Ui) -> bool {
         let (Some(inspection), Some(key)) = (&mut self.inspection, &self.key) else {
             return false;

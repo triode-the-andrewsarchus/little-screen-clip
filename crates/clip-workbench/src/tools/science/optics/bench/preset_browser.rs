@@ -27,6 +27,7 @@ pub(super) struct PresetBrowser {
     category: Option<usize>,
     pub active_preset: Option<String>,
     entries: Vec<PresetEntry>,
+    last_frame: u64,
 }
 
 impl Default for PresetBrowser {
@@ -52,6 +53,7 @@ impl Default for PresetBrowser {
             category: None,
             active_preset: None,
             entries,
+            last_frame: 0,
         }
     }
 }
@@ -77,18 +79,23 @@ impl PresetBrowser {
             .collect()
     }
 
-    fn filters(&mut self, ui: &mut Ui) -> (bool, bool) {
-        let mut reset_scroll = false;
+    fn filters(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
+        let frame = ui.ctx().cumulative_pass_nr();
+        let just_opened = self.last_frame == 0 || frame > self.last_frame + 1;
+        self.last_frame = frame;
+        let mut reset_scroll = just_opened;
         let previous_category = self.category;
-        let new_bench = ui
+        let (new_bench, enter_pick) = ui
             .horizontal(|ui| {
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .hint_text(format!("Search {} presets…", self.entries.len()))
                         .desired_width(240.),
                 );
-                reset_scroll = search.changed();
-                if self.query.is_empty() && !ui.ctx().text_edit_focused() {
+                if search.changed() {
+                    reset_scroll = true;
+                }
+                if just_opened && !ui.ctx().text_edit_focused() {
                     search.request_focus();
                 }
                 if !self.query.is_empty() && ui.button("×").on_hover_text("Clear search").clicked()
@@ -96,9 +103,13 @@ impl PresetBrowser {
                     self.query.clear();
                     reset_scroll = true;
                 }
-                ui.button("New bench")
+                let nb = ui
+                    .button("New bench")
                     .on_hover_text("Reset to blank default 3-part bench")
-                    .clicked()
+                    .clicked();
+                let enter =
+                    !self.query.trim().is_empty() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                (nb, enter)
             })
             .inner;
         ui.add_space(4.);
@@ -119,37 +130,48 @@ impl PresetBrowser {
         (
             new_bench,
             reset_scroll || self.category != previous_category,
+            enter_pick,
         )
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Option<Action> {
-        let (new_bench, reset_scroll) = self.filters(ui);
+        let (new_bench, reset_scroll, enter_pick) = self.filters(ui);
         if new_bench {
+            self.query.clear();
             return Some(Action::NewBench);
         }
         ui.separator();
-        let mut action = None;
+        let mut chosen = None;
         let filtered = self.filter();
         if filtered.is_empty() {
             ui.weak("No presets match your filter.");
-            return action;
+            return None;
         }
+        let max_h = (ui.ctx().content_rect().height() * 0.56).clamp(180., 360.);
         let mut list = egui::ScrollArea::vertical().id_salt("preset_browser_list");
         if reset_scroll {
             list = list.vertical_scroll_offset(0.);
         }
+        let first = filtered.first().copied();
         list.auto_shrink([false, true])
-            .max_height(350.)
+            .max_height(max_h)
             .show(ui, |ui| {
                 for entry in filtered {
                     let is_active = self.active_preset.as_deref() == Some(entry.name);
-                    let stroke = if is_active {
+                    let hover_id = ui.scope_id().with((entry.group, entry.index));
+                    let prev_hover = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(hover_id))
+                        .unwrap_or(false);
+                    let stroke = if is_active || prev_hover {
                         Stroke::new(1.2, accent(ui))
                     } else {
                         Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
                     };
                     let fill = if is_active {
                         accent(ui).gamma_multiply(0.12)
+                    } else if prev_hover {
+                        ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.65)
                     } else {
                         Color32::TRANSPARENT
                     };
@@ -183,17 +205,22 @@ impl PresetBrowser {
                         .response
                         .interact(egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(hover_id, resp.hovered()));
                     if resp.clicked() {
-                        action = Some(Action::Load {
-                            group: entry.group,
-                            index: entry.index,
-                            name: entry.name,
-                            project: Box::new(presets::make(entry.group, entry.index)),
-                        });
+                        chosen = Some(entry);
                     }
                 }
             });
-        action
+        let entry = chosen.or(first.filter(|_| enter_pick))?;
+        let action = Action::Load {
+            group: entry.group,
+            index: entry.index,
+            name: entry.name,
+            project: Box::new(presets::make(entry.group, entry.index)),
+        };
+        self.query.clear();
+        Some(action)
     }
 }
 

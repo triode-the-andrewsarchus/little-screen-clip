@@ -12,7 +12,7 @@ pub(super) fn panels(
     labels: [&str; 3],
     mut show: impl FnMut(&mut Ui, usize),
 ) {
-    if ui.available_width() >= 876. {
+    if ui.available_width() >= 780. {
         ui.columns(3, |cols| {
             for (i, col) in cols.iter_mut().enumerate() {
                 show(col, i);

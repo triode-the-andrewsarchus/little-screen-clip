@@ -95,7 +95,7 @@ impl Settings {
             && (0.0..=500.).contains(&self.span)
             && (0.0..=1.).contains(&self.focus)
     }
-    pub fn controls(&mut self, ui: &mut Ui) {
+    pub fn pupil_controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
         ui.horizontal(|ui| {
             let (sil, _) = ui.allocate_exact_size(egui::vec2(52., 52.), egui::Sense::hover());
@@ -179,6 +179,10 @@ impl Settings {
                 ui.selectable_value(&mut self.rays, n, n.to_string());
             }
         });
+    }
+
+    pub fn depth_controls(&mut self, ui: &mut Ui) {
+        let d = Self::default();
         ui.checkbox(&mut self.depth, "Depth from photo · DA3");
         if self.depth {
             reset_field(

@@ -1,7 +1,8 @@
 //! Project the source texture and reference lines through the same radial map.
 //! Separate additive RGB passes preserve texture detail as the lens is dragged.
+use super::bench::{reset_drag, section};
 use super::{CHANNELS, Optics};
-use crate::tools::view::{number_size, value_slider};
+use crate::tools::view::value_slider;
 use crate::tools::{
     art::{ImageInput, ImageReference},
     history,
@@ -62,24 +63,15 @@ impl Optics {
             self.photo.input.open(ctx, path);
         }
     }
-    pub(super) fn save_photo(&mut self, ui: &mut Ui) {
-        let photo = &self.photo;
-        if let Some(a) = &photo.input.art {
-            let source = a.full.clone();
-            let lens = photo.lens;
-            self.export
-                .png_export(ui, "lens.png", move |cancel| lens.render(&source, cancel));
-        }
-    }
-
     pub(super) fn distortion(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, height: f32) {
+        self.photo.poll_input(ui);
+        let width = (ui.available_width() * 0.28).clamp(306., 387.);
         let photo = &mut self.photo;
-        photo.poll_input(ui);
-        let width = (ui.available_width() * 0.27).clamp(296., 387.);
+        let export = &mut self.export;
         layout::split(ui, height, width, |sidebar, canvas| {
             photo.controls(sidebar);
             photo.input.show(canvas, item);
-            photo.viewer(canvas);
+            photo.viewer(canvas, export);
         });
     }
 }
@@ -106,20 +98,10 @@ impl Photo {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            history(ui, &mut self.undo, &mut self.lens);
-            if ui.button("Reset").clicked() {
-                self.lens = RadialLens::default();
-            }
-        });
-        ui.add_space(3.);
-        ui.spacing_mut().item_spacing.y = 3.;
-        ui.strong("Distortion");
-        let l = &mut self.lens;
+    fn distortion_presets(ui: &mut Ui, l: &mut RadialLens) {
         ui.scope(|ui| {
-            ui.spacing_mut().button_padding.x = 5.;
-            ui.spacing_mut().item_spacing.x = 2.;
+            ui.spacing_mut().button_padding.x = 6.;
+            ui.spacing_mut().item_spacing.x = 3.;
             ui.horizontal_wrapped(|ui| {
                 for (name, k1, k2) in [
                     ("Straight", 0., 0.),
@@ -127,68 +109,115 @@ impl Photo {
                     ("Pincushion", 0.16, 0.),
                     ("Mustache", -0.18, 0.21),
                 ] {
-                    if ui
-                        .selectable_label((l.k1, l.k2) == (k1, k2), name)
-                        .clicked()
-                    {
+                    let selected =
+                        (l.k1, l.k2) == (k1, k2) && (name != "Straight" || l.lateral == 0.);
+                    if ui.selectable_label(selected, name).clicked() {
                         l.k1 = k1;
                         l.k2 = k2;
+                        if name == "Straight" {
+                            l.lateral = 0.;
+                        }
                     }
                 }
             });
         });
-        ui.spacing_mut().slider_width = (ui.available_width() - 101.).max(80.);
-        let mut slider = |name: &str, v: &mut f32, default, range| {
-            ui.label(name);
-            value_slider(ui, "−8.888", v, default, |val| {
-                egui::Slider::new(val, range)
-                    .fixed_decimals(3)
-                    .step_by(0.001)
-            });
-        };
-        slider("Radial k₁", &mut l.k1, 0., -0.45..=0.45);
-        slider("Radial k₂", &mut l.k2, 0., -0.25..=0.25);
-        slider("Lateral color", &mut l.lateral, 0., -0.06..=0.06);
-        slider("Image scale", &mut l.scale, 1., 0.6..=1.7);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Optical center");
-            if ui.button("Recenter").clicked() {
-                l.center = [0.5; 2];
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (axis, v) in ["X", "Y"].into_iter().zip(&mut l.center) {
-                let mut percent = *v * 100.;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut percent)
-                            .min_size(number_size(ui, "X  888.8%"))
-                            .speed(0.1)
-                            .range(0.0..=100.)
-                            .prefix(format!("{axis}  "))
-                            .suffix("%")
-                            .max_decimals(1),
-                    )
-                    .changed()
-                {
-                    *v = percent / 100.;
-                }
-            }
-        });
-        ui.separator();
-        if l.invertible() {
-            let delta = 100. * (l.k1 + l.k2);
-            ui.strong(format!("Corner shift    {delta:+.1}%"))
-                .on_hover_text("At the farthest corner, before image scaling.");
-            ui.weak("Lateral color shifts red and blue in opposite directions.");
-        } else {
-            ui.strong("Folded edges clipped");
-            ui.weak("The inner image is preserved. Uncovered pixels export as transparent.");
-        }
-        ui.monospace("r′ = r (1 + k₁r² + k₂r⁴)");
     }
 
-    fn viewer(&mut self, ui: &mut Ui) {
+    fn controls(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            history(ui, &mut self.undo, &mut self.lens);
+            if ui.button("Reset").clicked() {
+                self.lens = RadialLens::default();
+            }
+        });
+        ui.add_space(4.);
+        ui.spacing_mut().item_spacing.y = 5.;
+        let l = &mut self.lens;
+        let dist_dirty = l.k1 != 0. || l.k2 != 0. || l.lateral != 0. || (l.scale - 1.).abs() > 1e-6;
+        section(
+            ui,
+            "optics-photo-distortion",
+            "Distortion",
+            &format!("k₁ {:+.2} · k₂ {:+.2}", l.k1, l.k2),
+            dist_dirty,
+            true,
+            |ui| {
+                Self::distortion_presets(ui, l);
+                ui.spacing_mut().slider_width = (ui.available_width() - 96.).max(90.);
+                let mut slider = |name: &str, v: &mut f32, default, range| {
+                    ui.label(name);
+                    value_slider(ui, "−8.888", v, default, |val| {
+                        egui::Slider::new(val, range)
+                            .fixed_decimals(3)
+                            .step_by(0.001)
+                    });
+                };
+                slider("Radial k₁", &mut l.k1, 0., -0.45..=0.45);
+                slider("Radial k₂", &mut l.k2, 0., -0.25..=0.25);
+                slider("Lateral color", &mut l.lateral, 0., -0.06..=0.06);
+                slider("Image scale", &mut l.scale, 1., 0.6..=1.7);
+            },
+        );
+        let center_dirty = (l.center[0] - 0.5).abs() > 1e-4 || (l.center[1] - 0.5).abs() > 1e-4;
+        section(
+            ui,
+            "optics-photo-center",
+            "Optical center",
+            &format!("{:.1}%, {:.1}%", l.center[0] * 100., l.center[1] * 100.),
+            center_dirty,
+            true,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (axis, v) in ["X", "Y"].into_iter().zip(&mut l.center) {
+                        let mut percent = *v * 100.;
+                        if reset_drag(ui, axis, &mut percent, 50.0, |dv| {
+                            dv.speed(0.1).range(0.0..=100.).suffix("%").max_decimals(1)
+                        })
+                        .changed()
+                        {
+                            *v = percent / 100.;
+                        }
+                    }
+                    if ui.button("Recenter").clicked() {
+                        l.center = [0.5; 2];
+                    }
+                });
+                ui.weak(if self.view.zoom > 1. {
+                    "Zoomed >100%: canvas drag pans view (fit to 100% to drag center)"
+                } else {
+                    "Canvas drag moves center · double-click canvas recenters"
+                });
+            },
+        );
+        section(
+            ui,
+            "optics-photo-diag",
+            "Diagnostics",
+            if l.invertible() {
+                "Invertible"
+            } else {
+                "Edges clipped"
+            },
+            false,
+            true,
+            |ui| {
+                if l.invertible() {
+                    let delta = 100. * (l.k1 + l.k2);
+                    ui.strong(format!("Corner shift    {delta:+.1}%"))
+                        .on_hover_text("At the farthest corner, before image scaling.");
+                    ui.weak("Lateral color shifts red and blue in opposite directions.");
+                } else {
+                    ui.strong("Folded edges clipped");
+                    ui.weak(
+                        "The inner image is preserved. Uncovered pixels export as transparent.",
+                    );
+                }
+                ui.monospace("r′ = r (1 + k₁r² + k₂r⁴)");
+            },
+        );
+    }
+
+    fn viewer(&mut self, ui: &mut Ui, export: &mut crate::tools::art::ToolExport) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.mode, Mode::Photo, "Photo");
             ui.selectable_value(&mut self.mode, Mode::Split, "Split");
@@ -202,6 +231,13 @@ impl Photo {
                 self.view.fit();
             }
             ui.weak(format!("{:.0}%", self.view.zoom * 100.));
+            if let Some(a) = &self.input.art {
+                ui.separator();
+                let source = a.full.clone();
+                let lens = self.lens;
+                export.png_export(ui, "lens.png", move |cancel| lens.render(&source, cancel));
+                export.export_status(ui, &["png"]);
+            }
         });
         let available = (ui.clip_rect().bottom() - ui.cursor().top() - 36.).max(180.);
         let size = vec2(ui.available_width(), available);

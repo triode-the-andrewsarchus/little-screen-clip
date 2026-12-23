@@ -207,3 +207,26 @@ fn photo_radiance_profile_weights_launch_angles_and_keeps_normal_power() {
     assert_eq!(at(&source, 0.), reference);
     assert!((at(&source, 1.) - 0.25 * reference).abs() < 1e-9);
 }
+
+#[test]
+fn painted_mode_resets_incompatible_brush_even_when_collapsed() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let d = Design {
+        mode: Mode::Rendered,
+        ..Default::default()
+    };
+    let mut e = Editor::default();
+    e.brush.paint = Paint::Material(true);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(380., 2700.))
+        .build_ui_state(
+            |ui, (e, d, photo): &mut (Editor, Design, ImageInput)| e.controls(ui, d, photo, None),
+            (e, d, ImageInput::default()),
+        );
+    h.get_by_label("Paint on the image").click();
+    h.run_steps(3);
+    h.get_by_label("Painted").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.mode, Mode::Painted);
+    assert!(matches!(h.state().0.brush.paint, Paint::State(_)));
+}

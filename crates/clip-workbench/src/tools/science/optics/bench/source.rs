@@ -107,10 +107,8 @@ impl Editor {
         can_apply: bool,
         save: &mut ToolExport,
     ) -> Option<(super::capture::ResultImage, bool)> {
-        ui.horizontal_wrapped(|ui| {
-            if super::back_to_bench(ui) {
-                self.close();
-            }
+        let mut applied = None;
+        let back = super::controls::studio_header(ui, "Photo source studio", None, |ui| {
             if crate::tools::history(ui, &mut self.undo, d) {
                 self.brush.active = None;
             }
@@ -120,12 +118,20 @@ impl Editor {
                 .on_hover_text("Use this floating Stokes map for all photo emitters.")
                 .clicked()
             {
-                return self.pipeline.shown.as_ref().map(|p| (p.result.clone(),false));
+                applied = self
+                    .pipeline
+                    .shown
+                    .as_ref()
+                    .map(|p| (p.result.clone(), false));
             }
-            if ui.add_enabled(ready && can_apply,egui::Button::new("Use in 4f"))
-                .on_hover_text("Enter the ideal 4f relay with independent Stokes emitters. The mask stays in place.")
-                .clicked() {
-                return self.pipeline.shown.as_ref().map(|p| (p.result.clone(),true));
+            if ui
+                .add_enabled(ready && can_apply, egui::Button::new("Use in 4f"))
+                .on_hover_text(
+                    "Enter the ideal 4f relay with independent Stokes emitters. The mask stays in place.",
+                )
+                .clicked()
+            {
+                applied = self.pipeline.shown.as_ref().map(|p| (p.result.clone(), true));
             }
             if let Some(p) = &self.pipeline.shown {
                 let [w, h] = p.result.map.size;
@@ -147,7 +153,7 @@ impl Editor {
                 }
                 ui.add_enabled_ui(ready, |ui| {
                     let map = p.result.map.clone();
-                    map.exchange(ui,save,"source.lscstokes");
+                    map.exchange(ui, save, "source.lscstokes");
                 });
             }
             if self.pipeline.busy() {
@@ -160,9 +166,11 @@ impl Editor {
                     self.pipeline.cancel();
                 }
             }
-            None
-        })
-        .inner
+        });
+        if back {
+            self.close();
+        }
+        applied
     }
 
     fn close(&mut self) {

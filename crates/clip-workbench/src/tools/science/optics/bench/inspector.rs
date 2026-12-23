@@ -1,83 +1,90 @@
 mod stress;
-use super::controls::{reset_field, reset_slider, slider_double_clicked};
+use super::controls::{reset_drag, reset_field, reset_slider, section, slider_double_clicked};
 use super::*;
-
-fn drawer(
-    ui: &mut Ui,
-    id: &str,
-    title: &str,
-    active: bool,
-    default_open: bool,
-    body: impl FnOnce(&mut Ui),
-) {
-    let mut job = egui::text::LayoutJob::default();
-    if active {
-        job.append(
-            "● ",
-            0.0,
-            egui::TextFormat::simple(
-                egui::TextStyle::Body.resolve(ui.style()),
-                crate::tools::science::accent(ui),
-            ),
-        );
-    }
-    job.append(
-        title,
-        0.0,
-        egui::TextFormat::simple(
-            egui::TextStyle::Body.resolve(ui.style()),
-            ui.visuals().strong_text_color(),
-        ),
-    );
-    egui::CollapsingHeader::new(job)
-        .id_salt(id)
-        .default_open(default_open)
-        .show(ui, body);
-}
 
 impl Bench {
     fn imaging_controls(&mut self, ui: &mut Ui) {
-        use imaging::Page;
-        let page = self.page;
-        let full_rgb = self.project.rgb;
-        let mut enable_rgb = false;
         let settings = &mut self.project.imaging;
-        if page == Page::Ghosts {
-            let stray_active = settings.stray.active
-                || settings.stray.only.is_some()
-                || settings.stray.scatter > 0.
-                || settings.stray.barrel > 0.;
-            drawer(
-                ui,
-                "drawer_ghosts",
-                "Stray light",
-                stray_active,
-                true,
-                |ui| {
-                    settings.stray.controls(ui);
-                },
-            );
-        }
-        let pupil_active =
-            settings.blades > 0 || settings.squeeze < 1. || settings.depth || settings.rays != 48;
-        drawer(
+        let pupil_active = settings.blades > 0 || settings.squeeze < 1. || settings.rays != 48;
+        section(
             ui,
             "drawer_pupil",
             "Pupil & bokeh",
+            &format!(
+                "{} · {} rays",
+                if settings.blades == 0 {
+                    "Round".to_owned()
+                } else {
+                    format!("{} blades", settings.blades)
+                },
+                settings.rays
+            ),
             pupil_active,
-            page != Page::Ghosts,
-            |ui| settings.controls(ui),
+            true,
+            |ui| settings.pupil_controls(ui),
         );
+        section(
+            ui,
+            "drawer_depth",
+            "Depth from photo · DA3",
+            &if settings.depth {
+                format!("{:.0} mm span", settings.span)
+            } else {
+                "Off".to_owned()
+            },
+            settings.depth,
+            settings.depth,
+            |ui| settings.depth_controls(ui),
+        );
+        self.spectrum_controls(ui);
+        let settings = &mut self.project.imaging;
+        section(
+            ui,
+            "drawer_camera",
+            "Camera & sensor",
+            if settings.camera.active {
+                "Active"
+            } else {
+                "Off"
+            },
+            settings.camera.active,
+            false,
+            |ui| settings.camera.controls(ui),
+        );
+        let stray_active = settings.stray.active
+            || settings.stray.only.is_some()
+            || settings.stray.scatter > 0.
+            || settings.stray.barrel > 0.;
+        section(
+            ui,
+            "drawer_ghosts",
+            "Stray light",
+            &if stray_active {
+                format!("{:.0}×", settings.stray.boost)
+            } else {
+                "Off".to_owned()
+            },
+            stray_active,
+            self.page == imaging::Page::Ghosts,
+            |ui| settings.stray.controls(ui),
+        );
+    }
+
+    fn spectrum_controls(&mut self, ui: &mut Ui) {
+        let settings = &mut self.project.imaging;
+        let full_rgb = self.project.rgb;
+        let mut enable_rgb = false;
         let selected_curve_active = self
             .project
             .scene
             .get(self.selected)
             .is_some_and(|p| p.light.spectral || p.light.curve != imaging::Curve::default());
         let spectrum_active = settings.spectrum != Default::default() || selected_curve_active;
-        drawer(
+        section(
             ui,
             "drawer_spectrum",
             "Spectrum",
+            if spectrum_active { "Custom" } else { "Default" },
             spectrum_active,
             false,
             |ui| {
@@ -91,12 +98,9 @@ impl Bench {
                     {
                         ui.weak(format!("{}   {}", self.selected + 1, p.name()));
                         if p.light.spectral {
-                            ui.weak("Edit the spectrum in the component controls below.");
+                            ui.weak("Edit the spectrum on the Part tab.");
                         } else if ui.button("Enable custom spectrum on this part").clicked() {
-                            if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
-                                p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
-                            }
-                            p.light.spectral = true;
+                            enable_spectrum(p);
                             enable_rgb = true;
                         }
                         if p.light.curve != imaging::Curve::default() {
@@ -111,15 +115,6 @@ impl Bench {
         if enable_rgb {
             self.project.rgb = true;
         }
-        drawer(
-            ui,
-            "drawer_camera",
-            "Camera & sensor",
-            settings.camera.active,
-            false,
-            |ui| settings.camera.controls(ui),
-        );
-        ui.separator();
     }
 
     fn coating_controls(&mut self, ui: &mut Ui, nm: f64) {
@@ -135,14 +130,15 @@ impl Bench {
         let active = p.film != imaging::Stack::default();
         let mut copy = false;
         let mut wavelength = None;
-        drawer(
+        let summary = if active { "Coated" } else { "Bare" };
+        section(
             ui,
-            "drawer_films",
+            ("drawer_films", selected),
             "Thin films",
+            summary,
             active,
             self.page == imaging::Page::Ghosts,
             |ui| {
-                ui.weak(format!("{}  {}", selected + 1, p.name()));
                 let mut stack = p.film;
                 (copy, wavelength) = ui.push_id(selected, |ui| stack.controls(ui, p, nm)).inner;
                 p.film = stack;
@@ -161,25 +157,106 @@ impl Bench {
             }
         }
     }
+
+    fn has_active_trace(&self) -> bool {
+        self.preview.has_trace()
+            || (self.page == imaging::Page::Diagram && self.ray_inspector.target.is_some())
+    }
+
     pub fn inspector(&mut self, ui: &mut Ui) {
-        if !self.preview.detector_panel(ui) && self.page == imaging::Page::Diagram {
-            self.ray_inspector.show(ui, &mut self.project.scene);
+        let tracing = self.has_active_trace();
+        if tracing && !self.was_tracing {
+            self.inspector_tab = InspectorTab::Trace;
+        } else if !tracing && self.was_tracing && self.inspector_tab == InspectorTab::Trace {
+            self.inspector_tab = InspectorTab::Part;
         }
-        if self.project.imaging.active {
-            self.imaging_controls(ui);
+        self.was_tracing = tracing;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.inspector_tab, InspectorTab::Part, "Part");
+            ui.selectable_value(&mut self.inspector_tab, InspectorTab::Bench, "Bench");
+            if tracing {
+                ui.selectable_value(&mut self.inspector_tab, InspectorTab::Trace, "Trace · on");
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Clear active trace")
+                    .clicked()
+                {
+                    self.preview.unpin_detector();
+                    self.ray_inspector.target = None;
+                    self.inspector_tab = InspectorTab::Part;
+                }
+            }
+        });
+        ui.separator();
+        ui.spacing_mut().item_spacing.y = 6.;
+
+        match self.inspector_tab {
+            InspectorTab::Part => self.selected_controls(ui),
+            InspectorTab::Bench => {
+                self.trace_settings(ui);
+                self.paraxial_report(ui);
+                if self.project.imaging.active {
+                    self.imaging_controls(ui);
+                }
+            }
+            InspectorTab::Trace => {
+                if !self.preview.detector_panel(ui) && self.page == imaging::Page::Diagram {
+                    self.ray_inspector.show(ui, &mut self.project.scene);
+                }
+                if !self.has_active_trace() {
+                    self.inspector_tab = InspectorTab::Part;
+                    ui.weak("Click a ray or plate pixel to inspect it. Ctrl-click a component to trace its surface.");
+                }
+            }
         }
-        self.selected_controls(ui);
-        self.trace_settings(ui);
-        self.paraxial_report(ui);
     }
 
     fn selected_controls(&mut self, ui: &mut Ui) {
         let count = self.project.scene.len();
+        if count == 0 {
+            ui.weak("Add a component from the top bar to begin.");
+            return;
+        }
+        let current_label = self
+            .project
+            .scene
+            .get(self.selected)
+            .map(|p| format!("{} · {}", self.selected + 1, p.name()))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(count > 1, egui::Button::new("<").small())
+                .on_hover_text("Previous part (Shift+Tab)")
+                .clicked()
+            {
+                self.selected = (self.selected + count - 1) % count;
+            }
+            egui::ComboBox::from_id_salt("bench-part-selector")
+                .width((ui.available_width() - 56.).max(120.))
+                .selected_text(current_label)
+                .show_ui(ui, |ui| {
+                    for (idx, part) in self.project.scene.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.selected,
+                            idx,
+                            format!("{} · {}", idx + 1, part.name()),
+                        );
+                    }
+                })
+                .response
+                .accessible_name("Selected component");
+            if ui
+                .add_enabled(count > 1, egui::Button::new(">").small())
+                .on_hover_text("Next part (Tab)")
+                .clicked()
+            {
+                self.selected = (self.selected + 1) % count;
+            }
+        });
         let Some(p) = self.project.scene.get_mut(self.selected) else {
             return;
         };
-        ui.strong(format!("{}  {}", self.selected + 1, p.name()))
-            .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
         let (duplicate, remove) = ui
             .horizontal_wrapped(|ui| {
                 let duplicate = ui
@@ -209,8 +286,6 @@ impl Bench {
         } else {
             self.project.nm
         };
-        ui.separator();
-        self.coating_controls(ui, nm);
         self.edit_selection(ui, nm);
     }
 
@@ -220,144 +295,197 @@ impl Bench {
             .source()
             .and_then(|s| s.map)
             .map(|m| m.source_name());
-        let Some(p) = self.project.scene.get_mut(self.selected) else {
+        let selected = self.selected;
+        let Some(p) = self.project.scene.get_mut(selected) else {
             return;
         };
         let start = p.pos;
         let mut enable_rgb = false;
         let probe = p.kind == Probe;
-        ui.push_id((self.selected, p.name()), |ui| {
-            if p.kind == Source {
-                ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
-            }
-            let mirror = p.reflector();
-            if mirror || p.kind == Diffuser || p.coatable() {
-                ui.collapsing("Surface finish", |ui| {
-                    p.finish.controls(ui, mirror, p.kind == Diffuser);
-                    if mirror && p.finish.metal {
-                        material::constants(
-                            ui,
-                            material::Medium::Opaque,
-                            &mut p.spectra.bulk[0],
-                            nm,
-                        );
-                        if p.spectra.bulk[0].is_none() {
-                            p.finish.bands(ui);
-                        }
-                    }
-                });
-            }
-            properties(ui, p, nm, source, &mut enable_rgb);
-            ui.horizontal(|ui| {
-                super::controls::reset_drag(ui, "Move group", &mut p.group, 0, |v| {
-                    v.range(0..=32).custom_formatter(|v, _| {
-                        if v == 0. {
-                            "None".to_owned()
-                        } else {
-                            format!("{}", v as u8)
-                        }
-                    })
-                })
-                .on_hover_text(
-                    "Components with the same nonzero number move together. Double-click to type.",
+        let mirror = p.reflector();
+        let show_limits = p.kind == Source;
+        let show_finish = mirror || p.kind == Diffuser || p.coatable();
+        ui.push_id((selected, p.name()), |ui| {
+            let mut defaults = Part::new(p.kind, p.pos.x);
+            defaults.emission = p.emission;
+            transform_controls(ui, p, &defaults, selected);
+            section(
+                ui,
+                ("optics_geom", selected),
+                "Optics & geometry",
+                p.name(),
+                false,
+                true,
+                |ui| {
+                    properties(ui, p, nm, source, &mut enable_rgb);
+                },
+            );
+            if p.refractive() {
+                let mat_dirty =
+                    p.index_offset != 0. || p.crystal.is_some() || p.glass != defaults.glass;
+                let mat_summary = if p.crystal.is_some() {
+                    "Crystal".to_owned()
+                } else {
+                    format!("n {:.4}", p.ior(nm))
+                };
+                section(
+                    ui,
+                    ("material", selected),
+                    "Material & color",
+                    &mat_summary,
+                    mat_dirty,
+                    true,
+                    |ui| {
+                        material(ui, p, &defaults, nm, &mut enable_rgb);
+                    },
                 );
-            });
+            }
+            if show_finish {
+                finish_controls(ui, p, selected, nm, mirror);
+            }
+            if show_limits {
+                section(
+                    ui,
+                    ("limits", selected),
+                    "Fresnel paths & limits",
+                    "",
+                    false,
+                    false,
+                    |ui| p.limits.controls(ui),
+                );
+            }
         });
         if p.pos != start {
             let target = std::mem::replace(&mut p.pos, start);
-            self.project.move_component(self.selected, target);
+            self.project.move_component(selected, target);
         }
         self.project.rgb |= enable_rgb;
         if probe {
             self.probe_readout(ui, nm);
         }
+        self.coating_controls(ui, nm);
     }
 
     fn probe_readout(&self, ui: &mut Ui, nm: f64) {
-        ui.separator();
-        ui.strong("Beam probe readout");
         let traced = self.project.traced_scene();
-        let Some(r) = super::probe::measure(
+        let probe_res = super::probe::measure(
             &traced,
             self.selected,
             nm,
             self.project.rgb,
             self.project.count,
-        )
-        .filter(|r| r.hits > 0) else {
-            ui.weak("No rays currently cross this probe line.");
-            return;
-        };
-        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
-        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
-        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
-        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
-        if self.project.rgb {
-            value(
-                ui,
-                "RGB mix",
-                format!(
-                    "{:.0}% / {:.0}% / {:.0}%",
-                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
-                ),
-            );
-        }
+        );
+        let summary = probe_res
+            .as_ref()
+            .filter(|r| r.hits > 0)
+            .map(|r| format!("{:.1} mm · {:.0}%", r.width_mm, r.flux_pct))
+            .unwrap_or_else(|| "No rays".to_owned());
+        section(
+            ui,
+            ("probe-readout", self.selected),
+            "Beam probe readout",
+            &summary,
+            false,
+            true,
+            |ui| {
+                let Some(r) = probe_res.filter(|r| r.hits > 0) else {
+                    ui.weak("No rays currently cross this probe line.");
+                    return;
+                };
+                value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
+                value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
+                value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
+                value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
+                if self.project.rgb {
+                    value(
+                        ui,
+                        "RGB mix",
+                        format!(
+                            "{:.0}% / {:.0}% / {:.0}%",
+                            r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
+                        ),
+                    );
+                }
+            },
+        );
     }
     fn trace_settings(&mut self, ui: &mut Ui) {
-        ui.separator();
         let has_spectral = spectrum::uses_spectral(&self.project.scene);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.project.rgb,
-                true,
-                if has_spectral {
-                    "RGB / Spectrum"
-                } else {
-                    "RGB"
-                },
-            );
-            ui.selectable_value(&mut self.project.rgb, false, "Single wavelength");
-        });
-        if has_spectral && !self.project.rgb {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "Single-λ traces one wavelength only.",
-                );
-                if ui.small_button("Switch to RGB / Spectrum").clicked() {
-                    self.project.rgb = true;
+        let summary = if self.project.rgb {
+            format!("RGB · {} rays", 2 * self.project.count + 1)
+        } else {
+            format!(
+                "{:.0} nm · {} rays",
+                self.project.nm,
+                2 * self.project.count + 1
+            )
+        };
+        section(
+            ui,
+            "bench-ray-trace",
+            "Ray tracing",
+            &summary,
+            !self.project.rgb || self.project.count != 3,
+            true,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.project.rgb,
+                        true,
+                        if has_spectral {
+                            "RGB / Spectrum"
+                        } else {
+                            "RGB"
+                        },
+                    );
+                    ui.selectable_value(&mut self.project.rgb, false, "Single wavelength");
+                });
+                if has_spectral && !self.project.rgb {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            "Single-λ traces one wavelength only.",
+                        );
+                        if ui.small_button("Switch to RGB / Spectrum").clicked() {
+                            self.project.rgb = true;
+                        }
+                    });
                 }
-            });
-        }
-        if !self.project.rgb {
-            reset_field(
-                ui,
-                "Wavelength",
-                &mut self.project.nm,
-                550.,
-                380.0..=780.,
-                "nm",
-                1.,
-            );
-        }
-        let rays_resp = ui.add(
-            egui::Slider::new(&mut self.project.count, 2..=20)
-                .custom_formatter(|n, _| format!("{}", 2 * n as usize + 1))
-                .custom_parser(|text| text.parse::<usize>().ok().map(|n| (n / 2) as f64))
-                .text("Rays per fan"),
+                if !self.project.rgb {
+                    reset_field(
+                        ui,
+                        "Wavelength",
+                        &mut self.project.nm,
+                        550.,
+                        380.0..=780.,
+                        "nm",
+                        1.,
+                    );
+                }
+                let rays_resp = ui.add(
+                    egui::Slider::new(&mut self.project.count, 2..=20)
+                        .custom_formatter(|n, _| format!("{}", 2 * n as usize + 1))
+                        .custom_parser(|text| text.parse::<usize>().ok().map(|n| (n / 2) as f64))
+                        .text("Rays per fan"),
+                );
+                if slider_double_clicked(ui, &rays_resp) {
+                    self.project.count = 3;
+                }
+                if self.project.count != 3 {
+                    rays_resp.on_hover_text("Double-click to reset (7 rays)");
+                }
+            },
         );
-        if slider_double_clicked(ui, &rays_resp) {
-            self.project.count = 3;
-        }
-        if self.project.count != 3 {
-            rays_resp.on_hover_text("Double-click to reset (7 rays)");
-        }
         let env_active = (self.project.temp_c - 20.0).abs() > 1e-3
             || (self.project.pressure_kpa - 101.325).abs() > 1e-3;
-        drawer(
+        section(
             ui,
             "drawer_env",
             "Environment · Edlén air",
+            &format!(
+                "{:.0} °C · {:.1} kPa",
+                self.project.temp_c, self.project.pressure_kpa
+            ),
             env_active,
             false,
             |ui| {
@@ -401,12 +529,17 @@ impl Bench {
             self.project.nm
         };
         if let Some(report) = super::paraxial::analyze(&traced_scene, paraxial_nm) {
-            drawer(
+            let efl_text = report
+                .efl
+                .map(|x| format!("EFL {x:.1} mm"))
+                .unwrap_or_else(|| "Afocal".to_owned());
+            section(
                 ui,
                 "drawer_paraxial",
                 "Paraxial ABCD specs",
+                &efl_text,
                 false,
-                false,
+                true,
                 |ui| {
                     let fmt_opt = |v: Option<f64>, unit: &str| {
                         v.map(|x| format!("{x:.2}{unit}"))
@@ -433,20 +566,154 @@ impl Bench {
         }
     }
 }
+fn transform_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, selected: usize) {
+    let xform_dirty = p.pos.y != 0.
+        || (p.angle - defaults.angle).abs() > 1e-6
+        || (p.half - defaults.half).abs() > 1e-6
+        || p.group != 0;
+    section(
+        ui,
+        ("xform", selected),
+        "Transform & aperture",
+        &format!("X {:.1} · Tilt {:.1}°", p.pos.x, p.angle),
+        xform_dirty,
+        true,
+        |ui| {
+            reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
+            reset_field(ui, "Y", &mut p.pos.y, 0., -10000.0..=10000., "mm", 0.5);
+            reset_field(
+                ui,
+                "Tilt",
+                &mut p.angle,
+                defaults.angle,
+                -180.0..=180.,
+                "°",
+                0.5,
+            );
+            if !matches!(p.kind, GlassShape)
+                && !(p.kind == Source
+                    && matches!(p.emission, Emission::Point | Emission::SingleRay))
+            {
+                let min_half = p.min_half();
+                reset_field(
+                    ui,
+                    if p.kind == Stop {
+                        "Opening radius"
+                    } else {
+                        "Half height"
+                    },
+                    &mut p.half,
+                    defaults.half,
+                    min_half..=500.,
+                    "mm",
+                    0.2,
+                );
+            }
+            if matches!(p.kind, Thick | Slab | Grin | Fresnel) {
+                reset_field(
+                    ui,
+                    "Center thickness",
+                    &mut p.thick,
+                    defaults.thick,
+                    1.0..=200.,
+                    "mm",
+                    0.2,
+                );
+            }
+            ui.horizontal(|ui| {
+                reset_drag(ui, "Move group", &mut p.group, 0, |v| {
+                    v.range(0..=32).custom_formatter(|v, _| {
+                        if v == 0. {
+                            "None".to_owned()
+                        } else {
+                            format!("{}", v as u8)
+                        }
+                    })
+                })
+                .on_hover_text(
+                    "Components with the same nonzero number move together. Double-click to type.",
+                );
+            });
+        },
+    );
+}
+
+fn finish_controls(ui: &mut Ui, p: &mut Part, selected: usize, nm: f64, mirror: bool) {
+    let finish_dirty = p.finish.roughness > 0. || p.finish.metal;
+    section(
+        ui,
+        ("finish", selected),
+        "Surface finish",
+        if p.finish.metal {
+            "Metallic"
+        } else {
+            "Polished"
+        },
+        finish_dirty,
+        false,
+        |ui| {
+            p.finish.controls(ui, mirror, p.kind == Diffuser);
+            if mirror && p.finish.metal {
+                material::constants(ui, material::Medium::Opaque, &mut p.spectra.bulk[0], nm);
+                if p.spectra.bulk[0].is_none() {
+                    p.finish.bands(ui);
+                }
+            }
+        },
+    );
+}
+
+fn enable_spectrum(p: &mut Part) {
+    if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
+        p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
+    }
+    p.light.spectral = true;
+}
+
+fn tint_swatches(ui: &mut Ui, tint: &mut [u8; 3]) {
+    let gap = ui.spacing().item_spacing.x;
+    let columns = if ui.available_width() >= 4. * 72. + 3. * gap {
+        4
+    } else {
+        3
+    };
+    let width = (ui.available_width() + gap) / columns as f32 - gap;
+    for row in GEL_PRESETS.chunks(columns) {
+        ui.horizontal(|ui| {
+            for &(name, rgb) in row {
+                let [r, g, b] = rgb;
+                let selected = *tint == rgb;
+                let mut button =
+                    egui::Button::new(egui::RichText::new(format!("   {name}")).small())
+                        .min_size(vec2(width, ui.spacing().interact_size.y))
+                        .fill(ui.visuals().faint_bg_color);
+                if selected {
+                    button = button.stroke(Stroke::new(1.5, ui.visuals().strong_text_color()));
+                }
+                let response = ui.add(button);
+                let swatch = Rect::from_center_size(
+                    egui::pos2(response.rect.left() + 11., response.rect.center().y),
+                    vec2(12., 12.),
+                );
+                ui.painter()
+                    .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
+                ui.painter().rect_stroke(
+                    swatch,
+                    2.,
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                    egui::StrokeKind::Outside,
+                );
+                if response.clicked() {
+                    *tint = rgb;
+                }
+            }
+        });
+    }
+}
+
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
-    reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
-    reset_field(ui, "Y", &mut p.pos.y, 0., -10000.0..=10000., "mm", 0.5);
-    reset_field(
-        ui,
-        "Tilt",
-        &mut p.angle,
-        defaults.angle,
-        -180.0..=180.,
-        "°",
-        0.5,
-    );
     if p.kind == Source {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut p.emission, Emission::Photo, "Photo");
@@ -474,34 +741,6 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable
             1.0..=180.,
             "°",
             0.5,
-        );
-    } else if !matches!(p.kind, GlassShape)
-        && !(p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay))
-    {
-        let min_half = p.min_half();
-        reset_field(
-            ui,
-            if p.kind == Stop {
-                "Opening radius"
-            } else {
-                "Half height"
-            },
-            &mut p.half,
-            defaults.half,
-            min_half..=500.,
-            "mm",
-            0.2,
-        );
-    }
-    if matches!(p.kind, Thick | Slab | Grin | Fresnel) {
-        reset_field(
-            ui,
-            "Center thickness",
-            &mut p.thick,
-            defaults.thick,
-            1.0..=200.,
-            "mm",
-            0.2,
         );
     }
     if p.kind == Thick {
@@ -594,9 +833,6 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable
         }
         _ => optical_controls(ui, p, &defaults, measured, enable_rgb),
     }
-    if p.refractive() {
-        material(ui, p, &defaults, nm, enable_rgb);
-    }
 }
 fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
     use super::custom_glass::{ContourNode, CustomGlass, parse_expr};
@@ -636,37 +872,40 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
             ui.weak("Drag circles for vertices, diamonds for arc bulge (double-click to flatten).");
             let mut remove_idx = None;
             let len = nodes.len();
-            for (idx, node) in nodes.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.weak(format!("#{}", idx + 1));
-                    ui.add(
-                        egui::DragValue::new(&mut node.x)
-                            .range(-500.0..=500.)
-                            .speed(0.3)
-                            .prefix("X:"),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut node.y)
-                            .range(-500.0..=500.)
-                            .speed(0.3)
-                            .prefix("Y:"),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut node.bulge)
-                            .range(-0.95..=0.95)
-                            .speed(0.01)
-                            .prefix("Arc:"),
-                    );
-                    if len > 2
-                        && ui
-                            .small_button("×")
-                            .on_hover_text("Remove vertex")
-                            .clicked()
-                    {
-                        remove_idx = Some(idx);
+            egui::ScrollArea::vertical()
+                .id_salt("contour-vertices")
+                .max_height(210.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (idx, node) in nodes.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.weak(format!("#{}", idx + 1));
+                            ui.add(
+                                egui::DragValue::new(&mut node.x)
+                                    .range(-500.0..=500.)
+                                    .speed(0.3)
+                                    .prefix("X:"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut node.y)
+                                    .range(-500.0..=500.)
+                                    .speed(0.3)
+                                    .prefix("Y:"),
+                            );
+                            reset_drag(ui, "Arc", &mut node.bulge, 0.0, |d| {
+                                d.range(-0.95..=0.95).speed(0.01)
+                            });
+                            if len > 2
+                                && ui
+                                    .small_button("×")
+                                    .on_hover_text("Remove vertex")
+                                    .clicked()
+                            {
+                                remove_idx = Some(idx);
+                            }
+                        });
                     }
                 });
-            }
             if let Some(i) = remove_idx {
                 nodes.remove(i);
             }
@@ -720,7 +959,6 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
 }
 
 fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mut bool) {
-    ui.separator();
     if p.kind == Slab && p.crystal_controls(ui, nm) {
         return;
     }
@@ -749,18 +987,6 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
             }
         });
     }
-    if p.index_offset != 0. {
-        let low = p.min_index_offset();
-        reset_field(
-            ui,
-            "Index offset",
-            &mut p.index_offset,
-            0.,
-            low..=0.1,
-            "",
-            0.0001,
-        );
-    }
     if p.spectra.bulk[0].is_none() && p.glass == catalog::CUSTOM {
         reset_field(
             ui,
@@ -783,6 +1009,19 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
     } else if p.spectra.bulk[0].is_none() && p.glass == catalog::AGED {
         ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
     }
+    // Re-evaluate after editing n or Abbe, including when the previous
+    // offset is no longer valid for this glass.
+    let low = p.min_index_offset();
+    reset_field(
+        ui,
+        "Index offset",
+        &mut p.index_offset,
+        0.,
+        low..=0.1,
+        "",
+        0.0001,
+    );
+    p.index_offset = p.index_offset.max(low);
     value(
         ui,
         &format!("Index · {nm:.0} nm"),
@@ -817,77 +1056,58 @@ fn tint(
     role: spectrum::SpectrumRole,
     enable_rgb: &mut bool,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(label);
-        if ui
-            .selectable_label(!p.light.spectral, "Simple color")
-            .clicked()
-        {
-            p.light.spectral = false;
-        }
-        if ui
-            .selectable_label(p.light.spectral, "Spectrum")
-            .on_hover_text("Edit full 380–780 nm emission/absorption curve with human cone curves")
-            .clicked()
-            && !p.light.spectral
-        {
-            if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
-                p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
-            }
-            p.light.spectral = true;
-            *enable_rgb = true;
-        }
-    });
-    if p.light.spectral {
-        p.light.spd.editor(ui, role);
-        return;
-    }
-    edit_tint(ui, "Tint", &mut p.light.tint, default_tint);
-    if p.light.curve != imaging::Curve::default() {
-        ui.colored_label(
-            crate::tools::science::accent(ui),
-            "Legacy 9-band spectrum curve active",
-        )
-        .on_hover_text("Edited in Full-Field Spectrum drawer");
-    }
-    let gap = ui.spacing().item_spacing.x;
-    let columns = if ui.available_width() >= 4. * 72. + 3. * gap {
-        4
+    let default_open = p.light.spectral
+        || p.light.tint != default_tint
+        || matches!(p.kind, Source | Filter | Dichroic);
+    let summary = if p.light.spectral {
+        "Spectrum"
+    } else if p.light.tint == default_tint {
+        "Clear / default"
     } else {
-        3
+        "Tinted"
     };
-    let width = (ui.available_width() + gap) / columns as f32 - gap;
-    for row in GEL_PRESETS.chunks(columns) {
-        ui.horizontal(|ui| {
-            for &(name, rgb) in row {
-                let [r, g, b] = rgb;
-                let selected = p.light.tint == rgb;
-                let mut button =
-                    egui::Button::new(egui::RichText::new(format!("   {name}")).small())
-                        .min_size(vec2(width, ui.spacing().interact_size.y))
-                        .fill(ui.visuals().faint_bg_color);
-                if selected {
-                    button = button.stroke(Stroke::new(1.5, ui.visuals().strong_text_color()));
+    section(
+        ui,
+        ("tint", label),
+        label,
+        summary,
+        p.light.spectral || p.light.tint != default_tint,
+        default_open,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(!p.light.spectral, "Simple color")
+                    .clicked()
+                {
+                    p.light.spectral = false;
                 }
-                let response = ui.add(button);
-                let swatch = Rect::from_center_size(
-                    egui::pos2(response.rect.left() + 11., response.rect.center().y),
-                    vec2(12., 12.),
-                );
-                ui.painter()
-                    .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
-                ui.painter().rect_stroke(
-                    swatch,
-                    2.,
-                    ui.visuals().widgets.noninteractive.bg_stroke,
-                    egui::StrokeKind::Outside,
-                );
-                if response.clicked() {
-                    p.light.tint = rgb;
+                if ui
+                    .selectable_label(p.light.spectral, "Spectrum")
+                    .on_hover_text(
+                        "Edit full 380–780 nm emission/absorption curve with human cone curves",
+                    )
+                    .clicked()
+                    && !p.light.spectral
+                {
+                    enable_spectrum(p);
+                    *enable_rgb = true;
                 }
+            });
+            if p.light.spectral {
+                p.light.spd.editor(ui, role);
+                return;
             }
-        });
-    }
+            edit_tint(ui, "Tint", &mut p.light.tint, default_tint);
+            if p.light.curve != imaging::Curve::default() {
+                ui.colored_label(
+                    crate::tools::science::accent(ui),
+                    "Legacy 9-band spectrum curve active",
+                )
+                .on_hover_text("Edited in Full-Field Spectrum drawer");
+            }
+            tint_swatches(ui, &mut p.light.tint);
+        },
+    );
 }
 
 fn edit_tint(ui: &mut Ui, label: &str, rgb: &mut [u8; 3], default: [u8; 3]) {
@@ -1377,8 +1597,8 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
                 glass: before,
                 ..p.clone()
             };
-            p.light.nd = prev.ior(587.56);
-            p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
+            p.light.nd = prev.base_index(587.56);
+            p.light.abbe = (p.light.nd - 1.) / (prev.base_index(486.1) - prev.base_index(656.3));
         } else if p.glass == catalog::AGED {
             p.light.tint = AGED_TINT;
         } else if before == catalog::AGED && p.light.tint == AGED_TINT {
@@ -1397,11 +1617,48 @@ pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part, nm: f64) {
     let name = if p.lens.is_some() { "Glass 1" } else { "Glass" };
     catalog::select(ui, &mut p.glass, true, name);
     apply_glass_choice(p, before);
+    p.index_offset = p.index_offset.max(p.min_index_offset());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_glass_preserves_offset_once() {
+        let mut p = Part::new(Thick, 100.);
+        p.index_offset = 0.05;
+        let index = p.ior(587.56);
+        let before = p.glass;
+        p.glass = catalog::CUSTOM;
+        apply_glass_choice(&mut p, before);
+        assert!((p.ior(587.56) - index).abs() < 1e-10);
+        assert_eq!(p.index_offset, 0.05);
+    }
+
+    #[test]
+    fn editing_custom_glass_keeps_one_accessible_material_editor_and_reloadable_layout() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut b = Bench::default();
+        let mut part = Part::new(Thick, 160.);
+        part.glass = catalog::CUSTOM;
+        part.light.nd = 1.05;
+        part.light.abbe = 50.;
+        part.index_offset = -0.1;
+        b.project.scene[1] = part;
+        let mut h = Harness::builder()
+            .with_size(vec2(380., 2500.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, b: &mut Bench| b.inspector(ui), b);
+        h.run_steps(3);
+        h.get_by_label("Water");
+        h.get_by_label("Selected component");
+        let p = &h.state().project;
+        assert!(p.scene[1].ior(780.) >= 1.);
+        let bytes = serde_json::to_vec_pretty(p).unwrap();
+        let loaded = Project::decode(&bytes).unwrap();
+        assert_eq!(loaded.scene[1].index_offset, p.scene[1].index_offset);
+    }
 
     #[test]
     fn glass_choice_preserves_custom_tint_and_toggles_aged_preset() {

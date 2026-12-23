@@ -1,12 +1,107 @@
-//! Resettable numeric fields and sliders for the optical bench inspector.
+//! Resettable numeric fields, sliders, section cards, and studio headers for optical tools.
 use super::view;
-use egui::{DragValue, Label, Sense, Slider, Ui, emath::Numeric};
+use egui::{DragValue, Label, RichText, Sense, Slider, Ui, emath::Numeric};
 use std::ops::RangeInclusive;
+
+fn format_default(value: f64) -> String {
+    if value == 0. {
+        return "0".to_owned();
+    }
+    let mut s = format!("{value:.4}");
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    s
+}
+
+/// Collapsible section card with an optional active indicator dot and muted right summary.
+pub(in super::super) fn studio_header(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    actions: impl FnOnce(&mut Ui),
+) -> bool {
+    let mut back = false;
+    ui.horizontal_wrapped(|ui| {
+        back = super::back_to_bench(ui);
+        ui.separator();
+        ui.strong(title);
+        if let Some(sub) = subtitle {
+            ui.weak(sub);
+        }
+        actions(ui);
+    });
+    back
+}
+
+pub(in super::super) fn section(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    summary: &str,
+    dirty: bool,
+    default_open: bool,
+    body: impl FnOnce(&mut Ui),
+) {
+    let id = ui.make_persistent_id(id_salt);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    );
+    let fill = view::plot_bg(ui).gamma_multiply(0.55);
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(6.)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            let header = ui.horizontal(|ui| {
+                state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                let title_resp =
+                    ui.add(Label::new(RichText::new(title).strong()).sense(Sense::click()));
+                if title_resp.clicked() {
+                    state.toggle(ui);
+                }
+                if dirty {
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(8., 8.), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 3., ui.visuals().hyperlink_color);
+                }
+                if !summary.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let r = ui.add(
+                            Label::new(RichText::new(summary).weak().small())
+                                .truncate()
+                                .sense(Sense::click()),
+                        );
+                        if r.clicked() {
+                            state.toggle(ui);
+                        }
+                    });
+                }
+            });
+            if header.response.double_clicked() {
+                state.toggle(ui);
+            }
+            if state.is_open() {
+                ui.add_space(4.);
+                body(ui);
+            }
+        });
+    state.store(ui.ctx());
+}
 
 /// Numeric drag field matching `science::field`, adding double-click on the
 /// label, middle/Alt-click on the box, and a subtle inline reset button
 /// while leaving double-click on the number free for keyboard entry.
-pub(super) fn reset_field(
+pub(in super::super) fn reset_field(
     ui: &mut Ui,
     label: &str,
     number: &mut f64,
@@ -18,9 +113,10 @@ pub(super) fn reset_field(
     let unit = unit.trim();
     let inline = ui.layout().main_dir().is_horizontal();
     let changed = (*number - default).abs() > 1e-6;
-    let number_size = view::number_size(ui, "−8888.8888 mm");
+    let number_size = view::number_size(ui, "−888.88 mm");
     let reset_size = egui::Vec2::splat(number_size.y);
     let gutter = reset_size.x + 2. * ui.spacing().item_spacing.x;
+    let def_text = format_default(default);
     ui.horizontal(|ui| {
         let mut lbl_resp = None;
         if !inline {
@@ -36,14 +132,15 @@ pub(super) fn reset_field(
             let resp = ui.add(Label::new(label).sense(Sense::click()));
             lbl_resp = Some(resp);
         }
+        let label_id = lbl_resp.as_ref().map(|r| r.id);
         if let Some(resp) = lbl_resp {
             if resp.double_clicked() {
                 *number = default;
             }
             resp.on_hover_text(format!(
-                "Double-click label to reset (default: {default:.4}{}{})",
+                "Double-click label to reset (default: {def_text}{}{})",
                 if unit.is_empty() { "" } else { " " },
-                unit.trim()
+                unit
             ));
         }
 
@@ -59,6 +156,10 @@ pub(super) fn reset_field(
                     format!(" {unit}")
                 }),
         );
+        let r = match label_id {
+            Some(id) => r.labelled_by(id),
+            None => r,
+        };
         if r.middle_clicked() || (r.clicked() && ui.input(|i| i.modifiers.alt)) {
             *number = default;
         }
@@ -77,9 +178,9 @@ pub(super) fn reset_field(
                     .frame(false),
                 )
                 .on_hover_text(format!(
-                    "Reset to {default:.4}{}{}",
+                    "Reset to {def_text}{}{}",
                     if unit.is_empty() { "" } else { " " },
-                    unit.trim()
+                    unit
                 ))
                 .clicked()
         {
@@ -88,10 +189,10 @@ pub(super) fn reset_field(
     });
 }
 
-pub(super) use crate::tools::view::slider_double_clicked;
+pub(in super::super) use crate::tools::view::slider_double_clicked;
 
 /// Standard `egui::Slider` wrapper that resets to `default` on double-click.
-pub(super) fn reset_slider<T: Numeric + PartialEq + std::fmt::Display>(
+pub(in super::super) fn reset_slider<T: Numeric + PartialEq + std::fmt::Display>(
     ui: &mut Ui,
     value: &mut T,
     default: T,
@@ -102,7 +203,7 @@ pub(super) fn reset_slider<T: Numeric + PartialEq + std::fmt::Display>(
 }
 
 /// Keep double-click on the value for typing. Double-click its label or middle-click the value to reset.
-pub(super) fn reset_drag<T: Numeric + std::fmt::Display>(
+pub(in super::super) fn reset_drag<T: Numeric + std::fmt::Display>(
     ui: &mut Ui,
     label: &str,
     value: &mut T,
@@ -123,7 +224,7 @@ pub(super) fn reset_drag<T: Numeric + std::fmt::Display>(
 }
 
 /// `view::value_slider` wrapper that resets to `default` on double-click.
-pub(super) fn reset_value_slider(
+pub(in super::super) fn reset_value_slider(
     ui: &mut Ui,
     widest: &str,
     value: &mut f64,
@@ -205,12 +306,7 @@ mod tests {
                     time: Some(t + start),
                     events: vec![
                         egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
+                        super::super::primary_button(pos, pressed, egui::Modifiers::NONE),
                     ],
                     ..Default::default()
                 };

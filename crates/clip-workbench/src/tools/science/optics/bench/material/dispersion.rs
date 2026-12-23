@@ -36,9 +36,11 @@ impl Part {
     /// Constrain a common shift on glass 1 by its lowest spectral index,
     /// including anomalous dispersion between the blue and red ends.
     pub fn min_index_offset(&self) -> f64 {
-        self.spectra.bulk[0]
-            .as_ref()
-            .map_or(-0.1, |c| (1.001 - c.n_bounds()[0]).max(-0.1))
+        let minimum = match &self.spectra.bulk[0] {
+            Some(curve) => 1.001 - curve.n_bounds()[0],
+            None => 1. - self.base_index(780.),
+        };
+        minimum.max(-0.1)
     }
 
     pub fn backing(&self, nm: f64) -> C {

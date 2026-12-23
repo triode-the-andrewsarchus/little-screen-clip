@@ -4,6 +4,7 @@ use super::{
     lens::{Face, Form, Prescription},
     value,
 };
+use crate::tools::view;
 use egui::Ui;
 
 pub(super) fn min_finite_radius(half: f64) -> f64 {
@@ -110,7 +111,13 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part, nm: f64) {
             ("Meniscus", 1., 2.),
             ("Bi-concave", -1., 1.),
         ] {
-            if ui.button(label).clicked() {
+            if ui
+                .button(label)
+                .on_hover_text(
+                    "Sets spherical outer faces (replaces existing outer asphere/anamorphic shape)",
+                )
+                .clicked()
+            {
                 let radius = p.curv().abs().max(2. * p.half);
                 lens.faces[0] = Face::spherical(a * radius);
                 lens.faces[lens.layers] = Face::spherical(b * radius);
@@ -143,125 +150,134 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part, nm: f64) {
             let flat_id = ui.make_persistent_id("saved_radius");
             let mut saved_r = ui.data(|d| d.get_temp::<f64>(flat_id)).unwrap_or(def_r);
             let mut flat = lens.faces[i].radius == 0.;
-            ui.horizontal(|ui| {
-                ui.strong(format!("{}   {label}", i + 1));
-                if ui.checkbox(&mut flat, "Flat (∞)").changed() {
-                    toggle_flat(&mut lens.faces[i], p.half, &mut saved_r, flat);
-                }
-                if ui
-                    .add_enabled(!flat, egui::Button::new("±"))
-                    .on_hover_text("Flip curvature sign")
-                    .clicked()
-                {
-                    flip_radius(&mut lens.faces[i]);
-                }
-            });
-            if flat {
-                ui.weak("Radius: ∞ (flat)");
-            } else {
-                let prev_r = lens.faces[i].radius;
-                reset_field(
-                    ui,
-                    "Radius",
-                    &mut lens.faces[i].radius,
-                    reset_r,
-                    -50000.0..=50000.,
-                    "mm",
-                    0.25,
-                );
-                if lens.faces[i].radius != prev_r {
-                    lens.faces[i].radius =
-                        clamp_finite_radius(lens.faces[i].radius, prev_r, p.half);
-                }
-                if lens.faces[i].radius != 0. {
-                    saved_r = lens.faces[i].radius;
-                }
-            }
-            ui.data_mut(|d| d.insert_temp(flat_id, saved_r));
-            if lens.form == Form::Anamorphic {
-                let mut rx_face = Face {
-                    radius: lens.faces[i].radius_x,
-                    conic: lens.faces[i].conic_x,
-                    ..Face::default()
-                };
-                let flat_x_id = ui.make_persistent_id("saved_radius_x");
-                let mut saved_rx = ui.data(|d| d.get_temp::<f64>(flat_x_id)).unwrap_or(def_r);
-                let mut flat_x = rx_face.radius == 0.;
-                ui.horizontal(|ui| {
-                    ui.weak("Horizontal (X)");
-                    if ui.checkbox(&mut flat_x, "Flat X (∞)").changed() {
-                        toggle_flat(&mut rx_face, p.half, &mut saved_rx, flat_x);
+            egui::Frame::new()
+                .fill(view::plot_bg(ui).gamma_multiply(0.45))
+                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                .corner_radius(5.)
+                .inner_margin(egui::Margin::symmetric(6, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("{}   {label}", i + 1));
+                        if ui.checkbox(&mut flat, "Flat (∞)").changed() {
+                            toggle_flat(&mut lens.faces[i], p.half, &mut saved_r, flat);
+                        }
+                        if ui
+                            .add_enabled(!flat, egui::Button::new("±"))
+                            .on_hover_text("Flip curvature sign")
+                            .clicked()
+                        {
+                            flip_radius(&mut lens.faces[i]);
+                        }
+                    });
+                    if flat {
+                        ui.weak("Radius: ∞ (flat)");
+                    } else {
+                        let prev_r = lens.faces[i].radius;
+                        reset_field(
+                            ui,
+                            "Radius",
+                            &mut lens.faces[i].radius,
+                            reset_r,
+                            -50000.0..=50000.,
+                            "mm",
+                            0.25,
+                        );
+                        if lens.faces[i].radius != prev_r {
+                            lens.faces[i].radius =
+                                clamp_finite_radius(lens.faces[i].radius, prev_r, p.half);
+                        }
+                        if lens.faces[i].radius != 0. {
+                            saved_r = lens.faces[i].radius;
+                        }
                     }
-                    if ui
-                        .add_enabled(!flat_x, egui::Button::new("±"))
-                        .on_hover_text("Flip horizontal curvature sign")
-                        .clicked()
-                    {
-                        flip_radius(&mut rx_face);
+                    ui.data_mut(|d| d.insert_temp(flat_id, saved_r));
+                    if lens.form == Form::Anamorphic {
+                        let mut rx_face = Face {
+                            radius: lens.faces[i].radius_x,
+                            conic: lens.faces[i].conic_x,
+                            ..Face::default()
+                        };
+                        let flat_x_id = ui.make_persistent_id("saved_radius_x");
+                        let mut saved_rx =
+                            ui.data(|d| d.get_temp::<f64>(flat_x_id)).unwrap_or(def_r);
+                        let mut flat_x = rx_face.radius == 0.;
+                        ui.horizontal(|ui| {
+                            ui.weak("Horizontal (X)");
+                            if ui.checkbox(&mut flat_x, "Flat X (∞)").changed() {
+                                toggle_flat(&mut rx_face, p.half, &mut saved_rx, flat_x);
+                            }
+                            if ui
+                                .add_enabled(!flat_x, egui::Button::new("±"))
+                                .on_hover_text("Flip horizontal curvature sign")
+                                .clicked()
+                            {
+                                flip_radius(&mut rx_face);
+                            }
+                        });
+                        if flat_x {
+                            ui.weak("Radius X: ∞ (flat)");
+                        } else {
+                            let prev_rx = rx_face.radius;
+                            reset_field(
+                                ui,
+                                "Radius X",
+                                &mut rx_face.radius,
+                                reset_r,
+                                -50000.0..=50000.,
+                                "mm",
+                                0.25,
+                            );
+                            if rx_face.radius != prev_rx {
+                                rx_face.radius =
+                                    clamp_finite_radius(rx_face.radius, prev_rx, p.half);
+                            }
+                            if rx_face.radius != 0. {
+                                saved_rx = rx_face.radius;
+                            }
+                        }
+                        ui.data_mut(|d| d.insert_temp(flat_x_id, saved_rx));
+                        reset_field(
+                            ui,
+                            "Conic X",
+                            &mut rx_face.conic,
+                            0.,
+                            -100.0..=100.,
+                            "",
+                            0.01,
+                        );
+                        lens.faces[i].radius_x = rx_face.radius;
+                        lens.faces[i].conic_x = rx_face.conic;
+                    }
+                    asphere(ui, &mut lens.faces[i]);
+                    if i == 0 {
+                        super::inspector::choose_glass(ui, p, nm);
+                    } else if i < lens.layers {
+                        let mut join = lens.joins[i - 1] * p.thick;
+                        let def_join = p.thick * i as f64 / lens.layers as f64;
+                        reset_field(
+                            ui,
+                            "From front",
+                            &mut join,
+                            def_join,
+                            0.01..=p.thick - 0.01,
+                            "mm",
+                            0.05,
+                        );
+                        if join != lens.joins[i - 1] * p.thick {
+                            lens.joins[i - 1] = join / p.thick;
+                        }
+                        use super::material::{Medium, constants};
+                        constants(ui, Medium::Dielectric, &mut p.spectra.bulk[i], nm);
+                        if p.spectra.bulk[i].is_none() {
+                            catalog::select(
+                                ui,
+                                &mut lens.glass[i - 1],
+                                false,
+                                &format!("Glass {}", i + 1),
+                            );
+                        }
                     }
                 });
-                if flat_x {
-                    ui.weak("Radius X: ∞ (flat)");
-                } else {
-                    let prev_rx = rx_face.radius;
-                    reset_field(
-                        ui,
-                        "Radius X",
-                        &mut rx_face.radius,
-                        reset_r,
-                        -50000.0..=50000.,
-                        "mm",
-                        0.25,
-                    );
-                    if rx_face.radius != prev_rx {
-                        rx_face.radius = clamp_finite_radius(rx_face.radius, prev_rx, p.half);
-                    }
-                    if rx_face.radius != 0. {
-                        saved_rx = rx_face.radius;
-                    }
-                }
-                ui.data_mut(|d| d.insert_temp(flat_x_id, saved_rx));
-                reset_field(
-                    ui,
-                    "Conic X",
-                    &mut rx_face.conic,
-                    0.,
-                    -100.0..=100.,
-                    "",
-                    0.01,
-                );
-                lens.faces[i].radius_x = rx_face.radius;
-                lens.faces[i].conic_x = rx_face.conic;
-            }
-            asphere(ui, &mut lens.faces[i]);
-            if i == 0 {
-                super::inspector::choose_glass(ui, p, nm);
-            } else if i < lens.layers {
-                let mut join = lens.joins[i - 1] * p.thick;
-                let def_join = p.thick * i as f64 / lens.layers as f64;
-                reset_field(
-                    ui,
-                    "From front",
-                    &mut join,
-                    def_join,
-                    0.01..=p.thick - 0.01,
-                    "mm",
-                    0.05,
-                );
-                if join != lens.joins[i - 1] * p.thick {
-                    lens.joins[i - 1] = join / p.thick;
-                }
-                use super::material::{Medium, constants};
-                constants(ui, Medium::Dielectric, &mut p.spectra.bulk[i], nm);
-                if p.spectra.bulk[i].is_none() {
-                    catalog::select(
-                        ui,
-                        &mut lens.glass[i - 1],
-                        false,
-                        &format!("Glass {}", i + 1),
-                    );
-                }
-            }
         });
     }
     match lens.check(p) {

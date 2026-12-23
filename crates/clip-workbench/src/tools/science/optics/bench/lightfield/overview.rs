@@ -20,6 +20,34 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
+    fn tile_border(
+        &self,
+        ui: &Ui,
+        paint: &egui::Painter,
+        tile: Rect,
+        i: usize,
+        selected: usize,
+        hover: Option<usize>,
+    ) {
+        let drag_source = self.from == Some(i);
+        let drop_target = self.from.is_some() && hover == Some(i);
+        if drag_source {
+            paint.rect_filled(tile, 0., super::super::accent(ui).gamma_multiply(0.22));
+        } else if drop_target {
+            paint.rect_filled(tile, 0., Color32::from_white_alpha(28));
+        }
+        let stroke = if drag_source {
+            Stroke::new(2.5, super::super::accent(ui))
+        } else if i == selected {
+            Stroke::new(2., Color32::GOLD)
+        } else if hover == Some(i) {
+            Stroke::new(2., Color32::WHITE)
+        } else {
+            Stroke::new(1., Color32::from_gray(55))
+        };
+        paint.rect_stroke(tile, 0., stroke, StrokeKind::Inside);
+    }
+
     fn prepare(&mut self, ctx: &Context, views: &Views) {
         if let Some((revision, result)) = AsyncSlot::take_ready(&mut self.pending)
             && revision == views.revision
@@ -134,19 +162,12 @@ impl Lab {
                 .then(|| (q.y as usize).min(h - 1) * w + (q.x as usize).min(w - 1))
         };
         let hover = hit.hover_pos().and_then(index);
-        for i in 0..w * h {
+        for (i, slot) in views.slots.iter().enumerate().take(w * h) {
             let at = picture.min + step * vec2((i % w) as f32, (i / w) as f32);
             let tile = Rect::from_min_size(at, step);
-            let stroke = if i == self.selected {
-                Stroke::new(2., Color32::GOLD)
-            } else if hover == Some(i) {
-                Stroke::new(2., Color32::WHITE)
-            } else {
-                Stroke::new(1., Color32::from_gray(55))
-            };
-            paint.rect_stroke(tile, 0., stroke, StrokeKind::Inside);
+            sheet.tile_border(ui, &paint, tile, i, self.selected, hover);
             if step.min_elem() > 26. {
-                let label = if views.slots[i].is_some() {
+                let label = if slot.is_some() {
                     (i + 1).to_string()
                 } else {
                     "+".into()
