@@ -38,7 +38,7 @@ fn all_four_boundary_ports_are_orthogonal_and_preserve_flux_even_out_of_plane() 
         for u in [V::zeros(), V::new(0., 0.001, -0.08), V::new(0., 0.55, 0.8)] {
             for n in [V::x(), -V::x()] {
                 let f = plate(axis).face(n, u).unwrap();
-                assert!((f.ports.transpose() * f.ports - Matrix4::identity()).norm() < 1e-11);
+                assert!((f.ports.adjoint() * f.ports - Matrix4::identity()).norm() < 1e-11);
                 for input in [
                     None,
                     Some(Eigenwave::Ordinary),
@@ -110,4 +110,25 @@ fn angular_spectrum_gaussian_peak_follows_the_extraordinary_energy_ray() {
     let d = c.waves(V::x(), V::zeros())[1].ray;
     assert!((g.xy(peak)[1] - 2. * d.y / d.x).abs() < g.pitch_mm());
     assert!(field.power() < initial && field.power() > initial * 0.8);
+}
+
+#[test]
+fn total_internal_reflection_conserves_flux_including_partial_mode_conversion_and_evanescent_e_mode()
+ {
+    let c = Crystal::new(Material::Calcite, 589.3, (V::x() + V::y()).normalize()).unwrap();
+    let n = V::x();
+    // |u| > 1.0 gives evanescent air; around 1.2..1.45 both internal modes can propagate while air is TIR;
+    // around 1.56..1.65 ordinary reflects while extraordinary can become evanescent.
+    for u_mag in [1.15, 1.38, 1.56] {
+        let u = V::y() * u_mag;
+        let f = c.face(n, u).unwrap();
+        let [a, o, e] = f.separate(Some(Eigenwave::Ordinary), [1., 0., 0., 0.]);
+        assert_eq!(a.stokes[0], 0., "air must not carry real power in TIR");
+        assert!(
+            (o.stokes[0] + e.stokes[0] - 1.).abs() < 1e-10,
+            "u={u_mag}: o={} e={}",
+            o.stokes[0],
+            e.stokes[0]
+        );
+    }
 }

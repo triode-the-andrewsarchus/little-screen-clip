@@ -5,11 +5,12 @@
 //! uniaxial crystals" (2008). Optical activity is omitted.
 mod coherent;
 mod ray;
-use crate::field::jones::reference;
+use crate::{C, field::jones::reference};
 use nalgebra::{Matrix4, Vector3, Vector4};
 pub use ray::Arm;
 use serde::{Deserialize, Serialize};
 type V = Vector3<f64>;
+type Vc = Vector3<C>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Material {
@@ -65,32 +66,71 @@ pub enum Eigenwave {
 
 #[derive(Clone, Copy, Debug)]
 struct Wave {
-    k: V,   // wave vector in units of 2π/λ₀
-    ray: V, // group direction
-    e: V,   // unit electric field (orthogonal to ray)
+    k: Vc,  // wave vector in units of 2π/λ₀ (complex when evanescent)
+    ray: V, // unit group/energy direction when propagating
+    e: Vc,  // unit electric field
+    propagating: bool,
 }
 
 impl Wave {
-    fn boundary(self, n: V, a: V, b: V) -> Vector4<f64> {
+    fn boundary(self, n: V, a: V, b: V) -> Vector4<C> {
         let h = self.k.cross(&self.e);
-        let scale = n.dot(&self.e.cross(&h)).abs().sqrt();
-        Vector4::new(self.e.dot(&a), self.e.dot(&b), h.dot(&a), h.dot(&b)) / scale
+        let nc = n.cast::<C>();
+        let scale = if self.propagating {
+            let poynting = self.e.cross(&h.map(|z| z.conj()));
+            nc.dot(&poynting).re.abs().sqrt().max(1e-12)
+        } else {
+            self.e.norm().hypot(h.norm()).max(1e-12)
+        };
+        let ac = a.cast::<C>();
+        let bc = b.cast::<C>();
+        Vector4::new(self.e.dot(&ac), self.e.dot(&bc), h.dot(&ac), h.dot(&bc)) / C::from(scale)
     }
 }
 
 /// Lossless planar air/crystal boundary, viewed looking into the plate.
-/// Both incoming and outgoing port order is air S, air P, ordinary,
-/// extraordinary. Two outgoing crystal modes can have different ray and
-/// wave-normal directions even at normal incidence.
+/// Both incoming and outgoing port order is air S, air P, ordinary/fast,
+/// extraordinary/slow. Supports propagating and evanescent (TIR) ports.
 pub struct Face {
-    ports: Matrix4<f64>,
+    ports: Matrix4<C>,
     air: V,
+    air_propagating: bool,
     inner: [Wave; 2],
 }
 
 fn air_modes(ray: V) -> [Wave; 2] {
     let s = reference(ray);
-    [s, ray.cross(&s)].map(|e| Wave { k: ray, ray, e })
+    [s, ray.cross(&s)].map(|e| Wave {
+        k: ray.cast(),
+        ray,
+        e: e.cast(),
+        propagating: true,
+    })
+}
+
+fn evanescent_air_modes(n: V, tangent: V, c2: f64) -> [Wave; 2] {
+    let kz = C::new(0., (-c2).max(0.).sqrt());
+    // Decays into -n (air side) under exp(+i k·r).
+    let k = tangent.cast::<C>() - n.cast::<C>() * kz;
+    let s = tangent
+        .try_normalize(1e-12)
+        .map_or_else(|| reference(n), |u| n.cross(&u).normalize())
+        .cast::<C>();
+    let e_tm = (-k.cross(&s)).normalize();
+    [
+        Wave {
+            k,
+            ray: n,
+            e: s,
+            propagating: false,
+        },
+        Wave {
+            k,
+            ray: n,
+            e: e_tm,
+            propagating: false,
+        },
+    ]
 }
 
 impl Crystal {
@@ -113,56 +153,120 @@ impl Crystal {
     }
 
     fn waves(self, n: V, u: V) -> [Wave; 2] {
-        let ko = u + n * (self.ordinary.powi(2) - u.norm_squared()).sqrt();
+        let ordinary_dir = |k_re: V| {
+            self.axis
+                .cross(&k_re)
+                .try_normalize(1e-10)
+                .unwrap_or_else(|| reference(k_re.try_normalize(1e-10).unwrap_or(n)))
+        };
+        let ko_sq = self.ordinary.powi(2) - u.norm_squared();
+        let o_wave = if ko_sq > 1e-14 {
+            let ko = u + n * ko_sq.sqrt();
+            let ro = ko.normalize();
+            Wave {
+                k: ko.cast(),
+                ray: ro,
+                e: ordinary_dir(ko).cast(),
+                propagating: true,
+            }
+        } else {
+            let kz = C::new(0., (-ko_sq).max(0.).sqrt());
+            let ko = u.cast::<C>() + n.cast::<C>() * kz;
+            let eo = self.axis.cast::<C>().cross(&ko);
+            let eo = if eo.norm_squared() > 1e-12 {
+                eo.normalize()
+            } else {
+                ordinary_dir(u + n).cast()
+            };
+            Wave {
+                k: ko,
+                ray: n,
+                e: eo,
+                propagating: false,
+            }
+        };
+
         let a = n.dot(&self.metric(n));
         let b = n.dot(&self.metric(u));
         let c = u.dot(&self.metric(u)) - 1.;
-        let ke = u + n * (((b * b - a * c).sqrt() - b) / a);
-        let ro = ko.normalize();
-        let re = self.metric(ke).normalize();
-        let ordinary = |k: V| {
-            self.axis
-                .cross(&k)
-                .try_normalize(1e-10)
-                .unwrap_or_else(|| reference(k.normalize()))
-        };
-        [
+        let disc = b * b - a * c;
+        let e_wave = if disc > 1e-14 {
+            let ke = u + n * ((disc.sqrt() - b) / a);
+            let re = self.metric(ke).normalize();
+            let ee = re.cross(&ordinary_dir(ke)).normalize();
             Wave {
-                k: ko,
-                ray: ro,
-                e: ordinary(ko),
-            },
+                k: ke.cast(),
+                ray: re,
+                e: ee.cast(),
+                propagating: true,
+            }
+        } else {
+            let q = C::new(-b / a, (-disc).max(0.).sqrt() / a);
+            let ke = u.cast::<C>() + n.cast::<C>() * q;
+            let eo = self.axis.cast::<C>().cross(&ke);
+            let eo = if eo.norm_squared() > 1e-12 {
+                eo.normalize()
+            } else {
+                ordinary_dir(u + n).cast()
+            };
+            let d_vec = ke.cross(&eo);
+            let inv_no2 = C::from(self.ordinary.powi(-2));
+            let inv_ne2 = C::from(self.extraordinary.powi(-2));
+            let ac = self.axis.cast::<C>();
+            let ee = (d_vec * inv_no2 + ac * ((inv_ne2 - inv_no2) * d_vec.dot(&ac))).normalize();
             Wave {
                 k: ke,
-                ray: re,
-                e: re.cross(&ordinary(ke)).normalize(),
-            },
-        ]
+                ray: n,
+                e: ee,
+                propagating: false,
+            }
+        };
+        [o_wave, e_wave]
     }
 
-    /// Solve the boundary conditions for a plate in air, with unit normal
-    /// pointing into the plate. The tangential wave vector is conserved
-    /// through any number of internal reflections. It must be propagating
-    /// in air (the model excludes side incidence and evanescent coupling).
+    /// Solve the boundary conditions for a plane boundary in air, with unit normal
+    /// pointing into the crystal. Supports total internal reflection (`|tangent| >= 1`).
     pub fn face(self, n: V, tangent: V) -> Option<Face> {
-        let c2 = 1. - tangent.norm_squared();
-        if c2 <= 1e-14 || tangent.dot(&n).abs() > 1e-8 || (n.norm_squared() - 1.).abs() > 1e-8 {
+        if !tangent.iter().all(|v| v.is_finite())
+            || tangent.dot(&n).abs() > 1e-7
+            || (n.norm_squared() - 1.).abs() > 1e-7
+        {
             return None;
         }
-        let axial = n * c2.sqrt();
-        let air = tangent - axial;
+        let c2 = 1. - tangent.norm_squared();
+        let air_propagating = c2 > 1e-14;
         let inner = self.waves(n, tangent);
         let a = reference(n);
         let b = n.cross(&a);
-        let matrix = |air: V, inside: [Wave; 2]| {
-            let [s, p] = air_modes(air).map(|w| w.boundary(n, a, b));
+        let boundary_mat = |outer: [Wave; 2], inside: [Wave; 2]| {
+            let [s, p] = outer.map(|w| w.boundary(n, a, b));
             let [o, e] = inside.map(|w| w.boundary(n, a, b));
             Matrix4::from_columns(&[s, p, -o, -e])
         };
-        let outgoing = matrix(air, inner);
-        let incoming = matrix(tangent + axial, self.waves(-n, tangent));
+        let (air_out_dir, outgoing, incoming) = if air_propagating {
+            let axial = n * c2.sqrt();
+            let air_out = tangent - axial;
+            let air_in = tangent + axial;
+            (
+                air_out,
+                boundary_mat(air_modes(air_out), inner),
+                boundary_mat(air_modes(air_in), self.waves(-n, tangent)),
+            )
+        } else {
+            let ev_air = evanescent_air_modes(n, tangent, c2);
+            let outgoing = boundary_mat(ev_air, inner);
+            let [o_in, e_in] = self.waves(-n, tangent).map(|w| w.boundary(n, a, b));
+            let z = Vector4::zeros();
+            let incoming = Matrix4::from_columns(&[z, z, -o_in, -e_in]);
+            (n, outgoing, incoming)
+        };
         let ports = -outgoing.lu().solve(&incoming)?;
-        Some(Face { ports, air, inner })
+        Some(Face {
+            ports,
+            air: air_out_dir,
+            air_propagating,
+            inner,
+        })
     }
 }
 

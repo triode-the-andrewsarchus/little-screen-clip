@@ -159,7 +159,8 @@ impl Part {
         ) {
             (None, None, None, None) => true,
             (Some(plate), None, None, None) => self.kind == Retarder && plate.valid(),
-            (None, Some(c), None, None) => self.kind == Slab && c.valid(),
+            (None, Some(c), None, None) => matches!(self.kind, Slab | Thick | Prism) && c.valid(),
+            (None, Some(c), None, Some(g)) => self.kind == GlassShape && c.valid() && g.valid(),
             (None, None, Some(l), None) => self.kind == Thick && l.valid(),
             (None, None, None, Some(g)) => self.kind == GlassShape && g.valid(),
             _ => false,

@@ -1749,7 +1749,7 @@ impl Surface {
         let stroke = Stroke::new(2., ink);
         let h = p.half;
         if let Some(plate) = p.crystal {
-            let axis = plate.axis(p).xy() * (0.4 * p.thick.min(h * 2.));
+            let axis = plate.axis(p).xy() * (0.4 * p.thick.max(h).min(h * 2.));
             let ends = [self.map(p.pos - axis), self.map(p.pos + axis)];
             self.paint
                 .add(Shape::dashed_line(&ends, Stroke::new(1.5, ink), 5., 3.));

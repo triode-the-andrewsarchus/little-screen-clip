@@ -47,7 +47,7 @@ fn sparse_sampling_tracks_oblique_polarized_internal_reflections_in_expectation(
     let p = presets::make(2, 15);
     let block = p.scene.iter().find(|p| p.crystal.is_some()).unwrap();
     let d = Vec3::new(1., 0.45, -0.22).normalize();
-    let c = Contact::new(block, 550., d, None).unwrap();
+    let c = Contact::new(block, 550., d, block.axis().push(0.), None).unwrap();
     let input = stokes([1., 0.5, 0.4, 0.6]);
     let count = 20000;
     let mut sums = [0.; 3];
@@ -63,4 +63,93 @@ fn sparse_sampling_tracks_oblique_polarized_internal_reflections_in_expectation(
     for (sum, a) in sums.into_iter().zip(c.arms(input).unwrap()) {
         assert!((sum - a.stokes[0]).abs() < 0.012);
     }
+}
+
+#[test]
+fn calcite_prism_and_curved_thick_lens_split_o_and_e_beams_and_conserve_flux() {
+    // 1) Calcite prism splits unpolarized beam into two orthogonally polarized exiting beams.
+    let mut prism_scene = [
+        Part::new(super::super::Kind::Source, 0.),
+        Part::new(super::super::Kind::Prism, 60.),
+    ];
+    prism_scene[0].limits.image = Mode::Enumerate;
+    prism_scene[0].limits.threshold = 1e-9;
+    prism_scene[1].apex = 26.;
+    prism_scene[1].crystal = Some(Plate {
+        material: Material::Calcite,
+        axis_deg: 90.,
+    });
+    assert!(prism_scene[1].valid_dims());
+    let mut prism_proj = super::super::Project::default();
+    prism_proj.scene = prism_scene.to_vec();
+    let encoded = serde_json::to_vec(&prism_proj).unwrap();
+    assert!(super::super::Project::decode(&encoded).is_ok());
+
+    let mut path = Path::launch(&prism_scene[0], prism_scene[0].launch(0.), 0., 589.3);
+    let mut escaped = vec![];
+    let mut total_flux = 0.;
+    trace::walk(
+        &prism_scene,
+        path,
+        589.3,
+        |_| {},
+        |_, p| {
+            total_flux += p.light.i;
+            if p.ray.d.x > 0. && p.light.i > 0.1 {
+                escaped.push((p.ray.d.y / p.ray.d.x, p.light));
+            }
+        },
+    );
+    assert!((total_flux - 1.).abs() < 1e-4, "total_flux={total_flux}");
+    assert_eq!(escaped.len(), 2, "expected o and e exit rays: {escaped:?}");
+    assert!(
+        (escaped[0].0 - escaped[1].0).abs() > 0.05,
+        "expected distinct o/e prism deflections: {escaped:?}"
+    );
+    assert!((escaped[0].1.q.abs() - escaped[0].1.i).abs() < 1e-4);
+    assert!(escaped[0].1.q * escaped[1].1.q < 0.);
+
+    // 2) Calcite curved biconvex thick lens focuses o and e rays to distinct axial focal distances.
+    let mut lens_scene = [
+        Part::new(super::super::Kind::Source, 0.),
+        Part::new(super::super::Kind::Thick, 60.),
+    ];
+    lens_scene[0].limits.image = Mode::Enumerate;
+    lens_scene[0].limits.threshold = 1e-9;
+    lens_scene[1].radius = 120.;
+    lens_scene[1].thick = 10.;
+    lens_scene[1].crystal = Some(Plate {
+        material: Material::Calcite,
+        axis_deg: 90.,
+    });
+    assert!(lens_scene[1].valid_dims());
+    let mut lens_proj = super::super::Project::default();
+    lens_proj.scene = lens_scene.to_vec();
+    let encoded = serde_json::to_vec(&lens_proj).unwrap();
+    assert!(super::super::Project::decode(&encoded).is_ok());
+    let src = &lens_scene[0];
+    let mut r_off = src.launch(0.);
+    r_off.p.y = 8.;
+    path = Path::launch(src, r_off, 0., 589.3);
+    let mut lens_total = 0.;
+    let mut crosses = vec![];
+    trace::walk(
+        &lens_scene,
+        path,
+        589.3,
+        |_| {},
+        |_, p| {
+            lens_total += p.light.i;
+            if p.ray.d.x > 0.5 && p.ray.d.y < -1e-4 && p.light.i > 0.2 {
+                let x_focus = p.ray.p.x - p.ray.p.y * p.ray.d.x / p.ray.d.y;
+                crosses.push(x_focus);
+            }
+        },
+    );
+    assert!((lens_total - 1.).abs() < 1e-4, "lens_total={lens_total}");
+    assert_eq!(crosses.len(), 2, "expected o and e focal crossings");
+    assert!(
+        (crosses[0] - crosses[1]).abs() > 15.,
+        "expected distinct o/e focal planes: {crosses:?}"
+    );
 }

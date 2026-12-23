@@ -972,7 +972,7 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
 }
 
 fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mut bool) {
-    if p.kind == Slab && p.crystal_controls(ui, nm) {
+    if p.supports_crystal() && p.crystal_controls(ui, nm) {
         return;
     }
     if p.lens.is_none() {

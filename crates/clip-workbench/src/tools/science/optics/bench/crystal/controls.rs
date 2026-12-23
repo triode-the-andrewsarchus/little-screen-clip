@@ -69,7 +69,8 @@ impl Part {
                 format!("nₒ {no:.5} · nₑ {ne:.5}"),
             );
         }
-        if let Some(hit) = Contact::new(self, nm, self.axis().push(0.), None)
+        let axis = self.axis().push(0.);
+        if let Some(hit) = Contact::new(self, nm, axis, axis, None)
             && let Some([_, _, e]) = hit.arms(Stokes {
                 i: 1.,
                 q: 0.,

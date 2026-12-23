@@ -86,7 +86,7 @@ impl Beam {
         let tag = ((number as u64) << 16) ^ ((facet as u64) << 1) ^ u64::from(reflected);
         self.route = self.route.wrapping_mul(0x100000001b3) ^ (tag + 1);
     }
-    fn crystal_arm(&mut self, surface: Surface<'_>, d: crystal::Departure) {
+    fn crystal_arm(&mut self, surface: Surface<'_>, facet: usize, d: crystal::Departure) {
         self.ray.direction = d.out.direction;
         self.light = d.out.light;
         self.index = d.index;
@@ -101,24 +101,28 @@ impl Beam {
                 false,
             );
         }
-        self.visit(surface.number * 4 + surface.face, 0, d.reflected);
+        self.visit(surface.number * 4 + surface.face, facet, d.reflected);
     }
 
-    fn refract_crystal(&mut self, s: Surface<'_>, nm: f64, pending: &mut Vec<Self>) -> Option<()> {
-        let dir = self.ray.direction;
-        let entering = (dir.dot(&s.axis) > 0.) == (s.face == 0);
-        if entering == self.transit.is_some() {
+    fn refract_crystal(
+        &mut self,
+        s: Surface<'_>,
+        hit: &Contact,
+        nm: f64,
+        pending: &mut Vec<Self>,
+    ) -> Option<()> {
+        if self.glass.is_some_and(|other| other != s.number) {
             return None;
         }
-        let c = crystal::Contact::new(s.part, nm, dir, self.transit)?;
+        let c = crystal::Contact::new(s.part, nm, self.ray.direction, hit.normal, self.transit)?;
         let mut arms = c.branch(self.light, self.mode, self.ray.sample, self.depth)?;
         let first = arms.next()?;
         for arm in arms {
             let mut b = self.clone();
-            b.crystal_arm(s, arm);
+            b.crystal_arm(s, hit.facet, arm);
             pending.push(b);
         }
-        self.crystal_arm(s, first);
+        self.crystal_arm(s, hit.facet, first);
         Some(())
     }
 
@@ -222,7 +226,9 @@ impl Beam {
                 .slides
                 .push((V::new(hit.point.z, hit.point.y) / p.half, p.negative)),
             Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
-            Slab if p.crystal.is_some() => return self.refract_crystal(s, nm, pending),
+            Thick | Slab | Prism | GlassShape if p.crystal.is_some() => {
+                return self.refract_crystal(s, &hit, nm, pending);
+            }
             Thick | Slab | Prism | GlassShape | Fresnel | Grin => {
                 returned = self.glass_edge(s, &hit, nm, pending, leg)?;
             }

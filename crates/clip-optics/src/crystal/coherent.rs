@@ -9,10 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 impl Face {
     fn block(&self, row: usize, col: usize) -> Matrix2<C> {
-        Matrix2::from_fn(|r, c| C::from(self.ports[(row + r, col + c)]))
+        Matrix2::from_fn(|r, c| self.ports[(row + r, col + c)])
     }
     fn phase(&self, n: V, waves: f64) -> Matrix2<C> {
-        let [o, e] = self.inner.map(|w| phasor(w.k.dot(&n) * waves));
+        let nc = n.cast::<C>();
+        let [o, e] = self.inner.map(|w| {
+            let kz = w.k.dot(&nc);
+            let decay = (-(std::f64::consts::TAU * waves * kz.im)).exp();
+            phasor(kz.re * waves) * decay
+        });
         Matrix2::new(o, C::default(), C::default(), e)
     }
 }

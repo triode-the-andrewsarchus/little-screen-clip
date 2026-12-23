@@ -241,6 +241,7 @@ impl Part {
         match self.kind {
             Source => "Source",
             Thin => "Thin lens",
+            Thick if self.crystal.is_some() => "Crystal lens",
             Thick => "Thick lens",
             Mirror => "Curved mirror",
             Retroreflector => "Retroreflector",
@@ -257,7 +258,9 @@ impl Part {
             PolarSplit => "Polarizing splitter",
             Dichroic => "Dichroic splitter",
             CopyBeam => "Beam copier",
+            Prism if self.crystal.is_some() => "Crystal prism",
             Prism => "Prism",
+            GlassShape if self.crystal.is_some() => "Crystal shape",
             GlassShape => "Custom glass",
             Grin => "GRIN glass",
             Fresnel => "Fresnel lens",
@@ -351,6 +354,9 @@ impl Part {
         }
         pts.push(V::new(x_back, self.half));
         pts
+    }
+    pub fn supports_crystal(&self) -> bool {
+        matches!(self.kind, Slab | Thick | Prism | GlassShape) && self.lens.is_none()
     }
     pub fn sag(&self, y: f64) -> f64 {
         let r = self.curv();
@@ -1067,10 +1073,13 @@ impl Path {
             return (segment, None);
         }
         if p.crystal.is_some() {
-            if hit.normal.dot(&p.axis()).abs() < 0.999999 {
-                return (segment, None);
-            }
-            let Some(contact) = Contact::new(p, nm, self.ray.d.push(0.), self.transit) else {
+            let Some(contact) = Contact::new(
+                p,
+                nm,
+                self.ray.d.push(0.),
+                hit.normal.push(0.),
+                self.transit,
+            ) else {
                 return (segment, None);
             };
             segment.interface = Some(Interface::Crystal(contact));

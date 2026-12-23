@@ -44,7 +44,7 @@ impl Plate {
 #[derive(Clone, Copy)]
 pub(super) struct Transit {
     pub mode: Eigenwave,
-    tangent: Vec3,
+    wave_vector: Vec3,
 }
 
 #[derive(Clone, Copy)]
@@ -68,12 +68,23 @@ fn stokes([i, q, u, v]: [f64; 4]) -> Stokes {
 }
 
 impl Contact {
-    pub fn new(p: &Part, nm: f64, dir: Vec3, inside: Option<Transit>) -> Option<Self> {
+    pub fn new(
+        p: &Part,
+        nm: f64,
+        dir: Vec3,
+        surface_normal: Vec3,
+        inside: Option<Transit>,
+    ) -> Option<Self> {
         let medium = p.crystal?.medium(p, nm)?;
-        let axis = p.axis().push(0.);
+        let n_unit = surface_normal.try_normalize(1e-12)?;
+        let dot = dir.dot(&n_unit);
+        if dot.abs() < 1e-10 {
+            return None;
+        }
         let sense = if inside.is_some() { -1. } else { 1. };
-        let normal = axis * (sense * dir.dot(&axis).signum());
-        let tangent = inside.map_or_else(|| dir - normal * dir.dot(&normal), |t| t.tangent);
+        let normal = n_unit * (sense * dot.signum());
+        let k_in = inside.map_or(dir, |t| t.wave_vector);
+        let tangent = k_in - normal * k_in.dot(&normal);
         Some(Self {
             medium,
             normal,
@@ -129,7 +140,7 @@ impl Contact {
                 },
                 transit: arm.mode.map(|mode| Transit {
                     mode,
-                    tangent: self.tangent,
+                    wave_vector: arm.wave_vector,
                 }),
                 index: arm.phase_index,
                 reflected: reflect,
