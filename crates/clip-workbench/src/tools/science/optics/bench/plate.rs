@@ -107,19 +107,35 @@ pub(super) const RGB: [f64; 3] = [656.3, 546.1, 486.1];
 
 /// Each render owns its counter, including when cancelled jobs are still winding down.
 #[derive(Default)]
-pub(super) struct Progress(std::sync::Mutex<(&'static str, usize, usize)>);
+pub(super) struct Progress {
+    stage: std::sync::Mutex<(&'static str, usize, usize)>,
+    gpu_raster: AtomicBool,
+}
 
 impl Progress {
     pub fn begin(&self, stage: &'static str, count: usize) {
-        *self.0.lock().unwrap() = (stage, 0, count);
+        *self.stage.lock().unwrap() = (stage, 0, count);
     }
 
     pub fn advance(&self) {
-        self.0.lock().unwrap().1 += 1;
+        self.stage.lock().unwrap().1 += 1;
+    }
+
+    pub fn retry_samples(&self, count: usize) {
+        let mut stage = self.stage.lock().unwrap();
+        stage.1 = stage.1.saturating_sub(count);
+    }
+
+    pub fn record_gpu_raster(&self) {
+        self.gpu_raster.store(true, Ordering::Relaxed);
+    }
+
+    pub fn used_gpu_raster(&self) -> bool {
+        self.gpu_raster.load(Ordering::Relaxed)
     }
 
     pub fn read(&self) -> (&'static str, usize, usize) {
-        *self.0.lock().unwrap()
+        *self.stage.lock().unwrap()
     }
 }
 

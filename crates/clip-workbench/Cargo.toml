@@ -53,6 +53,9 @@ num-complex = "0.4"
 rustfft = "6.4"
 nalgebra = {version="0.34", default-features=false, features=["std"]}
 wide = "1.7"
+wgpu = "30.0"
+pollster = "1.0"
+bytemuck = { version = "1.25", features = ["derive"] }
 fearless_simd = "1.2"
 difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }

@@ -33,6 +33,7 @@ pub(super) struct Options {
     pub(super) progressive: bool,
     pub diagnose: bool,
     threshold: f32,
+    pub gpu_raster: bool,
     pub denoise: bool,
     pub denoise_strength: f32,
     dither: bool,
@@ -51,6 +52,7 @@ impl Default for Options {
             progressive: true,
             diagnose: false,
             threshold: 0.01,
+            gpu_raster: false,
             denoise: false,
             denoise_strength: 1.0,
             dither: true,
@@ -91,7 +93,7 @@ impl Options {
             .then_some(Quality::Draft(edge))
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, camera: bool) {
+    pub fn controls(&mut self, ui: &mut Ui, full_field: bool, camera: bool) {
         ui.menu_button(format!("Sampling · {}", self.mode.label()), |ui| {
             ui.set_width(310.);
             ui.horizontal_wrapped(|ui| {
@@ -111,6 +113,10 @@ impl Options {
             }
             let budget = self.target(Quality::Full).sampling().unwrap_or(Budget::HIGH);
             ui.weak(format!("Adaptive limits · {} nm section · {}× spatial · {}× angular. Full field shares pupil and wavelength samples.",10./budget.spectral as f32,budget.spatial,budget.angular));
+            if full_field {
+                ui.checkbox(&mut self.gpu_raster, "GPU rasterization")
+                    .on_hover_text("Experimental. Accelerates the plate for sequential, single-depth scenes. The CPU handles other scenes and serves as a fallback.");
+            }
             ui.checkbox(&mut self.progressive,"Refine in stages").on_hover_text("Show a lower-sample plate at the selected size while the final pass renders.");
             ui.checkbox(&mut self.diagnose, "Convergence overlay");
             if self.diagnose {

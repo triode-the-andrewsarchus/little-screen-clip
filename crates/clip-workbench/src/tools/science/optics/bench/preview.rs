@@ -76,6 +76,7 @@ impl Key {
             && self.source == other.source
             && self.single == other.single
             && self.options.same_sampling(other.options)
+            && self.options.gpu_raster == other.options.gpu_raster
             && self.options.target(self.target) == other.options.target(other.target)
     }
 }
@@ -101,6 +102,7 @@ struct Accumulation {
     fraction_sum: f64,
     fraction_weight: usize,
     coarse: Option<Rgb32FImage>,
+    used_gpu_raster: bool,
 }
 
 impl Accumulation {
@@ -124,6 +126,7 @@ impl Accumulation {
             fraction_sum: f64::from(batch.fraction) * weight as f64,
             fraction_weight: weight,
             coarse: None,
+            used_gpu_raster: false,
         };
         if record_coarse {
             accum.coarse = Some(accum.combined_linear());
@@ -332,6 +335,13 @@ impl Key {
         ctx.request_repaint();
         Some(Frame {
             options: self.options,
+            raster_label: (self.imaging.active && self.options.gpu_raster).then_some(
+                if accum.used_gpu_raster {
+                    "GPU raster"
+                } else {
+                    "CPU raster"
+                },
+            ),
             delta,
             cache,
             texture,
@@ -379,7 +389,12 @@ impl Key {
                     query: Parameter::I,
                 };
                 let batch_out = if key_clone.imaging.active {
-                    imaging::expose_batch(req, &key_clone.imaging, batch_spec)?
+                    imaging::expose_batch(
+                        req,
+                        &key_clone.imaging,
+                        batch_spec,
+                        key_clone.options.gpu_raster,
+                    )?
                 } else {
                     expose_batch(req, batch_spec)?
                 };
@@ -393,7 +408,8 @@ impl Key {
             } else {
                 existing_accum
             };
-            if let Some(accum) = accum {
+            if let Some(mut accum) = accum {
+                accum.used_gpu_raster |= progress.used_gpu_raster();
                 let frame =
                     key_clone.develop_accumulated(&ctx, cache, depth, &accum, &progress, cancel)?;
                 return Some(TaskOutput {
@@ -431,6 +447,7 @@ impl Key {
             Some(TaskOutput {
                 frame: Frame {
                     options: key_clone.options,
+                    raster_label: None,
                     delta: None,
                     cache,
                     texture,
@@ -469,6 +486,7 @@ struct TaskOutput {
 
 struct Frame {
     options: quality::Options,
+    raster_label: Option<&'static str>,
     delta: Option<quality::Delta>,
     cache: Arc<Cache>,
     depth: Option<Arc<image::GrayImage>>,
@@ -568,7 +586,8 @@ impl Preview {
     }
     fn change(&mut self, key: Key, now: Instant) {
         if let Some(previous) = self.key.as_mut() {
-            let resized = previous.target != key.target;
+            let rerender = previous.target != key.target
+                || previous.options.gpu_raster != key.options.gpu_raster;
             if *previous == key {
                 return;
             }
@@ -597,7 +616,7 @@ impl Preview {
             previous.target = key.target;
             previous.options = key.options;
             if *previous == key {
-                if resized {
+                if rerender {
                     self.inspection = None;
                     // The existing frame is already a valid preview of this scene.
                     self.task = None;
@@ -910,11 +929,9 @@ impl Preview {
         let blink = self.mode == Compare::Blink && blink_requested(ui);
         ui.horizontal_wrapped(|ui| {
             self.output_size(ui, art.radiance().size());
-            let camera = self
-                .key
-                .as_ref()
-                .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
-            self.options.controls(ui, camera);
+            let full_field = self.key.as_ref().is_some_and(|k| k.imaging.active);
+            let camera = full_field && self.key.as_ref().is_some_and(|k| k.imaging.camera.active);
+            self.options.controls(ui, full_field, camera);
             self.refine_controls(ui);
             self.polarimeter_button(ui, art);
             self.export(ui, save);
@@ -1097,6 +1114,9 @@ impl Preview {
             ui.weak("Live preview");
         } else if let Some(last) = &self.last {
             let (w, h) = last.pixels.dimensions();
+            if let Some(label) = last.raster_label {
+                ui.weak(label);
+            }
             if self
                 .key
                 .as_ref()

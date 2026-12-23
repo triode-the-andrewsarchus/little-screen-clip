@@ -804,7 +804,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
         progress: &progress,
         query: Parameter::I,
     };
-    let full_batch = super::render::expose_batch(req, &p.imaging, BatchSpec::Full).unwrap();
+    let full_batch = super::render::expose_batch(req, &p.imaging, BatchSpec::Full, false).unwrap();
     let full = full_batch.combined_linear();
     let base = full_batch.base_target;
     let half = base / 2;
@@ -815,6 +815,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
             offset: 0,
             count: half,
         },
+        false,
     )
     .unwrap();
     let b1 = super::render::expose_batch(
@@ -824,6 +825,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
             offset: half,
             count: base - half,
         },
+        false,
     )
     .unwrap();
     let total = (b0.count_even + b0.count_odd + b1.count_even + b1.count_odd) as f32;
@@ -878,6 +880,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         },
         &sharp_p.imaging,
         BatchSpec::Full,
+        false,
     )
     .unwrap();
     let sharp_lin = sharp_batch.combined_linear();
@@ -939,6 +942,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         },
         &pinhole_p.imaging,
         BatchSpec::Full,
+        false,
     )
     .unwrap();
     let pinhole_lin = pinhole_batch.combined_linear();
@@ -991,6 +995,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
             },
             &proj.imaging,
             BatchSpec::Full,
+            false,
         )
         .unwrap()
     };
@@ -1031,4 +1036,71 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         den_mse < raw_mse,
         "expected denoiser to lower diffuser MSE vs reference: raw={raw_mse} denoised={den_mse}"
     );
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_matches_cpu_full_field_plate_and_replicas() {
+    use super::super::{
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+    };
+    let mut project = Project::default();
+    project.imaging.active = true;
+    project.imaging.rays = 16;
+    project.scene[2].pos.x -= 24.;
+    let width = std::env::var("LITTLE_CLIP_OPTICS_BENCH_WIDTH")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(192)
+        .clamp(32, 3840);
+    let photo = RgbaImage::from_fn(width, width * 2 / 3, |x, y| {
+        Rgba([(x * 13) as u8, (y * 11) as u8, ((x + y) * 3) as u8, 255])
+    });
+    let cancel = AtomicBool::new(false);
+
+    for spec in [
+        BatchSpec::Full,
+        BatchSpec::Slice {
+            offset: 3,
+            count: 6,
+        },
+    ] {
+        let render = |gpu_raster| {
+            let progress = Progress::default();
+            let request = Request {
+                scene: &project.scene,
+                input: (&photo).into(),
+                single: Some(550.),
+                quality: Quality::Render(width, Budget::HIGH),
+                cancel: &cancel,
+                progress: &progress,
+                query: Parameter::I,
+            };
+            let start = std::time::Instant::now();
+            let output = super::render::expose_batch(request, &project.imaging, spec, gpu_raster)
+                .expect("valid optical plate");
+            assert_eq!(
+                progress.used_gpu_raster(),
+                gpu_raster,
+                "unexpected rasterizer"
+            );
+            eprintln!("{width}px {spec:?} GPU {gpu_raster}: {:?}", start.elapsed());
+            output
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!((cpu.fraction - gpu.fraction).abs() < 2e-4);
+        assert_eq!(
+            (cpu.count_even, cpu.count_odd),
+            (gpu.count_even, gpu.count_odd)
+        );
+        for (a, b) in [(cpu.mean_even, gpu.mean_even), (cpu.mean_odd, gpu.mean_odd)] {
+            let max_error = a
+                .iter()
+                .zip(b.iter())
+                .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+            assert!(max_error < 0.001, "{spec:?} GPU raster error {max_error}");
+        }
+    }
 }
