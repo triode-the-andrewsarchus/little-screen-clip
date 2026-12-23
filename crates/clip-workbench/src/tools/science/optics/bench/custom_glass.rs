@@ -318,10 +318,6 @@ impl CustomGlass {
         }
     }
 
-    pub fn intersect(&self, origin: V, dir: V) -> Option<(f64, V)> {
-        self.intersect_facet(origin, dir).map(|(t, n, _)| (t, n))
-    }
-
     pub fn intersect_facet(&self, origin: V, dir: V) -> Option<(f64, V, usize)> {
         match self {
             Self::Contour { nodes } => intersect_contour(nodes, origin, dir),
@@ -614,11 +610,15 @@ mod tests {
     fn contour_arc_and_segment_intersections_match_geometry() {
         let glass = CustomGlass::d_lens();
         assert!(glass.valid());
-        let hit_flat = glass.intersect(V::new(-30., 0.), V::new(1., 0.)).unwrap();
+        let hit_flat = glass
+            .intersect_facet(V::new(-30., 0.), V::new(1., 0.))
+            .unwrap();
         assert!((hit_flat.0 - 24.0).abs() < 1e-6);
         assert!(hit_flat.1.x.abs() > 0.99);
 
-        let hit_arc = glass.intersect(V::new(-4.0, 0.), V::new(1., 0.)).unwrap();
+        let hit_arc = glass
+            .intersect_facet(V::new(-4.0, 0.), V::new(1., 0.))
+            .unwrap();
         let expected_sag = 0.45 * 26.0;
         assert!(((-4.0 + hit_arc.0) - (-6.0 + expected_sag)).abs() < 1e-5);
         assert!(hit_arc.1.x > 0.99);
@@ -635,7 +635,7 @@ mod tests {
             x_min: -10.,
             x_max: 10.,
         };
-        let (t, normal) = glass.intersect(V::new(0., 0.), -V::y()).unwrap();
+        let (t, normal, _) = glass.intersect_facet(V::new(0., 0.), -V::y()).unwrap();
         assert_eq!(t, 500.);
         assert!(normal.y.abs() > 0.999);
     }
@@ -649,26 +649,30 @@ mod tests {
             x_max: 10.,
         };
         for d in [V::y(), V::new(0.1, 1.).normalize()] {
-            let (t, _) = glass.intersect(-d * 9000., d).unwrap();
+            let (t, _, _) = glass.intersect_facet(-d * 9000., d).unwrap();
             assert!((t - 9000. + 2. / d.y).abs() < 1e-5);
         }
         if let CustomGlass::Inequality { lower, .. } = &mut glass {
             *lower = "3".into();
         }
         assert!(glass.outlines().is_empty());
-        assert!(glass.intersect(V::new(-40., 2.5), V::x()).is_none());
+        assert!(glass.intersect_facet(V::new(-40., 2.5), V::x()).is_none());
     }
     #[test]
     fn inequality_lens_intersects_caps_and_curves_and_roundtrips() {
         let glass = CustomGlass::parabolic_lens();
         assert!(glass.valid());
-        let hit_front = glass.intersect(V::new(-50., 6.), V::new(1., 0.)).unwrap();
+        let hit_front = glass
+            .intersect_facet(V::new(-50., 6.), V::new(1., 0.))
+            .unwrap();
         let x_hit = -50. + hit_front.0;
         // 24 - 0.015 * x^2 = 6 => x^2 = 1200 => x = -34.64, clamped at x_min = -32 (end cap).
         assert!((x_hit - (-32.)).abs() < 1e-5);
 
         let sine = CustomGlass::sine_wave();
-        let hit_top = sine.intersect(V::new(0., 30.), V::new(0., -1.)).unwrap();
+        let hit_top = sine
+            .intersect_facet(V::new(0., 30.), V::new(0., -1.))
+            .unwrap();
         assert!(((30. - hit_top.0) - 14.0).abs() < 1e-4);
 
         let json = serde_json::to_vec(&glass).unwrap();
