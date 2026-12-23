@@ -33,6 +33,8 @@ pub(super) struct Options {
     pub(super) progressive: bool,
     pub diagnose: bool,
     threshold: f32,
+    pub denoise: bool,
+    pub denoise_strength: f32,
     dither: bool,
     noise: bool,
     shot: bool,
@@ -49,6 +51,8 @@ impl Default for Options {
             progressive: true,
             diagnose: false,
             threshold: 0.01,
+            denoise: false,
+            denoise_strength: 1.0,
             dither: true,
             noise: false,
             shot: true,
@@ -114,6 +118,11 @@ impl Options {
                 ui.weak("Orange marks pixels where any linear channel changed by more than Δ between coarse and final passes. This is an estimate. Exports exclude the overlay.");
             }
             ui.separator();
+            ui.checkbox(&mut self.denoise, "Denoise (variance-guided)")
+                .on_hover_text("Smooths noisy bokeh and diffuser regions using per-pixel sample variance. Sharp zero-variance pixels stay untouched. Stokes plate and ray traces remain raw.");
+            if self.denoise {
+                ui.add(egui::Slider::new(&mut self.denoise_strength, 0.25..=3.0).text("Strength"));
+            }
             ui.checkbox(&mut self.dither, "Dither 8-bit output");
             if camera {
                 ui.weak("The full-field sensor handles shot and read noise. Disable both in Camera & sensor to isolate sampling differences.");

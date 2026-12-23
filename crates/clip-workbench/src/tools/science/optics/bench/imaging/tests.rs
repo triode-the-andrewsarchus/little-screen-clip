@@ -846,3 +846,189 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
     }
     assert!(max_err < 1e-5, "batch sum differed by {max_err}");
 }
+
+#[test]
+fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate_exact() {
+    use super::super::{
+        Kind, Part,
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget},
+    };
+    let cancel = AtomicBool::new(false);
+    let progress = Default::default();
+    let photo = RgbaImage::from_fn(48, 36, |x, y| {
+        let v = if x < 24 && y < 18 { 220 } else { 40 };
+        Rgba([v, v, v, 255])
+    });
+    // 1) Sharp focused 1:1 setup: wide cone so the 29 mm lens pupil is unvignetted,
+    // plus a stopped-down pinhole pass whose half-buffer variance stays <= 1e-8.
+    let mut sharp_p = Project::default();
+    sharp_p.imaging.active = true;
+    sharp_p.imaging.rays = 16;
+    sharp_p.scene[0].half_angle = 60.;
+    let sharp_batch = super::render::expose_batch(
+        Request {
+            scene: &sharp_p.scene,
+            input: (&photo).into(),
+            single: Some(550.),
+            quality: Quality::Render(48, Budget::HIGH),
+            cancel: &cancel,
+            progress: &progress,
+            query: Parameter::I,
+        },
+        &sharp_p.imaging,
+        BatchSpec::Full,
+    )
+    .unwrap();
+    let sharp_lin = sharp_batch.combined_linear();
+    let sharp_pixels: Vec<[f32; 3]> = sharp_lin.pixels().map(|p| p.0).collect();
+    let sharp_var: Vec<f32> = sharp_batch
+        .mean_even
+        .pixels()
+        .zip(sharp_batch.mean_odd.pixels())
+        .map(|(e, o)| {
+            (0..3)
+                .map(|c| 0.25 * (e.0[c] - o.0[c]).powi(2))
+                .fold(0f32, f32::max)
+        })
+        .collect();
+    let sharp_denoised = clip_kernels::denoise::atrous_variance_guided(
+        &sharp_pixels,
+        &sharp_var,
+        48,
+        36,
+        1.5,
+        4,
+        &cancel,
+    )
+    .unwrap();
+    let max_sharp_diff = sharp_denoised
+        .iter()
+        .zip(&sharp_pixels)
+        .flat_map(|(a, b)| (0..3).map(move |c| (a[c] - b[c]).abs()))
+        .fold(0f32, f32::max);
+    assert!(
+        max_sharp_diff < 5e-3,
+        "focused 1:1 edge should stay untouched, max_diff={max_sharp_diff}"
+    );
+    for ((a, b), &v) in sharp_denoised.iter().zip(&sharp_pixels).zip(&sharp_var) {
+        if v <= 1e-8 {
+            assert_eq!(a, b);
+        }
+        for c in 0..3 {
+            let qa = egui::ecolor::gamma_u8_from_linear_f32(a[c]);
+            let qb = egui::ecolor::gamma_u8_from_linear_f32(b[c]);
+            assert!(
+                qa.abs_diff(qb) <= 1,
+                "unexpected quantized delta at sharp pixel: {qa} vs {qb}"
+            );
+        }
+    }
+
+    let mut pinhole_p = sharp_p;
+    pinhole_p.scene[1].half = 2.0;
+    let pinhole_batch = super::render::expose_batch(
+        Request {
+            scene: &pinhole_p.scene,
+            input: (&photo).into(),
+            single: Some(550.),
+            quality: Quality::Render(48, Budget::HIGH),
+            cancel: &cancel,
+            progress: &progress,
+            query: Parameter::I,
+        },
+        &pinhole_p.imaging,
+        BatchSpec::Full,
+    )
+    .unwrap();
+    let pinhole_lin = pinhole_batch.combined_linear();
+    let pinhole_pixels: Vec<[f32; 3]> = pinhole_lin.pixels().map(|p| p.0).collect();
+    let pinhole_var: Vec<f32> = pinhole_batch
+        .mean_even
+        .pixels()
+        .zip(pinhole_batch.mean_odd.pixels())
+        .map(|(e, o)| {
+            (0..3)
+                .map(|c| 0.25 * (e.0[c] - o.0[c]).powi(2))
+                .fold(0f32, f32::max)
+        })
+        .collect();
+    let pinhole_denoised = clip_kernels::denoise::atrous_variance_guided(
+        &pinhole_pixels,
+        &pinhole_var,
+        48,
+        36,
+        1.5,
+        4,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        pinhole_denoised, pinhole_pixels,
+        "stopped-down focused 1:1 plate should remain bit-exact"
+    );
+
+    // 2) Noisy diffuser plate vs high-sample reference.
+    let mut diff_p = Project::default();
+    diff_p.imaging.active = true;
+    let mut diff = Part::new(Kind::Diffuser, 160.5);
+    diff.diffuser_spread = 18.;
+    diff.half = 40.;
+    diff_p.scene.insert(2, diff);
+
+    let run_rays = |rays| {
+        let mut proj = diff_p.clone();
+        proj.imaging.rays = rays;
+        super::render::expose_batch(
+            Request {
+                scene: &proj.scene,
+                input: (&photo).into(),
+                single: Some(550.),
+                quality: Quality::Render(48, Budget::HIGH),
+                cancel: &cancel,
+                progress: &progress,
+                query: Parameter::I,
+            },
+            &proj.imaging,
+            BatchSpec::Full,
+        )
+        .unwrap()
+    };
+    let ref_lin = run_rays(256).combined_linear();
+    let low_batch = run_rays(16);
+    let low_lin = low_batch.combined_linear();
+    let low_pixels: Vec<[f32; 3]> = low_lin.pixels().map(|p| p.0).collect();
+    let low_var: Vec<f32> = low_batch
+        .mean_even
+        .pixels()
+        .zip(low_batch.mean_odd.pixels())
+        .map(|(e, o)| {
+            (0..3)
+                .map(|c| 0.25 * (e.0[c] - o.0[c]).powi(2))
+                .fold(0f32, f32::max)
+        })
+        .collect();
+    let denoised = clip_kernels::denoise::atrous_variance_guided(
+        &low_pixels,
+        &low_var,
+        48,
+        36,
+        1.5,
+        4,
+        &cancel,
+    )
+    .unwrap();
+    let mse = |vals: &[[f32; 3]]| -> f32 {
+        vals.iter()
+            .zip(ref_lin.pixels())
+            .map(|(a, b)| (a[1] - b.0[1]).powi(2))
+            .sum::<f32>()
+            / (48 * 36) as f32
+    };
+    let raw_mse = mse(&low_pixels);
+    let den_mse = mse(&denoised);
+    assert!(
+        den_mse < raw_mse,
+        "expected denoiser to lower diffuser MSE vs reference: raw={raw_mse} denoised={den_mse}"
+    );
+}

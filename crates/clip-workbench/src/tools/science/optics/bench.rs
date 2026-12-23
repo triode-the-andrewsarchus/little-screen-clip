@@ -27,6 +27,7 @@ mod presets;
 mod preview;
 mod probe;
 mod project;
+mod qmc;
 mod sampling;
 mod snap;
 mod source;

@@ -173,7 +173,6 @@ impl Accumulation {
         out
     }
 
-    #[allow(dead_code)]
     fn variance_map(&self) -> Vec<f32> {
         let (w, h) = self.sum_even.dimensions();
         let count = (w * h) as usize;
@@ -241,7 +240,22 @@ impl Key {
         progress: &Progress,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Option<Frame> {
-        let linear = accum.combined_linear();
+        let mut linear = accum.combined_linear();
+        if self.options.denoise {
+            let (w, h) = linear.dimensions();
+            let pixels: Vec<[f32; 3]> = linear.pixels().map(|p| p.0).collect();
+            let variance = accum.variance_map();
+            let denoised = clip_kernels::denoise::atrous_variance_guided(
+                &pixels,
+                &variance,
+                w as usize,
+                h as usize,
+                self.options.denoise_strength,
+                4,
+                cancel,
+            )?;
+            linear = Rgb32FImage::from_raw(w, h, denoised.into_flattened())?;
+        }
         let mut exposure = if self.imaging.active {
             imaging::develop_linear(
                 &self.scene,

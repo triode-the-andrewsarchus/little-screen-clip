@@ -2100,6 +2100,7 @@ dependencies = [
  "cc",
  "chrono",
  "chrono-tz",
+ "clip-kernels",
  "clip-optics",
  "clip-studios",
  "clip-ui",

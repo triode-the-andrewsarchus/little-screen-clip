@@ -71,6 +71,7 @@ rustix.workspace = true
 zstd.workspace = true
 tiny-skia.workspace = true
 clip-studios = { path = "../clip-studios" }
+clip-kernels = { path = "../clip-kernels" }
 clip-optics = { path = "../clip-optics", features = ["image-plates"] }
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core", features = ["office-preview"] }

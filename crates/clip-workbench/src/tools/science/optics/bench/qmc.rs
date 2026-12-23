@@ -104,10 +104,18 @@ fn concentric_disk(u: f64, v: f64) -> V {
 
 pub(super) fn sample(index: usize, seed: u32) -> QmcSample {
     let table = dir_table();
-    let idx = index as u32;
+    // Interleave two independent Owen-scrambled Sobol replicas on even/odd
+    // indices so even and odd half-buffers each remain balanced nets while
+    // staying uncorrelated for half-buffer variance estimation.
+    let sub_idx = (index >> 1) as u32;
+    let replica_seed = if (index & 1) == 0 {
+        seed
+    } else {
+        seed ^ 0x9e37_79b9
+    };
     let scrambled = std::array::from_fn::<_, DIMS, _>(|d| {
-        let raw = sobol_u32(idx, &table[d]);
-        unit_f64(owen_scramble(raw, mix_seed(seed, d as u32)))
+        let raw = sobol_u32(sub_idx, &table[d]);
+        unit_f64(owen_scramble(raw, mix_seed(replica_seed, d as u32)))
     });
     QmcSample {
         pupil: concentric_disk(scrambled[0], scrambled[1]),
@@ -153,5 +161,30 @@ mod tests {
         // Prefix independence: appending batch 512..1024 matches 0..1024 directly.
         assert_eq!(sample(777, 42).pupil, sample(777, 42).pupil);
         assert_ne!(sample(777, 42).pupil, sample(777, 43).pupil);
+    }
+
+    #[test]
+    fn even_and_odd_replicas_each_cover_disk_uniformly() {
+        for parity in [0usize, 1usize] {
+            let mut r2_sum = 0.0;
+            let mut quadrants = [0usize; 4];
+            for k in 0..512 {
+                let s = sample(2 * k + parity, 0x517c_c1b7);
+                r2_sum += s.pupil.norm_squared();
+                let q = usize::from(s.pupil.x >= 0.0) + 2 * usize::from(s.pupil.y >= 0.0);
+                quadrants[q] += 1;
+            }
+            let mean_r2 = r2_sum / 512.0;
+            assert!(
+                (mean_r2 - 0.5).abs() < 0.03,
+                "parity={parity} mean_r2={mean_r2}"
+            );
+            for count in quadrants {
+                assert!(
+                    (count as i32 - 128).abs() <= 16,
+                    "parity={parity} unbalanced disk quadrants: {quadrants:?}"
+                );
+            }
+        }
     }
 }
