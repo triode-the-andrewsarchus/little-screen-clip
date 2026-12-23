@@ -1195,6 +1195,7 @@ impl Drums {
                         target_inner(ui, p, &base, role, reference);
                     },
                 );
+                let mut visible = false;
                 let mut tap = None;
                 section(
                     ui,
@@ -1204,9 +1205,13 @@ impl Drums {
                     GOLD,
                     true,
                     |ui| {
+                        visible = true;
                         tap = self.tuner.show(ui, role, p, setup);
                     },
                 );
+                if !visible {
+                    self.tuner.stop();
+                }
                 if let Some(angle) = tap {
                     self.play.angle[id] = angle;
                     self.play.radius[id] = 1. - 2. / p.size;

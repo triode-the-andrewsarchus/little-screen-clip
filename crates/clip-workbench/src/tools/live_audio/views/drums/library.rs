@@ -237,7 +237,7 @@ impl Library {
                     .char_limit(50),
             );
             let name = self.name.trim().to_owned();
-            let Some((file, shelf)) = &self.doc else {
+            let Some((_, shelf)) = &self.doc else {
                 return;
             };
             let replace = shelf.contains_key(&name);
@@ -253,53 +253,52 @@ impl Library {
                 )
                 .clicked()
             {
-                let mut file = file.clone();
-                let mut data = shelf.clone();
-                let previous = self.snapshot(kit);
-                let save_name = name.clone();
-                self.write.start(ui.ctx(), move || {
-                    let value = StoredKit {
-                        kit,
-                        cymbals: (*previous.designs).clone(),
-                    };
-                    Arc::make_mut(&mut data).insert(save_name.clone(), value);
-                    file.write(&*data)?;
-                    Ok(Saved {
-                        doc: (file, data),
-                        side,
-                        previous,
-                        name: save_name,
-                    })
-                });
-                self.editing = false;
+                self.store(ui.ctx(), kit, side, name.clone(), false);
             }
-            if replace
-                && ui
-                    .add_enabled(!self.write.busy(), egui::Button::new("Delete"))
-                    .on_hover_text("Remove this saved setup from the user kit shelf")
-                    .clicked()
-            {
-                let mut file = file.clone();
-                let mut data = shelf.clone();
-                let previous = self.snapshot(kit);
-                let deleted = name;
-                self.write.start(ui.ctx(), move || {
-                    Arc::make_mut(&mut data).remove(&deleted);
-                    file.write(&*data)?;
-                    Ok(Saved {
-                        doc: (file, data),
-                        side,
-                        previous,
-                        name: KITS[0].to_string(),
-                    })
+            if ok && replace && self.selected == name {
+                ui.menu_button("Delete…", |ui| {
+                    ui.label(format!("Remove “{name}” from saved kits?"));
+                    ui.weak("The working copy stays open.");
+                    if ui.button("Remove saved kit").clicked() {
+                        self.store(ui.ctx(), kit, side, name, true);
+                        ui.close();
+                    }
                 });
-                self.selected = KITS[0].to_string();
-                self.editing = false;
             }
             if ui.button("Cancel").clicked() {
                 self.editing = false;
             }
         });
+    }
+    fn store(&mut self, ctx: &egui::Context, kit: Kit, side: bool, name: String, delete: bool) {
+        let Some((mut file, mut data)) = self.doc.clone() else {
+            return;
+        };
+        let previous = self.snapshot(kit);
+        if delete && (name != previous.name || !data.contains_key(&name)) {
+            return;
+        }
+        self.write.start(ctx, move || {
+            if delete {
+                Arc::make_mut(&mut data).remove(&name);
+            } else {
+                let value = StoredKit {
+                    kit,
+                    cymbals: (*previous.designs).clone(),
+                };
+                Arc::make_mut(&mut data).insert(name.clone(), value);
+            }
+            file.write(&*data)?;
+            // On deletion the working copy keeps its own name and becomes
+            // an edited, unsaved kit. Never substitute a factory preset.
+            Ok(Saved {
+                doc: (file, data),
+                side,
+                previous,
+                name,
+            })
+        });
+        self.editing = false;
     }
 }
 
@@ -353,6 +352,43 @@ mod tests {
         assert!(d.other.as_ref().unwrap().designs.is_empty());
         edited.cymbals.insert(SNARE, top);
         assert!(!edited.valid());
+    }
+
+    #[test]
+    fn deletion_only_removes_the_loaded_kit_and_keeps_its_working_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kits.json");
+        let (mut file, mut shelf) = JsonFile::read::<Shelf>(&path).unwrap();
+        let kit = Kit::default();
+        for name in ["A", "B"] {
+            shelf.insert(
+                name.into(),
+                StoredKit {
+                    kit,
+                    cymbals: Designs::new(),
+                },
+            );
+        }
+        file.write(&shelf).unwrap();
+        let mut bank = Library {
+            selected: "A".into(),
+            doc: Some((file, Arc::new(shelf))),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        bank.store(&ctx, kit, false, "B".into(), true);
+        assert!(!bank.write.busy());
+        bank.store(&ctx, kit, false, "A".into(), true);
+        assert_eq!(bank.selected, "A");
+        let start = std::time::Instant::now();
+        while bank.poll(&ctx, false, &kit, &mut None) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert_eq!(bank.selected, "A");
+        assert!(bank.title("A", &kit).contains("edited"));
+        let (_, shelf) = JsonFile::read::<Shelf>(&path).unwrap();
+        assert!(!shelf.contains_key("A") && shelf.contains_key("B"));
     }
 
     #[test]

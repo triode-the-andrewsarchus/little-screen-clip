@@ -362,6 +362,12 @@ impl Takes {
             }
             return false;
         }
+        if audio.replay_position.is_some() {
+            if ui.button("Stop hits").clicked() {
+                audio.stop();
+            }
+            return false;
+        }
         if ui
             .button("● Rec")
             .on_hover_text(
@@ -390,6 +396,10 @@ impl Takes {
         let side_label = if side == 0 { "A" } else { "B" };
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Take {side_label}"));
+            if audio.replay_position.is_some() {
+                self.performance(ui, audio, side, looping);
+                return;
+            }
             let label = if self.clips[side].trim.is_empty() {
                 "Record"
             } else {
@@ -452,11 +462,8 @@ impl Takes {
             }
         });
         // Show the active or replayed waveform generously across the drawer width.
-        let replaying_other = audio.replay_position.as_ref().and_then(|pos| {
-            (pos.load(Relaxed) != usize::MAX && Arc::strong_count(pos) > 1)
-                .then(|| pos.load(Relaxed))
-        });
-        if let Some(pos) = replaying_other {
+        if let Some(position) = &audio.replay_position {
+            let pos = position.load(Relaxed);
             let src = self.replay_source;
             let clip = &mut self.clips[src];
             let w = (ui.available_width() - 80.).clamp(240., 960.);
@@ -485,23 +492,17 @@ impl Takes {
 
     fn performance(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
         if let Some(position) = &audio.replay_position {
-            if position.load(Relaxed) != usize::MAX && Arc::strong_count(position) > 1 {
-                let clip = &self.clips[self.replay_source];
-                let elapsed = position.load(Relaxed).saturating_sub(clip.trim.start);
-                let fraction = elapsed as f32 / clip.trim.len().max(1) as f32;
-                let label = if self.replay_source == 0 {
-                    "A hits"
-                } else {
-                    "B hits"
-                };
-                ui.label(label);
-                ui.add(egui::ProgressBar::new(fraction.min(1.)).desired_width(128.));
-                if ui.button("Stop hits").clicked() {
-                    audio.stop();
-                }
-                return;
-            }
-            audio.replay_position = None;
+            let clip = &self.clips[self.replay_source];
+            let elapsed = position.load(Relaxed).saturating_sub(clip.trim.start);
+            let fraction = elapsed as f32 / clip.trim.len().max(1) as f32;
+            let label = if self.replay_source == 0 {
+                "A hits"
+            } else {
+                "B hits"
+            };
+            ui.label(label);
+            ui.add(egui::ProgressBar::new(fraction.min(1.)).desired_width(128.));
+            return;
         }
         let source = 1 - side;
         let clip = &self.clips[source];
@@ -572,6 +573,22 @@ impl Takes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_poll_retires_completed_or_abandoned_replay_without_a_drawer() {
+        let mut audio = Audio::default();
+        let position = Arc::new(AtomicUsize::new(0));
+        audio.replay_position = Some(position.clone());
+        audio.poll();
+        assert!(audio.replay_position.is_some());
+        position.store(usize::MAX, Relaxed);
+        audio.poll();
+        assert!(audio.replay_position.is_none());
+        position.store(100, Relaxed);
+        audio.replay_position = Some(position);
+        audio.poll();
+        assert!(audio.replay_position.is_none());
+    }
 
     #[test]
     fn event_queue_overrun_keeps_every_audio_frame_and_disables_hit_replay() {

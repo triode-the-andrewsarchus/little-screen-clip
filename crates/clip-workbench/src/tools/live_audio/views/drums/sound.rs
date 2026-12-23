@@ -838,6 +838,12 @@ impl Audio {
         self.scope.is_some() && self.peaks.is_empty()
     }
     pub fn poll(&mut self) -> bool {
+        // Replay ends on the render thread, independently of the Takes drawer.
+        if self.replay_position.as_ref().is_some_and(|position| {
+            position.load(Relaxed) == usize::MAX || Arc::strong_count(position) == 1
+        }) {
+            self.replay_position = None;
+        }
         if let Some(retired) = &mut self.retired {
             while retired.pop().is_ok() {}
         }
