@@ -9,7 +9,7 @@ use super::super::{
     },
 };
 use clip_optics::lightfield::{Frame, Stack};
-use image::{GrayImage, Rgb32FImage, RgbaImage};
+use image::{Rgb32FImage, RgbaImage};
 use std::borrow::Cow;
 use std::sync::{
     Arc, Mutex,
@@ -197,7 +197,11 @@ impl Cache {
             }
     }
 
-    pub fn input<'a>(&'a self, map: Option<&'a Map>, depth: Option<&'a GrayImage>) -> Input<'a> {
+    pub fn input<'a>(
+        &'a self,
+        map: Option<&'a Map>,
+        depth: Option<&'a clip_optics::depth::Map>,
+    ) -> Input<'a> {
         Input {
             photo: &self.photo,
             map,
@@ -211,7 +215,7 @@ impl Cache {
 pub(in super::super) struct Input<'a> {
     pub photo: &'a RgbaImage,
     pub map: Option<&'a Map>,
-    pub depth: Option<&'a GrayImage>,
+    pub depth: Option<&'a clip_optics::depth::Map>,
     pub cache: Option<&'a Cache>,
 }
 

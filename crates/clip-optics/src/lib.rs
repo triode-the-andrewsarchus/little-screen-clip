@@ -6,6 +6,7 @@
 pub use num_complex::Complex64 as C;
 pub mod archive;
 pub mod crystal;
+pub mod depth;
 pub mod experiment;
 pub mod field;
 pub mod formula;

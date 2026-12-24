@@ -3,7 +3,8 @@ use super::{
     Input, expose,
     train::{Train, pupil_sample},
 };
-use image::{GrayImage, Rgba, RgbaImage};
+use clip_optics::depth::{Map as DepthMap, Units};
+use image::{Rgba, RgbaImage};
 use std::sync::atomic::AtomicBool;
 
 #[test]
@@ -150,7 +151,14 @@ fn plate_inverts_only_vertical_axis_and_depth_defocuses_point() {
     };
     let sharp = render(None).unwrap().pixels;
     assert!(sharp[(32, 51)][0] > 220);
-    let depth = GrayImage::from_pixel(81, 81, image::Luma([255]));
+    let depth = DepthMap::new(
+        [81, 81],
+        Units::Relative,
+        (0..81 * 81)
+            .map(|i| [if i < 150 { 2. } else { 1. }, 0.8])
+            .collect(),
+    )
+    .unwrap();
     let blurred = render(Some(&depth)).unwrap().pixels;
     assert!(blurred[(32, 51)][0] < 100);
     assert!(blurred.pixels().filter(|v| v[0] > 10).count() > 8);
@@ -1130,9 +1138,21 @@ fn gpu_raster_matches_all_photo_layouts_and_layered_depth() {
     let photo = RgbaImage::from_fn(56, 40, |x, y| {
         Rgba([(x * 7) as u8, (y * 9) as u8, ((x + y) * 3) as u8, 255])
     });
-    let depth = GrayImage::from_fn(56, 40, |x, y| image::Luma([(11 * x + 5 * y) as u8]));
+    let depth = DepthMap::new(
+        [56, 40],
+        Units::Relative,
+        (0..56 * 40)
+            .map(|i| {
+                [
+                    1. + ((11 * (i % 56) + 5 * (i / 56)) % 256) as f32 / 256.,
+                    0.8,
+                ]
+            })
+            .collect(),
+    )
+    .unwrap();
     let cancel = AtomicBool::new(false);
-    let compare = |project: &Project, name: &str, depth: Option<&GrayImage>| {
+    let compare = |project: &Project, name: &str, depth: Option<&DepthMap>| {
         let mut settings = project.imaging;
         settings.active = true;
         settings.rays = 6;

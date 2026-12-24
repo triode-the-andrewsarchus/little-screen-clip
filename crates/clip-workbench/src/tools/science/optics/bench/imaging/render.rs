@@ -861,7 +861,7 @@ impl Target<'_> {
         source: &Samples<'_>,
         c: usize,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         batch: BatchSpec,
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
@@ -946,7 +946,7 @@ impl Target<'_> {
         &self,
         pixels: &Channel<'_>,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
         if let Some(device) = self.raster {
@@ -1041,7 +1041,7 @@ impl Target<'_> {
     fn raster_mesh(
         &self,
         mesh: &FieldMesh,
-        depth: &[u8],
+        depth: &[f32],
         visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
         self.raster_mesh_in(mesh, depth, None, visit)
@@ -1050,7 +1050,7 @@ impl Target<'_> {
     fn raster_mesh_in(
         &self,
         mesh: &FieldMesh,
-        depth: &[u8],
+        depth: &[f32],
         window: Option<detector::Window>,
         mut visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
@@ -1069,7 +1069,7 @@ impl Target<'_> {
         &self,
         denom: usize,
         cells: impl Iterator<Item = (usize, usize, usize, &'b [[Landing; 4]])>,
-        depth: &[u8],
+        depth: &[f32],
         window: Option<detector::Window>,
         visit: &mut impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
@@ -1107,8 +1107,7 @@ impl Target<'_> {
                     let u_mid =
                         (((x as f32 + 0.5) * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
                     let u1 = (((x + 1) as f32 * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
-                    let z = (self.layers > 1)
-                        .then(|| depth[idx] as f32 * (self.layers - 1) as f32 / 255.);
+                    let z = (self.layers > 1).then(|| depth[idx] * (self.layers - 1) as f32);
                     let center = eval_corner(u_mid, v_mid, z);
                     let c00 = eval_corner(u0, v0, z);
                     let c10 = eval_corner(u1, v0, z);
@@ -1262,7 +1261,7 @@ impl Target<'_> {
         &self,
         source: &Samples<'_>,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         batch: BatchSpec,
         cancel: &AtomicBool,
     ) -> Option<HalfChannels> {
@@ -1282,7 +1281,7 @@ impl Target<'_> {
 fn combine_halves(
     targets: &[Target<'_>],
     source: &Samples<'_>,
-    depth: &[u8],
+    depth: &[f32],
     single: Option<f64>,
     batch: BatchSpec,
     cancel: &AtomicBool,
@@ -1356,7 +1355,7 @@ struct Plan<'a> {
     plate_width: f64,
     w: u32,
     h: u32,
-    depth: Vec<u8>,
+    depth: Vec<f32>,
 }
 
 impl<'a> Plan<'a> {
@@ -1375,9 +1374,7 @@ impl<'a> Plan<'a> {
         let (w, h) = quality.dimensions([pw, ph]);
         let depth = input
             .depth
-            .map(|d| {
-                image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw()
-            })
+            .map(|d| d.levels([w, h], settings.focus as f32))
             .unwrap_or_default();
         let pairs = if settings.stray.active && !setup.general {
             super::ghosts::rank(&setup.cameras[0])

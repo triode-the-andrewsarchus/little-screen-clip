@@ -50,7 +50,7 @@ struct Contribution {
 }
 
 impl Target<'_> {
-    fn replay(&self, c: Contribution, depth: &[u8], pixels: &Channel<'_>, scene: &[Part]) -> Path {
+    fn replay(&self, c: Contribution, depth: &[f32], pixels: &Channel<'_>, scene: &[Part]) -> Path {
         let camera = self.camera;
         let src = camera.source;
         let uv = probe::pixel_uv(c.index, self.width, self.height);
@@ -59,7 +59,7 @@ impl Target<'_> {
             * src.half;
         let z = if self.layers > 1 {
             let s = camera.settings;
-            (f64::from(depth[c.index]) / 255. - s.focus) * s.span
+            (f64::from(depth[c.index]) - s.focus) * s.span
         } else {
             0.
         };
@@ -111,7 +111,7 @@ struct Read<'a> {
     query: Request<'a>,
     footprint: Footprint,
     window: Window,
-    depth: &'a [u8],
+    depth: &'a [f32],
     report: Report,
 }
 
@@ -238,7 +238,7 @@ mod angular;
 mod tests {
     use super::super::super::super::{Kind, Part, presets};
     use super::*;
-    use image::{GrayImage, Rgba};
+    use image::Rgba;
     use probe::Query;
 
     #[test]
@@ -248,8 +248,19 @@ mod tests {
         let photo = RgbaImage::from_fn(23, 29, |x, y| {
             Rgba([(5 * x) as u8, (30 + x + y) as u8, 96, 255])
         });
-        let depths =
-            GrayImage::from_fn(23, 29, |x, y| image::Luma([((x * 3 + y * 5) % 256) as u8]));
+        let depths = clip_optics::depth::Map::new(
+            [23, 29],
+            clip_optics::depth::Units::Relative,
+            (0..23 * 29)
+                .map(|i| {
+                    [
+                        1. + ((3 * (i % 23) + 5 * (i / 23)) % 256) as f32 / 256.,
+                        0.8,
+                    ]
+                })
+                .collect(),
+        )
+        .unwrap();
         for (group, num) in [(0, 0), (0, 7), (0, 8), (0, 9), (2, 16), (3, 2), (1, 9)] {
             let mut p = presets::make(group, num);
             let depth = (group == 0 && num == 0).then_some(&depths);

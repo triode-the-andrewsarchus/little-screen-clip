@@ -116,7 +116,7 @@ impl Target<'_> {
         mesh: &FieldMesh,
         slides_meta: &[bool],
         pixels: &Channel<'_>,
-        depth: &[u8],
+        depth: &[f32],
     ) -> Vec<[f32; 4]> {
         let mut src = pixels.data.clone();
         for (k, &negative) in slides_meta.iter().enumerate() {
@@ -357,7 +357,7 @@ impl Target<'_> {
         sample: (f64, f64),
         pupil: V,
         pixels: &Channel<'_>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
         mut visit: impl FnMut(Option<u64>, &FieldMesh, &[[f32; 4]]),
     ) -> Option<()> {

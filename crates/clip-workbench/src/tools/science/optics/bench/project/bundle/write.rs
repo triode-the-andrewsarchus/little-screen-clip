@@ -8,6 +8,7 @@ enum Input<'a> {
     Stokes(&'a ResultImage),
     Angles(&'a Stack),
     Field(&'a Jones),
+    Depth(&'a Attachment),
 }
 
 impl<'a> Input<'a> {
@@ -24,6 +25,14 @@ impl<'a> Input<'a> {
             },
             Self::Stokes(plane) => Asset::Optical(plane.map.encode()?.into()),
             Self::Angles(stack) => Asset::Optical(stack.encode()?.into()),
+            Self::Depth(depth) => {
+                let mut bytes = Vec::with_capacity(8 + depth.field.encoded_len());
+                for edge in depth.reference_size {
+                    bytes.extend(edge.to_le_bytes());
+                }
+                bytes.extend(depth.field.encode());
+                Asset::Optical(bytes.into())
+            }
             Self::Field(field) => {
                 let [s, p] = field.components();
                 Asset::Optical(archive::encode_field(s, Some(p), "Imported wave")?.into())
@@ -52,6 +61,7 @@ impl<'a> Input<'a> {
                     format!("{count} views"),
                 )
             }
+            Self::Depth(d) => (d.field.size(), 8, "Float depth and confidence".into()),
             Self::Field(v) => (
                 [v.grid().side() as u32; 2],
                 archive::Samples::Jones64.stride(),
@@ -94,6 +104,9 @@ impl Inputs {
             if let Some(art) = v {
                 items.push((role, Input::Rgba(art)))
             }
+        }
+        if let Some(depth) = &self.depth {
+            items.push((Role::PhotoDepth, Input::Depth(depth)));
         }
         items
     }

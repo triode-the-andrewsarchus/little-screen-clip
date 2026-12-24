@@ -1,5 +1,7 @@
 //! Camera RAW detection, embedded previews, and explicit sensor development.
 
+mod optical_metadata;
+pub use optical_metadata::focal_length_35mm;
 mod radiometry;
 pub use radiometry::{BracketFrame, BracketInfo, bracket_frame, bracket_info};
 

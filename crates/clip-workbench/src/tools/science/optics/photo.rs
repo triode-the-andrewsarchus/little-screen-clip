@@ -45,6 +45,9 @@ impl Optics {
         self.photo.hovering = hovered;
         if let Some(path) = path {
             if self.diagram.index == 2 {
+                if self.bench.drop_depth_input(&path) {
+                    return;
+                }
                 if path.extension().is_some_and(|s| {
                     s.eq_ignore_ascii_case("json") || s.eq_ignore_ascii_case("lscbench")
                 }) {

@@ -317,6 +317,40 @@ Validation uses synthetic linear exposures and two external CC BY-SA 4.0 RAW set
 LSC_TEST_RAW_BRACKETS=/path/to/raws cargo test -p clip-workbench --lib actual_raw_brackets -- --ignored --nocapture
 ```
 
+### Add depth from multiple photographs
+
+1. Load the reference photograph you want to emit. It can be a regular image, a merged RAW bracket or a measured Stokes source. For a bracket or polarization sequence, keep the camera fixed at the reference position.
+2. Choose **Photo light… → Depth capture…** and add up to six other views of the same scene. Move the camera sideways with plenty of overlap and keep zoom and focus fixed. Add a second moved view if objects hide one another in the first pair. For polarized scenes, shoot the extra views with the analyzer at the same angle. The extra views only contribute geometry and can be single exposures.
+3. Choose **Reconstruct depth**. Check each view's coverage, then switch between **Reference**, **Depth** and **Confidence**. Hover for the original floating-point depth and its confidence. Across the confidence view, brighter green pixels have stronger geometric support. Amber marks inferred pixels and dark grey marks regions with no depth.
+4. Choose **Use depth on bench** to turn on **Photo depth** in Full field. Radiance and Stokes stay bound to the same photo. Use **Depth span** and the **Reference** slider to place that relief on the virtual bench. Unknown pixels stay on the reference plane. The stored depth remains in its camera-relative scale or in metres, while the virtual source uses the adjustable bench span.
+
+For HDR polarization, use the CPL capture's exposure controls to fit shorter and longer readings from the fixed reference position. You can also merge each analyzer angle's RAW bracket first and load its linear TIFF as the angle's reading. Use the same shutter bracket across angles to keep a common scale, or enter the relative exposure for each merged result. Apply the measured map before opening Depth capture.
+
+The stereo worker matches image features, estimates camera poses, rectifies pairs and checks disparity in both directions. Multiple views help recover occluded areas and reject disagreement. Low texture, moving subjects, changing reflections, lens distortion and a turn in place can leave holes or prevent registration. **Fill gaps from the reference photo** uses the local Depth Anything 3 Small model and marks the filled values as inferred. With no added views, **Estimate from reference** runs that same single-photo model. Geometric confidence is a match-quality score.
+
+Under **Camera calibration**, enter the 35 mm equivalent focal length if available and measure the distance from the reference camera position to one added view to recover metric scale. Auto focal length uses available metadata and otherwise assumes 28 mm. A measured move supplies scale, but imperfect focal length and camera pose estimates still affect the result. **Already rectified stereo pair** expects a left reference and one row-aligned right photo.
+
+Use **Load calibration…** or drop a JSON file into Depth capture to supply intrinsics and optionally camera poses. List the reference first, followed by the other views in display order. Dimensions and intrinsics refer to the oriented photos, with `[fx, fy, cx, cy]` in pixels. Use undistorted images with a calibrated pinhole model. For a live measured Stokes capture with a neutral reference transform, the importer can carry original intrinsics into the overlap crop. Otherwise supply intrinsics for the active reference grid. Additional poses map reference coordinates into each camera, with a 3 × 3 rotation and translation as the last column. Omit poses entirely to estimate them from the views.
+
+```json
+{
+  "poses_in_meters": true,
+  "views": [
+    { "size": [1920, 1080], "intrinsics": [1600, 1600, 959.5, 539.5] },
+    {
+      "name": "right.jpg",
+      "size": [1920, 1080],
+      "intrinsics": [1600, 1600, 959.5, 539.5],
+      "pose": [[1, 0, 0, -0.08], [0, 1, 0, 0], [0, 0, 1, 0]]
+    }
+  ]
+}
+```
+
+Portable `.lscbench` projects include the applied depth and confidence plane with its reference. Reopen **Depth capture…** to inspect it. Keep the original views to reconstruct it again. **Save TIFF…** exports three floating-point channels. Red holds camera-axis depth with zero for unknown, green holds geometric confidence, and blue distinguishes unknown (0), matched (1) and inferred (2). The stereo working grid is capped at 1,280 pixels on the long edge. The original emitter keeps its existing resolution. Multi-view processing uses local Python with OpenCV and SciPy, or prepares those dependencies through `uv` on first use.
+
+On 15 calibrated quarter-resolution [Middlebury 2014](https://vision.middlebury.edu/stereo/submit3/) pairs, median matched coverage was 68.4% and median relative error on matched pixels was 0.31%. On three four-photo subsets of [ETH3D Pipes](https://www.eth3d.net/datasets), supplied poses produced 15–29% matched coverage and 0.11–0.45% median relative error. Estimated poses with known intrinsics and a measured move produced 7–26% coverage and 0.24–0.90% median relative error. With neither calibration nor a measured move, the same subsets covered 7–24% and had 0.24–15.54% median shape error after fitting one global scale per subset. Inference was disabled for these comparisons.
+
 ### Measure the simulated Stokes plate
 
 Turn on a photograph and a receiving plate. Set the plate resolution and wait for the image to settle. Choose **Stokes plate…** next to **Save TIFF**. The workbench traces up to four passes in the background. **Back to bench** cancels a running calculation. Your camera capture stays in its own session.

@@ -10,6 +10,7 @@ use super::super::{
         original::{Active, Original},
         solve::Map,
     },
+    depth_capture::Attachment,
     sampling::Exposure,
     wave::{Attachments, Binding},
 };
@@ -27,6 +28,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub(super) struct Inputs {
     photo: Option<ImageArtwork>,
     camera: Option<Active>,
+    depth: Option<Attachment>,
     wave: Attachments,
     relief: Option<ImageArtwork>,
     materials: Option<ImageArtwork>,
@@ -49,6 +51,7 @@ pub(super) struct Snapshot {
 pub(super) struct Revision {
     images: [Option<TextureId>; 7],
     field: Option<super::super::wave::FieldId>,
+    depth_revision: u64,
 }
 
 impl Inputs {
@@ -56,6 +59,10 @@ impl Inputs {
         Self {
             photo: photo.input.art.clone(),
             camera: b.capture.active.clone(),
+            depth: b
+                .capture
+                .photo(photo)
+                .and_then(|source| b.depth_capture.attachment(source.depth_id()).cloned()),
             wave: b.wave.attachments(&b.project.wave),
             relief: b.author.relief.art.clone(),
             materials: b.author.groups.art.clone(),
@@ -80,6 +87,7 @@ impl Inputs {
         ];
         Revision {
             images,
+            depth_revision: b.depth_capture.revision,
             field: inputs
                 .wave
                 .field
@@ -99,6 +107,17 @@ impl Inputs {
         if wave {
             self.wave
                 .check(s, p.nm, matches!(self.camera, Some(Active::Map(_))))?;
+        }
+        if let Some(depth) = &self.depth {
+            let size = match &self.camera {
+                Some(Active::Original(photo)) => Some(photo.exposure.shot.size),
+                Some(Active::Map(plane)) if plane.angular.is_none() => Some(plane.map.size),
+                Some(Active::Map(_)) => None,
+                None => self.photo.as_ref().map(|v| v.full.dimensions().into()),
+            };
+            if size != Some(depth.reference_size) {
+                return Err("Photo depth does not match the embedded reference photograph.".into());
+            }
         }
         Ok(())
     }
@@ -125,6 +144,7 @@ impl Inputs {
             }
         }
         if !camera {
+            self.depth = None;
             if binding == Binding::Stokes && self.wave.detector.is_none() {
                 if let Some(Active::Map(plane)) = &mut self.camera {
                     plane.angular = None;
@@ -147,6 +167,12 @@ impl Inputs {
         b.capture.single();
         b.capture.active = self.camera;
         b.capture.editing = false;
+        b.depth_capture = Default::default();
+        if let Some(depth) = self.depth
+            && let Some(source) = b.capture.photo(photo)
+        {
+            b.depth_capture.bind(source.depth_id(), depth);
+        }
         b.light_field.close();
         b.author = Default::default();
         replace(&mut b.author.relief, self.relief);

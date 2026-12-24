@@ -4,7 +4,7 @@ use super::{
     super::{capture::solve::luma, lens::Vec3},
     model::{Design, Groups, Mode, Relief},
 };
-use image::{GrayImage, RgbaImage};
+use image::RgbaImage;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -20,7 +20,7 @@ pub(super) struct Sample {
 pub(super) struct Inputs {
     pub photo: Option<Arc<RgbaImage>>,
     pub preview: Option<Arc<image::Rgb32FImage>>,
-    pub depth: Option<Arc<GrayImage>>,
+    pub depth: Option<Arc<clip_optics::depth::Map>>,
     pub relief: Option<Arc<RgbaImage>>,
     pub groups: Option<Arc<RgbaImage>>,
 }
@@ -92,7 +92,9 @@ impl<'a> Geometry<'a> {
         let inputs = &self.inputs;
         match self.d.relief {
             Relief::Neural => inputs.depth.as_ref().map_or(0., |img| {
-                img[coordinates(p, img.width(), img.height())][0] as f64 / 255.
+                let [w, h] = img.size();
+                let (x, y) = coordinates(p, w, h);
+                f64::from(img.relief(img.pixels()[(y * w + x) as usize][0], 0.5))
             }),
             Relief::Depth => inputs
                 .relief

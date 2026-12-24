@@ -17,7 +17,7 @@ use crate::{
         view,
     },
 };
-use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
+use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureId, TextureOptions, Ui, vec2};
 use image::{Rgb32FImage, RgbaImage};
 use inspection::Inspection;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
@@ -37,6 +37,12 @@ pub(super) struct Source<'a> {
 }
 
 impl Source<'_> {
+    /// Geometry is shared by both transfer-curve previews of an original.
+    pub fn depth_id(&self) -> TextureId {
+        self.exposure
+            .map_or_else(|| self.original.id(), |e| e.shot.preview[0].id())
+    }
+
     pub fn radiance(&self) -> Radiance<'_> {
         Radiance::new(self.full, self.map.map(Arc::as_ref), self.exposure)
     }
@@ -274,7 +280,7 @@ impl Key {
         &self,
         ctx: &egui::Context,
         cache: Arc<Cache>,
-        depth: Option<Arc<image::GrayImage>>,
+        depth: Option<Arc<clip_optics::depth::Map>>,
         accum: &Accumulation,
         progress: &Progress,
         cancel: &std::sync::atomic::AtomicBool,
@@ -364,7 +370,7 @@ impl Key {
         batch: Option<BatchSpec>,
         existing_accum: Option<Accumulation>,
         map: Option<Arc<Map>>,
-        depth: Option<Arc<image::GrayImage>>,
+        depth: Option<Arc<clip_optics::depth::Map>>,
         pass: &Pass,
     ) -> Task<Option<TaskOutput>> {
         let ctx = ctx.clone();
@@ -492,7 +498,7 @@ struct Frame {
     raster_label: Option<&'static str>,
     delta: Option<quality::Delta>,
     cache: Arc<Cache>,
-    depth: Option<Arc<image::GrayImage>>,
+    depth: Option<Arc<clip_optics::depth::Map>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
     linear: Arc<Rgb32FImage>,
@@ -661,7 +667,13 @@ impl Preview {
         self.key = Some(key);
     }
 
-    fn update(&mut self, ui: &Ui, key: Key, art: &Source<'_>) {
+    fn update(
+        &mut self,
+        ui: &Ui,
+        key: Key,
+        art: &Source<'_>,
+        captured: Option<&Arc<clip_optics::depth::Map>>,
+    ) {
         let now = Instant::now();
         self.change(key, now);
         if let Some((pass, result)) = AsyncSlot::take_ready(&mut self.task) {
@@ -692,7 +704,7 @@ impl Preview {
             && key.imaging.active
             && key.imaging.depth
         {
-            match self.depth.get(ui.ctx(), key.source, art.full) {
+            match self.depth.get(ui.ctx(), key.source, art.full, captured) {
                 Ok(Some(d)) => Some(d),
                 Ok(None) => {
                     self.estimating = true;
@@ -833,6 +845,7 @@ impl Preview {
         ui: &mut Ui,
         project: &Project,
         art: Source<'_>,
+        captured_depth: Option<&Arc<clip_optics::depth::Map>>,
         height: f32,
         save: &mut super::super::ToolExport,
     ) -> bool {
@@ -861,6 +874,7 @@ impl Preview {
                 single: (!project.rgb).then_some(project.nm),
             },
             &art,
+            captured_depth,
         );
         let (blink, clear_ghost) = self.controls(ui, &art, save);
         let min_height = if ui.available_width() < 530. {

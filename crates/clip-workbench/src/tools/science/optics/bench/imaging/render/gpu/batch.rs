@@ -13,7 +13,7 @@ impl Device {
         target: &Target<'_>,
         pixels: &Channel<'_>,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
     ) -> Result<RasterResult, String> {
         let mut completed = 0;
@@ -142,7 +142,7 @@ impl Buffers {
         gpu: &Device,
         config: &RasterConfig,
         source: &Channel<'_>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         let [w, h] = config.size;
@@ -168,11 +168,7 @@ impl Buffers {
                 return Err("Cancelled".into());
             }
             auxiliary.extend((y * w..(y + 1) * w).map(|i| {
-                let z = if has_depth {
-                    f32::from(depth[i]) / 255.
-                } else {
-                    0.
-                };
+                let z = if has_depth { depth[i] } else { 0. };
                 let [positive, negative] = if slides {
                     source
                         .slides
@@ -247,7 +243,7 @@ impl<'a> Batch<'a> {
         gpu: &'a Device,
         config: RasterConfig,
         source: &Channel<'_>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let size = config.size;
