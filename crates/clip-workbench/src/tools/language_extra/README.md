@@ -19,8 +19,6 @@ uv pip install --python "$p/bin/python" prosodic==3.10.0
 
 The tested existing Python environment occupied 763 MiB, including roughly 6 MiB for Prosodic. The extracted NLTK punkt_tab data took 11 MiB. If the data lives elsewhere, set `NLTK_DATA`. The scansion worker blocks Python network connection and DNS requests and uses a temporary home for its cache. It accepts English and Finnish, up to 32 nonempty lines of at most 160 characters and 22 syllables each. The meter row uses each syllable’s position in Prosodic’s best parse. The stress row reads pronunciation stress from the syllable itself. Highlighted differences are normal in verse. Hover a syllable for its IPA and the two readings.
 
-![Syllables with separate meter and stress markers](../../../../../docs/assets/scansion.png)
-
 ## Translation
 
 In **Language → Translate**, pick the source and target, type or use **Left hand**, then press **Ctrl+Enter**. **Swap** exchanges the two languages. **Translate back** uses the result as input and runs the reverse model. These actions require a reverse pack. Text editing and copying use the original Unicode order, including in Arabic and Urdu.

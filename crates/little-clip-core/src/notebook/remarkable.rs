@@ -259,7 +259,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn corpus() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/remarkable")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/remarkable")
     }
 
     #[test]

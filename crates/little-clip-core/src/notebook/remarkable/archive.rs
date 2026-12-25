@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn real_export_keeps_live_page_order_and_template_references() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/examples/notebooks/remarkable/archives/Test.rmdoc");
+            .join("tests/fixtures/notebooks/remarkable/archives/Test.rmdoc");
         let mut source = std::fs::File::open(path).unwrap();
         let index = inspect(&mut source, &AtomicBool::new(false)).unwrap();
         assert_eq!(index.title, "Test");

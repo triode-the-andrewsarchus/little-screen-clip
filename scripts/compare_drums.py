@@ -1,4 +1,4 @@
-"""Offline drum comparison. See docs/audio/drums.md for inputs and limitations."""
+"""Offline drum comparison. See docs/audio/drums-dev.md for inputs and limitations."""
 
 import argparse
 import csv

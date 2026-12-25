@@ -141,7 +141,7 @@ mod tests {
 
     fn fixture(name: &str) -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/examples/notebooks/xournal")
+            .join("tests/fixtures/notebooks/xournal")
             .join(name)
     }
 

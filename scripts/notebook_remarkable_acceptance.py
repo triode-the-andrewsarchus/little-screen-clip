@@ -10,10 +10,11 @@ from file_manager_phase4_acceptance import open_file
 from notebook_preview_acceptance import page_columns, observe_page
 from notebook_xournal_acceptance import page_geometry
 from text_strip_acceptance import hover_observation
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
 
 
 def fixtures(root):
-    source = Path(__file__).resolve().parent.parent / "docs/examples/notebooks/remarkable"
+    source = NOTEBOOK_FIXTURES / "remarkable"
     for original, name in [
         ("archives/Test.rmdoc", "a-notice.rmdoc"),
         ("generated/layered-template.rmn", "b-grid.rmn"),

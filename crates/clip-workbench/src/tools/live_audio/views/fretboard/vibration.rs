@@ -1,5 +1,5 @@
 //! Modal model of a stopped steel string. Lengths in metres except at the
-//! pickup boundary. See docs/workbench-instruments.md for sources and limits.
+//! pickup boundary. See docs/workbench-instruments-dev.md for sources and limits.
 use super::{Neck, Position, model::Wrap};
 use std::f32::consts::PI;
 
@@ -160,7 +160,7 @@ impl StringModel {
 
                 // Approximate finite pick release and cap the additional
                 // damping for very short waves. See the dry DI comparisons
-                // in docs/workbench-instruments.md.
+                // in docs/workbench-instruments-dev.md.
                 let x2 = scale * (1. + contact * (n * n - 1.));
                 let release = (first / rolloff(x2)).powf(slope);
                 let material = if self.bass {

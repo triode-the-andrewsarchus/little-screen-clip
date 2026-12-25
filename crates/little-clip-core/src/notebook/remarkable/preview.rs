@@ -177,7 +177,7 @@ mod tests {
     fn missing_pdf_and_corrupt_present_annotations_remain_errors() {
         use std::io::{Cursor, Write};
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/examples/notebooks/remarkable/generated/redirected-pdf.rmdoc");
+            .join("tests/fixtures/notebooks/remarkable/generated/redirected-pdf.rmdoc");
         let mut original = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
         let cancel = AtomicBool::new(false);
         for corrupt_ink in [false, true] {
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn real_and_derived_archives_render_templates_pdf_order_and_empty_insertions() {
         let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/remarkable");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/remarkable");
         let cancel = AtomicBool::new(false);
         for (name, pages, warned) in [
             ("archives/Test.rmdoc", 2, true),

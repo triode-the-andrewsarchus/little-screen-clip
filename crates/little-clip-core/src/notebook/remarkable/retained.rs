@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn retained_regions_follow_the_existing_pen_model_and_text_on_real_pages() {
         let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/remarkable");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/remarkable");
         let cancel = AtomicBool::new(false);
         for name in [
             "legacy-real/test_v5_advent_of_code.rm",

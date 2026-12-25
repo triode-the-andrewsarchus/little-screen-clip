@@ -6,8 +6,6 @@ For example, both “eggplant” and “aubergine” find 🍆. Select a tile to
 explore related characters. Right-click a tile to copy it. Draw accepts multiple
 strokes and searches on release. Browse shows the full catalog in code point order.
 
-[Emoji](../../../../docs/character-explorer/emoji.png) · [Related characters](../../../../docs/character-explorer/related.png) · [Sketch search](../../../../docs/character-explorer/sketch.png)
-
 ## Exploring the map
 
 The selected character sits in the outlined center cell. The eight closest
@@ -66,8 +64,6 @@ color, contextual shaping, emoji sequences and alternative font styles are
 outside this representation. The copied character uses the destination font.
 
 ## Inspector previews
-
-[U+2B05 at 150% display scaling](../../../../docs/character-explorer/arrow-detail.png)
 
 The inspector rasterizes the selected character at the physical display size.
 The generator writes the source contours separately to `previews.bin`, in the

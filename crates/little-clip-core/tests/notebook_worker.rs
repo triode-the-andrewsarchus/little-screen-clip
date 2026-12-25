@@ -8,7 +8,7 @@ fn main() {
     }
     let directory = tempfile::tempdir().unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/examples/notebooks/supernote/demo-a5x-20230015-1to10.note");
+        .join("tests/fixtures/notebooks/supernote/demo-a5x-20230015-1to10.note");
     let path = directory.path().join("arbitrary-extension.bin");
     std::fs::copy(source, &path).unwrap();
     let cancel = AtomicBool::new(false);
@@ -89,7 +89,7 @@ fn main() {
 
 fn xournal_sources() {
     use little_clip_core::{ClipItem, ClipPayload};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/xournal");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/xournal");
     let cancel = AtomicBool::new(false);
     let packed = root.join("packaged/pdf-background.xopp");
     let scene = notebook::retain_page(&packed, 2, &cancel).unwrap();
@@ -215,8 +215,7 @@ fn assert_detail_window(path: &Path, page: usize, dimensions: [u32; 2], cancel: 
 
 fn remarkable_sources() {
     use little_clip_core::{ClipItem, ClipPayload};
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/remarkable");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/remarkable");
     let cancel = AtomicBool::new(false);
     for (file, page, count, warned) in [
         ("legacy-real/test_v5_math.rm", 1, 1, false),

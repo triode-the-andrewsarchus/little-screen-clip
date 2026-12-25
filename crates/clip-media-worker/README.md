@@ -113,7 +113,7 @@ its executable, along with the obligations of the selected FFmpeg build. The
 workspace's default MIT/Apache license is not this helper's license.
 
 Migration status and the eventual playback-framework recommendation live in
-[`media_backend_migration.md`](../../docs/audio/media_backend_migration.md).
+[`media_backend_migration-dev.md`](../../docs/audio/media_backend_migration-dev.md).
 
 ## Streaming playback
 

@@ -2,7 +2,7 @@
 """Regenerate tiny upstream reference pixels; numpy is needed only for this script.
 
 Pass a checkout of https://github.com/dada-bots/dadaspec at the revision recorded
-in docs/dadaspec.md. No music or other upstream example assets are copied.
+in docs/dadaspec-dev.md. No music or other upstream example assets are copied.
 """
 import argparse
 import importlib.util

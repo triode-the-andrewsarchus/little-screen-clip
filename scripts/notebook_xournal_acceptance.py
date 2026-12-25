@@ -9,10 +9,11 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 from file_manager_phase4_acceptance import open_file
 from notebook_preview_acceptance import page_columns, observe_page
 from text_strip_acceptance import hover_observation
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
 
 
 def fixtures(root):
-    source = Path(__file__).resolve().parent.parent / "docs/examples/notebooks/xournal"
+    source = NOTEBOOK_FIXTURES / "xournal"
     for original, name in [
         ("load/pages.xopp", "a-pages.xopp"),
         ("load/strokes.xopp", "b-strokes.xopp"),

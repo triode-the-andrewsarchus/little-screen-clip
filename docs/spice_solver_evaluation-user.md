@@ -1,0 +1,7 @@
+# Run Simulation in Files
+
+Open a local SPICE deck and choose **Run Simulation** for a deck you trust. The source view shows the supported analyses or links an unsupported feature to its source line. The action checks isolation, runs the admitted deck revision and opens the result in the waveform viewer. A transient is selected when available, with `v(out)` visible if present. Use **Back to deck** to continue inspecting source or **View results** to revisit the run.
+
+Files requires a separately installed ngspice and Bubblewrap on Linux. Missing executables disable the action. A failed confinement check displays the reason and disables further runs for that open deck. The passive preview only reads and validates the deck. The explicit action creates the sandbox and launches ngspice.
+
+The admitted subset is ASCII with LF or CRLF, a plain title, up to 64 elements and 16 KiB, a final .end, and at most one .op and one .tran. Values are finite numbers with optional SPICE multipliers. The elements are positive-valued R, C and L and independent V and I sources. Sources may be constant, DC or a seven-number PULSE with positive rise, fall and width. Transient analysis accepts .tran step stop, with stop at most 60 seconds and stop/step at most 20,000. Includes, libraries, external models, control blocks, expressions, continuation lines and other directives are rejected before launch. The launcher supplies the exact admitted snapshot as a read-only in-sandbox file.

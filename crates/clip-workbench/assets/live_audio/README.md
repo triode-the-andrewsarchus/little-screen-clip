@@ -132,8 +132,6 @@ source before monitor gain. Watch the peak when raising Q. An orange warning
 indicates that the preview exceeds full scale. The waveform rescales and
 marks the full-scale limits. Previewing does not require an audio device.
 
-![Noise with resonant low-pass filtering](../../../../docs/assets/noise-filter.png)
-
 ## Tuning
 
 Play one note at a time. The instrument tuner listens before the hardware send.
@@ -141,14 +139,12 @@ The blue trace follows detected pitch. The green trace averages pitch in cents.
 Try 600 ms on a synth with vibrato, or set the window to zero to follow each
 change. Click a target to lock it. The graph uses the selected A4 reference.
 
-![Pitch history for a synthetic vibrato signal](../../../../docs/assets/live-tuner.png)
-
 Piano mode offers adjustable stretch at A0 and C8 with a smooth quadratic
 curve anchored at A4. These are manual target offsets. Individual instruments
 can need a different stretch based on their measured partials.
 
 For guided or MIDI-triggered instrument capture see the
-[multisampler guide](../../../../docs/multisampler.md).
+[multisampler guide](../../../../docs/multisampler-user.md).
 
 ## Drum room responses
 

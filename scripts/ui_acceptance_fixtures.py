@@ -21,6 +21,7 @@ import zlib
 from pathlib import Path
 
 
+NOTEBOOK_FIXTURES = Path(__file__).resolve().parents[1] / "crates/little-clip-core/tests/fixtures/notebooks"
 TEXT_LARGE_BYTES = 1_200_000
 CSV_TALL_ROWS = 20_000
 WAV_LARGE_SECONDS = 30

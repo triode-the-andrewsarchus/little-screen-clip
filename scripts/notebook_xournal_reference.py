@@ -2,7 +2,7 @@
 """Export independent Xournal reference images with an installed upstream CLI.
 
 This developer-only tool is never called by the application. Source fixtures and
-licenses remain under docs/examples/notebooks/xournal; no editor code is imported.
+licenses remain under crates/little-clip-core/tests/fixtures/notebooks/xournal; no editor code is imported.
 """
 import argparse
 import hashlib
@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
 
 CASES = [
     ("legacy-stroke.xoj", 1, "legacy-stroke"),
@@ -39,7 +41,7 @@ def main():
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).resolve().parent.parent / "docs/examples/notebooks/xournal"
+    source = NOTEBOOK_FIXTURES / "xournal"
     results = []
     with tempfile.TemporaryDirectory(prefix="xournal-reference-home-") as home:
         env = os.environ | {"HOME": home, "XDG_CONFIG_HOME": home + "/config",

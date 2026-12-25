@@ -3,14 +3,15 @@
 from copy import deepcopy
 from io import BytesIO
 import json
-from pathlib import Path
 import tarfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from reportlab.pdfgen import canvas
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent.parent / "docs/examples/notebooks/remarkable"
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
+
+ROOT = NOTEBOOK_FIXTURES / "remarkable"
 
 
 def tar_bytes(files):

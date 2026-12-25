@@ -169,7 +169,7 @@ mod tests {
     fn buffered_bridge_has_a_broad_response_and_keeps_bass_fundamentals() {
         // Relative to a passive hot bridge into the same cable and DI,
         // referenced to the mean level at 125, 250 and 500 Hz. See the
-        // Kiiras comparison in docs/workbench-instruments.md.
+        // Kiiras comparison in docs/workbench-instruments-dev.md.
         let output = |hz, active, bass| {
             let coil = Coil {
                 active,

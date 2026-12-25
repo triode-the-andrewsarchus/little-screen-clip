@@ -75,14 +75,14 @@ def package(output, skip_build, profile, layout):
         config.parent.mkdir()
         # Vendor emits an absolute staging path; keep the delivered bundle movable.
         config.write_text(vendor_config.replace(str(source / 'vendor'), 'vendor'))
-        for relative in ['scripts/timelens-GPL-2.0.txt', 'docs/audio/media_backend_migration.md', 'docs/audio/embedded_video_playback.md']:
+        for relative in ['scripts/timelens-GPL-2.0.txt', 'docs/audio/media_backend_migration-dev.md', 'docs/audio/embedded_video_playback-dev.md']:
             destination = source / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(repo / relative, destination)
         shutil.copyfile(repo / 'scripts/timelens-GPL-2.0.txt', stage / 'COPYING')
         readme = (repo / 'crates/clip-media-worker/README.md').read_text()
         readme = readme.replace('../../scripts/timelens-GPL-2.0.txt', 'COPYING')
-        readme = readme.replace('../../docs/audio/media_backend_migration.md', 'source/docs/audio/media_backend_migration.md')
+        readme = readme.replace('../../docs/audio/media_backend_migration-dev.md', 'source/docs/audio/media_backend_migration-dev.md')
         (stage / 'README.md').write_text(readme)
         (stage / 'build.json').write_text(json.dumps({
             'implementation': 'rust-ffmpeg-next-gstreamer', 'license': 'GPL-2.0-or-later',

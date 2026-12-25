@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn retained_geometry_and_raster_fallback_on_real_pages() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/examples/notebooks/supernote");
+            .join("tests/fixtures/notebooks/supernote");
         let cancel = AtomicBool::new(false);
         for (name, page, has_paths, has_images) in [
             (
@@ -492,7 +492,7 @@ mod tests {
         use crate::{notebook::RetainedPage, page_region::PageRegion};
 
         let source = include_bytes!(
-            "../../../../../docs/examples/notebooks/supernote/render-n6-20230015-moonchild-user-bg.note"
+            "../../../tests/fixtures/notebooks/supernote/render-n6-20230015-moonchild-user-bg.note"
         );
         let cancel = AtomicBool::new(false);
         let (png, width, height) = render(&mut Cursor::new(source), 1, 4096, &cancel).unwrap();
@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn native_pixels_match_the_canonical_supernotelib_reference_exports() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/examples/notebooks/supernote");
+            .join("tests/fixtures/notebooks/supernote");
         for (stem, pages) in [
             ("demo-a5x-20230015-1to10", &[1, 10][..]),
             ("blank-a6x-3.26.40-two-pages", &[2][..]),
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn rendering_a_page_does_not_decode_unrelated_page_bitmaps() {
         let mut source = include_bytes!(
-            "../../../../../docs/examples/notebooks/supernote/demo-a5x-20230015-1to10.note"
+            "../../../tests/fixtures/notebooks/supernote/demo-a5x-20230015-1to10.note"
         )
         .to_vec();
         let document = inspect(&mut Cursor::new(&source)).unwrap();
@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn real_notebook_pages_render_bounded_visible_ink_and_cancel_cleanly() {
         let source = include_bytes!(
-            "../../../../../docs/examples/notebooks/supernote/demo-a5x-20230015-1to10.note"
+            "../../../tests/fixtures/notebooks/supernote/demo-a5x-20230015-1to10.note"
         );
         let (png, width, height) =
             render(&mut Cursor::new(source), 10, 320, &AtomicBool::new(false)).unwrap();

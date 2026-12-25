@@ -47,7 +47,7 @@ mod tests {
     use super::*;
     #[test]
     fn background_raster_uses_the_requested_detail_resolution() {
-        let bytes = include_bytes!("../../../../docs/examples/notebooks/xournal/cjk/测试.pdf");
+        let bytes = include_bytes!("../../tests/fixtures/notebooks/xournal/cjk/测试.pdf");
         let pdf = EmbeddedPdf::new(bytes).unwrap();
         let png = pdf.page(1, 2048).unwrap();
         let size = imagesize::blob_size(&png).unwrap();

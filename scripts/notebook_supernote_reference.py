@@ -8,6 +8,8 @@ import argparse
 from pathlib import Path
 import sys
 
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "vendor/supernote-tool/upstream"))
 
@@ -30,7 +32,7 @@ def main():
     from supernotelib.converter import ImageConverter
     from supernotelib.fileformat import KEY_LAYERS
     for stem, pages in CASES.items():
-        source_path = ROOT / "docs/examples/notebooks/supernote" / f"{stem}.note"
+        source_path = NOTEBOOK_FIXTURES / "supernote" / f"{stem}.note"
         with source_path.open("rb") as source:
             metadata = supernotelib.parse_metadata(source)
             if stem == "render-n6-20230015-moonchild-user-bg":

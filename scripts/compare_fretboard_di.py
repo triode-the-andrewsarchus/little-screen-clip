@@ -1,7 +1,7 @@
 """Check dry fretboard renders against separately downloaded guitar DIs.
 
-Run with Python 3, numpy, scipy, soundfile and mido. See the Fretboard section
-of docs/workbench-instruments.md for the archive layout and render command.
+Run with Python 3, numpy, scipy, soundfile and mido. See
+docs/fretboard-di-dev.md for the archive layout and render command.
 """
 
 import argparse

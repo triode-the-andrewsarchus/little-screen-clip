@@ -189,7 +189,7 @@ mod tests {
             ("erd", ERD, Format::Erd, ERD),
             (
                 "md",
-                include_str!("../../../docs/examples/diagrams/erd.md"),
+                include_str!("../../../docs/examples/diagrams/erd-user.md"),
                 Format::Erd,
                 ERD,
             ),
@@ -198,7 +198,7 @@ mod tests {
             ("edn", BYTEFIELD, Format::Bytefield, BYTEFIELD),
             (
                 "md",
-                include_str!("../../../docs/examples/diagrams/bytefield.md"),
+                include_str!("../../../docs/examples/diagrams/bytefield-user.md"),
                 Format::Bytefield,
                 BYTEFIELD,
             ),
@@ -206,7 +206,7 @@ mod tests {
             ("goat", GOAT, Format::Goat, GOAT),
             (
                 "md",
-                include_str!("../../../docs/examples/diagrams/goat.md"),
+                include_str!("../../../docs/examples/diagrams/goat-user.md"),
                 Format::Goat,
                 GOAT,
             ),
@@ -214,13 +214,13 @@ mod tests {
             ("dbml", SCHEMA, Format::Dbml, SCHEMA),
             (
                 "",
-                include_str!("../../../docs/examples/diagrams/dbml.md"),
+                include_str!("../../../docs/examples/diagrams/dbml-user.md"),
                 Format::Dbml,
                 SCHEMA,
             ),
             (
                 "md",
-                include_str!("../../../docs/examples/diagrams/dbml.md"),
+                include_str!("../../../docs/examples/diagrams/dbml-user.md"),
                 Format::Dbml,
                 SCHEMA,
             ),
@@ -230,7 +230,7 @@ mod tests {
             ("yaml", HARNESS, Format::Wireviz, HARNESS),
             (
                 "md",
-                include_str!("../../../docs/examples/diagrams/harness.md"),
+                include_str!("../../../docs/examples/diagrams/harness-user.md"),
                 Format::Wireviz,
                 HARNESS,
             ),

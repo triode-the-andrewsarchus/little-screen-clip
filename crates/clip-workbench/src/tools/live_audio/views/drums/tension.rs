@@ -1,5 +1,5 @@
 //! A tuning guide for the simulated kit, never a breaking-load rating.
-//! See docs/audio/drums.md for the reference tunings and assumptions.
+//! See docs/audio/drums-dev.md for the reference tunings and assumptions.
 use super::*;
 
 const GREEN: Color32 = Color32::from_rgb(76, 203, 134);

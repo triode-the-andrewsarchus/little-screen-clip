@@ -241,8 +241,7 @@ mod tests {
     #[test]
     fn retained_crops_match_authored_order_with_images_highlights_and_ink() {
         use crate::notebook::{RetainedPage, vector};
-        let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/xournal");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/xournal");
         let cancel = AtomicBool::new(false);
         for (name, page) in [
             ("load/image-fileversion-5.xopp", 1),
@@ -262,8 +261,7 @@ mod tests {
 
     #[test]
     fn real_pages_render_against_independent_cli_exports() {
-        let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks/xournal");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/xournal");
         let cases: serde_json::Value = serde_json::from_slice(
             &std::fs::read(root.join("reference/reference-exports.json")).unwrap(),
         )

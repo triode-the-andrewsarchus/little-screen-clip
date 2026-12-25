@@ -9,7 +9,8 @@ fn main() {
         return;
     }
     let renderer = ScreenRenderer::new(AppConfig::default()).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/notebooks");
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/notebooks");
     for (name, source) in [
         ("supernote", "supernote/demo-a5x-20230015-1to10.note"),
         ("xournal", "xournal/load/strokes.xopp"),

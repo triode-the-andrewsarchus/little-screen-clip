@@ -241,15 +241,13 @@ fn parse_fields(bytes: &[u8]) -> Result<Properties, String> {
 mod tests {
     use super::*;
     use std::io::Cursor;
-    const TEN: &[u8] = include_bytes!(
-        "../../../../docs/examples/notebooks/supernote/demo-a5x-20230015-1to10.note"
-    );
+    const TEN: &[u8] =
+        include_bytes!("../../tests/fixtures/notebooks/supernote/demo-a5x-20230015-1to10.note");
     const MODERN: &[u8] = include_bytes!(
-        "../../../../docs/examples/notebooks/supernote/stroke-n5-20260016-isolation-tools-colors-widths.note"
+        "../../tests/fixtures/notebooks/supernote/stroke-n5-20260016-isolation-tools-colors-widths.note"
     );
-    const TWO: &[u8] = include_bytes!(
-        "../../../../docs/examples/notebooks/supernote/blank-a6x-3.26.40-two-pages.note"
-    );
+    const TWO: &[u8] =
+        include_bytes!("../../tests/fixtures/notebooks/supernote/blank-a6x-3.26.40-two-pages.note");
 
     #[test]
     fn real_x_and_current_x2_sources_have_correct_page_counts_and_sizes() {

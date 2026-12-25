@@ -11,10 +11,11 @@ from file_manager_acceptance import (
 )
 from file_manager_phase4_acceptance import open_file
 from text_strip_acceptance import hover_observation
+from ui_acceptance_fixtures import NOTEBOOK_FIXTURES
 
 
 def fixtures(root):
-    sources = Path(__file__).resolve().parent.parent / "docs/examples/notebooks/supernote"
+    sources = NOTEBOOK_FIXTURES / "supernote"
     for source, target in [
         ("demo-a5x-20230015-1to10.note", "a-pages.note"),
         ("layout-n5-20230015-horizontal-1090.note", "b-landscape.note"),
