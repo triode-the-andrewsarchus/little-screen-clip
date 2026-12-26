@@ -725,7 +725,7 @@ pub struct TextPreviewState {
     character_count: usize,
     markdown: Arc<OnceLock<markdown::Document>>,
     diagram_previews: markdown::Previews,
-    md_images: markdown::ImageCache,
+    md_images: Box<markdown::ImageCache>,
     markdown_view_id: u64,
     markdown_byte: usize,
     markdown_jump: Option<usize>,

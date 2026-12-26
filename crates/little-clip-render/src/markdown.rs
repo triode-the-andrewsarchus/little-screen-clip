@@ -2343,7 +2343,7 @@ mod tests {
         ] {
             assert!(
                 format!("{:?}", parse_blocks(&source))
-                    .contains(&format!("{snippet:?}").trim_matches('"')),
+                    .contains(format!("{snippet:?}").trim_matches('"')),
                 "{source:?}"
             );
         }
@@ -2370,7 +2370,7 @@ mod tests {
         assert!(matches!(parse_blocks(input).as_slice(), [
             MarkdownDocBlock::Paragraph { spans },
             MarkdownDocBlock::Paragraph { spans: caption }
-        ] if spans == &[expected.clone()] && caption == &[MarkdownSpan::Bold("Figure caption".into())]));
+        ] if spans == std::slice::from_ref(&expected) && caption == &[MarkdownSpan::Bold("Figure caption".into())]));
         assert!(parse_markdown(input).iter().any(
             |line| matches!(line, MarkdownLine::Paragraph { spans } if spans.contains(&expected))
         ));
