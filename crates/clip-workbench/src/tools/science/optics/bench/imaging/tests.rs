@@ -3,7 +3,8 @@ use super::{
     Input, expose,
     train::{Train, pupil_sample},
 };
-use image::{GrayImage, Rgba, RgbaImage};
+use clip_optics::depth::{Map as DepthMap, Units};
+use image::{Rgba, RgbaImage};
 use std::sync::atomic::AtomicBool;
 
 #[test]
@@ -150,7 +151,14 @@ fn plate_inverts_only_vertical_axis_and_depth_defocuses_point() {
     };
     let sharp = render(None).unwrap().pixels;
     assert!(sharp[(32, 51)][0] > 220);
-    let depth = GrayImage::from_pixel(81, 81, image::Luma([255]));
+    let depth = DepthMap::new(
+        [81, 81],
+        Units::Relative,
+        (0..81 * 81)
+            .map(|i| [if i < 150 { 2. } else { 1. }, 0.8])
+            .collect(),
+    )
+    .unwrap();
     let blurred = render(Some(&depth)).unwrap().pixels;
     assert!(blurred[(32, 51)][0] < 100);
     assert!(blurred.pixels().filter(|v| v[0] > 10).count() > 8);
@@ -804,7 +812,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
         progress: &progress,
         query: Parameter::I,
     };
-    let full_batch = super::render::expose_batch(req, &p.imaging, BatchSpec::Full).unwrap();
+    let full_batch = super::render::expose_batch(req, &p.imaging, BatchSpec::Full, false).unwrap();
     let full = full_batch.combined_linear();
     let base = full_batch.base_target;
     let half = base / 2;
@@ -815,6 +823,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
             offset: 0,
             count: half,
         },
+        false,
     )
     .unwrap();
     let b1 = super::render::expose_batch(
@@ -824,6 +833,7 @@ fn qmc_defocused_full_field_eliminates_low_ray_spiral_lattice_and_batches_sum_ex
             offset: half,
             count: base - half,
         },
+        false,
     )
     .unwrap();
     let total = (b0.count_even + b0.count_odd + b1.count_even + b1.count_odd) as f32;
@@ -878,6 +888,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         },
         &sharp_p.imaging,
         BatchSpec::Full,
+        false,
     )
     .unwrap();
     let sharp_lin = sharp_batch.combined_linear();
@@ -939,6 +950,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         },
         &pinhole_p.imaging,
         BatchSpec::Full,
+        false,
     )
     .unwrap();
     let pinhole_lin = pinhole_batch.combined_linear();
@@ -991,6 +1003,7 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
             },
             &proj.imaging,
             BatchSpec::Full,
+            false,
         )
         .unwrap()
     };
@@ -1031,4 +1044,270 @@ fn variance_guided_denoiser_smooths_diffuser_noise_and_keeps_focused_sharp_plate
         den_mse < raw_mse,
         "expected denoiser to lower diffuser MSE vs reference: raw={raw_mse} denoised={den_mse}"
     );
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_matches_cpu_full_field_plate_and_replicas() {
+    use super::super::{
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+    };
+    let mut project = if let Ok(layout) = std::env::var("LITTLE_CLIP_OPTICS_BENCH_LAYOUT") {
+        let (g, i) = presets::GROUPS
+            .iter()
+            .enumerate()
+            .find_map(|(group, (_, names))| {
+                names
+                    .iter()
+                    .position(|&name| name == layout)
+                    .map(|i| (group, i))
+            })
+            .expect("known optics photo layout");
+        presets::make(g, i)
+    } else {
+        let mut p = Project::default();
+        p.scene[2].pos.x -= 24.;
+        p
+    };
+    project.imaging.active = true;
+    project.imaging.rays = 16;
+    let width = std::env::var("LITTLE_CLIP_OPTICS_BENCH_WIDTH")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(192)
+        .clamp(32, 3840);
+    let photo = RgbaImage::from_fn(width, width * 2 / 3, |x, y| {
+        Rgba([(x * 13) as u8, (y * 11) as u8, ((x + y) * 3) as u8, 255])
+    });
+    let cancel = AtomicBool::new(false);
+
+    for spec in [
+        BatchSpec::Full,
+        BatchSpec::Slice {
+            offset: 3,
+            count: 6,
+        },
+    ] {
+        let render = |gpu_raster| {
+            let progress = Progress::default();
+            let request = Request {
+                scene: &project.scene,
+                input: (&photo).into(),
+                single: Some(550.),
+                quality: Quality::Render(width, Budget::HIGH),
+                cancel: &cancel,
+                progress: &progress,
+                query: Parameter::I,
+            };
+            let start = std::time::Instant::now();
+            let output = super::render::expose_batch(request, &project.imaging, spec, gpu_raster)
+                .expect("valid optical plate");
+            assert_eq!(
+                progress.used_gpu_raster(),
+                gpu_raster,
+                "unexpected rasterizer"
+            );
+            eprintln!("{width}px {spec:?} GPU {gpu_raster}: {:?}", start.elapsed());
+            output
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!((cpu.fraction - gpu.fraction).abs() < 2e-4);
+        assert_eq!(
+            (cpu.count_even, cpu.count_odd),
+            (gpu.count_even, gpu.count_odd)
+        );
+        for (a, b) in [(cpu.mean_even, gpu.mean_even), (cpu.mean_odd, gpu.mean_odd)] {
+            let max_error = a
+                .iter()
+                .zip(b.iter())
+                .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+            assert!(max_error < 0.001, "{spec:?} GPU raster error {max_error}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_matches_all_photo_layouts_and_layered_depth() {
+    use super::super::{
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+    };
+    let photo = RgbaImage::from_fn(56, 40, |x, y| {
+        Rgba([(x * 7) as u8, (y * 9) as u8, ((x + y) * 3) as u8, 255])
+    });
+    let depth = DepthMap::new(
+        [56, 40],
+        Units::Relative,
+        (0..56 * 40)
+            .map(|i| {
+                [
+                    1. + ((11 * (i % 56) + 5 * (i / 56)) % 256) as f32 / 256.,
+                    0.8,
+                ]
+            })
+            .collect(),
+    )
+    .unwrap();
+    let cancel = AtomicBool::new(false);
+    let compare = |project: &Project, name: &str, depth: Option<&DepthMap>| {
+        let mut settings = project.imaging;
+        settings.active = true;
+        settings.rays = 6;
+        let render = |gpu| {
+            let progress = Progress::default();
+            let out = super::render::expose_batch(
+                Request {
+                    scene: &project.scene,
+                    input: Input {
+                        depth,
+                        ..(&photo).into()
+                    },
+                    single: Some(550.),
+                    quality: Quality::Render(56, Budget::HIGH),
+                    cancel: &cancel,
+                    progress: &progress,
+                    query: Parameter::I,
+                },
+                &settings,
+                BatchSpec::Full,
+                gpu,
+            )
+            .unwrap_or_else(|| panic!("Failed to render {name}"));
+            assert_eq!(progress.used_gpu_raster(), gpu, "{name}");
+            assert_eq!(progress.used_cpu_raster(), !gpu, "{name}");
+            out
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!(
+            (cpu.fraction - gpu.fraction).abs() < 0.001,
+            "{name} coverage {:?} vs {:?}",
+            cpu.fraction,
+            gpu.fraction
+        );
+        for (a, b) in [(cpu.mean_even, gpu.mean_even), (cpu.mean_odd, gpu.mean_odd)] {
+            let peak = a.iter().fold(1.0_f32, |peak, v| peak.max(v.abs()));
+            let error = a
+                .iter()
+                .zip(b.iter())
+                .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+            assert!(
+                error < 0.002 * peak,
+                "{name} pixel error {error}, peak {peak}"
+            );
+        }
+    };
+    let mut count = 0;
+    for (group, (_, names)) in presets::GROUPS.iter().enumerate() {
+        for (i, name) in names.iter().enumerate() {
+            let project = presets::make(group, i);
+            if project.photo() {
+                compare(&project, name, None);
+                count += 1;
+            }
+        }
+    }
+    compare(&Project::default(), "sequential depth", Some(&depth));
+    compare(
+        &presets::make(2, 16),
+        "calcite with layered depth",
+        Some(&depth),
+    );
+    eprintln!(
+        "CPU/GPU plate and coverage parity across {count} photo layouts and two depth fixtures"
+    );
+}
+
+#[test]
+#[ignore = "requires a hardware wgpu compute adapter"]
+fn gpu_raster_samples_resident_directional_stokes_views() {
+    use super::super::{
+        capture::solve::{Map, Pixel},
+        detector::{Parameter, Request},
+        plate::{BatchSpec, Budget, Progress},
+        sampling::Cache,
+    };
+    use clip_optics::{
+        archive::Origin,
+        lightfield::{Array, Frame, Plane, Stack},
+    };
+    use std::sync::Arc;
+
+    let size = [48, 36];
+    let cancel = AtomicBool::new(false);
+    let mut project = Project::default();
+    project.scene[2].pos.x -= 18.;
+    project.imaging.rays = 8;
+    let mut cache = Cache::new(Arc::new(RgbaImage::from_pixel(
+        size[0],
+        size[1],
+        Rgba([255; 4]),
+    )));
+    // One case includes a singleton axis. The other exercises stride offsets
+    // into a rectangular view array and clipping at its angular edges.
+    for count in [[1, 3], [3, 2]] {
+        let array = Array {
+            count,
+            step: [0.25, 0.21],
+            plane: Plane::Slopes,
+            ..Default::default()
+        };
+        let frames = (0..array.views())
+            .map(|view| {
+                Arc::new(
+                    Frame::stokes(size, Origin::Generated, None, &cancel, |i| {
+                        let intensity = 0.3 + 0.08 * view as f32 + 0.02 * (i % 9) as f32;
+                        [
+                            [intensity; 3],
+                            [-0.11, 0.04, -0.06],
+                            [0.052; 3],
+                            [-0.025; 3],
+                        ]
+                    })
+                    .unwrap(),
+                )
+            })
+            .collect();
+        cache.angular = Some(Arc::new(Stack::new(array, 0.1, frames).unwrap()));
+        let map = Map::new(
+            size,
+            vec![Pixel::default(); (size[0] * size[1]) as usize],
+            Origin::Generated,
+        );
+        let render = |gpu| {
+            let progress = Progress::default();
+            let out = super::render::expose_batch(
+                Request {
+                    scene: &project.scene,
+                    input: cache.input(Some(&map), None),
+                    single: Some(550.),
+                    quality: Quality::Render(size[0], Budget::HIGH),
+                    cancel: &cancel,
+                    progress: &progress,
+                    query: Parameter::Q,
+                },
+                &project.imaging,
+                BatchSpec::Slice {
+                    offset: 3,
+                    count: 8,
+                },
+                gpu,
+            )
+            .unwrap();
+            assert_eq!(progress.used_gpu_raster(), gpu);
+            assert_eq!(progress.used_cpu_raster(), !gpu);
+            out.combined_linear()
+        };
+        let cpu = render(false);
+        let gpu = render(true);
+        assert!(cpu.iter().any(|p| p.abs() > 0.001));
+        let error = cpu
+            .iter()
+            .zip(gpu.iter())
+            .fold(0.0_f32, |err, (a, b)| err.max((a - b).abs()));
+        assert!(error < 0.0002, "{count:?} directional sample error {error}");
+    }
 }

@@ -156,9 +156,9 @@ impl ImageToolMode {
 mod background_removal;
 pub(super) use background_removal::BgRemovalMsg;
 pub(crate) use background_removal::ImageToolProcessControl;
-pub use background_removal::run_native_depth_map;
 #[cfg(test)]
 pub(super) use background_removal::{SLEEPING_PYTHON_FIXTURE, wait_for_fixture_pid};
+pub use background_removal::{run_native_depth_field, run_native_depth_map};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BgRemovalOperation {

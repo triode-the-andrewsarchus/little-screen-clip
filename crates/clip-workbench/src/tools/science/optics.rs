@@ -478,7 +478,9 @@ fn check_optical_frame(
         )),
         ..Default::default()
     };
-    let out = ctx.run_ui(raw, show);
+    let mut out = ctx.run_ui(raw, show);
+    // This headless check inspects geometry without uploading textures.
+    out.textures_delta.clear();
     let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
     assert!(
         !primitives.is_empty(),

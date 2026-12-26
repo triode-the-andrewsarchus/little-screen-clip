@@ -72,6 +72,21 @@ impl Inputs {
                 }
                 result.angular = Some(Arc::new(stack));
             }
+            Role::PhotoDepth => {
+                let size: [u8; 8] = bytes
+                    .get(..8)
+                    .ok_or("Missing depth reference size.")?
+                    .try_into()
+                    .unwrap();
+                let [a, b, c, d, e, f, g, h] = size;
+                self.depth = Some(Attachment {
+                    reference_size: [
+                        u32::from_le_bytes([a, b, c, d]),
+                        u32::from_le_bytes([e, f, g, h]),
+                    ],
+                    field: Arc::new(clip_optics::depth::Map::decode(&bytes[8..])?),
+                });
+            }
             Role::Field => {
                 let (_, field) = archive::decode_field(bytes)?;
                 self.wave.field = Some(Arc::new(field));

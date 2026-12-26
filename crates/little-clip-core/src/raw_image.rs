@@ -1,5 +1,10 @@
 //! Camera RAW detection, embedded previews, and explicit sensor development.
 
+mod optical_metadata;
+pub use optical_metadata::focal_length_35mm;
+mod radiometry;
+pub use radiometry::{BracketFrame, BracketInfo, bracket_frame, bracket_info};
+
 use crate::process::CommandRequest;
 use flashraw::{
     CorruptionPolicy, DecodeOptions, FlashRaw, Limits, OutputFormat, PreviewEncoding, PreviewInfo,
@@ -119,6 +124,12 @@ pub fn develop_linear(bytes: &[u8]) -> Result<image::Rgb32FImage, String> {
 }
 
 fn decode_sensor(bytes: &[u8], output: OutputFormat) -> Result<flashraw::RawFrame, String> {
+    open_sensor(bytes)?
+        .decode(decode_options(output))
+        .map_err(|error| format!("Failed to develop RAW image: {error}"))
+}
+
+fn open_sensor(bytes: &[u8]) -> Result<FlashRaw<'_>, String> {
     if bytes.len() > DEVELOP_MAX_BYTES {
         return Err("RAW file exceeds the 128 MiB opening limit".into());
     }
@@ -129,16 +140,19 @@ fn decode_sensor(bytes: &[u8], output: OutputFormat) -> Result<flashraw::RawFram
     limits
         .check_dims(sensor.width, sensor.height, 4)
         .map_err(|error| format!("RAW image exceeds the development limit: {error}"))?;
-    raw.decode(DecodeOptions {
+    Ok(raw)
+}
+
+fn decode_options(output: OutputFormat) -> DecodeOptions {
+    DecodeOptions {
         output,
-        limits,
+        limits: raw_limits(),
         crop: true,
         preview_fallback: false,
         corruption_policy: CorruptionPolicy::Strict,
         threads: Some(2),
         ..Default::default()
-    })
-    .map_err(|error| format!("Failed to develop RAW image: {error}"))
+    }
 }
 
 enum EmbeddedPixels {

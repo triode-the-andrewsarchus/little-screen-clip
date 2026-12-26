@@ -8,6 +8,7 @@ mod controls;
 mod crystal;
 mod custom_glass;
 mod data;
+mod depth_capture;
 mod detector;
 mod fresnel;
 mod grin;
@@ -55,6 +56,7 @@ enum InspectorTab {
 
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
+    depth_capture: depth_capture::Studio,
     light_field: lightfield::Lab,
     wave: wave::Lab,
     author: source::Editor,
@@ -86,6 +88,7 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             capture: Default::default(),
+            depth_capture: Default::default(),
             light_field: Default::default(),
             wave: Default::default(),
             author: Default::default(),
@@ -156,8 +159,24 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 }
 
 impl Bench {
+    pub(super) fn drop_depth_input(&mut self, path: &std::path::Path) -> bool {
+        if !self.depth_capture.open
+            || path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("lscbench"))
+        {
+            return false;
+        }
+        self.depth_capture.drop_file(path.to_owned());
+        true
+    }
+
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         self.preview.close_polarimeter();
+        if self.capture.bracket.open {
+            self.capture.bracket.drop_file(path.to_owned());
+            return true;
+        }
         use data::media::Media;
         let media = path
             .extension()
@@ -402,7 +421,7 @@ impl Bench {
             {
                 self.open_observer(photo);
             }
-            self.source_menu(ui);
+            self.source_menu(ui, photo);
             self.capture.toolbar(ui);
             save.export_status(ui, &["optics.json", "optics.lscbench"]);
         });
@@ -598,14 +617,11 @@ impl Bench {
         }
         self.poll_original(ui.ctx());
         self.capture.poll(ui.ctx());
-        if self.light_field.editing {
-            self.quality.suspend();
-            self.wave.suspend();
-            self.light_field_editor(ui, h, save);
+        if self.geometry_capture_editor(ui, h, photo, save) {
             return;
         }
         if self.author.editing
-            || self.capture.editing
+            || self.capture.is_editing()
             || self.project.wave.active
             || !self.project.imaging.active
             || self.page != imaging::Page::Quality
@@ -616,7 +632,7 @@ impl Bench {
             self.source_editor(ui, h, photo, item, save);
             return;
         }
-        if self.capture.editing {
+        if self.capture.is_editing() {
             self.capture_editor(ui, h, photo.hovering, save);
             return;
         }
@@ -886,7 +902,11 @@ impl Bench {
                 return;
             };
             let p = self.study.preview(&self.project, self.studying());
-            if self.preview.show(ui, p, source, space, save) {
+            let depth = self
+                .depth_capture
+                .attachment(source.depth_id())
+                .map(|d| &d.field);
+            if self.preview.show(ui, p, source, depth, space, save) {
                 self.project.imaging.stray.isolate(None);
             }
         } else {

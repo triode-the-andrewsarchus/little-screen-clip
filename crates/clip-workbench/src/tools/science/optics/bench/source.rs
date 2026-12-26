@@ -85,7 +85,7 @@ impl Editor {
             && let Some(art) = &photo.art
             && d.relief == Relief::Neural
         {
-            match self.infer.get(ui.ctx(), key, &art.full) {
+            match self.infer.get(ui.ctx(), key, &art.full, None) {
                 Ok(Some(image)) => inputs.depth = Some(image),
                 Ok(None) => self.processing = true,
                 Err(e) => self.infer_error = Some(e),
@@ -181,10 +181,14 @@ impl Editor {
 }
 
 impl Bench {
-    pub(super) fn source_menu(&mut self, ui: &mut Ui) {
+    pub(super) fn source_menu(&mut self, ui: &mut Ui, photo: &super::super::photo::Photo) {
         let menu = ui.menu_button("Photo light…", |ui| {
             ui.strong("Single photograph");
             self.capture.original_button(ui);
+            if ui.button("Merge RAW bracket…").clicked() {
+                self.capture.bracket.open = true;
+                ui.close();
+            }
             for (artistic, title) in [(false, "Unpolarized"), (true, "Artistic")] {
                 if ui.button(title).clicked() {
                     self.set_source(Emission::Photo);
@@ -208,6 +212,7 @@ impl Bench {
                     ui.close();
                 }
             }
+            self.depth_menu(ui, photo);
             ui.separator();
             ui.strong("Design a spatial source");
             for (mode, title) in [

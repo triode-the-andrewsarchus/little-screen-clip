@@ -61,11 +61,15 @@ impl<T: Send + 'static> Import<T> {
         &mut self,
         make: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
     ) {
+        self.select(move |cancel| make(cancel).map(Some));
+    }
+
+    pub fn select(
+        &mut self,
+        load: impl FnOnce(&AtomicBool) -> Result<Option<T>, String> + Send + 'static,
+    ) {
         self.error = None;
-        self.task = Some(Task::start_unbounded(
-            BackgroundJobs::global(),
-            move |cancel| make(cancel).map(Some),
-        ));
+        self.task = Some(Task::start_unbounded(BackgroundJobs::global(), load));
     }
 
     pub fn button(
@@ -103,20 +107,18 @@ impl<T: Send + 'static> Import<T> {
         limit: usize,
         decode: impl FnOnce(&Path, &[u8], &AtomicBool) -> Result<T, String> + Send + 'static,
     ) {
-        self.error = None;
-        self.task = Some(Task::start_unbounded(
-            BackgroundJobs::global(),
-            move |cancel| {
-                let path = if path.is_some() {
-                    path
-                } else {
-                    choose_file(&[&format!("--title={title}")], cancel)?
-                };
-                let Some(path) = path else { return Ok(None) };
-                let bytes = read_file_snapshot(&path, limit as _).map_err(|e| e.to_string())?;
-                decode(&path, &bytes, cancel).map(Some)
-            },
-        ));
+        self.select(move |cancel| {
+            let selected = path.map_or_else(
+                || choose_file(&[&format!("--title={title}")], cancel),
+                |path| Ok(Some(path)),
+            )?;
+            selected
+                .map(|path| {
+                    let bytes = read_file_snapshot(&path, limit).map_err(|e| e.to_string())?;
+                    decode(&path, &bytes, cancel)
+                })
+                .transpose()
+        });
     }
     pub fn poll(&mut self, ctx: &Context) -> Option<T> {
         let Some(done) = self.task.as_ref()?.poll() else {

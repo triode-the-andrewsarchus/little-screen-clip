@@ -42,7 +42,7 @@ pub(in super::super) fn decoder(
 }
 
 impl Shot {
-    fn check_light(&self, cancel: &AtomicBool) -> Result<(), String> {
+    pub(super) fn check_light(&self, cancel: &AtomicBool) -> Result<(), String> {
         if let Native::Float(pixels) = &self.native {
             for row in pixels.rows() {
                 if cancel.load(Ordering::Relaxed) {
@@ -92,6 +92,7 @@ struct Display {
 pub(in super::super) struct Original {
     pub exposure: Exposure,
     display: Vec<Display>,
+    pub(super) title: &'static str,
 }
 
 impl Original {
@@ -115,6 +116,7 @@ impl Original {
         Self {
             exposure: Exposure { shot, linear },
             display,
+            title: "Original",
         }
     }
 
@@ -143,7 +145,7 @@ impl Original {
         let shot = &self.exposure.shot;
         let [w, h] = shot.size;
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Original · {w} × {h} · {}", shot.native.encoding()))
+            ui.strong(format!("{} · {w} × {h} · {}", self.title, shot.native.encoding()))
                 .on_hover_text(format!("{}\nAlpha ignored. Linear intensity reaches the plate before display exposure.", shot.name));
             if !shot.is_float() {
                 ui.selectable_value(&mut self.exposure.linear, false, "sRGB");
@@ -200,6 +202,24 @@ impl Capture {
 }
 
 impl Bench {
+    pub(in super::super) fn apply_bracket(&mut self, photo: Original) {
+        if !self.project.photo() {
+            self.set_source(Emission::Photo);
+        }
+        if self.project.photo() {
+            self.capture.original = Import::default();
+            self.capture.active = Some(Active::Original(photo));
+            self.project.imaging.active = true;
+            self.project.wave.active = false;
+            self.preview.clear();
+            self.capture.bracket.leave();
+        } else {
+            self.capture.bracket.apply_error(
+                "Make room for a photo emitter on the bench, then apply the bracket again.".into(),
+            );
+        }
+    }
+
     pub(in super::super) fn poll_original(&mut self, ctx: &Context) {
         if let Some(photo) = self.capture.original.poll(ctx) {
             if !self.project.photo() {

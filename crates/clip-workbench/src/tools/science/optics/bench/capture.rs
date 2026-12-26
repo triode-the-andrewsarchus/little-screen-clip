@@ -1,5 +1,6 @@
 //! A capture is a session photo source. Layouts never contain private paths.
 mod align;
+mod bracket;
 mod controls;
 mod display;
 mod input;
@@ -33,6 +34,7 @@ enum Tab {
 
 pub(super) struct Capture {
     pub editing: bool,
+    pub bracket: bracket::Bracket,
     pub active: Option<Active>,
     original: super::data::Import<Original>,
     dirty: bool,
@@ -60,6 +62,7 @@ impl Default for Capture {
     fn default() -> Self {
         Self {
             editing: false,
+            bracket: Default::default(),
             active: None,
             original: Default::default(),
             dirty: false,
@@ -86,6 +89,10 @@ impl Default for Capture {
     }
 }
 impl Capture {
+    pub(super) fn is_editing(&self) -> bool {
+        self.editing || self.bracket.open
+    }
+
     fn start(&mut self, ctx: &Context, request: Request) {
         self.auto_fit = false;
         let new_set = self.shots.iter().flatten().any(|s| s.is_example())
@@ -724,6 +731,17 @@ impl Bench {
         hovering: bool,
         save: &mut ToolExport,
     ) {
+        if self.capture.bracket.open {
+            self.wave.suspend();
+            let area = ui.available_rect_before_wrap();
+            if let Some(original) = self.capture.bracket.show(ui, h, save) {
+                self.apply_bracket(original);
+            }
+            if hovering {
+                crate::tools::file_input::drop_overlay(ui, area, "Drop a RAW exposure");
+            }
+            return;
+        }
         let top = ui.cursor().top();
         if super::controls::studio_header(ui, "CPL polarization capture", None, |ui| {
             let slots = MAX_PARTS.saturating_sub(self.project.scene.len());

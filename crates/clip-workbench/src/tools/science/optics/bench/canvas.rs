@@ -2095,12 +2095,13 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(raw, |ui| {
+            let mut out = ctx.run_ui(raw, |ui| {
                 let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 490.));
                 b.canvas(ui, 490., 550.);
                 point = Surface::new(ui, area, &b.camera).map(b.project.scene[1].pos);
                 b.inspector(ui);
             });
+            out.textures_delta.clear();
             point
         };
         frame(&mut bench, vec![]);

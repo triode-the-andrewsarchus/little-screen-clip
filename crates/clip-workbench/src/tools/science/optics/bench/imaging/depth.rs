@@ -1,51 +1,60 @@
 use crate::BackgroundJobs;
+use clip_optics::depth::{Map, Units};
 use clip_studios::onnx_runtime::{self, DEPTH_ANYTHING_V3_MODEL_NAME};
 use egui::{Context, TextureId};
-use image::{GrayImage, RgbaImage};
+use image::RgbaImage;
 use little_clip_core::jobs::task::Task;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+pub(in super::super) fn infer(photo: &RgbaImage, cancel: &AtomicBool) -> Result<Map, String> {
+    let path = onnx_runtime::ensure_model_cancellable(
+        DEPTH_ANYTHING_V3_MODEL_NAME,
+        None,
+        cancel,
+        |_, _| {},
+    )?;
+    let field = clip_studios::image_preview::run_native_depth_field(photo, &path)?;
+    let size = [field.ncols() as u32, field.nrows() as u32];
+    let low = field.iter().copied().fold(f32::INFINITY, f32::min);
+    let shift = if low <= 0. { 1. - low } else { 0. };
+    Map::new(
+        size,
+        Units::Relative,
+        field.iter().map(|&z| [z + shift, 0.]).collect(),
+    )
+}
 
 #[derive(Default)]
 pub(in super::super) struct Depth {
     source: Option<TextureId>,
-    job: Option<Task<Result<GrayImage, String>>>,
-    field: Option<Result<Arc<GrayImage>, String>>,
+    job: Option<Task<Result<Map, String>>>,
+    field: Option<Result<Arc<Map>, String>>,
 }
+
 impl Depth {
     pub fn get(
         &mut self,
         ctx: &Context,
         source: TextureId,
         photo: &Arc<RgbaImage>,
-    ) -> Result<Option<Arc<GrayImage>>, String> {
+        captured: Option<&Arc<Map>>,
+    ) -> Result<Option<Arc<Map>>, String> {
+        if let Some(depth) = captured {
+            if self.job.take().is_some() {
+                self.source = None;
+            }
+            return Ok(Some(depth.clone()));
+        }
         if self.source != Some(source) {
             let photo = photo.clone();
             self.field = None;
             self.source = Some(source);
             self.job = Some(Task::start_unbounded(
                 BackgroundJobs::global(),
-                move |cancel| {
-                    let path = onnx_runtime::ensure_model_cancellable(
-                        DEPTH_ANYTHING_V3_MODEL_NAME,
-                        None,
-                        cancel,
-                        |_, _| {},
-                    )?;
-                    let scaled = if photo.width().max(photo.height()) > 1024 {
-                        let scale = 1024. / photo.width().max(photo.height()) as f64;
-                        image::imageops::thumbnail(
-                            photo.as_ref(),
-                            (photo.width() as f64 * scale).round().max(1.) as u32,
-                            (photo.height() as f64 * scale).round().max(1.) as u32,
-                        )
-                    } else {
-                        photo.as_ref().clone()
-                    };
-                    let map = clip_studios::image_preview::run_native_depth_map(&scaled, &path)?;
-                    Ok(GrayImage::from_fn(map.width(), map.height(), |x, y| {
-                        image::Luma([map[(x, y)][0]])
-                    }))
-                },
+                move |cancel| infer(&photo, cancel),
             ));
         }
         if let Some(job) = &self.job {

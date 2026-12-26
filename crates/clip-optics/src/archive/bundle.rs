@@ -37,6 +37,7 @@ pub enum Role {
     Mask,
     Relief,
     Materials,
+    PhotoDepth,
 }
 
 impl Role {
@@ -53,6 +54,7 @@ impl Role {
             Self::Mask => "mask image",
             Self::Relief => "depth or normals",
             Self::Materials => "material map",
+            Self::PhotoDepth => "photo depth and confidence",
         }
     }
 }
@@ -108,7 +110,7 @@ impl Entry {
                 Ok(size[0] as usize * size[1] as usize * encoding.stride())
             }
             (
-                Role::Camera | Role::Angles | Role::Field | Role::Detector,
+                Role::Camera | Role::Angles | Role::Field | Role::Detector | Role::PhotoDepth,
                 Storage::Optical { bytes },
             ) if (12..=MAX_BYTES).contains(&bytes) => Ok(bytes),
             _ => Err(format!(
@@ -178,6 +180,10 @@ pub enum Asset<'a> {
 }
 
 fn check_optical(role: Role, data: &[u8]) -> Result<(), String> {
+    if role == Role::PhotoDepth {
+        let plane = data.get(8..).ok_or("Missing depth reference size.")?;
+        return crate::depth::Map::header(plane).map(|_| ());
+    }
     let kind = super::unpack(data)?.0.media();
     match (role, kind) {
         (Role::Camera | Role::Detector, Media::Stokes)

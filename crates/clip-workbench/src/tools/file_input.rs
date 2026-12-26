@@ -116,7 +116,41 @@ impl Tools {
 }
 
 pub(super) fn choose_file(args: &[&str], cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
+    file_selection(args, cancel)?.map(absolute_file).transpose()
+}
+
+pub(super) fn choose_files(
+    title: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<PathBuf>>, String> {
+    // A record separator preserves ordinary whitespace and newlines in filenames.
+    let args = [
+        "--multiple",
+        "--separator=\x1e",
+        &format!("--title={title}"),
+    ];
+    file_selection(&args, cancel)?
+        .map(|bytes| {
+            bytes
+                .split(|&b| b == 0x1e)
+                .map(|part| absolute_file(part.to_vec()))
+                .collect()
+        })
+        .transpose()
+}
+
+fn absolute_file(bytes: Vec<u8>) -> Result<PathBuf, String> {
     use std::os::unix::ffi::OsStringExt;
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    if !path.is_absolute() {
+        return Err(
+            "File chooser returned a relative path. Enter an absolute path instead.".into(),
+        );
+    }
+    Ok(path)
+}
+
+fn file_selection(args: &[&str], cancel: &AtomicBool) -> Result<Option<Vec<u8>>, String> {
     let output = little_clip_core::CommandRequest::new("zenity")
         .arg("--file-selection")
         .args(args.iter().copied())
@@ -135,14 +169,5 @@ pub(super) fn choose_file(args: &[&str], cancel: &AtomicBool) -> Result<Option<P
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
-    if !path.is_absolute() {
-        return Err(
-            "File chooser returned a relative path. Enter an absolute path instead.".into(),
-        );
-    }
-    Ok(Some(path))
+    Ok((!bytes.is_empty()).then_some(bytes))
 }

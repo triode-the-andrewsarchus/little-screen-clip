@@ -107,19 +107,44 @@ pub(super) const RGB: [f64; 3] = [656.3, 546.1, 486.1];
 
 /// Each render owns its counter, including when cancelled jobs are still winding down.
 #[derive(Default)]
-pub(super) struct Progress(std::sync::Mutex<(&'static str, usize, usize)>);
+pub(super) struct Progress {
+    stage: std::sync::Mutex<(&'static str, usize, usize)>,
+    gpu_raster: AtomicBool,
+    cpu_raster: AtomicBool,
+}
 
 impl Progress {
     pub fn begin(&self, stage: &'static str, count: usize) {
-        *self.0.lock().unwrap() = (stage, 0, count);
+        *self.stage.lock().unwrap() = (stage, 0, count);
     }
 
     pub fn advance(&self) {
-        self.0.lock().unwrap().1 += 1;
+        self.stage.lock().unwrap().1 += 1;
+    }
+
+    pub fn retry_samples(&self, count: usize) {
+        let mut stage = self.stage.lock().unwrap();
+        stage.1 = stage.1.saturating_sub(count);
+    }
+
+    pub fn record_gpu_raster(&self) {
+        self.gpu_raster.store(true, Ordering::Relaxed);
+    }
+
+    pub fn used_gpu_raster(&self) -> bool {
+        self.gpu_raster.load(Ordering::Relaxed)
+    }
+
+    pub fn record_cpu_raster(&self) {
+        self.cpu_raster.store(true, Ordering::Relaxed);
+    }
+
+    pub fn used_cpu_raster(&self) -> bool {
+        self.cpu_raster.load(Ordering::Relaxed)
     }
 
     pub fn read(&self) -> (&'static str, usize, usize) {
-        *self.0.lock().unwrap()
+        *self.stage.lock().unwrap()
     }
 }
 
@@ -1058,7 +1083,7 @@ fn aux_or_photo_params(
 pub(super) fn bleed_aux_sources(
     request: Request<'_, Parameter>,
     (w, h): (usize, usize),
-    channels: &mut [(Vec<f32>, f32); 3],
+    channels: &mut [(Vec<f32>, Vec<f32>, f32); 3],
 ) -> Option<()> {
     let Request {
         scene,
@@ -1109,12 +1134,12 @@ pub(super) fn bleed_aux_sources(
         if bleed == [0.; 3] {
             continue;
         }
-        for c in 0..3 {
-            let add = bleed[c];
+        for ((even, odd, _), add) in channels.iter_mut().zip(bleed) {
             if add != 0. {
-                let row = &mut channels[c].0[y * w..(y + 1) * w];
-                for px in row {
-                    *px += add;
+                let span = y * w..(y + 1) * w;
+                for (a, b) in even[span.clone()].iter_mut().zip(&mut odd[span]) {
+                    *a += add;
+                    *b += add;
                 }
             }
         }

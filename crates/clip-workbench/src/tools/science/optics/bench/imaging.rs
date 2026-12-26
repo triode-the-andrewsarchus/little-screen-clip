@@ -30,7 +30,7 @@ mod render;
 mod train;
 use super::controls::{reset_field, reset_slider, reset_value_slider};
 use super::view;
-pub(super) use depth::Depth;
+pub(super) use depth::{Depth, infer as infer_depth};
 use egui::Ui;
 pub(super) use render::{
     Input, develop_linear, expose, expose_batch, plate_extent, readout, record,
@@ -185,7 +185,7 @@ impl Settings {
 
     pub fn depth_controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
-        ui.checkbox(&mut self.depth, "Depth from photo · DA3");
+        ui.checkbox(&mut self.depth, "Photo depth").on_hover_text("Use this photo’s captured depth when attached. Otherwise estimate relative depth from the photo.");
         if self.depth {
             reset_field(
                 ui,

@@ -17,7 +17,7 @@ use crate::{
         view,
     },
 };
-use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
+use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureId, TextureOptions, Ui, vec2};
 use image::{Rgb32FImage, RgbaImage};
 use inspection::Inspection;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
@@ -37,6 +37,12 @@ pub(super) struct Source<'a> {
 }
 
 impl Source<'_> {
+    /// Geometry is shared by both transfer-curve previews of an original.
+    pub fn depth_id(&self) -> TextureId {
+        self.exposure
+            .map_or_else(|| self.original.id(), |e| e.shot.preview[0].id())
+    }
+
     pub fn radiance(&self) -> Radiance<'_> {
         Radiance::new(self.full, self.map.map(Arc::as_ref), self.exposure)
     }
@@ -76,6 +82,7 @@ impl Key {
             && self.source == other.source
             && self.single == other.single
             && self.options.same_sampling(other.options)
+            && self.options.gpu_raster == other.options.gpu_raster
             && self.options.target(self.target) == other.options.target(other.target)
     }
 }
@@ -101,6 +108,8 @@ struct Accumulation {
     fraction_sum: f64,
     fraction_weight: usize,
     coarse: Option<Rgb32FImage>,
+    used_gpu_raster: bool,
+    used_cpu_raster: bool,
 }
 
 impl Accumulation {
@@ -124,6 +133,8 @@ impl Accumulation {
             fraction_sum: f64::from(batch.fraction) * weight as f64,
             fraction_weight: weight,
             coarse: None,
+            used_gpu_raster: false,
+            used_cpu_raster: false,
         };
         if record_coarse {
             accum.coarse = Some(accum.combined_linear());
@@ -269,7 +280,7 @@ impl Key {
         &self,
         ctx: &egui::Context,
         cache: Arc<Cache>,
-        depth: Option<Arc<image::GrayImage>>,
+        depth: Option<Arc<clip_optics::depth::Map>>,
         accum: &Accumulation,
         progress: &Progress,
         cancel: &std::sync::atomic::AtomicBool,
@@ -332,6 +343,13 @@ impl Key {
         ctx.request_repaint();
         Some(Frame {
             options: self.options,
+            raster_label: (self.imaging.active && self.options.gpu_raster).then_some(
+                match (accum.used_cpu_raster, accum.used_gpu_raster) {
+                    (true, true) => "GPU + CPU raster",
+                    (false, true) => "GPU raster",
+                    (_, false) => "CPU raster",
+                },
+            ),
             delta,
             cache,
             texture,
@@ -352,7 +370,7 @@ impl Key {
         batch: Option<BatchSpec>,
         existing_accum: Option<Accumulation>,
         map: Option<Arc<Map>>,
-        depth: Option<Arc<image::GrayImage>>,
+        depth: Option<Arc<clip_optics::depth::Map>>,
         pass: &Pass,
     ) -> Task<Option<TaskOutput>> {
         let ctx = ctx.clone();
@@ -379,7 +397,12 @@ impl Key {
                     query: Parameter::I,
                 };
                 let batch_out = if key_clone.imaging.active {
-                    imaging::expose_batch(req, &key_clone.imaging, batch_spec)?
+                    imaging::expose_batch(
+                        req,
+                        &key_clone.imaging,
+                        batch_spec,
+                        key_clone.options.gpu_raster,
+                    )?
                 } else {
                     expose_batch(req, batch_spec)?
                 };
@@ -393,7 +416,9 @@ impl Key {
             } else {
                 existing_accum
             };
-            if let Some(accum) = accum {
+            if let Some(mut accum) = accum {
+                accum.used_gpu_raster |= progress.used_gpu_raster();
+                accum.used_cpu_raster |= progress.used_cpu_raster();
                 let frame =
                     key_clone.develop_accumulated(&ctx, cache, depth, &accum, &progress, cancel)?;
                 return Some(TaskOutput {
@@ -431,6 +456,7 @@ impl Key {
             Some(TaskOutput {
                 frame: Frame {
                     options: key_clone.options,
+                    raster_label: None,
                     delta: None,
                     cache,
                     texture,
@@ -469,15 +495,53 @@ struct TaskOutput {
 
 struct Frame {
     options: quality::Options,
+    raster_label: Option<&'static str>,
     delta: Option<quality::Delta>,
     cache: Arc<Cache>,
-    depth: Option<Arc<image::GrayImage>>,
+    depth: Option<Arc<clip_optics::depth::Map>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
     linear: Arc<Rgb32FImage>,
     height_ratio: f32,
     fraction: f32,
     samples: usize,
+}
+
+impl Frame {
+    fn status(&self, ui: &mut Ui, show_size: bool) {
+        let (w, h) = self.pixels.dimensions();
+        if let Some(label) = self.raster_label {
+            ui.weak(label);
+        }
+        if show_size {
+            ui.weak(format!("PNG {w} × {h}"));
+        }
+        if let Some(delta) = &self.delta {
+            ui.colored_label(
+                Color32::from_rgb(255, 143, 56),
+                format!("{:.2}% above Δ", delta.percent),
+            );
+        }
+        let sample_prefix = if self.samples > 0 {
+            format!("{} samples · ", self.samples)
+        } else {
+            String::new()
+        };
+        if self.fraction == 0. {
+            ui.weak(format!("{sample_prefix}No rays reached the plate"));
+        } else {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{sample_prefix}{:.1}% of rays received",
+                        100. * self.fraction
+                    ))
+                    .weak(),
+                )
+                .extend(),
+            );
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -568,7 +632,8 @@ impl Preview {
     }
     fn change(&mut self, key: Key, now: Instant) {
         if let Some(previous) = self.key.as_mut() {
-            let resized = previous.target != key.target;
+            let rerender = previous.target != key.target
+                || previous.options.gpu_raster != key.options.gpu_raster;
             if *previous == key {
                 return;
             }
@@ -597,7 +662,7 @@ impl Preview {
             previous.target = key.target;
             previous.options = key.options;
             if *previous == key {
-                if resized {
+                if rerender {
                     self.inspection = None;
                     // The existing frame is already a valid preview of this scene.
                     self.task = None;
@@ -639,7 +704,13 @@ impl Preview {
         self.key = Some(key);
     }
 
-    fn update(&mut self, ui: &Ui, key: Key, art: &Source<'_>) {
+    fn update(
+        &mut self,
+        ui: &Ui,
+        key: Key,
+        art: &Source<'_>,
+        captured: Option<&Arc<clip_optics::depth::Map>>,
+    ) {
         let now = Instant::now();
         self.change(key, now);
         if let Some((pass, result)) = AsyncSlot::take_ready(&mut self.task) {
@@ -670,7 +741,7 @@ impl Preview {
             && key.imaging.active
             && key.imaging.depth
         {
-            match self.depth.get(ui.ctx(), key.source, art.full) {
+            match self.depth.get(ui.ctx(), key.source, art.full, captured) {
                 Ok(Some(d)) => Some(d),
                 Ok(None) => {
                     self.estimating = true;
@@ -811,6 +882,7 @@ impl Preview {
         ui: &mut Ui,
         project: &Project,
         art: Source<'_>,
+        captured_depth: Option<&Arc<clip_optics::depth::Map>>,
         height: f32,
         save: &mut super::super::ToolExport,
     ) -> bool {
@@ -839,6 +911,7 @@ impl Preview {
                 single: (!project.rgb).then_some(project.nm),
             },
             &art,
+            captured_depth,
         );
         let (blink, clear_ghost) = self.controls(ui, &art, save);
         let min_height = if ui.available_width() < 530. {
@@ -910,11 +983,9 @@ impl Preview {
         let blink = self.mode == Compare::Blink && blink_requested(ui);
         ui.horizontal_wrapped(|ui| {
             self.output_size(ui, art.radiance().size());
-            let camera = self
-                .key
-                .as_ref()
-                .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
-            self.options.controls(ui, camera);
+            let full_field = self.key.as_ref().is_some_and(|k| k.imaging.active);
+            let camera = full_field && self.key.as_ref().is_some_and(|k| k.imaging.camera.active);
+            self.options.controls(ui, full_field, camera);
             self.refine_controls(ui);
             self.polarimeter_button(ui, art);
             self.export(ui, save);
@@ -1096,39 +1167,11 @@ impl Preview {
         } else if self.due.is_some() {
             ui.weak("Live preview");
         } else if let Some(last) = &self.last {
-            let (w, h) = last.pixels.dimensions();
-            if self
+            let show_size = self
                 .key
                 .as_ref()
-                .is_some_and(|key| key.imaging.active && key.imaging.camera.active)
-            {
-                ui.weak(format!("PNG {w} × {h}"));
-            }
-            if let Some(delta) = &last.delta {
-                ui.colored_label(
-                    Color32::from_rgb(255, 143, 56),
-                    format!("{:.2}% above Δ", delta.percent),
-                );
-            }
-            let sample_prefix = if last.samples > 0 {
-                format!("{} samples · ", last.samples)
-            } else {
-                String::new()
-            };
-            if last.fraction == 0. {
-                ui.weak(format!("{sample_prefix}No rays reached the plate"));
-            } else {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format!(
-                            "{sample_prefix}{:.1}% of rays received",
-                            100. * last.fraction
-                        ))
-                        .weak(),
-                    )
-                    .extend(),
-                );
-            }
+                .is_some_and(|key| key.imaging.active && key.imaging.camera.active);
+            last.status(ui, show_size);
         }
     }
 

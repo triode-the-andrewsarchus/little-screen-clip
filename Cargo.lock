@@ -2111,6 +2111,7 @@ name = "clip-workbench"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytemuck",
  "cc",
  "chrono",
  "chrono-tz",
@@ -2160,6 +2161,7 @@ dependencies = [
  "pest",
  "pest_derive",
  "pkg-config",
+ "pollster",
  "quick-xml 0.42.0",
  "rand 0.9.5",
  "raw-window-handle",
@@ -2198,6 +2200,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "webpx",
+ "wgpu",
  "wide 1.7.1",
  "x11rb",
  "zbus 5.19.0",

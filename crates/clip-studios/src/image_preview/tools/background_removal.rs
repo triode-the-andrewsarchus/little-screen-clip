@@ -205,6 +205,31 @@ pub fn run_native_depth_map_with_progress(
     model_path: &std::path::Path,
     on_progress: ProgressCallback<'_>,
 ) -> Result<RgbaImage, String> {
+    let field = predict_depth(image, model_path, on_progress)?;
+    let depth = relative_depth_map(field.view())?;
+    let depth_orig = image::imageops::resize(
+        &depth,
+        image.width(),
+        image.height(),
+        image::imageops::FilterType::Triangle,
+    );
+    Ok(image::DynamicImage::ImageLuma8(depth_orig).into_rgba8())
+}
+
+/// Positive camera-axis depth in the model's relative scale at inference resolution.
+/// The crop represents the full input extent without the model's edge padding.
+pub fn run_native_depth_field(
+    image: &RgbaImage,
+    model_path: &std::path::Path,
+) -> Result<ndarray::Array2<f32>, String> {
+    predict_depth(image, model_path, None)
+}
+
+fn predict_depth(
+    image: &RgbaImage,
+    model_path: &std::path::Path,
+    on_progress: ProgressCallback<'_>,
+) -> Result<ndarray::Array2<f32>, String> {
     let (orig_w, orig_h) = image.dimensions();
     if orig_w == 0 || orig_h == 0 {
         return Err("Image has zero dimension".to_string());
@@ -264,16 +289,13 @@ pub fn run_native_depth_map_with_progress(
             out_tensor.shape()
         ));
     }
-    let field = out_tensor.slice(ndarray::s![0, top..top + height, left..left + width]);
-    let depth = relative_depth_map(field)?;
-    let depth_orig = image::imageops::resize(
-        &depth,
-        orig_w,
-        orig_h,
-        image::imageops::FilterType::Triangle,
-    );
-
-    Ok(image::DynamicImage::ImageLuma8(depth_orig).into_rgba8())
+    let field = out_tensor
+        .slice(ndarray::s![0, top..top + height, left..left + width])
+        .to_owned();
+    if field.iter().any(|v| !v.is_finite()) {
+        return Err("Invalid depth prediction".into());
+    }
+    Ok(field)
 }
 
 fn relative_depth_map(field: ndarray::ArrayView2<'_, f32>) -> Result<image::GrayImage, String> {
@@ -1324,6 +1346,10 @@ mod bounded_job_tests {
         }
 
         let img = RgbaImage::from_pixel(32, 24, image::Rgba([120, 150, 200, 255]));
+        let field =
+            run_native_depth_field(&img, &model_path).expect("native float depth inference");
+        assert_eq!(field.dim(), (389, 518));
+        assert!(field.iter().all(|v| v.is_finite()));
         let result = run_native_depth_map(&img, &model_path).expect("native depth inference");
         assert_eq!(result.dimensions(), (32, 24));
         let px = result.get_pixel(10, 10);

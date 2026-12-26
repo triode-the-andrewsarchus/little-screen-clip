@@ -311,8 +311,14 @@ mod tests {
                 b.preview.flip = true;
             }
             let art = b.capture.source().unwrap();
-            b.preview
-                .show(ui, &b.project, art, ui.available_height(), &mut self.save);
+            b.preview.show(
+                ui,
+                &b.project,
+                art,
+                None,
+                ui.available_height(),
+                &mut self.save,
+            );
         }
     }
 

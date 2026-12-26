@@ -442,7 +442,7 @@ mod tests {
             let left = ui.cursor().left();
             let w = ui.available_width();
             self.preview
-                .show(ui, &self.project, art, 300., &mut self.save);
+                .show(ui, &self.project, art, None, 300., &mut self.save);
             self.target = egui::pos2(left + w * 0.75, top + 230.);
             self.preview.detector_panel(ui);
         }

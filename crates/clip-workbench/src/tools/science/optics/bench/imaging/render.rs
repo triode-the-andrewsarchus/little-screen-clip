@@ -10,6 +10,7 @@ use super::super::{
 };
 use super::{Settings, train::Train};
 mod detector;
+mod gpu;
 mod paths;
 mod refine;
 pub(in super::super) use super::super::sampling::Input;
@@ -586,6 +587,8 @@ fn needs_subdivision(c: &[Landing; 4], mid: Landing, tol_px: f32) -> bool {
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
+    slides: bool,
+    raster: Option<&'a gpu::Device>,
     meter: Parameter,
     camera: &'a Train<'a>,
     pairs: &'a [([usize; 2], f64)],
@@ -858,7 +861,7 @@ impl Target<'_> {
         source: &Samples<'_>,
         c: usize,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         batch: BatchSpec,
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
@@ -943,9 +946,22 @@ impl Target<'_> {
         &self,
         pixels: &Channel<'_>,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
+        if let Some(device) = self.raster {
+            match device.channel(self, pixels, single, depth, cancel) {
+                Ok(halves) => {
+                    self.progress.record_gpu_raster();
+                    return Some(halves);
+                }
+                Err(_) if cancel.load(Ordering::Relaxed) => return None,
+                Err(error) => {
+                    tracing::debug!(%error, "Full-field channel fell back to CPU rasterization")
+                }
+            }
+        }
+        self.progress.record_cpu_raster();
         let count = self.width * self.height;
         let mut out_even = vec![0.; count];
         let mut out_odd = vec![0.; count];
@@ -1001,23 +1017,18 @@ impl Target<'_> {
             }
             self.progress.advance();
         }
-        if n == 1 {
-            let gain = self.gain(1);
-            for v in &mut out_even {
-                *v *= gain;
-            }
-            out_odd.copy_from_slice(&out_even);
-        } else {
-            let gain_e = self.gain(count_even.max(1));
-            for v in &mut out_even {
-                *v *= gain_e;
-            }
-            let gain_o = self.gain(count_odd.max(1));
-            for v in &mut out_odd {
-                *v *= gain_o;
-            }
-        }
+        self.normalize_replicas(&mut out_even, &mut out_odd, [count_even, count_odd]);
         Some((out_even, out_odd, (accepted / (n * count) as f64) as f32))
+    }
+
+    fn normalize_replicas(&self, even: &mut [f32], odd: &mut [f32], counts: [usize; 2]) {
+        for (buf, n) in [(&mut *even, counts[0]), (&mut *odd, counts[1])] {
+            let gain = self.gain(n.max(1));
+            buf.iter_mut().for_each(|v| *v *= gain);
+        }
+        if counts.iter().sum::<usize>() == 1 {
+            odd.copy_from_slice(even);
+        }
     }
 
     fn on_plate(&self, p: Landing) -> bool {
@@ -1030,7 +1041,7 @@ impl Target<'_> {
     fn raster_mesh(
         &self,
         mesh: &FieldMesh,
-        depth: &[u8],
+        depth: &[f32],
         visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
         self.raster_mesh_in(mesh, depth, None, visit)
@@ -1039,7 +1050,7 @@ impl Target<'_> {
     fn raster_mesh_in(
         &self,
         mesh: &FieldMesh,
-        depth: &[u8],
+        depth: &[f32],
         window: Option<detector::Window>,
         mut visit: impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
@@ -1058,7 +1069,7 @@ impl Target<'_> {
         &self,
         denom: usize,
         cells: impl Iterator<Item = (usize, usize, usize, &'b [[Landing; 4]])>,
-        depth: &[u8],
+        depth: &[f32],
         window: Option<detector::Window>,
         visit: &mut impl FnMut(usize, Landing, [[f32; 2]; 4]),
     ) {
@@ -1096,8 +1107,7 @@ impl Target<'_> {
                     let u_mid =
                         (((x as f32 + 0.5) * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
                     let u1 = (((x + 1) as f32 * scale_x - qu0 as f32) * inv_span).clamp(0., 1.);
-                    let z = (self.layers > 1)
-                        .then(|| depth[idx] as f32 * (self.layers - 1) as f32 / 255.);
+                    let z = (self.layers > 1).then(|| depth[idx] * (self.layers - 1) as f32);
                     let center = eval_corner(u_mid, v_mid, z);
                     let c00 = eval_corner(u0, v0, z);
                     let c10 = eval_corner(u1, v0, z);
@@ -1251,7 +1261,7 @@ impl Target<'_> {
         &self,
         source: &Samples<'_>,
         single: Option<f64>,
-        depth: &[u8],
+        depth: &[f32],
         batch: BatchSpec,
         cancel: &AtomicBool,
     ) -> Option<HalfChannels> {
@@ -1271,7 +1281,7 @@ impl Target<'_> {
 fn combine_halves(
     targets: &[Target<'_>],
     source: &Samples<'_>,
-    depth: &[u8],
+    depth: &[f32],
     single: Option<f64>,
     batch: BatchSpec,
     cancel: &AtomicBool,
@@ -1345,7 +1355,7 @@ struct Plan<'a> {
     plate_width: f64,
     w: u32,
     h: u32,
-    depth: Vec<u8>,
+    depth: Vec<f32>,
 }
 
 impl<'a> Plan<'a> {
@@ -1364,9 +1374,7 @@ impl<'a> Plan<'a> {
         let (w, h) = quality.dimensions([pw, ph]);
         let depth = input
             .depth
-            .map(|d| {
-                image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw()
-            })
+            .map(|d| d.levels([w, h], settings.focus as f32))
             .unwrap_or_default();
         let pairs = if settings.stray.active && !setup.general {
             super::ghosts::rank(&setup.cameras[0])
@@ -1389,6 +1397,7 @@ impl<'a> Plan<'a> {
         progress: &'b Progress,
         measured: bool,
         meter: Parameter,
+        raster: Option<&'b gpu::Device>,
     ) -> Vec<Target<'b>> {
         self.setup
             .cameras
@@ -1396,6 +1405,8 @@ impl<'a> Plan<'a> {
             .map(|camera| {
                 let photo = camera.source.is_photo_source();
                 let target = Target {
+                    slides: self.setup.slides,
+                    raster,
                     refined_bands: 0,
                     meter,
                     progress,
@@ -1436,6 +1447,7 @@ pub(in super::super) fn expose_batch(
     request: Request<'_, Parameter>,
     settings: &Settings,
     batch: BatchSpec,
+    gpu_raster: bool,
 ) -> Option<BatchExposure> {
     let Request {
         scene,
@@ -1451,24 +1463,23 @@ pub(in super::super) fn expose_batch(
     let setup = &plan.setup;
     let (w, h) = (plan.w, plan.h);
     let (reference, plate) = (setup.reference, setup.plate);
-    let targets = plan.targets(progress, map.is_some(), query);
+    let source = input.prepare(scene, [w, h], cancel)?;
+    let device = gpu_raster
+        .then(|| {
+            gpu::Device::shared().inspect_err(
+                |error| tracing::debug!(%error, "Full-field GPU rasterizer unavailable"),
+            )
+        })
+        .and_then(Result::ok);
+    let targets = plan.targets(progress, map.is_some(), query, device.as_deref());
     progress.begin(
         "Pupil samples",
         3 * targets.iter().map(|t| t.samples(batch)).sum::<usize>(),
     );
-    let source = input.prepare(scene, [w, h], cancel)?;
     let mut halves = combine_halves(&targets, &source, &plan.depth, single, batch, cancel)?;
     drop(source);
     if !setup.slides {
-        let mut aux: [(Vec<f32>, f32); 3] =
-            std::array::from_fn(|_| (vec![0.; (w * h) as usize], 0.));
-        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut aux)?;
-        for (c, (add, _)) in aux.into_iter().enumerate() {
-            for ((e, o), v) in halves[c].0.iter_mut().zip(&mut halves[c].1).zip(add) {
-                *e += v;
-                *o += v;
-            }
-        }
+        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut halves)?;
     }
     let fraction = halves.iter().map(|c| c.2).sum::<f32>() / 3.;
     let mut mean_even = Rgb32FImage::new(w, h);
@@ -1582,7 +1593,7 @@ pub(in super::super) fn record(
     let cancel = request.cancel;
     let progress = request.progress;
     let scene = request.scene;
-    let batch = expose_batch(request, settings, BatchSpec::Full)?;
+    let batch = expose_batch(request, settings, BatchSpec::Full, false)?;
     let linear = batch.combined_linear();
     develop_linear(
         scene,

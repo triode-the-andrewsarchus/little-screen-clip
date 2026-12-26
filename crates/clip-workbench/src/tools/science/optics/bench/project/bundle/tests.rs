@@ -327,3 +327,43 @@ fn angular_radiance_and_detector_stokes_remain_distinct() {
     assert_eq!(angular.pitch_mm(), 0.0032);
     assert_eq!(angular.frames()[2].at(10)[0], [2., 10., 1.]);
 }
+
+#[test]
+fn portable_photo_depth_stays_with_its_reference_and_retains_floats() {
+    let ctx = Context::default();
+    let mut b = Bench::default();
+    let mut p = Photo::default();
+    p.input.install(photo(&ctx, 44));
+    let source = b.capture.photo(&p).unwrap().original.id();
+    let field = Arc::new(
+        clip_optics::depth::Map::new(
+            [2, 2],
+            clip_optics::depth::Units::Meters,
+            vec![[1.251, 0.8234], [1.252, 0.7888], [2.1, 0.], [0., 0.]],
+        )
+        .unwrap(),
+    );
+    b.depth_capture.bind(
+        source,
+        Attachment {
+            reference_size: [11, 7],
+            field: field.clone(),
+        },
+    );
+    b.project.imaging.depth = true;
+    let snapshot = Snapshot::selected(&b, &p, Scope::default()).unwrap();
+    assert!(roles(&snapshot).contains(&Role::PhotoDepth));
+    let reopened = decode(&ctx, &encoded(&snapshot)).unwrap();
+    b.capture.bracket.open = true;
+    reopened.inputs.install(&mut b, &mut p);
+    assert!(!b.capture.is_editing());
+    let new_source = b.capture.photo(&p).unwrap().original.id();
+    assert_ne!(new_source, source);
+    let saved = b.depth_capture.attachment(new_source).unwrap();
+    assert_eq!(saved.field.pixels(), field.pixels());
+    assert_eq!(saved.field.units(), clip_optics::depth::Units::Meters);
+    assert!(b.depth_capture.attachment(source).is_none());
+    p.input.install(photo(&ctx, 77));
+    let following = Snapshot::selected(&b, &p, Scope::default()).unwrap();
+    assert!(!roles(&following).contains(&Role::PhotoDepth));
+}
