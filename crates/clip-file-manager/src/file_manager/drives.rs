@@ -127,7 +127,7 @@ enum Dialog {
     PolicyLoading {
         generation: u64,
     },
-    Details,
+    Details(DetailsPage),
     BackupLoading {
         generation: u64,
     },
@@ -137,6 +137,48 @@ enum Dialog {
         remember_destination: bool,
         read_only: bool,
     },
+}
+// The dialog owns its read. Changing pages or closing it drops the task and
+// prevents a late reply from replacing live status or replaying old notices.
+#[derive(Default)]
+struct DetailsPage {
+    offsets: Vec<usize>,
+    result: Option<Result<Box<DriveStatus>, String>>,
+    pending: Option<Task<Result<Box<DriveStatus>, String>>>,
+    refresh_at: Option<Instant>,
+}
+impl DetailsPage {
+    fn navigate(&mut self, next: Option<usize>) {
+        if let Some(offset) = next {
+            self.offsets.push(offset);
+        } else {
+            self.offsets.pop();
+        }
+        self.result = None;
+        self.pending = None;
+        self.refresh_at = None;
+    }
+
+    fn refresh(&mut self) {
+        let Some(&offset) = self.offsets.last() else {
+            return;
+        };
+        if let Some(result) = self.pending.as_ref().and_then(Task::poll) {
+            self.pending = None;
+            self.result = Some(result.unwrap_or_else(|error| Err(error.to_string())));
+            self.refresh_at = Some(Instant::now() + Duration::from_secs(1));
+        }
+        if self.pending.is_none() && self.refresh_at.is_none_or(|time| time <= Instant::now()) {
+            self.pending = Some(Task::start(
+                &IO,
+                Duration::from_secs(5),
+                move |_| match ipc(DriveRequest::Status { offset })? {
+                    DriveReply::Status(page) => Ok(page),
+                    _ => Err("Drive service did not return its status".into()),
+                },
+            ));
+        }
+    }
 }
 struct PendingRequest {
     generation: u64,
@@ -452,7 +494,7 @@ impl Drives {
         self.status = status;
     }
     pub fn open_details(&mut self) {
-        self.dialog = Some(Dialog::Details);
+        self.dialog = Some(Dialog::Details(DetailsPage::default()));
     }
     pub fn modal(&self) -> bool {
         self.dialog.is_some()
@@ -492,7 +534,7 @@ impl Drives {
             self.catalog_menu(ui, drive, &mut open)
         });
         if ui.button("Drive operations and conflicts…").clicked() {
-            self.dialog = Some(Dialog::Details);
+            self.open_details();
             ui.close();
         }
         open
@@ -623,11 +665,13 @@ impl Drives {
                         .any(|p| p.id == c.pair && p.drive == drive.id)
             })
             .count();
-        if ui
-            .button(format!("Review conflicts… ({conflicts})"))
-            .clicked()
-        {
-            self.dialog = Some(Dialog::Details);
+        let review = if self.status.next_offset.is_some() {
+            "Review conflicts…".to_owned()
+        } else {
+            format!("Review conflicts… ({conflicts})")
+        };
+        if ui.button(review).clicked() {
+            self.open_details();
             ui.close();
         }
     }

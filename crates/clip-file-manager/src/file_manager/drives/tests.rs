@@ -772,9 +772,80 @@ fn legacy_policy_review_notifies_once_and_submits_the_reviewed_record_in_both_th
     }
 }
 
+fn jobs_dialog(drives: Drives) -> egui_kittest::Harness<'static, Drives> {
+    egui_kittest::Harness::builder()
+        .with_size([640.0, 620.0])
+        .build_ui_state(
+            |ui, drives| drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture")),
+            drives,
+        )
+}
+
+#[test]
+fn older_jobs_keep_their_own_actions_and_never_replace_live_status() {
+    use egui_kittest::kittest::Queryable;
+    let mut drives = Drives::default();
+    drives.status.next_offset = Some(100);
+    let older = DriveStatus {
+        conflicts: vec![DriveConflict {
+            id: "old".into(),
+            pair: "pair".into(),
+            path: "history.txt".into(),
+            portable: "portable".into(),
+            local: "local".into(),
+            message: "preserved".into(),
+            complete: true,
+            resolved: false,
+        }],
+        recovery: vec![DriveRecovery {
+            id: "version".into(),
+            drive: "drive".into(),
+            cause: RecoveryCause::Unavailable,
+            artifact: "prepared".into(),
+            message: "missing destination".into(),
+        }],
+        ..Default::default()
+    };
+    drives.dialog = Some(Dialog::Details(DetailsPage {
+        offsets: vec![100],
+        result: Some(Ok(Box::new(older))),
+        refresh_at: Some(Instant::now() + Duration::from_secs(60)),
+        pending: None,
+    }));
+    let mut harness = jobs_dialog(drives);
+    harness.run();
+    harness.get_by_label("Page 2");
+    harness.get_by_label("Prepared backup needs recovery");
+    let acknowledge = "Acknowledge; keep variants";
+    let point = harness.get_by_label(acknowledge).rect().center();
+    harness.hover_at(point);
+    harness.run();
+    harness.drag_at(point);
+    harness.step();
+    let Some(Dialog::Details(page)) = &mut harness.state_mut().dialog else {
+        panic!()
+    };
+    page.result.as_mut().unwrap().as_mut().unwrap().conflicts[0].id = "replacement".into();
+    harness.step();
+    harness.drop_at(point);
+    harness.run();
+    assert!(harness.state().queue.is_empty());
+    harness.get_by_label(acknowledge).click();
+    harness.run();
+    assert!(
+        matches!(&harness.state().queue[0].1, DriveRequest::Resolve { conflict } if conflict == "replacement")
+    );
+    harness.get_by_label("Previous page").click();
+    harness.run();
+    harness.get_by_label("Page 1");
+    assert!(harness.query_by_label(acknowledge).is_none());
+    assert!(harness.state().status.conflicts.is_empty());
+    assert!(harness.state().notice.is_none());
+}
+
 #[test]
 fn a_policy_review_refresh_cannot_redirect_an_in_progress_removal_click() {
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::kittest::Queryable;
     let original = DriveRule {
         id: "owned-policy-a".into(),
         drive: "device:/dev/previous".into(),
@@ -793,12 +864,7 @@ fn a_policy_review_refresh_cannot_redirect_an_in_progress_removal_click() {
         ..Default::default()
     };
     drives.open_details();
-    let mut harness = Harness::builder().with_size([640.0, 620.0]).build_ui_state(
-        |ui, drives| {
-            drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture"));
-        },
-        drives,
-    );
+    let mut harness = jobs_dialog(drives);
     harness.run();
     let point = harness.get_by_label("Remove obsolete rule").rect().center();
     harness.hover_at(point);

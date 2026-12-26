@@ -8,7 +8,7 @@ impl Dialog {
             Self::Discard(_) => "Discard RAM copy",
             Self::Deletions { .. } => "Deletion propagation",
             Self::Policy { .. } | Self::PolicyLoading { .. } => "Catalog and indexing policy",
-            Self::Details => "Drive operations and conflicts",
+            Self::Details(_) => "Drive operations and conflicts",
             Self::BackupLoading { .. } => "Checking backup destination",
             Self::BackupReview { .. } => "Review partition backup",
             Self::Catalog { .. } => "Review contents catalog",
@@ -92,8 +92,8 @@ impl Dialog {
                 }
                 !confirmed
             }
-            Self::Details => {
-                details(ui, status, requests);
+            Self::Details(page) => {
+                page.show(ui, status, requests);
                 true
             }
         }
@@ -341,47 +341,111 @@ fn policy_dialog(
         status.config.catalog_max_bytes / (1024 * 1024)
     ));
 }
+impl DetailsPage {
+    fn show(&mut self, ui: &mut Ui, live: &DriveStatus, requests: &mut Vec<DriveRequest>) {
+        self.refresh();
+        let first = self.offsets.is_empty();
+        let status = if first {
+            Some(live)
+        } else {
+            self.result
+                .as_ref()
+                .and_then(|result| result.as_deref().ok())
+        };
+        let next = status.and_then(|page| page.next_offset);
+        if !first || next.is_some() {
+            let mut previous = false;
+            let mut advance = false;
+            ui.horizontal(|ui| {
+                previous = ui
+                    .add_enabled(!first, egui::Button::new("Previous page"))
+                    .clicked();
+                ui.label(format!("Page {}", self.offsets.len() + 1));
+                advance = ui
+                    .add_enabled(next.is_some(), egui::Button::new("Next page"))
+                    .clicked();
+            });
+            if previous || advance {
+                self.navigate(if previous { None } else { next });
+                ui.ctx().request_repaint();
+                return;
+            }
+        }
+        if let Some(status) = status {
+            egui::ScrollArea::vertical()
+                .id_salt(("drive-details", self.offsets.last()))
+                .max_height(450.0)
+                .show(ui, |ui| details(ui, status, requests));
+        } else if let Some(Err(error)) = &self.result {
+            ui.label(format!("Could not load this page. Retrying… {error}"));
+        } else {
+            ui.spinner();
+        }
+    }
+}
 fn details(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) {
-    egui::ScrollArea::vertical().max_height(450.0).show(ui, |ui| {
-        policy_recovery(ui, status, requests);
-        if ui.button("Measure local metadata").clicked() {
-            requests.push(DriveRequest::MeasureStorage);
-        }
-        ui.small("Folder sync keeps operational metadata even when indexing and catalogs are excluded. Measurement runs in the background and saves its result as a job.");
-        for session in &status.ram {
-            ui.group(|ui| {
-                ui.label(ram_description(session));
-                ui.label(session.save_status.as_deref().unwrap_or("No RAM copy saved elsewhere yet"));
-                if let Some(saved) = &session.last_saved {
-                    let date = recorded_time(saved.completed);
-                    ui.small(format!("{}saved at {date}: {}", if saved.populated { "" } else { "Partial copy " }, display_path(&saved.path)));
-                }
-                ui.small("Saving elsewhere does not flush changes to the removable media.");
-            });
-        }
-        for recovery in &status.recovery {
-            ui.group(|ui| {
-                ui.label("Prepared backup needs recovery");
-                ui.label(&recovery.message);
-                ui.small(format!("Retained data: {}", display_path(&recovery.artifact)));
-                ui.label("Correct the reported problem and retry the backup. Prepared versions are checked before another backup starts.");
-            });
-        }
-        for conflict in status.conflicts.iter().filter(|c| !c.resolved) {
+    policy_recovery(ui, status, requests);
+    if ui.button("Measure local metadata").clicked() {
+        requests.push(DriveRequest::MeasureStorage);
+    }
+    ui.small("Folder sync keeps operational metadata even when indexing and catalogs are excluded. Measurement runs in the background and saves its result as a job.");
+    for session in &status.ram {
+        ui.group(|ui| {
+            ui.label(ram_description(session));
+            ui.label(
+                session
+                    .save_status
+                    .as_deref()
+                    .unwrap_or("No RAM copy saved elsewhere yet"),
+            );
+            if let Some(saved) = &session.last_saved {
+                let date = recorded_time(saved.completed);
+                ui.small(format!(
+                    "{}saved at {date}: {}",
+                    if saved.populated { "" } else { "Partial copy " },
+                    display_path(&saved.path)
+                ));
+            }
+            ui.small("Saving elsewhere does not flush changes to the removable media.");
+        });
+    }
+    for recovery in &status.recovery {
+        ui.group(|ui| {
+            ui.label("Prepared backup needs recovery");
+            ui.label(&recovery.message);
+            ui.small(format!("Retained data: {}", display_path(&recovery.artifact)));
+            ui.label("Correct the reported problem and retry the backup. Prepared versions are checked before another backup starts.");
+        });
+    }
+    for conflict in status.conflicts.iter().filter(|c| !c.resolved) {
+        ui.push_id(&conflict.id, |ui| {
             ui.group(|ui| {
                 ui.label(format!("Conflict: {}", display_path(&conflict.path)));
                 ui.label(&conflict.message);
                 ui.small(format!("Portable: {}", display_path(&conflict.portable)));
                 ui.small(format!("Local: {}", display_path(&conflict.local)));
-                if ui.add_enabled(conflict.complete, egui::Button::new("Acknowledge; keep variants")).clicked() {
-                    requests.push(DriveRequest::Resolve { conflict: conflict.id.clone() });
+                if ui
+                    .add_enabled(
+                        conflict.complete,
+                        egui::Button::new("Acknowledge; keep variants"),
+                    )
+                    .clicked()
+                {
+                    requests.push(DriveRequest::Resolve {
+                        conflict: conflict.id.clone(),
+                    });
                 }
             });
-        }
-        for pair in &status.pairs { ui.label(format!("{} · {}", display_path(&pair.local), pair.status)); }
-        for operation in &status.operations { operation_details(ui, operation, requests); }
-        if status.next_offset.is_some() { ui.small("Showing recent jobs and snapshots. Older records remain available through clipctl drives status."); }
-    });
+        });
+    }
+    for pair in &status.pairs {
+        ui.label(format!("{} · {}", display_path(&pair.local), pair.status));
+    }
+    for operation in &status.operations {
+        ui.push_id(&operation.id, |ui| {
+            operation_details(ui, operation, requests)
+        });
+    }
 }
 fn policy_recovery(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) {
     if let Some(error) = &status.index_policy_error {
@@ -538,7 +602,7 @@ impl Drives {
             .resizable(true)
             .default_width(540.0)
             .show(ctx, |ui| {
-                if matches!(dialog, Dialog::Details)
+                if matches!(dialog, Dialog::Details(_))
                     && let Some(error) = &self.error
                 {
                     ui.colored_label(
@@ -549,7 +613,7 @@ impl Drives {
                 keep = dialog.show(ui, current, &self.status, &mut requests);
                 ui.separator();
                 if ui
-                    .button(if matches!(dialog, Dialog::Details) {
+                    .button(if matches!(dialog, Dialog::Details(_)) {
                         "Close"
                     } else {
                         "Cancel"
