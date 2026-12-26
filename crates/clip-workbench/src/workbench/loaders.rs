@@ -44,6 +44,7 @@ impl WorkbenchApp {
     }
 
     pub(crate) fn prepare_preview_load(&mut self) {
+        self.link_back = None;
         if matches!(self.viewer, Some(ViewerSession::ImageLoading(_))) {
             self.replace_viewer(None);
         } else {
@@ -54,6 +55,7 @@ impl WorkbenchApp {
     pub(crate) fn cancel_preview_loads(&mut self) {
         self.image_load_job = None;
         self.text_load_job = None;
+        self.linked_document = None;
         if let Some((ticket, _, _)) = self.spreadsheet_load_job.take() {
             ticket.cancel();
         }
@@ -62,6 +64,29 @@ impl WorkbenchApp {
         }
         if let Some((ticket, _)) = self.office_load_job.take() {
             ticket.cancel();
+        }
+    }
+
+    pub(crate) fn poll_preview_loads(&mut self, ctx: &egui::Context) {
+        self.poll_image_load(ctx);
+        self.poll_text_load(ctx);
+        self.poll_office_document_load(ctx);
+        // Only a link from the foreground document may replace it. Unrelated
+        // queued previews still have to wait for that document to close.
+        if self.in_app_prompt.is_none()
+            && (self.viewer.is_none() || self.linked_document.is_some())
+            && self.image_load_job.is_none()
+            && self.text_load_job.is_none()
+            && self.office_load_job.is_none()
+        {
+            if self.spreadsheet_load_job.is_some() {
+                self.poll_spreadsheet_load(ctx);
+            } else {
+                self.poll_midi_load(ctx);
+            }
+        }
+        if !self.preview_load_pending() {
+            self.linked_document = None;
         }
     }
 
@@ -78,12 +103,21 @@ impl WorkbenchApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(JobError::Cancelled),
         };
         self.text_load_job = None;
+        let linked = self.linked_document.take();
         match result {
-            Ok(Ok(TextPreviewLoadResult::Preview(state))) => {
+            Ok(Ok(TextPreviewLoadResult::Preview(mut state))) => {
+                self.link_back = None;
+                if let Some(linked) = linked {
+                    state.apply_markdown_navigation(linked);
+                }
                 self.replace_viewer(Some(ViewerSession::Text(*state)));
                 self.clear_status_message();
             }
-            Ok(Ok(TextPreviewLoadResult::Editor(state))) => {
+            Ok(Ok(TextPreviewLoadResult::Editor(mut state))) => {
+                self.link_back = None;
+                if let Some(linked) = linked {
+                    state.preview.apply_markdown_navigation(linked);
+                }
                 self.replace_viewer(Some(ViewerSession::Shared(Studio::Text(state))));
                 self.clear_status_message();
             }
@@ -103,7 +137,11 @@ impl WorkbenchApp {
             Ok(Ok(TextPreviewLoadResult::TrySpreadsheet(content, title))) => {
                 self.start_spreadsheet_load(SpreadsheetLoadSource::Text { content, title })
             }
-            Ok(Ok(TextPreviewLoadResult::UnsupportedFile)) => {}
+            Ok(Ok(TextPreviewLoadResult::UnsupportedFile)) => {
+                if linked.is_some() {
+                    self.set_status_message("Text preview failed: unsupported linked file");
+                }
+            }
             Ok(Err(error)) => self.set_status_message(format!("Text preview failed: {error}")),
             Err(error) => self.set_status_message(format!("Text preview failed: {error}")),
         }
@@ -244,8 +282,10 @@ impl WorkbenchApp {
 
     pub(crate) fn start_office_document_load(&mut self, path: PathBuf) {
         self.prepare_preview_load();
+        let config = self.config.clone();
         let (ticket, receiver) =
             BackgroundJobs::global().submit(Duration::from_secs(60), move || {
+                let source = crate::file_source::FileSource::capture(&path)?;
                 let title = path
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -260,11 +300,15 @@ impl WorkbenchApp {
                         title,
                     }),
                     little_clip_core::document::PreparedOfficePreview::Markdown(content) => {
-                        Ok(OfficeLoadResult::Markdown {
-                            content,
-                            title,
-                            path,
-                        })
+                        source.check()?;
+                        let mut preview = clip_studios::text_editor::TextSession::from_markdown(
+                            &path, content, &config,
+                        )
+                        .preview;
+                        preview.set_markdown_asset_scope(
+                            text_preview::MarkdownAssetScope::for_source(source),
+                        );
+                        Ok(OfficeLoadResult::Markdown(Box::new(preview)))
                     }
                 }
             });
@@ -298,15 +342,12 @@ impl WorkbenchApp {
                 self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(state.into()))));
                 ctx.request_repaint();
             }
-            Ok(Ok(OfficeLoadResult::Markdown {
-                content,
-                title,
-                path,
-            })) => {
-                let mut state = TextPreviewState::from_text(content, Some(title), &self.config);
-                state.path = Some(path);
-                state.view_mode = crate::text_preview::TextViewMode::RenderedMarkdown;
-                self.replace_viewer(Some(ViewerSession::Text(state)));
+            Ok(Ok(OfficeLoadResult::Markdown(mut state))) => {
+                self.link_back = None;
+                if let Some(linked) = self.linked_document.take() {
+                    state.apply_markdown_navigation(linked);
+                }
+                self.replace_viewer(Some(ViewerSession::Text(*state)));
                 ctx.request_repaint();
             }
             Ok(Err(err)) => {

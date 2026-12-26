@@ -1,7 +1,11 @@
 //! Resolution-aware thumbnails; full RAW development is never a gallery operation.
-use crate::ImageThumbnail;
+use crate::{
+    ImageThumbnail,
+    file_source::{FileSource, ReadCheck},
+};
 use image::ImageDecoder;
 use std::{
+    fs::File,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -17,39 +21,52 @@ pub fn load(
     orientation: u8,
     cancelled: &AtomicBool,
 ) -> Option<ImageThumbnail> {
+    load_checked(
+        path,
+        edge,
+        orientation,
+        None,
+        &ReadCheck::default(),
+        cancelled,
+    )
+}
+
+/// Loads a thumbnail after validating the caller's source observation, including cache hits.
+pub fn load_checked(
+    path: &Path,
+    edge: u32,
+    orientation: u8,
+    expected: Option<&FileSource>,
+    check: &ReadCheck,
+    cancelled: &AtomicBool,
+) -> Option<ImageThumbnail> {
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    let source = crate::file_source::FileSource::capture(path).ok()?;
+    let (mut file, source) = check.open(path, expected, cancelled).ok()?;
+    let validate = || {
+        check.validate(cancelled).ok()?;
+        (FileSource::capture(path).ok()? == source && !cancelled.load(Ordering::Relaxed))
+            .then_some(())
+    };
     let cache = super::thumbnail_cache::path(&source, edge, orientation);
-    if let Some(image) = cache
-        .as_ref()
-        .and_then(|path| super::thumbnail_cache::load(path))
-    {
-        source.check().ok()?;
+    let cached = || cache.as_deref().and_then(super::thumbnail_cache::load);
+    if let Some(image) = cached() {
+        validate()?;
         return Some(image);
     }
     let lock = source_lock(path)?;
     let _guard = lock.lock().ok()?;
-    if cancelled.load(Ordering::Relaxed) {
-        return None;
-    }
     // Another resolution request may have produced this representation while
     // we waited. Retired decodes cannot overlap a replacement for the same file.
-    if let Some(image) = cache
-        .as_ref()
-        .and_then(|path| super::thumbnail_cache::load(path))
-    {
-        source.check().ok()?;
+    validate()?;
+    if let Some(image) = cached() {
+        validate()?;
         return Some(image);
     }
-    let result = decode_source(path, edge, orientation, cancelled);
-    source.check().ok()?;
-    if cancelled.load(Ordering::Relaxed)
-        || crate::file_source::FileSource::capture(path).ok()? != source
-    {
-        return None;
-    }
+    let result = decode_source(&mut file, path, edge, orientation, cancelled);
+    source.check_file(&file).ok()?;
+    validate()?;
     if let (Some(path), Some(image)) = (cache, &result) {
         super::thumbnail_cache::save(&path, image);
     }
@@ -57,6 +74,7 @@ pub fn load(
 }
 
 fn decode_source(
+    file: &mut File,
     path: &Path,
     edge: u32,
     orientation: u8,
@@ -64,44 +82,35 @@ fn decode_source(
 ) -> Option<ImageThumbnail> {
     let mime = crate::item::guess_image_mime(path);
     if matches!(mime.as_str(), "image/heic" | "image/heif" | "image/avif") {
-        return crate::gallery_image::heif_thumbnail(
-            crate::file_source::open_regular_file(path, true).ok()?,
-            edge,
-            cancelled,
-        );
+        return crate::gallery_image::heif_thumbnail(file.try_clone().ok()?, edge, cancelled);
     }
     if crate::raw_image::is_raw_image_path(path) {
-        let mut file = crate::file_source::open_regular_file(path, true).ok()?;
         let decoded =
-            crate::raw_image::decode_embedded_preview(&mut file, edge, orientation, cancelled)?;
+            crate::raw_image::decode_embedded_preview(file, edge, orientation, cancelled)?;
         return thumbnail_image(decoded, edge, cancelled);
     }
     let embedded = match mime.as_str() {
-        "image/jpeg" | "image/jpg" => jpeg_preview(path, edge, orientation, cancelled),
-        "image/tiff" => crate::file_source::open_regular_file(path, true)
-            .ok()
-            .and_then(|file| {
-                crate::raw_image::exiftool_raster(&file, edge, orientation, false, cancelled)
-            })
-            .and_then(|image| thumbnail_image(image, edge, cancelled)),
+        "image/jpeg" | "image/jpg" => jpeg_preview(&mut *file, edge, orientation, cancelled),
+        "image/tiff" => {
+            crate::raw_image::exiftool_raster(file, edge, orientation, false, cancelled)
+                .and_then(|image| thumbnail_image(image, edge, cancelled))
+        }
         _ => None,
     };
     if embedded.is_some() {
         return embedded;
     }
-    let bytes =
-        crate::file_source::read_file_bytes(path, crate::item::MAX_IMAGE_SOURCE_BYTES, true, true)
-            .ok()?;
+    let (bytes, _) =
+        crate::file_source::read_held_snapshot(file, crate::item::MAX_IMAGE_SOURCE_BYTES).ok()?;
     raster(&bytes, &mime, edge, 1, cancelled)
 }
 
 fn jpeg_preview(
-    path: &Path,
+    file: &mut File,
     edge: u32,
     orientation: u8,
     cancelled: &AtomicBool,
 ) -> Option<ImageThumbnail> {
-    let file = crate::file_source::open_regular_file(path, true).ok()?;
     let exif = exif::Reader::new()
         .read_from_container(&mut std::io::BufReader::new(file))
         .ok()?;
@@ -210,6 +219,22 @@ fn source_lock(path: &Path) -> Option<std::sync::Arc<std::sync::Mutex<()>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checked_thumbnail_applies_authorization_to_cached_pixels() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ordinary.png");
+        image::RgbaImage::from_pixel(32, 16, image::Rgba([24, 64, 128, 255]))
+            .save(&path)
+            .unwrap();
+        let cancelled = AtomicBool::new(false);
+        assert!(load(&path, 24, 1, &cancelled).is_some());
+        let source = FileSource::capture(&path).unwrap();
+        let cache = super::super::thumbnail_cache::path(&source, 24, 1).unwrap();
+        assert!(cache.is_file());
+        let deny = ReadCheck::new(|_| Err("asset is outside the published result set".into()));
+        assert!(load_checked(&path, 24, 1, None, &deny, &cancelled).is_none());
+    }
+
     #[test]
     fn resolution_replacements_and_aliases_share_one_decode_lock() {
         let directory = tempfile::tempdir().unwrap();

@@ -32,7 +32,7 @@ SAMPLES = {
     'email': CORE / 'email/harbor.eml',
     'calendar': CORE / 'calendar/harbor.ics',
     'database': FILES / 'database/harbor.sqlite',
-    'markdown': ROOT / 'docs/examples/solar-system/README-user.md',
+    'markdown': FILES / 'markdown/harbor.md',
     'gaussian': SCENES / 'packed.compressed.ply',
     'toolpath': CORE / 'gcode/frame.gcode',
     'maps': CORE / 'geography/harbor.gpx',

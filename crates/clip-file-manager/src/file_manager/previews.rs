@@ -889,29 +889,12 @@ impl EntryPreviews {
             egui::pos2(row.right() - 6.0, icon.bottom()),
         );
         ui.painter().rect_filled(strip, 3.0, colors.recessed);
-        let preview_rect = strip;
-        let (strip, engaged) = self.text_strip(ui, strip, entry, palette, response);
-        let clicked_line = ui
-            .ctx()
-            .pointer_interact_pos()
-            .filter(|point| ui.is_enabled() && strip.intersect(ui.clip_rect()).contains(*point))
-            .and_then(|point| {
-                self.listing(entry)
-                    .and_then(|ready| ready.data.document.as_ref())
-                    .filter(|document| document.diagram.is_none())
-                    .map(|document| {
-                        let fraction = ((point.x - strip.left()) / strip.width()).clamp(0.0, 1.0);
-                        // Source lines progress horizontally, including blank lines.
-                        ((fraction as f64 * document.lines as f64).floor() as usize + 1)
-                            .min(document.lines as usize)
-                            .max(1)
-                    })
-            });
+        let (clicked_line, engaged) = self.text_strip(ui, strip, entry, palette, response);
         if super::ui::preview_hovered(ui, row)
             && ui
                 .ctx()
                 .pointer_hover_pos()
-                .is_some_and(|point| !preview_rect.contains(point))
+                .is_some_and(|point| !strip.contains(point))
             && self
                 .cache
                 .get(id)
@@ -934,7 +917,7 @@ impl EntryPreviews {
         entry: &Entry,
         palette: &little_clip_core::palette::AppPalette,
         response: &mut egui::Response,
-    ) -> (egui::Rect, bool) {
+    ) -> (Option<usize>, bool) {
         let id = self.identity(entry);
         let Some(document) = self
             .cache
@@ -952,12 +935,12 @@ impl EntryPreviews {
                 egui::FontId::proportional(14.0),
                 ui.visuals().weak_text_color(),
             );
-            return (rect, false);
+            return (None, false);
         };
         if let Some(ready) = self.cache.get(id)
             && super::diagram_strip::show(ui, rect, id, ready)
         {
-            return (rect, false);
+            return (None, false);
         }
         let rect = document.metadata.as_ref().map_or(rect, |metadata| {
             metadata.show(
@@ -996,10 +979,22 @@ impl EntryPreviews {
                 response,
                 &self.context,
             );
+        // Use the same painted band for hover, double-click and drag, even
+        // when a single screen pixel covers several source lines.
+        let fraction_at = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let line = ui
+            .ctx()
+            .pointer_interact_pos()
+            .filter(|point| {
+                ui.is_enabled()
+                    && document.diagram.is_none()
+                    && rect.intersect(ui.clip_rect()).contains(*point)
+            })
+            .map(|point| document.line_at(fraction_at(point.x), width as usize));
         let hovered = !engaged && super::ui::preview_hovered(ui, rect);
         if hovered {
             let point = ui.ctx().pointer_hover_pos().unwrap_or(rect.min);
-            let fraction = ((point.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let fraction = fraction_at(point.x);
             ui.painter().line_segment(
                 [
                     egui::pos2(point.x, rect.top()),
@@ -1016,11 +1011,11 @@ impl EntryPreviews {
             .show(|ui| {
                 self.text_hover(ui, id, fraction, width as usize, palette);
                 if document.diagram.is_none() && document.lines > 0 {
-                    ui.small("Drag the minimap to select lines");
+                    ui.small("Double-click to open here · Drag to select lines");
                 }
             });
         }
-        (rect, engaged)
+        (line, engaged)
     }
     fn text_hover(
         &mut self,
@@ -1044,7 +1039,7 @@ impl EntryPreviews {
                 ui,
                 id,
                 source,
-                document.hover_line(fraction, width),
+                document.line_at(fraction, width),
                 &self.context,
                 palette,
             )
@@ -1360,6 +1355,39 @@ mod tests {
                 assert_eq!(result, (expected, false));
             });
         })
+    }
+
+    #[test]
+    fn markdown_minimap_opens_the_first_source_line_of_the_hovered_band() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut lines = vec![""; 872];
+        lines[486] = "## Ferry";
+        lines[487] = "Take the next boat.";
+        std::fs::write(folder.path().join("routes.md"), lines.join("\n") + "\n").unwrap();
+        let entry = single_entry(folder.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let ready = await_listing(&mut previews, &ctx, &entry);
+        let document = ready.data.document.as_ref().unwrap();
+        // The test row's minimap starts at x=98 and is 436 pixels wide.
+        // Two lines share each pixel. Direct interpolation would give 488.
+        let point = egui::pos2(341.5, DOCUMENT_ROW_TOP + 45.0);
+        let line = document.line_at((point.x - 98.0) / 436.0, 436);
+        assert_eq!(line, 487);
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![egui::Event::PointerMoved(point)],
+                ..Default::default()
+            },
+            |_| {},
+        );
+        paint_document_row(
+            &ctx,
+            &mut previews,
+            &entry,
+            Some(super::super::DocumentPosition::TextLine(line)),
+        );
     }
 
     #[test]

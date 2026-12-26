@@ -10,9 +10,19 @@ Use **Find** on the desktop to jump to a crossing number in the sample schedule.
 
 ## Markdown
 
-Switch between **Preview** and **Edit text**. Find a section heading in the rendered guide and compare it with the line beginning with a hash in the source. Use the preview to check lists, links and heading levels after editing.
+Open **Preview** and choose **Rendered**. In the harbor guide, expand **YAML metadata** to see the title and tags. Switch from **Outbound** to **Return** to see where to board. Click **departures** in the opening paragraph to jump to the timetable. Use **Back to document** or **Alt+Left** to return to your reading position.
 
 ![Markdown in Files](screen:viewer-markdown)
+
+Choose **Source** to compare the markup with the rendered page. **Find** (**Ctrl+F**) searches the source, including text inside collapsed sections. **Wrap** and **Lines** apply to this view. On the desktop, use **Edit text** to change a task or departure time. Save before checking the result in **Preview**, which shows the last saved version.
+
+### Reading Hugo pages
+
+Open a page inside its site folder so the preview can find other pages under `content/`. Dashed links stay in the viewer. A link can point to a heading, another file or a section with an `_index.md`.
+
+Keep images beside the document, in a subfolder or in the site's `static/` or `assets/` folder. A leading slash in an image path refers to the site root. For example, `![Pier](/photos/pier.jpg)` can display `static/photos/pier.jpg`. When you open a search result, Files limits linked files and images to the current results. Archive previews keep linked files and images closed.
+
+The preview understands common shortcodes such as `tabs`, `hint`, `details` and `figure`. You can expand details, switch tabs and reveal spoilers. It does not run Hugo templates, load a theme or execute scripts. Remote images show a label. Check **Source** for unsupported markup and use your site build to check the published layout.
 
 ## PDF pages
 

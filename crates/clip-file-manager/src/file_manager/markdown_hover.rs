@@ -19,6 +19,9 @@ pub(super) struct Hover {
 impl Hover {
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.cache.poll(ctx);
+        if let Some((_, view)) = &mut self.view {
+            view.tick(ctx);
+        }
     }
     pub fn clear(&mut self) {
         self.cache.clear();
@@ -67,7 +70,13 @@ impl Hover {
             .as_ref()
             .is_none_or(|(old, _)| !Arc::ptr_eq(old, &data))
         {
-            self.view = Some((data.clone(), MarkdownExcerptView::new(data.clone())));
+            self.view = Some((
+                data.clone(),
+                MarkdownExcerptView::new(data.clone()).with_asset_scope(
+                    source.path(),
+                    context.markdown_asset_scope(source.clone(), None),
+                ),
+            ));
         }
         ui.label(format!(
             "Markdown · lines {}–{}",

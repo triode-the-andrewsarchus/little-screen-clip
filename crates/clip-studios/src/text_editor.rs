@@ -180,7 +180,14 @@ impl TextSession {
         config: &little_clip_core::AppConfig,
     ) -> Self {
         let title = path.file_name().map(|n| n.to_string_lossy().to_string());
-        let mut preview = TextPreviewState::from_text(markdown, title, config);
+        let mut preview = TextPreviewState::from_data(
+            crate::text_preview::TextPreviewData::from_source(
+                std::sync::Arc::new(markdown),
+                Some("md"),
+            ),
+            title,
+            config,
+        );
         preview.path = Some(path.to_path_buf());
         preview.view_mode = crate::text_preview::TextViewMode::RenderedMarkdown;
         Self {
@@ -190,6 +197,9 @@ impl TextSession {
             editor: None,
             diagram: None,
         }
+    }
+    pub fn take_pending_navigation(&mut self) -> Option<crate::text_preview::MarkdownNavigation> {
+        self.preview.take_pending_navigation()
     }
     pub fn path(&self) -> &Path {
         self.editor.as_ref().map_or_else(
@@ -226,6 +236,7 @@ impl TextSession {
             .to_string_lossy()
             .into_owned();
         self.preview.path = Some(path.clone());
+        self.preview.relocate_markdown_source(source.clone());
         if let Some(editor) = &mut self.editor {
             editor.path = path;
             editor.source = Some(source);
@@ -243,7 +254,8 @@ impl TextSession {
     }
     pub fn tick(&mut self, ctx: &egui::Context) {
         let was_busy = self.busy();
-        if let Some(preview) = self.editor.as_mut().and_then(|editor| editor.poll(ctx)) {
+        if let Some(mut preview) = self.editor.as_mut().and_then(|editor| editor.poll(ctx)) {
+            preview.inherit_markdown_asset_scope(&self.preview, self.file_source());
             self.preview = preview;
         }
         self.preview.tick(ctx);

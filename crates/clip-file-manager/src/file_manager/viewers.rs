@@ -120,6 +120,11 @@ impl Drop for Loading {
         self.ticket.cancel();
     }
 }
+type LinkedDocument = (
+    clip_studios::text_preview::MarkdownNavigation,
+    Option<super::search::SourceGuard>,
+);
+
 #[derive(Default)]
 pub(super) struct Viewers {
     source: Option<FileSource>,
@@ -152,6 +157,10 @@ pub(super) struct Viewers {
     video_start_seconds: f64,
     document_start: Option<super::DocumentPosition>,
     system_navigation: Option<super::system::BrowserTarget>,
+    linked_document: Option<LinkedDocument>,
+    link_back: Option<clip_studios::text_preview::MarkdownNavigation>,
+    markdown_asset_context: super::search::PreviewContext,
+    pending_navigation_target: Option<LinkedDocument>,
 }
 impl Viewers {
     pub fn new(config: AppConfig) -> Self {
@@ -160,6 +169,30 @@ impl Viewers {
             ..Self::default()
         }
     }
+    pub(super) fn set_markdown_asset_context(&mut self, context: super::search::PreviewContext) {
+        if self.markdown_asset_context.replace(&context)
+            && let Some(source) = self.source.clone()
+        {
+            let scope = self.markdown_scope(source);
+            if let Some(ViewerSession::Shared(Studio::Text(state))) = &mut self.session {
+                state.preview.set_markdown_asset_scope(scope);
+            }
+        }
+    }
+
+    fn markdown_scope(&self, source: FileSource) -> clip_studios::text_preview::MarkdownAssetScope {
+        let scope = self
+            .markdown_asset_context
+            .markdown_asset_scope(source, self.source_guard.as_ref());
+        if self.archive_export_directory.is_some() {
+            scope.with_authorization(Default::default(), |_| {
+                Err("Markdown assets are unavailable in this archive preview".into())
+            })
+        } else {
+            scope
+        }
+    }
+
     pub(super) fn video_fullscreen(&self) -> bool {
         matches!(&self.session, Some(ViewerSession::Video(video)) if video.fullscreen())
     }
@@ -417,6 +450,14 @@ impl Viewers {
             return;
         }
         let path = loading.path.clone();
+        let linked = match self.finish_linked_load(&result) {
+            Ok(linked) => linked,
+            Err(error) => {
+                self.error = Some(error);
+                ctx.request_repaint();
+                return;
+            }
+        };
         self.path = Some(path.clone());
         let result = result.map(|(loaded, source)| {
             self.source = source;
@@ -447,29 +488,7 @@ impl Viewers {
                         .map(super::search::SourceGuard::read_check)
                         .unwrap_or_default(),
                 );
-                if self.gallery.is_some()
-                    && let ViewerSession::Shared(Studio::Image(state)) = &mut opened
-                {
-                    state.keep_source_on_save_as();
-                }
-                if let Some(directory) = &self.archive_export_directory {
-                    match &mut opened {
-                        ViewerSession::Shared(Studio::Text(state)) => {
-                            state.require_save_as(directory)
-                        }
-                        ViewerSession::Shared(Studio::Audio(state)) => {
-                            state.save_destination_dir = directory.to_string_lossy().into_owned()
-                        }
-                        _ => {}
-                    }
-                }
-                if let ViewerSession::Eda(viewer) = &mut opened {
-                    let ordinary = self.source_guard.is_none()
-                        && self.archive_location.is_none()
-                        && self.archive_export_directory.is_none();
-                    viewer.enable_companion_links(ordinary);
-                    viewer.enable_simulation(ordinary);
-                }
+                self.configure_session(&mut opened, linked);
                 self.session = Some(opened);
             }
             Err(error) => self.error = Some(error),
@@ -587,6 +606,66 @@ impl Viewers {
         }
     }
 
+    fn configure_session(
+        &mut self,
+        opened: &mut ViewerSession,
+        linked: Option<clip_studios::text_preview::MarkdownNavigation>,
+    ) {
+        let export = self.archive_export_directory.as_ref();
+        match opened {
+            ViewerSession::Shared(Studio::Text(state)) => {
+                if let Some(directory) = export {
+                    state.require_save_as(directory);
+                }
+                if let Some(source) = self.source.clone() {
+                    state
+                        .preview
+                        .set_markdown_asset_scope(self.markdown_scope(source));
+                }
+                if let Some(target) = linked {
+                    state.preview.apply_markdown_navigation(target);
+                }
+                return;
+            }
+            ViewerSession::Shared(Studio::Image(state)) if self.gallery.is_some() => {
+                state.keep_source_on_save_as();
+            }
+            ViewerSession::Shared(Studio::Audio(state)) => {
+                if let Some(directory) = export {
+                    state.save_destination_dir = directory.to_string_lossy().into_owned();
+                }
+            }
+            ViewerSession::Eda(viewer) => {
+                let ordinary = self.source_guard.is_none()
+                    && self.archive_location.is_none()
+                    && export.is_none();
+                viewer.enable_companion_links(ordinary);
+                viewer.enable_simulation(ordinary);
+            }
+            _ => {}
+        }
+        self.link_back = linked.as_ref().and_then(|link| link.previous());
+    }
+
+    fn finish_linked_load(
+        &mut self,
+        result: &Result<(Loaded, Option<FileSource>), String>,
+    ) -> Result<Option<clip_studios::text_preview::MarkdownNavigation>, String> {
+        let Some((target, guard)) = self.linked_document.take() else {
+            return Ok(None);
+        };
+        let (loaded, _) = result
+            .as_ref()
+            .map_err(|error| format!("Could not open linked document: {error}"))?;
+        if matches!(loaded, Loaded::External) {
+            return Err("Linked file has no Files preview".into());
+        }
+        self.clear();
+        self.gallery = None;
+        self.source_guard = guard;
+        Ok(Some(target))
+    }
+
     pub(super) fn tick(&mut self, ctx: &Context) {
         self.poll(ctx);
         self.open_requested_companion_link();
@@ -656,7 +735,8 @@ impl Viewers {
             || self.collection_modal()
             || self.rename.open
             || self.rename.busy();
-        let editor_enabled = !self.confirm_close
+        let editor_enabled = !self.handle_pending_link_input(ui)
+            && !self.confirm_close
             && !self.audio_return_saving
             && !self.signal_return_saving
             && !blocked;
@@ -715,6 +795,9 @@ impl Viewers {
             self.confirm_close = false;
         }
         self.close_confirmation(ui, palette);
+        if !self.confirm_close {
+            self.pending_navigation_target = None;
+        }
         !self.active()
     }
     fn viewer_status_overlay(
@@ -813,6 +896,17 @@ impl Viewers {
         }
     }
 
+    fn handle_pending_link_input(&mut self, ui: &egui::Ui) -> bool {
+        if self.linked_document.is_none() {
+            return false;
+        }
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.loading = None;
+            self.linked_document = None;
+        }
+        true
+    }
+
     fn poll_audio_return(&mut self) {
         if self.audio_return_saving
             && let Some(ViewerSession::Shared(Studio::Audio(state))) = &mut self.session
@@ -859,11 +953,15 @@ impl Viewers {
                     ) {
                         self.confirm_close = false;
                     }
-                    ui.label(if self.pad_audio {
-                        "Save an edited copy beside the original and replace this drum pad layer?"
+                    if let Some((target, _)) = &self.pending_navigation_target {
+                        ui.label(format!("Discard unsaved changes and open {}?", target.path.display()));
                     } else {
-                        "Save your changes before returning to the folder."
-                    });
+                        ui.label(if self.pad_audio {
+                            "Save an edited copy beside the original and replace this drum pad layer?"
+                        } else {
+                            "Save your changes before returning to the folder."
+                        });
+                    }
                     if let Some(ViewerSession::Signals(state)) = &mut self.session
                         && state.session_path().is_some()
                     {
@@ -929,8 +1027,12 @@ impl Viewers {
                             ))
                             .clicked()
                         {
-                            self.clear();
-                            self.gallery = None;
+                            if let Some((target, guard)) = self.pending_navigation_target.take() {
+                                self.open_linked_document(target, guard);
+                            } else {
+                                self.clear();
+                                self.gallery = None;
+                            }
                         }
                     });
                 });
@@ -944,8 +1046,23 @@ impl Viewers {
         close: &mut bool,
         copies: &mut super::preview_copy::Copies,
     ) {
-        if let Some(viewer) = &mut self.session {
-            render(viewer, ui, palette, close, copies);
+        let Some(viewer) = &mut self.session else {
+            return;
+        };
+        let mut target = self
+            .link_back
+            .as_ref()
+            .filter(|_| clip_studios::text_preview::MarkdownNavigation::back_activated(ui, palette))
+            .cloned();
+        render(viewer, ui, palette, close, copies);
+        if let ViewerSession::Shared(Studio::Text(state)) = viewer {
+            target = state.take_pending_navigation();
+        }
+        if !*close
+            && ui.is_enabled()
+            && let Some(target) = target
+        {
+            self.navigate_to_document(target);
         }
     }
 
@@ -975,6 +1092,55 @@ impl Viewers {
     pub fn take_system_navigation(&mut self) -> Option<super::system::BrowserTarget> {
         self.system_navigation.take()
     }
+    fn navigate_to_document(&mut self, target: clip_studios::text_preview::MarkdownNavigation) {
+        if self.archive_location.is_some() || self.archive_export_directory.is_some() {
+            self.error = Some("Close the archive viewer before opening linked files.".into());
+            return;
+        }
+        let source_guard = if self.source_guard.is_some() || self.markdown_asset_context.active() {
+            let Some(guard) = self.markdown_asset_context.document_guard(&target.path) else {
+                self.error = Some("Linked document is outside published search results.".into());
+                return;
+            };
+            Some(guard)
+        } else {
+            None
+        };
+        if self.rename.busy() || self.collection_pending() || self.writes_pending() {
+            self.error = Some("Wait for file save, export or copy to finish.".into());
+            return;
+        }
+        if self.session_dirty() || self.collection_dirty() {
+            self.pending_navigation_target = Some((target, source_guard));
+            self.confirm_close = true;
+            return;
+        }
+        self.open_linked_document(target, source_guard);
+    }
+
+    fn open_linked_document(
+        &mut self,
+        target: clip_studios::text_preview::MarkdownNavigation,
+        guard: Option<super::search::SourceGuard>,
+    ) {
+        self.error = None;
+        let path = target.path.clone();
+        let config = self.config.clone();
+        let worker_guard = guard.clone();
+        self.linked_document = Some((target, guard));
+        self.confirm_close = false;
+        self.start_job(path, false, false, move |source, cancel| {
+            super::search::SourceGuard::read_checked(worker_guard.as_ref(), cancel, || {
+                let scope = if worker_guard.is_some() {
+                    little_clip_core::eda::CompanionScope::SourceOnly
+                } else {
+                    little_clip_core::eda::CompanionScope::Local
+                };
+                load_file_session(source, &config, None, scope, cancel)
+            })
+        });
+    }
+
     pub fn request_close(&mut self) -> bool {
         if self.rename.open {
             self.rename.open = false;
@@ -991,6 +1157,7 @@ impl Viewers {
             return false;
         }
         if self.session_dirty() || self.collection_dirty() {
+            self.pending_navigation_target = None;
             self.confirm_close = true;
             return false;
         }
@@ -1019,6 +1186,9 @@ impl Viewers {
         self.audio_return_saving = false;
         self.signal_return_saving = false;
         self.video_start_seconds = 0.0;
+        self.linked_document = None;
+        self.link_back = None;
+        self.pending_navigation_target = None;
     }
     fn open_external(&mut self) {
         if let Some(ViewerSession::Video(state)) = &mut self.session {
@@ -2773,5 +2943,77 @@ internal events logged
         assert!(error_out.shapes.iter().any(|clipped| {
             matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().contains("Transient export failure"))
         }));
+    }
+
+    #[test]
+    fn internal_document_navigation_opens_target_and_guards_unsaved_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let content = dir.path().join("content");
+        let first = content.join("webdev.md");
+        let second = content.join("Engineering/Engineering.md");
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(second.parent().unwrap()).unwrap();
+        std::fs::write(&first, "# First\n[Eng](/engineering/engineering)\n").unwrap();
+        std::fs::write(&second, "# Engineering\nSecond body.\n").unwrap();
+
+        let ctx = egui::Context::default();
+        let mut viewers = Viewers::default();
+        viewers.open(first.clone());
+        finish_loading(&mut viewers, &ctx);
+        assert_eq!(viewers.path.as_ref(), Some(&first));
+
+        // Reject unpublished links before loading, then retry in an ordinary folder.
+        viewers.set_markdown_asset_context(super::super::search::PreviewContext::empty_results());
+        viewers.navigate_to_document(second.clone().into());
+        assert!(viewers.loading.is_none());
+        assert_eq!(viewers.path.as_ref(), Some(&first));
+        assert!(
+            viewers
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("outside published search results")
+        );
+        viewers.set_markdown_asset_context(Default::default());
+        viewers.navigate_to_document(second.clone().into());
+        finish_loading(&mut viewers, &ctx);
+        assert_eq!(viewers.path.as_ref(), Some(&second));
+        let Some(ViewerSession::Shared(Studio::Text(state))) = &viewers.session else {
+            panic!("expected Text viewer session for target markdown");
+        };
+        assert_eq!(state.path(), second);
+
+        // Escape-cancelling an unsaved-edits confirmation clears any pending link target
+        // so a later close/discard returns to the folder instead of navigating there.
+        viewers.confirm_close = true;
+        viewers.pending_navigation_target = Some((first.clone().into(), None));
+        let mut copies = crate::file_manager::preview_copy::Copies::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 480.0),
+                )),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = viewers.ui(ui, &AppPalette::default(), &mut copies);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(!viewers.confirm_close);
+        assert!(viewers.pending_navigation_target.is_none());
+
+        assert!(viewers.request_close());
+        assert!(!viewers.active());
     }
 }

@@ -546,6 +546,8 @@ impl FileManagerApp {
             colors,
             |ui| {
                 let ctx = &ui.ctx().clone();
+                self.viewers
+                    .set_markdown_asset_context(self.browser.search_preview_context());
                 if self.viewers.active() {
                     self.viewers
                         .sync_video_timeline(&mut self.browser.video_previews, ctx);

@@ -386,6 +386,14 @@ impl TextPreviewState {
                                 ));
                             });
                             self.code_scroll_offset = output.state.clamped_offset().y;
+                            if self.is_markdown {
+                                let row = self.code_rows.row_at(
+                                    self.code_scroll_offset + output.inner_rect.height() * 0.5,
+                                );
+                                if let Some(fragment) = self.code_fragments.get(row) {
+                                    self.markdown_byte = fragment.start_byte;
+                                }
+                            }
                             self.minimap_fraction = (output.state.clamped_offset().y
                                 / (output.content_size.y - output.inner_rect.height()).max(1.0))
                             .clamp(0.0, 1.0);

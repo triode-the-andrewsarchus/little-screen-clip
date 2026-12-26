@@ -86,6 +86,7 @@ impl TextPreviewState {
 
     /// Renders the complete preview modal UI.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_markdown_link(ctx);
         self.service_search_jobs(ctx, BackgroundJobs::global(), Instant::now());
         if self.minimap_overflows && self.view_mode == TextViewMode::Raw {
             self.minimap_lines.start(
@@ -129,6 +130,7 @@ impl TextPreviewState {
 
         let now = crate::ui_ext::feedback_time();
 
+        self.poll_markdown_link(ctx);
         self.handle_shortcuts(ctx, close);
 
         let trailing = usize::from(self.content.ends_with(['\n', '\r']));
@@ -186,12 +188,27 @@ impl TextPreviewState {
                     return;
                 }
 
+                if self.can_go_back_in_markdown() && MarkdownNavigation::back_activated(ui, palette)
+                {
+                    self.go_back_in_markdown();
+                }
+                if self.resolving_markdown_link() {
+                    crate::ui_ext::loading_slot(
+                        ui,
+                        ui.scope_id().with("markdown_link"),
+                        true,
+                        Some("Resolving link…"),
+                        ui.available_width(),
+                        palette,
+                    );
+                }
+
                 // Zone 2b: Find Toolbar (if open)
                 if self.show_find {
                     if self.view_mode == TextViewMode::SubtitleTimeline {
                         self.show_subtitle_source();
                     } else if self.view_mode == TextViewMode::RenderedMarkdown {
-                        self.view_mode = TextViewMode::Raw;
+                        self.switch_view_mode(TextViewMode::Raw);
                         self.cancel_diagram_previews();
                     }
                     self.render_search_toolbar(ui, palette);
@@ -294,54 +311,51 @@ impl TextPreviewState {
             }
         }
 
-        ui.add_enabled_ui(self.view_mode != TextViewMode::SubtitleTimeline, |ui| {
-            let wrap_fg = if self.wrap_lines {
-                ui.visuals().selection.stroke.color
-            } else {
-                ui.visuals().text_color()
-            };
-            clip_ui::buttons::toggle(
-                ui,
-                &mut self.wrap_lines,
-                (
-                    Icon::Wrap.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wrap_fg),
-                    "Wrap",
-                ),
-            )
-            .on_hover_text("Toggle line-wrapping on/off");
-        });
-        ui.add_enabled_ui(self.view_mode == TextViewMode::Raw, |ui| {
-            let num_fg = if self.show_line_numbers {
-                ui.visuals().selection.stroke.color
-            } else {
-                ui.visuals().text_color()
-            };
-            clip_ui::buttons::toggle(
-                ui,
-                &mut self.show_line_numbers,
-                (
-                    Icon::Code.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, num_fg),
-                    "Lines",
-                ),
-            )
-            .on_hover_text("Toggle line numbers gutter");
-        });
-
+        if self.view_mode != TextViewMode::RenderedMarkdown {
+            ui.add_enabled_ui(self.view_mode != TextViewMode::SubtitleTimeline, |ui| {
+                let wrap_fg = if self.wrap_lines {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().text_color()
+                };
+                clip_ui::buttons::toggle(
+                    ui,
+                    &mut self.wrap_lines,
+                    (
+                        Icon::Wrap.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wrap_fg),
+                        "Wrap",
+                    ),
+                )
+                .on_hover_text("Toggle line-wrapping on/off");
+            });
+            ui.add_enabled_ui(self.view_mode == TextViewMode::Raw, |ui| {
+                let num_fg = if self.show_line_numbers {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().text_color()
+                };
+                clip_ui::buttons::toggle(
+                    ui,
+                    &mut self.show_line_numbers,
+                    (
+                        Icon::Code.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, num_fg),
+                        "Lines",
+                    ),
+                )
+                .on_hover_text("Toggle line numbers gutter");
+            });
+        }
         if self.is_markdown {
             let tabs = [
-                crate::ui_tabs::Tab::new(TextViewMode::RenderedMarkdown, "Rendered MD")
+                crate::ui_tabs::Tab::new(TextViewMode::RenderedMarkdown, "Rendered")
                     .icon(Icon::Book),
-                crate::ui_tabs::Tab::new(TextViewMode::Raw, "Raw / Code").icon(Icon::Code),
+                crate::ui_tabs::Tab::new(TextViewMode::Raw, "Source").icon(Icon::Code),
             ];
             if let Some(mode) =
                 crate::ui_tabs::TabBar::new("markdown_views", self.view_mode, &tabs, palette)
                     .show(ui)
             {
-                if mode == TextViewMode::RenderedMarkdown {
-                    self.show_find = false;
-                    self.focus_find_input = false;
-                }
-                self.view_mode = mode;
+                self.switch_view_mode(mode);
             }
         }
     }

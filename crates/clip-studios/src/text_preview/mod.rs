@@ -5,7 +5,8 @@
 
 mod markdown;
 pub use markdown::{
-    MarkdownExcerptData, MarkdownExcerptView, render_lines as render_markdown_lines,
+    MarkdownAssetScope, MarkdownExcerptData, MarkdownExcerptView, MarkdownNavigation,
+    render_lines as render_markdown_lines,
 };
 mod minimap;
 mod raw_code;
@@ -18,7 +19,7 @@ use search::*;
 
 use crate::icons::Icon;
 use crate::shell::{EscapeHatch, EscapeHatchLauncher, StudioShell};
-use crate::ui_ext::{BODY_FONT_SIZE, HEADING_FONT_SIZE, MONO_FONT_SIZE, SUBHEADING_FONT_SIZE};
+use crate::ui_ext::{BODY_FONT_SIZE, MONO_FONT_SIZE};
 use crate::{hex_to_c32, hex_to_c32_alpha};
 use egui::{self, Color32, CornerRadius, FontId, Stroke, Vec2};
 use little_clip_core::config::AppConfig;
@@ -78,7 +79,7 @@ struct CodeFragment {
 pub struct TextPreviewData {
     content: Arc<String>,
     character_count: usize,
-    markdown: Arc<OnceLock<Vec<markdown::MarkdownBlock>>>,
+    markdown: Arc<OnceLock<markdown::Document>>,
     language: &'static str,
     is_markdown: bool,
     subtitles: Option<Arc<little_clip_core::subtitles::Document>>,
@@ -459,10 +460,7 @@ impl InlineTextPreview {
 }
 
 impl TextPreviewData {
-    fn prepare_markdown(
-        content: &str,
-        is_markdown: bool,
-    ) -> Arc<OnceLock<Vec<markdown::MarkdownBlock>>> {
+    fn prepare_markdown(content: &str, is_markdown: bool) -> Arc<OnceLock<markdown::Document>> {
         if is_markdown {
             Arc::new(OnceLock::from(markdown::parse_blocks(content)))
         } else {
@@ -725,8 +723,14 @@ pub struct TextPreviewState {
     pub title: String,
     pub content: Arc<String>,
     character_count: usize,
-    markdown: Arc<OnceLock<Vec<markdown::MarkdownBlock>>>,
+    markdown: Arc<OnceLock<markdown::Document>>,
     diagram_previews: markdown::Previews,
+    md_images: Box<markdown::ImageCache>,
+    markdown_view_id: u64,
+    markdown_byte: usize,
+    markdown_jump: Option<usize>,
+    markdown_heading_jump: Option<String>,
+    markdown_navigation: markdown::Navigation,
     pub path: Option<PathBuf>,
     pub language: &'static str,
     pub is_markdown: bool,
@@ -809,7 +813,43 @@ pub fn update_search_matches_and_wait(state: &mut TextPreviewState) {
 impl TextPreviewState {
     /// Requests centering on a one-based source line when the host reveals a match.
     pub fn center_on_source_line(&mut self, line: usize) {
+        if self.is_markdown {
+            let fragment = self
+                .line_first_fragment
+                .get(line.saturating_sub(1))
+                .or_else(|| self.line_first_fragment.last())
+                .copied();
+            if let Some(fragment) = fragment.and_then(|idx| self.code_fragments.get(idx)) {
+                self.markdown_byte = fragment.start_byte;
+                if self.view_mode == TextViewMode::RenderedMarkdown {
+                    self.markdown_jump = Some(fragment.start_byte);
+                    return;
+                }
+            }
+        }
         self.center_source_line = Some(line);
+    }
+
+    fn switch_view_mode(&mut self, mode: TextViewMode) {
+        if self.is_markdown && self.view_mode != mode {
+            match mode {
+                TextViewMode::RenderedMarkdown => {
+                    self.show_find = false;
+                    self.focus_find_input = false;
+                    self.markdown_jump = Some(self.markdown_byte);
+                }
+                TextViewMode::Raw => {
+                    let line = self.line_first_fragment.partition_point(|&row| {
+                        self.code_fragments
+                            .get(row)
+                            .is_some_and(|part| part.start_byte <= self.markdown_byte)
+                    });
+                    self.center_source_line = Some(line.max(1));
+                }
+                _ => {}
+            }
+        }
+        self.view_mode = mode;
     }
 
     pub fn select_subtitle(&mut self, cue: usize) {
@@ -818,6 +858,29 @@ impl TextPreviewState {
             self.view_mode = TextViewMode::SubtitleTimeline;
         }
     }
+
+    /// Restricts dependent images to the host's observed source context.
+    pub fn set_markdown_asset_scope(&mut self, scope: MarkdownAssetScope) {
+        self.md_images.clear();
+        self.markdown_navigation.cancel_lookup();
+        self.md_images.scope = scope;
+    }
+
+    pub(crate) fn relocate_markdown_source(&mut self, source: crate::file_source::FileSource) {
+        let mut scope = self.md_images.scope.clone();
+        scope.replace_source(Some(source));
+        self.set_markdown_asset_scope(scope);
+    }
+
+    pub(crate) fn inherit_markdown_asset_scope(
+        &mut self,
+        previous: &Self,
+        source: Option<crate::file_source::FileSource>,
+    ) {
+        self.md_images.scope = previous.md_images.scope.clone();
+        self.md_images.scope.replace_source(source);
+    }
+
     fn show_subtitle_source(&mut self) {
         self.center_source_line = self
             .subtitle_view
@@ -872,6 +935,12 @@ impl TextPreviewState {
             character_count: data.character_count,
             markdown: Arc::clone(&data.markdown),
             diagram_previews: Default::default(),
+            md_images: Default::default(),
+            markdown_view_id: NEXT_INLINE_TEXT_ID.fetch_add(1, Ordering::Relaxed),
+            markdown_byte: 0,
+            markdown_jump: None,
+            markdown_heading_jump: None,
+            markdown_navigation: Default::default(),
             path,
             language: data.language,
             is_markdown: data.is_markdown,
@@ -922,18 +991,6 @@ impl TextPreviewState {
     /// Creates a new text preview from a file on disk.
     pub fn from_file<P: AsRef<Path>>(path: P, config: &AppConfig) -> Option<Self> {
         let path_ref = path.as_ref();
-        let content = if little_clip_core::subtitles::is_subtitle_path(path_ref) {
-            String::from_utf8(
-                crate::file_source::read_file_snapshot(
-                    path_ref,
-                    little_clip_core::subtitles::MAX_BYTES,
-                )
-                .ok()?,
-            )
-            .ok()?
-        } else {
-            little_clip_ops::read_text_file_preview(path_ref, 2 * 1024 * 1024)?
-        };
         let ext =
             little_clip_core::diagram::Format::source_extension_hint(path_ref).or_else(|| {
                 path_ref
@@ -947,6 +1004,24 @@ impl TextPreviewState {
                     })
                     .flatten()
             });
+        let source = ext
+            .and_then(little_clip_core::syntax::map_extension_to_language)
+            .filter(|language| *language == "md")
+            .map(|_| crate::file_source::FileSource::capture(path_ref))
+            .transpose()
+            .ok()?;
+        let content = if little_clip_core::subtitles::is_subtitle_path(path_ref) {
+            String::from_utf8(
+                crate::file_source::read_file_snapshot(
+                    path_ref,
+                    little_clip_core::subtitles::MAX_BYTES,
+                )
+                .ok()?,
+            )
+            .ok()?
+        } else {
+            little_clip_ops::read_text_file_preview(path_ref, 2 * 1024 * 1024)?
+        };
         let data = TextPreviewData::from_source(Arc::new(content), ext);
         let title = path_ref
             .file_name()
@@ -960,14 +1035,21 @@ impl TextPreviewState {
         } else {
             TextViewMode::Raw
         };
-        Some(Self::from_data_with_path(
+        let mut state = Self::from_data_with_path(
             data,
             title,
             Some(path_ref.to_path_buf()),
             config,
             show_line_numbers,
             view_mode,
-        ))
+        );
+        if let Some(source) = source {
+            if crate::file_source::FileSource::capture(path_ref).ok()? != source {
+                return None;
+            }
+            state.set_markdown_asset_scope(MarkdownAssetScope::for_source(source));
+        }
+        Some(state)
     }
 
     fn display_row_for_byte(&self, byte: usize) -> usize {

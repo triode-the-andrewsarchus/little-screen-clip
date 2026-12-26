@@ -62,6 +62,35 @@ impl PreviewContext {
             })
             .collect()
     }
+    pub(in crate::file_manager) fn document_guard(&self, path: &Path) -> Option<SourceGuard> {
+        self.guards.get(path).cloned()
+    }
+
+    pub(in crate::file_manager) fn markdown_asset_scope(
+        &self,
+        source: little_clip_core::file_source::FileSource,
+        origin: Option<&SourceGuard>,
+    ) -> clip_studios::text_preview::MarkdownAssetScope {
+        let scope = clip_studios::text_preview::MarkdownAssetScope::for_source(source.clone());
+        if !self.active() && origin.is_none() {
+            return scope;
+        }
+        let check = origin
+            .or_else(|| self.guards.get(source.path()))
+            .map(SourceGuard::read_check)
+            .unwrap_or_else(|| {
+                crate::file_source::ReadCheck::new(|_| {
+                    Err("Markdown source is outside published search results".into())
+                })
+            });
+        let context = self.clone();
+        scope.with_authorization(check, move |asset| {
+            context
+                .document_guard(asset)
+                .map(|guard| guard.read_check())
+                .ok_or_else(|| "Markdown asset is outside published search results".into())
+        })
+    }
     pub fn read<T>(
         &self,
         path: &Path,

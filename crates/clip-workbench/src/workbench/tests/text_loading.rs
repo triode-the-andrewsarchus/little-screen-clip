@@ -488,3 +488,116 @@ fn clipboard_path_preview_preserves_extensionless_files_and_literal_text() {
     assert!(preview.path.is_none());
     assert_eq!(preview.content.as_str(), missing);
 }
+
+#[test]
+fn clicking_internal_hugo_link_in_workbench_viewer_navigates_to_target_document() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let content = temp_dir.path().join("content");
+    let first = content.join("webdev.md");
+    let target = content.join("Engineering/Engineering.md");
+    std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&first, "See [Engineering](/engineering/engineering).\n").unwrap();
+    std::fs::write(&target, "# Engineering\nOpened target doc.\n").unwrap();
+
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.open_slot_file_preview(&first, false);
+    wait_for_text_load(&mut app);
+
+    let ctx = egui::Context::default();
+    let run_modal = |app: &mut WorkbenchApp, events: Vec<egui::Event>| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _ = app.render_modal_viewers(ui);
+            },
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let output = run_modal(&mut app, Vec::new());
+    let link_shape = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text().contains("Engineering") => Some(shape),
+            _ => None,
+        })
+        .expect("internal link text shape");
+    let byte_start = link_shape.galley.text().find("Engineering").unwrap();
+    let char_idx = link_shape.galley.text()[..byte_start].chars().count() + 2;
+    let click_pos = link_shape.pos
+        + link_shape
+            .galley
+            .pos_from_cursor(egui::text::CCursor::new(char_idx))
+            .center()
+            .to_vec2();
+
+    let _ = run_modal(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(click_pos),
+            egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.text_load_job.is_none() {
+        let _ = run_modal(&mut app, Vec::new());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "link resolution did not complete"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    wait_for_text_load(&mut app);
+    let Some(ViewerSession::Text(state)) = &app.viewer else {
+        panic!("expected navigated Text viewer in workbench");
+    };
+    assert_eq!(state.path.as_deref(), Some(target.as_path()));
+    assert!(state.content.contains("Opened target doc."));
+}
+
+#[test]
+fn markdown_link_to_a_broken_sheet_finishes_without_dropping_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("notes.md");
+    let sheet = dir.path().join("schedule.xlsx");
+    std::fs::write(&page, "# Notes\n\n[Schedule](schedule.xlsx)").unwrap();
+    std::fs::write(&sheet, b"missing workbook").unwrap();
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.open_slot_file_preview(&page, false);
+    wait_for_text_load(&mut app);
+    app.follow_document_link(sheet.into());
+    assert!(app.spreadsheet_load_job.is_some());
+    let ctx = egui::Context::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.spreadsheet_load_job.is_some() {
+        app.poll_preview_loads(&ctx);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(app.linked_document.is_none());
+    assert!(
+        matches!(&app.viewer, Some(ViewerSession::Text(viewer)) if viewer.path.as_ref() == Some(&page))
+    );
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_some());
+}

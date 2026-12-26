@@ -7460,6 +7460,7 @@ dependencies = [
  "little-clip-scene",
  "pulldown-cmark 0.13.6",
  "resvg 0.50.0",
+ "scraper",
  "serde_json",
  "syntect",
  "tempfile",
