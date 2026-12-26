@@ -21,7 +21,7 @@ little-clip-scene = { path = "../little-clip-scene" }
 little-clip-ops = { path = "../little-clip-ops" }
 egui.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
 toml.workspace = true
 uuid = { workspace = true }
@@ -36,6 +36,7 @@ tiny-skia = { workspace = true }
 fontdue = { workspace = true }
 syntect = { workspace = true }
 regex = { workspace = true }
+roxmltree.workspace = true
 webpx = { version = "0.4.1", default-features = false, features = ["std", "encode"] }
 tempfile = "3.27"
 libc = "0.2"
@@ -44,6 +45,7 @@ ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
 ndarray = "0.17.2"
 
 [dev-dependencies]
+clip-diagrams = { path = "../clip-diagrams", features = ["test-support"] }
 clip-inference = { path = "../clip-inference", features = ["test-support"] }
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 little-clip-core = { path = "../little-clip-core", features = ["test-support"] }

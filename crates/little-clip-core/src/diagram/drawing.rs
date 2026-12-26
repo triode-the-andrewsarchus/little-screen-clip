@@ -134,6 +134,15 @@ pub struct MovedPath {
     pub points: Vec<[f64; 2]>,
 }
 
+/// Alignment along one axis, or equal spacing between outer edges.
+#[derive(Clone, Copy, Debug)]
+pub enum Arrangement {
+    Start,
+    Center,
+    End,
+    Space,
+}
+
 /// Basic paint controls. Existing advanced properties are preserved by edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
@@ -250,6 +259,11 @@ pub enum Change {
         id: String,
         bounds: Bounds,
     },
+    Arrange {
+        ids: Vec<String>,
+        vertical: bool,
+        operation: Arrangement,
+    },
     Move {
         ids: Vec<String>,
         by: [f64; 2],
@@ -333,6 +347,14 @@ impl Scene {
             Change::Text { id, content } => self.replace_text(&mut next, &id, content)?,
             Change::CreateText(creation) => self.create_text(&mut next, creation)?,
             Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds)?,
+            Change::Arrange {
+                ids,
+                vertical,
+                operation,
+            } => {
+                let movement = self.arrangement(&ids, vertical, operation)?;
+                self.apply_movement(&mut next, &movement)?;
+            }
             Change::Move { ids, by } => self.move_items(&mut next, &ids, by)?,
             Change::Paint { ids, paint } => {
                 for index in self.selection(&ids)? {
@@ -350,6 +372,10 @@ impl Scene {
                 self.create(&mut next, id, kind, bounds, points, style)?;
             }
         }
+        self.serialize_revision(next)
+    }
+
+    fn serialize_revision(&self, next: Document) -> Result<Option<String>, Error> {
         if next == self.document {
             return Ok(None);
         }

@@ -1,12 +1,32 @@
-# Native Mermaid flowchart editing
+# Edit Mermaid diagrams
 
-Flowcharts now use an interactive vector canvas backed by the existing Merman
-parser and SVG renderer. Select rendered nodes or edges, edit ordinary labels,
-add box/rounded/decision nodes, and connect a source node to another node.
-Layout remains source-driven and automatic; the editor does not invent stored
-coordinates for Mermaid.
+Open a `.mermaid` file in **Diagram**. An empty draft offers **Flowchart**
+and **Sequence** examples. **Source** shows the text beside the diagram.
 
-Deletion is available only when reparse proves that it preserves other content.
-Connected nodes, compound declarations, ambiguous parallel relationships,
-indexed-style retargeting and rich/shared labels remain source-only. Other
-Mermaid families retain their highlighted source/live preview workflow.
+## Flowcharts
+
+- Click a rendered node or edge to inspect it. Change **Label** and choose
+  **Apply label**. The relationship list helps select small or diagonal edges.
+- Drag from one node to another to connect them. Press Escape to cancel.
+  You can also select the first node, fill in **Connection label**, choose
+  **Connect to node** and click the destination.
+- Enter a step name, choose a shape and click **Add node**. With a node
+  selected, **Add after** creates the new step and its incoming connection
+  together. One Undo removes both.
+- Choose a layout direction to change a simple flowchart header. Mermaid
+  positions nodes automatically. Scroll to zoom, middle-drag to pan and
+  choose **Fit** to frame the drawing.
+
+Deletion is available when a new parse confirms that other content survives.
+Connected nodes, compound declarations, ambiguous links and styled labels
+can require source editing.
+
+## Sequences
+
+In a `sequenceDiagram`, add participants, enter a message and click two
+participant headings in order. **Reply** draws a dashed message.
+Click a message to relabel, reorder or remove it. The timeline focuses on
+simple message statements. The preview includes the rest of the document.
+
+Other Mermaid families use the highlighted source editor and live preview.
+See the [diagram editor catalog](diagram-editors-user.md) for other formats.

@@ -6,6 +6,7 @@ tags: [Pikchr, SvgBob, Mermaid, Lini, Graphviz, D2, BPMN, WireViz]
 # From source to preview
 
 These diagrams also have standalone source files beside this document.
+See the [graphical editor catalog](../../diagrams/diagram-editors-user.md) for supported gestures.
 
 ![Mermaid flowchart in List view](strip:graphs)
 

@@ -48,6 +48,10 @@ pub enum Shape {
     Box,
     Rounded,
     Decision,
+    Circle,
+    Stadium,
+    Database,
+    Subroutine,
 }
 impl Shape {
     pub fn name(self) -> &'static str {
@@ -55,6 +59,10 @@ impl Shape {
             Self::Box => "Box",
             Self::Rounded => "Rounded",
             Self::Decision => "Decision",
+            Self::Circle => "Circle",
+            Self::Stadium => "Stadium",
+            Self::Database => "Database",
+            Self::Subroutine => "Subroutine",
         }
     }
     fn delimiters(self) -> (&'static str, &'static str) {
@@ -62,6 +70,10 @@ impl Shape {
             Self::Box => ("[", "]"),
             Self::Rounded => ("(", ")"),
             Self::Decision => ("{", "}"),
+            Self::Circle => ("((", "))"),
+            Self::Stadium => ("([", "])"),
+            Self::Database => ("[(", ")]"),
+            Self::Subroutine => ("[[", "]]"),
         }
     }
 }
@@ -69,6 +81,7 @@ impl Shape {
 /// A single graphical gesture; it never owns file writes or editor undo.
 #[derive(Clone, Debug)]
 pub enum Change {
+    Direction(String),
     NodeLabel {
         id: String,
         label: String,
@@ -208,8 +221,33 @@ impl Editable {
         Ok(next)
     }
 
+    /// The root layout, independent of any nested subgraph directions.
+    pub fn direction(&self) -> Option<&str> {
+        self.flow.direction.as_deref()
+    }
+
+    fn redirect(&self, direction: &str) -> Result<String, String> {
+        if !matches!(direction, "LR" | "RL" | "TB" | "BT") {
+            return Err("Invalid flowchart direction".into());
+        }
+        let header =
+            regex::Regex::new(r"(?m)^[\t ]*(?:flowchart|graph)[\t ]+(LR|RL|TD|TB|BT)\b").unwrap();
+        let mut headers = header.captures_iter(&self.source);
+        let span = headers
+            .next()
+            .and_then(|c| c.get(1))
+            .ok_or("Set an explicit flowchart direction in Source first.")?;
+        if headers.next().is_some() {
+            return Err("Ambiguous flowchart header. Use Source.".into());
+        }
+        let mut edited = self.source.to_string();
+        edited.replace_range(span.range(), direction);
+        Ok(edited)
+    }
+
     fn patch(&self, change: &Change) -> Result<String, String> {
         match change {
+            Change::Direction(value) => self.redirect(value),
             Change::NodeLabel { id, label } => self.node_label(id, label),
             Change::EdgeLabel { id, label } => self.edge_label(id, label),
             Change::AddNode { id, label, shape } => self.add_node(id, label, *shape),
@@ -419,6 +457,12 @@ impl Editable {
         let mut before = meaning(&self.flow)?;
         let mut next = meaning(after)?;
         match change {
+            Change::Direction(value) => {
+                if after.direction.as_deref() != Some(value.as_str()) {
+                    return Err("The layout is overridden by another declaration.".into());
+                }
+                before["direction"] = Value::String(value.clone());
+            }
             Change::NodeLabel { .. } | Change::EdgeLabel { .. } => {
                 self.verify_label(after, change, &mut before, &mut next)?
             }
@@ -718,6 +762,19 @@ pub fn selection_id(kind: &str, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_only_changes_root_direction() {
+        let src = "%% keep\r\nflowchart LR\r\nA[Start] --> B[End]\r\n";
+        let model = Editable::parse(src).unwrap();
+        for dir in ["TB", "RL", "BT"] {
+            assert_eq!(
+                model.apply(src, Change::Direction(dir.into())).unwrap(),
+                src.replace("LR", dir)
+            );
+        }
+        assert!(model.apply(src, Change::Direction("RL; C".into())).is_err());
+    }
 
     #[test]
     fn parser_spans_preserve_bom_crlf_comments_styles_ids_and_other_shapes() {

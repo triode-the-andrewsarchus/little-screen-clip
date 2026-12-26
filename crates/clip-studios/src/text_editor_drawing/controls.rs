@@ -213,9 +213,47 @@ impl DrawingEditor {
             self.selection_actions(ui, palette);
         });
     }
+    fn arrangement(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        use little_clip_core::diagram::drawing::Arrangement::*;
+        crate::ui_ext::section_header(ui, "Arrange", palette);
+        let mut button = |ui: &mut egui::Ui, label: &str, vertical, operation| {
+            if ui
+                .add_enabled(
+                    !matches!(operation, Space) || self.selected.len() > 2,
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button(label, palette)
+                        .compact(),
+                )
+                .clicked()
+            {
+                self.queue(Change::Arrange {
+                    ids: self.selected.clone(),
+                    vertical,
+                    operation,
+                });
+            }
+        };
+        for (vertical, labels) in [
+            (false, ["Left", "Center", "Right"]),
+            (true, ["Top", "Middle", "Bottom"]),
+        ] {
+            ui.horizontal_wrapped(|ui| {
+                for (label, operation) in labels.into_iter().zip([Start, Center, End]) {
+                    button(ui, label, vertical, operation);
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            button(ui, "Space X", false, Space);
+            button(ui, "Space Y", true, Space);
+        });
+    }
     fn selection_actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.tool.is_none() && !self.panning && !self.selected.is_empty() {
             ui.add_space(8.0);
+            if self.selected.len() >= 2 {
+                self.arrangement(ui, palette);
+            }
             crate::ui_ext::section_header(ui, "Actions", palette);
             ui.horizontal(|ui| {
                 if ui

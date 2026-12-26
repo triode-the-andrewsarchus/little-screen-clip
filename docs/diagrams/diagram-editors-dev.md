@@ -1,0 +1,55 @@
+# Diagram editor implementation
+
+The catalog lives in [Graphical diagram editors](diagram-editors-user.md).
+Files and Workbench share the same `clip-studios` text session. Each tool
+produces an in-memory draft. Disk identity, conflict checks, deferred saves
+and undo remain with the session.
+
+## Source ownership
+
+The design view indexes one immutable revision on the bounded background
+queue. A revision change drops the task and the index together. The controls
+become available after the replacement arrives. Hiding a session cancels
+pending indexing. The preview uses its existing worker, debounce and stale
+image handling independently. Only Mermaid flowchart picks need current
+rendered geometry. A stale picture never supplies node coordinates for an
+edit.
+
+For statement-oriented formats, the index records the trimmed token offset
+and the original line range separately. Label replacement keeps the line
+ending. Whole-line operations target recognized standalone statements.
+Chained graph links can be inspected. The editor leaves their removal to
+Source. Sequence message swaps require adjacent statements so they cannot
+cross comments or control blocks. These indexes recognize subsets of each
+language. They do not validate an arbitrary document or promise that every
+edit is semantically compatible with its surrounding source.
+
+The chart index borrows JSON values and stores their byte ranges. Editing a
+data point leaves other numbers, formatting and expressions untouched.
+The XML plan uses parsed source ranges for attributes and coordinates.
+Simple BPMN insertion generates a process record and the corresponding
+diagram interchange record together, using the document's namespaces.
+The character canvas produces a sparse set of cell changes and updates
+only affected lines. The rack grows up from unit one and the packet grid
+wraps at the declared column count.
+
+The dedicated Mermaid flowchart editor reparses and verifies each change
+on its worker. Adding a linked step publishes both validated statements as
+a single undo transaction. Excalidraw arrangement computes offsets for
+each selected shape and its labels before updating connected arrows.
+
+## Verification
+
+Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
+native render checks. Run `cargo test -p little-clip-core --lib diagram`
+for the semantic model tests. The acceptance scripts below take
+`--appearance dark` or `--appearance light` and an unused `--output-dir`.
+They launch Files in the private Weston/Niri harness and check saved bytes
+and Undo on owned fixture copies.
+
+- `scripts/diagram_mermaid_acceptance.py` exercises flowchart labels,
+  node creation, connections by click and drag, and sequence editing across
+  source and timeline views.
+- `scripts/diagram_builder_acceptance.py` accepts one `--example` from
+  `chart`, `matrix`, `plan`, `grid` and `rack`. Each exercises a complete
+  gesture in the desktop host.

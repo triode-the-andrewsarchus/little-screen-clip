@@ -21,6 +21,7 @@ enum Mode {
     Diagram,
 }
 use crate::diagram_preview::GraphicalUpdate;
+mod builder;
 mod mermaid;
 
 /// Owns a guarded UTF-8 source editor and its live previews.
@@ -65,6 +66,7 @@ enum AfterGesture {
 struct Editor {
     id: egui::Id,
     text: String,
+    builder: Option<Box<builder::Builder>>,
     timing: Option<Box<crate::text_editor_wave::WaveEditor>>,
     drawing: Option<Box<crate::text_editor_drawing::DrawingEditor>>,
     harness: Option<Box<crate::text_editor_wireviz::WireEditor>>,
@@ -476,6 +478,7 @@ impl Editor {
         };
         Self {
             id: egui::Id::unique(uuid::Uuid::new_v4()),
+            builder: None,
             timing: None,
             drawing: None,
             harness: None,
@@ -705,6 +708,9 @@ impl Editor {
     }
 
     fn suspend_graphics(&mut self) {
+        if let Some(builder) = &mut self.builder {
+            builder.suspend();
+        }
         if let Some(timing) = &mut self.timing {
             timing.suspend();
         }
@@ -813,6 +819,22 @@ impl Editor {
             });
     }
 
+    // During a whole-document replacement even a valid sequence temporarily
+    // looks like a different family. Preserve the mounted text field and its
+    // focus until the user leaves Source.
+    fn designer_title(&self, format: Format) -> Option<&'static str> {
+        let title = builder::title(format, &self.text);
+        if format == Format::Mermaid {
+            if self.builder.as_ref().is_some_and(|b| b.source) {
+                return title.or(Some("Design"));
+            }
+            if self.mermaid.as_ref().is_some_and(|m| m.show_source) {
+                return None;
+            }
+        }
+        title
+    }
+
     fn diagram_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -821,10 +843,20 @@ impl Editor {
         preview: &mut crate::diagram_preview::Preview,
         source_id: egui::Id,
     ) {
+        if self.text.trim().is_empty()
+            && !matches!(format, Format::Math | Format::MathInline)
+            && let Some(example) = builder::starters::choose(ui, format, palette)
+        {
+            self.apply_graphical_edit(ui.ctx(), source_id, example);
+        }
         if format == Format::Excalidraw {
             self.drawing
                 .get_or_insert_default()
                 .show(ui, &self.text, preview, palette);
+            return;
+        }
+        if let Some(title) = self.designer_title(format) {
+            self.designer(ui, palette, format, preview, title);
             return;
         }
         if format == Format::Mermaid {
@@ -967,6 +999,8 @@ impl Editor {
         if let Some(error) = self.mermaid.as_ref().and_then(|mermaid| mermaid.error()) {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        let history_in_designer =
+            diagram.is_some() && syntax_format.and_then(|f| self.designer_title(f)).is_some();
         if let Some((format, preview)) = diagram {
             self.diagram_ui(ui, palette, *format, preview, source_id);
         } else {
@@ -978,7 +1012,8 @@ impl Editor {
         if matches!(
             syntax_format,
             Some(Format::Wavedrom | Format::Wireviz | Format::Mermaid)
-        ) {
+        ) && !history_in_designer
+        {
             self.history_ui(ui, source_id, palette);
         }
         self.save_as_ui(ui, palette);

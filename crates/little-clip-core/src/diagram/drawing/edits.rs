@@ -121,43 +121,105 @@ impl Scene {
                 movement.offsets.insert(item.id.clone(), by);
             }
         }
-        let moved_ids: HashSet<_> = selected
-            .iter()
-            .filter_map(|i| original[*i].get("id").and_then(Value::as_str))
-            .collect();
-        for arrow in self.items.iter().filter(|item| item.kind == Kind::Arrow) {
-            self.move_arrow(&mut movement, arrow, &selected, &moved_ids, by)?;
-        }
+        self.route_arrows(&mut movement, &selected, by)?;
         Ok(movement)
+    }
+
+    /// Arrange ungrouped shapes as a single gesture. Compute all offsets first
+    /// so a connector shared by two moving boxes is stretched exactly once.
+    pub(super) fn arrangement(
+        &self,
+        ids: &[String],
+        vertical: bool,
+        operation: Arrangement,
+    ) -> Result<Movement, Error> {
+        let selected = self.selection(ids)?;
+        let values = elements(&self.document)?;
+        let boxes = self.arrangeable(&selected, values, vertical)?;
+        let mut movement = operation.position(boxes, vertical)?;
+        for item in self.items.iter().filter(|i| selected.contains(&i.index)) {
+            if let Some(id) = values[item.index]["containerId"].as_str() {
+                let offset = *movement
+                    .offsets
+                    .get(id)
+                    .ok_or_else(|| invalid("Select labels with their shapes"))?;
+                movement.offsets.insert(item.id.clone(), offset);
+            }
+        }
+        self.route_arrows(&mut movement, &selected, [0.; 2])?;
+        Ok(movement)
+    }
+
+    fn arrangeable(
+        &self,
+        selected: &BTreeSet<usize>,
+        values: &[Value],
+        vertical: bool,
+    ) -> Result<Vec<(&Item, f64, f64)>, Error> {
+        let mut boxes = Vec::new();
+        for item in self.items.iter().filter(|i| selected.contains(&i.index)) {
+            let record = &values[item.index];
+            if groups(record).next().is_some()
+                || record["frameId"].is_string()
+                || item.bounds.angle != 0.0
+            {
+                return Err(invalid(
+                    "Arrange ungrouped, unrotated shapes outside frames",
+                ));
+            }
+            if record["containerId"].is_string() {
+                continue;
+            }
+            if !matches!(
+                item.kind,
+                Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Text
+            ) {
+                return Err(invalid(
+                    "Select shapes or text without selecting their connectors",
+                ));
+            }
+            let b = item.bounds;
+            boxes.push(if vertical {
+                (item, b.y, b.height)
+            } else {
+                (item, b.x, b.width)
+            });
+        }
+        Ok(boxes)
+    }
+    fn route_arrows(
+        &self,
+        movement: &mut Movement,
+        selected: &BTreeSet<usize>,
+        by: [f64; 2],
+    ) -> Result<(), Error> {
+        for arrow in self.items.iter().filter(|item| item.kind == Kind::Arrow) {
+            self.move_arrow(movement, arrow, selected.contains(&arrow.index), by)?;
+        }
+        Ok(())
     }
 
     fn move_arrow(
         &self,
         movement: &mut Movement,
         arrow: &Item,
-        selected: &BTreeSet<usize>,
-        moved_ids: &HashSet<&str>,
+        moving: bool,
         by: [f64; 2],
     ) -> Result<(), Error> {
         let value = &elements(&self.document)?[arrow.index];
         let bindings = [binding(value, "startBinding"), binding(value, "endBinding")];
-        let endpoint_moved = bindings.map(|id| id.is_some_and(|id| moved_ids.contains(id)));
-        let moving = selected.contains(&arrow.index);
-        if !moving && !endpoint_moved.into_iter().any(|moved| moved) {
+        let base = if moving { by } else { [0.; 2] };
+        let endpoint_delta = bindings.map(|id| {
+            id.map_or(base, |id| {
+                movement.offsets.get(id).copied().unwrap_or_default()
+            })
+        });
+        if !moving && endpoint_delta == [[0.; 2]; 2] {
             return Ok(());
         }
         if arrow.locked {
             return Err(invalid("A connected arrow is locked"));
         }
-        let base = if moving { by } else { [0.0; 2] };
-        let endpoint_delta = bindings.map(|id| {
-            id.map_or(
-                base,
-                |id| {
-                    if moved_ids.contains(id) { by } else { [0.0; 2] }
-                },
-            )
-        });
         if endpoint_delta == [base, base]
             || bindings.iter().all(Option::is_some) && endpoint_delta[0] == endpoint_delta[1]
         {
@@ -349,4 +411,41 @@ pub(super) fn path_values(points: Vec<[f64; 2]>) -> Result<Vec<[Number; 2]>, Err
         .into_iter()
         .map(|[x, y]| Ok([Number::from_f64(x)?, Number::from_f64(y)?]))
         .collect()
+}
+
+impl Arrangement {
+    fn position(
+        self,
+        mut boxes: Vec<(&Item, f64, f64)>,
+        vertical: bool,
+    ) -> Result<Movement, Error> {
+        let count = boxes.len();
+        if count < 2 || (count < 3 && matches!(self, Arrangement::Space)) {
+            return Err(invalid("Select two shapes to align or three to space"));
+        }
+        boxes.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let start = boxes[0].1;
+        let end = boxes.iter().map(|(_, x, w)| x + w).fold(start, f64::max);
+        let gap = (end - start - boxes.iter().map(|(_, _, w)| w).sum::<f64>()) / (count - 1) as f64;
+        if gap < 0. && matches!(self, Arrangement::Space) {
+            return Err(invalid(
+                "Spread the selection further apart before spacing it",
+            ));
+        }
+        let mut movement = Movement::default();
+        let mut next = start;
+        for (item, x, w) in boxes {
+            let target = match self {
+                Arrangement::Start => start,
+                Arrangement::End => end - w,
+                Arrangement::Center => (start + end - w) / 2.,
+                Arrangement::Space => next,
+            };
+            next += w + gap;
+            let mut offset = [0.; 2];
+            offset[usize::from(vertical)] = target - x;
+            movement.offsets.insert(item.id.clone(), offset);
+        }
+        Ok(movement)
+    }
 }

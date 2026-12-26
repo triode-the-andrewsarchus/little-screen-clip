@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Exercise a graphical edit, Save and byte-exact Undo on the private desktop.
+
+Use a separate output directory for each --example and --appearance. Positions
+are in the harness's 1280 x 800 Files window with its default panel widths.
+"""
+from pathlib import Path
+
+from diagram_wireviz_wiring_acceptance import drag, save_exact
+from file_manager_acceptance import (
+    application_arguments, media_fixture_directory, run_application_acceptance,
+)
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
+
+
+def chart(session, source):
+    drag(session, (155, 300), (155, 245))
+    return source.replace(b'"latency": 12', b'"latency": 22.5', 1)
+
+
+def plan(session, source):
+    drag(session, (339, 342), (340, 440))
+    return (source.replace(b'x="130" y="90"', b'x="130" y="170"')
+            .replace(b'x="130" y="130"', b'x="130" y="210"')
+            .replace(b'x="250" y="130"', b'x="250" y="210"'))
+
+
+def box(session, source):
+    drag(session, (170, 343), (295, 391))
+    return source + (b"\n\n       +-----------+\n"
+                     b"       |           |\n"
+                     b"       |           |\n"
+                     b"       +-----------+\n")
+
+
+def link(session, source):
+    session.click(344, 305)
+    return source.replace(b"}\n", b"  source -> preview;\n}\n")
+
+
+def rack(session, source):
+    # The one-unit switch starts at the bottom. Move it up to U2.
+    session.click(350, 566)
+    session.observe("selected", ["Switch", "Storage"])
+    session.click(350, 539)
+    return source.replace(b"1: Switch", b"2: Switch")
+
+
+CASES = {
+    "chart": ("native-vega-lite.vl.json", ["Inline data", "latency"], chart),
+    "plan": ("order.bpmn", ["Review order", "Approved"], plan),
+    "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
+    "matrix": ("pipeline.gv", ["From row", "Native renderer"], link),
+    "rack": ("server.rackdiag", ["Switch", "Storage"], rack),
+}
+
+
+def main():
+    args = application_arguments(
+        __doc__, Path("target/debug/clip-file-manager"),
+        lambda parser: parser.add_argument("--example", choices=CASES, required=True))
+    out, root = media_fixture_directory(args)
+    name, visible, gesture = CASES[args.example]
+    source = (EXAMPLES / name).read_bytes()
+    path = root / name
+    path.write_bytes(source)
+
+    def exercise(session, _):
+        session.observe("folder", [])
+        session.click(408, 264)
+        session.key("Return")
+        session.observe("designer", visible, timeout_seconds=45)
+        expected = gesture(session, source)
+        assert expected != source
+        save_exact(session, path, expected, "gesture updates the intended source spans")
+        session.observe("saved", visible, timeout_seconds=45)
+        session.key("z", "ctrl")
+        save_exact(session, path, source, "one Undo restores original source bytes")
+        session.observe("undo", visible, timeout_seconds=45)
+
+    return run_application_acceptance(args, out, root, exercise, f"Diagram designer {args.example}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

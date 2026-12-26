@@ -570,3 +570,28 @@ fn proportional_text_resize_updates_font_once_and_refuses_unsupported_operations
     }
     assert_eq!(scene.source(), source);
 }
+
+#[test]
+fn arrange_updates_both_bound_endpoints_and_keeps_labels_attached() {
+    let original = fixture();
+    let moved = apply(
+        &original,
+        Change::Arrange {
+            ids: vec!["capture".into(), "explore".into()],
+            vertical: false,
+            operation: Arrangement::Center,
+        },
+    );
+    let center = |id| {
+        let v = item(&moved, id);
+        v["x"].as_f64().unwrap() + v["width"].as_f64().unwrap() / 2.
+    };
+    assert_eq!(center("capture"), center("explore"));
+    assert_eq!(
+        item(&moved, "capture-label")["x"].as_f64().unwrap()
+            - item(&moved, "capture")["x"].as_f64().unwrap(),
+        35.
+    );
+    assert_eq!(item(&moved, "connection")["version"], json!(2));
+    assert_eq!(moved["future"], original["future"]);
+}
