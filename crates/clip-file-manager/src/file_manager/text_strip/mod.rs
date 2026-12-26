@@ -121,7 +121,7 @@ impl Document {
         bytes
     }
 
-    pub(super) fn hover_line(&self, fraction: f32, width: usize) -> usize {
+    pub(super) fn line_at(&self, fraction: f32, width: usize) -> usize {
         self.bins[self.display_range(fraction, width).start].start as usize + 1
     }
     fn display_range(&self, fraction: f32, width: usize) -> std::ops::Range<usize> {

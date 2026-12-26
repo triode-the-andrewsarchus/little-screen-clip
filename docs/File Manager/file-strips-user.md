@@ -190,6 +190,7 @@ Try moving from left to right across the timetable below. The excerpt moves from
 
 - **Line position** Each vertical band represents one line or a group of neighboring lines. The first character sits at the top of the band. Longer lines reach farther down, indentation leaves space above, and blank lines leave gaps.
 - **Color and density** Colors follow the syntax highlighting for the detected language. When several lines share a band, stronger marks show where more of those lines contain text. Hover to see the language, line numbers and a readable excerpt.
+- **Opening at a line** In desktop Files, click once to select a file. Double-click a band to open Source at its first line. A Markdown hover can also show a nearby heading for context.
 - **Selecting lines** Drag horizontally in either direction to mark whole lines. Check the line numbers in the selection, since one narrow band can include several lines. In desktop Files, use **Copy lines** or **Ctrl+C** to copy the original text.
 
 Files also checks unfamiliar names for readable text. A more specific preview, such as a diagram or a measurement, can take precedence over the language suggested by a filename.
