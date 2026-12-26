@@ -406,6 +406,13 @@ fn older_helpers_refuse_typed_catalogs_before_mounting_incomplete_listings() {
         .expect("Select a retained version-1 catalog helper");
     let fixture = fixture();
     let catalog = coverage_tests::limited_subtree(&fixture);
+    // Reach the catalog version gate rather than failing earlier on the newer
+    // registry schema. The historical helper supports registry/catalog v1.
+    fixture
+        .db
+        .0
+        .execute("UPDATE version SET value=1 WHERE id=1", [])
+        .unwrap();
     let mount = fixture.temp.path().join("legacy-refusal");
     fs::create_dir(&mount).unwrap();
     let output = little_clip_core::process::CommandRequest::new(helper)
