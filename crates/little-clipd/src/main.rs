@@ -469,16 +469,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let mut manager = SlotManager::default();
     manager.apply_config(&config.slots);
     let ctx = Arc::new(DaemonContext {
-        drives: match clip_drives::Service::start(
-            config.drives.clone(),
-            clip_drives::state_directory(),
-        ) {
-            Ok(service) => Some(service),
-            Err(error) => {
-                warn!("Drive services unavailable: {error}");
-                None
-            }
-        },
+        drives: start_drive_service(config.drives.clone()).await,
         config: RwLock::new(config.clone()),
         config_update: Default::default(),
         previews: Mutex::default(),
@@ -767,7 +758,14 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
         }
     };
     let new_audio_config = new_config.audio.clone();
-    let drive_reload = drive_reply(ctx.drives.as_ref(), little_clip_core::drives::DriveRequest::Configure { config: new_config.drives.clone() }, None).await;
+    let drive_reload = drive_reply(
+        ctx.drives.as_ref(),
+        little_clip_core::drives::DriveRequest::Configure {
+            config: new_config.drives.clone(),
+        },
+        None,
+    )
+    .await;
     *ctx.config.write().await = new_config.clone();
     ctx.manager.write().await.apply_config(&new_config.slots);
     match ctx.rolling_capture_config.write() {
@@ -806,6 +804,20 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
     }
     ctx.refresh_display().await;
     reload_reply(drive_reload, ctx.drives.is_some())
+}
+
+async fn start_drive_service(
+    config: little_clip_core::drives::DriveConfig,
+) -> Option<clip_drives::Service> {
+    let service = tokio::task::spawn_blocking(move || {
+        clip_drives::Service::start(config, clip_drives::state_directory())
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result.map_err(|error| error.to_string()));
+    service
+        .inspect_err(|error| warn!("Drive services unavailable: {error}"))
+        .ok()
 }
 
 async fn drive_reply(

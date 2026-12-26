@@ -127,7 +127,10 @@ impl BackgroundJobs {
         for index in 0..workers.max(1) {
             let receiver = Arc::clone(&receiver);
             std::thread::Builder::new()
-                .name(name.map_or_else(|| format!("clip-{caller}-{index}"), |name| format!("{name}-{index}")))
+                .name(name.map_or_else(
+                    || format!("clip-{caller}-{index}"),
+                    |name| format!("{name}-{index}"),
+                ))
                 .spawn(move || {
                     loop {
                         let job = match receiver

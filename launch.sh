@@ -110,6 +110,15 @@ function is_ubuntu_or_debian() {
 }
 
 UBUNTU_DEPS=(
+    "patch"
+    "libfuse3-dev"
+    "libblkid-dev"
+    "uuid-dev"
+    "fuse3"
+    "e2fsprogs"
+    "util-linux"
+    "udisks2"
+    "btrfs-progs"
     "pkg-config"
     "clang"
     "libavformat-dev"
@@ -258,15 +267,11 @@ function ensure_drive_helper() {
     profile_dir=$(dirname "$1")
     local profile
     profile=$(basename "$profile_dir")
-    if [ -z "${LITTLE_CLIP_DRIVE_MOUNT_HELPER:-}" ] && [ ! -x "$profile_dir/clip-drive-mount" ]; then
-        if [ "$profile" = "debug" ]; then
-            cargo build -j 2 -p clip-drives --bin clip-drive-mount
-        else
-            cargo build -j 2 --release -p clip-drives --bin clip-drive-mount
-        fi
+    if [ -z "${LITTLE_CLIP_DRIVE_MOUNT_HELPER:-}" ]; then
+        ensure_preview_worker "$1" clip-drive-mount clip-drives
     fi
     if [ -z "${LITTLE_CLIP_RAM_FS_HELPER:-}" ]; then
-        python3 "$SCRIPT_DIR/scripts/build_drive_tools.py" --profile "$profile" --output-dir "$profile_dir/drive-tools"
+        python3 "$SCRIPT_DIR/scripts/build_drive_tools.py" --profile "$profile" --output-dir "$profile_dir/drive-tools" --cache-dir "$WORKSPACE_TARGET_DIR/drive-tools-source"
     fi
 }
 

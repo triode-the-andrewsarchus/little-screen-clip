@@ -10,50 +10,57 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class ShutdownTests(unittest.TestCase):
-    def launcher(self, directory, busy):
-        source = (REPO / 'launch.sh').read_text()
-        start = source.index('function stop_daemon() {')
-        end = source.index('\n}\n', start) + 3
-        mock = '''
-set -e
-PID_FILE="$1/pid"
-SOCKET_PATH="$1/socket"
-DRIVE_STOP_TRACE="$1/trace"
-YELLOW='' GREEN='' RED='' NC=''
-is_systemd_run() { return 0; }
-is_running() { [ "$drive_test_running" = 1 ]; }
-get_pid() { echo 12345; }
-kill() { echo "kill $*" >> "$DRIVE_STOP_TRACE"; }
-pkill() { echo "pkill $*" >> "$DRIVE_STOP_TRACE"; }
-sleep() { if [ "$drive_test_busy" = 0 ]; then drive_test_running=0; fi; }
-drive_test_running=1
-drive_test_busy="$2"
-LITTLE_CLIP_STOP_TIMEOUT_SECONDS=1
-'''
-        return subprocess.run(['bash', '-s', '--', str(directory), str(int(busy))],
-                              input=mock + source[start:end] + '\nstop_daemon\n',
-                              text=True, capture_output=True)
+    def stop_owned(self, directory, busy, timeout="1"):
+        import shutil
+        import sys
 
-    def test_busy_stop_preserves_pid_socket_and_never_sends_sigkill(self):
+        target = directory / "target"
+        executable = target / "debug/little-clipd"
+        executable.parent.mkdir(parents=True)
+        shutil.copy2(sys.executable, executable)
+        pid = directory / "pid"
+        script = """
+import signal, sys, time
+if sys.argv[1] == 'busy':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print('ready', flush=True)
+time.sleep(10)
+"""
+        with subprocess.Popen([executable, "-c", script, "busy" if busy else "ready"],
+                              cwd=directory, stdout=subprocess.PIPE, text=True) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "ready")
+                pid.write_text(str(child.pid))
+                result = subprocess.run(
+                    [sys.executable, REPO / "scripts/daemon_process.py", "stop", pid, target],
+                    env=os.environ | {"LITTLE_CLIP_STOP_TIMEOUT_SECONDS": timeout},
+                    text=True, capture_output=True, timeout=5,
+                )
+                if busy or result.returncode == 2:
+                    self.assertIsNone(child.poll())
+                    self.assertEqual(pid.read_text(), str(child.pid))
+                else:
+                    self.assertEqual(child.wait(timeout=1), -15)
+                return result
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_busy_stop_leaves_the_owner_running(self):
         with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            for name in ('pid', 'socket'):
-                (directory / name).write_text('owned fixture')
-            result = self.launcher(directory, True)
+            result = self.stop_owned(Path(temp), True)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertTrue((directory / 'pid').exists())
-            self.assertTrue((directory / 'socket').exists())
-            self.assertNotIn('-9', (directory / 'trace').read_text())
+            self.assertIn("draining", result.stderr)
 
-    def test_completed_stop_removes_only_owned_lifecycle_files(self):
+    def test_systemd_stop_waits_for_the_owned_daemon(self):
         with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            for name in ('pid', 'socket'):
-                (directory / name).write_text('owned fixture')
-            result = self.launcher(directory, False)
+            result = self.stop_owned(Path(temp), False, "0")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse((directory / 'pid').exists())
-            self.assertFalse((directory / 'socket').exists())
+
+    def test_invalid_timeout_refuses_before_signalling(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result = self.stop_owned(Path(temp), False, "-1")
+            self.assertEqual(result.returncode, 2, result.stderr)
 
     @unittest.skipUnless(os.environ.get('CLIP_DRIVE_NATIVE_TESTS') == '1',
                          'requires the test-support drive fixture, tmpfs and FUSE')
@@ -80,12 +87,15 @@ LITTLE_CLIP_STOP_TIMEOUT_SECONDS=1
                 while time.monotonic() < deadline:
                     self.assertIsNone(child.poll(), 'Owned fixture exited during startup')
                     try:
-                        return child, status(env)
+                        view = status(env)
+                        if view['drives']:
+                            return child, view
                     except (OSError, ValueError):
-                        time.sleep(.05)
+                        pass
+                    time.sleep(.05)
                 child.kill()
                 child.wait()
-                self.fail('Owned fixture did not publish IPC')
+                self.fail('Owned fixture did not publish its drive')
 
             try:
                 process, initial = launch()

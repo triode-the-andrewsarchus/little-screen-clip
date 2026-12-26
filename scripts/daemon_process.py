@@ -15,6 +15,21 @@ def daemon_pid(path: Path) -> int:
     return pid if 1 < pid <= 2**31 - 1 else 0
 
 
+def drain(pid: int, handle: int, exited: select.poll) -> int:
+    timeout = os.environ.get("LITTLE_CLIP_STOP_TIMEOUT_SECONDS", "60")
+    if not timeout.isascii() or not timeout.isdecimal() or len(timeout) > 7 or int(timeout) > 2147483:
+        print("LITTLE_CLIP_STOP_TIMEOUT_SECONDS must be between 0 and 2147483", file=sys.stderr)
+        return 2
+    print(f"Stopping little-clipd (PID: {pid})...", flush=True)
+    signal.pidfd_send_signal(handle, signal.SIGTERM)
+    # A live owner may still be flushing RAM or publishing a completed write.
+    # The systemd unit waits without a deadline. Interactive stops can retry.
+    if not exited.poll(int(timeout) * 1000 or None):
+        print(f"little-clipd (PID: {pid}) is still draining operations. Retry stop later.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def manage(action: str, pid_file: Path, target: Path) -> int:
     try:
         pid = daemon_pid(pid_file)
@@ -36,7 +51,7 @@ def manage(action: str, pid_file: Path, target: Path) -> int:
             or not (proc / "cwd").samefile(pid_file.parent)
         ):
             return 3
-        # Keep the same process pinned through both signals and exit polling.
+        # Keep the same process pinned through termination and exit polling.
         exited = select.poll()
         exited.register(handle, select.POLLIN)
         if exited.poll(0):
@@ -44,14 +59,7 @@ def manage(action: str, pid_file: Path, target: Path) -> int:
         if action == "get":
             print(pid)
             return 0
-        print(f"Stopping little-clipd (PID: {pid})...", flush=True)
-        signal.pidfd_send_signal(handle, signal.SIGTERM)
-        if not exited.poll(2000):
-            signal.pidfd_send_signal(handle, signal.SIGKILL)
-            if not exited.poll(2000):
-                print(f"little-clipd (PID: {pid}) has not exited", file=sys.stderr)
-                return 1
-        return 0
+        return drain(pid, handle, exited)
     except (FileNotFoundError, ProcessLookupError):
         return 3
     finally:

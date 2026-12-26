@@ -1306,21 +1306,17 @@ fn save_settings_at(
     use std::os::fd::AsRawFd;
 
     let path = std::path::absolute(path)?;
-    let observed = match std::fs::symlink_metadata(&path) {
-        Ok(_) => Some(file_source::read_file_snapshot_with_source(
-            &path,
-            16 * 1024 * 1024,
-        )?),
-        // Inspect the link itself so dangling symlinks are never unused names.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
+    let (directory, _, _lock) =
+        persistence::lock_config(&path, kernel_interface::pin_content_directory)?;
+    let identity = kernel_interface::MountIdentity::pinned(&directory)?;
+    let observed = persistence::guarded_snapshot(&path)?;
     let destination = observed
         .as_ref()
         .map_or(path.as_path(), |(_, source)| source.path());
     let parent = destination.parent().ok_or("Missing configuration parent")?;
-    let directory = kernel_interface::pin_content_directory(parent)?;
-    let identity = kernel_interface::MountIdentity::pinned(&directory)?;
+    if kernel_interface::MountIdentity::directory(parent)? != identity {
+        return Err("Configuration directory changed before taking the write lock".into());
+    }
     let current = observed
         .as_ref()
         .map_or(Ok(""), |(bytes, _)| std::str::from_utf8(bytes))?;

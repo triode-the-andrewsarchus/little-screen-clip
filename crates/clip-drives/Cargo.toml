@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = []
+test-support = ["tokio/signal"]
 
 [[example]]
 name = "drive_fixture"
