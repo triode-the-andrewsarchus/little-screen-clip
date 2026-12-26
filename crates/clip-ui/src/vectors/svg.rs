@@ -16,6 +16,9 @@ static NEXT_SCENE: AtomicU64 = AtomicU64::new(1);
 /// Immutable SVG and decoded images prepared on a bounded worker.
 pub struct Scene {
     id: u64,
+    // A failed nested layer belongs to this artwork. Unrelated diagrams
+    // can continue painting on the same healthy desktop context.
+    paint_error: std::sync::OnceLock<String>,
     tree: usvg::Tree,
     images: HashMap<usize, Arc<image::RgbaImage>>,
     clips: HashMap<usize, ClipPaths>,
@@ -142,6 +145,7 @@ impl Scene {
         collect_foldable_opacity(tree.root(), &mut foldable_opacity);
         Ok(Arc::new(Self {
             id: NEXT_SCENE.fetch_add(1, Ordering::Relaxed),
+            paint_error: Default::default(),
             tree,
             images,
             clips,
@@ -172,6 +176,10 @@ impl Scene {
         {
             return Err("Native drawing transforms must have finite coefficients.".into());
         }
+        if let Some(error) = self.paint_error.get() {
+            return Err(error.clone());
+        }
+        let ctx = ui.ctx().clone();
         let scene = self.clone();
         super::paint_with(ui, rect, move |canvas, scenes| {
             let cached = scenes
@@ -185,7 +193,11 @@ impl Scene {
             );
             let result = cached.group(canvas, scene.tree.root(), &scene, &motion, 1.0);
             canvas.restore();
-            result
+            if let Err(error) = result {
+                tracing::error!(%error,"Native vector artwork failed");
+                let _ = scene.paint_error.set(error);
+                ctx.request_repaint();
+            }
         })
     }
 }

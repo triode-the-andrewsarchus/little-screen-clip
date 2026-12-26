@@ -30,7 +30,6 @@ const OFFSCREEN_HOST: u8 = 2;
 const LAYER_FAILURE: u8 = 3;
 const GL_FAILURE: u8 = 4;
 const RETIRED: u8 = 5;
-const ARTWORK_FAILURE: u8 = 6;
 
 fn key() -> egui::Id {
     egui::Id::unique("clip_ui_native_vector_runtime")
@@ -57,9 +56,6 @@ impl Handle {
             }
             LAYER_FAILURE => Some("The native vector layer could not be allocated."),
             GL_FAILURE => Some("OpenGL reported an error while painting native vectors."),
-            ARTWORK_FAILURE => {
-                Some("Native vector artwork could not be painted; see the application log.")
-            }
             _ => Some("The native vector renderer has been retired."),
         }
     }
@@ -220,19 +216,13 @@ pub fn paint(
     rect: egui::Rect,
     draw: impl Fn(&mut Canvas<OpenGl>) + Send + Sync + 'static,
 ) -> Result<(), String> {
-    paint_with(ui, rect, move |canvas, _| {
-        draw(canvas);
-        Ok(())
-    })
+    paint_with(ui, rect, move |canvas, _| draw(canvas))
 }
 
 fn paint_with(
     ui: &egui::Ui,
     rect: egui::Rect,
-    draw: impl Fn(&mut Canvas<OpenGl>, &mut HashMap<u64, svg::Cached>) -> Result<(), String>
-    + Send
-    + Sync
-    + 'static,
+    draw: impl Fn(&mut Canvas<OpenGl>, &mut HashMap<u64, svg::Cached>) + Send + Sync + 'static,
 ) -> Result<(), String> {
     let handle = ui
         .ctx()
@@ -299,7 +289,7 @@ fn paint_frame(
     canvas: &mut Canvas<OpenGl>,
     info: &egui::PaintCallbackInfo,
     rect: egui::Rect,
-    draw: &impl Fn(&mut Canvas<OpenGl>, &mut HashMap<u64, svg::Cached>) -> Result<(), String>,
+    draw: &impl Fn(&mut Canvas<OpenGl>, &mut HashMap<u64, svg::Cached>),
     scenes: &mut HashMap<u64, svg::Cached>,
     handle: &Handle,
 ) {
@@ -323,10 +313,7 @@ fn paint_frame(
     // The private layer supplies stencil without changing host surface options.
     let captured = canvas.begin_layer(&LayerEffects::new());
     if captured {
-        if let Err(error) = draw(canvas, scenes) {
-            tracing::error!(%error, "Native vector artwork failed");
-            handle.fail(ARTWORK_FAILURE);
-        }
+        draw(canvas, scenes);
     } else {
         handle.fail(LAYER_FAILURE);
     }
