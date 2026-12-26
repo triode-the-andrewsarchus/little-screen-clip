@@ -2,7 +2,14 @@
 
 In Files, right-click a drive under **Mounts** in the sidebar. Open **Jobs…** to
 see pending work, errors and conflicts, even after disconnecting a drive.
-The Little Screen Clip daemon continues accepted jobs when you close Files.
+Use **Next page** and **Previous page** to review older jobs, unresolved
+conflicts and backups that need recovery. The Little Screen Clip daemon
+continues accepted jobs when you close Files.
+
+**NTFS3 compatibility.** Use the default NTFS3 mount options. Portable
+drive services do not support the `nocase` option. On affected kernels,
+looking up a name with different capitalization after a remount can mark
+the volume dirty and prevent the next mount.
 
 ## Work from RAM
 
@@ -34,6 +41,10 @@ and available space before starting.
   request a remount. Desktop authentication may be required. Open a completed
   image read-only from the backup menu.
 
+If **Jobs…** reports **Prepared backup needs recovery**, leave the retained
+data in place. Correct the reported destination problem and retry the backup.
+The daemon checks the prepared version before starting another backup.
+
 ## Sync a folder
 
 Choose **Keep in sync → Pair with a folder…**. The first pass combines the
@@ -44,7 +55,9 @@ duplicate before retrying.
 Deletion propagation starts disabled. With it disabled, deleting a file on
 just one side can bring the file back. When both sides change the same file,
 check **Jobs…** for the preserved `.portable` and `.local` versions. Review
-both before acknowledging the conflict.
+both before choosing **Acknowledge; keep variants**. This clears the notice
+and keeps both files. To resolve the difference, put the same chosen content
+in the original file on both sides.
 
 ## Browse a disconnected drive
 

@@ -41,6 +41,57 @@ The following checks use disposable media or owned directories.
   bytes and 262,144 exclusive bytes after a small edit. Watch overflow and
   fallback recovery passed on all three guest filesystems.
 
+## Merge review after the rebase
+
+This section and the rebase results above supersede the historical ledger
+for the cases they cover.
+
+- **Desktop workflow (7.5).** Both Light and Dark passed 58 observations
+  in the private Weston/Niri session. These included union enrollment,
+  first-use backup configuration, exclusion of a subtree from a catalog,
+  browsing the offline RAM copy and mounted catalog, and a reconnect
+  conflict. The fixture checked the contents of both variants in both
+  locations before opening the conflict in Jobs.
+- **Status and conflict review (1.5, 7.2, 7.5).** Files follows the daemon's
+  continuation in Jobs and keeps its live first page separate. A private
+  desktop run enrolled two folders with different contents for each
+  of 101 matching filenames. It acknowledged the oldest conflict on page
+  two, checked that all 100 others were unresolved, verified both variants
+  in both directories and returned to page one. A separate test checked
+  recovery records on page two, an exact 100-record boundary and a damaged
+  record on the next page. The UI test replaced a conflict between mouse
+  press and release and verified that the click acknowledged neither row.
+- **Backup and RAM recovery (7.1, 7.5).** The desktop exercised live staging
+  progress, cancelled a held write, verified the previous backup and
+  completed a retry. A separate run blocked publication of the current
+  pointer, killed the fixture daemon and inspected the retained artifact
+  in Jobs. After access was restored, another restart published the prepared
+  version and left the previous version readable. The RAM restart case
+  verified an offline edit, export without acknowledging a drive flush
+  and writeback after reconnection.
+- **Mixed catalog versions (6.7, 6.8).** The retained version-1 helper from
+  revision `e8636f5be` rejected a typed catalog before mounting it. The
+  fixture used a version-1 registry to isolate the catalog version check.
+  All 14 real FUSE catalog checks also passed.
+- **Filesystem support (6.2, 6.3, 7.3).** The policy results above apply to
+  default NTFS3, FAT32 and exFAT. NTFS3 with `nocase` is explicitly
+  unsupported. The developer guide records the independent cold-remount
+  driver failure. The daemon does not enforce mount options.
+- **Verification (7.7).** The workspace built and formatting passed. All
+  341 active drive tests passed. With four test threads, all 1,057 active
+  Files library tests passed. The relocated GoAT helper test failed twice
+  in parallel and passed with the diagram suite running serially. All six
+  worker dispatch tests passed. Workspace checks still have 17 Workbench
+  failures reproduced on the baseline and strict Clippy errors in unchanged
+  optics and geography code. The architecture comparison flagged duplication
+  and complexity. Removing a redundant RAM connection lookup reduced the
+  work on every poll. Clone group count, dependency cycle count and average
+  and maximum complexity were unchanged from the start of this review.
+
+These checks cover the identified merge issues. They do not extend the
+earlier measurements to an uncapped million-entry database or establish
+coverage of every hardware interruption and authorization failure.
+
 ## Historical implementation record
 
 The following ledger and checkpoints describe the original branch. Commit

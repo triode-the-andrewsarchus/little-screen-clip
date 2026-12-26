@@ -14,6 +14,28 @@ Keep `clip-drive-mount` beside `little-clipd`. Catalog mounts use FUSE and `fuse
 For everyday controls, see the [Files guide](File%20Manager/portable-drives-user.md).
 The [completion audit](portable-drive-completion-audit-dev.md) records native fixture coverage.
 
+### Jobs and status pages
+
+The daemon returns up to 100 records per category in one read transaction.
+Use the returned `next_offset` for the next page. A full page only has a
+continuation if at least one category has another record. These are live
+offsets, so new jobs can move the boundary between requests.
+
+Files keeps polling the first page for current mounts, operations and
+notices. The Jobs dialog owns one additional read while browsing older
+records. Navigating or closing the dialog retires that read. Historical
+results never replace live status or replay completion notices. Actions
+use the selected record ID, including when a refresh changes row order.
+
+Run the private desktop harness `scripts/portable_drive_acceptance.py` with
+`--job-pages-only` to acknowledge the oldest of 101 conflicts and verify all
+four preserved copies. Use `--backup-recovery-only` to block publication of a
+new current version, check the retained artifact in Jobs after an abrupt
+restart, and verify automatic recovery after restoring destination access.
+Run these checks separately from FUSE mount tests. A mount inventory change
+during admission can cause the daemon to refuse the operation before it
+starts.
+
 ## RAM copies
 
 **Copy to RAM** is offered for drives with reported capacity below the configured limit, initially 4 GB. At admission, the daemon checks for at least 8 GB available RAM and sufficient bytes/inodes on the selected tmpfs filesystem. The limits use decimal bytes. A small partition on a larger physical drive does not satisfy the default drive-capacity limit.
@@ -820,9 +842,10 @@ Native testing found an unresolved NTFS3 `nocase` issue on the tested 6.18.65
 and 7.3.6 kernels: after a cold remount, looking up alternate folder spellings
 through metadata-only descriptors can make the driver mark the volume dirty
 and refuse its next mount. This also reproduces without the application.
-This mount mode has not passed acceptance. See the standalone control in
-`scripts/drive_tools/VM_TESTING.md`; the service does not force a dirty volume
-to mount or repair it automatically.
+**NTFS3 with `nocase` is unsupported.** Default NTFS3 remains supported.
+This is a support limitation. The service does not reject the mount option,
+force a dirty volume to mount or repair it automatically. See the standalone
+control in `scripts/drive_tools/VM_TESTING.md`.
 
 Rules are stored locally against the partition's persistent identity. A current
 `/dev/...` selector is resolved when the edit is accepted; it is not the saved
