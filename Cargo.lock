@@ -1929,6 +1929,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-harness"
+version = "0.1.0"
+dependencies = [
+ "ecolor",
+ "emath",
+ "little-clip-core",
+ "oneyaml",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "svg2pdf",
+]
+
+[[package]]
 name = "clip-inference"
 version = "0.1.0"
 dependencies = [
@@ -2048,6 +2062,7 @@ name = "clip-studios"
 version = "0.1.0"
 dependencies = [
  "clip-diagrams",
+ "clip-harness",
  "clip-inference",
  "clip-ui",
  "egui",
@@ -2137,6 +2152,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clip-docs",
+ "clip-harness",
  "clip-kernels",
  "clip-optics",
  "clip-studios",

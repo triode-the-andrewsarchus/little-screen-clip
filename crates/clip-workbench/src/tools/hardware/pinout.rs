@@ -4,11 +4,11 @@
 //! - Checklist mode: Step-by-step continuity testing with pass/open/short logging & Markdown report.
 
 mod cable;
-mod catalog;
+mod maker;
+use clip_harness::{catalog, model};
 mod checklist;
 mod connections;
-mod model;
-mod render;
+use clip_studios::harness::faces as render;
 
 use crate::tools::{layout, view};
 use catalog::{connectors, find_connector};
@@ -19,6 +19,7 @@ use render::{RenderOptions, draw_connector};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
+    Harness,
     Inspector,
     Cable,
     Checklist,
@@ -26,6 +27,7 @@ enum Mode {
 
 pub(super) struct Bench {
     mode: Mode,
+    maker: maker::Project,
     search: String,
     family: Option<Family>,
     connector_id: String,
@@ -44,7 +46,8 @@ impl Default for Bench {
     fn default() -> Self {
         let def = find_connector("din_5_180").unwrap_or(&connectors()[0]);
         Self {
-            mode: Mode::Inspector,
+            mode: Mode::Harness,
+            maker: Default::default(),
             search: String::new(),
             family: None,
             connector_id: def.id.to_owned(),
@@ -63,7 +66,11 @@ impl Default for Bench {
 
 impl Bench {
     pub fn poll_save(&mut self, ctx: &egui::Context) -> bool {
-        self.cable.poll_save(ctx)
+        let busy = self.maker.poll(ctx);
+        self.cable.poll_save(ctx) || busy
+    }
+    pub fn suspend(&mut self) {
+        self.maker.suspend();
     }
 
     pub fn select_connector(&mut self, id: &str) {
@@ -78,10 +85,23 @@ impl Bench {
 
     pub fn show(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.mode, Mode::Inspector, "Pinout & Faces");
-            ui.selectable_value(&mut self.mode, Mode::Cable, "Cable Builder");
-            ui.selectable_value(&mut self.mode, Mode::Checklist, "Continuity Checklist");
+            ui.selectable_value(&mut self.mode, Mode::Harness, "Harness");
+            ui.selectable_value(&mut self.mode, Mode::Inspector, "Pinout reference");
+            ui.selectable_value(&mut self.mode, Mode::Cable, "Quick cable");
+            ui.selectable_value(&mut self.mode, Mode::Checklist, "Quick test");
             ui.separator();
+            if self.mode == Mode::Harness {
+                self.maker.tools(ui);
+            }
+            if self.mode == Mode::Cable
+                && ui
+                    .add_enabled(!self.maker.busy(), egui::Button::new("Open in Harness"))
+                    .clicked()
+            {
+                self.maker
+                    .replace(clip_harness::examples::from_quick(&self.cable.project));
+                self.mode = Mode::Harness;
+            }
             if self.mode == Mode::Inspector {
                 ui.weak("Hover to compare faces. Click a pin to inspect its signal.");
             }
@@ -89,6 +109,7 @@ impl Bench {
         ui.separator();
 
         match self.mode {
+            Mode::Harness => self.maker.show(ui),
             Mode::Inspector => self.show_inspector(ui),
             Mode::Cable => {
                 let mut go_checklist = false;
@@ -255,6 +276,9 @@ impl Bench {
                     }
                 });
                 ui.weak(prof.summary);
+                clip_harness::parts::product(def.id, self.gender).inspect(|p| {
+                    ui.horizontal_wrapped(|ui| clip_studios::harness::product_details(ui, p));
+                });
                 ui.add_space(6.0);
 
                 // Side-by-side dual faces (stack cleanly only on ultra-narrow < 420 px surface)
@@ -447,10 +471,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_three_modes_render_without_panic_at_min_and_default_sizes() {
+    fn all_modes_render_without_panic_at_min_and_default_sizes() {
         let ctx = egui::Context::default();
         let mut bench = Bench::default();
-        for mode in [Mode::Inspector, Mode::Cable, Mode::Checklist] {
+        for mode in [Mode::Harness, Mode::Inspector, Mode::Cable, Mode::Checklist] {
             bench.mode = mode;
             for (w, h) in [(960.0, 540.0), (640.0, 400.0)] {
                 let mut raw = egui::RawInput {

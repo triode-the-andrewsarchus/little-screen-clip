@@ -229,3 +229,15 @@ Disconnect9→8, and a middle parallel-lane cut8→7. Duplicate links, loops, ot
 lanes, opaque values and singleton visibility remain exact. Incompatible,
 Escape and stale-held cancellation pass; every Undo/Save restores exact bytes.
 Earlier pending-GUI notes are superseded; mating and template limits remain.
+
+## Harness Maker
+
+`clip-harness` shares the parts catalogue, project metadata, routing geometry, checks and manufacturing reports between desktop hosts. The circuit remains Little Clip's native WireViz `Harness`. The Files Wiring editor retains its original preview, source split, undo and guarded save. Workbench owns its scratch history, guarded import and new-file exports. Both front ends use the same `clip-studios` editor and connector renderer.
+
+Component edits go through the YAML document patcher and reparse on a worker. An isolated part has a singleton connection set. A pin-to-pin jumper adds a cable and both terminations as a single host edit. Range edits publish only after the entire batch succeeds. Component removal requires disconnection. Unsupported selectors, shared YAML changes and lost comments can prevent visual editing. In that case the original source is retained.
+
+The optional first line begins with `# clip-harness-v1 ` followed by JSON. Component data is keyed by designator. The comment stores physical bindings, custom roles, positions, allowances, notes, test state and project favorites. Scalar manufacturer, mpn, gauge with AWG units and length with explicit units come from the YAML. Editing dimensions writes millimetres. Structured supplier data, imported additional components, other gauges and WireViz template expansion are outside the generated parts list. The plain export removes the workshop comment.
+
+Continuity uses connected components of actual electrical links, including loops and splice terminals. Mating annotations do not establish continuity. One probe pair per non-root pin spans each net. Isolation uses one representative per pair of nets up to 64 nets and adjacent samples beyond that. The recorded revision tracks circuit and material changes independently of canvas movement. The test runner never accesses hardware.
+
+The project tests use the four guide circuits, round-trip the quick cable presets, check route geometry and regenerate all export formats. Run `cargo test -p clip-harness`, the WireViz tests in core and studios, and the pinout tests in Workbench. The private Wayland wiring acceptance script covers the original explorer and its file transactions.

@@ -41,6 +41,7 @@ fn lookup(name: &str) -> Option<&'static Entry> {
     let key = match id.as_str() {
         "calculator" | "standard-calculator" => "standard",
         "optics-bench" => "optical-bench",
+        "pinout-bench" => "harness-maker",
         "data" => "table",
         _ => &id,
     };

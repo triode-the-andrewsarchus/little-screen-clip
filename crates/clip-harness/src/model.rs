@@ -5,22 +5,24 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum Family {
+pub enum Family {
     AudioMidi,
     SerialDebug,
     UsbFirewireNet,
     PcPowerStorage,
     Display,
     MemoryCards,
+    Field,
 }
 
-pub(super) const ALL_FAMILIES: &[Family] = &[
+pub const ALL_FAMILIES: &[Family] = &[
     Family::AudioMidi,
     Family::SerialDebug,
     Family::UsbFirewireNet,
     Family::PcPowerStorage,
     Family::Display,
     Family::MemoryCards,
+    Family::Field,
 ];
 
 impl Family {
@@ -32,18 +34,19 @@ impl Family {
             Self::PcPowerStorage => "PC Power & Storage",
             Self::Display => "Display & Panel",
             Self::MemoryCards => "Memory Cards",
+            Self::Field => "Field & crimp",
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum Gender {
+pub enum Gender {
     Plug,
     Receptacle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct GenderLabels {
+pub struct GenderLabels {
     pub plug: &'static str,
     pub receptacle: &'static str,
 }
@@ -52,6 +55,10 @@ impl GenderLabels {
     pub const STANDARD: Self = Self {
         plug: "Male (Plug)",
         receptacle: "Female (Receptacle)",
+    };
+    pub const INLINE: Self = Self {
+        plug: "Socket housing",
+        receptacle: "Pin housing",
     };
     pub const HEADER: Self = Self {
         plug: "Cable Plug",
@@ -75,7 +82,7 @@ impl GenderLabels {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum ViewFace {
+pub enum ViewFace {
     Mating,
     Solder,
 }
@@ -94,11 +101,7 @@ impl ViewFace {
 /// `canonical_gender`'s `Mating` face (`mirror_x = false`).
 /// Flipping either the gender (Plug <-> Receptacle) or the viewing face
 /// (Mating <-> Solder) mirrors horizontally; flipping both restores the original orientation.
-pub(super) const fn mirror_x(
-    shown_gender: Gender,
-    canonical_gender: Gender,
-    face: ViewFace,
-) -> bool {
+pub const fn mirror_x(shown_gender: Gender, canonical_gender: Gender, face: ViewFace) -> bool {
     let gender_flipped = !matches!(
         (shown_gender, canonical_gender),
         (Gender::Plug, Gender::Plug) | (Gender::Receptacle, Gender::Receptacle)
@@ -107,8 +110,8 @@ pub(super) const fn mirror_x(
     gender_flipped ^ face_flipped
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum PinRole {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PinRole {
     PowerPos,
     PowerNeg,
     Ground,
@@ -141,8 +144,8 @@ impl PinRole {
         }
     }
 
-    pub const fn color(self, dark: bool) -> egui::Color32 {
-        use egui::Color32;
+    pub const fn color(self, dark: bool) -> ecolor::Color32 {
+        use ecolor::Color32;
         if dark {
             match self {
                 Self::PowerPos => Color32::from_rgb(244, 96, 86),
@@ -178,7 +181,7 @@ impl PinRole {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PinShape {
+pub enum PinShape {
     Round,
     Square,
     Pad,
@@ -189,7 +192,7 @@ pub(super) enum PinShape {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DisplayOutline {
+pub enum DisplayOutline {
     Hdmi,
     DisplayPort,
     MiniDisplayPort,
@@ -199,7 +202,7 @@ pub(super) enum DisplayOutline {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OutlineKind {
+pub enum OutlineKind {
     DSub,
     Circular {
         notch_top: bool,
@@ -235,7 +238,7 @@ pub(super) enum OutlineKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PinGeom {
+pub struct PinGeom {
     pub number: &'static str,
     /// Canonical mating-face normalized position in `[-1.0, 1.0]`.
     pub x: f32,
@@ -244,7 +247,7 @@ pub(super) struct PinGeom {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PinSignal {
+pub struct PinSignal {
     pub name: &'static str,
     pub role: PinRole,
     pub wire_color: Option<&'static str>,
@@ -252,7 +255,7 @@ pub(super) struct PinSignal {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PinProfile {
+pub struct PinProfile {
     pub id: &'static str,
     pub name: &'static str,
     pub summary: &'static str,
@@ -260,7 +263,7 @@ pub(super) struct PinProfile {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct ConnectorDef {
+pub struct ConnectorDef {
     pub id: &'static str,
     pub name: &'static str,
     pub short_name: &'static str,
@@ -286,7 +289,7 @@ impl ConnectorDef {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum WireColor {
+pub enum WireColor {
     Black,
     Red,
     White,
@@ -301,7 +304,7 @@ pub(super) enum WireColor {
     Shield,
 }
 
-pub(super) const ALL_WIRE_COLORS: &[WireColor] = &[
+pub const ALL_WIRE_COLORS: &[WireColor] = &[
     WireColor::Black,
     WireColor::Red,
     WireColor::White,
@@ -334,8 +337,8 @@ impl WireColor {
         }
     }
 
-    pub const fn rgb(self) -> egui::Color32 {
-        use egui::Color32;
+    pub const fn rgb(self) -> ecolor::Color32 {
+        use ecolor::Color32;
         match self {
             Self::Black => Color32::from_rgb(38, 42, 48),
             Self::Red => Color32::from_rgb(225, 68, 60),
@@ -409,13 +412,13 @@ impl WireColor {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
-pub(super) struct PinRef {
+pub struct PinRef {
     pub end: usize,
     pub pin: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct CableEnd {
+pub struct CableEnd {
     pub label: String,
     pub connector_id: String,
     pub profile_id: String,
@@ -424,7 +427,7 @@ pub(super) struct CableEnd {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct CableWire {
+pub struct CableWire {
     pub from: PinRef,
     pub to: PinRef,
     pub color: WireColor,
@@ -443,7 +446,7 @@ impl CableWire {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct CableProject {
+pub struct CableProject {
     pub name: String,
     pub ends: Vec<CableEnd>,
     pub wires: Vec<CableWire>,
@@ -489,7 +492,7 @@ impl Default for CableProject {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum CheckStatus {
+pub enum CheckStatus {
     #[default]
     Pending,
     Pass,
@@ -509,18 +512,18 @@ impl CheckStatus {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct CheckEntry {
+pub struct CheckEntry {
     pub status: CheckStatus,
     pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct WiringWarning {
+pub struct WiringWarning {
     pub is_error: bool,
     pub message: String,
 }
 
-fn voltage_rail_tag(sig_name: &str, role: PinRole) -> Option<&'static str> {
+pub(crate) fn voltage_rail_tag(sig_name: &str, role: PinRole) -> Option<&'static str> {
     if !matches!(role, PinRole::PowerPos | PinRole::PowerNeg) {
         return None;
     }
@@ -542,8 +545,37 @@ fn voltage_rail_tag(sig_name: &str, role: PinRole) -> Option<&'static str> {
     }
 }
 
+/// Profile roles are shared by quick cables and WireViz projects.
+#[derive(Default)]
+pub(crate) struct NetSignals {
+    pub roles: std::collections::HashSet<PinRole>,
+    pub rails: BTreeSet<&'static str>,
+}
+impl NetSignals {
+    pub fn add(&mut self, role: PinRole, name: &str) {
+        self.roles.insert(role);
+        if let Some(rail) = voltage_rail_tag(name, role) {
+            self.rails.insert(rail);
+        }
+    }
+    pub fn power_conflicts(&self) -> impl Iterator<Item = &'static str> {
+        use PinRole::*;
+        let has = |r| self.roles.contains(&r);
+        [
+            (has(PowerPos) && has(Ground), "Power (+) shorted to Ground"),
+            (has(PowerNeg) && has(Ground), "Power (−) shorted to Ground"),
+            (
+                has(PowerPos) && has(PowerNeg),
+                "Positive & negative rails shorted",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(found, text)| found.then_some(text))
+    }
+}
+
 /// Inspect connected nets of a `CableProject` for dangerous shorts, duplicate wires, or missing ground.
-pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
+pub fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
     let mut warnings = Vec::new();
     let mut seen_pairs = BTreeSet::new();
     let mut dup_count = 0usize;
@@ -572,29 +604,18 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
     let mut graph = connections(project);
     while let Some(&start) = graph.keys().next() {
         let net = take_net(&mut graph, start);
-        let mut has_pos = false;
-        let mut has_neg = false;
-        let mut has_gnd = false;
-        let mut rails = BTreeSet::new();
+        let mut signals = NetSignals::default();
         let mut desc = Vec::new();
 
         for pr in &net {
             let end = &project.ends[pr.end];
             if let Some(def) = super::catalog::find_connector(&end.connector_id) {
                 let sig = &def.profile(&end.profile_id).signals[pr.pin];
-                match sig.role {
-                    PinRole::PowerPos => has_pos = true,
-                    PinRole::PowerNeg => has_neg = true,
-                    PinRole::Ground => has_gnd = true,
-                    PinRole::Shield => has_ground_or_shield_wire = true,
-                    PinRole::NcKey => continue,
-
-                    _ => {}
+                if sig.role == PinRole::NcKey {
+                    continue;
                 }
+                signals.add(sig.role, sig.name);
                 has_signal_wire = true;
-                if let Some(rail) = voltage_rail_tag(sig.name, sig.role) {
-                    rails.insert(rail);
-                }
                 desc.push(format!(
                     "{} pin {} ({})",
                     end.label, def.pins[pr.pin].number, sig.name
@@ -602,27 +623,16 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
             }
         }
 
-        has_ground_or_shield_wire |= has_gnd;
-        if has_pos && has_gnd {
+        has_ground_or_shield_wire |=
+            signals.roles.contains(&PinRole::Ground) || signals.roles.contains(&PinRole::Shield);
+        for problem in signals.power_conflicts() {
             warnings.push(WiringWarning {
                 is_error: true,
-                message: format!("Power (+) shorted to Ground: {}", desc.join(" ↔ ")),
+                message: format!("{problem}: {}", desc.join(" ↔ ")),
             });
         }
-        if has_neg && has_gnd {
-            warnings.push(WiringWarning {
-                is_error: true,
-                message: format!("Power (−) shorted to Ground: {}", desc.join(" ↔ ")),
-            });
-        }
-        if has_pos && has_neg {
-            warnings.push(WiringWarning {
-                is_error: true,
-                message: format!("Positive & negative rails shorted: {}", desc.join(" ↔ ")),
-            });
-        }
-        if rails.len() > 1 {
-            let list: Vec<_> = rails.into_iter().collect();
+        if signals.rails.len() > 1 {
+            let list: Vec<_> = signals.rails.into_iter().collect();
             warnings.push(WiringWarning {
                 is_error: true,
                 message: format!("Mixed voltage rails connected ({})", list.join(" / ")),
@@ -667,7 +677,7 @@ fn take_net(graph: &mut BTreeMap<PinRef, Vec<PinRef>>, pin: PinRef) -> Vec<PinRe
 }
 
 /// All pins belonging to the same connected net as `pin` (sorted, including `pin`).
-pub(super) fn net_members(project: &CableProject, pin: PinRef) -> Vec<PinRef> {
+pub fn net_members(project: &CableProject, pin: PinRef) -> Vec<PinRef> {
     take_net(&mut connections(project), pin)
 }
 

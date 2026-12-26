@@ -2,6 +2,7 @@
 use super::*;
 use oneyaml::{Patch, PatchOp};
 
+mod components;
 mod wiring;
 
 const MAX_OPERATIONS: usize = 4096;
@@ -21,6 +22,11 @@ pub enum Edit {
         pin: usize,
         label: String,
     },
+    WireLabel {
+        cable: usize,
+        wire: usize,
+        label: String,
+    },
     WireColor {
         cable: usize,
         wire: usize,
@@ -35,6 +41,7 @@ pub enum Edit {
 pub struct Editable {
     source: String,
     harness: Harness,
+    attributes: Value,
 }
 impl Editable {
     /// Parses a source revision using the same limits and semantics as previews.
@@ -42,9 +49,11 @@ impl Editable {
     /// # Errors
     /// Returns the syntax, budget and circuit errors reported by [`super::parse`].
     pub fn parse(source: &str) -> Result<Self, String> {
-        let harness = super::parse(source)?;
+        let (_, attributes) = document(source)?;
+        let harness = model(&attributes)?;
         Ok(Self {
             source: source.into(),
+            attributes,
             harness,
         })
     }
@@ -91,13 +100,7 @@ impl Editable {
         if yaml.to_string() != current {
             return Err("This YAML cannot be edited losslessly; use the source editor".into());
         }
-        let mut plan = Plan {
-            value,
-            changes: Changes {
-                ops: Vec::new(),
-                bytes: 0,
-            },
-        };
+        let mut plan = Plan::new(value);
         let mut intended = self.harness.clone();
         let target = self.target(edit, &mut intended, &mut plan)?;
         if intended == self.harness {
@@ -135,9 +138,7 @@ impl Editable {
                 pin,
                 label,
             } => {
-                if label.len() > 1024 || label.contains('\0') {
-                    return Err("Pin labels must fit 1 KiB and contain no NUL".into());
-                }
+                validate_label(&label)?;
                 let owner = self
                     .harness
                     .connectors
@@ -152,6 +153,22 @@ impl Editable {
                     .collect();
                 plan.item("connectors", &owner.name, "pinlabels", pin, &labels[..=pin])?;
                 Ok(Target::Pin(owner, intended.connectors[connector].clone()))
+            }
+            Edit::WireLabel { cable, wire, label } => {
+                validate_label(&label)?;
+                let owner = self.harness.cables.get(cable).ok_or("Unknown cable")?;
+                let updated = &mut intended.cables[cable];
+                updated
+                    .wires
+                    .get_mut(wire)
+                    .ok_or("Unknown cable wire")?
+                    .label = Some(label);
+                let values = updated.wires[..=wire]
+                    .iter()
+                    .map(|w| optional(&w.label))
+                    .collect::<Vec<_>>();
+                plan.item("cables", &owner.name, "wirelabels", wire, &values)?;
+                Ok(Target::Wire(owner, updated.clone()))
             }
             Edit::WireColor { cable, wire, color } => {
                 if let Some(color) = &color {
@@ -172,6 +189,13 @@ impl Editable {
             }
         }
     }
+}
+
+fn validate_label(label: &str) -> Result<(), String> {
+    if label.len() > 1024 || label.contains('\0') {
+        return Err("Terminal labels must fit 1 KiB and contain no NUL".into());
+    }
+    Ok(())
 }
 
 enum Target<'a> {
@@ -221,6 +245,16 @@ struct Changes {
     bytes: usize,
 }
 impl Plan {
+    fn new(value: Value) -> Self {
+        Self {
+            value,
+            changes: Changes {
+                ops: Vec::new(),
+                bytes: 0,
+            },
+        }
+    }
+
     fn item(
         &mut self,
         section: &str,

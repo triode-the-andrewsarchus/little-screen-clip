@@ -13,13 +13,7 @@ pub(super) fn apply(snapshot: &Editable, current: &str, edit: Edit) -> Result<St
     }
     let before_comments = comments(&yaml)?;
     let mut expected = snapshot.harness.clone();
-    let mut plan = Plan {
-        value,
-        changes: Changes {
-            ops: Vec::new(),
-            bytes: 0,
-        },
-    };
+    let mut plan = Plan::new(value);
     let split = match edit {
         Edit::Connect { from, to } => {
             if !connect(&mut plan, &mut expected, from, to)? {
@@ -188,7 +182,7 @@ fn failure(error: impl std::fmt::Display) -> String {
     format!("{SOURCE_EDIT}: {error}")
 }
 
-fn comments(yaml: &Document) -> Result<Vec<String>, String> {
+pub(super) fn comments(yaml: &Document) -> Result<Vec<String>, String> {
     let mut result: Vec<_> = yaml
         .explain_comments()
         .map_err(failure)?
@@ -266,7 +260,7 @@ fn sets_mut(value: &mut Value) -> Result<&mut Sequence, String> {
         .and_then(Value::as_sequence_mut)
         .ok_or_else(|| SOURCE_EDIT.into())
 }
-fn append(plan: &mut Plan, items: Vec<Value>) -> Result<(), String> {
+pub(super) fn append(plan: &mut Plan, items: Vec<Value>) -> Result<(), String> {
     let sets = sets_mut(&mut plan.value)?;
     if sets.len() >= 1024 {
         return Err("Wiring edit exceeds the connection-set budget".into());

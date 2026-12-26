@@ -1,14 +1,13 @@
 //! Physical dual-face vector connector renderer for Inspector, Cable Builder, and Continuity Checklist.
 
-use super::model::{
+use clip_harness::model::{
     ConnectorDef, DisplayOutline, Gender, GenderLabels, OutlineKind, PinProfile, PinShape,
     ViewFace, mirror_x,
 };
-use crate::tools::view;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 #[derive(Clone, Debug)]
-pub(super) struct RenderOptions {
+pub struct RenderOptions {
     pub gender: Gender,
     pub face: ViewFace,
     pub selected_pin: Option<usize>,
@@ -37,7 +36,7 @@ impl Default for RenderOptions {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PinHit {
+pub struct PinHit {
     pub pin: usize,
     pub center: Pos2,
     pub hit_radius: f32,
@@ -61,7 +60,7 @@ fn theme(ui: &Ui, emphasized: bool) -> CardTheme {
     let accent = ui.visuals().selection.bg_fill;
     CardTheme {
         dark,
-        card_bg: view::plot_bg(ui),
+        card_bg: ui.visuals().extreme_bg_color,
         card_border: if emphasized {
             accent
         } else {
@@ -90,7 +89,7 @@ fn theme(ui: &Ui, emphasized: bool) -> CardTheme {
 
 const CONTACT_RADIUS_FRACTION: f32 = 0.34;
 
-pub(super) fn draw_connector(
+pub fn draw_connector(
     ui: &Ui,
     rect: Rect,
     def: &ConnectorDef,
@@ -132,7 +131,7 @@ pub(super) fn draw_connector(
     };
     let shell_rect = Rect::from_center_size(avail.center(), vec2(body_w * 0.94, body_h * 0.89));
     let socket = match def.gender_labels {
-        GenderLabels::HEADER => opts.gender == Gender::Plug,
+        GenderLabels::HEADER | GenderLabels::INLINE => opts.gender == Gender::Plug,
         _ => opts.gender == Gender::Receptacle,
     };
     let rear = opts.face == ViewFace::Solder;
@@ -143,6 +142,85 @@ pub(super) fn draw_connector(
 
     draw_shell(&p, shell_rect, def, x_sign, socket, th);
 
+    let (coords, pin_r) = contact_layout(def, pin_area, x_sign);
+    let mut labels = Vec::new();
+    let mut hits = Vec::with_capacity(def.pins.len());
+    for (idx, (&pin_geom, &pos)) in def.pins.iter().zip(&coords).enumerate() {
+        let sig = &profile.signals[idx];
+        let mut role_col = sig.role.color(th.dark);
+        let active = opts.paint_highlight(&p, idx, pos, pin_r, th);
+        let dim = opts.dim_unhighlighted && !active;
+        if dim {
+            role_col = role_col.gamma_multiply(0.35);
+        }
+
+        draw_pin_shape(
+            &p,
+            pos,
+            pin_r,
+            PinPaint {
+                shape: pin_geom.shape,
+                fill: role_col,
+                socket,
+                rear,
+                x_sign,
+                active,
+                th,
+            },
+        );
+
+        if opts.show_pin_labels {
+            labels.push((idx, active, dim));
+        }
+
+        hits.push(PinHit {
+            pin: idx,
+            center: pos,
+            hit_radius: (pin_r + 5.0).max(8.0),
+        });
+    }
+
+    if opts.show_pin_labels {
+        draw_numbers(&p, avail, def, th, &coords, labels, pin_r);
+    }
+    hits
+}
+
+impl RenderOptions {
+    /// A selected contact takes priority over its cable or checklist color.
+    fn paint_highlight(
+        &self,
+        p: &egui::Painter,
+        idx: usize,
+        pos: Pos2,
+        radius: f32,
+        th: CardTheme,
+    ) -> bool {
+        if self.selected_pin == Some(idx) {
+            p.circle(
+                pos,
+                radius + 5.5,
+                th.accent.gamma_multiply(0.24),
+                Stroke::new(2.4, th.accent),
+            );
+        } else if let Some(&(_, color)) = self.highlighted_pins.iter().find(|(pin, _)| *pin == idx)
+        {
+            p.circle(
+                pos,
+                radius + 4.5,
+                color.gamma_multiply(0.22),
+                Stroke::new(2.2, color),
+            );
+        } else if self.hovered_pin == Some(idx) {
+            p.circle_stroke(pos, radius + 4., Stroke::new(1.8, th.text));
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+fn contact_layout(def: &ConnectorDef, pin_area: Rect, x_sign: f32) -> (Vec<Pos2>, f32) {
     // Screen positions for every pin
     let coords: Vec<Pos2> = def
         .pins
@@ -167,73 +245,7 @@ pub(super) fn draw_connector(
         }
     }
     let pin_r = (min_dist * CONTACT_RADIUS_FRACTION).clamp(1.25, 14.0);
-    let mut labels = Vec::new();
-    let mut hits = Vec::with_capacity(def.pins.len());
-    for (idx, (&pin_geom, &pos)) in def.pins.iter().zip(&coords).enumerate() {
-        let sig = &profile.signals[idx];
-        let mut role_col = sig.role.color(th.dark);
-        let highlight = opts
-            .highlighted_pins
-            .iter()
-            .find(|(hi, _)| *hi == idx)
-            .map(|(_, c)| *c);
-        let is_selected = opts.selected_pin == Some(idx);
-        let is_hovered = opts.hovered_pin == Some(idx);
-        let active = is_selected || is_hovered || highlight.is_some();
-
-        if opts.dim_unhighlighted && !active {
-            role_col = role_col.gamma_multiply(0.35);
-        }
-
-        // Outer glow / ring for selected, hovered, or active checklist/cable pins
-        if is_selected {
-            p.circle(
-                pos,
-                pin_r + 5.5,
-                th.accent.gamma_multiply(0.24),
-                Stroke::new(2.4, th.accent),
-            );
-        } else if let Some(hc) = highlight {
-            p.circle(
-                pos,
-                pin_r + 4.5,
-                hc.gamma_multiply(0.22),
-                Stroke::new(2.2, hc),
-            );
-        } else if is_hovered {
-            p.circle_stroke(pos, pin_r + 4.0, Stroke::new(1.8, th.text));
-        }
-
-        draw_pin_shape(
-            &p,
-            pos,
-            pin_r,
-            PinPaint {
-                shape: pin_geom.shape,
-                fill: role_col,
-                socket,
-                rear,
-                x_sign,
-                active,
-                th,
-            },
-        );
-
-        if opts.show_pin_labels {
-            labels.push((idx, active, opts.dim_unhighlighted && !active));
-        }
-
-        hits.push(PinHit {
-            pin: idx,
-            center: pos,
-            hit_radius: (pin_r + 5.0).max(8.0),
-        });
-    }
-
-    if opts.show_pin_labels {
-        draw_numbers(&p, avail, def, th, &coords, labels, pin_r);
-    }
-    hits
+    (coords, pin_r)
 }
 
 fn card_labels(
@@ -245,6 +257,7 @@ fn card_labels(
     th: CardTheme,
 ) {
     let side = match (def.gender_labels, opts.gender) {
+        (GenderLabels::INLINE, gender) => def.gender_labels.label(gender),
         (GenderLabels::HEADER, Gender::Plug) => "Cable plug",
         (GenderLabels::HEADER, Gender::Receptacle) => "Board header",
         (GenderLabels::CARD, Gender::Plug) => "Card",
@@ -977,7 +990,7 @@ fn display_shell(
 
 #[test]
 fn usb_c_shows_all_contact_numbers_at_normal_card_size() {
-    let def = super::catalog::find_connector("usb_c").unwrap();
+    let def = clip_harness::catalog::find_connector("usb_c").unwrap();
     let out = clip_ui::test_support::run_frame(
         &egui::Context::default(),
         egui::RawInput::default(),

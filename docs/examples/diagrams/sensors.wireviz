@@ -1,0 +1,17 @@
+# Illustrative loom. Each splice is an explicit one-terminal junction.
+connectors:
+  ECU: {pincount: 4, pinlabels: [Feed, Common, Left, Right]}
+  S1: {type: Splice, pincount: 1, pinlabels: [Feed]}
+  S2: {type: Splice, pincount: 1, pinlabels: [Common]}
+  LEFT: {pincount: 3, pinlabels: [Feed, Common, Data]}
+  RIGHT: {pincount: 3, pinlabels: [Feed, Common, Data]}
+cables:
+  TRUNK: {colors: [RD, BK], wirelabels: [Feed, Common]}
+  A: {category: bundle, colors: [RD, BK, GN]}
+  B: {category: bundle, colors: [RD, BK, BU]}
+connections:
+  - [{ECU: [1, 2]}, {TRUNK: [1, 2]}, [S1, S2]]
+  - [[S1, S2], {A: [1, 2]}, {LEFT: [1, 2]}]
+  - [[S1, S2], {B: [1, 2]}, {RIGHT: [1, 2]}]
+  - [{ECU: 3}, {A: 3}, {LEFT: 3}]
+  - [{ECU: 4}, {B: 3}, {RIGHT: 3}]

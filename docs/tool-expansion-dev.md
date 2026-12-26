@@ -84,7 +84,7 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 | Hardware | Physical keyboard layout and simultaneous key testing | Implemented | Synthetic | Reviewed |
 | Hardware | Webcam discovery, preview and still capture | Implemented | Real enumeration, synthetic pictures | Reviewed |
 | Hardware | HackRF RX, click tuning, spectrum, waterfall and six demodulators | Implemented | Live RF and synthetic IQ | Reviewed |
-| Hardware | Pinout bench, connector faces, cable wiring and manual continuity log | Implemented | Synthetic | Reviewed |
+| Hardware | Harness Maker, part reference, WireViz design, cut lists, materials and manual test plans | Implemented | Synthetic | Reviewed |
 | Distribution | Prosodic and GPL compatibility review | Documented | Reviewed | — |
 | Distribution | External tools, optional models and offline setup | Documented | Reviewed | — |
 

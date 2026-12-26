@@ -6,7 +6,7 @@ mod radio;
 mod stream;
 
 use egui::Ui;
-pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam", "HackRF", "Pinout bench"];
+pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam", "HackRF", "Harness Maker"];
 
 #[derive(Default)]
 pub(super) struct State {
@@ -25,6 +25,7 @@ impl State {
     }
 
     pub fn suspend(&mut self) {
+        self.pinout.suspend();
         self.keyboard.stop();
         self.camera.stop();
         self.radio.stop();

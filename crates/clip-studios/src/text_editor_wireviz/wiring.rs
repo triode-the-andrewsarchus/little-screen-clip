@@ -47,14 +47,20 @@ impl WireEditor {
             && let Some(drag) = self.drag.take()
             && let Some(to) = hover
             && drag.from != to
-            && compatible(drag.from, to)
         {
-            self.queue(Edit::Connect {
-                from: drag.from,
-                to,
-            });
+            self.terminate(drag.from, to);
         }
         pointer
+    }
+    fn terminate(&mut self, from: Endpoint, to: Endpoint) {
+        if compatible(from, to) {
+            self.queue(Edit::Connect { from, to });
+        } else if self.designer.active
+            && matches!((from, to), (Endpoint::Pin { .. }, Endpoint::Pin { .. }))
+        {
+            self.designer.camera.fitted = false;
+            self.queue(Change::Jumper { from, to });
+        }
     }
 
     pub(super) fn paint_drag(

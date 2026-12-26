@@ -10,6 +10,7 @@ license.workspace = true
 test-support = ["little-clip-core/test-support"]
 
 [dependencies]
+clip-harness = { path = "../clip-harness" }
 clip-inference = { path = "../clip-inference" }
 clip-diagrams = { path = "../clip-diagrams" }
 rustix.workspace = true

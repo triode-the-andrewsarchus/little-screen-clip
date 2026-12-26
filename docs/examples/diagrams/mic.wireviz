@@ -1,0 +1,16 @@
+# Workshop example. The screen is a separate cable conductor.
+connectors:
+  J1: {type: XLR-3 socket, pincount: 3, pinlabels: [Shield, Hot, Cold]}
+  J2: {type: XLR-3 plug, pincount: 3, pinlabels: [Shield, Hot, Cold]}
+cables:
+  W1:
+    wirecount: 2
+    colors: [RD, WH]
+    wirelabels: [Hot, Cold]
+    shield: true
+    length: 2
+    length_unit: m
+connections:
+  - - J1: [2, 3, 1]
+    - W1: [1, 2, s]
+    - J2: [2, 3, 1]

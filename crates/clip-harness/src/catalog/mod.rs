@@ -2,6 +2,7 @@
 
 mod audio;
 mod display;
+mod field;
 mod memory_cards;
 mod pc_power_storage;
 mod serial_debug;
@@ -36,7 +37,7 @@ const fn s(
     }
 }
 
-pub(super) fn connectors() -> &'static [ConnectorDef] {
+pub fn connectors() -> &'static [ConnectorDef] {
     static ALL: LazyLock<Vec<ConnectorDef>> = LazyLock::new(|| {
         let mut all = Vec::new();
         for group in [
@@ -46,6 +47,7 @@ pub(super) fn connectors() -> &'static [ConnectorDef] {
             pc_power_storage::CONNECTORS,
             display::CONNECTORS,
             memory_cards::CONNECTORS,
+            field::CONNECTORS,
         ] {
             all.extend_from_slice(group);
         }
@@ -54,7 +56,7 @@ pub(super) fn connectors() -> &'static [ConnectorDef] {
     &ALL
 }
 
-pub(super) fn find_connector(id: &str) -> Option<&'static ConnectorDef> {
+pub fn find_connector(id: &str) -> Option<&'static ConnectorDef> {
     connectors().iter().find(|c| c.id == id)
 }
 
@@ -82,7 +84,7 @@ fn wire(
     }
 }
 
-pub(super) fn default_cable_project() -> CableProject {
+pub fn default_cable_project() -> CableProject {
     trs_insert_y_cable()
 }
 
@@ -121,7 +123,7 @@ fn trs_insert_y_cable() -> CableProject {
     }
 }
 
-pub(super) fn cable_presets() -> &'static [CableProject] {
+pub fn cable_presets() -> &'static [CableProject] {
     static PRESETS: LazyLock<Vec<CableProject>> = LazyLock::new(build_presets);
     &PRESETS
 }

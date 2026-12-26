@@ -15,33 +15,37 @@ use little_clip_core::{
     palette::AppPalette,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use clip_harness::{
+    layout::Drawing,
+    project::{Build, Change},
+    report::Report,
+};
 mod canvas;
+mod designer;
 mod wiring;
 
 struct Model {
     editable: Editable,
-    neighbors: HashMap<Endpoint, Vec<Endpoint>>,
+    build: Build,
+    report: Report,
+    drawing: Drawing,
 }
 impl Model {
     fn parse(source: &str) -> Result<Self, String> {
         let editable = Editable::parse(source)?;
-        let mut neighbors: HashMap<_, Vec<_>> = HashMap::new();
-        for link in &editable.harness().links {
-            if matches!(link.kind, LinkKind::ConnectorMating(_)) {
-                continue;
-            }
-            let [a, b] = link.endpoints;
-            neighbors.entry(a).or_default().push(b);
-            neighbors.entry(b).or_default().push(a);
-        }
+        let build = Build::read(source, &editable)?;
+        let report = Report::new(editable.harness(), &build);
+        let drawing = Drawing::new(editable.harness(), &build, &Default::default());
         Ok(Self {
             editable,
-            neighbors,
+            build,
+            report,
+            drawing,
         })
     }
 }
@@ -57,7 +61,7 @@ struct TerminalDrag {
 }
 
 struct Request {
-    edit: Edit,
+    edit: Change,
     started: Instant,
 }
 
@@ -79,6 +83,7 @@ pub(crate) struct WireEditor {
     label: String,
     color: String,
     show_source: bool,
+    designer: designer::Designer,
 }
 impl WireEditor {
     pub(crate) fn busy(&self) -> bool {
@@ -89,6 +94,7 @@ impl WireEditor {
     }
     pub(crate) fn suspend(&mut self) {
         self.drag = None;
+        self.designer.cancel();
         if !self.busy() {
             self.pending = None;
         }
@@ -107,6 +113,7 @@ impl WireEditor {
                 self.model_stale = self.model.is_some();
                 self.source = Some(Arc::from(source));
             }
+            self.designer.reset();
             self.selected = None;
             self.drag = None;
             self.connected.clear();
@@ -138,6 +145,13 @@ impl WireEditor {
                     self.parse_error = None;
                     if update.publish {
                         self.edit_error = None;
+                    }
+                    self.designer.changed();
+                    if !self.model.as_ref().is_some_and(|m| {
+                        self.selected
+                            .is_some_and(|e| m.report.names.contains_key(&e))
+                    }) {
+                        self.selected = None;
                     }
                     self.select(self.selected);
                     ctx.request_repaint();
@@ -217,7 +231,7 @@ impl WireEditor {
         ));
     }
 
-    fn queue(&mut self, edit: Edit) {
+    fn queue(&mut self, edit: impl Into<Change>) {
         if self.busy()
             || self.pending.is_some()
             || self.model.is_none()
@@ -230,7 +244,7 @@ impl WireEditor {
         self.edit_error = None;
         self.retry = None;
         self.request = Some(Request {
-            edit,
+            edit: edit.into(),
             started: Instant::now(),
         });
         self.start_edit();
@@ -238,6 +252,18 @@ impl WireEditor {
 
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
         ui.horizontal_wrapped(|ui| {
+            if self.designer.active {
+                ui.strong("Harness Maker");
+                if ui.button("WireViz preview").clicked() {
+                    self.designer.active = false;
+                    self.designer.cancel();
+                    self.drag = None;
+                }
+                if ui.checkbox(&mut self.show_source, "Source").changed() {
+                    self.designer.camera.fitted = false;
+                }
+                return;
+            }
             ui.strong("Harness explorer");
             if ui
                 .add(ButtonRole::Secondary.button("Fit", palette).compact())
@@ -260,7 +286,18 @@ impl WireEditor {
                     egui::RichText::new(format!("{:.0}%", self.camera.zoom_percent())).monospace(),
                 ),
             );
-            ui.small("Select to trace · drag a pin to a conductor to connect · middle-drag to pan");
+            if ui
+                .add(
+                    ButtonRole::Secondary
+                        .button("Harness Maker", palette)
+                        .compact(),
+                )
+                .clicked()
+            {
+                self.designer.active = true;
+                self.drag = None;
+            }
+            ui.small("Select to trace · drag pin to core · middle-drag to pan");
         });
         self.show_source
     }
@@ -273,6 +310,10 @@ impl WireEditor {
         palette: &AppPalette,
     ) {
         self.prepare(ui, source);
+        if self.designer.active {
+            self.workshop(ui, palette);
+            return;
+        }
         let frame = preview.native_frame(ui, Format::Wireviz, source);
         let ready = frame.as_ref().is_some_and(|f| f.fresh)
             && self.model.is_some()
@@ -340,6 +381,10 @@ impl WireEditor {
                 cable,
                 conductor: Conductor::Wire(wire),
             }) => {
+                self.label = harness.cables[cable].wires[wire]
+                    .label
+                    .clone()
+                    .unwrap_or_default();
                 self.color = harness
                     .cables
                     .get(cable)
@@ -349,19 +394,18 @@ impl WireEditor {
             }
             _ => (),
         }
-        let mut pending: Vec<_> = endpoint.into_iter().collect();
-        while let Some(endpoint) = pending.pop() {
-            if self.connected.insert(endpoint)
-                && let Some(neighbors) = model.neighbors.get(&endpoint)
-            {
-                pending.extend(neighbors);
-            }
+        if let Some(e) = endpoint {
+            self.connected = model.report.trace(e);
         }
     }
 }
 
-fn edit_source(model: Arc<Model>, source: Arc<str>, edit: Edit) -> Result<Update, String> {
-    let output = model.editable.apply(&source, edit)?;
+fn edit_source(
+    model: Arc<Model>,
+    source: Arc<str>,
+    edit: impl Into<Change>,
+) -> Result<Update, String> {
+    let output = edit.into().apply(&model.editable, &source, &model.build)?;
     let publish = output != source.as_ref();
     let source = Arc::from(output);
     let model = Arc::new(Model::parse(&source)?);
@@ -397,7 +441,7 @@ pub(crate) fn delayed_edit(
             source: Some(source),
             model: Some(model),
             request: Some(Request {
-                edit,
+                edit: edit.into(),
                 started: Instant::now(),
             }),
             pending: Some(pending),

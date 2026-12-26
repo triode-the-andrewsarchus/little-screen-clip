@@ -131,16 +131,7 @@ impl WireEditor {
         ui.separator();
         let mut edit = match target {
             Endpoint::Pin { connector, pin } => {
-                ui.label("Pin label");
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.label)
-                        .id_salt("harness_pin_label")
-                        .desired_width(ui.available_width()),
-                );
-                let apply = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                (ui.add(ButtonRole::Secondary.button("Apply label", palette))
-                    .clicked()
-                    || apply)
+                self.label_editor(ui, palette, "Pin label")
                     .then(|| Edit::PinLabel {
                         connector,
                         pin,
@@ -150,7 +141,17 @@ impl WireEditor {
             Endpoint::Cable {
                 cable,
                 conductor: Conductor::Wire(wire),
-            } => self.color_editor(ui, palette, cable, wire),
+            } => {
+                if self.designer.active && self.label_editor(ui, palette, "Wire label") {
+                    Some(Edit::WireLabel {
+                        cable,
+                        wire,
+                        label: self.label.clone(),
+                    })
+                } else {
+                    self.color_editor(ui, palette, cable, wire)
+                }
+            }
             Endpoint::Cable {
                 conductor: Conductor::Shield,
                 ..
@@ -186,6 +187,19 @@ impl WireEditor {
             ui.small(format!("…and {} more", connected.len() - 12));
         }
         edit
+    }
+
+    fn label_editor(&mut self, ui: &mut egui::Ui, palette: &AppPalette, title: &str) -> bool {
+        ui.label(title);
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.label)
+                .id_salt(title)
+                .desired_width(ui.available_width()),
+        );
+        let apply = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add(ButtonRole::Secondary.button("Apply label", palette))
+            .clicked()
+            || apply
     }
 
     fn color_editor(

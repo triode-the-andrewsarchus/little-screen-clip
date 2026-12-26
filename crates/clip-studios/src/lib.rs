@@ -24,6 +24,7 @@ pub mod conversion_decode_worker;
 pub mod desktop_ipc;
 pub mod diff_view;
 pub use little_clip_core::file_source;
+pub mod harness;
 pub mod image_preview;
 pub mod midi_view;
 pub mod model3d_view;

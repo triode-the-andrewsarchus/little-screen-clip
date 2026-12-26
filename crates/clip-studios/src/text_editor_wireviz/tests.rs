@@ -212,7 +212,7 @@ fn terminal_drag_submits_one_typed_connection_only_on_valid_release() {
     gesture_frame(&ctx, &mut editor, vec![pointer(false)], Some(to));
     assert!(editor.drag.is_none());
     assert!(
-        matches!(editor.request.as_ref().map(|request| &request.edit), Some(Edit::Connect { from: a, to: b }) if *a == from && *b == to)
+        matches!(editor.request.as_ref().map(|request| &request.edit), Some(Change::Native(Edit::Connect { from: a, to: b })) if *a == from && *b == to)
     );
 }
 
@@ -269,4 +269,32 @@ fn changing_model_snapshot_cancels_an_in_progress_drag() {
     );
     assert!(editor.drag.is_none());
     assert!(!editor.busy());
+}
+
+#[test]
+fn designer_pin_drag_is_one_project_transaction() {
+    let ctx = egui::Context::default();
+    let source: Arc<str> = clip_harness::examples::example(0).into();
+    let mut editor = WireEditor {
+        source: Some(source.clone()),
+        model: Some(Arc::new(Model::parse(&source).unwrap())),
+        ..Default::default()
+    };
+    editor.designer.active = true;
+    let from = Endpoint::Pin {
+        connector: 0,
+        pin: 1,
+    };
+    let to = Endpoint::Pin {
+        connector: 1,
+        pin: 2,
+    };
+    gesture_frame(&ctx, &mut editor, vec![pointer(true)], Some(from));
+    gesture_frame(&ctx, &mut editor, vec![pointer(false)], Some(to));
+    let change = editor.request.as_ref().unwrap().edit.clone();
+    let update = edit_source(editor.model.clone().unwrap(), source, change).unwrap();
+    assert!(update.publish);
+    assert!(update.model.report.trace(from).contains(&to));
+    assert_eq!(update.model.report.cuts.rows.len(), 2);
+    assert_eq!(update.model.report.wiring.rows.len(), 4);
 }

@@ -13,6 +13,7 @@ optics-screenshots = ["egui_kittest/wgpu"]
 optics-cuda = ["clip-optics/cuda-fft"]
 
 [dependencies]
+clip-harness = { path = "../clip-harness" }
 clip-docs = { path = "../clip-docs", optional = true }
 rtrb = "0.3.6"
 libm = "0.2"

@@ -20,19 +20,40 @@ The panel is a receive-only radio. Select the input, tune the center frequency a
 
 ![HackRF in the Hardware section](screen:tool-hackrf)
 
-## Pinout bench
+## Harness Maker
 
-Use **Ctrl+K** and search for **Pinout bench**. This is a visual reference and a manual test log. It does not connect to a device or measure continuity.
+Use **Ctrl+K** and search for **Harness Maker** or **pinout**. In Files, open a WireViz document in the Wiring editor and choose **Harness Maker**. **WireViz preview** switches back to the existing rendered diagram. Both views edit the same source.
+
+![Design a microphone cable in Harness Maker](screen:tool-harness-maker)
+
+### Start a project
+
+Try the XLR microphone, TRS insert, sensor loom or peripheral power under **New / examples**. **New terminal** starts with one terminal you can wire or remove after placing another part. **Open** reads a copy from an absolute path. To save changes in place, use Files. In Workbench use **Export** and save **project.wireviz** before closing.
+
+1. In **Design**, choose **+ Parts**. Search by connector or part number. Select a side, signal profile and, when offered, a manufacturer combination. Check its data sheet for the exact variant, keying and compatible contacts. Generic outlines are illustrative. They carry no electrical rating.
+2. Give the component a unique ID and choose **Place on canvas**. Add a cable with individual conductors, a shield or a bundle. A splice is a single shared terminal. Use **Custom** for a numbered connector and save reusable parts under **Properties** in project favorites.
+3. Drag between a pin and a conductor to terminate it. Drag between pins to add a one-core jumper. Click a row or wire to trace its network. **Inspect** edits labels and colors and disconnects individual links. Disconnect all leads before removing a part in **Properties**.
+4. Drag a heading to move a block. Zoom with the wheel and pan with the middle button. **Fit** frames the drawing, **Align** snaps positions to a grid and **Auto layout** clears manual positions. **Bundle** folds the cable rows for an overview. Workbench supports **Undo** and **Redo** across source and design changes.
+
+### Review and build
+
+**Wiring** lists the terminations. Select a conductor, choose the starting pin and set **Count** to terminate consecutive cores in a single edit. **Connectors** shows the mating face and rear for a bound part. For imported connectors, select **Properties** and **Bind a different housing**. Select a pin and use **Properties** to override its electrical role, including on custom parts. Check cavity IDs, particularly when an imported ID has leading zeros.
+
+Use **Properties** to set a branch, run length, extra allowance, AWG, strip length, part numbers, accessories and tooling notes. Choose **Apply properties**. **Assembly** lists cuts in millimetres and label text. A cut uses the run plus the allowance. A bundle needs one piece per core. **Materials** totals the selected items by description, manufacturer and part number. Check stock, unassigned contacts and any extra items in the original document before ordering.
+
+**Checks** links findings back to the design. It uses assigned profiles for electrical checks. It cannot infer the intended pinout from arbitrary signal labels or certify a build. **Test** is a manual record. On a disconnected, unpowered assembly, follow each pair for continuity within a network and isolation between networks. Above 64 networks, isolation samples adjacent networks only. A changed circuit makes old results stale. Export the old run before logging a new one.
+
+**Export** in Workbench offers the project, plain WireViz, SVG and PDF assembly drawings, a printable label sheet and CSV tables. **Source** shows the YAML. Keep the first `# clip-harness-v1` comment to retain workshop details including locations, part bindings, favorites and test records. Plain WireViz omits that comment. Some advanced YAML constructs can only be edited in Source.
 
 ### Compare connector faces
 
-Search for a connector and choose the profile that matches your equipment. Select the plug or socket, then hover a contact to locate it on both faces. Click to keep its signal, role and notes visible. Switching to the rear view reverses the pin order. Phone plugs and jacks use a side schematic. The diagrams show contact positions and are not dimensioned assembly drawings.
+In **Pinout reference**, search for a connector and choose the profile that matches your equipment. Select the plug or socket, then hover a contact to locate it on both faces. Click to keep its signal, role and notes visible. Switching to the rear view reverses the pin order. Phone plugs and jacks use a side schematic. The diagrams show contact positions and are not dimensioned assembly drawings.
 
-![Compare the mating face and rear of a connector](screen:tool-pinout-bench)
+Use **Open in Harness** from **Quick cable** to bring the endpoints and wires into a new project. Check any shield flags and specify the actual shield terminations. The existing saved cable and quick test remain available.
 
 ### Build a cable
 
-Choose **Build cable with this** or open **Cable Builder** and select a preset. The default insert cable has one TRS plug and two TS plugs. A, B and C identify the ends. For example, the wire from **A·R** to **C·T** connects the ring on A to the tip on C.
+Choose **Build cable with this** or open **Quick cable** and select a preset. The default insert cable has one TRS plug and two TS plugs. A, B and C identify the ends. For example, the wire from **A·R** to **C·T** connects the ring on A to the tip on C.
 
 - Hover a wire to highlight its two contacts. Click the wire to edit its label, color or shielding. A small circle on the line marks shielding.
 - Click two contacts or drag between them to add a wire. Right-click to cancel. Use **Undo** to restore an earlier edit.
@@ -41,6 +62,6 @@ Choose **Build cable with this** or open **Cable Builder** and select a preset. 
 
 ### Record a continuity check
 
-Open **Continuity Checklist** and follow the highlighted pair for each wire. Additional highlighted contacts share the same connection. Record **Pass**, **Open** or **Short** and add any notes. Copy the test report before changing the wiring, connector, profile or gender. These changes start a fresh checklist.
+Open **Quick test** and follow the highlighted pair for each wire. Additional highlighted contacts share the same connection. Record **Pass**, **Open** or **Short** and add any notes. Copy the test report before changing the wiring, connector, profile or gender. These changes start a fresh checklist.
 
 Check the actual connector documentation for your equipment. The built-in checks flag some wiring conflicts and cannot certify a cable.

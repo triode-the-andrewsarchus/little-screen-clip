@@ -954,9 +954,10 @@ impl Editor {
                 self.action_controls(ui, palette, syntax_format, source_id);
             });
         }
-        if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
-            self.request_save();
-        }
+        // A pointer release and Ctrl+S can arrive in one frame. Reserve the
+        // shortcut now, then let the canvas submit its edit before saving.
+        let save_shortcut =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -970,6 +971,9 @@ impl Editor {
             self.diagram_ui(ui, palette, *format, preview, source_id);
         } else {
             self.source_ui(ui, palette, syntax_format, source_id);
+        }
+        if save_shortcut {
+            self.request_save();
         }
         if matches!(
             syntax_format,
