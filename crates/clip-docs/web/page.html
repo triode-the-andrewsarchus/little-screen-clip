@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title · Little Screen Clip</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="docs.css">
+  <script type="module" src="docs.js"></script>
+</head>
+<body class="$page">
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <a class="brand" href="screens.html"><span aria-hidden="true"></span>Little Screen Clip</a>
+    <a class="subtitle" href="index.html">File preview strips</a>
+    <button id="menu" aria-controls="sidebar" aria-expanded="false">Guides</button>
+  </header>
+  <aside id="sidebar">
+    <input id="guides" type="search" placeholder="Find a guide" aria-label="Find a guide" hidden>
+    <nav aria-label="Guides">$navigation</nav>
+    <p id="no-guides" hidden>No matching guides.</p>
+  </aside>
+  <main id="content">
+    <article>$article</article>
+  </main>
+  <template id="filter">
+    <div class="filter" role="search">
+      <input type="search" placeholder="Find a format or extension" aria-label="Find a format or extension">
+      <output></output>
+    </div>
+    <p id="empty" hidden>No matches. Try another file type or extension.</p>
+  </template>
+</body>
+</html>

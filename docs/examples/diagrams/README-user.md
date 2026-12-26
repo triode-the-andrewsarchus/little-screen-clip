@@ -7,6 +7,8 @@ tags: [Pikchr, SvgBob, Mermaid, Lini, Graphviz, D2, BPMN, WireViz]
 
 These diagrams also have standalone source files beside this document.
 
+![Mermaid flowchart in List view](strip:graphs)
+
 [Harness overview](harness-user.md) embeds the neighboring `harness.wireviz` example:
 quoted pin identities, reversed parallel wiring, striped conductors and a
 single-ended cable shield.

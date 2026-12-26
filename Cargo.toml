@@ -21,6 +21,7 @@ members = [
     "crates/clip-transfers",
     "crates/clip-similarity",
     "crates/clip-studios",
+    "crates/clip-docs",
     "crates/clip-search",
     "crates/clip-constellation",
     "crates/clip-geography",

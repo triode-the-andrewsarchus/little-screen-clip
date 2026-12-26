@@ -49,6 +49,8 @@ type RasterCacheKey = (u32, u32, Vec<[u8; 3]>);
 
 #[derive(Default)]
 pub(super) struct EntryPreviews {
+    #[cfg(feature = "docs")]
+    pub(super) system_example: Option<super::shelf::preview::Ready>,
     context: super::search::PreviewContext,
     cache: Previews,
     pub(super) multisample: super::multisample::Preview,
@@ -639,6 +641,11 @@ impl EntryPreviews {
         colors: crate::ui_appearance::WorkbenchColors,
         palette: &little_clip_core::palette::AppPalette,
     ) {
+        #[cfg(feature = "docs")]
+        if let Some(example) = &self.system_example {
+            super::system::show(ui, row, entry, columns, Some(example), colors, palette);
+            return;
+        }
         let id = self.identity(entry);
         self.listing(entry);
         if entry.system.is_some() {

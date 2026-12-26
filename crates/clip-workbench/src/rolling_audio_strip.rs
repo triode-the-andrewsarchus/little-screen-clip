@@ -790,6 +790,10 @@ impl RollingAudioStripState {
 }
 
 fn fetch_snapshot(cancel: &AtomicBool) -> Result<RollingSnapshot, String> {
+    #[cfg(feature = "docs")]
+    if let Some(path) = std::env::var_os("LITTLE_CLIP_DOC_SNAPSHOT") {
+        return read_snapshot(Path::new(&path), cancel);
+    }
     if cancel.load(Ordering::Acquire) {
         return Err("Rolling snapshot cancelled".into());
     }

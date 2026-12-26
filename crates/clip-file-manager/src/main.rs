@@ -13,6 +13,13 @@ fn main() -> Result<(), eframe::Error> {
     }
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    #[cfg(feature = "docs")]
+    if let Some(flag @ ("--internal-doc-screen" | "--internal-doc-strip")) =
+        first.as_deref().and_then(std::ffi::OsStr::to_str)
+    {
+        return clip_file_manager::file_manager::docs::run(flag, args)
+            .map_err(|error| eframe::Error::AppCreation(error.to_string().into()));
+    }
     if first
         .as_deref()
         .is_some_and(|arg| arg == "--help" || arg == "-h")

@@ -26,6 +26,15 @@ use std::{
 };
 
 const VERSION: u32 = 2;
+
+#[cfg(feature = "docs")]
+pub(in crate::file_manager) fn example_recipe(path: &Path) -> Result<Vec<u8>, String> {
+    let viewer = Viewer::load(path, super::Format::LogicCapture, &AtomicBool::new(false))?;
+    let mut recipe = Recipe::take(&viewer);
+    // The live viewer can only see this read-only fixture directory.
+    recipe.sources[0].path = "/Examples/clock.vcd".into();
+    serde_json::to_vec(&recipe).map_err(|e| e.to_string())
+}
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const EXTENSION: &str = "clip-analysis";
 

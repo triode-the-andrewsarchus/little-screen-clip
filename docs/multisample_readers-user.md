@@ -7,6 +7,8 @@ Velocity selects the matching recording and applies a quadratic amplitude curve,
 so a single-layer instrument still responds audibly. Escape, Space, navigation,
 hiding the row and studio entry stop inline audition.
 
+![Chromatic sample mapping in List view](strip:instruments)
+
 Mapping is the default inspector view, plotting key against velocity alongside a
 conventional piano reference. Harmony and Pads remain available; instrument-type
 hints do not override the default. The Keys view has been removed. Pads audition

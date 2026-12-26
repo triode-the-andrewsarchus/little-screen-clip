@@ -7,11 +7,13 @@ license.workspace = true
 default-run = "clip-workbench"
 
 [features]
+docs = ["dep:clip-docs"]
 ui-inspection = ["eframe/inspection"]
 optics-screenshots = ["egui_kittest/wgpu"]
 optics-cuda = ["clip-optics/cuda-fft"]
 
 [dependencies]
+clip-docs = { path = "../clip-docs", optional = true }
 rtrb = "0.3.6"
 libm = "0.2"
 nam-rs = "0.5.1"

@@ -45,6 +45,20 @@ impl DaemonMutation {
 
 impl WorkbenchApp {
     pub(crate) fn submit_daemon_mutation(&mut self, request: IpcRequest, kind: DaemonMutationKind) {
+        #[cfg(feature = "docs")]
+        if self.example {
+            match request {
+                IpcRequest::SwapSlots(from, to) => {
+                    Arc::make_mut(&mut self.state).swap_slots(from, to);
+                    self.dirty_mirror = true;
+                }
+                IpcRequest::SetAutoAction { enabled, .. } => {
+                    self.config.auto_actions.trim_link_tracking = enabled;
+                }
+                _ => self.set_status_message("Run this action in desktop Workbench"),
+            }
+            return;
+        }
         if self.daemon_mutation.is_none() {
             self.daemon_mutation = Some(DaemonMutation::submit(request, kind));
         }

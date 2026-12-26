@@ -46,3 +46,35 @@ build needs network access. Run build commands one at a time.
 From a Wayland or X11 session, use `./launch.sh ui` for the workbench or
 `./launch.sh files` for the file manager. The workbench starts the daemon
 automatically. Without a USB display it runs in virtual mode.
+
+## Preview the user guides
+
+Use the native setup above, rustup and Python with `venv` support.
+Install `bubblewrap`, `mesa`, `libglvnd` and `librsvg` on Arch, or
+`python3-venv`, `bubblewrap`, `libegl-dev`, `libegl-mesa0`, `libgl1-mesa-dri`
+and `librsvg2-bin` on Ubuntu. Screen examples require permission to run
+`bwrap` with user namespaces. Office previews also need LibreOffice.
+Match the `wasm-bindgen-cli` version to `wasm-bindgen` in `Cargo.lock`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked --bin wasm-bindgen
+python3 -m venv target/docs-venv
+target/docs-venv/bin/python -m pip install markdown-it-py 'Pillow>=11'
+target/docs-venv/bin/python scripts/build_docs.py
+python3 scripts/serve_docs.py
+```
+
+Open the [screen guide](http://127.0.0.1:8317/screens.html) or the
+[strip catalog](http://127.0.0.1:8317/). Click a screen to focus it and
+press Esc to return to the page. The local server runs the native controls
+with sample inputs. Full screens run without desktop services or hardware.
+Static hosting of `target/web-docs` shows the initial frames. Rebuild and
+restart after edits.
+
+In a `-user.md` guide, `[Audio](strip:audio)` links to the strip page and
+`![Waveform](strip:audio)` embeds the row. The [catalog](docs/File%20Manager/file-strips-user.md)
+defines the pages and their example IDs. Embed a screen with
+`![Photos](screen:files-masonry)`, `![Image studio](screen:viewer-raster)`
+or `![Bit math](screen:tool-bit-math)`. Run `target/docs-venv/bin/python scripts/test_build_docs.py`
+to check links and fixtures without a native build.

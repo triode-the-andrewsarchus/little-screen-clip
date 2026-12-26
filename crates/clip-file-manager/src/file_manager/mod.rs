@@ -13,6 +13,8 @@ mod container_preview;
 mod content;
 mod database;
 mod diagram_strip;
+#[cfg(feature = "docs")]
+pub mod docs;
 mod download_batch;
 use little_clip_core::file_format as document_format;
 mod ebook;

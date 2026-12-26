@@ -85,6 +85,8 @@ impl WorkbenchApp {
         };
 
         let mut app = Self {
+            #[cfg(feature = "docs")]
+            example: false,
             vector_runtime: None,
             state,
             state_rx,

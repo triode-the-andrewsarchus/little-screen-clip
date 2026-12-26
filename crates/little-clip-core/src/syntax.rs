@@ -873,6 +873,26 @@ mod tests {
     }
 
     #[test]
+    fn file_strip_guide_covers_registered_language_extensions() {
+        let names: std::collections::HashSet<_> =
+            include_str!("../../../docs/File Manager/file-strips-user.md")
+                .lines()
+                .filter(|line| line.starts_with('|'))
+                .filter_map(|line| line.split('|').nth(2))
+                .flat_map(str::split_whitespace)
+                .filter_map(|name| name.strip_prefix('.'))
+                .collect();
+        for spec in LANGUAGES {
+            for extension in spec.extensions {
+                assert!(
+                    names.contains(extension),
+                    "missing .{extension} in the strip guide"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn syntax_catalog_preserves_extension_and_fallback_aliases() {
         let mut extensions = std::collections::HashSet::new();
         for spec in LANGUAGES {

@@ -1775,6 +1775,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-docs"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "egui",
+ "egui_glow",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "clip-file-formats"
 version = "0.1.0"
 dependencies = [
@@ -1807,6 +1820,7 @@ dependencies = [
  "bzip2 0.6.1",
  "chrono",
  "clip-constellation",
+ "clip-docs",
  "clip-file-formats",
  "clip-geography",
  "clip-optics",
@@ -2100,6 +2114,7 @@ dependencies = [
  "cc",
  "chrono",
  "chrono-tz",
+ "clip-docs",
  "clip-kernels",
  "clip-optics",
  "clip-studios",

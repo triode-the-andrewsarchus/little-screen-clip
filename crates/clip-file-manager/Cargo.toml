@@ -6,9 +6,11 @@ authors.workspace = true
 license.workspace = true
 
 [features]
+docs = ["dep:clip-docs"]
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+clip-docs = { path = "../clip-docs", optional = true }
 clip-system = { path = "../clip-system", features = ["ui"] }
 clip-geography = { path = "../clip-geography" }
 clip-optics = { path = "../clip-optics", features = ["image-plates"] }

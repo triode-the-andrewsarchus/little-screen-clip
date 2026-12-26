@@ -19,6 +19,12 @@ re-export shared code for compatibility.
 - Share egui controls, tabs, fonts and appearance in `clip-ui`, viewer and
   editor sessions in `clip-studios`. Keep window, device and native dialog
   ownership with the host. Use the existing controls and Light/Dark palette.
+- The guides use native Files and workbench controls via their `docs`
+  features. `clip-docs` paints the egui output in WebAssembly. Use the
+  [README](README.md) embedding syntax in `-user.md`, sample inputs in
+  `scripts/doc_fixtures.py` and a [catalog row](docs/File%20Manager/file-strips-user.md)
+  for new strips. Keep full screens sandboxed. Check links and fixtures
+  with `scripts/test_build_docs.py` and build to verify tool coverage.
 - `little-clip-core` owns shared models, configuration, IPC types, file
   guards, jobs and media readers. `little-clip-ops` owns transformations and
   pipelines. Reuse the domain crates listed in [Cargo.toml](Cargo.toml)

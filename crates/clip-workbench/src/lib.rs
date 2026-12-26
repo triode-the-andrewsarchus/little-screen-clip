@@ -709,6 +709,8 @@ impl Drop for TextPreviewLoadJob {
 }
 
 struct WorkbenchApp {
+    #[cfg(feature = "docs")]
+    example: bool,
     vector_runtime: Option<clip_ui::vectors::Runtime>,
     state: Arc<SlotManager>,
     state_rx: Receiver<Result<Arc<SlotManager>, String>>,
@@ -1255,6 +1257,11 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
     }
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        #[cfg(feature = "docs")]
+        Some("--internal-doc-screen") => {
+            return tools::standalone::example(&args[2..])
+                .map_err(|error| eframe::Error::AppCreation(error.to_string().into()));
+        }
         Some("--tool") => return tools::standalone::run(&args[2..]),
         Some("--list-tools") => {
             tools::standalone::list();

@@ -189,6 +189,67 @@ pub(crate) fn list() {
     println!("data                       Data / All tabs");
 }
 
+/// Use the normal popup and tab routing with an in-memory clipboard. The
+/// documentation host runs this process in a private desktop-free namespace.
+#[cfg(feature = "docs")]
+pub(crate) fn example(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [id] = args else {
+        return Err("Expected one screen ID".into());
+    };
+    let ctx = egui::Context::default();
+    crate::ui_ext::configure_workbench_style(&ctx);
+    let mut app = crate::WorkbenchApp::new(
+        ctx.clone(),
+        false,
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        id == "components",
+        id == "node-flows",
+        id == "auto-actions",
+    );
+    app.example = true;
+    app.state_loaded = true;
+    if id != "quick-palette" {
+        app.rolling_audio_strip = None;
+    }
+    let slots = Arc::make_mut(&mut app.state);
+    for value in [
+        "Harbor",
+        "Pier 4",
+        "#39b6a4",
+        "Departures\n06:30  Inlet\n07:00  Cove",
+    ] {
+        slots.push_left(little_clip_core::ClipItem::from_text(value));
+    }
+    for value in ["North", "2026-01-02", "Arrival\n07:25  Inlet"] {
+        slots.push_right(little_clip_core::ClipItem::from_text(value));
+    }
+    match id.as_str() {
+        "finder" => app.tools.finder.toggle(),
+        "quick-palette" | "auto-actions" | "node-flows" | "components" => {}
+        "diff" => app.open_diff_viewer(),
+        "binary-diff" => app.open_binary_diff_viewer(),
+        _ => {
+            let entry = lookup(id).ok_or("Unknown tool")?;
+            app.view = crate::WorkbenchView::Tools(entry.category);
+            app.tools.select(entry);
+        }
+    }
+    ui_appearance::apply_visuals(&ctx, &app.ui_palette);
+    let mut frame = eframe::Frame::_new_kittest();
+    clip_docs::serve(&ctx, clip_docs::Viewport::Screen, |ui| {
+        app.poll_palette_ops(&ctx);
+        app.tick_viewer(&ctx);
+        eframe::App::ui(&mut app, ui, &mut frame);
+    })
+}
+
 pub(super) fn viewport(title: &str, id: &str) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
         .with_app_id(format!("little-clip-tool-{id}"))

@@ -2,6 +2,8 @@
 
 Open a supported file in Files to inspect its metadata and preview. List strips and file cards use the same guarded decoders. Inspection reads ordinary files up to 32 MiB.
 
+![Gerber signal layer in List view](strip:gerber)
+
 | Files | Preview and inspection | Limits |
 | --- | --- | --- |
 | Gerber `.gbr`, `.ger` | RS-274X and X2 artwork, units, coordinate format, polarity, aperture counts, file attributes and copper thickness when present. The raster composites dark and clear objects in order. | Content probing separates Gerber `.gbr` from GIMP brushes. The decoder reports unsupported aperture and image transforms. Solid rectangular apertures support legacy linear draws. Other nonstandard sweeps can be approximate. |

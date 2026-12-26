@@ -296,6 +296,17 @@ impl<'a> ListPreviews<'a> {
     }
 }
 
+/// Only the desktop host applies these effects. A documentation frame can
+/// exercise the same row widgets without sending commands to the desktop.
+pub(in crate::file_manager) struct ListOutput {
+    actions: ListActions,
+    background: egui::Response,
+    offset: f32,
+    targets: Vec<(Rect, PathBuf)>,
+    play: Option<(PathBuf, f32)>,
+    sort: Option<GroupSort>,
+}
+
 impl FileManager {
     pub(super) fn list_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         let count = self.search.answers.count();
@@ -348,6 +359,25 @@ impl FileManager {
         columns
     }
     fn list_contents(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        let Some(output) = self.draw_list(ui, colors, palette) else {
+            return;
+        };
+        self.drop_targets.extend(output.targets);
+        self.finish_listing(ui, output.actions, output.offset, &output.background);
+        self.list_audio(output.play);
+        self.list_copy_requests(ui.ctx());
+        if let Some(column) = output.sort {
+            column.apply(self);
+            self.focus_list = true;
+        }
+    }
+
+    pub(in crate::file_manager) fn draw_list(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        palette: &AppPalette,
+    ) -> Option<ListOutput> {
         self.tick_metadata(ui.ctx());
         let columns = self.list_header(ui, colors);
         let anchor = self.list_anchor();
@@ -397,7 +427,7 @@ impl FileManager {
                     }
                 },
             );
-            return;
+            return None;
         };
         let selected = self
             .index
@@ -544,15 +574,14 @@ impl FileManager {
             .finish_frame(&mut previews.container_paths);
         let play = previews.play.take();
         targets.append(&mut previews.child_targets);
-        drop(previews);
-        self.drop_targets.extend(targets);
-        self.finish_listing(ui, actions, output.state.clamped_offset().y, &background);
-        self.list_audio(play);
-        self.list_copy_requests(ui.ctx());
-        if let Some(column) = output.inner {
-            column.apply(self);
-            self.focus_list = true;
-        }
+        Some(ListOutput {
+            actions,
+            background,
+            offset: output.state.clamped_offset().y,
+            targets,
+            play,
+            sort: output.inner,
+        })
     }
 
     fn list_copy_requests(&mut self, ctx: &egui::Context) {
