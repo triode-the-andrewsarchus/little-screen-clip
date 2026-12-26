@@ -1,5 +1,5 @@
 //! Inspection camera and chart marker for the spacecraft selected in Find.
-use super::{Projection, STAR_JOBS, SUN, Selection, System, gpu, map_camera, probes};
+use super::{STAR_JOBS, SUN, Selection, System, gpu, map_camera, probes};
 use crate::file_manager::geography::solar::{info::Info, missions::Mission, spacecraft::Assets};
 use clip_geography::solar::{MOON, missions::TRANQUILITY_BASE};
 use egui::{self, Color32, Rect, Stroke, Vec2};
@@ -487,12 +487,12 @@ impl Inspector {
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
-        projection: Projection,
         layout: &super::OrbitLayout<'_>,
         center: i32,
         zoom: f64,
     ) {
         let day = layout.day;
+        let projection = layout.projection;
         let color = Color32::from_rgb(118, 232, 229);
         let painter = ui.painter_at(rect);
         let location = self

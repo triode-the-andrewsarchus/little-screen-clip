@@ -355,8 +355,9 @@ mod tests {
         let root = std::env::var_os("LITTLE_CLIP_SKY_FIXTURE").unwrap();
         let band = milky_way_band(&Path::new(&root).join(DIRECTORY)).unwrap();
         assert_eq!(band.size, [8192, 1536]);
-        let rows = band.pixels.chunks_exact(8192 * 3);
+        let (rows, _) = band.pixels.as_chunks::<{ 8192 * 3 }>();
         let seam: usize = rows
+            .iter()
             .map(|row| row[1].abs_diff(row[row.len() - 2]) as usize)
             .sum();
         assert!(seam < 1536 * 5);

@@ -153,12 +153,12 @@ impl Map {
         if bytes.len() != samples(size)? * 8 {
             return Err("Invalid optical depth sample count.".into());
         }
-        let pixels = bytes
-            .chunks_exact(8)
-            .map(|p| {
-                let at = |i| f32::from_le_bytes(p[i..i + 4].try_into().unwrap());
-                [at(0), at(4)]
-            })
+        let (words, _) = bytes.as_chunks::<4>();
+        let pixels = words
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| pair.map(f32::from_le_bytes))
             .collect();
         Self::new(size, units, pixels)
     }

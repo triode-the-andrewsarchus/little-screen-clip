@@ -12,23 +12,25 @@ pub(super) fn entry(object: &Object, library: &Library) -> Info {
         .constellation(object.direction())
         .map(finder::constellation_name)
         .unwrap_or("—");
-    let mut info = Info::default();
-    info.title = object.names[0].clone();
-    info.subtitle = object.names.get(1).map_or_else(
-        || object.kind.clone(),
-        |alias| format!("{}   ·   {alias}", object.kind),
-    );
-    info.rows = vec![
-        ("Constellation", constellation.into()),
-        (
-            if object.galaxy.is_some() {
-                "Distance today"
-            } else {
-                "From Earth"
-            },
-            quantity(Some(object.pc * 3.26156), "ly"),
+    let mut info = Info {
+        title: object.names[0].clone(),
+        subtitle: object.names.get(1).map_or_else(
+            || object.kind.clone(),
+            |alias| format!("{}   ·   {alias}", object.kind),
         ),
-    ];
+        rows: vec![
+            ("Constellation", constellation.into()),
+            (
+                if object.galaxy.is_some() {
+                    "Distance today"
+                } else {
+                    "From Earth"
+                },
+                quantity(Some(object.pc * 3.26156), "ly"),
+            ),
+        ],
+        ..Info::default()
+    };
     if object.medium.is_some() || object.plasma.is_some() {
         gas_guide(&mut info, object);
     } else if let Some(g) = &object.galaxy {

@@ -305,7 +305,7 @@ impl Cosmos {
                 if x * x + y * y + z * z > (row[3] * 6.).powi(2) {
                     continue;
                 }
-                for (index, v) in row.chunks_exact(4).enumerate() {
+                for (index, v) in row.as_chunks::<4>().0.iter().enumerate() {
                     gl.vertex_attrib_4_f32_slice(index as u32, v);
                 }
                 gl.draw_arrays_instanced(

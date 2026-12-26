@@ -295,7 +295,9 @@ pub fn load(root: &Path, tile: Tile) -> Result<Vec<Source>, String> {
     }
     let ids = tile.source_ids();
     records
-        .chunks_exact(RECORD_BYTES)
+        .as_chunks::<RECORD_BYTES>()
+        .0
+        .iter()
         .map(|row| {
             let id = u64::from_le_bytes(row[..8].try_into().unwrap());
             let float = |offset| f32::from_le_bytes(row[offset..offset + 4].try_into().unwrap());

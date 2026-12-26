@@ -276,7 +276,6 @@ impl System {
         self.center_pending_object(rect, preview.time);
         self.follow_probe(response, day);
         let projection = self.projection(rect);
-        let camera = projection.camera();
         let blend = approach
             .as_ref()
             .map_or(0.0, |(lens, _)| lens.progress as f32);
@@ -312,7 +311,7 @@ impl System {
         let mut guides = painter.clone();
         guides.multiply_opacity(1.0 - (blend * 2.2).min(1.0));
         let mut layout = OrbitLayout::centered(&guides, primary, projection, self.unit_km(), day);
-        self.paint_orbits(&mut layout, projection, primary.id);
+        self.paint_orbits(&mut layout, primary.id);
         if wheel == Wheel::In
             && self.flight.is_none()
             && approach.is_none()
@@ -329,7 +328,7 @@ impl System {
                 physical_radius: f64::from(mark.physical_radius),
             });
         if let Some((lens, finished)) = approach {
-            Self::paint_approach(ui, rect, &layout, camera, maps, &lens);
+            Self::paint_approach(ui, rect, &layout, maps, &lens);
             if finished {
                 self.flight = None;
                 return Some(Selection::Focus {
@@ -339,7 +338,7 @@ impl System {
             }
             return None;
         }
-        self.paint_catalog_objects(ui, response, preview, &backdrop, projection, &layout, maps)
+        self.paint_catalog_objects(ui, response, preview, &backdrop, &layout, maps)
             .filter(|_| self.flight.is_none())
             .map(|id| Selection::Focus { id, camera: None })
     }
@@ -361,11 +360,11 @@ impl System {
         response: &egui::Response,
         preview: timeline::Preview,
         backdrop: &world::Backdrop,
-        projection: Projection,
         layout: &OrbitLayout<'_>,
         maps: &assets::MapCache,
     ) -> Option<Id> {
-        let (clicked, mut occupied) = paint_marks(ui, layout, response, projection.camera(), maps);
+        let projection = layout.projection;
+        let (clicked, mut occupied) = paint_marks(ui, layout, response, maps);
         let heliocentric = self.center == SUN;
         if heliocentric {
             self.small.update_positions(ui.ctx(), preview.time);
@@ -383,14 +382,7 @@ impl System {
             .as_ref()
             .map(|m| (m.code(), m.radius(response.rect, self.zoom)));
         if let Some(mission) = &mut self.mission {
-            mission.marker(
-                ui,
-                response.rect,
-                projection,
-                layout,
-                self.center,
-                self.zoom,
-            );
+            mission.marker(ui, response.rect, layout, self.center, self.zoom);
         }
         let hover = self.tracks.as_ref().and_then(|tracks| {
             let chart = probes::Chart {
@@ -490,7 +482,7 @@ impl System {
         let mut guides = painter.clone();
         guides.multiply_opacity(opacity);
         let mut layout = OrbitLayout::centered(&guides, primary, projection, self.unit_km(), day);
-        self.paint_orbits(&mut layout, projection, primary.id);
+        self.paint_orbits(&mut layout, primary.id);
         if primary.id == SUN && self.star_camera.range().is_some() {
             self.small.update_positions(painter.ctx(), time);
             self.small.paint(&guides, projection, time);
@@ -822,7 +814,6 @@ impl System {
         ui: &egui::Ui,
         rect: Rect,
         layout: &OrbitLayout<'_>,
-        chart_camera: GlobeCamera,
         maps: &assets::MapCache,
         lens: &world::Approach,
     ) {
@@ -830,6 +821,7 @@ impl System {
         // The local planets and moons are drawn by the perspective renderer
         // during approach. Keep the other overview objects as distant context.
         if lens.progress < 0.82 {
+            let chart_camera = layout.projection.camera();
             for mark in layout.marks.iter().filter(|mark| {
                 mark.body.id != target.id
                     && mark.body.parent != Some(target.id)
@@ -1017,7 +1009,8 @@ impl System {
         }
     }
 
-    fn paint_orbits(&self, layout: &mut OrbitLayout<'_>, projection: Projection, primary: Id) {
+    fn paint_orbits(&self, layout: &mut OrbitLayout<'_>, primary: Id) {
+        let projection = layout.projection;
         let helio = primary == SUN;
         let bodies = satellites(primary);
         let dense = bodies.clone().count() > 24;
@@ -1042,7 +1035,7 @@ impl System {
                 projection.scale / self.unit_km(),
             );
             if helio {
-                layout.moon_system(satellite, position, &mark, projection);
+                layout.moon_system(satellite, position, &mark);
             }
             if layout
                 .painter
@@ -1341,6 +1334,7 @@ impl Mark {
     }
 }
 struct OrbitLayout<'a> {
+    projection: Projection,
     painter: &'a egui::Painter,
     marks: Vec<Mark>,
     day: f64,
@@ -1356,6 +1350,7 @@ impl<'a> OrbitLayout<'a> {
     ) -> Self {
         Self {
             painter,
+            projection,
             marks: vec![Mark::new(
                 primary,
                 projection.project([0.0; 3]),
@@ -1400,9 +1395,9 @@ impl<'a> OrbitLayout<'a> {
         }
     }
 
-    fn moon_system(&mut self, parent: &Body, position: [f64; 3], mark: &Mark, plane: Projection) {
+    fn moon_system(&mut self, parent: &Body, position: [f64; 3], mark: &Mark) {
         let viewport = self.painter.clip_rect();
-        let projection = plane.at_parent(position);
+        let projection = self.projection.at_parent(position);
         let minor_visibility = f64::from((mark.physical_radius - 6.0) / 8.0).clamp(0.0, 1.0);
         for moon in satellites(parent.id) {
             let Some(orbit) = moon.orbit else { continue };
@@ -1596,9 +1591,9 @@ fn paint_marks(
     ui: &egui::Ui,
     layout: &OrbitLayout<'_>,
     response: &egui::Response,
-    camera: GlobeCamera,
     images: &assets::MapCache,
 ) -> (Option<Id>, Vec<Rect>) {
+    let camera = layout.projection.camera();
     let painter = ui.painter_at(response.rect);
     let mut marks: Vec<_> = layout.marks.iter().collect();
     marks.sort_by(|a, b| b.depth.total_cmp(&a.depth));
@@ -1820,7 +1815,7 @@ mod tests {
             let painter = ui.painter_at(rect);
             let mut chart =
                 OrbitLayout::centered(&painter, body(SUN).unwrap(), projection, AU_KM, 9655.5);
-            system.paint_orbits(&mut chart, projection, SUN);
+            system.paint_orbits(&mut chart, SUN);
             assert!(projection.scale > 4.);
             for name in ["Orcus", "Quaoar", "Gonggong", "Sedna"] {
                 assert!(chart.marks.iter().any(|m| m.body.name == name), "{name}");
@@ -1978,11 +1973,12 @@ mod tests {
                 centered.scale / AU_KM,
             );
             let mut layout = OrbitLayout {
+                projection: centered,
                 painter: &painter,
                 marks: Vec::new(),
                 day: 200.0,
             };
-            layout.moon_system(earth.body, earth_pos, &earth, centered);
+            layout.moon_system(earth.body, earth_pos, &earth);
             let lunar = layout
                 .marks
                 .iter()

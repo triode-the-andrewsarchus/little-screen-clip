@@ -871,7 +871,9 @@ mod tests {
                 assert!(
                     texture
                         .pixels
-                        .chunks_exact(3)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
                         .all(|rgb| rgb.iter().any(|v| *v > 8))
                 );
             } else {

@@ -54,9 +54,11 @@ pub(in crate::file_manager) fn verify(name: &str, file: &File) -> bool {
         && header == *b"II*\0\0\xdf\xb1\x7e"
         && file.read_exact_at(&mut offsets, 2_125_678_546).is_ok()
         && offsets
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
-            .all(|(i, b)| b == (FIRST as u32 + i as u32 * 92_160).to_le_bytes())
+            .all(|(i, b)| *b == (FIRST as u32 + i as u32 * 92_160).to_le_bytes())
 }
 
 pub(in crate::file_manager::geography) fn installed(root: &Path) -> Result<bool, String> {
@@ -109,7 +111,8 @@ impl Grid {
         let mut pixels = vec![0; (2 * size[0] * size[1]) as usize];
         if let Some([x, y]) = origin {
             let split = (2 * EDGE.min(WIDTH - x)) as usize;
-            for (i, row) in pixels.chunks_exact_mut(2 * EDGE as usize).enumerate() {
+            let (rows, _) = pixels.as_chunks_mut::<{ 2 * EDGE as usize }>();
+            for (i, row) in rows.iter_mut().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(io::Error::other("Cancelled"));
                 }
@@ -123,7 +126,7 @@ impl Grid {
             file.read_exact_at(&mut pixels, 0)?;
         }
         if origin.is_some() != cfg!(target_endian = "little") {
-            for pair in pixels.chunks_exact_mut(2) {
+            for pair in pixels.as_chunks_mut::<2>().0 {
                 pair.swap(0, 1);
             }
         }

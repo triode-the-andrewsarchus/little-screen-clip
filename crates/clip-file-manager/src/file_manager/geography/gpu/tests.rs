@@ -617,7 +617,7 @@ fn installed_planets_render_in_both_projections() {
                 assert_eq!(gl.get_error(), glow::NO_ERROR);
             }
             let center = &pixels[132 * 512 * 4..252 * 512 * 4];
-            let range = center.chunks_exact(4).map(|rgb| rgb[0]);
+            let range = center.as_chunks::<4>().0.iter().map(|rgb| rgb[0]);
             assert!(
                 range.clone().max().unwrap() - range.min().unwrap() > 5,
                 "{} {mode:?}",
@@ -647,7 +647,9 @@ pub(in crate::file_manager::geography) fn check_stellar_frames(
             context.read_rgba(&gl, &mut pixels);
             assert_eq!(gl.get_error(), glow::NO_ERROR);
             let changed = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[0].abs_diff(20) > 6 || p[2].abs_diff(20) > 6)
                 .count();
             assert!(changed > 200, "{}", scene.focus.system.name);

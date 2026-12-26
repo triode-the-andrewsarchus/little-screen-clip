@@ -133,9 +133,10 @@ pub fn structure_data(name: &str, data: &[u8]) -> Option<Vec<f32>> {
         .copied()
         .map(f32::from_le_bytes)
         .collect();
+    let (points, _) = values.as_chunks::<4>();
     let valid = match name {
-        "modeled-web.zst" => values.chunks_exact(4).all(|v| (-2.0..-1.0).contains(&v[3])),
-        "tracers.zst" => values.chunks_exact(4).all(|v| (0.0..6.).contains(&v[3])),
+        "modeled-web.zst" => points.iter().all(|v| (-2.0..-1.0).contains(&v[3])),
+        "tracers.zst" => points.iter().all(|v| (0.0..6.).contains(&v[3])),
         _ => true,
     };
     (valid && values.iter().any(|x| *x != 0.) && values.iter().all(|x| x.abs() < 4096.))

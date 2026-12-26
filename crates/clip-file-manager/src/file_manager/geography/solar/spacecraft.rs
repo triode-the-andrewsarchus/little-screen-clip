@@ -114,13 +114,14 @@ fn decode_atlas(bytes: &[u8], side: u32) -> Option<Texture> {
 impl Model {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let raw = zstd::bulk::decompress(bytes, 32_000_000).ok()?;
-        let mut header = raw.strip_prefix(b"LCcraft1")?.chunks_exact(4);
-        let count = u32::from_le_bytes(header.next()?.try_into().ok()?) as usize;
-        let columns = u32::from_le_bytes(header.next()?.try_into().ok()?);
+        let (count, rest) = raw.strip_prefix(b"LCcraft1")?.split_first_chunk::<4>()?;
+        let (columns, payload) = rest.split_first_chunk::<4>()?;
+        let count = u32::from_le_bytes(*count) as usize;
+        let columns = u32::from_le_bytes(*columns);
         if !(3..=450000).contains(&count) || !count.is_multiple_of(3) || columns > 4 {
             return None;
         }
-        let (points, texture) = raw[16..].split_at_checked(count * 48)?;
+        let (points, texture) = payload.split_at_checked(count * 48)?;
         let vertices: Vec<_> = points
             .as_chunks::<4>()
             .0
@@ -137,7 +138,9 @@ impl Model {
         };
         // The converter centers and normalizes each Y-up mesh independently.
         let floor = vertices
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|v| v[1])
             .fold(f32::INFINITY, f32::min);
         Some(Self {
@@ -181,6 +184,25 @@ impl Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn untextured_model_requires_a_complete_header_and_triangle() {
+        let mut raw = b"LCcraft1".to_vec();
+        raw.extend(3_u32.to_le_bytes());
+        raw.extend(0_u32.to_le_bytes());
+        for y in [2.0, -1.5, 0.0] {
+            let mut vertex = [0.0_f32; 12];
+            vertex[1] = y;
+            raw.extend(vertex.into_iter().flat_map(f32::to_le_bytes));
+        }
+        let decode = |bytes: &[u8]| Model::decode(&zstd::bulk::compress(bytes, 1).unwrap());
+        for end in [8, 11, 15, raw.len() - 1] {
+            assert!(decode(&raw[..end]).is_none());
+        }
+        let model = decode(&raw).unwrap();
+        assert_eq!(model.floor, -1.5);
+        assert!(model.atlas.is_none());
+    }
 
     #[test]
     #[ignore = "requires the installed Spacecraft and telescopes pack"]

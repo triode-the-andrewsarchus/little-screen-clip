@@ -499,9 +499,7 @@ impl State {
             paint_activity(
                 &painter,
                 rect.center(),
-                projection,
-                position,
-                dust_direction(body, time, position, projection),
+                comet_directions(body, time, position, projection),
                 body.modeled_activity(distance),
                 14.0,
                 rect.size().min_elem() * 0.7,
@@ -607,9 +605,7 @@ fn paint_selected(
             paint_activity(
                 painter,
                 point,
-                projection,
-                position,
-                dust_direction(body, time, position, projection),
+                comet_directions(body, time, position, projection),
                 body.modeled_activity(norm(position)),
                 4.0,
                 45.0,
@@ -630,28 +626,27 @@ fn norm(v: [f64; 3]) -> f64 {
     v.into_iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-fn dust_direction(
+fn comet_directions(
     body: &SmallBody,
     time: DateTime<Utc>,
     position: [f64; 3],
     projection: Projection,
-) -> f32 {
-    let forward = body.at(scene_day(time) + 0.1);
-    let current = body.at(scene_day(time));
+) -> (egui::Vec2, egui::Vec2) {
+    let day = scene_day(time);
+    let forward = body.at(day + 0.1);
+    let current = body.at(day);
     let motion = std::array::from_fn(|i| forward[i] - current[i]);
     let [x, y, _] = projection.relative(motion);
     let [sx, sy, _] = projection.relative(position);
     let away = egui::vec2(sx as f32, sy as f32).normalized();
     let tangent = egui::vec2(x as f32, y as f32).normalized();
-    -away.rot90().dot(tangent)
+    (away, tangent)
 }
 
 fn paint_activity(
     painter: &egui::Painter,
     point: Pos2,
-    projection: Projection,
-    position: [f64; 3],
-    dust_side: f32,
+    (away, tangent): (egui::Vec2, egui::Vec2),
     activity: f32,
     coma: f32,
     tail: f32,
@@ -659,9 +654,8 @@ fn paint_activity(
     if activity < 0.05 {
         return;
     }
-    let [x, y, _] = projection.relative(position);
-    let away = egui::vec2(x as f32, y as f32).normalized();
     let cross = away.rot90();
+    let dust_side = -cross.dot(tangent);
     let length = tail * activity.sqrt();
     let mut mesh = egui::Mesh::default();
     for (curvature, width, color) in [

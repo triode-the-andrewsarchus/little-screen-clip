@@ -298,7 +298,9 @@ impl Catalog {
             .collect::<Result<_, _>>()?;
         let figures = endpoints.iter().map(|&(direction, _)| direction).collect();
         let depth_figures = endpoints
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|edge| edge.iter().all(|(_, distance)| distance.is_some()))
             .flatten()
             .map(|&([x, y, z], distance)| [x, y, z, distance.unwrap_or_default()])
