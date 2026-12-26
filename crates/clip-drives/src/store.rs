@@ -130,6 +130,29 @@ impl Store {
             })?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
     }
+    /// Only advertise a continuation when there is another record of this kind.
+    pub fn status_page<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+        offset: usize,
+        next: &mut Option<usize>,
+    ) -> Result<Vec<T>> {
+        const PAGE: usize = 100;
+        let rows = self.list(kind, offset, PAGE)?;
+        // Never decode a record from the following page. Even a damaged
+        // historical entry must leave the current jobs accessible.
+        if rows.len() == PAGE
+            && next.is_none()
+            && self.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM entities WHERE kind=?1 LIMIT 1 OFFSET ?2)",
+                params![kind, offset + PAGE],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            *next = Some(offset + PAGE);
+        }
+        Ok(rows)
+    }
     /// Bounded key pages remain stable when completed entities are removed.
     pub fn ids(&self, kind: &str, after: &str, limit: usize) -> Result<Vec<String>> {
         self.id_page(kind, after, limit, "")

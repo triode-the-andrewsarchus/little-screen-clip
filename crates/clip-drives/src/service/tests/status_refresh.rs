@@ -387,3 +387,58 @@ fn a_stalled_ram_availability_probe_keeps_controls_and_sync_live_and_rejects_sta
     drop(native);
     crate::ram::discard(&backing, &source_id).unwrap();
 }
+
+#[test]
+fn status_continuation_includes_older_conflicts_and_recovery_without_an_empty_last_page() {
+    let fixture = TestDrives::new(0);
+    let service = fixture.start_observed_reads(Arc::new(|| {}));
+    let db = Store::existing(&service.state.join("drives.sqlite"), false).unwrap();
+    let transaction = db.0.unchecked_transaction().unwrap();
+    for index in 0..=100 {
+        let id = index.to_string();
+        db.put(
+            "conflict",
+            &id,
+            &DriveConflict {
+                id: id.clone(),
+                pair: "test".into(),
+                path: "file".into(),
+                portable: "portable".into(),
+                local: "local".into(),
+                message: "preserved".into(),
+                complete: true,
+                resolved: index != 0,
+            },
+        )
+        .unwrap();
+        db.put(
+            "recovery",
+            &id,
+            &DriveRecovery {
+                id: id.clone(),
+                drive: "part:small".into(),
+                artifact: "prepared".into(),
+                cause: RecoveryCause::Unavailable,
+                message: "unavailable".into(),
+            },
+        )
+        .unwrap();
+    }
+    transaction.commit().unwrap();
+    let first = status(&service);
+    assert_eq!(first.next_offset, Some(100));
+    assert_eq!(first.recovery.len(), 100);
+    assert!(first.conflicts.iter().all(|c| c.resolved));
+    let second = service.status(first.next_offset.unwrap()).unwrap();
+    assert_eq!(second.next_offset, None);
+    assert_eq!(second.recovery[0].id, "0");
+    assert!(!second.conflicts[0].resolved);
+    db.put("conflict", "0", &"malformed").unwrap();
+    assert_eq!(status(&service).conflicts.len(), 100);
+    assert!(service.status(100).is_err());
+    db.remove("conflict", "0").unwrap();
+    assert_eq!(status(&service).next_offset, Some(100));
+    db.remove("recovery", "0").unwrap();
+    assert_eq!(status(&service).next_offset, None);
+    service.shutdown().unwrap();
+}

@@ -412,64 +412,45 @@ impl Service {
             .clone();
         let db = Store::existing(&self.state.join("drives.sqlite"), true)?;
         let transaction = db.0.unchecked_transaction()?;
-        status.pairs = db.list("pair", offset, 100)?;
-        status.ram = db.list("ram", offset, 100)?;
-        for session in &mut status.ram {
-            let mut pending = ram_pending::snapshot(&db, &session.id)?;
-            pending.full_check_required |= !session.ready
-                || session.last_flushed.is_none()
-                || status.ram_pending_error.is_some();
-            session.pending = Some(pending);
-            let pair: Option<SyncPair> = db.get("pair", &session.id)?;
-            session.connected = pair.as_ref().is_some_and(|pair| {
-                status.drives.iter().any(|drive| {
-                    drive.id == pair.drive
-                        && drive.evidence == pair.evidence
-                        && !drive.ambiguous
-                        && drive.mount.is_some()
-                })
-            });
-        }
-        status.operations = db.list("operation", offset, 100)?;
-        status.catalogs = db.list("catalog", offset, 100)?;
-        status.conflicts = db.list("conflict", offset, 100)?;
-        status.rules = db.list("rule", offset, 100)?;
-        status.backups = db.list("backup", offset, 100)?;
-        status.recovery = db.list("recovery", offset, 100)?;
-        if [
-            status.pairs.len(),
-            status.ram.len(),
-            status.operations.len(),
-            status.catalogs.len(),
-            status.conflicts.len(),
-            status.rules.len(),
-            status.backups.len(),
-            status.recovery.len(),
-        ]
-        .contains(&100)
-        {
-            status.next_offset = Some(offset + 100);
-        }
-        for session in &mut status.ram {
-            if let Some(backing) = &mut session.backing {
-                backing.mounted &=
-                    crate::mounts::owned_mount(&session.path, "little-clip-ram", &session.id)
-                        .is_ok_and(|mount| mount.is_some_and(|m| m.id == session.identity.mount));
-            }
-            let evidence = db
-                .get::<SyncPair>("pair", &session.id)?
-                .map(|pair| pair.evidence);
-            session.connected = status.drives.iter().any(|d| {
-                d.id == session.drive
-                    && d.mount.is_some()
-                    && !d.ambiguous
-                    && evidence.as_ref() == Some(&d.evidence)
-            });
-        }
+        status.next_offset = None;
+        status.pairs = db.status_page("pair", offset, &mut status.next_offset)?;
+        status.ram = db.status_page("ram", offset, &mut status.next_offset)?;
+        status.operations = db.status_page("operation", offset, &mut status.next_offset)?;
+        status.catalogs = db.status_page("catalog", offset, &mut status.next_offset)?;
+        status.conflicts = db.status_page("conflict", offset, &mut status.next_offset)?;
+        status.rules = db.status_page("rule", offset, &mut status.next_offset)?;
+        status.backups = db.status_page("backup", offset, &mut status.next_offset)?;
+        status.recovery = db.status_page("recovery", offset, &mut status.next_offset)?;
+        refresh_ram_status(&db, &mut status)?;
         transaction.commit()?;
         Ok(status)
     }
 }
+
+fn refresh_ram_status(db: &Store, status: &mut DriveStatus) -> Result<()> {
+    for session in &mut status.ram {
+        let mut pending = ram_pending::snapshot(db, &session.id)?;
+        pending.full_check_required |=
+            !session.ready || session.last_flushed.is_none() || status.ram_pending_error.is_some();
+        session.pending = Some(pending);
+        if let Some(backing) = &mut session.backing {
+            backing.mounted &=
+                crate::mounts::owned_mount(&session.path, "little-clip-ram", &session.id)
+                    .is_ok_and(|mount| mount.is_some_and(|m| m.id == session.identity.mount));
+        }
+        let evidence = db
+            .get::<SyncPair>("pair", &session.id)?
+            .map(|pair| pair.evidence);
+        session.connected = status.drives.iter().any(|d| {
+            d.id == session.drive
+                && d.mount.is_some()
+                && !d.ambiguous
+                && evidence.as_ref() == Some(&d.evidence)
+        });
+    }
+    Ok(())
+}
+
 fn title(request: &DriveRequest) -> &'static str {
     match request {
         DriveRequest::Eject { .. } => "Eject drive",
