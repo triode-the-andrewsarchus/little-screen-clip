@@ -1,6 +1,6 @@
 //! One retained policy observer; only the coordinator installs current results.
 use super::*;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Input {
@@ -37,7 +37,7 @@ pub(super) struct Publication {
     previous: Option<IndexPolicy>,
     epoch: u64,
     dirty: bool,
-    pending: Option<(u64, Task<Result<IndexPolicy>>)>,
+    pending: Option<(u64, AcceptedWrite<Result<IndexPolicy>>)>,
 }
 impl Default for Publication {
     fn default() -> Self {

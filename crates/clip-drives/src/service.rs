@@ -1026,8 +1026,8 @@ fn rule_id(drive: &str, relative: &Path) -> String {
 fn write_task<T: Send + 'static>(
     pool: &little_clip_core::jobs::BackgroundJobs,
     work: impl FnOnce() -> Result<T> + Send + 'static,
-) -> little_clip_core::jobs::task::Task<Result<T>> {
-    little_clip_core::jobs::task::Task::start_unbounded(pool, move |_| {
+) -> little_clip_core::jobs::task::AcceptedWrite<Result<T>> {
+    little_clip_core::jobs::task::AcceptedWrite::start(pool, move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
             .unwrap_or_else(|_| Err("Storage worker panicked; completed writes retained".into()))
     })
@@ -3037,6 +3037,9 @@ mod tests {
         assert_eq!(recovered.last_flushed, offline.last_flushed);
         assert!(recovered.pending.as_ref().unwrap().full_check_required);
         assert!(recovered.pending.as_ref().unwrap().paths >= 1);
+        // Browsability precedes asynchronous watch registration. Wait for the
+        // kernel watch before expecting a path-specific event from this edit.
+        event_loss::wait_watched(None, &ram.path);
         fs::write(ram.path.join("after-offline-restart"), b"still in RAM").unwrap();
         wait_ram(&service, &ram.id, |session| {
             session
@@ -3047,6 +3050,10 @@ mod tests {
         fs::rename(temp.path().join("removed"), &source).unwrap();
         fs::write(source.join("x"), b"portable offline").unwrap();
         inventory.lock().unwrap().push(drive.clone());
+        // A flush can discover the source before the independent status poll.
+        // Let that poll invalidate offline observations before checking that
+        // routine scans preserve coverage after reconnection.
+        wait_status(&service, |status| status.drives.contains(&drive));
         finish(
             &service,
             DriveRequest::FlushRam {

@@ -3,7 +3,7 @@ use super::*;
 use little_clip_core::kernel_interface::{self, MountIdentity};
 use std::collections::BTreeMap;
 pub(super) const INITIAL_DISCOVERY: &str = "Checking mounted drives";
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 
 #[derive(PartialEq, Eq)]
 enum MountedRoot {
@@ -107,7 +107,7 @@ pub(super) struct Refresh {
     database: PathBuf,
     jobs: little_clip_core::jobs::BackgroundJobs,
     desired: Option<DriveConfig>,
-    pending: Option<(DriveConfig, Task<Result<Observation>>)>,
+    pending: Option<(DriveConfig, AcceptedWrite<Result<Observation>>)>,
     again: bool,
     observed: bool,
     mounts: Vec<MountedViews>,

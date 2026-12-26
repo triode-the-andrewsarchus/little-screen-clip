@@ -1,7 +1,7 @@
 //! Retained scheduling and bulk preparation never occupy the coordinator.
 use super::*;
 use crate::root::Scope;
-use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use little_clip_core::{jobs::task::AcceptedWrite, mount_inventory::Snapshot};
 
 const WORKERS: usize = 4;
 
@@ -25,7 +25,7 @@ pub(super) struct Pending {
     pub envelope: Envelope,
     epoch: u64,
     inputs: Option<configuration::Inputs>,
-    task: Task<Result<Observation>>,
+    task: AcceptedWrite<Result<Observation>>,
 }
 struct Observation {
     drive: Option<String>,
@@ -187,12 +187,8 @@ impl Owner {
                 ),
             })
         })();
-        let input = match input {
-            Ok(input) => input,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let Some(input) = self.prepared_input(&envelope, input) else {
+            return;
         };
         if input.selector.is_none() && input.save.is_none() {
             self.dispatch_scoped(envelope, None, Vec::new(), None, None);

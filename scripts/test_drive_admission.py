@@ -19,6 +19,7 @@ CLI = REPO / 'target/debug/clipctl'
 class AdmissionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='drive-admission-')
+        self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         self.runtime = self.directory / 'runtime'
         self.runtime.mkdir(mode=0o700)
@@ -32,6 +33,7 @@ class AdmissionTests(unittest.TestCase):
         }
         self.process = None
         self.log = (self.directory / 'fixture.log').open('wb')
+        self.addCleanup(self.log.close)
         self.addCleanup(self.cleanup)
         self.launch()
 
@@ -85,8 +87,6 @@ class AdmissionTests(unittest.TestCase):
             if self.process is not None and self.process.poll() is None:
                 self.process.kill()
                 self.process.wait()
-            self.log.close()
-            self.temp.cleanup()
 
     def completed(self, operation):
         def result():

@@ -50,7 +50,7 @@ pub(super) fn hold_if_requested(root: &Path, portable: &Path) {
     wait_contents(&destination.join(FILE), &payload);
 }
 
-pub(super) fn wait_watched(owner: &mut Child, path: &Path) {
+pub(in crate::service::tests) fn wait_watched(mut owner: Option<&mut Child>, path: &Path) {
     let metadata = fs::metadata(path).unwrap();
     // fdinfo prints the kernel's 12:20 dev_t, not userspace's st_dev layout.
     let device =
@@ -59,13 +59,18 @@ pub(super) fn wait_watched(owner: &mut Child, path: &Path) {
         format!("ino:{:x}", metadata.ino()),
         format!("sdev:{device:x}"),
     ];
-    let process = PathBuf::from(format!("/proc/{}", owner.id()));
+    let pid = owner
+        .as_ref()
+        .map_or_else(std::process::id, |child| child.id());
+    let process = PathBuf::from(format!("/proc/{pid}"));
     let started = Instant::now();
     loop {
-        assert!(
-            owner.try_wait().unwrap().is_none(),
-            "Owned watcher exited before registration"
-        );
+        if let Some(child) = owner.as_deref_mut() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "Owned watcher exited before registration"
+            );
+        }
         for entry in fs::read_dir(process.join("fdinfo")).unwrap() {
             let entry = entry.unwrap();
             if fs::read_link(process.join("fd").join(entry.file_name()))

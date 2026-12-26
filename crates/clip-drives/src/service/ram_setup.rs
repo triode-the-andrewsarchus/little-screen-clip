@@ -1,6 +1,6 @@
 //! One retained preparation worker serializes quota admission and empty-image setup.
 use super::*;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 use serde::{Deserialize, Serialize};
 
 pub(super) struct Pending {
@@ -9,7 +9,7 @@ pub(super) struct Pending {
     operation: String,
     session: String,
     cancel: Arc<AtomicBool>,
-    task: Task<Result<crate::ram::Mounted>>,
+    task: AcceptedWrite<Result<crate::ram::Mounted>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -44,12 +44,8 @@ impl Owner {
             eligible(&self.db, &self.config, &drive)?;
             Ok((drive, source.root))
         })();
-        let (drive, source) = match prepared {
-            Ok(value) => value,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let Some((drive, source)) = self.prepared_input(&envelope, prepared) else {
+            return;
         };
         let session = uuid::Uuid::new_v4().to_string();
         if let Ok(Some(mut operation)) = self.db.get::<DriveOperation>("operation", &envelope.id) {

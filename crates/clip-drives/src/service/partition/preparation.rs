@@ -7,7 +7,7 @@ pub(in crate::service) struct Pending {
     pub claims: Vec<Scope>,
     envelope: Envelope,
     input: Arc<Input>,
-    task: Task<Result<Prepared>>,
+    task: AcceptedWrite<Result<Prepared>>,
 }
 impl Pending {
     fn is_backup(&self) -> bool {
@@ -224,12 +224,8 @@ impl Owner {
             self.check_busy(&drive.id)?;
             Input::capture(self, &envelope, drive).map(Arc::new)
         })();
-        let input = match input {
-            Ok(input) => input,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let Some(input) = self.prepared_input(&envelope, input) else {
+            return;
         };
         if let Some(review) = &envelope.review {
             claims.push(review.destination.scope());

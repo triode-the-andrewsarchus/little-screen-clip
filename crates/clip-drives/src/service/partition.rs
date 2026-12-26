@@ -1,7 +1,7 @@
 //! Retained pre-unmount flushes and authorization leave the coordinator responsive.
 use super::*;
 use crate::root::Scope;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 pub(super) mod preparation;
 mod read_only;
 mod view;
@@ -184,10 +184,13 @@ pub(super) struct Pending {
 }
 enum Stage {
     Retiring(Scope),
-    Flush(Task<Result<()>>),
-    Unmount(Task<Result<Unmounted>>),
-    Restore(Task<Result<String>>),
-    ReadOnly(Task<Result<Box<read_only::Prepared>>>, Box<BackupContext>),
+    Flush(AcceptedWrite<Result<()>>),
+    Unmount(AcceptedWrite<Result<Unmounted>>),
+    Restore(AcceptedWrite<Result<String>>),
+    ReadOnly(
+        AcceptedWrite<Result<Box<read_only::Prepared>>>,
+        Box<BackupContext>,
+    ),
 }
 enum Completion {
     Retired,

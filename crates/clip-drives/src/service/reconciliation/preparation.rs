@@ -199,7 +199,7 @@ pub(in crate::service) struct Pending {
     pub claims: Vec<crate::root::Scope>,
     epoch: u64,
     input: Arc<Input>,
-    task: Task<Result<Prepared>>,
+    task: AcceptedWrite<Result<Prepared>>,
 }
 impl Owner {
     pub(super) fn prepare_sync_roots(

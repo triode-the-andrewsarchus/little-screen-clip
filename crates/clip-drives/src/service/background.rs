@@ -1,6 +1,6 @@
 //! Bounded independent captures share the retained bulk pool; backups stay exclusive.
 use super::*;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 mod preparation;
 mod worker;
 pub(super) use preparation::Input;
@@ -16,7 +16,7 @@ pub(super) struct Pending {
     cleanup_pending: bool,
     id: String,
     pub(super) cancel: Arc<AtomicBool>,
-    task: Task<Result<String>>,
+    task: AcceptedWrite<Result<String>>,
 }
 impl Pending {
     pub(super) fn scopes(&self) -> impl Iterator<Item = crate::root::Scope> + '_ {
@@ -191,12 +191,8 @@ impl Owner {
                 .ok_or("Set drives.backup_keep_versions before explicitly pruning backups")?;
             Ok::<_, Error>((drive, keep))
         })();
-        let (drive, keep) = match prepared {
-            Ok(value) => value,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let Some((drive, keep)) = self.prepared_input(&envelope, prepared) else {
+            return;
         };
         if self.check_busy(&drive).is_err() {
             self.defer_operation(envelope);
@@ -313,6 +309,22 @@ impl Owner {
             self.automatic();
         }
     }
+    /// A failed preparation must complete the accepted operation before
+    /// returning to the coordinator, even when no worker could be launched.
+    pub(super) fn prepared_input<T>(
+        &mut self,
+        envelope: &Envelope,
+        result: Result<T>,
+    ) -> Option<T> {
+        match result {
+            Ok(input) => Some(input),
+            Err(error) => {
+                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
+                None
+            }
+        }
+    }
+
     pub(super) fn finish_operation(
         &mut self,
         id: &str,

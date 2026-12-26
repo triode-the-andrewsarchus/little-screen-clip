@@ -1,6 +1,6 @@
 //! Startup visits bounded key pages and retains the shared RAM worker until exit.
 use super::*;
-use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use little_clip_core::{jobs::task::AcceptedWrite, mount_inventory::Snapshot};
 
 #[derive(Default)]
 enum Phase {
@@ -18,7 +18,7 @@ pub(in crate::service) struct Recovery {
 struct Pending {
     id: String,
     drive: Option<String>,
-    task: Task<Result<Outcome>>,
+    task: AcceptedWrite<Result<Outcome>>,
 }
 struct Outcome {
     helper: Option<crate::ram::Mounted>,

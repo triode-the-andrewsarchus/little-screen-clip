@@ -1,7 +1,7 @@
 //! Catalog controls retain actual filesystem and helper lifetimes off the owner.
 use super::*;
 use crate::mounts::{self, Mount};
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 use little_clip_core::{drives::CatalogUnmount, mount_inventory::Snapshot};
 
 pub(super) mod target;
@@ -35,7 +35,7 @@ impl Controls {
 struct Pending {
     id: String,
     envelope: Option<Envelope>,
-    task: Task<Result<Outcome>>,
+    task: AcceptedWrite<Result<Outcome>>,
 }
 struct Outcome {
     server: Option<Server>,

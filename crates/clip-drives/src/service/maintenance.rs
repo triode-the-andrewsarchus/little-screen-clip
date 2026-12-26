@@ -1,12 +1,12 @@
 //! Bounded storage recovery shares the retained bulk pool, never RAM workers.
 use super::*;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 use rusqlite::OptionalExtension;
 
 const CANDIDATES: &str = "kind IN ('catalog-redaction','catalog-capture','backup-publication','backup-prune','backup-image-staging','image-control') OR (kind='image-loop' AND CASE WHEN json_valid(json) THEN coalesce(json_extract(json,'$.node.boot') <> ?1,1) ELSE 1 END)";
 
 pub(super) struct Cleanup {
-    task: Option<Task<Result<bool>>>,
+    task: Option<AcceptedWrite<Result<bool>>>,
     next: Instant,
     after: i64,
     through: Option<i64>,
@@ -34,7 +34,7 @@ impl Cleanup {
         closing: &Arc<AtomicBool>,
         admit: bool,
     ) {
-        if let Some(result) = self.task.as_ref().and_then(Task::poll) {
+        if let Some(result) = self.task.as_ref().and_then(AcceptedWrite::poll) {
             self.task.take();
             if let Err(error) = write_result(result) {
                 tracing::warn!(%error, "Storage maintenance remains pending");

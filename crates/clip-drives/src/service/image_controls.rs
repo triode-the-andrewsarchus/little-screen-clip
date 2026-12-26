@@ -277,12 +277,9 @@ impl Owner {
             DriveRequest::UnmountImage { backup } => (backup.clone(), false),
             _ => unreachable!("image control request"),
         };
-        let intent = match Intent::begin(&self.db, &id, &envelope.id, mounting) {
-            Ok(intent) => intent,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let prepared = Intent::begin(&self.db, &id, &envelope.id, mounting);
+        let Some(intent) = self.prepared_input(&envelope, prepared) else {
+            return;
         };
         // request() installs the fail-closed policy before returning, including
         // while an older observation is still running. No UDisks call precedes it.

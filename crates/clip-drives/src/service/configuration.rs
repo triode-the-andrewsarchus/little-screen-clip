@@ -1,6 +1,6 @@
 //! Settings publish only after retained filesystem preparation and fresh metadata admission.
 use super::*;
-use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use little_clip_core::{jobs::task::AcceptedWrite, mount_inventory::Snapshot};
 use rusqlite::{Transaction, TransactionBehavior};
 
 pub(super) struct Configuration {
@@ -18,7 +18,7 @@ impl Default for Configuration {
 struct Pending {
     envelope: Envelope,
     inputs: Inputs,
-    task: Task<Result<Prepared>>,
+    task: AcceptedWrite<Result<Prepared>>,
 }
 pub(super) struct Inputs {
     previous: DriveConfig,
@@ -163,12 +163,9 @@ impl Owner {
             unreachable!("configuration request");
         };
         let config = config.clone();
-        let inputs = match Inputs::begin(self, config.backup_directory.is_some()) {
-            Ok(inputs) => inputs,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let prepared = Inputs::begin(self, config.backup_directory.is_some());
+        let Some(inputs) = self.prepared_input(&envelope, prepared) else {
+            return;
         };
         let state = self.state.clone();
         let cancel = envelope.cancel.clone();

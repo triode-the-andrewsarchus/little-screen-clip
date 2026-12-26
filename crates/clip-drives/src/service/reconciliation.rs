@@ -1,6 +1,6 @@
 //! Bounded reconciliation tasks retain their roots until real write completion.
 use super::*;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::AcceptedWrite;
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashSet;
 mod enrollment;
@@ -62,7 +62,7 @@ pub(super) struct Pending {
     pub intent: Intent,
     pub(super) plan: Plan,
     epoch: u64,
-    task: Task<Result<String>>,
+    task: AcceptedWrite<Result<String>>,
 }
 /// Persists completed reconciliation effects for both normal jobs and pre-unmount flushes.
 pub(super) fn persist_result(db: &Store, intent: &Intent, result: &Result<String>) -> Result<()> {

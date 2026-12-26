@@ -1,6 +1,6 @@
 //! Explicit preferences retain both filesystem completion and reviewed-backup roots.
 use super::*;
-use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use little_clip_core::{jobs::task::AcceptedWrite, mount_inventory::Snapshot};
 
 pub(super) enum Continuation {
     Explicit,
@@ -41,8 +41,8 @@ pub(super) struct Pending {
     stage: Stage,
 }
 enum Stage {
-    Preparing(Task<Result<Prepared>>),
-    Saving(Task<Result<Written>>),
+    Preparing(AcceptedWrite<Result<Prepared>>),
+    Saving(AcceptedWrite<Result<Written>>),
     Ready,
 }
 struct Prepared {
@@ -209,12 +209,9 @@ impl Owner {
             self.defer_operation(envelope);
             return;
         }
-        let inputs = match configuration::Inputs::begin(self, true) {
-            Ok(inputs) => inputs,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let prepared = configuration::Inputs::begin(self, true);
+        let Some(inputs) = self.prepared_input(&envelope, prepared) else {
+            return;
         };
         let state = self.state.clone();
         let request = envelope.request.clone();

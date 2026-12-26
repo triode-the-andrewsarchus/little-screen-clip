@@ -1,13 +1,13 @@
 //! Recovery, export preparation and discard retain the RAM worker through actual delivery.
 use super::*;
-use little_clip_core::{jobs::task::Task, mount_inventory::Snapshot};
+use little_clip_core::{jobs::task::AcceptedWrite, mount_inventory::Snapshot};
 
 pub(super) struct Pending {
     pub drive: String,
     pub claims: Vec<crate::root::Scope>,
     envelope: Envelope,
     storage: Option<policy::Storage>,
-    task: Task<Result<Outcome>>,
+    task: AcceptedWrite<Result<Outcome>>,
 }
 struct Outcome {
     // A recovered server must be adopted even if later preparation fails/cancels.
@@ -150,12 +150,8 @@ impl Owner {
                 storage,
             ))
         })();
-        let (input, storage) = match input {
-            Ok(value) => value,
-            Err(error) => {
-                self.finish_operation(&envelope.id, &envelope.cancel, Err(error));
-                return;
-            }
+        let Some((input, storage)) = self.prepared_input(&envelope, input) else {
+            return;
         };
         let drive = input.pair.drive.clone();
         let state = self.state.clone();

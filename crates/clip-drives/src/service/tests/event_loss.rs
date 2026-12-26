@@ -3,6 +3,7 @@ use super::*;
 use crate::sync_edge_tests::native_fs;
 use std::{fs::FileTimes, io::Write, os::unix::fs::MetadataExt};
 mod active_copy;
+pub(super) use active_copy::wait_watched;
 
 fn inotify_instances() -> usize {
     fs::read_dir("/proc/self/fd")
@@ -199,7 +200,7 @@ fn exercise_overflow(active: Option<&str>) {
     command.env("LITTLE_CLIP_EVENT_LOSS_FIXTURE", temp.path());
     let mut owner = crate::test_child::Owned(command.spawn().unwrap());
     wait_contents(&temp.path().join("ready"), b"ready");
-    active_copy::wait_watched(&mut owner.0, media.path());
+    wait_watched(Some(&mut owner.0), media.path());
     if active.is_some() {
         wait_contents(&temp.path().join("copy-held"), b"held");
     }
@@ -235,7 +236,10 @@ fn exercise_overflow(active: Option<&str>) {
     if active.is_some() {
         // The creation events followed the overflowing noise, so only recovery
         // can discover this watch while the earlier copy is still unpublished.
-        active_copy::wait_watched(&mut owner.0, &media.path().join(nested.parent().unwrap()));
+        wait_watched(
+            Some(&mut owner.0),
+            &media.path().join(nested.parent().unwrap()),
+        );
         let destination = if active == Some("portable") {
             local.as_path()
         } else {
