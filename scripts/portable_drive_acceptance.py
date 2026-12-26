@@ -66,7 +66,7 @@ def right_click(session, shot, word, *, tree=False, last=False):
     private.run_checked([str(session.pointer), 'right-click', *map(str, session.logical_size), str(x + 5), str(y)], env=session.env)
 
 
-def click_word(session, shot, word, *, tree=False):
+def word_position(session, shot, word, *, tree=False):
     position = session.word(shot, word, tree=tree, required=False) or session.word(shot, word, tree=not tree, required=False)
     if position is None:
         data = private.run_checked(['tesseract', str(session.output / (shot + '-ocr.png')), 'stdout', '--psm', '11', '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0'], env=session.env)
@@ -90,6 +90,11 @@ def click_word(session, shot, word, *, tree=False):
             if position:
                 break
     assert position, (shot, word)
+    return position
+
+
+def click_word(session, shot, word, *, tree=False):
+    position = word_position(session, shot, word, tree=tree)
     print(f'{shot}: clicking {word!r} at {position[0] + 8},{position[1]}', flush=True)
     session.click(position[0] + 8, position[1])
 
@@ -698,7 +703,7 @@ def exercise_ram_admission(session, root):
 
     def reconfigure(label, **values):
         completed(env, request(env, {'Configure': {'config': config | values}}))
-        # The configuration notice changes the height of the Mounts area.
+        # Confirm the daemon result in the Files status overlay before testing the menu.
         notice = label + '-settings'
         session.observe(notice, ['Drive configuration reloaded', 'Dismiss'])
         click_word(session, notice, 'Dismiss')
@@ -707,9 +712,9 @@ def exercise_ram_admission(session, root):
         drive_menu(session, label + '-menu')
         action = label + '-action'
         session.observe(action, ['Copy to RAM'], preserve_pointer=True)
-        x, y = session.word(action, 'RAM', tree=True)
+        x, y = word_position(session, action, 'RAM', tree=True)
         with session.hover(x + 5, y):
-            session.observe(label + '-reason', [reason], preserve_pointer=True)
+            session.observe(label + '-reason', [reason], preserve_pointer=True, timeout_seconds=60)
         session.click(x + 5, y)
         session.observe(label + '-disabled', ['Copy to RAM'], preserve_pointer=True)
         current = status(env)

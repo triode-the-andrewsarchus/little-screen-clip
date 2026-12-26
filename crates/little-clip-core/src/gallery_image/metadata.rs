@@ -302,7 +302,6 @@ mod tests {
         assert_eq!(exif_orientation(Some(8)), 8);
     }
 
-
     #[test]
     fn jpeg_headers_publish_signed_gps_and_require_both_references() {
         let directory = tempfile::tempdir().unwrap();

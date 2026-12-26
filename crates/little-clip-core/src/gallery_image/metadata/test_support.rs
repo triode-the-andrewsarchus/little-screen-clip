@@ -27,7 +27,8 @@ pub fn write_gps_jpeg(
 /// This cache inspection supplies no source validation or content-read authorization.
 pub fn cached_metadata(path: &Path, revision: u64) -> Option<super::Metadata> {
     let cache = super::cache_path(path, revision)?;
-    serde_json::from_slice(&std::fs::read(cache).ok()?).ok()
+    let cached: super::CachedMetadata = serde_json::from_slice(&std::fs::read(cache).ok()?).ok()?;
+    Some(cached.metadata)
 }
 
 fn gps_exif(latitude_ref: [u8; 4], longitude_ref: [u8; 4]) -> Vec<u8> {

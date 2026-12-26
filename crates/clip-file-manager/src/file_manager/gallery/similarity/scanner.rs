@@ -1,4 +1,5 @@
 //! Safe recursive directory traversal for image files.
+use little_clip_core::drives::index_excluded;
 use little_clip_core::kernel_interface::{Kind, classify_handle, pin};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::{
@@ -29,6 +30,9 @@ pub fn scan_recursive_photos(
     max_depth: usize,
     cancelled: &AtomicBool,
 ) -> Vec<Entry> {
+    if index_excluded(root) {
+        return Vec::new();
+    }
     let effective_limit = photo_limit.min(HARD_MAX_PHOTOS);
     let Ok(anchor) = pin(root, false) else {
         return Vec::new();
@@ -51,6 +55,9 @@ pub fn scan_recursive_photos(
         {
             break;
         }
+        if index_excluded(&root.join(&relative)) {
+            continue;
+        }
         let Some(directory) = scan_directory(&anchor, &relative, &mut visited) else {
             continue;
         };
@@ -62,26 +69,19 @@ pub fn scan_recursive_photos(
             if cancelled.load(Ordering::Relaxed) || results.len() >= effective_limit {
                 break;
             }
-            let name = child.file_name();
-            let Ok(kind) = child.file_type() else {
+            let Some((child, kind)) = visible_child(child, show_hidden) else {
                 continue;
             };
-            if (!show_hidden && name.as_encoded_bytes().starts_with(b".")) || kind.is_symlink() {
-                continue;
-            }
-            let relative_child = relative.join(name);
+            let relative_child = relative.join(child.file_name());
             if kind.is_dir()
                 && depth < max_depth
                 && visited.len() + directories.len() < HARD_MAX_DIRS
             {
                 directories.push((relative_child, depth + 1));
-            } else if kind.is_file() {
-                let mut entry = read_entry(child, false);
-                if !entry.symlink && entry.is_photo() {
-                    entry.path =
-                        root.join(relative_child.strip_prefix(".").unwrap_or(&relative_child));
-                    results.push(entry);
-                }
+            } else if kind.is_file()
+                && let Some(photo) = admitted_photo(child, root, &relative_child)
+            {
+                results.push(photo);
             }
         }
     }
@@ -90,6 +90,27 @@ pub fn scan_recursive_photos(
         results.clear();
     }
     results
+}
+
+fn visible_child(
+    child: std::fs::DirEntry,
+    show_hidden: bool,
+) -> Option<(std::fs::DirEntry, std::fs::FileType)> {
+    if !show_hidden && child.file_name().as_encoded_bytes().starts_with(b".") {
+        return None;
+    }
+    let kind = child.file_type().ok()?;
+    (!kind.is_symlink()).then_some((child, kind))
+}
+
+fn admitted_photo(child: std::fs::DirEntry, root: &Path, relative: &Path) -> Option<Entry> {
+    let path = root.join(relative.strip_prefix(".").unwrap_or(relative));
+    if index_excluded(&path) {
+        return None;
+    }
+    let mut entry = read_entry(child, false);
+    entry.path = path;
+    (!entry.symlink && entry.is_photo()).then_some(entry)
 }
 
 fn directory_object(directory: &File) -> Option<(u64, u64)> {
@@ -267,10 +288,15 @@ mod tests {
         let deep = scan(temp.path(), false, 10, 3, &AtomicBool::new(false));
         assert_eq!(deep.len(), 1);
     }
-#[test]
+    #[test]
     fn drive_no_index_policy_prunes_photo_subtrees_before_discovery() {
         use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
-        with_drive_policy(|root| {
+        with_drive_policy(|view| {
+            // A final symlink is never a scan root. Exercise a real child
+            // reached through the alias, just as browsing a subfolder does.
+            let album = view.join("album");
+            std::fs::create_dir(&album).unwrap();
+            let root = album.as_path();
             let excluded = root.join("excluded");
             std::fs::create_dir(&excluded).unwrap();
             std::fs::write(excluded.join("hidden.jpg"), b"fixture").unwrap();
@@ -289,17 +315,12 @@ mod tests {
                 }
             }
             write_drive_policy(vec![excluded.clone()]);
-            let photos = scan_recursive_photos(root, true, 10, 5, &AtomicBool::new(false));
+            let photos = scan(root, true, 10, 5, &AtomicBool::new(false));
             assert_eq!(photos.len(), 1);
             assert_eq!(photos[0].name, "visible.jpg");
-            assert!(
-                scan_recursive_photos(&excluded, true, 10, 5, &AtomicBool::new(false)).is_empty()
-            );
+            assert!(scan(&excluded, true, 10, 5, &AtomicBool::new(false)).is_empty());
             write_drive_policy(vec![]);
-            assert_eq!(
-                scan_recursive_photos(root, true, 10, 5, &AtomicBool::new(false)).len(),
-                2
-            );
+            assert_eq!(scan(root, true, 10, 5, &AtomicBool::new(false)).len(), 2);
         });
     }
 }

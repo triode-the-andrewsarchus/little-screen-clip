@@ -27,13 +27,15 @@ for consumer in \
     file_manager::shelf::preview::tests::drive_no_index_policy_skips_folder_summaries_but_keeps_explicit_reads \
     file_manager::search::image_order::tests::no_index_policy_hides_cached_hashes_and_retires_pending_results \
     file_manager::constellation::indexer::tests::drive_no_index_policy_prunes_audio_discovery_and_cached_observations \
+    file_manager::gallery::locations::tests::drive_policy_withdraws_cached_locations_and_allows_explicit_reads \
     file_manager::gallery::similarity::scanner::tests::drive_no_index_policy_prunes_photo_subtrees_before_discovery \
     file_manager::gallery::similarity::index::tests::drive_no_index_policy_rejects_cache_hits_and_changes_during_initialization \
     file_manager::tests::native_policy::daemon_policy_guards_search_inventory_and_extraction; do
 for mode in literal symlink bind case; do
     state=$(/usr/bin/mktemp -d /work/consumer-policy.XXXXXX)
     source=/work/media/consumer-policy-$mode-$$
-    mkdir "$source" "$state/runtime"
+    mkdir "$source"
+    mkdir -m 700 "$state/runtime"
     view=$source
     case "$mode" in
         symlink) view=$state/view; ln -s "$source" "$view" ;;

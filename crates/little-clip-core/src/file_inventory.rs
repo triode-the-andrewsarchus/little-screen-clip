@@ -325,7 +325,9 @@ fn read_child(
     cancelled: &AtomicBool,
 ) -> Result<Entry, String> {
     let mut entry = read_entry(child, held.is_none() && catalog.is_none());
-    if held.is_none() && catalog.is_none() && entry.regular_file { entry.recognized_format = format_hint(&entry.path, cancelled); }
+    if held.is_none() && catalog.is_none() && entry.regular_file {
+        entry.recognized_format = format_hint(&entry.path, cancelled);
+    }
     if let Some(status) = catalog.and_then(|view| view.status(&entry.path)) {
         if matches!(
             status,

@@ -826,6 +826,34 @@ impl FileManager {
         });
     }
 
+    fn drive_status_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        let Some((message, failed)) = &self.drives.notice else {
+            return;
+        };
+        // Drive submissions belong to the daemon. Retrying navigation cannot
+        // retry a failed submission and must never repeat an accepted write.
+        let (icon, color) = if *failed {
+            (Icon::Alert, colors.warning)
+        } else {
+            (Icon::Drive, colors.text_secondary)
+        };
+        let (jobs, dismiss) = status_notice(ui, icon, message, color, |ui| {
+            let button = |label| {
+                clip_ui::buttons::ButtonRole::Secondary
+                    .button(label, palette)
+                    .small()
+            };
+            let dismiss = ui.add(button("Dismiss")).clicked();
+            (ui.add(button("Jobs…")).clicked(), dismiss)
+        });
+        if jobs || dismiss {
+            self.drives.notice = None;
+        }
+        if jobs {
+            self.drives.open_details();
+        }
+    }
+
     fn error_status_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         let Some(error) = &self.error else {
             return;
@@ -889,6 +917,7 @@ impl FileManager {
             || edit_visible
             || self.error.is_some()
             || self.edits.report.is_some()
+            || self.drives.notice.is_some()
             || transfer_visible)
         {
             return;
@@ -930,6 +959,7 @@ impl FileManager {
                                     mount_visible,
                                 );
                                 self.error_status_ui(ui, colors, palette);
+                                self.drive_status_ui(ui, colors, palette);
                                 self.edit_status(ui, colors, palette, edit_visible);
                                 self.transfers.status(ui, colors, palette);
                             });

@@ -320,7 +320,7 @@ fn analyze(entry: Entry, cached: Option<u64>, reference: bool, cancel: &AtomicBo
         match reader::call(&Request::ImageHash { entry, cached }, cancel) {
             Ok(Reply::ImageHash(hash)) => Ok(hash),
             Ok(_) => Err("Invalid image hash reply".into()),
-            Err(error) => Err(error),
+            Err(error) => Err(error.to_string()),
         }
     };
     if index_excluded(&path) {

@@ -8,8 +8,19 @@ impl FileManager {
     pub(super) fn mounts_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.heading("Mounts");
-            if ui.small_button("Jobs…").clicked() {
+            ui.label(
+                egui::RichText::new("MOUNTS")
+                    .small()
+                    .color(colors.text_muted),
+            );
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button("Jobs…", palette)
+                        .small(),
+                )
+                .clicked()
+            {
                 self.drives.open_details();
             }
         });

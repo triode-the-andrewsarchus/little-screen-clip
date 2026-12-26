@@ -138,35 +138,67 @@ fn index_policy_loss_retires_an_admitted_location_worker_before_late_delivery() 
     assert!(manager.photo_globe.locations.photos.is_empty());
 }
 #[test]
-    fn fully_retained_batches_complete_without_launching_empty_jobs() {
-        let temp = tempfile::tempdir().unwrap();
-        for index in 0..=BATCH_SIZE {
-            std::fs::write(temp.path().join(format!("{index}.jpg")), []).unwrap();
-        }
-        let directory = crate::file_manager::filesystem::read_directory(
-            temp.path(),
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap();
-        let indices: Vec<_> = (0..directory.entries.len()).collect();
-        let mut locations = Locations::default();
-        assert!(locations.sync(&directory, &indices, &PreviewContext::default()));
-        locations.photos = indices
-            .into_iter()
-            .map(|index| {
-                (
-                    index,
-                    LocatedPhoto {
-                        index,
-                        coordinates: [0.0, 0.0],
-                        orientation: 1,
-                    },
-                )
-            })
-            .collect();
-        locations.poll(&egui::Context::default(), &directory);
-        assert!(locations.pending.is_empty());
-        assert!(!locations.scanning());
-        locations.suspend();
-        assert_eq!(locations.scheduled, BATCH_SIZE + 1);
+fn fully_retained_batches_complete_without_launching_empty_jobs() {
+    let temp = tempfile::tempdir().unwrap();
+    for index in 0..=BATCH_SIZE {
+        std::fs::write(temp.path().join(format!("{index}.jpg")), []).unwrap();
     }
+    let directory = crate::file_manager::filesystem::read_directory(
+        temp.path(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    let indices: Vec<_> = (0..directory.entries.len()).collect();
+    let mut locations = Locations::default();
+    assert!(locations.sync(&directory, &indices, &PreviewContext::default()));
+    locations.photos = indices
+        .into_iter()
+        .map(|index| {
+            (
+                index,
+                LocatedPhoto {
+                    index,
+                    coordinates: [0.0, 0.0],
+                    orientation: 1,
+                },
+            )
+        })
+        .collect();
+    locations.poll(&egui::Context::default(), &directory);
+    assert!(locations.pending.is_empty());
+    assert!(!locations.scanning());
+    locations.suspend();
+    assert_eq!(locations.scheduled, BATCH_SIZE + 1);
+}
+
+#[test]
+fn drive_policy_withdraws_cached_locations_and_allows_explicit_reads() {
+    use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
+
+    with_drive_policy(|root| {
+        let path = root.join("location.jpg");
+        write_gps_jpeg(&path, *b"S\0\0\0", *b"W\0\0\0").unwrap();
+        let cancel = AtomicBool::new(false);
+        let directory = filesystem::read_directory(root, &cancel).unwrap();
+        let index = directory
+            .entries
+            .iter()
+            .position(|entry| entry.name == "location.jpg")
+            .unwrap();
+        let entry = &directory.entries[index];
+        let ordinary = PreviewContext::default();
+        for excluded in [false, true, false] {
+            write_drive_policy(excluded.then(|| path.clone()).into_iter().collect());
+            let mut locations = Locations::default();
+            locations.sync(&directory, &[index], &ordinary);
+            finish_scan(&mut locations, &directory);
+            assert_eq!(locations.photos.contains_key(&index), !excluded);
+            assert_eq!(
+                jobs::read_header(&ordinary, &path, entry.revision, &cancel)
+                    .unwrap()
+                    .location,
+                Some([-33.5, -70.5])
+            );
+        }
+    });
+}

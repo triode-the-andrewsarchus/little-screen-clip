@@ -796,6 +796,7 @@ impl FileManager {
         self.drives.tick();
         if std::mem::take(&mut self.drives.policy_changed) {
             self.shelf.invalidate_index_policy();
+            self.photo_globe.locations = Default::default();
             self.similarity_canvas = Default::default();
             self.constellation.invalidate_index_policy();
             self.search
@@ -849,17 +850,6 @@ impl FileManager {
                     },
                 );
             }
-        }
-        if let Some((text, failed)) = self.drives.notice.take() {
-            self.set_status(
-                if failed {
-                    crate::icons::Icon::Alert
-                } else {
-                    crate::icons::Icon::Drive
-                },
-                text,
-                failed,
-            );
         }
     }
     pub(super) fn drive_context_menu(&mut self, ui: &mut Ui, entry: &MountEntry) {

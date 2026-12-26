@@ -157,7 +157,10 @@ impl Locations {
                         .into_iter()
                         .take_while(|_| !cancelled.load(Ordering::Relaxed))
                         .filter_map(|(index, path, revision)| {
+                            let check = context.index_check(&path).ok()?;
+                            check.validate(cancelled).ok()?;
                             let metadata = jobs::read_header(&context, &path, revision, cancelled)?;
+                            check.validate(cancelled).ok()?;
                             Some(LocatedPhoto {
                                 index,
                                 coordinates: metadata.location?,

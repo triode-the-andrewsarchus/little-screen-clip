@@ -523,6 +523,7 @@ mod tests {
         }
         let (sender, receiver) = std::sync::mpsc::channel();
         shelf.pending = Some(Pending {
+            native_token: None,
             receiver,
             sending: true,
         });
