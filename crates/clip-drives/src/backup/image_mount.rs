@@ -75,6 +75,41 @@ impl ImageMount {
         root.validate()
     }
 }
+/// Evidence retained by a single catalog open. A mount ID alone survives
+/// LOOP_CHANGE_FD, so validate the backing too, including after each read.
+pub(crate) struct ImageProvider {
+    attachment: image_loop::Attachment,
+    image: File,
+    source: little_clip_core::file_source::FileSource,
+}
+impl ImageProvider {
+    pub(crate) fn open(state: &Path, backup: &Backup) -> Result<Self> {
+        let attachment = {
+            let db = Store::existing(&state.join("drives.sqlite"), true)?;
+            image_loop::Attachment::load(&db, backup)?.ok_or("Missing image loop provenance")?
+        };
+        let path = &backup.path;
+        let parent =
+            Root::open_catalog_provider(state, path.parent().ok_or("Invalid image path")?)?;
+        let image = parent.input(Path::new(path.file_name().ok_or("Missing image name")?))?;
+        let source = little_clip_core::file_source::FileSource::capture_file(&image)?;
+        verify_image(backup, &image)?;
+        parent.validate()?;
+        let provider = Self {
+            attachment,
+            image,
+            source,
+        };
+        provider.validate()?;
+        Ok(provider)
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.attachment.validate_provider(&self.image)?;
+        self.source.check_file(&self.image)?;
+        Ok(())
+    }
+}
+
 fn read_only(pin: &File) -> Result<()> {
     if !rustix::fs::fstatvfs(pin)?
         .f_flag

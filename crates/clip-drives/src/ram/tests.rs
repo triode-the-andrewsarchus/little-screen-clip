@@ -2,6 +2,20 @@ use super::*;
 use std::io::Write;
 mod directory_tests;
 
+fn test_image(base: &Root) -> (RamBacking, String) {
+    let backing = prepare(
+        base,
+        &Budget {
+            bytes: 128 * MIB,
+            inodes: 4096,
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    (backing, id)
+}
+
 #[test]
 fn reservations_reject_aggregate_and_expanded_content_limits() {
     let mut config = DriveConfig::default();
@@ -65,17 +79,7 @@ fn explicit_disk_backed_ram_directory_is_rejected() {
 #[test]
 #[ignore = "requires tmpfs, /dev/fuse and the packaged RAM filesystem helper"]
 fn retiring_watch_pins_allows_a_real_normal_unmount() {
-    let base = directory(&DriveConfig::default()).unwrap();
-    let backing = prepare(
-        &base,
-        &Budget {
-            bytes: 128 * MIB,
-            inodes: 4096,
-        },
-        |_| Ok(()),
-    )
-    .unwrap();
-    let id = uuid::Uuid::new_v4().to_string();
+    let (backing, id) = test_image(&directory(&DriveConfig::default()).unwrap());
     let mount = Mounted::start(&backing, &id, true, None).unwrap();
     let path = backing.directory.join("contents");
     let root = std::sync::Arc::new(Root::open(&path).unwrap());
@@ -108,16 +112,7 @@ fn retiring_watch_pins_allows_a_real_normal_unmount() {
 fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
     let config = DriveConfig::default();
     let base = directory(&config).unwrap();
-    let mut backing = prepare(
-        &base,
-        &Budget {
-            bytes: 128 * MIB,
-            inodes: 4096,
-        },
-        |_| Ok(()),
-    )
-    .unwrap();
-    let id = uuid::Uuid::new_v4().to_string();
+    let (mut backing, id) = test_image(&base);
     let mount = Mounted::start(&backing, &id, true, None).unwrap();
     backing.initialized = true;
     let view = backing.directory.join("contents");
@@ -282,4 +277,51 @@ fn native_ram_quotas_atomic_install_and_open_file_restart_preserve_edits() {
     drop(mount);
     discard(&backing, &id).unwrap();
     assert!(!backing.directory.exists());
+}
+
+#[test]
+#[ignore = "requires tmpfs, /dev/fuse and the separate --test-io-gate helper"]
+fn helper_death_after_storage_before_reply_preserves_the_unconfirmed_tail() {
+    use std::{
+        io::Read,
+        os::{fd::OwnedFd, unix::net::UnixStream},
+    };
+
+    let (mut backing, id) = test_image(&directory(&DriveConfig::default()).unwrap());
+    let (mut control, child) = UnixStream::pair().unwrap();
+    control
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut mount = Mounted::start_gated(&backing, &id, &File::from(OwnedFd::from(child))).unwrap();
+    backing.initialized = true;
+    let path = backing.directory.join("contents/uncertain");
+    let mut file = File::create(&path).unwrap();
+    let mut expected = vec![0x37; 256 * 1024];
+    file.write_all(&expected).unwrap();
+
+    // Stop between the backing write and the reply for one small FUSE request.
+    // The caller gets an error even though recovery must include these bytes.
+    control.write_all(b"A").unwrap();
+    let tail = b"reply lost";
+    let writer = std::thread::spawn(move || file.write_all(tail));
+    let mut progress = [0; 8];
+    control.read_exact(&mut progress).unwrap();
+    expected.extend_from_slice(tail);
+    assert_eq!(u64::from_le_bytes(progress), expected.len() as u64);
+    mount.child.kill().unwrap();
+    mount.child.wait().unwrap();
+    let error = writer.join().unwrap().unwrap_err();
+    drop(mount);
+
+    let recovered = Mounted::start(&backing, &id, false, None).unwrap();
+    let actual = fs::read(&path).unwrap();
+    eprintln!(
+        "caller error {error}, acknowledged {} bytes, recovered {} bytes",
+        expected.len() - tail.len(),
+        actual.len()
+    );
+    assert_eq!(actual.len(), expected.len());
+    assert!(actual == expected);
+    drop(recovered);
+    discard(&backing, &id).unwrap();
 }

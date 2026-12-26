@@ -106,7 +106,7 @@ impl Root {
         Ok(root)
     }
     pub fn open_with_read_only(path: &Path, read_only_required: bool) -> Result<Self> {
-        let file = kernel_interface::pin_content_directory(path)?;
+        let file = kernel_interface::pin_content_directory(path)?.into_file();
         let path = fs::read_link(anchor(&file))?;
         let identity = MountIdentity::pinned(&file)?;
         let namespace = Namespace::current();

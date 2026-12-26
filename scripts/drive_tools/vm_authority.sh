@@ -44,9 +44,10 @@ else
     /usr/lib/systemd/systemd-udevd --daemon > /work/authority/udev.log 2>&1
 fi
 /usr/bin/udevadm trigger --action=add --subsystem-match=block
-/usr/bin/udevadm settle --timeout=10
+/usr/bin/udevadm settle --timeout=60
 /usr/lib/polkit-1/polkitd --no-debug > /work/authority/polkit.log 2>&1 &
 /usr/lib/udisks2/udisksd --no-debug > /work/authority/udisks.log 2>&1 &
+export LITTLE_CLIP_GUEST_UDISKS_PID=$!
 for service in org.freedesktop.UDisks2 org.freedesktop.PolicyKit1; do
     case "$service" in
         org.freedesktop.UDisks2) object=/org/freedesktop/UDisks2 ;;

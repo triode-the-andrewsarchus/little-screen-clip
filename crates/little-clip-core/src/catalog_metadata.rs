@@ -1,7 +1,6 @@
 //! Fixed-size catalog coverage observations, never payload access authority.
 use crate::kernel_interface::{self, MountIdentity, Namespace};
 use std::{
-    fs::File,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
@@ -175,7 +174,7 @@ impl CatalogEntryStatus {
 
 /// A pinned catalog mount context for worker-side metadata observations.
 pub struct CatalogMount {
-    root: File,
+    root: kernel_interface::PinnedContentDir,
     identity: MountIdentity,
     namespace: Namespace,
 }

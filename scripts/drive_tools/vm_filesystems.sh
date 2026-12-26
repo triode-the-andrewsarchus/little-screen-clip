@@ -59,7 +59,7 @@ for filesystem in $filesystems; do
         loop=$(/usr/bin/losetup --find --show --partscan /work/$filesystem.img)
         media=${loop}p1
         /usr/bin/udevadm trigger --action=add --subsystem-match=block
-        /usr/bin/udevadm settle --timeout=10
+        /usr/bin/udevadm settle --timeout=60
     else
         /usr/bin/truncate -s 256M /work/$filesystem.img
         loop=$(/usr/bin/losetup --find --show /work/$filesystem.img)
@@ -89,7 +89,7 @@ for filesystem in $filesystems; do
     esac
     if [ "$partitioned" = 1 ]; then
         /usr/bin/udevadm trigger --action=change --subsystem-match=block
-        /usr/bin/udevadm settle --timeout=10
+        /usr/bin/udevadm settle --timeout=60
     fi
     mount_media
     echo owned-fixture > /work/media/probe.txt

@@ -955,6 +955,7 @@ impl Owner {
         let input = self
             .policy_input()
             .unwrap_or_else(|error| publication::Input {
+                images: Default::default(),
                 paths: vec![self.state.clone()],
                 ram: Vec::new(),
                 drives: Vec::new(),
@@ -1005,7 +1006,8 @@ impl Owner {
                 excluded.push(backing.directory);
             }
         }
-        excluded.extend(policy::mounted_views(&self.db)?);
+        let views = policy::boundaries(&self.db)?;
+        excluded.extend(views.paths);
         excluded.push(self.state.clone());
         let drives = self
             .shared
@@ -1022,6 +1024,7 @@ impl Owner {
         excluded.sort();
         excluded.dedup();
         Ok(publication::Input {
+            images: views.images,
             paths: excluded,
             ram,
             drives,

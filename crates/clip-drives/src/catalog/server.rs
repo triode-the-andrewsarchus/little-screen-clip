@@ -357,11 +357,10 @@ impl Filesystem for Server {
                 .get(&fh.0)
                 .cloned()
                 .ok_or("Unknown file handle")?;
-            open.root.validate()?;
-            open.source.check_file(&open.file)?;
+            open.validate()?;
             let mut bytes = vec![0; size as usize];
             let count = open.file.read_at(&mut bytes, offset)?;
-            open.source.check_file(&open.file)?;
+            open.validate()?;
             bytes.truncate(count);
             Ok(bytes)
         })();

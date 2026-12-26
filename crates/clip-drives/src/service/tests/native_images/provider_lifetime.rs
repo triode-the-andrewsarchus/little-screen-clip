@@ -1,6 +1,43 @@
 //! A mounted filesystem must not hide replacement of its owned loop backing.
 use super::*;
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::os::unix::fs::FileExt;
+
+// The guest UDisks monitor otherwise races the assertions by unmounting the
+// changed loop immediately. Keep the same mount alive through both reads.
+struct SuspendedMonitor(std::os::fd::OwnedFd);
+
+impl SuspendedMonitor {
+    fn pause() -> Self {
+        crate::require_disposable_guest();
+        let pid: i32 = std::env::var("LITTLE_CLIP_GUEST_UDISKS_PID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let monitor = Self(pidfd_open(Pid::from_raw(pid).unwrap(), PidfdFlags::empty()).unwrap());
+        let proc = PathBuf::from(format!("/proc/{pid}"));
+        assert_eq!(
+            fs::read_link(proc.join("exe")).unwrap(),
+            Path::new("/usr/lib/udisks2/udisksd")
+        );
+        pidfd_send_signal(&monitor.0, Signal::STOP).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(proc.join("status"))
+            .unwrap()
+            .contains("State:\tT")
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        monitor
+    }
+}
+
+impl Drop for SuspendedMonitor {
+    fn drop(&mut self) {
+        let _ = pidfd_send_signal(&self.0, Signal::CONT);
+    }
+}
 
 fn switch_owned_backing(device: &Path, expected: &Path, replacement: &Path, fixture: &Path) {
     crate::require_disposable_guest();
@@ -113,6 +150,7 @@ fn native_catalog_image_handles_reject_a_changed_loop_backing() {
     let device = loop_device(version.loop_object.as_ref().unwrap());
     let replacement = temp.path().join("replacement-image.img");
     fs::copy(&image.path, &replacement).unwrap();
+    let monitor = SuspendedMonitor::pause();
     switch_owned_backing(&device, &image.path, &replacement, temp.path());
     let old_handle = held.read_at(&mut [0; 1], 0);
     let new_handle = fs::read(&path);
@@ -133,6 +171,7 @@ fn native_catalog_image_handles_reject_a_changed_loop_backing() {
     assert!(detached.status.success(), "{}", detached.stderr_lossy());
     let unmounted = CommandRequest::new("umount").arg(mounted).run().unwrap();
     assert!(unmounted.status.success(), "{}", unmounted.stderr_lossy());
+    drop(monitor);
     service.shutdown().unwrap();
     assert_eq!(
         old_handle.err().and_then(|error| error.raw_os_error()),

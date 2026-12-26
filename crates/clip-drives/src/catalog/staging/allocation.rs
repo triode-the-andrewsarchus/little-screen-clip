@@ -14,14 +14,16 @@ impl Empty {
             .prefix(&format!(".capture-{id}-"))
             .tempdir_in(anchor(parent))?;
         let stage = Root::open(scratch.path())?;
-        let pin = stage.directory(Path::new(""), false)?;
+        let pin = little_clip_core::kernel_interface::PinnedContentDir::try_from(
+            stage.directory(Path::new(""), false)?,
+        )?;
         let file = little_clip_core::file_source::create_file_in(Path::new(FILE), &[], &pin)?;
         File::open(anchor(&pin))?.sync_all()?;
         File::open(anchor(parent))?.sync_all()?;
         Ok(Self {
             scratch,
             stage,
-            pin,
+            pin: pin.into_file(),
             file: StorageIdentity::pinned(&file)?,
         })
     }

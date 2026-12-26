@@ -103,9 +103,19 @@ struct OpenFile {
     file: File,
     source: FileSource,
     root: Root,
+    image: Option<backup::ImageProvider>,
     _provider_lease: Option<File>,
 }
 impl OpenFile {
+    fn validate(&self) -> Result<()> {
+        self.root.validate()?;
+        if let Some(image) = &self.image {
+            image.validate()?;
+        }
+        self.source.check_file(&self.file)?;
+        Ok(())
+    }
+
     fn validated(root: Root, file: File, entry: &Entry, rounded_image: bool) -> Result<Self> {
         use std::os::unix::fs::MetadataExt;
 
@@ -132,6 +142,7 @@ impl OpenFile {
             file,
             source,
             root,
+            image: None,
             _provider_lease: None,
         })
     }

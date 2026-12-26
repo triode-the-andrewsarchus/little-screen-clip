@@ -87,6 +87,31 @@ fn native_image_rounding_requires_a_matching_content_fingerprint() {
         .mount
         .as_ref()
         .unwrap();
+    // Hide the original with an unrelated mount while a bind alias survives.
+    // Its superblock remains a managed view even though the path now points elsewhere.
+    {
+        let alias = tempfile::tempdir().unwrap();
+        let cover = tempfile::tempdir().unwrap();
+        let _alias = native_fs::GuestMount::attach(provider, alias.path());
+        let _hidden = native_fs::GuestMount::attach(cover.path(), provider);
+        let db = Store::existing(&service.state.join("drives.sqlite"), true).unwrap();
+        let root = Root::open(alias.path()).unwrap();
+        assert!(policy::validate_view_target(&db, &root).is_err());
+        assert!(
+            policy::Storage::capture(&db, &service.state, None)
+                .unwrap()
+                .validate_source(&root)
+                .is_err()
+        );
+        let boundaries = policy::boundaries(&db).unwrap();
+        let mounts = little_clip_core::mount_inventory::Snapshot::capture().unwrap();
+        assert!(
+            boundaries
+                .images
+                .aliases(&mounts)
+                .any(|(mount, _)| mount.target == alias.path())
+        );
+    }
     let metadata = fs::metadata(provider.join(UNKNOWN)).unwrap();
     let lost_precision = (metadata.mtime(), metadata.mtime_nsec()) != (row.modified, row.nanos);
     let matching = fs::read(view.join(MATCH));

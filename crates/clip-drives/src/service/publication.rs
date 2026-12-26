@@ -4,6 +4,7 @@ use little_clip_core::jobs::task::Task;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Input {
+    pub images: policy::ImageDevices,
     pub paths: Vec<PathBuf>,
     pub ram: Vec<String>,
     pub drives: Vec<Drive>,
@@ -265,6 +266,7 @@ pub(super) fn observe(input: Input, previous: Option<IndexPolicy>) -> Result<Ind
     let aliases = policy::managed_mounts(&routed.mounts, |id| {
         input.ram.iter().any(|known| known == id)
     })
+    .chain(input.images.aliases(&routed))
     .map(|(mount, _)| mount.target.clone())
     .collect::<Vec<_>>();
     let mut requests = input

@@ -44,6 +44,43 @@ impl Attachment {
         }
         Ok(())
     }
+    // Catalog helpers must not ask UDisks for fresh authorization, or open
+    // arbitrary block devices. Check only the published loop's kernel facts.
+    pub(super) fn validate_provider(&self, image: &File) -> Result<()> {
+        let metadata = image.metadata()?;
+        if libc::major(self.rdev) != 7
+            || metadata.dev() != self.backing_device
+            || metadata.ino() != self.backing_inode
+        {
+            return Err("Image provider identity changed".into());
+        }
+        let number = libc::minor(self.rdev);
+        let path = format!("/sys/devices/virtual/block/loop{number}");
+        let sys = crate::root::pin_recorded_directory(Path::new(&path))?;
+        if rustix::fs::fstatfs(&sys)?.f_type as u32 != libc::SYSFS_MAGIC as u32 {
+            return Err("Missing loop sysfs registration".into());
+        }
+        if self.image != fs::read_link(anchor(image))? {
+            return Err("Image provider path changed".into());
+        }
+        let sequence = self.sequence.to_string();
+        for (name, expected) in [
+            (
+                "loop/backing_file",
+                self.image.as_os_str().as_encoded_bytes(),
+            ),
+            ("loop/offset", b"0"),
+            ("loop/sizelimit", b"0"),
+            ("ro", b"1"),
+            ("diskseq", sequence.as_bytes()),
+        ] {
+            if loop_attribute(&sys, name)? != expected {
+                return Err(format!("Image loop {name} changed").into());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn origin(&self) -> ImageOrigin {
         ImageOrigin {
             host: self.host,
@@ -97,6 +134,25 @@ impl Attachment {
         }
         Ok(())
     }
+}
+
+fn loop_attribute(sys: &File, name: &'static str) -> Result<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    use std::io::Read;
+    let file = File::from(openat2(
+        sys,
+        name,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+    )?);
+    let mut value = Vec::new();
+    file.take(libc::PATH_MAX as u64 + 1)
+        .read_to_end(&mut value)?;
+    if value.pop() != Some(b'\n') || value.len() >= libc::PATH_MAX as usize {
+        return Err("Incomplete loop attribute".into());
+    }
+    Ok(value)
 }
 
 pub(super) struct Owned {

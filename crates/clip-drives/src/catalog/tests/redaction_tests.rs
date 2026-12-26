@@ -35,6 +35,20 @@ fn apply(fixture: &Fixture, intent: &Intent) -> Result<bool> {
         &AtomicBool::new(false),
     )
 }
+
+fn apply_after_reader_exit(fixture: &Fixture, intent: &Intent) {
+    // A concurrent fork can hold a copy of the shared flock until exec.
+    // Retry only the busy-lease result. No cleanup has started in that case.
+    let start = std::time::Instant::now();
+    while !apply(fixture, intent).unwrap() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "catalog lease remained busy after the last reader exited"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 fn saved(fixture: &Fixture, id: &str) -> Store {
     Store::existing(
         &fixture
@@ -454,7 +468,7 @@ fn reader_leases_defer_raw_name_redaction_without_omitting_backup_payloads() {
     assert_eq!(pending.pending_redactions, 1);
     assert_eq!(pending.redacted, None);
     drop(reader);
-    assert!(apply(&fixture, &intent).unwrap());
+    apply_after_reader_exit(&fixture, &intent);
     let db = saved(&fixture, &catalog.id);
     assert!(
         scan::entry(&db, "catalog", &folder.join("unique-secret-filename"))
@@ -516,7 +530,7 @@ fn root_redaction_is_not_an_empty_snapshot_or_a_new_capture() {
     let before = reader.attr(1, None).unwrap();
     drop(reader);
     let intent = exclude(&fixture, Path::new(""));
-    assert!(apply(&fixture, &intent).unwrap());
+    apply_after_reader_exit(&fixture, &intent);
     let updated: Catalog = fixture.db.get("catalog", &catalog.id).unwrap().unwrap();
     assert_eq!(updated.entries, 0);
     assert_eq!(updated.captured, catalog.captured);
@@ -746,7 +760,7 @@ fn older_exclusions_migrate_once_and_repeated_pending_rules_share_the_same_inten
             .is_some()
     );
     drop(reader);
-    assert!(apply(&fixture, &pending[0]).unwrap());
+    apply_after_reader_exit(&fixture, &pending[0]);
     assert!(
         scan::entry(
             &saved(&fixture, &catalog.id),

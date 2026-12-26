@@ -210,9 +210,9 @@ impl Preparation<'_> {
         cancelled(cancel)?;
         self.validate_source()?;
         eligible(db, self.config, self.drive)?;
-        ram_resources(self.config)?;
         policy::Storage::capture(db, self.state, self.config.backup_directory.as_deref())?
             .validate_source(self.source)?;
+        ram_resources(self.config)?;
         db.put(
             "ram-allocation",
             self.id,

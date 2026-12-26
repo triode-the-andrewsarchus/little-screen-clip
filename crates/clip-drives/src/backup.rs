@@ -30,7 +30,7 @@ pub(crate) use image_control::unrecorded_loop_for_test;
 pub(crate) use image_control::{
     ImageAction, ImageAuthority, ImagePhase, KIND as IMAGE_CONTROL_KIND,
 };
-pub(crate) use image_mount::ImageMount;
+pub(crate) use image_mount::{ImageMount, ImageProvider};
 pub(crate) use image_origin::{Evidence as ImageEvidence, Origin as ImageOrigin};
 pub(crate) use image_staging::KIND as IMAGE_STAGING_KIND;
 mod metadata;

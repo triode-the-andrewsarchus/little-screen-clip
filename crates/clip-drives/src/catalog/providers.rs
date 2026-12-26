@@ -7,7 +7,7 @@ use std::{ops::ControlFlow, os::unix::fs::MetadataExt, time::Instant};
 pub(super) enum ProviderIdentity {
     Original,
     Files(Backup),
-    Image(backup::ImageMount),
+    Image(Box<backup::ImageMount>, Backup),
 }
 impl ProviderIdentity {
     fn validate(&self, root: &Root) -> Result<()> {
@@ -15,7 +15,7 @@ impl ProviderIdentity {
             Self::Original => root.validate(),
             Self::Files(version) if Some(root.storage_identity()?) == version.identity => Ok(()),
             Self::Files(_) => Err("Backup directory identity changed".into()),
-            Self::Image(mount) => mount.validate(root),
+            Self::Image(mount, _) => mount.validate(root),
         }
     }
 
@@ -26,9 +26,13 @@ impl ProviderIdentity {
         entry: &Entry,
         image_entry: impl FnOnce() -> Option<Entry>,
     ) -> Result<Option<OpenFile>> {
-        let lease = match self {
-            Self::Files(_) => Some(backup::provider_lease(&root, false)?),
-            _ => None,
+        let (lease, image) = match self {
+            Self::Original => (None, None),
+            Self::Files(_) => (Some(backup::provider_lease(&root, false)?), None),
+            Self::Image(_, version) => (
+                None,
+                Some(backup::ImageProvider::open(&view.state, version)?),
+            ),
         };
         self.validate(&root)?;
         let expected = match self {
@@ -43,6 +47,8 @@ impl ProviderIdentity {
         if matches!(self, Self::Original) && entry.hash.is_none() {
             view.validate_original(&open, entry)?;
         }
+        open.image = image;
+        open.validate()?;
         open._provider_lease = lease;
         Ok(Some(open))
     }
@@ -54,7 +60,7 @@ impl ProviderIdentity {
         entry: Entry,
         image_entry: impl FnOnce() -> Option<Entry>,
     ) -> Result<(Entry, bool)> {
-        if !matches!(self, Self::Image(_)) || !view.exfat_rounding(file, &entry)? {
+        if !matches!(self, Self::Image(..)) || !view.exfat_rounding(file, &entry)? {
             return Ok((entry, false));
         }
         let proven = if entry.hash.is_none() {
@@ -336,7 +342,7 @@ fn backup_provider(state: &Store, version: Backup) -> Option<(PathBuf, ProviderI
         crate::BackupKind::Image => {
             let mount = version.mount.clone()?;
             let observed = backup::ImageMount::load(state, &version).ok()??;
-            Some((mount, ProviderIdentity::Image(observed)))
+            Some((mount, ProviderIdentity::Image(Box::new(observed), version)))
         }
     }
 }

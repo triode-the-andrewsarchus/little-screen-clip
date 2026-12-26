@@ -1,7 +1,9 @@
 //! Enrollment checks keep managed storage out of synchronization feedback loops.
 use super::*;
 mod views;
+#[cfg(test)]
 pub(super) use views::mounted_views;
+pub(super) use views::{ImageDevices, boundaries};
 
 pub(super) fn records<T: serde::de::DeserializeOwned>(db: &Store, kind: &str) -> Result<Vec<T>> {
     let snapshot =
@@ -26,7 +28,7 @@ pub(super) struct Storage {
     backups: Vec<PathBuf>,
     ram: Vec<(String, PathBuf, Option<PathBuf>)>,
     allocations: Vec<PathBuf>,
-    views: Vec<PathBuf>,
+    views: views::Boundaries,
 }
 
 // The same separation rule applies before creating a planned destination and
@@ -54,7 +56,7 @@ impl Storage {
             .map(|s| (s.id, s.path, s.backing.map(|b| b.directory)))
             .collect();
         let allocations = allocation_paths(db)?;
-        let views = mounted_views(db)?;
+        let views = boundaries(db)?;
         if let Some(snapshot) = snapshot {
             snapshot.commit()?;
         }
@@ -95,10 +97,11 @@ impl Storage {
                 local,
             )?;
         }
-        let mounts = crate::mounts::inventory()?;
-        let aliases = managed_mounts(&mounts, |id| {
+        let snapshot = little_clip_core::mount_inventory::Snapshot::capture()?;
+        let aliases = managed_mounts(&snapshot.mounts, |id| {
             self.ram.iter().any(|(known, _, _)| known == id)
         })
+        .chain(self.views.images.aliases(&snapshot))
         .collect::<Vec<_>>();
         let managed = std::iter::once((&self.state, false))
             .chain(self.backups.iter().map(|p| (p, false)))
@@ -107,7 +110,7 @@ impl Storage {
                     .iter()
                     .map(|(id, path, _)| (path, own_ram == Some(id.as_str()))),
             )
-            .chain(self.views.iter().map(|p| (p, false)));
+            .chain(self.views.paths.iter().map(|p| (p, false)));
         for (path, own_view) in managed {
             if managed_overlap(path, source, local.filter(|_| !own_view), &aliases) {
                 return Err("Sync roots overlap managed backups, RAM or catalog storage".into());
@@ -154,17 +157,21 @@ pub(super) fn validate_view_target(db: &Store, target: &Root) -> Result<()> {
             .then(|| db.0.unchecked_transaction())
             .transpose()?;
     let ram = records::<RamSession>(db, "ram")?;
-    let views = mounted_views(db)?;
+    let views = boundaries(db)?;
     if let Some(snapshot) = snapshot {
         snapshot.commit()?;
     }
-    let mounts = crate::mounts::inventory()?;
-    let aliases = managed_mounts(&mounts, |id| ram.iter().any(|session| session.id == id))
-        .collect::<Vec<_>>();
+    let snapshot = little_clip_core::mount_inventory::Snapshot::capture()?;
+    let aliases = managed_mounts(&snapshot.mounts, |id| {
+        ram.iter().any(|session| session.id == id)
+    })
+    .chain(views.images.aliases(&snapshot))
+    .collect::<Vec<_>>();
     if aliases
         .iter()
         .any(|(mount, _)| path_overlap(&mount.target, target))
         || views
+            .paths
             .iter()
             .any(|path| managed_overlap(path, target, None, &aliases))
     {

@@ -404,6 +404,8 @@ fn record_operation(db: &Store, id: &str, pending: &Pending) -> Result<()> {
 }
 
 fn write_current(parent: &Root, pin: &File, backup: &Backup) -> Result<()> {
+    let held = little_clip_core::kernel_interface::PinnedContentDir::try_from(pin.try_clone()?)?;
+    let pin = &held;
     let name = if backup.kind == BackupKind::Files {
         "current-files.json"
     } else {

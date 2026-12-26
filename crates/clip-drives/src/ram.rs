@@ -416,7 +416,6 @@ impl Mounted {
             fresh,
             previous_mount,
             CommandRequest::new(helper()?).args(["-f", "-s"]),
-            |_| {},
         )
     }
     #[cfg(test)]
@@ -426,9 +425,10 @@ impl Mounted {
         )?;
         let (request, fd) = CommandRequest::new(helper).inherit_handle(control)?;
         // Keep metadata responsive while one test-controlled data write waits.
-        Self::start_with(backing, id, true, None, request.arg("-f"), move |command| {
-            command.env("LITTLE_CLIP_FUSE_TEST_GATE_FD", fd.to_string());
-        })
+        let request = request
+            .arg("-f")
+            .env("LITTLE_CLIP_FUSE_TEST_GATE_FD", fd.to_string());
+        Self::start_with(backing, id, true, None, request)
     }
     fn start_with(
         backing: &RamBacking,
@@ -436,7 +436,6 @@ impl Mounted {
         fresh: bool,
         previous_mount: Option<u64>,
         request: CommandRequest,
-        configure: impl FnOnce(&mut std::process::Command),
     ) -> Result<Self> {
         let (root, image) = open(backing)?;
         // The inherited descriptor retains this lock for the native server's whole lifetime.
@@ -460,7 +459,6 @@ impl Mounted {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        configure(&mut command);
         let mut mounted = Self {
             child: command.spawn()?,
             path,
