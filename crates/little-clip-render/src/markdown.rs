@@ -982,7 +982,7 @@ pub(super) fn parse_located_body_inner(
                 range,
                 incomplete_fence_start,
             } => {
-                parse_markdown_segment(
+                if !parse_markdown_segment(
                     pulldown_cmark::Parser::new_with_broken_link_callback(
                         &effective_body[range.clone()],
                         gfm_options(),
@@ -1000,7 +1000,18 @@ pub(super) fn parse_located_body_inner(
                     prepared.as_ref(),
                     &mut container_stack,
                     &mut blocks,
-                );
+                ) {
+                    // Keep the original markup readable without constructing a tree
+                    // that could overflow a viewer or worker stack during traversal.
+                    return vec![LocatedBlock {
+                        source: base..base + trimmed_body.len(),
+                        block: MarkdownDocBlock::Code {
+                            language: String::new(),
+                            text: trimmed_body.to_owned(),
+                        },
+                        incomplete_fence: false,
+                    }];
+                }
             }
         }
     }
@@ -1551,6 +1562,8 @@ fn handle_segment_leaf_event<'a>(
     }
 }
 
+const MAX_BLOCK_NESTING: usize = 32;
+
 fn parse_markdown_segment<'a>(
     parser: pulldown_cmark::Parser<'a, impl pulldown_cmark::BrokenLinkCallback<'a>>,
     segment_rew_start: usize,
@@ -1559,7 +1572,7 @@ fn parse_markdown_segment<'a>(
     prepared: Option<&hugo::PreparedShortcodes>,
     stack: &mut Vec<OpenFrame>,
     out: &mut Vec<LocatedBlock>,
-) {
+) -> bool {
     use pulldown_cmark::{Event, Tag};
     let mut iter = parser.into_offset_iter();
     let mut ctx = SegmentContext {
@@ -1572,6 +1585,9 @@ fn parse_markdown_segment<'a>(
     };
 
     while let Some((event, range)) = iter.next() {
+        if stack.len() >= MAX_BLOCK_NESTING {
+            return false;
+        }
         if is_at_block_root(stack) {
             ctx.top_range = Some(ctx.map_src(range.clone()));
         }
@@ -1616,6 +1632,7 @@ fn parse_markdown_segment<'a>(
         }
         stack.pop();
     }
+    stack.len() < MAX_BLOCK_NESTING
 }
 
 fn apply_html_block(
@@ -1637,6 +1654,9 @@ fn apply_html_block(
             .map_or(0, |idx| idx + 1)
     };
     for action in html::classify_html_block(raw) {
+        if stack.len() >= MAX_BLOCK_NESTING {
+            break;
+        }
         match action {
             html::ContainerAction::OpenDetails { mut summary, open } => {
                 if let Some(p) = prepared {
@@ -1835,6 +1855,20 @@ pub fn blocks_from_lines(lines: impl IntoIterator<Item = MarkdownLine>) -> Vec<M
                 if let Some((language, text)) = code.take() {
                     blocks.push(MarkdownDocBlock::Code { language, text });
                 }
+                let mut add_item = |number: Option<u64>, task, spans| {
+                    flush_paragraph(&mut paragraph, &mut blocks);
+                    flush_quote(&mut quote, &mut blocks);
+                    let ordered = number.is_some();
+                    if list.as_ref().is_some_and(|(old, _, _)| *old != ordered) {
+                        flush_list(&mut list, &mut blocks);
+                    }
+                    let (_, _, items) =
+                        list.get_or_insert_with(|| (ordered, number.unwrap_or(1), Vec::new()));
+                    items.push(ListItem {
+                        task,
+                        blocks: vec![MarkdownDocBlock::Paragraph { spans }],
+                    });
+                };
                 match other {
                     MarkdownLine::Paragraph { spans } => {
                         flush_quote(&mut quote, &mut blocks);
@@ -1863,84 +1897,40 @@ pub fn blocks_from_lines(lines: impl IntoIterator<Item = MarkdownLine>) -> Vec<M
                             inner.push(MarkdownDocBlock::Paragraph { spans });
                         }
                     }
-                    MarkdownLine::Bullet { spans, .. } => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        if list.as_ref().is_some_and(|(ordered, _, _)| *ordered) {
-                            flush_list(&mut list, &mut blocks);
-                        }
-                        let (_, _, items) = list.get_or_insert_with(|| (false, 1, Vec::new()));
-                        items.push(ListItem {
-                            task: None,
-                            blocks: vec![MarkdownDocBlock::Paragraph { spans }],
-                        });
-                    }
+                    MarkdownLine::Bullet { spans, .. } => add_item(None, None, spans),
                     MarkdownLine::Task { checked, spans, .. } => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        if list.as_ref().is_some_and(|(ordered, _, _)| *ordered) {
-                            flush_list(&mut list, &mut blocks);
-                        }
-                        let (_, _, items) = list.get_or_insert_with(|| (false, 1, Vec::new()));
-                        items.push(ListItem {
-                            task: Some(checked),
-                            blocks: vec![MarkdownDocBlock::Paragraph { spans }],
-                        });
+                        add_item(None, Some(checked), spans)
                     }
                     MarkdownLine::Numbered { number, spans } => {
+                        let start = number.trim_end_matches('.').parse().unwrap_or(1);
+                        add_item(Some(start), None, spans);
+                    }
+                    line => {
                         flush_paragraph(&mut paragraph, &mut blocks);
                         flush_quote(&mut quote, &mut blocks);
-                        if list.as_ref().is_some_and(|(ordered, _, _)| !*ordered) {
-                            flush_list(&mut list, &mut blocks);
+                        flush_list(&mut list, &mut blocks);
+                        match line {
+                            MarkdownLine::FrontMatter(meta) => {
+                                blocks.push(MarkdownDocBlock::FrontMatter(meta))
+                            }
+                            MarkdownLine::Heading { level, text, spans } => {
+                                blocks.push(MarkdownDocBlock::Heading {
+                                    level,
+                                    text,
+                                    spans,
+                                    id: None,
+                                })
+                            }
+                            MarkdownLine::Table(table) => {
+                                blocks.push(MarkdownDocBlock::Table(table))
+                            }
+                            MarkdownLine::Rule => blocks.push(MarkdownDocBlock::Rule),
+                            MarkdownLine::IncompleteMath { source } => {
+                                blocks.push(MarkdownDocBlock::IncompleteMath { source })
+                            }
+                            _ => {}
                         }
-                        let start = number.trim_end_matches('.').parse::<u64>().unwrap_or(1);
-                        let (_, _, items) = list.get_or_insert_with(|| (true, start, Vec::new()));
-                        items.push(ListItem {
-                            task: None,
-                            blocks: vec![MarkdownDocBlock::Paragraph { spans }],
-                        });
                     }
-                    MarkdownLine::Empty => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                    }
-                    MarkdownLine::FrontMatter(meta) => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::FrontMatter(meta));
-                    }
-                    MarkdownLine::Heading { level, text, spans } => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::Heading {
-                            level,
-                            text,
-                            spans,
-                            id: None,
-                        });
-                    }
-                    MarkdownLine::Table(table) => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::Table(table));
-                    }
-                    MarkdownLine::Rule => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::Rule);
-                    }
-                    MarkdownLine::IncompleteMath { source } => {
-                        flush_paragraph(&mut paragraph, &mut blocks);
-                        flush_quote(&mut quote, &mut blocks);
-                        flush_list(&mut list, &mut blocks);
-                        blocks.push(MarkdownDocBlock::IncompleteMath { source });
-                    }
-                    MarkdownLine::CodeFence { .. } | MarkdownLine::CodeLine { .. } => {}
                 }
             }
         }
@@ -2313,6 +2303,15 @@ fn push_span(spans: &mut Vec<MarkdownSpan>, span: MarkdownSpan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excessive_block_nesting_retains_the_original_source() {
+        let input = format!("{}deep", "> ".repeat(500));
+        let blocks = parse_located_blocks(&input);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].source, 0..input.len());
+        assert!(matches!(&blocks[0].block, MarkdownDocBlock::Code { text, .. } if text == &input));
+    }
 
     #[test]
     fn markdown_separators_preserve_the_opening_paragraph() {

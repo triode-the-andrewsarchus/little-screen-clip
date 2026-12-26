@@ -383,11 +383,7 @@ pub(crate) enum OfficeLoadResult {
         workspace: little_clip_core::staging::TemporaryWorkspace,
         title: String,
     },
-    Markdown {
-        content: String,
-        title: String,
-        path: PathBuf,
-    },
+    Markdown(Box<TextPreviewState>),
 }
 
 type OfficeDocLoadReceiver = little_clip_core::jobs::JobReceiver<Result<OfficeLoadResult, String>>;

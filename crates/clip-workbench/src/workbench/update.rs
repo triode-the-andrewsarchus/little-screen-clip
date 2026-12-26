@@ -95,22 +95,7 @@ impl eframe::App for WorkbenchApp {
         self.appearance_sync.poll(ctx);
 
         self.poll_rolling_editor_load(ctx);
-        self.poll_image_load(ctx);
-        self.poll_text_load(ctx);
-        self.poll_office_document_load(ctx);
-        // Foreground viewers and other pending previews keep table/MIDI
-        // completions from replacing the active content.
-        if self.viewer.is_none()
-            && self.in_app_prompt.is_none()
-            && self.image_load_job.is_none()
-            && self.text_load_job.is_none()
-            && self.office_load_job.is_none()
-        {
-            self.poll_spreadsheet_load(ctx);
-            if self.viewer.is_none() && self.text_load_job.is_none() {
-                self.poll_midi_load(ctx);
-            }
-        }
+        self.poll_preview_loads(ctx);
         self.tick_viewer(ctx);
     }
 

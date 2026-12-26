@@ -96,6 +96,21 @@ impl PreparedShortcodes {
         text.contains(self.block_open)
     }
 
+    // Styled text and alt text must consume exactly the same shortcode tokens.
+    fn inline_replacements<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (std::ops::Range<usize>, &'a InlineReplacement)> + 'a {
+        text.match_indices(self.inline_open)
+            .filter_map(move |(start, marker)| {
+                let tail = &text[start + marker.len()..];
+                let (index, _) = tail.split_once(self.inline_close)?;
+                let item = self.inlines.get(index.parse::<usize>().ok()?)?;
+                let end = start + marker.len() + index.len() + self.inline_close.len_utf8();
+                Some((start..end, item))
+            })
+    }
+
     pub(super) fn expand_inline_text(
         &self,
         text: &str,
@@ -108,54 +123,42 @@ impl PreparedShortcodes {
             return;
         }
         let mut cursor = 0usize;
-        while let Some(rel_start) = text[cursor..].find(self.inline_open) {
-            let start = cursor + rel_start;
-            let after_open = &text[start + self.inline_open.len_utf8()..];
-            if let Some(rel_end) = after_open.find(self.inline_close)
-                && let Ok(id) = after_open[..rel_end].parse::<usize>()
-                && let Some(item) = self.inlines.get(id)
-            {
-                if start > cursor {
-                    super::html::push_styled_text(out, text[cursor..start].to_owned(), url, css);
-                }
-                match item {
-                    InlineReplacement::Math { source, display } => {
-                        out.push(MarkdownSpan::Math {
-                            source: source.clone(),
-                            display: *display,
-                            url: url.map(str::to_owned),
-                        });
-                    }
-                    InlineReplacement::HighlightedCode { language, code } => {
-                        out.push(MarkdownSpan::HighlightedCode {
-                            language: language.clone(),
-                            code: code.clone(),
-                        });
-                    }
-                    InlineReplacement::Spans(spans) => {
-                        for span in spans {
-                            let styled = if url.is_some()
-                                || !css.is_plain_compatible()
-                                || css.bold
-                                || css.italic
-                                || css.strikethrough
-                                || css.monospace
-                            {
-                                style_single_span(span.clone(), url, css)
-                            } else {
-                                span.clone()
-                            };
-                            push_span(out, styled);
-                        }
-                    }
-                }
-                cursor =
-                    start + self.inline_open.len_utf8() + rel_end + self.inline_close.len_utf8();
-                continue;
+        for (range, item) in self.inline_replacements(text) {
+            if range.start > cursor {
+                super::html::push_styled_text(out, text[cursor..range.start].to_owned(), url, css);
             }
-            let next = start + self.inline_open.len_utf8();
-            super::html::push_styled_text(out, text[cursor..next].to_owned(), url, css);
-            cursor = next;
+            match item {
+                InlineReplacement::Math { source, display } => {
+                    out.push(MarkdownSpan::Math {
+                        source: source.clone(),
+                        display: *display,
+                        url: url.map(str::to_owned),
+                    });
+                }
+                InlineReplacement::HighlightedCode { language, code } => {
+                    out.push(MarkdownSpan::HighlightedCode {
+                        language: language.clone(),
+                        code: code.clone(),
+                    });
+                }
+                InlineReplacement::Spans(spans) => {
+                    for span in spans {
+                        let styled = if url.is_some()
+                            || !css.is_plain_compatible()
+                            || css.bold
+                            || css.italic
+                            || css.strikethrough
+                            || css.monospace
+                        {
+                            style_single_span(span.clone(), url, css)
+                        } else {
+                            span.clone()
+                        };
+                        push_span(out, styled);
+                    }
+                }
+            }
+            cursor = range.end;
         }
         if cursor < text.len() {
             super::html::push_styled_text(out, text[cursor..].to_owned(), url, css);
@@ -168,28 +171,16 @@ impl PreparedShortcodes {
         }
         let mut out = String::with_capacity(text.len());
         let mut cursor = 0usize;
-        while let Some(rel_start) = text[cursor..].find(self.inline_open) {
-            let start = cursor + rel_start;
-            let after_open = &text[start + self.inline_open.len_utf8()..];
-            if let Some(rel_end) = after_open.find(self.inline_close)
-                && let Ok(id) = after_open[..rel_end].parse::<usize>()
-                && let Some(item) = self.inlines.get(id)
-            {
-                out.push_str(&text[cursor..start]);
-                match item {
-                    InlineReplacement::Math { source, .. } => out.push_str(source),
-                    InlineReplacement::HighlightedCode { code, .. } => out.push_str(code),
-                    InlineReplacement::Spans(spans) => {
-                        out.push_str(&super::plain_text_from_spans(spans));
-                    }
+        for (range, item) in self.inline_replacements(text) {
+            out.push_str(&text[cursor..range.start]);
+            match item {
+                InlineReplacement::Math { source, .. } => out.push_str(source),
+                InlineReplacement::HighlightedCode { code, .. } => out.push_str(code),
+                InlineReplacement::Spans(spans) => {
+                    out.push_str(&super::plain_text_from_spans(spans));
                 }
-                cursor =
-                    start + self.inline_open.len_utf8() + rel_end + self.inline_close.len_utf8();
-                continue;
             }
-            let next = start + self.inline_open.len_utf8();
-            out.push_str(&text[cursor..next]);
-            cursor = next;
+            cursor = range.end;
         }
         out.push_str(&text[cursor..]);
         out
@@ -906,7 +897,7 @@ fn handle_hl_or_link_shortcode(
 ) -> Option<MatchedShortcode> {
     match open.name.as_str() {
         "hl" => {
-            let language = extract_hl_language(&open.args);
+            let language = explicit_language(&open.args).unwrap_or_default();
             if let Some((close_start, close_end)) =
                 find_closing_tag_within_paragraph(input, open.end, "hl", false)
             {
@@ -1346,21 +1337,22 @@ fn read_arg_value(raw: &str, start: usize) -> (String, usize) {
     (raw[start..end].to_owned(), end)
 }
 
-pub(super) fn extract_code_language(args: &[ShortcodeArg]) -> String {
-    if let Some(lang) = args
-        .iter()
-        .find(|arg| matches!(arg.key.as_deref(), Some("lang" | "language")))
+fn explicit_language(args: &[ShortcodeArg]) -> Option<String> {
+    let named = args.iter().find(|arg| {
+        matches!(arg.key.as_deref(), Some("lang" | "language")) && !arg.value.trim().is_empty()
+    });
+    named
+        .or_else(|| {
+            args.iter().find(|arg| {
+                arg.key.is_none() && !arg.value.trim().is_empty() && !arg.value.contains('=')
+            })
+        })
         .map(|arg| arg.value.trim().to_ascii_lowercase())
-        .filter(|v| !v.is_empty())
-    {
+}
+
+fn extract_code_language(args: &[ShortcodeArg]) -> String {
+    if let Some(lang) = explicit_language(args) {
         return lang;
-    }
-    if let Some(pos) = args
-        .iter()
-        .find(|arg| arg.key.is_none() && !arg.value.trim().is_empty())
-        .map(|arg| arg.value.trim().to_ascii_lowercase())
-    {
-        return pos;
     }
     if let Some(file) = args
         .iter()
@@ -1374,21 +1366,6 @@ pub(super) fn extract_code_language(args: &[ShortcodeArg]) -> String {
         return lang.to_owned();
     }
     String::new()
-}
-
-pub(super) fn extract_hl_language(args: &[ShortcodeArg]) -> String {
-    if let Some(lang) = args
-        .iter()
-        .find(|arg| matches!(arg.key.as_deref(), Some("lang" | "language")))
-        .map(|arg| arg.value.trim().to_ascii_lowercase())
-        .filter(|v| !v.is_empty())
-    {
-        return lang;
-    }
-    args.iter()
-        .find(|arg| arg.key.is_none() && !arg.value.trim().is_empty() && !arg.value.contains('='))
-        .map(|arg| arg.value.trim().to_ascii_lowercase())
-        .unwrap_or_default()
 }
 
 pub(super) fn has_display_flag(args: &[ShortcodeArg]) -> bool {

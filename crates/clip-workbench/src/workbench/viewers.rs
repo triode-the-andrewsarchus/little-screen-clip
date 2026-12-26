@@ -45,9 +45,11 @@ fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::
 
 impl WorkbenchApp {
     pub(crate) fn modal_active(&self) -> bool {
-        self.viewer.is_some()
-            || self.in_app_prompt.is_some()
-            || self.image_load_job.is_some()
+        self.viewer.is_some() || self.in_app_prompt.is_some() || self.preview_load_pending()
+    }
+
+    pub(super) fn preview_load_pending(&self) -> bool {
+        self.image_load_job.is_some()
             || self.text_load_job.is_some()
             || self.office_load_job.is_some()
             || self.spreadsheet_load_job.is_some()
@@ -92,6 +94,60 @@ impl WorkbenchApp {
         }
     }
 
+    fn pending_document_link(&mut self) -> Option<text_preview::MarkdownNavigation> {
+        match self.viewer.as_mut()? {
+            ViewerSession::Text(state) => state.take_pending_navigation(),
+            ViewerSession::Shared(Studio::Text(editor)) => {
+                let target = editor.take_pending_navigation()?;
+                if editor.dirty() || editor.busy() {
+                    editor.preview.status_toast.set(
+                        ui_ext::StatusMessage::error(
+                            "Save or discard active edits before following a link.",
+                        ),
+                        ui_ext::feedback_time(),
+                    );
+                    return None;
+                }
+                Some(target)
+            }
+            _ => None,
+        }
+    }
+
+    fn preview_loading_message(&self) -> Option<&'static str> {
+        if matches!(self.viewer, Some(ViewerSession::ImageLoading(_)))
+            || self.image_load_job.is_some()
+        {
+            Some("Loading image…")
+        } else if self.office_load_job.is_some() {
+            Some("Converting document…")
+        } else if self.text_load_job.is_some() {
+            Some("Loading text…")
+        } else if self.viewer.is_some() && self.linked_document.is_none() {
+            // Spreadsheet and MIDI requests wait behind the active viewer.
+            None
+        } else if self.spreadsheet_load_job.is_some() {
+            Some("Loading spreadsheet…")
+        } else {
+            self.midi_load_job.as_ref().map(|_| "Loading MIDI…")
+        }
+    }
+
+    fn cancel_foreground_preview(&mut self) {
+        let linked = self.linked_document.is_some();
+        self.cancel_preview_loads();
+        if !linked {
+            self.advance_startup();
+        }
+    }
+
+    pub(crate) fn follow_document_link(&mut self, target: text_preview::MarkdownNavigation) {
+        let previous = self.link_back.take();
+        self.open_slot_file_preview(&target.path, false);
+        self.link_back = previous.or_else(|| target.previous());
+        self.linked_document = self.preview_load_pending().then_some(target);
+    }
+
     pub(crate) fn render_modal_viewers(&mut self, root: &mut egui::Ui) -> bool {
         let ctx = &root.ctx().clone();
         if self.render_prompt_modal(ctx) {
@@ -99,20 +155,7 @@ impl WorkbenchApp {
         }
 
         let startup_image = matches!(self.viewer, Some(ViewerSession::ImageLoading(_)));
-        let loading = if startup_image || self.image_load_job.is_some() {
-            Some("Loading image…")
-        } else if self.office_load_job.is_some() {
-            Some("Converting document…")
-        } else if self.text_load_job.is_some() {
-            Some("Loading text…")
-        } else if self.viewer.is_some() {
-            // Spreadsheet and MIDI requests wait behind the active viewer.
-            None
-        } else if self.spreadsheet_load_job.is_some() {
-            Some("Loading spreadsheet…")
-        } else {
-            self.midi_load_job.as_ref().map(|_| "Loading MIDI…")
-        };
+        let loading = self.preview_loading_message();
         let show_loading = ui_ext::debounced_busy(
             ctx,
             root.scope_id().with("preview_loading"),
@@ -120,16 +163,15 @@ impl WorkbenchApp {
             ui_ext::LOADING_SHOW_DELAY_SECS,
         );
         if let Some(message) = loading
-            && (startup_image || self.viewer.is_none())
+            && (startup_image || self.viewer.is_none() || self.linked_document.is_some())
         {
             ctx.request_repaint_after(Duration::from_millis(40));
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                self.cancel_preview_loads();
-                self.advance_startup();
+                self.cancel_foreground_preview();
                 return true;
             }
             if !show_loading {
-                return false;
+                return self.linked_document.is_some();
             }
             show_viewer_panel(root, |ui| {
                 ui.centered_and_justified(|ui| {
@@ -140,8 +182,7 @@ impl WorkbenchApp {
                             .add(ButtonRole::Secondary.button("Cancel [Esc]", &self.ui_palette))
                             .clicked()
                         {
-                            self.cancel_preview_loads();
-                            self.advance_startup();
+                            self.cancel_foreground_preview();
                         }
                     });
                 });
@@ -154,39 +195,28 @@ impl WorkbenchApp {
         let mut close = self.pending_image_close;
         let mut pdf_dirty = false;
         let mut gallery_open_request = None;
-        let mut text_open_request = None;
-        if !matches!(
-            viewer,
-            ViewerSession::Text(_) | ViewerSession::Shared(Studio::Text(_))
-        ) && let Some(back) = &self.link_back
-        {
-            egui::Panel::top("markdown_link_return").show(root, |ui| {
-                if clip_studios::text_preview::MarkdownNavigation::back_activated(
-                    ui,
-                    &self.ui_palette,
-                ) {
-                    text_open_request = Some(back.clone());
-                }
-            });
-        }
+        let return_to = self.link_back.as_ref().filter(|_| {
+            !matches!(
+                viewer,
+                ViewerSession::Text(_) | ViewerSession::Shared(Studio::Text(_))
+            )
+        });
+        let back = return_to.and_then(|target| {
+            egui::Panel::top("markdown_link_return")
+                .show(root, |ui| {
+                    let waiting =
+                        matches!(&*viewer, ViewerSession::Shared(state) if state.writes_pending());
+                    ui.add_enabled_ui(!waiting, |ui| {
+                        text_preview::MarkdownNavigation::back_activated(ui, &self.ui_palette)
+                    })
+                    .inner
+                    .then(|| target.clone())
+                })
+                .inner
+        });
         match viewer {
             ViewerSession::Shared(state) => {
                 show_viewer_panel(root, |ui| state.render(ui, &self.ui_palette, &mut close));
-                if !close
-                    && let Studio::Text(editor) = state
-                    && let Some(target) = editor.take_pending_navigation()
-                {
-                    if editor.dirty() || editor.busy() {
-                        editor.preview.status_toast.set(
-                            ui_ext::StatusMessage::error(
-                                "Save or discard active edits before following a link.",
-                            ),
-                            ui_ext::feedback_time(),
-                        );
-                    } else {
-                        text_open_request = Some(target);
-                    }
-                }
                 pdf_dirty = close && matches!(state, Studio::Pdf(pdf) if pdf.dirty);
             }
             ViewerSession::ImageLoading(_) => return false,
@@ -199,9 +229,6 @@ impl WorkbenchApp {
                 show_viewer_panel(root, |ui| {
                     state.render_ui(ui, ctx, &self.ui_palette, &mut close);
                 });
-                if !close && let Some(target) = state.take_pending_navigation() {
-                    text_open_request = Some(target);
-                }
             }
             ViewerSession::ComponentGallery(state) => {
                 if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -221,11 +248,8 @@ impl WorkbenchApp {
             ctx.request_repaint();
             return true;
         }
-        if !close && let Some(target) = text_open_request {
-            self.open_slot_file_preview(&target.path, false);
-            self.link_back = target.previous();
-            self.linked_document =
-                (self.text_load_job.is_some() || self.office_load_job.is_some()).then_some(target);
+        if !close && let Some(target) = back.or_else(|| self.pending_document_link()) {
+            self.follow_document_link(target);
             ctx.request_repaint();
             return true;
         }
@@ -236,6 +260,10 @@ impl WorkbenchApp {
             .is_some_and(|message| {
                 message.starts_with("Image preview failed:")
                     || message.starts_with("Text preview failed:")
+                    || message.starts_with("Spreadsheet:")
+                    || message.starts_with("Spreadsheet load failed:")
+                    || message.starts_with("MIDI load failed:")
+                    || message.starts_with("Document preview")
             });
         if show_loading || (loading.is_none() && failed) {
             egui::Area::new(egui::Id::unique("image_load_status"))

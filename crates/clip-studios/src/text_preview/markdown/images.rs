@@ -16,6 +16,8 @@ use std::{
 };
 
 const MAX_CACHED_IMAGES: usize = 192;
+const MAX_IMAGE_PIXELS: usize = 32 * 1024 * 1024;
+const MAX_PENDING_IMAGES: usize = 4;
 const MARKDOWN_IMAGE_EDGE: u32 = 1280;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const RETRY_DELAY: Duration = Duration::from_millis(250);
@@ -53,7 +55,7 @@ impl MarkdownAssetScope {
         self.source = source;
     }
 
-    fn verify_origin(&self, path: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    pub(super) fn verify_origin(&self, path: &Path, cancel: &AtomicBool) -> Result<(), String> {
         self.origin.validate(cancel)?;
         if let Some(source) = &self.source
             && FileSource::capture(path)? != *source
@@ -123,102 +125,95 @@ impl ImageCache {
         self.entries.clear();
     }
 
+    // Poll the whole session once per frame, including images in collapsed
+    // details or inactive tabs. Their jobs must release admission slots too.
+    pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        for (reference, entry) in &mut self.entries {
+            let CacheEntry::Loading { task } = entry else {
+                continue;
+            };
+            let Some(delivery) = task.poll() else {
+                ctx.request_repaint_after(Duration::from_millis(24));
+                continue;
+            };
+            *entry = match delivery {
+                Ok(Some(loaded)) => CacheEntry::Ready {
+                    texture: ctx.load_texture(
+                        format!("md_img:{reference}"),
+                        loaded.color_image,
+                        egui::TextureOptions::LINEAR,
+                    ),
+                    pixel_size: loaded.pixel_size,
+                    validated: Instant::now(),
+                },
+                Err(JobError::QueueFull) => CacheEntry::RetryAt(Instant::now() + RETRY_DELAY),
+                _ => CacheEntry::Unavailable,
+            };
+        }
+    }
+
+    fn capacity(&self) -> Result<(), ImageStatus> {
+        if self.entries.len() >= MAX_CACHED_IMAGES {
+            return Err(ImageStatus::Unavailable);
+        }
+        // Reserve space for each in-flight decode at its maximum size.
+        let mut pixels = 0;
+        let mut pending = 0;
+        for entry in self.entries.values() {
+            match entry {
+                CacheEntry::Ready {
+                    pixel_size: [w, h], ..
+                } => pixels += *w as usize * *h as usize,
+                CacheEntry::Loading { .. } => pending += 1,
+                _ => {}
+            }
+        }
+        if pending >= MAX_PENDING_IMAGES {
+            return Err(ImageStatus::Loading);
+        }
+        if pixels + (pending + 1) * (MARKDOWN_IMAGE_EDGE as usize).pow(2) > MAX_IMAGE_PIXELS {
+            return Err(ImageStatus::Unavailable);
+        }
+        Ok(())
+    }
+
     pub(super) fn resolve(&mut self, ui: &egui::Ui, reference: &str) -> ImageStatus {
-        let Some(doc_path) = self.base_doc.clone() else {
+        let Some(doc_path) = self.base_doc.as_ref() else {
             return ImageStatus::Unavailable;
         };
-
-        if let Some(entry) = self.entries.get_mut(reference) {
-            match entry {
-                CacheEntry::Loading { task } => {
-                    if let Some(delivery) = task.poll() {
-                        match delivery {
-                            Ok(Some(loaded)) => {
-                                let texture = ui.ctx().load_texture(
-                                    format!("md_img:{reference}"),
-                                    loaded.color_image,
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                let pixel_size = loaded.pixel_size;
-                                *entry = CacheEntry::Ready {
-                                    texture: texture.clone(),
-                                    pixel_size,
-                                    validated: Instant::now(),
-                                };
-                                ui.ctx().request_repaint();
-                                return ImageStatus::Ready {
-                                    texture,
-                                    pixel_size,
-                                };
-                            }
-                            Ok(None) => {
-                                *entry = CacheEntry::Unavailable;
-                                return ImageStatus::Unavailable;
-                            }
-                            Err(JobError::QueueFull) => {
-                                *entry = CacheEntry::RetryAt(Instant::now() + RETRY_DELAY);
-                                ui.ctx().request_repaint_after(RETRY_DELAY);
-                                return ImageStatus::Loading;
-                            }
-                            Err(_) => {
-                                *entry = CacheEntry::Unavailable;
-                                return ImageStatus::Unavailable;
-                            }
-                        }
-                    }
-                    ui.ctx().request_repaint_after(Duration::from_millis(24));
-                    return ImageStatus::Loading;
-                }
-                CacheEntry::RetryAt(due) => {
-                    if Instant::now() < *due {
-                        ui.ctx().request_repaint_after(Duration::from_millis(40));
-                        return ImageStatus::Loading;
-                    }
-                    let task = spawn_image_load(doc_path, reference.to_owned(), self.scope.clone());
-                    *entry = CacheEntry::Loading { task };
-                    ui.ctx().request_repaint_after(Duration::from_millis(24));
-                    return ImageStatus::Loading;
-                }
-                CacheEntry::Ready {
-                    texture,
-                    pixel_size,
-                    validated,
-                } => {
-                    if self.scope.authorize.is_some() {
-                        let remaining = GUARDED_LEASE.saturating_sub(validated.elapsed());
-                        if remaining.is_zero() {
-                            *entry = CacheEntry::Loading {
-                                task: spawn_image_load(
-                                    doc_path,
-                                    reference.to_owned(),
-                                    self.scope.clone(),
-                                ),
-                            };
-                            ui.ctx().request_repaint_after(Duration::from_millis(24));
-                            return ImageStatus::Loading;
-                        }
-                        if ui.clip_rect().intersects(ui.available_rect_before_wrap()) {
-                            ui.ctx().request_repaint_after(remaining);
-                        }
+        match self.entries.get(reference) {
+            Some(CacheEntry::Ready {
+                texture,
+                pixel_size,
+                validated,
+            }) => {
+                let remaining = GUARDED_LEASE.saturating_sub(validated.elapsed());
+                let guarded = self.scope.authorize.is_some();
+                if !guarded || !remaining.is_zero() {
+                    if guarded && ui.clip_rect().intersects(ui.available_rect_before_wrap()) {
+                        ui.ctx().request_repaint_after(remaining);
                     }
                     return ImageStatus::Ready {
                         texture: texture.clone(),
                         pixel_size: *pixel_size,
                     };
                 }
-                CacheEntry::Unavailable => return ImageStatus::Unavailable,
             }
-        }
-
-        if is_obviously_external(reference) || self.entries.len() >= MAX_CACHED_IMAGES {
-            if is_obviously_external(reference) && self.entries.len() < MAX_CACHED_IMAGES {
-                self.entries
-                    .insert(reference.to_owned(), CacheEntry::Unavailable);
+            Some(CacheEntry::Loading { .. }) => return ImageStatus::Loading,
+            Some(CacheEntry::RetryAt(due)) if Instant::now() < *due => {
+                ui.ctx()
+                    .request_repaint_after(due.saturating_duration_since(Instant::now()));
+                return ImageStatus::Loading;
             }
-            return ImageStatus::Unavailable;
+            Some(CacheEntry::Unavailable) => return ImageStatus::Unavailable,
+            None if is_obviously_external(reference) => return ImageStatus::Unavailable,
+            _ => {}
         }
-
-        let task = spawn_image_load(doc_path, reference.to_owned(), self.scope.clone());
+        self.entries.remove(reference);
+        if let Err(status) = self.capacity() {
+            return status;
+        }
+        let task = spawn_image_load(doc_path.clone(), reference.to_owned(), self.scope.clone());
         self.entries
             .insert(reference.to_owned(), CacheEntry::Loading { task });
         ui.ctx().request_repaint_after(Duration::from_millis(24));
@@ -238,11 +233,12 @@ fn spawn_image_load(
         scope.verify_origin(&doc_path, cancel).ok()?;
         let resolved =
             little_clip_core::markdown_assets::resolve_document_asset(&doc_path, &reference)?;
-        let check = scope.asset_check(doc_path, &resolved).ok()?;
+        let check = scope.asset_check(doc_path, resolved.path()).ok()?;
         let thumb = little_clip_core::gallery_image::thumbnail::load_checked(
-            &resolved,
+            resolved.path(),
             MARKDOWN_IMAGE_EDGE,
             1,
+            Some(&resolved),
             &check,
             cancel,
         )?;

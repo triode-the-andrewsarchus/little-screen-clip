@@ -44,7 +44,7 @@ impl LinkPolicy {
             return None;
         }
         let url = url.trim();
-        let local = self.local
+        let local = (self.local || url.starts_with('#'))
             && !url.is_empty()
             && !url.starts_with("//")
             && !url
@@ -131,7 +131,7 @@ pub(super) fn paint_dashed_h_line(
 }
 
 use super::*;
-use little_clip_core::palette::{contrast_ratio, relative_luminance};
+
 use little_clip_render::markdown::{
     ImagePresentation, InlineCss, ListItem, MarkdownDocBlock, MarkdownLine, MarkdownSpan,
     MarkdownTable, QuoteKind, RgbaColor, TableAlignment, TextAlign,
@@ -147,6 +147,7 @@ const TABLE_SCROLL_MAX_COL_WIDTH: f32 = 240.0;
 
 #[derive(Clone, Copy)]
 struct BlockStyleContext {
+    first: bool,
     list_depth: usize,
     compact_spacing: bool,
     align: egui::Align,
@@ -159,6 +160,7 @@ struct BlockStyleContext {
 impl BlockStyleContext {
     fn root(palette: &AppPalette) -> Self {
         Self {
+            first: false,
             list_depth: 0,
             compact_spacing: false,
             align: egui::Align::LEFT,
@@ -188,57 +190,12 @@ fn blend_rgba_on(bg: Color32, raw: RgbaColor) -> Color32 {
     )
 }
 
-pub(super) fn css_text_color_on(bg: Color32, raw: RgbaColor, palette: &AppPalette) -> Color32 {
-    let fg = blend_rgba_on(bg, raw);
-    let bg_rgb = (bg.r(), bg.g(), bg.b());
-    let fg_rgb = (fg.r(), fg.g(), fg.b());
-    if contrast_ratio(bg_rgb, fg_rgb) >= 4.5 {
-        return fg;
-    }
-    let dark_bg = relative_luminance(bg_rgb.0, bg_rgb.1, bg_rgb.2) < 0.35;
-    let target = if dark_bg {
-        (255u8, 255u8, 255u8)
-    } else {
-        (0u8, 0u8, 0u8)
-    };
-    let mut lo = 0.0_f32;
-    let mut hi = 1.0_f32;
-    for _ in 0..8 {
-        let mid = (lo + hi) * 0.5;
-        let cand = (
-            (f32::from(fg_rgb.0) + (f32::from(target.0) - f32::from(fg_rgb.0)) * mid).round() as u8,
-            (f32::from(fg_rgb.1) + (f32::from(target.1) - f32::from(fg_rgb.1)) * mid).round() as u8,
-            (f32::from(fg_rgb.2) + (f32::from(target.2) - f32::from(fg_rgb.2)) * mid).round() as u8,
-        );
-        if contrast_ratio(bg_rgb, cand) >= 4.5 {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    let adjusted = (
-        (f32::from(fg_rgb.0) + (f32::from(target.0) - f32::from(fg_rgb.0)) * hi).round() as u8,
-        (f32::from(fg_rgb.1) + (f32::from(target.1) - f32::from(fg_rgb.1)) * hi).round() as u8,
-        (f32::from(fg_rgb.2) + (f32::from(target.2) - f32::from(fg_rgb.2)) * hi).round() as u8,
-    );
-    if contrast_ratio(bg_rgb, adjusted) >= 4.5 {
-        Color32::from_rgb(adjusted.0, adjusted.1, adjusted.2)
-    } else {
-        crate::ui_ext::contrast_text_c32_on(bg, bg, Some(fg), palette)
-    }
-}
-
 fn inline_css_bg(css: InlineCss, bg_color: Color32, palette: &AppPalette) -> (Color32, bool) {
     if let Some(raw_bg) = css.background.filter(|c| c.a > 0) {
         (blend_rgba_on(bg_color, raw_bg), true)
     } else if css.mark {
-        let highlight = RgbaColor {
-            r: 235,
-            g: 190,
-            b: 55,
-            a: 85,
-        };
-        (blend_rgba_on(bg_color, highlight), true)
+        let highlight = hex_to_c32(&palette.harmonies.warm_attention);
+        (bg_color.lerp_to_gamma(highlight, 0.33), true)
     } else if css.kbd || css.monospace {
         (hex_to_c32(&palette.colors.surface_panel), true)
     } else {
@@ -255,7 +212,7 @@ fn inline_css_fg(
     palette: &AppPalette,
 ) -> Color32 {
     if let Some(raw_fg) = css.color {
-        css_text_color_on(effective_bg, raw_fg, palette)
+        crate::ui_ext::trace_ink(effective_bg, blend_rgba_on(effective_bg, raw_fg))
     } else if has_link {
         crate::ui_ext::contrast_text_c32_on(
             effective_bg,
@@ -378,12 +335,12 @@ pub(super) fn compute_image_display_size(
     }
 
     if target_w > max_width {
-        let scale = (max_width / target_w).max(0.01);
+        let scale = max_width / target_w;
         target_w *= scale;
         target_h *= scale;
     }
     if target_h > max_height {
-        let scale = (max_height / target_h).max(0.01);
+        let scale = max_height / target_h;
         target_w *= scale;
         target_h *= scale;
     }
@@ -428,7 +385,7 @@ impl PositionTracker<'_> {
         if let Some((target, fraction)) = self.jump {
             if (index..=end).contains(&target) {
                 let y = egui::lerp(top..=bottom, fraction);
-                scroll_to_markdown_y(ui, y);
+                scroll_to_markdown_y(ui, y, egui::Align::Center);
             }
         } else if (top..bottom).contains(&self.focus_y) {
             let start = self.ranges[index].start;
@@ -439,10 +396,10 @@ impl PositionTracker<'_> {
     }
 }
 
-fn scroll_to_markdown_y(ui: &egui::Ui, y: f32) {
+fn scroll_to_markdown_y(ui: &egui::Ui, y: f32, align: egui::Align) {
     ui.scroll_to_rect_animation(
         egui::Rect::from_min_size(egui::pos2(ui.min_rect().left(), y), egui::Vec2::ZERO),
-        Some(egui::Align::Center),
+        Some(align),
         egui::style::ScrollAnimation::none(),
     );
 }
@@ -488,6 +445,7 @@ impl TextPreviewState {
             preview.tick(ui.ctx());
         }
         self.md_images.set_base_path(self.path.as_deref());
+        self.md_images.poll(ui.ctx());
         let document = self.markdown.get_or_init(|| parse_blocks(&self.content));
         let jump = self.markdown_jump.take().and_then(|byte| {
             self.markdown_byte = byte;
@@ -649,7 +607,7 @@ fn render_block_slice(
     blocks: &[MarkdownBlock],
     palette: &AppPalette,
     parent_path: u64,
-    _is_doc_root: bool,
+    is_doc_root: bool,
     ctx: BlockStyleContext,
     mut media: DocMedia<'_>,
 ) {
@@ -688,7 +646,16 @@ fn render_block_slice(
             continue;
         }
 
-        render_block(ui, &blocks[i], palette, block_path, ctx, media.reborrow());
+        let first = is_doc_root
+            && (i == 0 || (i == 1 && matches!(blocks[0], MarkdownBlock::FrontMatter(_))));
+        render_block(
+            ui,
+            &blocks[i],
+            palette,
+            block_path,
+            BlockStyleContext { first, ..ctx },
+            media.reborrow(),
+        );
         if let Some(tracker) = &mut media.position {
             tracker.visit(ui, i, i, top);
         }
@@ -735,47 +702,31 @@ fn render_floated_pair(
     let img_size = compute_image_display_size(pixel_size, img.style, max_img_w, 380.0);
     let text_w = (avail_w - img_size.x - 16.0).max(120.0);
 
-    ui.horizontal_top(|ui| {
+    let layout = if float_dir == TextAlign::Left {
+        egui::Layout::left_to_right(egui::Align::Min)
+    } else {
+        egui::Layout::right_to_left(egui::Align::Min)
+    };
+    ui.allocate_ui_with_layout(Vec2::new(avail_w, 0.0), layout, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
-        if float_dir == TextAlign::Left {
-            paint_ready_image(
-                ui,
-                &texture,
-                img,
-                img_link.as_ref(),
-                img_size,
-                palette,
-                img_path,
-                media.navigate_to.as_deref_mut(),
-            );
-            ui.allocate_ui_with_layout(
-                Vec2::new(text_w, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_max_width(text_w);
-                    render_block(ui, partner, palette, partner_path, ctx, media.reborrow());
-                },
-            );
-        } else {
-            ui.allocate_ui_with_layout(
-                Vec2::new(text_w, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_max_width(text_w);
-                    render_block(ui, partner, palette, partner_path, ctx, media.reborrow());
-                },
-            );
-            paint_ready_image(
-                ui,
-                &texture,
-                img,
-                img_link.as_ref(),
-                img_size,
-                palette,
-                img_path,
-                media.navigate_to.as_deref_mut(),
-            );
-        }
+        paint_ready_image(
+            ui,
+            &texture,
+            img,
+            img_link.as_ref(),
+            img_size,
+            palette,
+            img_path,
+            media.navigate_to.as_deref_mut(),
+        );
+        ui.allocate_ui_with_layout(
+            Vec2::new(text_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_max_width(text_w);
+                render_block(ui, partner, palette, partner_path, ctx, media.reborrow());
+            },
+        );
     });
     ui.add_space(6.0);
     true
@@ -838,15 +789,19 @@ fn render_image_row(
                         continue;
                     }
                     images::ImageStatus::Loading => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            let label = if item.alt.is_empty() {
-                                "Loading image…".to_owned()
-                            } else {
-                                item.alt.to_owned()
-                            };
-                            ui.small(label);
-                        });
+                        let label = if item.alt.is_empty() {
+                            "Loading image…"
+                        } else {
+                            item.alt
+                        };
+                        crate::ui_ext::loading_slot(
+                            ui,
+                            ui.scope_id().with(item_path),
+                            true,
+                            Some(label),
+                            per_item_max_w,
+                            palette,
+                        );
                         continue;
                     }
                     images::ImageStatus::Unavailable => {}
@@ -1059,6 +1014,7 @@ fn render_quote_block(
         })
         .corner_radius(egui::CornerRadius::from(crate::ui_ext::BADGE_CORNER_RADIUS))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             if let Some(title) = label {
                 let title_color =
                     crate::ui_ext::contrast_text_c32_on(bg, bg, Some(accent), palette);
@@ -1193,7 +1149,7 @@ fn render_styled_container_block(
         ctx.bg_color
     };
     let text_color = if let Some(raw_fg) = style.text_color {
-        css_text_color_on(bg, raw_fg, palette)
+        crate::ui_ext::trace_ink(bg, blend_rgba_on(bg, raw_fg))
     } else if has_visible_bg {
         crate::ui_ext::contrast_text_c32_on(bg, bg, None, palette)
     } else {
@@ -1334,7 +1290,7 @@ fn render_block(
             level, spans, id, ..
         } => {
             if id.is_some() && id.as_deref() == media.heading_jump {
-                scroll_to_markdown_y(ui, ui.cursor().top());
+                scroll_to_markdown_y(ui, ui.cursor().top(), egui::Align::Min);
             }
             render_heading(ui, *level, spans, palette, path, ctx, media);
         }
@@ -1576,7 +1532,7 @@ fn render_pull_quote(
                     let quote_ctx = BlockStyleContext {
                         compact_spacing: true,
                         align: egui::Align::Center,
-                        prose_size: (BODY_FONT_SIZE * 1.2).round(),
+                        prose_size: crate::ui_ext::HEADING_FONT_SIZE,
                         base_italics: true,
                         ..ctx
                     };
@@ -1717,15 +1673,14 @@ fn render_tabs_block(
                 .collect();
             if let Some(next) =
                 clip_ui::ui_tabs::TabBar::new(("md_tab_bar", path), active, &items, palette)
+                    .fill_width()
                     .show(ui)
             {
                 active = next.min(tabs.len() - 1);
                 ui.data_mut(|d| d.insert_temp(state_id, active));
                 ui.ctx().request_repaint();
             }
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(4.0);
+            ui.add_space(crate::ui_ext::SPACE_SM);
             let tab_ctx = BlockStyleContext {
                 compact_spacing: true,
                 bg_color: panel_bg,
@@ -1861,13 +1816,7 @@ fn paint_task_checkbox(ui: &egui::Ui, rect: egui::Rect, checked: bool, palette: 
             palette,
         );
         ui.painter().rect_filled(box_rect, rounding, fill);
-        let p0 = egui::pos2(box_rect.left() + 3.0, box_rect.center().y + 0.5);
-        let p1 = egui::pos2(box_rect.center().x - 1.0, box_rect.bottom() - 3.5);
-        let p2 = egui::pos2(box_rect.right() - 3.0, box_rect.top() + 3.5);
-        ui.painter()
-            .line_segment([p0, p1], Stroke::new(1.8_f32, fg));
-        ui.painter()
-            .line_segment([p1, p2], Stroke::new(1.8_f32, fg));
+        Icon::Check.paint(ui.painter(), box_rect, fg);
     } else {
         ui.painter().rect_filled(
             box_rect,
@@ -2019,8 +1968,7 @@ fn render_heading(
     } else {
         hex_to_c32(&palette.colors.text_primary)
     };
-    let is_first_doc_block = path == 0 && ctx.list_depth == 0 && !compact_spacing;
-    if !is_first_doc_block {
+    if !ctx.first {
         ui.add_space(if compact_spacing {
             (style.top_space * 0.35).max(3.0)
         } else {
@@ -2157,6 +2105,23 @@ pub(super) fn inline_highlighted_runs(
         runs.push((code.to_owned(), fallback_fg));
     }
     runs
+}
+
+fn toggle_spoiler(ctx: &egui::Context, path: u64, idx: usize) {
+    let key = egui::Id::unique(("md_spoiler_open", path, idx));
+    ctx.data_mut(|data| {
+        let open = data.get_temp_mut_or_default::<bool>(key);
+        *open = !*open;
+    });
+    ctx.request_repaint();
+}
+
+fn set_spoiler_hover(ctx: &egui::Context, path: u64, idx: usize, hovered: bool) {
+    let key = egui::Id::unique(("md_spoiler_hover", path, idx));
+    if ctx.data(|data| data.get_temp::<bool>(key).unwrap_or_default()) != hovered {
+        ctx.data_mut(|data| data.insert_temp(key, hovered));
+        ctx.request_repaint();
+    }
 }
 
 pub(super) fn spoiler_is_revealed(ctx: &egui::Context, path: u64, idx: usize) -> bool {
@@ -2606,15 +2571,7 @@ fn render_galley_with_links(
     }
 
     for &(_, idx) in spoilers {
-        let hover_id = egui::Id::unique(("md_spoiler_hover", path, idx));
-        let now_hovered = hovered_spoiler == Some(idx);
-        let was_hovered = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(hover_id).unwrap_or(false));
-        if now_hovered != was_hovered {
-            ui.ctx().data_mut(|d| d.insert_temp(hover_id, now_hovered));
-            ui.ctx().request_repaint();
-        }
+        set_spoiler_hover(ui.ctx(), path, idx, hovered_spoiler == Some(idx));
     }
 
     if let Some(link) = hovered_link {
@@ -2626,12 +2583,7 @@ fn render_galley_with_links(
     } else if let Some(idx) = hovered_spoiler {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            let open_id = egui::Id::unique(("md_spoiler_open", path, idx));
-            let toggled = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-            ui.ctx().data_mut(|d| d.insert_temp(open_id, !toggled));
-            ui.ctx().request_repaint();
+            toggle_spoiler(ui.ctx(), path, idx);
         }
     }
 }

@@ -236,6 +236,7 @@ impl TextSession {
             .to_string_lossy()
             .into_owned();
         self.preview.path = Some(path.clone());
+        self.preview.relocate_markdown_source(source.clone());
         if let Some(editor) = &mut self.editor {
             editor.path = path;
             editor.source = Some(source);

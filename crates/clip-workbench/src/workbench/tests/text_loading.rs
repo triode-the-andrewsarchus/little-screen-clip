@@ -575,3 +575,29 @@ fn clicking_internal_hugo_link_in_workbench_viewer_navigates_to_target_document(
     assert_eq!(state.path.as_deref(), Some(target.as_path()));
     assert!(state.content.contains("Opened target doc."));
 }
+
+#[test]
+fn markdown_link_to_a_broken_sheet_finishes_without_dropping_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("notes.md");
+    let sheet = dir.path().join("schedule.xlsx");
+    std::fs::write(&page, "# Notes\n\n[Schedule](schedule.xlsx)").unwrap();
+    std::fs::write(&sheet, b"missing workbook").unwrap();
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.open_slot_file_preview(&page, false);
+    wait_for_text_load(&mut app);
+    app.follow_document_link(sheet.into());
+    assert!(app.spreadsheet_load_job.is_some());
+    let ctx = egui::Context::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.spreadsheet_load_job.is_some() {
+        app.poll_preview_loads(&ctx);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(app.linked_document.is_none());
+    assert!(
+        matches!(&app.viewer, Some(ViewerSession::Text(viewer)) if viewer.path.as_ref() == Some(&page))
+    );
+    assert!(app.status_msg.message(ui_ext::feedback_time()).is_some());
+}

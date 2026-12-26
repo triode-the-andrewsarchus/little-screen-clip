@@ -356,8 +356,10 @@ impl ScreenRenderer {
                         max_width - occupied,
                         max_height,
                     );
-                    occupied += run.width;
-                    runs.push(run);
+                    if run.width > 0.0 {
+                        occupied += run.width;
+                        runs.push(run);
+                    }
                     continue;
                 }
             };

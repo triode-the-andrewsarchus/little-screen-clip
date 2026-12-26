@@ -1,4 +1,8 @@
 //! Bounded, Hugo-aware local asset resolution for rendered Markdown documents.
+use crate::{
+    file_source::FileSource,
+    kernel_interface::{DocumentResources, pin_content_directory},
+};
 use std::{
     borrow::Cow,
     path::{Component, Path, PathBuf},
@@ -8,14 +12,6 @@ const MAX_HUGO_ANCESTORS: usize = 8;
 const MAX_THEME_DIRS: usize = 16;
 const MAX_DIR_SCAN: usize = 1024;
 
-/// Resolves a local Markdown or HTML asset reference (e.g. `<img>` `src` or
-/// `![](path)`) relative to `doc_path`.
-///
-/// Direct/relative paths are checked beside the document first; when missing or
-/// site-root-relative (`/...`), up to [`MAX_HUGO_ANCESTORS`] parent directories are
-/// searched for Hugo `static/`, `assets/`, `public/`, and `themes/*/static/`
-/// roots. External URIs (`http:`, `https:`, `data:`, `file:`, etc.) and
-/// traversal escapes above `static/` return `None`.
 fn document_base_dir(doc_path: &Path) -> &Path {
     if doc_path.is_dir() {
         doc_path
@@ -27,12 +23,18 @@ fn document_base_dir(doc_path: &Path) -> &Path {
     }
 }
 
-pub fn resolve_document_asset(doc_path: &Path, reference: &str) -> Option<PathBuf> {
-    let candidates = clean_reference_variants(reference)?;
-    let doc_dir = document_base_dir(doc_path);
-
-    for cleaned in candidates {
-        if let Some(found) = resolve_cleaned(doc_dir, &cleaned) {
+/// Locate a passive image beneath the document directory or a Hugo resource root.
+/// A leading slash names a site resource. Never interpret it as a host filename.
+pub fn resolve_document_asset(doc_path: &Path, reference: &str) -> Option<FileSource> {
+    let dir = document_base_dir(doc_path);
+    let resources = DocumentResources::in_directory(dir).ok()?;
+    for name in clean_reference_variants(reference)? {
+        if !name.starts_with('/')
+            && let Ok(file) = resources.pin(Path::new(&name))
+        {
+            return FileSource::capture_file(&file).ok();
+        }
+        if let Some(found) = resolve_in_hugo_ancestors(dir, &name, true) {
             return Some(found);
         }
     }
@@ -59,30 +61,18 @@ pub fn resolve_document_link(doc_path: &Path, reference: &str) -> Option<PathBuf
     let self_identity = (!doc_path.is_dir()).then(|| canonical_or_normalized(doc_path));
 
     for cleaned in candidates {
-        let found = if cleaned.starts_with('/') {
-            hugo_roots
-                .iter()
-                .find_map(|(_, content_dir)| {
-                    resolve_content_target(content_dir, content_dir, &cleaned)
-                })
-                .or_else(|| {
-                    (!hugo_roots.is_empty())
-                        .then(|| resolve_in_hugo_ancestors(doc_dir, &cleaned, false))
-                        .flatten()
-                })
-        } else {
-            resolve_relative_target(doc_dir, site_ceiling, &cleaned)
-                .or_else(|| {
-                    hugo_roots.iter().find_map(|(_, content_dir)| {
-                        resolve_content_target(content_dir, content_dir, &cleaned)
-                    })
-                })
-                .or_else(|| {
-                    (!hugo_roots.is_empty())
-                        .then(|| resolve_in_hugo_ancestors(doc_dir, &cleaned, false))
-                        .flatten()
-                })
-        };
+        let found = (!cleaned.starts_with('/'))
+            .then(|| resolve_relative_target(doc_dir, site_ceiling, &cleaned))
+            .flatten()
+            .or_else(|| {
+                hugo_roots
+                    .iter()
+                    .find_map(|(_, content)| resolve_content_target(content, content, &cleaned))
+            })
+            .or_else(|| {
+                resolve_in_hugo_ancestors(doc_dir, &cleaned, false)
+                    .map(|source| source.path().to_owned())
+            });
         if let Some(path) = found
             && (reference
                 .split_once('#')
@@ -140,71 +130,17 @@ fn clean_reference_variants(reference: &str) -> Option<Vec<String>> {
 }
 
 fn is_blocked_uri_scheme(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    if lower.starts_with("//") {
-        return true;
-    }
-    const BLOCKED_PREFIXES: &[&str] = &[
-        "http:",
-        "https:",
-        "ftp:",
-        "ftps:",
-        "file:",
-        "data:",
-        "blob:",
-        "javascript:",
-        "vbscript:",
-        "mailto:",
-        "about:",
-        "tel:",
-    ];
-    if BLOCKED_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-    {
-        return true;
-    }
-    if let Some((scheme, _)) = lower.split_once("://") {
-        return !scheme.is_empty()
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
-    }
-    false
+    value.starts_with("//")
+        || value
+            .split('/')
+            .next()
+            .is_some_and(|head| head.contains(':'))
 }
 
 fn percent_decode(input: &str) -> Cow<'_, str> {
-    if !input.as_bytes().contains(&b'%') {
-        return Cow::Borrowed(input);
-    }
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    match String::from_utf8(out) {
-        Ok(decoded) => Cow::Owned(decoded),
-        Err(_) => Cow::Borrowed(input),
-    }
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+    percent_encoding::percent_decode_str(input)
+        .decode_utf8()
+        .unwrap_or(Cow::Borrowed(input))
 }
 
 fn try_regular_file(path: PathBuf) -> Option<PathBuf> {
@@ -217,112 +153,52 @@ fn try_regular_file(path: PathBuf) -> Option<PathBuf> {
         .map(|_| path)
 }
 
-fn safe_rel_under(root: &Path, raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim_start_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut stack = Vec::new();
-    for component in Path::new(trimmed).components() {
-        match component {
-            Component::CurDir | Component::RootDir => {}
-            Component::ParentDir => {
-                stack.pop()?;
-            }
-            Component::Normal(part) => stack.push(part),
-            Component::Prefix(_) => return None,
-        }
-    }
-    if stack.is_empty() {
-        return None;
-    }
-    let mut out = root.to_path_buf();
-    for part in stack {
-        out.push(part);
-    }
-    Some(out)
-}
-
-fn lexical_join(base: &Path, rel: &str) -> Option<PathBuf> {
-    let mut path = base.to_path_buf();
-    for component in Path::new(rel).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !path.pop() {
-                    return None;
-                }
-            }
-            Component::Normal(part) => path.push(part),
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(path)
-}
-
-fn resolve_in_hugo_ancestors(doc_dir: &Path, rel: &str, include_public: bool) -> Option<PathBuf> {
-    let rel_trimmed = rel.trim_start_matches('/');
+fn resolve_in_hugo_ancestors(
+    doc_dir: &Path,
+    rel: &str,
+    include_public: bool,
+) -> Option<FileSource> {
+    let name = DocumentResources::relative(rel.trim_start_matches('/')).ok()?;
     let roots: &[&str] = if include_public {
         &["static", "assets", "public"]
     } else {
         &["static", "assets"]
     };
-    for ancestor in doc_dir.ancestors().take(MAX_HUGO_ANCESTORS + 1) {
-        for folder in roots {
-            if let Some(candidate) = safe_rel_under(&ancestor.join(folder), rel_trimmed)
-                && let Some(found) = try_regular_file(candidate)
+    for site in doc_dir.ancestors().take(MAX_HUGO_ANCESTORS + 1) {
+        // Do not search unrelated ancestor trees for an ordinary local document.
+        if !site.join("content").is_dir() {
+            continue;
+        }
+        let resources = DocumentResources::in_directory(site).ok()?;
+        let lookup = |path: &Path| {
+            let file = resources.pin(path).ok()?;
+            FileSource::capture_file(&file).ok()
+        };
+        for root in roots {
+            if let Some(file) = lookup(&Path::new(root).join(name)) {
+                return Some(file);
+            }
+            if name.starts_with(root)
+                && let Some(file) = lookup(name)
             {
-                return Some(found);
+                return Some(file);
             }
         }
-        if (rel_trimmed.starts_with("static/") || rel_trimmed.starts_with("assets/"))
-            && let Some(candidate) = safe_rel_under(ancestor, rel_trimmed)
-            && let Some(found) = try_regular_file(candidate)
+        if let Ok(themes) = pin_content_directory(&site.join("themes"))
+            && let Ok(entries) = std::fs::read_dir(themes.anchor())
         {
-            return Some(found);
-        }
-        let themes = ancestor.join("themes");
-        if themes.is_dir()
-            && let Ok(entries) = std::fs::read_dir(&themes)
-        {
-            for entry in entries.flatten().take(MAX_THEME_DIRS) {
-                let theme_dir = entry.path();
-                if theme_dir.is_dir() {
-                    for folder in ["static", "assets"] {
-                        if let Some(candidate) =
-                            safe_rel_under(&theme_dir.join(folder), rel_trimmed)
-                            && let Some(found) = try_regular_file(candidate)
-                        {
-                            return Some(found);
-                        }
+            for theme in entries.take(MAX_THEME_DIRS).flatten() {
+                let dir = Path::new("themes").join(theme.file_name());
+                for root in ["static", "assets"] {
+                    if let Some(file) = lookup(&dir.join(root).join(name)) {
+                        return Some(file);
                     }
                 }
             }
         }
+        break;
     }
     None
-}
-
-fn normalize_absolute(raw: &str) -> Option<PathBuf> {
-    let mut parts = Vec::new();
-    for component in Path::new(raw).components() {
-        match component {
-            Component::RootDir | Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop();
-            }
-            Component::Normal(part) => parts.push(part),
-            Component::Prefix(_) => return None,
-        }
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let mut out = PathBuf::from("/");
-    for part in parts {
-        out.push(part);
-    }
-    Some(out)
 }
 
 fn is_system_path(path: &Path) -> bool {
@@ -333,71 +209,6 @@ fn is_system_path(path: &Path) -> bool {
     SYSTEM_PREFIXES
         .iter()
         .any(|prefix| path.starts_with(prefix))
-}
-
-fn is_direct_absolute_allowed(doc_dir: &Path, candidate: &Path) -> bool {
-    if is_system_path(candidate) {
-        return false;
-    }
-    if Path::new(candidate)
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
-        return false;
-    }
-    if candidate.starts_with(doc_dir) {
-        return true;
-    }
-    let Some(ext) = candidate.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    let lower = ext.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "png"
-            | "jpg"
-            | "jpeg"
-            | "webp"
-            | "gif"
-            | "bmp"
-            | "svg"
-            | "svgz"
-            | "avif"
-            | "heif"
-            | "heic"
-            | "jxl"
-            | "tif"
-            | "tiff"
-            | "tga"
-    )
-}
-
-fn resolve_cleaned(doc_dir: &Path, cleaned: &str) -> Option<PathBuf> {
-    if cleaned.starts_with('/') {
-        if let Some(found) = resolve_in_hugo_ancestors(doc_dir, cleaned, true) {
-            return Some(found);
-        }
-        // Only allow a direct filesystem absolute path when it contains no `..`
-        // traversal segments and points to an explicit non-system image/local asset.
-        if !Path::new(cleaned)
-            .components()
-            .any(|c| matches!(c, Component::ParentDir))
-            && let Some(normalized) = normalize_absolute(cleaned)
-            && is_direct_absolute_allowed(doc_dir, &normalized)
-            && let Some(found) = try_regular_file(normalized)
-        {
-            return Some(found);
-        }
-        return None;
-    }
-
-    if let Some(candidate) = lexical_join(doc_dir, cleaned)
-        && !is_system_path(&candidate)
-        && let Some(found) = try_regular_file(candidate)
-    {
-        return Some(found);
-    }
-    resolve_in_hugo_ancestors(doc_dir, cleaned, true)
 }
 
 fn collect_hugo_content_roots(doc_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
@@ -431,100 +242,83 @@ fn resolve_relative_target(doc_dir: &Path, ceiling: Option<&Path>, rel: &str) ->
     if let Some(root) = ceiling {
         return resolve_content_target(doc_dir, root, rel);
     }
-    let mut joined = doc_dir.to_path_buf();
-    for component in Path::new(rel).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !joined.pop() {
-                    return None;
-                }
-            }
-            Component::Normal(part) => joined.push(part),
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
+    let joined = doc_dir.join(rel);
     if is_system_path(&joined) {
         return None;
     }
-    let parent = joined.parent()?;
+    let parent = std::fs::canonicalize(joined.parent()?).ok()?;
     let leaf = joined.file_name()?.to_str()?;
-    resolve_document_leaf(parent, leaf)
+    resolve_document_leaf(&parent, leaf)
 }
 
 fn resolve_content_target(base: &Path, ceiling: &Path, rel: &str) -> Option<PathBuf> {
-    let prefix = base.strip_prefix(ceiling).ok()?;
-    let mut segments: Vec<String> = Vec::new();
-    for component in prefix.components() {
-        if let Component::Normal(part) = component {
-            segments.push(part.to_str()?.to_owned());
-        }
-    }
-    let trimmed = rel.trim_start_matches('/');
-    for component in Path::new(trimmed).components() {
+    let mut segments: Vec<_> = base.strip_prefix(ceiling).ok()?.iter().collect();
+    for component in Path::new(rel.trim_start_matches('/')).components() {
         match component {
-            Component::CurDir | Component::RootDir => {}
+            Component::CurDir => {}
             Component::ParentDir => {
                 segments.pop()?;
             }
-            Component::Normal(part) => {
-                segments.push(part.to_str()?.to_owned());
-            }
-            Component::Prefix(_) => return None,
+            Component::Normal(part) => segments.push(part),
+            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    if segments.is_empty() {
-        return (!is_system_path(ceiling))
-            .then(|| find_bundle_index(ceiling))
-            .flatten();
+    let path = if let Some((leaf, parents)) = segments.split_last() {
+        let mut dir = ceiling.to_path_buf();
+        for segment in parents {
+            dir = match segment.to_str() {
+                Some(name) => find_subdir_ci(&dir, name)?,
+                None => dir.join(segment),
+            };
+        }
+        resolve_document_leaf(&dir, leaf.to_str()?)?
+    } else {
+        find_bundle_index(ceiling)?
+    };
+    let root = DocumentResources::in_directory(ceiling).ok()?;
+    root.pin(path.strip_prefix(ceiling).ok()?).ok()?;
+    Some(path)
+}
+
+/// Prefer exact spellings, then scan once for the first usable name in
+/// candidate order. A missing bundle should not rescan a directory per suffix.
+fn find_entry_ci(
+    dir: &Path,
+    names: &[impl AsRef<str>],
+    accept: impl Fn(PathBuf) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(found) = names
+        .iter()
+        .find_map(|name| accept(dir.join(name.as_ref())))
+    {
+        return Some(found);
     }
-    let mut dir = ceiling.to_path_buf();
-    for seg in &segments[..segments.len() - 1] {
-        dir = find_subdir_ci(&dir, seg)?;
+    let pinned = pin_content_directory(dir).ok()?;
+    let entries = std::fs::read_dir(pinned.anchor()).ok()?;
+    let mut best = None;
+    let mut limit = names.len();
+    for entry in entries.take(MAX_DIR_SCAN).flatten() {
+        let name = entry.file_name();
+        if let Some(actual) = name.to_str()
+            && let Some(rank) = names[..limit]
+                .iter()
+                .position(|s| actual.eq_ignore_ascii_case(s.as_ref()))
+            && let Some(found) = accept(dir.join(&name))
+        {
+            if rank == 0 {
+                return Some(found);
+            }
+            best = Some(found);
+            limit = rank;
+        }
     }
-    if is_system_path(&dir) {
-        return None;
-    }
-    resolve_document_leaf(&dir, &segments[segments.len() - 1])
+    best
 }
 
 fn find_subdir_ci(dir: &Path, segment: &str) -> Option<PathBuf> {
-    let exact = dir.join(segment);
-    if exact.is_dir() && !is_system_path(&exact) {
-        return Some(exact);
-    }
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten().take(MAX_DIR_SCAN) {
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(segment))
-        {
-            let candidate = entry.path();
-            if candidate.is_dir() && !is_system_path(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-fn find_regular_file_ci(dir: &Path, filename: &str) -> Option<PathBuf> {
-    if let Some(exact) = try_regular_file(dir.join(filename)) {
-        return Some(exact);
-    }
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten().take(MAX_DIR_SCAN) {
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(filename))
-            && let Some(found) = try_regular_file(entry.path())
-        {
-            return Some(found);
-        }
-    }
-    None
+    find_entry_ci(dir, &[segment], |path| {
+        (!is_system_path(&path) && pin_content_directory(&path).is_ok()).then_some(path)
+    })
 }
 
 fn find_bundle_index(dir: &Path) -> Option<PathBuf> {
@@ -542,40 +336,27 @@ fn find_bundle_index(dir: &Path) -> Option<PathBuf> {
         "README.md",
         "readme.md",
     ];
-    for name in INDEX_CANDIDATES {
-        if let Some(found) = find_regular_file_ci(dir, name) {
-            return Some(found);
-        }
-    }
-    None
+    find_entry_ci(dir, INDEX_CANDIDATES, try_regular_file)
 }
 
 fn resolve_document_leaf(dir: &Path, leaf: &str) -> Option<PathBuf> {
     if is_system_path(dir) {
         return None;
     }
-    if let Some(exact) = find_regular_file_ci(dir, leaf) {
+    if let Some(exact) = find_entry_ci(dir, &[leaf], try_regular_file) {
         return Some(exact);
     }
 
-    const DOC_EXTENSIONS: &[&str] = &["md", "markdown", "mdx", "html", "htm", "txt"];
+    const DOC_EXTENSIONS: [&str; 6] = ["md", "markdown", "mdx", "html", "htm", "txt"];
     let stem = leaf
         .strip_suffix(".html")
         .or_else(|| leaf.strip_suffix(".HTML"))
         .or_else(|| leaf.strip_suffix(".htm"))
         .or_else(|| leaf.strip_suffix(".HTM"))
         .unwrap_or(leaf);
-    for ext in DOC_EXTENSIONS {
-        let candidate = format!("{stem}.{ext}");
-        if let Some(found) = find_regular_file_ci(dir, &candidate) {
-            return Some(found);
-        }
-    }
-
-    if let Some(subdir) = find_subdir_ci(dir, stem) {
-        return find_bundle_index(&subdir);
-    }
-    None
+    let candidates = DOC_EXTENSIONS.map(|ext| format!("{stem}.{ext}"));
+    find_entry_ci(dir, &candidates, try_regular_file)
+        .or_else(|| find_bundle_index(&find_subdir_ci(dir, stem)?))
 }
 
 #[cfg(test)]
@@ -613,23 +394,23 @@ mod tests {
                 &nested_md,
                 "/nonfree/permissiongranted/phyxius.webp?v=2#hero"
             ),
-            Some(static_img.clone())
+            FileSource::capture(&static_img).ok()
         );
         assert_eq!(
             resolve_document_asset(&nested_md, "nonfree/permissiongranted/phyxius.webp"),
-            Some(static_img)
+            FileSource::capture(&static_img).ok()
         );
         assert_eq!(
             resolve_document_asset(&nested_md, "/design/my%20diagram.png"),
-            Some(space_img)
+            FileSource::capture(&space_img).ok()
         );
         assert_eq!(
             resolve_document_asset(&nested_md, "/diagrams/arch.svg"),
-            Some(asset_img)
+            FileSource::capture(&asset_img).ok()
         );
         assert_eq!(
             resolve_document_asset(&bundle_md, "floppy.jpg"),
-            Some(bundle_img)
+            FileSource::capture(&bundle_img).ok()
         );
     }
 
@@ -643,7 +424,13 @@ mod tests {
         let outside = root.path().join("secret.png");
         std::fs::write(&outside, b"png").unwrap();
 
+        std::os::unix::fs::symlink(&outside, md.parent().unwrap().join("alias.png")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.path().join("site/static/alias.png")).unwrap();
         for blocked in [
+            "alias.png",
+            "/alias.png",
+            "../../secret.png",
+            outside.to_str().unwrap(),
             "https://example.com/a.png",
             "http://example.com/a.png",
             "file:///etc/passwd",
@@ -740,6 +527,13 @@ mod tests {
             document_link_fragment("/webdev/#caf%C3%A9"),
             Some("café".into())
         );
+        let outside = root.path().join("outside.md");
+        std::fs::write(&outside, "outside").unwrap();
+        std::os::unix::fs::symlink(&outside, content.join("alias.md")).unwrap();
+        assert_eq!(resolve_document_link(&webdev, "/alias"), None);
+        std::fs::remove_file(&home).unwrap();
+        std::os::unix::fs::symlink(&outside, &home).unwrap();
+        assert_eq!(resolve_document_link(&webdev, "/"), None);
         // Without a destination fragment, opening the current file again is unnecessary.
         for non_navigable in [
             "/webdev",

@@ -21,7 +21,14 @@ pub fn load(
     orientation: u8,
     cancelled: &AtomicBool,
 ) -> Option<ImageThumbnail> {
-    load_checked(path, edge, orientation, &ReadCheck::default(), cancelled)
+    load_checked(
+        path,
+        edge,
+        orientation,
+        None,
+        &ReadCheck::default(),
+        cancelled,
+    )
 }
 
 /// Loads a thumbnail after validating the caller's source observation, including cache hits.
@@ -29,13 +36,14 @@ pub fn load_checked(
     path: &Path,
     edge: u32,
     orientation: u8,
+    expected: Option<&FileSource>,
     check: &ReadCheck,
     cancelled: &AtomicBool,
 ) -> Option<ImageThumbnail> {
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    let (mut file, source) = check.open(path, None, cancelled).ok()?;
+    let (mut file, source) = check.open(path, expected, cancelled).ok()?;
     let validate = || {
         check.validate(cancelled).ok()?;
         (FileSource::capture(path).ok()? == source && !cancelled.load(Ordering::Relaxed))
@@ -224,7 +232,7 @@ mod tests {
         let cache = super::super::thumbnail_cache::path(&source, 24, 1).unwrap();
         assert!(cache.is_file());
         let deny = ReadCheck::new(|_| Err("asset is outside the published result set".into()));
-        assert!(load_checked(&path, 24, 1, &deny, &cancelled).is_none());
+        assert!(load_checked(&path, 24, 1, None, &deny, &cancelled).is_none());
     }
 
     #[test]

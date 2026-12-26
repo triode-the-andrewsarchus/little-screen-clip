@@ -15,7 +15,7 @@ enum Position {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Location {
-    path: PathBuf,
+    path: Option<PathBuf>,
     position: Position,
 }
 
@@ -32,7 +32,7 @@ impl MarkdownNavigation {
     pub fn previous(&self) -> Option<Self> {
         let (location, history) = self.history.split_last()?;
         Some(Self {
-            path: location.path.clone(),
+            path: location.path.clone()?,
             position: location.position.clone(),
             history: history.to_vec(),
         })
@@ -42,7 +42,10 @@ impl MarkdownNavigation {
         ui.add(clip_ui::buttons::ButtonRole::Secondary.button("Back to document", palette))
             .on_hover_text("Return to the previous reading position [Alt+Left]")
             .clicked()
-            || ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft))
+            || (ui.is_enabled()
+                && ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)
+                }))
     }
 }
 
@@ -63,6 +66,13 @@ pub(in crate::text_preview) struct Navigation {
     pending: Option<MarkdownNavigation>,
 }
 
+impl Navigation {
+    pub(in crate::text_preview) fn cancel_lookup(&mut self) {
+        self.job = None;
+        self.pending = None;
+    }
+}
+
 impl TextPreviewState {
     /// Transfers the destination to the host's normal file-opening route.
     pub fn take_pending_navigation(&mut self) -> Option<MarkdownNavigation> {
@@ -79,6 +89,7 @@ impl TextPreviewState {
     }
 
     fn jump_to_markdown_position(&mut self, position: Position) {
+        self.markdown_heading_jump = None;
         let byte = match position {
             Position::Byte(byte) => byte,
             Position::Heading(fragment) => {
@@ -102,16 +113,17 @@ impl TextPreviewState {
     }
 
     pub(in crate::text_preview) fn activate_markdown_link(&mut self, reference: String) {
-        let Some(path) = self.path.clone() else {
-            return;
-        };
         self.markdown_navigation.job = None;
         self.status_toast.clear();
         let position =
             document_link_fragment(&reference).map_or(Position::Byte(0), Position::Heading);
         if reference.starts_with('#') {
-            self.follow_markdown_location(Location { path, position });
-        } else {
+            self.follow_markdown_location(Location {
+                path: self.path.clone(),
+                position,
+            });
+        } else if let Some(path) = self.path.clone() {
+            let scope = self.md_images.scope.clone();
             self.markdown_navigation.job = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(10),
@@ -119,12 +131,14 @@ impl TextPreviewState {
                     if cancel.load(Ordering::Relaxed) {
                         return Err("Link lookup cancelled".into());
                     }
+                    scope.verify_origin(&path, cancel)?;
                     let target = resolve_document_link(&path, &reference).ok_or_else(|| {
                         format!(
                             "Linked file not found: {}",
                             reference.chars().take(240).collect::<String>()
                         )
                     })?;
+                    scope.verify_origin(&path, cancel)?;
                     let path = if std::fs::canonicalize(&path)
                         .ok()
                         .zip(std::fs::canonicalize(&target).ok())
@@ -134,7 +148,10 @@ impl TextPreviewState {
                     } else {
                         target
                     };
-                    Ok(Location { path, position })
+                    Ok(Location {
+                        path: Some(path),
+                        position,
+                    })
                 },
             ));
         }
@@ -159,7 +176,7 @@ impl TextPreviewState {
 
     fn follow_markdown_location(&mut self, target: Location) {
         if let Position::Heading(fragment) = &target.position
-            && self.path.as_ref() == Some(&target.path)
+            && self.path == target.path
             && !self
                 .markdown
                 .get_or_init(|| parse_blocks(&self.content))
@@ -170,27 +187,25 @@ impl TextPreviewState {
             return;
         }
         let mut history = self.markdown_navigation.history.clone();
-        if let Some(path) = self.path.clone() {
-            const MAX_HISTORY: usize = 32;
-            if history.len() >= MAX_HISTORY {
-                history.remove(0);
-            }
-            history.push(Location {
-                path,
-                position: Position::Byte(self.markdown_byte),
-            });
+        const MAX_HISTORY: usize = 32;
+        if history.len() >= MAX_HISTORY {
+            history.remove(0);
         }
+        history.push(Location {
+            path: self.path.clone(),
+            position: Position::Byte(self.markdown_byte),
+        });
         self.navigate_markdown(target, history);
     }
 
     fn navigate_markdown(&mut self, target: Location, history: Vec<Location>) {
-        if self.path.as_ref() == Some(&target.path) {
+        if self.path == target.path {
             self.markdown_navigation.history = history;
             self.switch_view_mode(TextViewMode::RenderedMarkdown);
             self.jump_to_markdown_position(target.position);
-        } else {
+        } else if let Some(path) = target.path {
             self.markdown_navigation.pending = Some(MarkdownNavigation {
-                path: target.path,
+                path,
                 position: target.position,
                 history,
             });
@@ -218,7 +233,12 @@ impl TextPreviewState {
 pub(super) fn heading_offsets(
     located: &mut [little_clip_render::markdown::LocatedBlock],
 ) -> HashMap<String, usize> {
-    fn collect(block: &mut MarkdownDocBlock, byte: usize, offsets: &mut HashMap<String, usize>) {
+    fn collect(
+        block: &mut MarkdownDocBlock,
+        byte: usize,
+        offsets: &mut HashMap<String, usize>,
+        suffixes: &mut HashMap<String, usize>,
+    ) {
         if let MarkdownDocBlock::Heading { id, text, .. } = block {
             let base = id.take().unwrap_or_else(|| {
                 text.chars()
@@ -234,11 +254,12 @@ pub(super) fn heading_offsets(
                     .to_owned()
             });
             let mut key = base.clone();
-            for index in 1.. {
-                if !offsets.contains_key(&key) {
-                    break;
+            if offsets.contains_key(&key) {
+                let index = suffixes.entry(base.clone()).or_default();
+                while offsets.contains_key(&key) {
+                    *index += 1;
+                    key = format!("{base}-{index}");
                 }
-                key = format!("{base}-{index}");
             }
             offsets.insert(key.clone(), byte);
             *id = Some(key);
@@ -247,17 +268,17 @@ pub(super) fn heading_offsets(
         match block {
             MarkdownDocBlock::List { items, .. } => {
                 for inner in items.iter_mut().flat_map(|item| &mut item.blocks) {
-                    collect(inner, byte, offsets);
+                    collect(inner, byte, offsets, suffixes);
                 }
             }
             MarkdownDocBlock::Tabs { tabs } => {
                 for inner in tabs.iter_mut().flat_map(|tab| &mut tab.blocks) {
-                    collect(inner, byte, offsets);
+                    collect(inner, byte, offsets, suffixes);
                 }
             }
             MarkdownDocBlock::Columns { columns, .. } => {
                 for inner in columns.iter_mut().flatten() {
-                    collect(inner, byte, offsets);
+                    collect(inner, byte, offsets, suffixes);
                 }
             }
             MarkdownDocBlock::Details { blocks, .. }
@@ -266,15 +287,21 @@ pub(super) fn heading_offsets(
             | MarkdownDocBlock::Footnote { blocks, .. }
             | MarkdownDocBlock::PullQuote { blocks, .. } => {
                 for inner in blocks {
-                    collect(inner, byte, offsets);
+                    collect(inner, byte, offsets, suffixes);
                 }
             }
             _ => {}
         }
     }
     let mut offsets = HashMap::new();
+    let mut suffixes = HashMap::new();
     for item in located {
-        collect(&mut item.block, item.source.start, &mut offsets);
+        collect(
+            &mut item.block,
+            item.source.start,
+            &mut offsets,
+            &mut suffixes,
+        );
     }
     offsets
 }
@@ -305,6 +332,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn duplicate_headings_skip_existing_ids() {
+        let doc = parse_blocks("# Ferry\n\n## Info {#ferry-1}\n\n## Ferry\n\n## Ferry");
+        for (i, id) in ["ferry", "ferry-1", "ferry-2", "ferry-3"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(doc.anchors[*id], doc.ranges[i].start);
+        }
+    }
+
+    #[test]
     fn same_page_heading_preserves_the_origin_for_back() {
         let source = "# Start\n\nOpening\n\n## Café kiosk {#Kiosk}\n\nTarget\n";
         let mut state = TextPreviewState::from_data(
@@ -320,6 +358,26 @@ mod tests {
         state.go_back_in_markdown();
         assert_eq!(state.markdown_jump, source.find("Opening"));
         assert!(!state.can_go_back_in_markdown());
+    }
+
+    #[test]
+    fn clipboard_headings_and_back_need_no_file_path() {
+        let source = "# First\n\n[Next](#second)\n\n## Second";
+        let mut state = TextPreviewState::from_text(source.into(), None, &AppConfig::default());
+        assert!(state.is_markdown);
+        assert!(
+            LinkPolicy {
+                active: true,
+                local: false
+            }
+            .target("#second", Color32::WHITE)
+            .is_some()
+        );
+        state.activate_markdown_link("#second".into());
+        assert_eq!(state.markdown_jump, source.find("## Second"));
+        state.go_back_in_markdown();
+        assert_eq!(state.markdown_jump, Some(0));
+        assert!(state.take_pending_navigation().is_none());
     }
 
     #[test]

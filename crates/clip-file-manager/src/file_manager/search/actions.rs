@@ -62,6 +62,10 @@ impl PreviewContext {
             })
             .collect()
     }
+    pub(in crate::file_manager) fn document_guard(&self, path: &Path) -> Option<SourceGuard> {
+        self.guards.get(path).cloned()
+    }
+
     pub(in crate::file_manager) fn markdown_asset_scope(
         &self,
         source: little_clip_core::file_source::FileSource,
@@ -82,9 +86,8 @@ impl PreviewContext {
         let context = self.clone();
         scope.with_authorization(check, move |asset| {
             context
-                .guards
-                .get(asset)
-                .map(SourceGuard::read_check)
+                .document_guard(asset)
+                .map(|guard| guard.read_check())
                 .ok_or_else(|| "Markdown asset is outside published search results".into())
         })
     }

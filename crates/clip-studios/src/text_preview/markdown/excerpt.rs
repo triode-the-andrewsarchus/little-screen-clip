@@ -284,6 +284,7 @@ impl MarkdownExcerptView {
             return;
         }
         self.tick(ui.ctx());
+        self.images.poll(ui.ctx());
         egui::ScrollArea::vertical()
             .id_salt(("markdown_source_excerpt", self.id))
             .scroll_source(egui::scroll_area::ScrollSource::NONE)

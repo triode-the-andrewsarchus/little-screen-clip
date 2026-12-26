@@ -704,7 +704,7 @@ fn markdown_wide_table_uses_horizontal_scroll_and_hides_raw_wrap_toggle() {
     assert!(
         !output.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
-            egui::Shape::Text(text) if text.galley.text().contains("Wrap: ON")
+            egui::Shape::Text(text) if matches!(text.galley.text(), "Wrap" | "Lines")
         )),
         "RenderedMarkdown header should hide Raw-only Wrap toggle"
     );
@@ -822,6 +822,48 @@ fn markdown_headings_preserve_clear_size_and_format_hierarchy() {
     );
 }
 
+fn markdown_frame(
+    ctx: &egui::Context,
+    state: &mut TextPreviewState,
+    size: Vec2,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..Default::default()
+    };
+    clip_ui::test_support::run_frame(ctx, input, |ctx| {
+        ctx.root_ui(|root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                state.render_markdown_view(ui, &AppPalette::default())
+            });
+        });
+    })
+}
+
+fn collect_text(output: &egui::FullOutput) -> String {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn click_markdown(pos: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+}
+
 #[test]
 fn markdown_renders_inline_html_css_details_and_hugo_static_images() {
     let dir = tempfile::tempdir().expect("create temp hugo site");
@@ -862,28 +904,11 @@ Text flowing beside floated image.
 
     let mut state =
         TextPreviewState::from_file(&md_path, &AppConfig::default()).expect("load markdown file");
-    let palette = AppPalette::default();
     let ctx = egui::Context::default();
     ctx.set_visuals(egui::Visuals::dark());
 
-    let run_frame = |state: &mut TextPreviewState, events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1024.0, 900.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.render_markdown_view(ui, &palette);
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out
+    let run_frame = |state: &mut TextPreviewState, events| {
+        markdown_frame(&ctx, state, egui::vec2(1024.0, 900.0), events)
     };
 
     let has_painted_image = |output: &egui::FullOutput| {
@@ -905,15 +930,7 @@ Text flowing beside floated image.
         "expected /nonfree/hero.png to resolve from Hugo static/ and paint a GPU texture"
     );
 
-    let all_text: String = output
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some(text.galley.text()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let all_text = collect_text(&output);
 
     assert!(!all_text.contains("hidden draft note"));
     assert!(!all_text.contains("secret div"));
@@ -952,32 +969,10 @@ Text flowing beside floated image.
         })
         .expect("Hardware notes summary shape");
 
-    let click_events = vec![
-        egui::Event::PointerMoved(summary_center),
-        egui::Event::PointerButton {
-            pos: summary_center,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos: summary_center,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ];
+    let click_events = click_markdown(summary_center);
     let _ = run_frame(&mut state, click_events);
     let expanded_output = run_frame(&mut state, Vec::new());
-    let expanded_text: String = expanded_output
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some(text.galley.text()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let expanded_text = collect_text(&expanded_output);
     assert!(
         expanded_text.contains("Inside collapsible body"),
         "clicking <summary> should expand <details> body; saw: {expanded_text:?}"
@@ -1017,41 +1012,14 @@ def hi():
         Some("md".to_owned()),
         &AppConfig::default(),
     );
-    let palette = AppPalette::default();
     let ctx = egui::Context::default();
     ctx.set_visuals(egui::Visuals::dark());
 
-    let run_frame = |state: &mut TextPreviewState, events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1024.0, 960.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.render_markdown_view(ui, &palette);
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out
+    let run_frame = |state: &mut TextPreviewState, events| {
+        markdown_frame(&ctx, state, egui::vec2(1024.0, 960.0), events)
     };
 
     let output = run_frame(&mut state, Vec::new());
-    let collect_text = |out: &egui::FullOutput| {
-        out.shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some(text.galley.text()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
 
     let text = collect_text(&output);
     assert!(
@@ -1103,24 +1071,7 @@ def hi():
             _ => None,
         })
         .expect("Expand snippet shape");
-    let _ = run_frame(
-        &mut state,
-        vec![
-            egui::Event::PointerMoved(summary_center),
-            egui::Event::PointerButton {
-                pos: summary_center,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: summary_center,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
+    let _ = run_frame(&mut state, click_markdown(summary_center));
     let expanded = run_frame(&mut state, Vec::new());
     let expanded_text = collect_text(&expanded);
     assert!(
@@ -1196,28 +1147,11 @@ Second two-col
         Some("md".to_owned()),
         &AppConfig::default(),
     );
-    let palette = AppPalette::default();
     let ctx = egui::Context::default();
     ctx.set_visuals(egui::Visuals::dark());
 
-    let run_at = |state: &mut TextPreviewState, width: f32, events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 1600.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.render_markdown_view(ui, &palette);
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out
+    let run_at = |state: &mut TextPreviewState, width: f32, events| {
+        markdown_frame(&ctx, state, egui::vec2(width, 1600.0), events)
     };
 
     let output = run_at(&mut state, 1024.0, Vec::new());
@@ -1279,25 +1213,7 @@ Second two-col
                 .to_vec2()
             + egui::vec2(2.0, 0.0)
     };
-    let _ = run_at(
-        &mut state,
-        1024.0,
-        vec![
-            egui::Event::PointerMoved(secret_glyph_pos),
-            egui::Event::PointerButton {
-                pos: secret_glyph_pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: secret_glyph_pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
+    let _ = run_at(&mut state, 1024.0, click_markdown(secret_glyph_pos));
     let after_spoiler_click = run_at(&mut state, 1024.0, Vec::new());
     let revealed_line = find_text(&after_spoiler_click, "secret_word").unwrap();
     let revealed_sec = revealed_line
@@ -1333,25 +1249,7 @@ Second two-col
     assert!(find_text(&output, "Windows pane body").is_none());
     let win_tab = find_text(&output, "Windows").expect("Windows tab button shape");
     let win_pos = win_tab.pos + win_tab.galley.rect.center().to_vec2();
-    let _ = run_at(
-        &mut state,
-        1024.0,
-        vec![
-            egui::Event::PointerMoved(win_pos),
-            egui::Event::PointerButton {
-                pos: win_pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: win_pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
+    let _ = run_at(&mut state, 1024.0, click_markdown(win_pos));
     let after_tab_click = run_at(&mut state, 1024.0, Vec::new());
     assert!(
         find_text(&after_tab_click, "Windows pane body").is_some()
@@ -1399,21 +1297,7 @@ Second two-col
     let _ = run_at(
         &mut math_spoiler_state,
         1024.0,
-        vec![
-            egui::Event::PointerMoved(math_secret_pos),
-            egui::Event::PointerButton {
-                pos: math_secret_pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: math_secret_pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
+        click_markdown(math_secret_pos),
     );
     let math_after = run_at(&mut math_spoiler_state, 1024.0, Vec::new());
     let math_revealed_shape =
@@ -1447,27 +1331,10 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
 
     let ctx = egui::Context::default();
     crate::ui_ext::configure_workbench_style(&ctx);
-    let palette = AppPalette::default();
     let mut state = TextPreviewState::from_file(&source, &AppConfig::default()).unwrap();
 
-    let run_frame = |state: &mut TextPreviewState, events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1024.0, 900.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.render_markdown_view(ui, &palette);
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out
+    let run_frame = |state: &mut TextPreviewState, events| {
+        markdown_frame(&ctx, state, egui::vec2(1024.0, 900.0), events)
     };
 
     let output = run_frame(&mut state, Vec::new());
@@ -1571,34 +1438,18 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
     };
 
     // Clicking the resolved internal link sets pending_navigation cleanly.
-    let eng_click_pos = {
-        let byte_start = intro_shape.galley.text().find("Engineering Guide").unwrap();
-        let char_idx = intro_shape.galley.text()[..byte_start].chars().count() + 2;
+    let link_position = |label: &str| {
+        let text = intro_shape.galley.text();
+        let character = text[..text.find(label).unwrap()].chars().count() + 2;
         intro_shape.pos
             + intro_shape
                 .galley
-                .pos_from_cursor(egui::text::CCursor::new(char_idx))
+                .pos_from_cursor(egui::text::CCursor::new(character))
                 .center()
                 .to_vec2()
     };
-    let _ = run_frame(
-        &mut state,
-        vec![
-            egui::Event::PointerMoved(eng_click_pos),
-            egui::Event::PointerButton {
-                pos: eng_click_pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: eng_click_pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
+    let eng_click_pos = link_position("Engineering Guide");
+    let _ = run_frame(&mut state, click_markdown(eng_click_pos));
     assert_eq!(wait_for_link(&mut state), eng_page);
 
     // Math paragraph: verify relref and button links render with dashed segments and navigate on click.
@@ -1615,54 +1466,17 @@ See [Soatok]({{< relref \"Interviews/soatok\" >}}) and {{< button relref=\"Other
         egui::Stroke::NONE
     );
     let toki_click = toki_word.pos + toki_word.galley.rect.center().to_vec2();
-    let _ = run_frame(
-        &mut state,
-        vec![
-            egui::Event::PointerMoved(toki_click),
-            egui::Event::PointerButton {
-                pos: toki_click,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: toki_click,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
+    let _ = run_frame(&mut state, click_markdown(toki_click));
     assert_eq!(wait_for_link(&mut state), toki);
 
     // Clicking an external link does not set pending_navigation.
-    let ext_click_pos = {
-        let byte_start = intro_shape.galley.text().find("External Docs").unwrap();
-        let char_idx = intro_shape.galley.text()[..byte_start].chars().count() + 2;
-        intro_shape.pos
-            + intro_shape
-                .galley
-                .pos_from_cursor(egui::text::CCursor::new(char_idx))
-                .center()
-                .to_vec2()
-    };
-    let _ = run_frame(
-        &mut state,
-        vec![
-            egui::Event::PointerMoved(ext_click_pos),
-            egui::Event::PointerButton {
-                pos: ext_click_pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos: ext_click_pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
+    let ext_click_pos = link_position("External Docs");
+    let opened = run_frame(&mut state, click_markdown(ext_click_pos));
+    assert_eq!(
+        clip_ui::test_support::opened_url(&opened.platform_output)
+            .unwrap()
+            .url,
+        "https://example.com"
     );
     assert_eq!(state.take_pending_navigation(), None);
 }

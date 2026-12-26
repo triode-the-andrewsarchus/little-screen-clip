@@ -208,64 +208,70 @@ pub(super) fn show_spans(
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if response.clicked() && atom.link.is_none() {
-                    let open_id = egui::Id::unique(("md_spoiler_open", style.block, sp_idx));
-                    let toggled = ui
-                        .ctx()
-                        .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-                    ui.ctx().data_mut(|d| d.insert_temp(open_id, !toggled));
-                    ui.ctx().request_repaint();
+                    super::toggle_spoiler(ui.ctx(), style.block, sp_idx);
                 }
             }
-            if let Some(link) = atom.link {
-                let spoiler_hidden = atom
-                    .spoiler
-                    .is_some_and(|idx| !super::spoiler_is_revealed(ui.ctx(), style.block, idx));
-                if !spoiler_hidden {
-                    if link.is_internal() {
-                        let y = match &atom.content {
-                            Content::Text(galley) => {
-                                let offset = (line.size * 0.15).clamp(1.5, 3.0);
-                                (atom_rect.top() + atom.ascent + offset)
-                                    .min(atom_rect.bottom() - 0.5)
-                                    .min(atom_rect.top() + galley.size().y - 0.5)
-                            }
-                            _ => (atom_rect.bottom() - 1.0).max(atom_rect.top()),
-                        };
-                        let stroke_w = if response.hovered() {
-                            1.5_f32
-                        } else {
-                            1.25_f32
-                        };
-                        super::paint_dashed_h_line(
-                            ui.painter(),
-                            atom_rect.left(),
-                            atom_rect.right(),
-                            y,
-                            Stroke::new(stroke_w, link.dash_color),
-                            4.0,
-                            2.5,
-                        );
-                    }
-                    if response.clicked() {
-                        super::activate_link_target(ui, &link, media.navigate_to.as_deref_mut());
-                    }
-                    response
-                        .on_hover_text(link.hover_label())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                }
+            if let Some(link) = &atom.link {
+                atom.interact_link(ui, link, response, atom_rect, &line, media);
             }
             x += atom.width;
         }
     }
     for sp_idx in all_spoilers {
-        let hover_id = egui::Id::unique(("md_spoiler_hover", style.block, sp_idx));
-        let now_hovered = hovered_spoilers.contains(&sp_idx);
-        let was_hovered = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(hover_id).unwrap_or(false));
-        if now_hovered != was_hovered {
-            ui.ctx().data_mut(|d| d.insert_temp(hover_id, now_hovered));
-            ui.ctx().request_repaint();
+        super::set_spoiler_hover(
+            ui.ctx(),
+            style.block,
+            sp_idx,
+            hovered_spoilers.contains(&sp_idx),
+        );
+    }
+}
+
+impl Atom {
+    fn interact_link(
+        &self,
+        ui: &egui::Ui,
+        link: &LinkTarget,
+        response: egui::Response,
+        atom_rect: egui::Rect,
+        line: &LineContext<'_>,
+        media: &mut DocMedia<'_>,
+    ) {
+        let spoiler_hidden = self
+            .spoiler
+            .is_some_and(|idx| !super::spoiler_is_revealed(ui.ctx(), line.block, idx));
+        if !spoiler_hidden {
+            if link.is_internal() {
+                let y = match &self.content {
+                    Content::Text(galley) => {
+                        let offset = (line.size * 0.15).clamp(1.5, 3.0);
+                        (atom_rect.top() + self.ascent + offset)
+                            .min(atom_rect.bottom() - 0.5)
+                            .min(atom_rect.top() + galley.size().y - 0.5)
+                    }
+                    _ => (atom_rect.bottom() - 1.0).max(atom_rect.top()),
+                };
+                let stroke_w = if response.hovered() {
+                    1.5_f32
+                } else {
+                    1.25_f32
+                };
+                super::paint_dashed_h_line(
+                    ui.painter(),
+                    atom_rect.left(),
+                    atom_rect.right(),
+                    y,
+                    Stroke::new(stroke_w, link.dash_color),
+                    4.0,
+                    2.5,
+                );
+            }
+            if response.clicked() {
+                super::activate_link_target(ui, link, media.navigate_to.as_deref_mut());
+            }
+            response
+                .on_hover_text(link.hover_label())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
         }
     }
 }
@@ -403,7 +409,7 @@ fn image_atoms(
 ) -> Vec<Atom> {
     let dash_color = super::link_color(line.palette);
     let link_target = href
-        .or_else(|| is_web_url(url).then_some(url))
+        .or_else(|| super::is_web_url(url).then_some(url))
         .and_then(|raw| media.resolve_target(raw, dash_color));
     if let Some(images) = media.images.as_deref_mut() {
         match images.resolve(ui, url) {
@@ -470,11 +476,6 @@ fn image_atoms(
         rich = rich.color(hex_to_c32(&line.palette.colors.text_muted));
     }
     vec![Atom::text(ui, rich, line.width, line.size, link_target)]
-}
-
-fn is_web_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn plain_span_text(span: &MarkdownSpan) -> String {

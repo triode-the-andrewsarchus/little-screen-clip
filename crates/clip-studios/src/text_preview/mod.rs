@@ -862,7 +862,14 @@ impl TextPreviewState {
     /// Restricts dependent images to the host's observed source context.
     pub fn set_markdown_asset_scope(&mut self, scope: MarkdownAssetScope) {
         self.md_images.clear();
+        self.markdown_navigation.cancel_lookup();
         self.md_images.scope = scope;
+    }
+
+    pub(crate) fn relocate_markdown_source(&mut self, source: crate::file_source::FileSource) {
+        let mut scope = self.md_images.scope.clone();
+        scope.replace_source(Some(source));
+        self.set_markdown_asset_scope(scope);
     }
 
     pub(crate) fn inherit_markdown_asset_scope(
@@ -984,18 +991,6 @@ impl TextPreviewState {
     /// Creates a new text preview from a file on disk.
     pub fn from_file<P: AsRef<Path>>(path: P, config: &AppConfig) -> Option<Self> {
         let path_ref = path.as_ref();
-        let content = if little_clip_core::subtitles::is_subtitle_path(path_ref) {
-            String::from_utf8(
-                crate::file_source::read_file_snapshot(
-                    path_ref,
-                    little_clip_core::subtitles::MAX_BYTES,
-                )
-                .ok()?,
-            )
-            .ok()?
-        } else {
-            little_clip_ops::read_text_file_preview(path_ref, 2 * 1024 * 1024)?
-        };
         let ext =
             little_clip_core::diagram::Format::source_extension_hint(path_ref).or_else(|| {
                 path_ref
@@ -1009,6 +1004,24 @@ impl TextPreviewState {
                     })
                     .flatten()
             });
+        let source = ext
+            .and_then(little_clip_core::syntax::map_extension_to_language)
+            .filter(|language| *language == "md")
+            .map(|_| crate::file_source::FileSource::capture(path_ref))
+            .transpose()
+            .ok()?;
+        let content = if little_clip_core::subtitles::is_subtitle_path(path_ref) {
+            String::from_utf8(
+                crate::file_source::read_file_snapshot(
+                    path_ref,
+                    little_clip_core::subtitles::MAX_BYTES,
+                )
+                .ok()?,
+            )
+            .ok()?
+        } else {
+            little_clip_ops::read_text_file_preview(path_ref, 2 * 1024 * 1024)?
+        };
         let data = TextPreviewData::from_source(Arc::new(content), ext);
         let title = path_ref
             .file_name()
@@ -1022,14 +1035,21 @@ impl TextPreviewState {
         } else {
             TextViewMode::Raw
         };
-        Some(Self::from_data_with_path(
+        let mut state = Self::from_data_with_path(
             data,
             title,
             Some(path_ref.to_path_buf()),
             config,
             show_line_numbers,
             view_mode,
-        ))
+        );
+        if let Some(source) = source {
+            if crate::file_source::FileSource::capture(path_ref).ok()? != source {
+                return None;
+            }
+            state.set_markdown_asset_scope(MarkdownAssetScope::for_source(source));
+        }
+        Some(state)
     }
 
     fn display_row_for_byte(&self, byte: usize) -> usize {
