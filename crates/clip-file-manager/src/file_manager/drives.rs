@@ -4,7 +4,10 @@ use egui::{Context, Ui};
 use little_clip_core::{
     drives::*,
     ipc::{IpcRequest, IpcResponse},
-    jobs::{BackgroundJobs, task::Task},
+    jobs::{
+        BackgroundJobs,
+        task::{AcceptedWrite, Task},
+    },
 };
 use std::{
     collections::{HashSet, VecDeque},
@@ -13,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 mod dialogs;
+#[cfg(feature = "docs")]
+mod example;
+mod sidebar;
 #[cfg(test)]
 mod tests;
 
@@ -183,7 +189,7 @@ impl DetailsPage {
 struct PendingRequest {
     generation: u64,
     request: DriveRequest,
-    task: Task<Result<DriveReply, String>>,
+    task: AcceptedWrite<Result<DriveReply, String>>,
 }
 struct StatusPoll {
     reply: Result<DriveReply, String>,
@@ -191,6 +197,8 @@ struct StatusPoll {
 }
 pub(super) struct Drives {
     pub status: DriveStatus,
+    pub(super) mount_roots: Arc<[PathBuf]>,
+    inventory_changed: bool,
     poll: Option<Task<StatusPoll>>,
     policy: Option<Arc<IndexPolicy>>,
     policy_observed: bool,
@@ -210,6 +218,8 @@ impl Default for Drives {
     fn default() -> Self {
         Self {
             status: Default::default(),
+            mount_roots: Arc::default(),
+            inventory_changed: false,
             poll: None,
             policy: None,
             policy_observed: false,
@@ -279,7 +289,15 @@ impl Drives {
             self.notice = Some(("Drive request queue is full".into(), true));
         }
     }
-    pub fn tick(&mut self) {
+    /// Keep Files alive through admission. The daemon owns the job after that.
+    pub(super) fn submitting(&self) -> bool {
+        self.request
+            .iter()
+            .map(|pending| &pending.request)
+            .chain(self.queue.iter().map(|(_, request)| request))
+            .any(|request| request.is_operation() || matches!(request, DriveRequest::Cancel { .. }))
+    }
+    fn tick_requests(&mut self) {
         if let Some((generation, request, result)) = self.request.as_ref().and_then(|pending| {
             pending.task.poll().map(|result| {
                 (
@@ -301,9 +319,12 @@ impl Drives {
             self.request = Some(PendingRequest {
                 generation,
                 request,
-                task: Task::start_unbounded(&IO, move |_| ipc(input)),
+                task: AcceptedWrite::start(&IO, move || ipc(input)),
             });
         }
+    }
+    pub fn tick(&mut self) {
+        self.tick_requests();
         if let Some(result) = self.poll.as_ref().and_then(Task::poll) {
             self.poll = None;
             match result {
@@ -430,8 +451,7 @@ impl Drives {
             index: rule.as_ref().is_none_or(|rule| rule.index),
         });
     }
-    fn accept_status(&mut self, status: DriveStatus) {
-        self.error = None;
+    fn update_notices(&mut self, status: &DriveStatus) {
         for operation in &status.operations {
             if operation.finished.is_some()
                 && self.seen.insert(operation.id.clone())
@@ -491,6 +511,19 @@ impl Drives {
                         .is_some_and(|key| status.conflicts.iter().any(|c| c.id == key))
             });
         }
+    }
+
+    fn accept_status(&mut self, status: DriveStatus) {
+        self.error = None;
+        self.update_notices(&status);
+        if self.status.drives != status.drives {
+            self.mount_roots = status
+                .drives
+                .iter()
+                .filter_map(|drive| drive.mount.clone())
+                .collect();
+        }
+        self.inventory_changed = true;
         self.status = status;
     }
     pub fn open_details(&mut self) {
@@ -698,24 +731,7 @@ impl Drives {
             .collect::<Vec<_>>();
         for catalog in catalogs {
             ui.separator();
-            ui.small(catalog_description(&catalog));
-            if let Some(path) = &catalog.mount {
-                if ui.button("Browse mounted catalog").clicked() {
-                    *open = Some(path.clone());
-                    ui.close();
-                }
-                if ui.button("Unmount saved catalog").clicked() {
-                    self.send(DriveRequest::UnmountCatalog {
-                        catalog: catalog.id.clone(),
-                    });
-                    ui.close();
-                }
-            } else if ui.button("Mount saved catalog").clicked() {
-                self.send(DriveRequest::MountCatalog {
-                    catalog: catalog.id.clone(),
-                });
-                ui.close();
-            }
+            self.saved_catalog_menu(ui, &catalog, open);
         }
         if ui.button("Catalog and indexing settings…").clicked() {
             self.send(DriveRequest::GetRule {
@@ -853,228 +869,34 @@ impl FileManager {
                 self.rebuild_visible();
             }
         }
-        // The daemon is authoritative for managed volumes; keep the standalone
-        // scanner as the fallback and for non-block/FUSE mounts.
-        for drive in &self.drives.status.drives {
-            if drive.filesystem == "swap"
-                || drive.mount.as_ref().is_some_and(|p| {
-                    p == std::path::Path::new("/")
-                        || p.starts_with("/boot")
-                        || p.starts_with("/snap")
-                })
-            {
-                continue;
-            }
-            if !self
-                .mounts
-                .entries
-                .iter()
-                .any(|entry| entry.device_path.as_ref() == Some(&drive.device))
-            {
-                self.mounts.entries.insert(
-                    0,
-                    super::mounts::MountEntry {
-                        id: drive.id.clone(),
-                        label: drive.label.clone(),
-                        detail: format!(
-                            "{} · {}",
-                            drive.filesystem,
-                            little_clip_core::file_inventory::format_size(drive.capacity)
-                        ),
-                        mount_point: drive.mount.clone(),
-                        device_path: Some(drive.device.clone()),
-                        filesystem: Some(drive.filesystem.clone()),
-                        is_mounted: drive.mount.is_some(),
-                        is_removable: drive.removable,
-                        kind: if drive.removable {
-                            super::mounts::MountKind::Removable
-                        } else {
-                            super::mounts::MountKind::Drive
-                        },
-                    },
-                );
-            }
-        }
+        self.mounts.refresh_drive_rows(
+            &self.drives.status,
+            std::mem::take(&mut self.drives.inventory_changed),
+        );
     }
-    pub(super) fn drive_context_menu(&mut self, ui: &mut Ui, entry: &MountEntry) {
-        let drive = self
-            .drives
-            .status
-            .drives
-            .iter()
-            .find(|d| entry.device_path.as_ref() == Some(&d.device))
-            .cloned();
-        if let Some(drive) = drive
-            && let Some(open) = self.drives.menu(ui, &drive)
-        {
-            self.navigate(open, Navigation::New);
-        }
-    }
-    pub(super) fn ram_mounts_ui(&mut self, ui: &mut Ui) {
-        let mut open = None;
-        for session in self.drives.status.ram.clone() {
-            let label = self
-                .drives
-                .status
-                .drives
-                .iter()
-                .find(|d| d.id == session.drive)
-                .map_or(session.drive.as_str(), |d| d.label.as_str());
-            let row_id = ui.scope_id().with(("ram-session", &session.id));
-            let response = ui
-                .scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
-                    ui.selectable_label(
-                        self.path().starts_with(&session.path),
-                        format!(
-                            "RAM: {label}{}",
-                            if session.connected { "" } else { " (offline)" }
-                        ),
-                    )
-                })
-                .inner;
-            if response.clicked() && session.browsable() {
-                open = Some(session.path.clone());
-            }
-            ui.small(ram_pending_label(&session));
-            response
-                .on_hover_text(ram_description(&session))
-                .context_menu(|ui| {
-                    ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 400.0));
-                    ui.small(ram_description(&session));
-                    if let Some(error) = &self.drives.status.ram_pending_error {
-                        ui.label(format!("Pending changes unavailable: {error}"));
-                    }
-                    if ui
-                        .add_enabled(session.browsable(), egui::Button::new("Open"))
-                        .clicked()
-                    {
-                        open = Some(session.path.clone());
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            session.connected,
-                            egui::Button::new("Flush pending changes to drive"),
-                        )
-                        .clicked()
-                    {
-                        self.drives.send(DriveRequest::FlushRam {
-                            session: session.id.clone(),
-                        });
-                        ui.close();
-                    }
-                    if ui.button("Save RAM copy elsewhere…").clicked() {
-                        self.drives.dialog = Some(Dialog::Path {
-                            error: None,
-                            title: "Save RAM copy elsewhere".into(),
-                            text: String::new(),
-                            action: PathAction::SaveRam {
-                                session: session.id.clone(),
-                            },
-                        });
-                        ui.close();
-                    }
-                    if ui.button("Discard RAM copy…").clicked() {
-                        self.drives.dialog = Some(Dialog::Discard(session.id.clone()));
-                        ui.close();
-                    }
-                });
-        }
-        self.catalog_mounts_ui(ui, &mut open);
-        if let Some(path) = open {
-            self.navigate(path, Navigation::New);
-        }
-    }
-    fn catalog_mounts_ui(&mut self, ui: &mut Ui, open: &mut Option<PathBuf>) {
-        let mut shown = HashSet::new();
-        for catalog in self.drives.status.catalogs.clone() {
-            if !shown.insert(catalog.drive.clone()) {
-                continue;
-            }
-            let row_id = ui.scope_id().with(("saved-catalog", &catalog.id));
-            let response = ui
-                .scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
-                    ui.selectable_label(
-                        catalog
-                            .mount
-                            .as_ref()
-                            .is_some_and(|p| self.path().starts_with(p)),
-                        format!("Catalog: {}", catalog.label),
-                    )
-                })
-                .inner;
-            if response.clicked() {
-                if let Some(path) = &catalog.mount {
-                    *open = Some(path.clone());
-                } else {
-                    self.drives.send(DriveRequest::MountCatalog {
-                        catalog: catalog.id.clone(),
-                    });
-                }
-            }
-            response
-                .on_hover_text(catalog_description(&catalog))
-                .context_menu(|ui| {
-                    ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 400.0));
-                    ui.small(catalog_description(&catalog));
-                    if let Some(path) = &catalog.mount {
-                        if ui.button("Open saved catalog").clicked() {
-                            *open = Some(path.clone());
-                            ui.close();
-                        }
-                        if ui.button("Unmount saved catalog").clicked() {
-                            self.drives.send(DriveRequest::UnmountCatalog {
-                                catalog: catalog.id.clone(),
-                            });
-                            ui.close();
-                        }
-                    } else if ui.button("Mount saved catalog").clicked() {
-                        self.drives.send(DriveRequest::MountCatalog {
-                            catalog: catalog.id.clone(),
-                        });
-                        ui.close();
-                    }
-                });
-        }
-    }
-    pub(super) fn eject_enrolled_drive(&mut self, entry: &MountEntry) -> bool {
-        let drive = self
-            .drives
-            .status
-            .drives
-            .iter()
-            .find(|d| Some(&d.device) == entry.device_path.as_ref())
-            .cloned();
-        if let Some(drive) = drive
-            && self.drives.status.pairs.iter().any(|p| p.drive == drive.id)
-        {
-            self.drives.send(DriveRequest::Eject { drive: drive.id });
-            return true;
-        }
-        false
-    }
-    pub(super) fn drive_windows(&mut self, ctx: &Context) {
+    pub(super) fn drive_windows(
+        &mut self,
+        ctx: &Context,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         let current = self.path().to_owned();
-        self.drives.windows(ctx, &current);
+        self.drives.windows(ctx, &current, palette);
     }
     pub(super) fn open_folder_drive_policy(&mut self, path: &std::path::Path) {
-        let drive = self
+        let target = self
             .drives
             .status
             .drives
             .iter()
-            .find(|d| d.mount.as_ref().is_some_and(|m| path.starts_with(m)))
-            .cloned();
-        if let Some(drive) = drive
-            && let Some(mount) = &drive.mount
-        {
-            let relative = path
-                .strip_prefix(mount)
-                .unwrap_or(std::path::Path::new(""))
-                .to_owned();
+            .filter_map(|drive| {
+                let mount = drive.mount.as_deref()?;
+                Some((drive, path.strip_prefix(mount).ok()?))
+            })
+            .min_by_key(|(_, relative)| relative.as_os_str().len());
+        if let Some((drive, relative)) = target {
             self.drives.send(DriveRequest::GetRule {
-                drive: drive.id,
-                relative,
+                drive: drive.id.clone(),
+                relative: relative.to_owned(),
             });
         }
     }

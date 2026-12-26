@@ -121,7 +121,7 @@ impl FileManager {
                 );
             }
         });
-        self.drive_windows(ui.ctx());
+        self.drive_windows(ui.ctx(), palette);
         self.naming_ui(ui.ctx(), palette);
         self.transfer_windows(ui.ctx(), palette);
         self.search_settings_ui(ui.ctx(), palette);
@@ -837,15 +837,7 @@ impl FileManager {
         } else {
             (Icon::Drive, colors.text_secondary)
         };
-        let (jobs, dismiss) = status_notice(ui, icon, message, color, |ui| {
-            let button = |label| {
-                clip_ui::buttons::ButtonRole::Secondary
-                    .button(label, palette)
-                    .small()
-            };
-            let dismiss = ui.add(button("Dismiss")).clicked();
-            (ui.add(button("Jobs…")).clicked(), dismiss)
-        });
+        let (jobs, dismiss) = status_notice(ui, icon, message, color, "Jobs…", palette);
         if jobs || dismiss {
             self.drives.notice = None;
         }
@@ -861,23 +853,8 @@ impl FileManager {
         if self.last_status.as_ref().map(|s| &s.text) != Some(error) {
             self.last_status = Some(super::LastStatus::new(Icon::Alert, error.clone(), true));
         }
-        let (retry, dismiss) = status_notice(ui, Icon::Alert, error, colors.danger, |ui| {
-            let dismiss = ui
-                .add(
-                    clip_ui::buttons::ButtonRole::Secondary
-                        .button("Dismiss", palette)
-                        .small(),
-                )
-                .clicked();
-            let retry = ui
-                .add(
-                    clip_ui::buttons::ButtonRole::Secondary
-                        .button("Retry", palette)
-                        .small(),
-                )
-                .clicked();
-            (retry, dismiss)
-        });
+        let (retry, dismiss) =
+            status_notice(ui, Icon::Alert, error, colors.danger, "Retry", palette);
         if retry {
             self.retry();
         }
@@ -1359,19 +1336,26 @@ impl FileManager {
     }
 }
 
-fn status_notice<T>(
+fn status_notice(
     ui: &mut Ui,
     icon: Icon,
     text: &str,
     color: Color32,
-    actions: impl FnOnce(&mut Ui) -> T,
-) -> T {
+    action: &str,
+    palette: &AppPalette,
+) -> (bool, bool) {
     ui.horizontal_top(|ui| {
         icon.ui(ui, clip_ui::ui_ext::CONTROL_ICON_SIZE, color);
         // Reserve controls before wrapping. Each message line stays to the right
         // of the icon, and long paths cannot push the actions out of view.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            let result = actions(ui);
+            let button = |label| {
+                clip_ui::buttons::ButtonRole::Secondary
+                    .button(label, palette)
+                    .small()
+            };
+            let dismiss = ui.add(button("Dismiss")).clicked();
+            let result = (ui.add(button(action)).clicked(), dismiss);
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
             });
@@ -1429,19 +1413,28 @@ fn current_selection(
         .map(|location| &location.selection)
 }
 
-fn media_row(
+fn file_row_response(
     ui: &mut Ui,
     rect: Rect,
-    path: &std::path::Path,
+    entry: &super::filesystem::Entry,
     selected: bool,
     colors: WorkbenchColors,
 ) -> egui::Response {
+    // Menus retain this path's identity when notices or preceding previews change.
     ui.advance_cursor_after_rect(rect);
     let response = ui.interact(
         rect,
-        ui.make_persistent_id(("file_row", path)),
+        ui.make_persistent_id(("file_row", &entry.path)),
         Sense::click_and_drag(),
     );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::ListItem,
+            response.enabled(),
+            selected,
+            &entry.name,
+        )
+    });
     row_background(ui, rect, selected, response.hovered(), colors);
     response
 }
@@ -1909,21 +1902,7 @@ fn file_row(
     count: Option<String>,
     colors: WorkbenchColors,
 ) -> egui::Response {
-    // Menus retain this path's identity when notices or preceding previews change.
-    ui.advance_cursor_after_rect(rect);
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("file_row", &entry.path)),
-        Sense::click_and_drag(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::ListItem,
-            response.enabled(),
-            selected,
-            &entry.name,
-        )
-    });
+    let response = file_row_response(ui, rect, entry, selected, colors);
     let response = if rect.height() <= ROW_HEIGHT && !popup_open(ui.ctx()) {
         response.on_hover_text(format!(
             "{}{}{}",
@@ -1941,7 +1920,6 @@ fn file_row(
     } else {
         response
     };
-    row_background(ui, rect, selected, response.hovered(), colors);
     let rect = Rect::from_min_size(rect.min, vec2(rect.width(), ROW_HEIGHT));
     let name_width = columns.name_end() - rect.left();
     let count = count.filter(|_| name_width >= 260.0);
@@ -2024,20 +2002,14 @@ struct ListActions {
     engineering_selection: Option<super::EngineeringAction>,
     analyze_selection: bool,
     drive_policy: Option<PathBuf>,
-    drive_roots: Vec<PathBuf>,
+    drive_roots: std::sync::Arc<[PathBuf]>,
 }
 
 impl ListActions {
     fn for_browser(browser: &FileManager) -> Self {
         Self {
             analyze_selection: browser.can_analyze_selection(),
-            drive_roots: browser
-                .drives
-                .status
-                .drives
-                .iter()
-                .filter_map(|d| d.mount.clone())
-                .collect(),
+            drive_roots: browser.drives.mount_roots.clone(),
             search_results: browser.search.has_result_sources(),
             metadata_only: browser.search.has_offline_results(),
             context: browser.search_preview_context(),
@@ -2923,7 +2895,7 @@ mod tests {
                         file_row(ui, row, entry, false, ListColumns::new(row), None, colors);
                     state.row = Some(response.id);
                     let mut actions = ListActions {
-                        drive_roots: vec![root.path().into()],
+                        drive_roots: [root.path().into()].into(),
                         ..Default::default()
                     };
                     actions.row(ui, &response, entry, None, true, 0);

@@ -2,17 +2,11 @@
 //! fuse-binwalk mounts, and unmounted storage devices.
 
 use super::*;
-use crate::file_manager::mounts::{MountEntry, MountKind};
+use crate::file_manager::mounts::{DriveRow, MountEntry, MountKind};
 
 impl FileManager {
     pub(super) fn mounts_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("MOUNTS")
-                    .small()
-                    .color(colors.text_muted),
-            );
+        ui_ext::section_header_with_action(ui, "Mounts", palette, |ui| {
             if ui
                 .add(
                     clip_ui::buttons::ButtonRole::Secondary
@@ -24,7 +18,6 @@ impl FileManager {
                 self.drives.open_details();
             }
         });
-        ui.separator();
 
         let mut open = None;
         let mut mount_target = None;
@@ -34,11 +27,22 @@ impl FileManager {
             .id_salt("files_mount_rows")
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.ram_mounts_ui(ui);
-                for index in 0..self.mounts.entries.len() {
-                    let entry = self.mounts.entries[index].clone();
-                    let (o, m, u) = self.mount_row_ui(ui, &entry, colors);
+            .show_rows(ui, ROW_HEIGHT, self.mounts.row_count(), |ui, rows| {
+                for index in rows {
+                    let (o, m, u) = match self.mounts.drive_rows.get(index) {
+                        Some(DriveRow::Ram(i)) => (self.ram_mount_ui(ui, *i, colors), None, None),
+                        Some(DriveRow::Catalog(i)) => {
+                            (self.catalog_mount_ui(ui, *i, colors), None, None)
+                        }
+                        Some(DriveRow::Partition(entry)) => {
+                            self.mount_row_ui(ui, &entry.clone(), colors)
+                        }
+                        None => {
+                            let entry =
+                                self.mounts.entries[index - self.mounts.drive_rows.len()].clone();
+                            self.mount_row_ui(ui, &entry, colors)
+                        }
+                    };
                     if o.is_some() {
                         open = o;
                     }
@@ -69,11 +73,46 @@ impl FileManager {
                 format!("Unmounting '{}'…", entry.label),
                 false,
             );
-            if !self.eject_enrolled_drive(&entry) {
+            if !self.eject_managed_drive(&entry) {
                 self.mounts
                     .request_unmount(&entry, super::super::BackgroundJobs::global());
             }
         }
+    }
+
+    pub(in crate::file_manager) fn virtual_mount_row(
+        &self,
+        ui: &mut Ui,
+        id: (&str, &str),
+        title: &str,
+        detail: Option<&str>,
+        path: Option<&std::path::Path>,
+        colors: WorkbenchColors,
+    ) -> egui::Response {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let (_, _, _, response) = allocate_mount_row(ui, rect, false, ui.scope_id().with(id));
+        let active = path.is_some_and(|p| self.path().starts_with(p));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::ListItem, response.enabled(), active, title)
+        });
+        row_background(ui, rect, active, response.hovered(), colors);
+        let mut label = rect;
+        if let Some(detail) = detail {
+            label.max.y = rect.center().y;
+            let mut line = rect;
+            line.min.y = label.max.y;
+            paint_text(ui, line, 4.0, rect.width() - 8.0, detail, colors.text_muted);
+        }
+        paint_text(
+            ui,
+            label,
+            4.0,
+            rect.width() - 8.0,
+            title,
+            colors.text_primary,
+        );
+        response
     }
 
     fn mount_row_ui(
@@ -102,6 +141,14 @@ impl FileManager {
             .is_some_and(|mp| self.path() == mp || self.path().starts_with(mp));
         let hovering = response.hovered() || eject_response.as_ref().is_some_and(|r| r.hovered());
 
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::ListItem,
+                response.enabled(),
+                is_active,
+                &entry.label,
+            )
+        });
         row_background(ui, rect, is_active, hovering, colors);
 
         if let Some(mp) = &entry.mount_point

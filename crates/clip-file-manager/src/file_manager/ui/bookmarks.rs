@@ -62,18 +62,9 @@ impl FileManager {
             }
         }
 
-        let virtual_rows = self.drives.status.ram.len()
-            + self
-                .drives
-                .status
-                .catalogs
-                .iter()
-                .map(|c| &c.drive)
-                .collect::<std::collections::HashSet<_>>()
-                .len();
         // Jobs and unresolved conflicts stay accessible after the last drive leaves.
         {
-            let rows = self.mounts.entries.len() + virtual_rows;
+            let rows = self.mounts.row_count();
             let height = (44.0 + rows as f32 * row)
                 .min(ui.available_height() * 0.5)
                 .max(if rows == 0 { 44.0 } else { 36.0 + row });

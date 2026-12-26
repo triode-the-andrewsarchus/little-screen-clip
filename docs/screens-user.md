@@ -22,6 +22,7 @@ Start with [the two hands and the physical display](Workbench/clipboard-user.md)
 ## Files
 
 - [Browse, search and organize files](File%20Manager/browsing-user.md) in List or Columns, collect items on the Shelf or inspect system entries.
+- [Work with portable drives](File%20Manager/portable-drives-user.md), review sync conflicts, back up a partition or browse a saved catalog.
 - [Look up a file strip](File%20Manager/file-strips-user.md) by format or extension to see what appears in a row.
 - [Browse photos](File%20Manager/photos-user.md) by name, date, visual similarity or location.
 - [Explore Audio Constellation](File%20Manager/constellation-user.md) and build a kit in the [drum rack](File%20Manager/constellation-drum-rack-user.md).

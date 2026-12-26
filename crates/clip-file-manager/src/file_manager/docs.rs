@@ -55,6 +55,15 @@ fn appearance() -> (egui::Context, AppPalette) {
 /// Open just the named example inside the documentation host's private mount.
 fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let (ctx, palette) = appearance();
+    if id == "files-drive-jobs" {
+        let mut demo = super::drives::Drives::default();
+        demo.reset_example();
+        return serve_screen(&ctx, id, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                demo.example_ui(ui, &path, &palette);
+            });
+        });
+    }
     if id == "viewer-system" {
         let mut inspector = super::system::Inspector::new(system_document());
         return serve_screen(&ctx, id, |root| {
@@ -96,6 +105,25 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             });
         });
     }
+    let mut browser = browser_fixture(id, path)?;
+    let mut populate = id == "files-rack";
+    serve_screen(&ctx, id, |ui| {
+        browser.tick(little_clip_core::BackgroundJobs::global());
+        let rack = &mut browser.constellation;
+        if populate && rack.samples.len() >= 4 {
+            for slot in 0..4 {
+                rack.add_sample_to_slot(slot, &rack.samples[slot].clone());
+            }
+            populate = false;
+        }
+        browser
+            .photo_globe
+            .poll_background(&ctx, browser.is_photo_globe());
+        browser.ui(ui, &palette);
+    })
+}
+
+fn browser_fixture(id: &str, path: PathBuf) -> Result<FileManager, String> {
     let mut browser = FileManager::new(path.clone());
     browser.commit(
         read_directory(&path, &AtomicBool::new(false))?,
@@ -129,21 +157,7 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         "files-trash" => browser.confirm_delete(false),
         _ => {}
     }
-    let mut populate = id == "files-rack";
-    serve_screen(&ctx, id, |ui| {
-        browser.tick(little_clip_core::BackgroundJobs::global());
-        let rack = &mut browser.constellation;
-        if populate && rack.samples.len() >= 4 {
-            for slot in 0..4 {
-                rack.add_sample_to_slot(slot, &rack.samples[slot].clone());
-            }
-            populate = false;
-        }
-        browser
-            .photo_globe
-            .poll_background(&ctx, browser.is_photo_globe());
-        browser.ui(ui, &palette);
-    })
+    Ok(browser)
 }
 
 // Never publish host inventory or start observation helpers for the example.

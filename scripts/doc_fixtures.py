@@ -233,7 +233,7 @@ def screen_inputs(root, paths, keys):
     sample_collection(sounds)
     folders = {'masonry': photos, 'similarity': photos, 'globe': photos,
                'constellation': sounds, 'rack': sounds}
-    for view in ('list', 'columns', 'shelf', 'search', 'index', 'rename', 'trash'):
+    for view in ('list', 'columns', 'shelf', 'search', 'index', 'rename', 'trash', 'drive-jobs'):
         folders[view] = paths['folders']
     viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos}
     result = {}

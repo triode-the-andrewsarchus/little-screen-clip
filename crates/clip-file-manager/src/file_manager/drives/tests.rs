@@ -315,7 +315,13 @@ fn an_open_catalog_menu_survives_removing_a_transient_status_widget() {
                             ui.label("Transient storage status");
                         }
                         point = ui.next_widget_position() + egui::vec2(10.0, 8.0);
-                        manager.catalog_mounts_ui(ui, &mut None);
+                        manager.catalog_mount_ui(
+                            ui,
+                            0,
+                            crate::ui_appearance::WorkbenchColors::from_palette(
+                                crate::ui_appearance::palette_for_ui(ui),
+                            ),
+                        );
                     });
                 });
             },
@@ -712,7 +718,7 @@ fn an_initial_empty_policy_keeps_existing_views_but_an_unreadable_policy_retires
 
 #[test]
 fn legacy_policy_review_notifies_once_and_submits_the_reviewed_record_in_both_themes() {
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::kittest::Queryable;
     use std::os::unix::ffi::OsStringExt;
     let rule = DriveRule {
         id: "owned-legacy-policy".into(),
@@ -742,15 +748,7 @@ fn legacy_policy_review_notifies_once_and_submits_the_reviewed_record_in_both_th
                 ..Default::default()
             };
             drives.open_details();
-            let mut harness = Harness::builder()
-                .with_size([width, 620.0])
-                .with_theme(theme)
-                .build_ui_state(
-                    |ui, drives| {
-                        drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture"));
-                    },
-                    drives,
-                );
+            let mut harness = jobs_dialog(drives, width, theme);
             harness.run();
             harness.get_by_label("Saved exclusion needs a drive identity");
             harness.get_by_label_contains("device:/dev/previous-card");
@@ -772,11 +770,23 @@ fn legacy_policy_review_notifies_once_and_submits_the_reviewed_record_in_both_th
     }
 }
 
-fn jobs_dialog(drives: Drives) -> egui_kittest::Harness<'static, Drives> {
+fn jobs_dialog(
+    drives: Drives,
+    width: f32,
+    theme: egui::Theme,
+) -> egui_kittest::Harness<'static, Drives> {
     egui_kittest::Harness::builder()
-        .with_size([640.0, 620.0])
+        .with_size([width, 620.0])
+        .with_theme(theme)
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
         .build_ui_state(
-            |ui, drives| drives.windows(ui.ctx(), std::path::Path::new("/owned-fixture")),
+            |ui, drives| {
+                drives.windows(
+                    ui.ctx(),
+                    std::path::Path::new("/owned-fixture"),
+                    crate::ui_appearance::palette_for_ui(ui),
+                )
+            },
             drives,
         )
 }
@@ -812,7 +822,7 @@ fn older_jobs_keep_their_own_actions_and_never_replace_live_status() {
         refresh_at: Some(Instant::now() + Duration::from_secs(60)),
         pending: None,
     }));
-    let mut harness = jobs_dialog(drives);
+    let mut harness = jobs_dialog(drives, 640.0, egui::Theme::Dark);
     harness.run();
     harness.get_by_label("Page 2");
     harness.get_by_label("Prepared backup needs recovery");
@@ -864,7 +874,7 @@ fn a_policy_review_refresh_cannot_redirect_an_in_progress_removal_click() {
         ..Default::default()
     };
     drives.open_details();
-    let mut harness = jobs_dialog(drives);
+    let mut harness = jobs_dialog(drives, 640.0, egui::Theme::Dark);
     harness.run();
     let point = harness.get_by_label("Remove obsolete rule").rect().center();
     harness.hover_at(point);
@@ -885,4 +895,83 @@ fn a_policy_review_refresh_cannot_redirect_an_in_progress_removal_click() {
     assert!(
         matches!(&harness.state().queue[0].1, DriveRequest::RemoveRule { rule } if rule == &replacement)
     );
+}
+
+#[test]
+fn eject_uses_daemon_even_when_no_pair_is_on_this_page() {
+    let mut manager = FileManager::default();
+    let drive = preview("portable").drive;
+    let mut entry = MountEntry::from(&drive);
+    assert!(!manager.eject_managed_drive(&entry));
+    manager.drives.status.drives.push(drive);
+    manager.drives.status.next_offset = Some(100);
+    assert!(manager.eject_managed_drive(&entry));
+    assert!(
+        matches!(manager.drives.queue.pop_front(), Some((_, DriveRequest::Eject { drive })) if drive == "portable")
+    );
+    entry.mount_point = Some("/other".into());
+    assert!(manager.eject_managed_drive(&entry));
+    assert!(manager.drives.queue.is_empty());
+    assert!(matches!(manager.drives.notice, Some((_, true))));
+}
+
+#[test]
+fn folder_policy_uses_innermost_partition() {
+    let mut manager = FileManager::default();
+    let mut parent = preview("parent").drive;
+    parent.mount = Some("/owned-ui".into());
+    manager.drives.status.drives = vec![parent, preview("nested").drive];
+    manager.open_folder_drive_policy(std::path::Path::new("/owned-ui/nested/photos"));
+    assert!(
+        matches!(manager.drives.queue.pop_front(), Some((_, DriveRequest::GetRule { drive, relative }))
+        if drive == "nested" && relative == std::path::Path::new("photos"))
+    );
+}
+
+#[test]
+fn drive_rows_deduplicate_and_expire_without_mutating_the_scanner() {
+    let mut manager = FileManager::default();
+    let mut status = DriveStatus {
+        drives: vec![preview("one").drive, preview("two").drive],
+        catalogs: vec![saved_catalog(), saved_catalog()],
+        ..Default::default()
+    };
+    let mounts = &mut manager.mounts;
+    let scanned = MountEntry::from(&status.drives[0]);
+    mounts.entries.push(scanned.clone());
+    mounts.refresh_drive_rows(&status, true);
+    assert_eq!(mounts.row_count(), 3);
+    status.drives.clear();
+    status.catalogs.clear();
+    mounts.refresh_drive_rows(&status, true);
+    assert_eq!(mounts.row_count(), 1);
+    assert_eq!(mounts.entries, [scanned]);
+}
+
+#[test]
+fn closing_waits_for_submission_but_not_for_the_daemon_job() {
+    let mut drives = Drives::default();
+    drives.send(DriveRequest::GetRule {
+        drive: "demo".into(),
+        relative: PathBuf::new(),
+    });
+    assert!(!drives.submitting());
+    drives.send(DriveRequest::Eject {
+        drive: "demo".into(),
+    });
+    assert!(drives.submitting());
+    let (tx, rx) = std::sync::mpsc::channel();
+    drives.queue.pop_front();
+    let (generation, request) = drives.queue.pop_front().unwrap();
+    drives.request = Some(PendingRequest {
+        generation,
+        request,
+        task: AcceptedWrite::controlled(rx),
+    });
+    assert!(drives.submitting());
+    tx.send(Ok(Ok(DriveReply::Accepted("operation".into()))))
+        .unwrap();
+    drives.tick_requests();
+    assert!(!drives.submitting());
+    assert!(drives.notice.is_none());
 }

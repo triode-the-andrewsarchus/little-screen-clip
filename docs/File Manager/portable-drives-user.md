@@ -6,6 +6,13 @@ Use **Next page** and **Previous page** to review older jobs, unresolved
 conflicts and backups that need recovery. The Little Screen Clip daemon
 continues accepted jobs when you close Files.
 
+Try opening **Jobs…** and reviewing the two saved copies of a sample file.
+**Acknowledge** clears the conflict and keeps both files. The example
+uses sample data and never contacts a drive. Choose **Reset example** to
+try again.
+
+![Drive jobs showing the portable and local copies of a conflicted file](screen:files-drive-jobs)
+
 **NTFS3 compatibility.** Use the default NTFS3 mount options. Portable
 drive services do not support the `nocase` option. On affected kernels,
 looking up a name with different capitalization after a remount can mark

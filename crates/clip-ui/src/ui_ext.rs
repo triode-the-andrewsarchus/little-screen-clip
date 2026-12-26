@@ -1444,9 +1444,36 @@ pub fn legend_item(ui: &mut Ui, color: Color32, label: &str) {
 
 /// Quiet uppercase section header with a subtle bottom hairline for sidebars and panels.
 pub fn section_header(ui: &mut egui::Ui, title: &str, palette: &AppPalette) {
+    section_header_content(ui, title, palette, |ui, label| {
+        ui.label(label);
+    });
+}
+
+/// Sidebar header with an adjacent action and the same divider as a plain header.
+pub fn section_header_with_action(
+    ui: &mut egui::Ui,
+    title: &str,
+    palette: &AppPalette,
+    action: impl FnOnce(&mut egui::Ui),
+) {
+    section_header_content(ui, title, palette, |ui, label| {
+        ui.horizontal(|ui| {
+            ui.label(label);
+            action(ui);
+        });
+    });
+}
+
+fn section_header_content(
+    ui: &mut egui::Ui,
+    title: &str,
+    palette: &AppPalette,
+    content: impl FnOnce(&mut egui::Ui, egui::RichText),
+) {
     let colors = WorkbenchColors::from_palette(palette);
     ui.add_space(SPACE_XS);
-    ui.label(
+    content(
+        ui,
         egui::RichText::new(title.to_uppercase())
             .small()
             .color(colors.text_muted),

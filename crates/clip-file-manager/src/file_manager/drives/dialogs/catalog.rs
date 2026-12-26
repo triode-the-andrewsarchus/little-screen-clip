@@ -47,24 +47,33 @@ pub(super) fn review(
         "Database budget: {}",
         little_clip_core::file_inventory::format_size(limits.bytes)
     ));
-    ui.horizontal(|ui| {
-        if ui.button("Use larger limits").clicked() {
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(ButtonRole::Secondary.for_ui(ui, "Use larger limits"))
+            .clicked()
+        {
             limits.entries = limits.entries.saturating_mul(4);
             limits.bytes = limits.bytes.saturating_mul(4).min(i64::MAX as u64);
             limits.depth = limits.depth.saturating_mul(2);
             limits.timeout_seconds = limits.timeout_seconds.saturating_mul(3);
         }
-        if ui.button("Use configured limits").clicked() {
+        if ui
+            .add(ButtonRole::Secondary.for_ui(ui, "Use configured limits"))
+            .clicked()
+        {
             *limits = CatalogLimits::from(&status.config);
         }
     });
     ui.label(format!("Up to {} independent catalog capture(s) can run together. Backups wait for captures; other drives can continue syncing. Cancel remaining work from Jobs.", status.config.catalog_workers));
     let valid = limits.validate();
     if let Err(error) = valid {
-        ui.colored_label(egui::Color32::LIGHT_RED, error);
+        ui.colored_label(ui.visuals().error_fg_color, error);
     }
     let start = ui
-        .add_enabled(valid.is_ok(), egui::Button::new("Start catalog"))
+        .add_enabled(
+            valid.is_ok(),
+            ButtonRole::Primary.for_ui(ui, "Start catalog"),
+        )
         .clicked();
     if start {
         requests.push(DriveRequest::CatalogWithLimits {

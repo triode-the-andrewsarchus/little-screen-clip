@@ -1,5 +1,7 @@
 //! Drive dialogs keep destination selection and conflict review independent of menus.
 use super::*;
+use clip_ui::{buttons::ButtonRole, ui_ext};
+use little_clip_core::palette::AppPalette;
 mod catalog;
 impl Dialog {
     fn title(&self) -> &str {
@@ -54,7 +56,9 @@ impl Dialog {
             } => path_dialog(ui, current, status, text, action, error, requests),
             Self::Discard(session) => {
                 ui.label("This removes the RAM copy, including any edits not yet written to the drive. Save it elsewhere first if you need those edits.");
-                let confirmed = ui.button("Discard RAM copy").clicked();
+                let confirmed = ui
+                    .add(ButtonRole::Destructive.for_ui(ui, "Discard RAM copy"))
+                    .clicked();
                 if confirmed {
                     requests.push(DriveRequest::DiscardRam {
                         session: session.clone(),
@@ -65,7 +69,9 @@ impl Dialog {
             }
             Self::Deletions { pair, enabled } => {
                 ui.label(if *enabled { "After a successful initial merge, confirmed deletions will propagate to the other folder. Missing media and failed scans never count as deletions." } else { "Missing files will again be restored from the other folder." });
-                let confirmed = ui.button("Apply deletion policy").clicked();
+                let confirmed = ui
+                    .add(ButtonRole::Destructive.for_ui(ui, "Apply deletion policy"))
+                    .clicked();
                 if confirmed {
                     requests.push(DriveRequest::Deletions {
                         pair: pair.clone(),
@@ -81,7 +87,9 @@ impl Dialog {
                 index,
             } => {
                 policy_dialog(ui, status, relative, catalog, index);
-                let confirmed = ui.button("Save policy").clicked();
+                let confirmed = ui
+                    .add(ButtonRole::Primary.for_ui(ui, "Save policy"))
+                    .clicked();
                 if confirmed {
                     requests.push(DriveRequest::Rule {
                         drive: drive.clone(),
@@ -156,11 +164,14 @@ fn path_dialog(
         fallback_identity(ui, drive);
     }
     ui.text_edit_singleline(text);
-    if ui.button("Use current folder").clicked() {
+    if ui
+        .add(ButtonRole::Secondary.for_ui(ui, "Use current folder"))
+        .clicked()
+    {
         *text = display_path(current);
         *error = None;
     }
-    if ui.button("Continue").clicked() {
+    if ui.add(ButtonRole::Primary.for_ui(ui, "Continue")).clicked() {
         match little_clip_core::path_address::decode_path(text) {
             Ok(path) if path.is_absolute() => {
                 requests.extend(action.requests(path));
@@ -170,7 +181,7 @@ fn path_dialog(
         }
     }
     if let Some(error) = error {
-        ui.colored_label(egui::Color32::LIGHT_RED, error);
+        ui.colored_label(ui.visuals().error_fg_color, error);
     }
     true
 }
@@ -217,7 +228,7 @@ fn backup_review(
             ui.small("Backup folder: a new unidentified folder for this backup.");
         }
         Err(error) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, *error);
+            ui.colored_label(ui.visuals().error_fg_color, *error);
         }
     }
     ui.label(format!(
@@ -238,7 +249,7 @@ fn backup_review(
             .full_image_bytes
             .is_some_and(|bytes| bytes > preview.space.available_bytes)
         {
-            ui.colored_label(egui::Color32::YELLOW, "A full independent image will not fit. This backup depends on sharing or sparse zero ranges and may run out of space.");
+            ui.colored_label(ui.visuals().warn_fg_color, "A full independent image will not fit. This backup depends on sharing or sparse zero ranges and may run out of space.");
         }
     }
     if preview.kind == BackupKind::Image {
@@ -262,7 +273,10 @@ fn backup_review(
     );
     ui.small("This review expires after five minutes. Changes to the selected partition or directory require a new review.");
     let confirmed = ui
-        .add_enabled(bucket.is_ok(), egui::Button::new("Start backup"))
+        .add_enabled(
+            bucket.is_ok(),
+            ButtonRole::Primary.for_ui(ui, "Start backup"),
+        )
         .clicked();
     if confirmed {
         requests.push(if preview.kind == BackupKind::Files && *read_only {
@@ -300,7 +314,7 @@ fn file_backup_space(ui: &mut Ui, space: &BackupSpace) {
     ui.small("Directory and metadata space is additional. Sharing, hard links and compression can reduce allocation.");
     if estimate.full_copy_payload_bytes > space.available_bytes {
         ui.colored_label(
-            egui::Color32::YELLOW,
+            ui.visuals().warn_fg_color,
             "The estimated standalone file data exceeds available space.",
         );
     }
@@ -308,7 +322,7 @@ fn file_backup_space(ui: &mut Ui, space: &BackupSpace) {
         && estimate.largest_file_bytes > maximum
     {
         ui.colored_label(
-            egui::Color32::LIGHT_RED,
+            ui.visuals().error_fg_color,
             format!(
                 "One inspected file is {} bytes. This destination supports up to {maximum} bytes per file.",
                 estimate.largest_file_bytes
@@ -358,11 +372,14 @@ impl DetailsPage {
             let mut advance = false;
             ui.horizontal(|ui| {
                 previous = ui
-                    .add_enabled(!first, egui::Button::new("Previous page"))
+                    .add_enabled(!first, ButtonRole::Secondary.for_ui(ui, "Previous page"))
                     .clicked();
                 ui.label(format!("Page {}", self.offsets.len() + 1));
                 advance = ui
-                    .add_enabled(next.is_some(), egui::Button::new("Next page"))
+                    .add_enabled(
+                        next.is_some(),
+                        ButtonRole::Secondary.for_ui(ui, "Next page"),
+                    )
                     .clicked();
             });
             if previous || advance {
@@ -374,7 +391,7 @@ impl DetailsPage {
         if let Some(status) = status {
             egui::ScrollArea::vertical()
                 .id_salt(("drive-details", self.offsets.last()))
-                .max_height(450.0)
+                .max_height((ui.ctx().content_rect().height() - 200.0).clamp(100.0, 450.0))
                 .show(ui, |ui| details(ui, status, requests));
         } else if let Some(Err(error)) = &self.result {
             ui.label(format!("Could not load this page. Retrying… {error}"));
@@ -385,7 +402,10 @@ impl DetailsPage {
 }
 fn details(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) {
     policy_recovery(ui, status, requests);
-    if ui.button("Measure local metadata").clicked() {
+    if ui
+        .add(ButtonRole::Secondary.for_ui(ui, "Measure local metadata"))
+        .clicked()
+    {
         requests.push(DriveRequest::MeasureStorage);
     }
     ui.small("Folder sync keeps operational metadata even when indexing and catalogs are excluded. Measurement runs in the background and saves its result as a job.");
@@ -427,7 +447,7 @@ fn details(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRequest>) 
                 if ui
                     .add_enabled(
                         conflict.complete,
-                        egui::Button::new("Acknowledge; keep variants"),
+                        ButtonRole::Primary.for_ui(ui, "Acknowledge; keep variants"),
                     )
                     .clicked()
                 {
@@ -465,7 +485,7 @@ fn policy_recovery(ui: &mut Ui, status: &DriveStatus, requests: &mut Vec<DriveRe
             let address = format!("{} · {path}", rule.drive);
             ui.add(egui::Label::new(address.as_str()).truncate()).on_hover_text(address);
             ui.label("This device address may now belong to another drive. To keep the exclusion, set it on the intended drive first. Removing this rule may allow indexing or new catalogs. Previously redacted catalog metadata will not be restored.");
-            if ui.button("Remove obsolete rule").clicked() {
+            if ui.add(ButtonRole::Destructive.for_ui(ui, "Remove obsolete rule")).clicked() {
                 requests.push(DriveRequest::RemoveRule { rule: rule.clone() });
             }
         });
@@ -522,7 +542,7 @@ fn operation_details(ui: &mut Ui, operation: &DriveOperation, requests: &mut Vec
         if let Some(partition) = &operation.partition {
             partition_operation_details(ui, partition);
         }
-        if operation.finished.is_none() && ui.button("Cancel remaining work").clicked() {
+        if operation.finished.is_none() && ui.add(ButtonRole::Secondary.for_ui(ui, "Cancel remaining work")).clicked() {
             requests.push(DriveRequest::Cancel {
                 operation: operation.id.clone(),
             });
@@ -582,56 +602,69 @@ fn backup_operation_details(ui: &mut Ui, operation: &DriveOperation) {
 }
 
 impl Drives {
-    pub(super) fn windows(&mut self, ctx: &Context, current: &std::path::Path) {
+    pub(super) fn windows(
+        &mut self,
+        ctx: &Context,
+        current: &std::path::Path,
+        palette: &AppPalette,
+    ) {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            if let Dialog::BackupReview { preview, .. } = &dialog {
-                self.send(DriveRequest::DiscardBackupReview {
-                    token: preview.token.clone(),
-                });
-            }
-            return;
-        }
         let mut keep = true;
         let mut requests = Vec::new();
+        let mut cancel = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let details = matches!(dialog, Dialog::Details(_));
         egui::Window::new(dialog.title())
             .id(egui::Id::unique("portable_drive_dialog"))
-            .collapsible(false)
-            .resizable(true)
+            .title_bar(false)
             .default_width(540.0)
+            .frame(ui_ext::modal_window_frame(ctx, palette))
             .show(ctx, |ui| {
-                if matches!(dialog, Dialog::Details(_))
-                    && let Some(error) = &self.error
-                {
-                    ui.colored_label(
-                        egui::Color32::LIGHT_RED,
-                        format!("Drive service unavailable: {error}"),
-                    );
+                cancel |= ui_ext::modal_header(
+                    ui,
+                    Some(crate::icons::Icon::Drive),
+                    dialog.title(),
+                    palette,
+                );
+                if cancel {
+                    return;
                 }
-                keep = dialog.show(ui, current, &self.status, &mut requests);
-                ui.separator();
-                if ui
-                    .button(if matches!(dialog, Dialog::Details(_)) {
-                        "Close"
-                    } else {
-                        "Cancel"
-                    })
-                    .clicked()
-                {
-                    if let Dialog::BackupReview { preview, .. } = &dialog {
-                        requests.push(DriveRequest::DiscardBackupReview {
-                            token: preview.token.clone(),
-                        });
+                if details {
+                    if let Some(error) = &self.error {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            format!("Drive service unavailable: {error}"),
+                        );
                     }
-                    keep = false;
+                    keep = dialog.show(ui, current, &self.status, &mut requests);
+                } else {
+                    keep = egui::ScrollArea::vertical()
+                        .id_salt(dialog.title())
+                        .max_height((ctx.content_rect().height() - 160.0).max(100.0))
+                        .show(ui, |ui| {
+                            dialog.show(ui, current, &self.status, &mut requests)
+                        })
+                        .inner;
                 }
+                ui.separator();
+                let label = if details { "Close" } else { "Cancel" };
+                cancel = ui
+                    .add(ButtonRole::Secondary.button(label, palette))
+                    .clicked();
             });
+        if cancel
+            && keep
+            && let Dialog::BackupReview { preview, .. } = &dialog
+        {
+            requests.push(DriveRequest::DiscardBackupReview {
+                token: preview.token.clone(),
+            });
+        }
         for request in requests {
             self.send(request);
         }
-        if keep {
+        if keep && !cancel {
             self.dialog = Some(dialog);
         }
     }
