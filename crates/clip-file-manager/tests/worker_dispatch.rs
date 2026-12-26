@@ -163,6 +163,61 @@ fn search_reader_limits_are_active_before_stdin_is_closed() {
 }
 
 #[test]
+fn image_hash_reader_refuses_excluded_images_even_with_a_cached_hash() {
+    use clip_search::reader::Request;
+    use little_clip_core::{CommandRequest, drives::IndexPolicy, file_inventory::read_directory};
+    use std::{fs, sync::atomic::AtomicBool, time::Duration};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("photos");
+    let state = fixture.path().join("state");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&state).unwrap();
+    image::RgbImage::from_pixel(16, 16, image::Rgb([40, 80, 120]))
+        .save(source.join("image.png"))
+        .unwrap();
+    let entry = read_directory(&source, &AtomicBool::new(false))
+        .unwrap()
+        .entries
+        .remove(0);
+    let hash = |cached| {
+        let reply = CommandRequest::new(env!("CARGO_BIN_EXE_clip-file-manager"))
+            .arg("--internal-file-search-reader")
+            .env("LITTLE_CLIP_DRIVE_STATE_DIR", &state)
+            .stdin_bytes(
+                serde_json::to_vec(&Request::ImageHash {
+                    entry: entry.clone(),
+                    cached,
+                })
+                .unwrap(),
+            )
+            .own_process_group()
+            .die_with_parent()
+            .timeout(Duration::from_secs(10))
+            .run()
+            .unwrap();
+        assert!(reply.status.success(), "{}", reply.stderr_lossy());
+        serde_json::from_slice::<serde_json::Value>(&reply.stdout).unwrap()
+    };
+    assert_eq!(hash(None)["Ok"]["ImageHash"], 0);
+    let policy = state.join("index-policy.json");
+    fs::write(
+        &policy,
+        serde_json::to_vec(&IndexPolicy::observed(vec![source], None).unwrap()).unwrap(),
+    )
+    .unwrap();
+    for cached in [None, Some(0)] {
+        let result = hash(cached);
+        assert_eq!(
+            result["Err"],
+            "Drive policy excludes this image from indexing"
+        );
+    }
+    fs::remove_file(policy).unwrap();
+    assert_eq!(hash(Some(0))["Ok"]["ImageHash"], 0);
+}
+
+#[test]
 fn extracted_store_restores_through_the_application_reader_with_inherited_handles() {
     use clip_search::store::TestFixture;
     use little_clip_core::{config::FileSearchLimits, process::CommandRequest};

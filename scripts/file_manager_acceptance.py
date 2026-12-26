@@ -100,11 +100,21 @@ class Session:
         private.run_checked([str(self.pointer), "hscroll" if horizontal else "scroll", *map(str, self.logical_size), str(x), str(y), str(amount)], env=self.env)
         time.sleep(0.2)
 
+    @contextmanager
+    def hover(self, x, y):
+        pointer = subprocess.Popen(
+            [str(self.pointer), "move", *map(str, self.logical_size), str(x), str(y)],
+            env=self.env, stdout=subprocess.DEVNULL,
+        )
+        try:
+            yield
+        finally:
+            pointer.terminate()
+            pointer.wait(timeout=3)
+
     def move_pointer_to_title(self):
-        pointer = subprocess.Popen([str(self.pointer), "move", *map(str, self.logical_size), "120", "40"], env=self.env, stdout=subprocess.DEVNULL)
-        time.sleep(0.1)
-        pointer.terminate()
-        pointer.wait(timeout=3)
+        with self.hover(120, 40):
+            time.sleep(0.1)
 
     def observe(self, name, expected, expected_any=(), preserve_pointer=False, timeout_seconds=20):
         if not preserve_pointer:

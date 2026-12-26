@@ -405,10 +405,13 @@ if self.search.automatic { label.clone().on_hover_text("Search as you type in th
             .max_by_key(|root| root.path.components().count());
         let user_excluded = policy::exclusions(&self.search.settings.excluded_paths)
             .map_or(true, |exclusions| {
-                policy::excluded_by_user(&path, &exclusions)
+                policy::matches_exclusion(&path, &exclusions)
             });
-        let blocked =
-            policy::excluded(&path).or(user_excluded.then_some("Excluded in Search settings"));
+        let blocked = self
+            .drives
+            .index_exclusion(&path)
+            .or_else(|| policy::excluded_by_name(&path))
+            .or(user_excluded.then_some("Excluded in Search settings"));
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let semantic = match root
             .filter(|_| blocked.is_none())

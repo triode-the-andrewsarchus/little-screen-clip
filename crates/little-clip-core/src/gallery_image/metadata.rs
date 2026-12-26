@@ -1,5 +1,7 @@
 //! Header-only probes and a persistent cache, independent of thumbnail decoding.
 mod location;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use crate::file_source::FileSource;
 use serde::{Deserialize, Serialize};
@@ -277,6 +279,7 @@ fn save_cache(path: &Path, metadata: Metadata) {
 
 #[cfg(test)]
 mod tests {
+    use super::test_support::{cached_metadata, write_gps_jpeg};
     use super::*;
     use image::{ImageEncoder, codecs::jpeg::JpegEncoder};
 
@@ -299,29 +302,6 @@ mod tests {
         assert_eq!(exif_orientation(Some(8)), 8);
     }
 
-    fn gps_exif(latitude_ref: [u8; 4], longitude_ref: [u8; 4]) -> Vec<u8> {
-        let mut exif = b"II*\0\x08\0\0\0".to_vec();
-        // Primary IFD points at the GPS directory, which contains both axes and references.
-        exif.extend([1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
-        exif.extend([4, 0]);
-        for (tag, kind, count, value) in [
-            (1u16, 2u16, 2u32, latitude_ref),
-            (2, 5, 3, 80u32.to_le_bytes()),
-            (3, 2, 2, longitude_ref),
-            (4, 5, 3, 104u32.to_le_bytes()),
-        ] {
-            exif.extend(tag.to_le_bytes());
-            exif.extend(kind.to_le_bytes());
-            exif.extend(count.to_le_bytes());
-            exif.extend(value);
-        }
-        exif.extend([0; 4]);
-        for part in [33u32, 1, 30, 1, 0, 1, 70, 1, 30, 1, 0, 1] {
-            exif.extend(part.to_le_bytes());
-        }
-        exif
-    }
-
     #[test]
     fn jpeg_headers_publish_signed_gps_and_require_both_references() {
         let directory = tempfile::tempdir().unwrap();
@@ -330,13 +310,7 @@ mod tests {
             ("invalid.jpg", *b"?\0\0\0", None),
         ] {
             let path = directory.path().join(name);
-            let mut encoder = JpegEncoder::new(std::fs::File::create(&path).unwrap());
-            encoder
-                .set_exif_metadata(gps_exif(*b"S\0\0\0", reference))
-                .unwrap();
-            encoder
-                .write_image(&[128; 8 * 8 * 3], 8, 8, image::ExtendedColorType::Rgb8)
-                .unwrap();
+            write_gps_jpeg(&path, *b"S\0\0\0", reference).unwrap();
             assert_eq!(probe_current(&path).unwrap().location, expected);
             assert_eq!(probe_current(&path).unwrap().location, expected);
         }
@@ -348,6 +322,12 @@ mod tests {
         image::RgbImage::new(48, 32).save(&path).unwrap();
         let revision = crate::file_inventory::current_revision(&path).unwrap();
         assert_eq!(probe(&path, revision).unwrap().width, 48);
+        assert_eq!(
+            cached_metadata(&path, revision)
+                .expect("Fixture requires a writable metadata cache")
+                .width,
+            48
+        );
         assert!(
             probe_cancellable(&path, revision, &std::sync::atomic::AtomicBool::new(true))
                 .unwrap_err()

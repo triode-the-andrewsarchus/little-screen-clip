@@ -1,5 +1,45 @@
 //! Metadata-only namespace and mount identity observations.
 use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io::{self, Read},
+    os::fd::AsFd,
+};
+
+/// Reads the mount ID of an `O_PATH` pin through procfs descriptor metadata.
+///
+/// The descriptor remains borrowed and the underlying filesystem is not asked
+/// for attributes or file contents. Compare the ID with a live mount inventory
+/// to determine whether the descriptor's mount is still attached there.
+///
+/// # Errors
+/// Returns an error for other descriptor kinds, unavailable or malformed
+/// procfs metadata, or a missing mount ID.
+pub fn path_descriptor_mount_id(file: &File) -> io::Result<u64> {
+    use rustix::fs::{OFlags, fcntl_getfl};
+    // A regular descriptor can have a filesystem-specific fdinfo callback.
+    if !fcntl_getfl(file)?.contains(OFlags::PATH) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected an O_PATH descriptor",
+        ));
+    }
+    let mut fields = String::new();
+    super::proc_metadata(super::ProcMetadata::PathDescriptor(file.as_fd()))?
+        .take(4096)
+        .read_to_string(&mut fields)?;
+    fields
+        .lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))
+        .and_then(|id| id.trim().parse().ok())
+        .filter(|id| *id != 0)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Path descriptor mount ID unavailable",
+            )
+        })
+}
 
 /// Namespace inode observations; absent identities do not authorize reuse.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -104,6 +144,21 @@ impl MountIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proc_mount_id_matches_the_path_pin_and_rejects_an_io_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let pin = super::super::pin(root.path(), true).unwrap();
+        assert_eq!(
+            path_descriptor_mount_id(&pin).unwrap(),
+            MountIdentity::pinned(&pin).unwrap().mount
+        );
+        let opened = File::open(root.path()).unwrap();
+        assert_eq!(
+            path_descriptor_mount_id(&opened).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
     #[test]
     fn hierarchy_mount_identity_excludes_bind_boundaries_and_same_object_aliases() {
         let root = MountIdentity {

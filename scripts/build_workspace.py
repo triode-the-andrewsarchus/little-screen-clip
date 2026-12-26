@@ -137,6 +137,8 @@ def build_workspace(arguments=(), *, package=False):
             from build_media_helper import build as package_media_helper
             package_multisample_helper(skip_build=not arguments, layout=layout)
             package_media_helper(skip_build=not arguments, layout=layout)
+            from build_drive_tools import build as package_drive_tools
+            package_drive_tools(layout.target / "release" / "drive-tools", layout.target / "drive-tools-source")
     return result
 
 

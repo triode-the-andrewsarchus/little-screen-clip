@@ -2,11 +2,22 @@
 //! fuse-binwalk mounts, and unmounted storage devices.
 
 use super::*;
-use crate::file_manager::mounts::{MountEntry, MountKind};
+use crate::file_manager::mounts::{DriveRow, MountEntry, MountKind};
 
 impl FileManager {
     pub(super) fn mounts_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
-        ui_ext::section_header(ui, "Mounts", palette);
+        ui_ext::section_header_with_action(ui, "Mounts", palette, |ui| {
+            if ui
+                .add(
+                    clip_ui::buttons::ButtonRole::Secondary
+                        .button("Jobs…", palette)
+                        .small(),
+                )
+                .clicked()
+            {
+                self.drives.open_details();
+            }
+        });
 
         let mut open = None;
         let mut mount_target = None;
@@ -16,10 +27,22 @@ impl FileManager {
             .id_salt("files_mount_rows")
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, self.mounts.entries.len(), |ui, rows| {
+            .show_rows(ui, ROW_HEIGHT, self.mounts.row_count(), |ui, rows| {
                 for index in rows {
-                    let entry = self.mounts.entries[index].clone();
-                    let (o, m, u) = self.mount_row_ui(ui, &entry, index, colors);
+                    let (o, m, u) = match self.mounts.drive_rows.get(index) {
+                        Some(DriveRow::Ram(i)) => (self.ram_mount_ui(ui, *i, colors), None, None),
+                        Some(DriveRow::Catalog(i)) => {
+                            (self.catalog_mount_ui(ui, *i, colors), None, None)
+                        }
+                        Some(DriveRow::Partition(entry)) => {
+                            self.mount_row_ui(ui, &entry.clone(), colors)
+                        }
+                        None => {
+                            let entry =
+                                self.mounts.entries[index - self.mounts.drive_rows.len()].clone();
+                            self.mount_row_ui(ui, &entry, colors)
+                        }
+                    };
                     if o.is_some() {
                         open = o;
                     }
@@ -50,16 +73,52 @@ impl FileManager {
                 format!("Unmounting '{}'…", entry.label),
                 false,
             );
-            self.mounts
-                .request_unmount(&entry, super::super::BackgroundJobs::global());
+            if !self.eject_managed_drive(&entry) {
+                self.mounts
+                    .request_unmount(&entry, super::super::BackgroundJobs::global());
+            }
         }
+    }
+
+    pub(in crate::file_manager) fn virtual_mount_row(
+        &self,
+        ui: &mut Ui,
+        id: (&str, &str),
+        title: &str,
+        detail: Option<&str>,
+        path: Option<&std::path::Path>,
+        colors: WorkbenchColors,
+    ) -> egui::Response {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let (_, _, _, response) = allocate_mount_row(ui, rect, false, ui.scope_id().with(id));
+        let active = path.is_some_and(|p| self.path().starts_with(p));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::ListItem, response.enabled(), active, title)
+        });
+        row_background(ui, rect, active, response.hovered(), colors);
+        let mut label = rect;
+        if let Some(detail) = detail {
+            label.max.y = rect.center().y;
+            let mut line = rect;
+            line.min.y = label.max.y;
+            paint_text(ui, line, 4.0, rect.width() - 8.0, detail, colors.text_muted);
+        }
+        paint_text(
+            ui,
+            label,
+            4.0,
+            rect.width() - 8.0,
+            title,
+            colors.text_primary,
+        );
+        response
     }
 
     fn mount_row_ui(
         &mut self,
         ui: &mut Ui,
         entry: &MountEntry,
-        index: usize,
         colors: WorkbenchColors,
     ) -> (Option<PathBuf>, Option<MountEntry>, Option<MountEntry>) {
         let mut open = None;
@@ -69,8 +128,12 @@ impl FileManager {
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
         let has_eject = entry.is_mounted && entry.is_removable;
+        // An open popup must follow its mount across inventory reordering.
+        let identity = ui
+            .scope_id()
+            .with((&entry.id, &entry.device_path, &entry.mount_point));
         let (body_rect, eject_rect, eject_response, response) =
-            allocate_mount_row(ui, rect, has_eject, index);
+            allocate_mount_row(ui, rect, has_eject, identity);
 
         let is_active = entry
             .mount_point
@@ -78,6 +141,14 @@ impl FileManager {
             .is_some_and(|mp| self.path() == mp || self.path().starts_with(mp));
         let hovering = response.hovered() || eject_response.as_ref().is_some_and(|r| r.hovered());
 
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::ListItem,
+                response.enabled(),
+                is_active,
+                &entry.label,
+            )
+        });
         row_background(ui, rect, is_active, hovering, colors);
 
         if let Some(mp) = &entry.mount_point
@@ -108,9 +179,12 @@ impl FileManager {
             response.clone().on_hover_text(mount_tooltip(entry));
         }
 
-        response.context_menu(|ui| {
-            mount_context_menu(ui, entry, &mut open, &mut unmount, &mut mount);
-        });
+        egui::Popup::context_menu(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                mount_context_menu(ui, entry, &mut open, &mut unmount, &mut mount);
+                self.drive_context_menu(ui, entry);
+            });
 
         (open, mount, unmount)
     }
@@ -120,7 +194,7 @@ fn allocate_mount_row(
     ui: &mut Ui,
     rect: Rect,
     has_eject: bool,
-    index: usize,
+    identity: Id,
 ) -> (Rect, Option<Rect>, Option<egui::Response>, egui::Response) {
     let (body_rect, eject_rect, eject_response) = if has_eject {
         let eject_width = 24.0;
@@ -129,12 +203,12 @@ fn allocate_mount_row(
             pos2(rect.max.x - 4.0, rect.max.y - 2.0),
         );
         let b_rect = Rect::from_min_max(rect.min, pos2(e_rect.min.x, rect.max.y));
-        let e_resp = ui.interact(e_rect, Id::unique(("mount_eject", index)), Sense::click());
+        let e_resp = ui.interact(e_rect, identity.with("eject"), Sense::click());
         (b_rect, Some(e_rect), Some(e_resp))
     } else {
         (rect, None, None)
     };
-    let response = ui.interact(body_rect, Id::unique(("mount_row", index)), Sense::click());
+    let response = ui.interact(body_rect, identity.with("row"), Sense::click());
     (body_rect, eject_rect, eject_response, response)
 }
 
@@ -265,5 +339,61 @@ fn mount_context_menu(
     {
         ui.ctx().copy_text(target.display().to_string());
         ui.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_mount_menu_keeps_its_partition_when_inventory_reorders() {
+        let context = egui::Context::default();
+        let mut frame = 0;
+        let mut render = |order: [&str; 2], events: Vec<egui::Event>| {
+            frame += 1;
+            let mut open = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0))),
+                time: Some(frame as f64 * 0.1),
+                events,
+                ..Default::default()
+            };
+            clip_ui::test_support::run_frame(&context, input, |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        for partition in &order {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(250.0, 32.0), Sense::hover());
+                            let (_, _, _, response) =
+                                allocate_mount_row(ui, rect, true, ui.scope_id().with(partition));
+                            response.context_menu(|ui| {
+                                open.push((*partition).to_owned());
+                                ui.label(*partition);
+                            });
+                        }
+                    });
+                });
+            });
+            open
+        };
+        let position = pos2(40.0, 20.0);
+        render(["portable", "other"], vec![]);
+        for pressed in [true, false] {
+            render(
+                ["portable", "other"],
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(render(["portable", "other"], vec![]), vec!["portable"]);
+        assert_eq!(render(["other", "portable"], vec![]), vec!["portable"]);
     }
 }

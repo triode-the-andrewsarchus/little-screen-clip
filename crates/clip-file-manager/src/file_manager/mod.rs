@@ -17,6 +17,7 @@ mod diagram_strip;
 pub mod docs;
 mod download_batch;
 use little_clip_core::file_format as document_format;
+mod drives;
 mod ebook;
 mod eda;
 mod edit_ui;
@@ -409,6 +410,7 @@ pub(crate) struct FileManager {
     large_video_copy: Option<(video_timeline::selection::Clip, u64)>,
     fuse_mounts: fuse_binwalk::MountManager,
     mounts: mounts::Mounts,
+    drives: drives::Drives,
     pub(crate) constellation: constellation::ConstellationState,
     pub(crate) last_status: Option<LastStatus>,
 }
@@ -505,6 +507,7 @@ impl FileManager {
             large_video_copy: None,
             fuse_mounts: Default::default(),
             mounts: mounts::Mounts::new(),
+            drives: Default::default(),
             constellation: constellation::ConstellationState::new(),
             last_status: None,
         }
@@ -741,6 +744,7 @@ impl FileManager {
         self.tick_edits(jobs);
         self.tick_transfers(jobs);
         self.tick_mounts(jobs);
+        self.tick_drives();
         self.tick_fuse_binwalk(jobs);
         if self.refresh_after_transfer && self.pending.is_none() {
             self.refresh_after_transfer = false;

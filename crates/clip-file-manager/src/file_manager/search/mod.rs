@@ -99,6 +99,10 @@ impl Search {
     fn edited(&mut self, now: f64) {
         self.edit_at = Some(now + 0.25);
         self.error = None;
+        self.retire_request();
+    }
+
+    fn retire_request(&mut self) {
         self.request_id = self.request_id.wrapping_add(1);
         self.pending = false;
         self.submitted_at = None;
@@ -138,6 +142,12 @@ impl Search {
                 query.operator,
                 Operator::Content(_) | Operator::Embedding(_)
             )
+    }
+    fn worker_query(&self) -> Option<Query> {
+        self.applied
+            .as_ref()
+            .filter(|query| self.uses_worker(query))
+            .cloned()
     }
     fn accept_here_sources(&mut self, sources: &[reader::SourceRoot]) {
         if self
@@ -222,12 +232,7 @@ impl FileManager {
                 {
                     folder.sort = None;
                 }
-                self.search.request_id = self.search.request_id.wrapping_add(1);
-                self.search.pending = false;
-                self.search.submitted_at = None;
-                if let Some(cancel) = self.search.query_cancel.take() {
-                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                self.search.retire_request();
                 self.search.result_order.clear();
                 self.search.result_pages = 0;
                 if self.search.restore.is_none() {
@@ -267,26 +272,59 @@ impl FileManager {
     }
     /// Refresh accepted results without adopting an unfinished or invalid draft.
     pub(in crate::file_manager) fn refresh_search_results(&mut self) -> bool {
-        let Some(query) = self
-            .search
-            .applied
-            .clone()
-            .filter(|query| self.search.uses_worker(query))
-        else {
+        let Some(query) = self.search.worker_query() else {
             return false;
         };
         self.error = None;
         self.failed = None;
-        self.search.request_id = self.search.request_id.wrapping_add(1);
-        if let Some(cancel) = self.search.query_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.search.pending = false;
-        self.search.submitted_at = None;
+        self.search.retire_request();
         if let Err(error) = self.submit_search(&query) {
             self.search.error = Some(error);
         }
         true
+    }
+
+    pub(super) fn refresh_search_policy(&mut self, available: bool) -> bool {
+        let Some(query) = self.search.worker_query() else {
+            return false;
+        };
+        self.search.retire_request();
+        self.search.result_order.clear();
+        self.search.explanations.clear();
+        self.search.explanation_id = None;
+        self.search.source_check_started_at = None;
+        self.open_file = None;
+        if self.search.parse_draft().is_ok() {
+            self.search.error = None;
+        }
+        // Keep the empty result view guarded until the search repopulates it.
+        self.search.sources = Some(std::sync::Arc::new(Vec::new()));
+        self.set_search_entries(Vec::new());
+        self.sync_preview_context();
+        self.rebuild_visible();
+        self.search.message = "Waiting for a current drive indexing policy.".into();
+        if available && let Err(error) = self.submit_search(&query) {
+            self.search.message.clear();
+            self.search.error = Some(error);
+        }
+        true
+    }
+
+    fn set_search_entries(&mut self, entries: Vec<super::filesystem::Entry>) {
+        self.directory = Some(Directory {
+            object: None,
+            mount: self
+                .search
+                .restore_directory
+                .as_ref()
+                .filter(|directory| directory.path == self.path())
+                .and_then(|directory| directory.mount),
+            entries,
+            system: false,
+            path: self.path().into(),
+            skipped: 0,
+            signature: 0,
+        });
     }
 
     fn capture_here_search(&mut self) -> Result<(), String> {
@@ -453,20 +491,7 @@ impl FileManager {
                     .map(|(i, entry)| (entry.path.clone(), i))
                     .collect();
                 self.search.message = message;
-                self.directory = Some(Directory {
-                    object: None,
-                    mount: self
-                        .search
-                        .restore_directory
-                        .as_ref()
-                        .filter(|directory| directory.path == self.path())
-                        .and_then(|directory| directory.mount),
-                    entries,
-                    system: false,
-                    path: self.path().into(),
-                    skipped: 0,
-                    signature: 0,
-                });
+                self.set_search_entries(entries);
                 self.rebuild_visible();
                 self.select_navigation_result();
                 self.restore_scroll = true;
@@ -722,6 +747,104 @@ mod tests {
         assert_eq!(manager.search.error.as_deref(), Some("Invalid draft"));
         manager.close_search();
         assert!(manager.search.submitted_at.is_none());
+    }
+
+    #[test]
+    fn drive_policy_refresh_retires_old_results_and_resumes_the_accepted_query() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("notes.txt");
+        std::fs::write(&path, "owned content").unwrap();
+        let original = read_directory(folder.path(), &AtomicBool::new(false)).unwrap();
+        let entry = original.entries[0].clone();
+        let root = reader::SourceRoot::capture(folder.path()).unwrap();
+        let mut manager = FileManager::new(folder.path().into());
+        manager.pending = None;
+        manager.commit(original, Navigation::New);
+        manager.select(path.clone());
+        let (service, commands) = queued_service();
+        manager.search.service = Some(service);
+        manager.search.open = true;
+        manager.search.draft = ":*.txt notes;scope:recursive".into();
+        manager.apply_search();
+        let Command::Search {
+            id: old, cancel, ..
+        } = commands.try_recv().unwrap()
+        else {
+            panic!("expected the original search request");
+        };
+        let result = |id, entries: Vec<super::super::filesystem::Entry>| {
+            let explanations = entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.path.clone(),
+                        explanation::Explanation {
+                            passages: vec![explanation::Passage {
+                                kind: "Literal".into(),
+                                location: "Line 1".into(),
+                                text: "owned content".into(),
+                            }],
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            service::SearchResult {
+                id,
+                complete: true,
+                result: Ok(Results {
+                    entries,
+                    explanations,
+                    sources: vec![root.clone()],
+                    message: "Owned fixture".into(),
+                }),
+            }
+        };
+        let jobs = little_clip_core::BackgroundJobs::new(1, 2);
+        let snapshot = manager.search.service.as_ref().unwrap().snapshot.clone();
+        snapshot.lock().unwrap().result = Some(result(old, vec![entry.clone()]));
+        manager.tick_search(&jobs);
+        manager.sync_preview_context();
+        assert!(manager.search.explanations.contains_key(&path));
+        assert!(manager.search_source_guard(&path).is_some());
+        manager.open_file = Some(path.clone());
+        manager.search.draft = ":invalid:".into();
+        manager.search.error = Some("Invalid draft".into());
+
+        assert!(manager.refresh_search_policy(false));
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(manager.visible.is_empty());
+        assert!(manager.search.explanations.is_empty());
+        assert!(manager.search_source_guard(&path).is_none());
+        assert!(manager.open_file.is_none());
+        assert!(!manager.search.pending);
+        assert!(commands.try_recv().is_err());
+
+        assert!(manager.refresh_search_policy(true));
+        let Command::Search {
+            id: current, query, ..
+        } = commands.try_recv().unwrap()
+        else {
+            panic!("expected the replacement search request");
+        };
+        assert_ne!(current, old);
+        assert_eq!(query.name, "notes");
+        assert_eq!(query.scope, Scope::Recursive);
+        assert_eq!(manager.search.draft, ":invalid:");
+        assert_eq!(manager.search.error.as_deref(), Some("Invalid draft"));
+        snapshot.lock().unwrap().result = Some(result(old, vec![entry]));
+        manager.tick_search(&jobs);
+        assert!(manager.search.pending);
+        assert!(manager.visible.is_empty());
+        assert!(manager.search.explanations.is_empty());
+
+        snapshot.lock().unwrap().result = Some(result(current, Vec::new()));
+        manager.tick_search(&jobs);
+        assert!(!manager.search.pending);
+        assert!(manager.visible.is_empty());
+        manager.close_search();
+        assert_eq!(manager.location().unwrap().selected.as_ref(), Some(&path));
+        assert_eq!(manager.visible.len(), 1);
     }
 
     #[test]

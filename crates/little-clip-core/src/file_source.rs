@@ -1,6 +1,8 @@
 //! Source identity and guarded atomic saves for file-backed desktop editors.
 mod rename;
+mod stream;
 pub use rename::{rename_at_noreplace, rename_noreplace};
+pub use stream::{CopyStats, copy_checked};
 
 use crate::kernel_interface::PinnedContentDir;
 use std::fs::File;
@@ -156,6 +158,14 @@ impl FileSource {
         &self.path
     }
 
+    /// Returns the byte length recorded for this revision.
+    ///
+    /// This observation does not refresh metadata or authorize a read. Use
+    /// [`Self::check_file`] to validate the retained input before processing it.
+    pub fn observed_size(&self) -> u64 {
+        self.version[2]
+    }
+
     /// Captures the resolved regular file's identity and timestamps on a worker.
     ///
     /// Classification, metadata and the resolved name come from the same pinned file.
@@ -249,22 +259,30 @@ impl FileSource {
 
         let started = std::time::Instant::now();
         self.check_file(file)?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("File hashing cancelled".into());
+        }
+        if timeout.is_zero() {
+            return Err("File hashing timed out".into());
+        }
         let mut digest = Sha256::new();
         let mut buffer = [0_u8; 32 * 1024];
         let mut offset = 0;
-        loop {
+        let length = self.version[2];
+        while offset < length {
             if cancelled.load(Ordering::Relaxed) {
                 return Err("File hashing cancelled".into());
             }
             if started.elapsed() >= timeout {
                 return Err("File hashing timed out".into());
             }
-            let read = match file.read_at(&mut buffer, offset) {
+            let amount = (length - offset).min(buffer.len() as u64) as usize;
+            let read = match file.read_at(&mut buffer[..amount], offset) {
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 result => result.map_err(|error| error.to_string())?,
             };
             if read == 0 {
-                break;
+                return Err("File shortened while hashing".into());
             }
             digest.update(&buffer[..read]);
             offset += read as u64;
@@ -580,6 +598,7 @@ mod tests {
         std::fs::write(&path, b"abc").unwrap();
         let mut file = open_regular_file(&path, true).unwrap();
         let source = FileSource::capture_file(&file).unwrap();
+        assert_eq!(source.observed_size(), 3);
         file.seek(SeekFrom::Start(2)).unwrap();
         assert_eq!(
             source
@@ -601,6 +620,11 @@ mod tests {
                 .contains("timed out")
         );
         std::fs::write(&path, b"changed").unwrap();
+        assert_eq!(
+            source.observed_size(),
+            3,
+            "the original reservation must not grow"
+        );
         assert!(
             source
                 .sha256(&file, &AtomicBool::new(false), Duration::from_secs(5))

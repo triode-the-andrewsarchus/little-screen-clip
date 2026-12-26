@@ -1,4 +1,5 @@
 //! Atomic configuration publication without losing concurrent setting updates.
+use crate::kernel_interface::{PinnedContentDir, create_content_directory};
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Read, Write},
@@ -6,14 +7,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn anchor(path: &Path) -> io::Result<(crate::kernel_interface::PinnedContentDir, PathBuf)> {
+fn resolve_target(path: &Path) -> io::Result<PathBuf> {
     // Preserve an existing symlink to a user's configuration file.
-    let resolved = match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path)?,
-        Ok(_) => path.to_owned(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_owned(),
-        Err(error) => return Err(error),
-    };
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path),
+        Ok(_) => Ok(path.to_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_owned()),
+        Err(error) => Err(error),
+    }
+}
+
+fn anchor(
+    path: &Path,
+    pin: fn(&Path) -> io::Result<PinnedContentDir>,
+) -> io::Result<(PinnedContentDir, PathBuf)> {
+    let resolved = resolve_target(path)?;
     let directory = resolved
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -21,7 +29,7 @@ fn anchor(path: &Path) -> io::Result<(crate::kernel_interface::PinnedContentDir,
     let name = resolved
         .file_name()
         .ok_or_else(|| io::Error::other("Missing configuration filename"))?;
-    let held = crate::kernel_interface::create_content_directory(directory)?;
+    let held = pin(directory)?;
     let pinned = held.anchor().join(name);
     Ok((held, pinned))
 }
@@ -44,7 +52,7 @@ fn stage(
 }
 
 pub(super) fn write_template(path: &Path, text: &str) -> io::Result<bool> {
-    let (_directory, path) = anchor(path)?;
+    let (_directory, path) = anchor(path, create_content_directory)?;
     match stage(&path, text, None)?.persist_noclobber(&path) {
         Ok(_) => Ok(true),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
@@ -64,7 +72,13 @@ pub(super) fn save_settings(
     })
 }
 
-fn lock_config(path: &Path) -> io::Result<File> {
+/// Resolve once and hold the same directory through locking and publication.
+/// Drive edits require an existing parent. First-run settings may create one.
+pub(super) fn lock_config(
+    path: &Path,
+    pin: fn(&Path) -> io::Result<PinnedContentDir>,
+) -> io::Result<(PinnedContentDir, PathBuf, File)> {
+    let (directory, pinned) = anchor(path, pin)?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -72,7 +86,7 @@ fn lock_config(path: &Path) -> io::Result<File> {
         .truncate(false)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .mode(0o600)
-        .open(path.with_file_name(".little-screen-clip-config.lock"))?;
+        .open(directory.anchor().join(".little-screen-clip-config.lock"))?;
     if !lock.metadata()?.is_file() {
         return Err(io::Error::other(
             "Configuration lock must be a regular file",
@@ -80,7 +94,21 @@ fn lock_config(path: &Path) -> io::Result<File> {
     }
     lock.lock()?;
 
-    Ok(lock)
+    Ok((directory, pinned, lock))
+}
+
+/// Preserve the revision along with the text when a drive job may race
+/// external editors. A dangling symlink is an occupied configuration path.
+pub(super) fn guarded_snapshot(
+    path: &Path,
+) -> io::Result<Option<(Vec<u8>, crate::file_source::FileSource)>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {
+            crate::file_source::read_file_snapshot_with_source(path, 16 * 1024 * 1024).map(Some)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn read_for_update(path: &Path) -> io::Result<(String, Option<Permissions>)> {
@@ -100,8 +128,7 @@ pub(super) fn edit(
     path: &Path,
     apply: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path) = anchor(path)?;
-    let _lock = lock_config(&path)?;
+    let (_directory, path, _lock) = lock_config(path, create_content_directory)?;
     let (text, permissions) = read_for_update(&path)?;
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
     apply(&mut document)?;

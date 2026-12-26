@@ -100,6 +100,18 @@ impl PreviewContext {
         self.read_check(path)?.read(cancel, read)
     }
 
+    /// Background indexing must respect both search provenance and drive exclusions.
+    pub fn index_check(&self, path: &Path) -> Result<crate::file_source::ReadCheck, String> {
+        let source = self.read_check(path)?;
+        let path = path.to_owned();
+        Ok(crate::file_source::ReadCheck::new(move |cancel| {
+            if little_clip_core::drives::index_excluded(&path) {
+                return Err("Drive policy excludes this file from indexing".into());
+            }
+            source.validate(cancel)
+        }))
+    }
+
     pub fn read_check(&self, path: &Path) -> Result<crate::file_source::ReadCheck, String> {
         if self.active() {
             self.guards

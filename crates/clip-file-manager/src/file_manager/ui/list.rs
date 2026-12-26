@@ -42,7 +42,7 @@ impl<'a> ListPreviews<'a> {
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()
         {
-            media_row(ui, rect, marked, colors)
+            file_row_response(ui, rect, entry, marked, colors)
         } else {
             let lines = (!entry.directory)
                 .then(|| self.files.listing(entry))

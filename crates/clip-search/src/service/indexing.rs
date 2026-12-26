@@ -8,6 +8,15 @@ pub(super) enum FileProgress {
     Rejected,
 }
 
+use little_clip_core::drives::IndexPolicyRevision;
+
+fn verify_search_policy(policy: &IndexPolicyRevision) -> Result<(), String> {
+    if !policy.is_current() {
+        return Err("Drive indexing policy changed during search. Refresh to retry.".into());
+    }
+    Ok(())
+}
+
 impl Worker {
     pub(super) fn persist_roots(&mut self) -> Result<(), String> {
         let roots = self
@@ -1063,6 +1072,8 @@ impl Worker {
         here: Option<crate::here::HereScope>,
     ) -> Result<super::super::Results, String> {
         self.here = None;
+        let policy =
+            IndexPolicyRevision::observe().ok_or("Drive indexing policy is unavailable.")?;
         self.here = here
             .map(|scope| {
                 scope.check_shape(path, query.scope)?;
@@ -1070,7 +1081,7 @@ impl Worker {
             })
             .transpose()?;
         let result = match &query.operator {
-            Operator::Embedding(text) => self.semantic(id, path, query, text, hidden, cancel),
+            Operator::Embedding(_) => self.semantic(id, path, query, hidden, cancel, &policy),
             Operator::Name | Operator::Regex(_) | Operator::Content(_) => {
                 self.on_demand(path, query, hidden, cancel)
             }
@@ -1079,6 +1090,7 @@ impl Worker {
             }
         };
         self.here = None;
+        verify_search_policy(&policy)?;
         result
     }
     pub(super) fn on_demand(
@@ -1138,15 +1150,18 @@ impl Worker {
         }
         Ok(result)
     }
-    pub(super) fn semantic(
+    fn semantic(
         &mut self,
         id: u64,
         path: &Path,
         query: &Query,
-        text: &str,
         hidden: bool,
         cancel: &Arc<AtomicBool>,
+        policy: &IndexPolicyRevision,
     ) -> Result<super::super::Results, String> {
+        let Operator::Embedding(text) = &query.operator else {
+            return Err("Expected a semantic search query".into());
+        };
         if self.config.roots.is_empty() && query.scope == Scope::Indexed {
             return Ok(super::super::Results {
                 entries: Vec::new(),
@@ -1204,6 +1219,7 @@ impl Worker {
                     "hybrid filename/keyword/meaning",
                     "filename/keyword · loading semantic model",
                 );
+            verify_search_policy(policy)?;
             publish_search_result(
                 &self.snapshot,
                 SearchResult {

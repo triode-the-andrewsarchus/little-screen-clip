@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use little_clip_core::drives::{Drive, DriveStatus};
 use little_clip_core::process::{CommandError, CommandRequest};
 use little_clip_core::{BackgroundJobs, JobError, JobTicket};
 
@@ -76,9 +77,44 @@ struct PendingJob {
     receiver: mpsc::Receiver<Result<Result<PathBuf, String>, JobError>>,
 }
 
+/// Prefix of the sidebar followed by the independent scanner's entries.
+/// Indices refer to the last accepted daemon snapshot.
+#[derive(Clone, Debug)]
+pub(super) enum DriveRow {
+    Ram(usize),
+    Catalog(usize),
+    Partition(MountEntry),
+}
+
+impl From<&Drive> for MountEntry {
+    fn from(drive: &Drive) -> Self {
+        Self {
+            id: drive.id.clone(),
+            label: drive.label.clone(),
+            detail: format!(
+                "{} · {}",
+                drive.filesystem,
+                little_clip_core::file_inventory::format_size(drive.capacity)
+            ),
+            mount_point: drive.mount.clone(),
+            device_path: Some(drive.device.clone()),
+            filesystem: Some(drive.filesystem.clone()),
+            is_mounted: drive.mount.is_some(),
+            is_removable: drive.removable,
+            kind: if drive.removable {
+                MountKind::Removable
+            } else {
+                MountKind::Drive
+            },
+        }
+    }
+}
+
 /// Manages mount discovery, unmounted devices, and asynchronous mount/eject actions.
 pub(crate) struct Mounts {
     pub entries: Vec<MountEntry>,
+    pub(super) drive_rows: Vec<DriveRow>,
+    scan_changed: bool,
     pending: Option<PendingJob>,
     last_scan: Option<Instant>,
     scan_ticket: Option<JobTicket>,
@@ -96,12 +132,49 @@ impl Mounts {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            drive_rows: Vec::new(),
+            scan_changed: false,
             pending: None,
             last_scan: None,
             scan_ticket: None,
             scan_receiver: None,
             status: None,
         }
+    }
+
+    pub(super) fn refresh_drive_rows(&mut self, status: &DriveStatus, changed: bool) {
+        if !changed && !self.scan_changed {
+            return;
+        }
+        self.scan_changed = false;
+        self.drive_rows.clear();
+        self.drive_rows
+            .extend((0..status.ram.len()).map(DriveRow::Ram));
+        let mut shown = BTreeSet::new();
+        for (index, catalog) in status.catalogs.iter().enumerate() {
+            if shown.insert(&catalog.drive) {
+                self.drive_rows.push(DriveRow::Catalog(index));
+            }
+        }
+        let mut devices: BTreeSet<_> = self
+            .entries
+            .iter()
+            .filter_map(|e| e.device_path.as_ref())
+            .collect();
+        for drive in status.drives.iter().rev() {
+            if drive.filesystem != "swap"
+                && !drive.mount.as_ref().is_some_and(|p| {
+                    p == Path::new("/") || p.starts_with("/boot") || p.starts_with("/snap")
+                })
+                && devices.insert(&drive.device)
+            {
+                self.drive_rows.push(DriveRow::Partition(drive.into()));
+            }
+        }
+    }
+
+    pub(super) fn row_count(&self) -> usize {
+        self.entries.len() + self.drive_rows.len()
     }
 
     /// Whether an explicit mount or unmount user action is currently in progress.
@@ -182,6 +255,7 @@ impl Mounts {
                 Ok(Ok(entries)) => {
                     if self.entries != entries {
                         self.entries = entries;
+                        self.scan_changed = true;
                     }
                     self.scan_receiver = None;
                     self.scan_ticket = None;
@@ -1254,12 +1328,8 @@ fuse-binwalk /run/user/1001/fuse-binwalk/app-abc1234 fuse.fuse-binwalk rw,nosuid
     #[test]
     fn test_mounts_lifecycle() {
         let mounts = Mounts {
-            entries: Vec::new(),
-            pending: None,
-            last_scan: None,
-            scan_ticket: None,
-            scan_receiver: None,
             status: Some("Test status".into()),
+            ..Mounts::default()
         };
         assert!(!mounts.busy());
         assert_eq!(mounts.status_text(), Some("Test status"));

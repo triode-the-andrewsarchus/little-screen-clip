@@ -1,17 +1,49 @@
 //! Shared Linux kernel-interface routing, before ordinary content readers run.
 mod identity;
-pub use identity::{MountIdentity, Namespace};
+mod lifetime;
+pub use identity::{MountIdentity, Namespace, path_descriptor_mount_id};
+pub use lifetime::{MountLifetime, current_boot_id, unique_mount_id};
 
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, Read},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, BorrowedFd},
         unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+/// Fixed, non-consuming metadata interfaces used by namespace observations.
+pub(crate) enum ProcMetadata<'a> {
+    Mounts,
+    Boot,
+    PathDescriptor(BorrowedFd<'a>),
+}
+pub(crate) fn proc_metadata(source: ProcMetadata<'_>) -> io::Result<File> {
+    let descriptor;
+    let path = match source {
+        ProcMetadata::Mounts => Path::new("/proc/self/mountinfo"),
+        ProcMetadata::Boot => Path::new("/proc/sys/kernel/random/boot_id"),
+        ProcMetadata::PathDescriptor(fd) => {
+            descriptor = PathBuf::from(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()));
+            &descriptor
+        }
+    };
+    // O_PATH validates a replaced leaf before any filesystem/device open callback.
+    let pin = pin(path, false)?;
+    if rustix::fs::fstatfs(&pin)?.f_type != libc::PROC_SUPER_MAGIC || !pin.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Fixed metadata source is not a procfs file",
+        ));
+    }
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}", pin.as_raw_fd()))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {

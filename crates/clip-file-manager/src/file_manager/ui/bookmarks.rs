@@ -62,11 +62,12 @@ impl FileManager {
             }
         }
 
-        if !self.mounts.entries.is_empty() {
-            let available_height = ui.available_height();
-            let height = (28.0 + self.mounts.entries.len() as f32 * row)
-                .min(available_height * 0.4)
-                .max(28.0 + row);
+        // Jobs and unresolved conflicts stay accessible after the last drive leaves.
+        {
+            let rows = self.mounts.row_count();
+            let height = (44.0 + rows as f32 * row)
+                .min(ui.available_height() * 0.5)
+                .max(if rows == 0 { 44.0 } else { 36.0 + row });
             egui::Panel::bottom("files_mounts")
                 .exact_size(height)
                 .frame(egui::Frame::NONE)

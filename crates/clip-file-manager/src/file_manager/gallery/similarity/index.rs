@@ -95,7 +95,7 @@ fn index_with_cache(
         }
         let paths: Vec<PathBuf> = missing.iter().map(|(path, _, _)| (*path).clone()).collect();
         let features = neural.as_mut().map(|model| {
-            model.embed_resilient(&paths, &|path| context.read_check(path), cancelled)
+            model.embed_resilient(&paths, &|path| context.index_check(path), cancelled)
         });
         results = complete_batch(
             missing,
@@ -143,7 +143,10 @@ fn cached_features(
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let Ok((source, cached)) = context.read(path, cancelled, || {
+        let Ok(check) = context.index_check(path) else {
+            continue;
+        };
+        let Ok((source, cached)) = check.read(cancelled, || {
             let source = FileSource::capture(path)?;
             check_revision(path, *revision)?;
             let cached = cache.and_then(|cache| {
@@ -200,7 +203,10 @@ fn complete_batch(
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(feature) = context.read(&path, cancelled, || {
+        let Ok(check) = context.index_check(&path) else {
+            continue;
+        };
+        let Ok(feature) = check.read(cancelled, || {
             check_revision(&path, revision)?;
             let feature = features
                 .as_ref()
@@ -330,5 +336,92 @@ mod tests {
             || panic!("Cancelled indexing must not initialize inference"),
         );
         assert!(rx.into_iter().next().is_none());
+    }
+    #[test]
+    fn drive_no_index_policy_rejects_cache_hits_and_changes_during_initialization() {
+        use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
+        with_drive_policy(|root| {
+            let path = root.join("image.png");
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([12, 34, 56, 255]))
+                .save(&path)
+                .unwrap();
+            let entry = crate::file_manager::filesystem::read_entry(
+                std::fs::read_dir(root)
+                    .unwrap()
+                    .find_map(|entry| {
+                        let entry = entry.unwrap();
+                        (entry.path() == path).then_some(entry)
+                    })
+                    .unwrap(),
+                true,
+            );
+            let source = FileSource::capture(&path).unwrap();
+            let encoder = model_revision();
+            let local_cache = tempfile::tempdir().unwrap();
+            let cache =
+                FeatureCache::open_path(&local_cache.path().join("features.sqlite")).unwrap();
+            let feature = if encoder.is_some() {
+                let mut values = vec![0.0; 1536];
+                values[0] = 1.0;
+                FeatureVector::Dense(values.into())
+            } else {
+                FeatureVector::DHash(123)
+            };
+            cache
+                .store(&path, &source, encoder.as_deref(), &feature)
+                .unwrap();
+            let run = |cache, initialize: &mut dyn FnMut() -> Option<SiglipEmbedder>| {
+                let (tx, rx) = mpsc::sync_channel(8);
+                index_with_cache(
+                    vec![(path.clone(), entry.revision)],
+                    &PreviewContext::default(),
+                    &AtomicBool::new(false),
+                    tx,
+                    cache,
+                    initialize,
+                );
+                rx.into_iter().flatten().count()
+            };
+            write_drive_policy(vec![path.clone()]);
+            assert_eq!(
+                run(Some(cache), &mut || panic!(
+                    "Excluded cached files must not initialize inference"
+                )),
+                0
+            );
+            write_drive_policy(vec![]);
+            assert_eq!(
+                run(None, &mut || None),
+                1,
+                "The admitted fixture must actually decode and produce a feature"
+            );
+            // A long model initialization must not grandfather its earlier admission.
+            assert_eq!(
+                run(None, &mut || {
+                    write_drive_policy(vec![path.clone()]);
+                    None
+                }),
+                0
+            );
+            // Already-computed neural features must also be dropped before persistence.
+            let cache = FeatureCache::open_path(&local_cache.path().join("late.sqlite")).unwrap();
+            assert!(
+                complete_batch(
+                    vec![(path.clone(), entry.revision, source.clone())],
+                    Some(vec![Some(feature)]),
+                    Some(&cache),
+                    encoder.as_deref().map(Arc::from).as_ref(),
+                    &PreviewContext::default(),
+                    &AtomicBool::new(false)
+                )
+                .is_empty()
+            );
+            assert!(
+                cache
+                    .load(&path, &source, encoder.as_deref())
+                    .unwrap()
+                    .is_none()
+            );
+        });
     }
 }

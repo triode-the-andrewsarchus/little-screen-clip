@@ -66,7 +66,7 @@ class UserGuideTests(unittest.TestCase):
     def test_screen_guides_and_isolated_fixtures(self):
         keys = screen_keys(self.output)
         for name in ('tool-quick-palette', 'tool-node-flows', 'tool-finder', 'tool-auto-actions',
-                     'files-list', 'files-columns', 'files-shelf', 'files-search', 'files-masonry',
+                     'files-drive-jobs', 'files-list', 'files-columns', 'files-shelf', 'files-search', 'files-masonry',
                      'files-similarity', 'files-globe', 'files-constellation', 'files-rack',
                      'viewer-raster', 'viewer-system', 'viewer-compare', 'viewer-rf'):
             self.assertIn('screen-' + name, keys)

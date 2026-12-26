@@ -9,14 +9,17 @@ use crate::file_manager::{
     previews::EntryPreviews,
     sorting,
 };
-use little_clip_core::{BackgroundJobs, JobError};
+use little_clip_core::{BackgroundJobs, JobError, drives::index_excluded};
 use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
 type Key = (PathBuf, u64);
+// A denied path has no usable hash, even if a preview of it is already cached.
+type HashResult = Result<Option<u64>, String>;
 #[derive(Default)]
 pub(in crate::file_manager) struct ImageOrder {
     active: bool,
@@ -25,8 +28,8 @@ pub(in crate::file_manager) struct ImageOrder {
     reference_checked: bool,
     reference_check: Option<Instant>,
     invalid: bool,
-    values: HashMap<Key, Result<u64, String>>,
-    pending: Vec<(Entry, Task<Result<u64, String>>)>,
+    values: HashMap<Key, HashResult>,
+    pending: Vec<(Entry, Task<HashResult>)>,
     priority: Vec<PathBuf>,
 }
 
@@ -53,7 +56,7 @@ impl ImageOrder {
             None
         };
         self.retire();
-        self.values.retain(|_, value| value.is_ok());
+        self.values.retain(|_, value| matches!(value, Ok(Some(_))));
         self.active = query
             .sort
             .is_some_and(|sort| matches!(sort.field, SortField::Dhash | SortField::Similarity));
@@ -75,6 +78,17 @@ impl ImageOrder {
     pub fn active(&self) -> bool {
         self.active
     }
+    pub fn invalidate_index_policy(&mut self) -> bool {
+        for (_, task) in &self.pending {
+            // Keep each analysis slot until the worker actually returns.
+            task.token.store(true, Ordering::Relaxed);
+        }
+        self.reference_checked = false;
+        self.reference_check = None;
+        let reorder = self.active && !self.values.is_empty();
+        self.values.clear();
+        reorder
+    }
     pub fn set_suspended(&mut self, suspended: bool) {
         if suspended {
             self.pending.clear();
@@ -95,7 +109,15 @@ impl ImageOrder {
         (entry.path.clone(), entry.revision)
     }
     fn hash(&self, entry: &Entry) -> Option<u64> {
-        self.values.get(&Self::key(entry))?.as_ref().ok().copied()
+        self.values
+            .get(&Self::key(entry))?
+            .as_ref()
+            .ok()
+            .copied()
+            .flatten()
+    }
+    fn excluded(&self, entry: &Entry) -> bool {
+        matches!(self.values.get(&Self::key(entry)), Some(Ok(None)))
     }
     pub fn value(&self, entry: &Entry) -> Option<u64> {
         if self.invalid {
@@ -118,6 +140,7 @@ impl ImageOrder {
             Some(value) if self.reference.is_some() => format!("{value} / 64"),
             Some(value) => format!("{value:016x}"),
             None if !entry.is_photo() || entry.symlink => "—".into(),
+            None if self.excluded(entry) => "Excluded".into(),
             None if self
                 .values
                 .get(&Self::key(entry))
@@ -142,30 +165,27 @@ impl ImageOrder {
         let images = visible
             .iter()
             .map(|&index| &directory.entries[index])
-            .filter(|entry| entry.is_photo() && !entry.symlink)
-            .collect::<Vec<_>>();
-        let done = images
-            .iter()
-            .filter(|entry| self.values.contains_key(&Self::key(entry)))
-            .count();
-        let failures = images
-            .iter()
-            .filter(|entry| {
-                self.values
-                    .get(&Self::key(entry))
-                    .is_some_and(Result::is_err)
-            })
-            .count();
+            .filter(|entry| entry.is_photo() && !entry.symlink);
+        let (mut total, mut done, mut failures, mut excluded) = (0, 0, 0, 0);
+        for entry in images {
+            total += 1;
+            match self.values.get(&Self::key(entry)) {
+                Some(Ok(Some(_))) => done += 1,
+                Some(Ok(None)) => excluded += 1,
+                Some(Err(_)) => failures += 1,
+                None => (),
+            }
+        }
+        let progress =
+            format!("{done}/{total} images analyzed · {excluded} excluded · {failures} failed");
         match &self.reference {
-            Some(reference) => format!(
-                "Reference: {} · {done}/{} images analyzed · {failures} failed · distance 0–64",
-                reference.name,
-                images.len()
-            ),
-            None => format!(
-                "{done}/{} images analyzed · {failures} failed · unsigned dHash-64 order",
-                images.len()
-            ),
+            Some(reference) if self.excluded(reference) => {
+                format!("Reference excluded from indexing · {progress}")
+            }
+            Some(reference) => {
+                format!("Reference: {} · {progress} · distance 0–64", reference.name,)
+            }
+            None => format!("{progress} · unsigned dHash-64 order"),
         }
     }
     pub fn tick<'a>(
@@ -215,8 +235,8 @@ impl ImageOrder {
         if let Some(reference) = &reference {
             candidates.insert(0, reference);
         }
-        let cached = self.admit(candidates, previews, jobs);
-        (changed || cached, None)
+        self.admit(candidates, previews, jobs);
+        (changed, None)
     }
     fn invalidate(&mut self, message: &str) -> (bool, Option<String>) {
         self.invalid = true;
@@ -226,11 +246,13 @@ impl ImageOrder {
     fn poll(&mut self) -> bool {
         let mut changed = false;
         for index in (0..self.pending.len()).rev() {
-            let Some(result) = self.pending[index].1.poll() else {
+            let task = &self.pending[index].1;
+            let retired = task.token.load(Ordering::Relaxed);
+            let Some(result) = task.poll() else {
                 continue;
             };
             let (entry, _) = self.pending.swap_remove(index);
-            if matches!(result, Err(JobError::QueueFull)) {
+            if retired || matches!(result, Err(JobError::QueueFull)) {
                 continue;
             }
             let value = result
@@ -242,21 +264,16 @@ impl ImageOrder {
                 .as_ref()
                 .is_some_and(|reference| Self::key(reference) == Self::key(&entry))
             {
-                changed |= !self.reference_checked && value.is_ok();
-                self.reference_checked = value.is_ok();
+                let checked = matches!(value, Ok(Some(_)));
+                changed |= self.reference_checked != checked;
+                self.reference_checked = checked;
                 self.reference_check = Some(Instant::now());
             }
             self.values.insert(Self::key(&entry), value);
         }
         changed
     }
-    fn admit(
-        &mut self,
-        candidates: Vec<&Entry>,
-        previews: &EntryPreviews,
-        jobs: &BackgroundJobs,
-    ) -> bool {
-        let previous = self.values.len();
+    fn admit(&mut self, candidates: Vec<&Entry>, previews: &EntryPreviews, jobs: &BackgroundJobs) {
         for entry in candidates {
             let key = Self::key(entry);
             let reference = self
@@ -274,42 +291,47 @@ impl ImageOrder {
                 && self
                     .reference_check
                     .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
-            if self.values.contains_key(&key) && (!reference || fresh_reference) {
-                continue;
-            }
-            let cached = self.hash(entry).or_else(|| previews.cached_dhash(entry));
-            if !reference && let Some(hash) = cached {
-                self.values.insert(key, Ok(hash));
+            if self.excluded(entry)
+                || self.values.contains_key(&key) && (!reference || fresh_reference)
+            {
                 continue;
             }
             if self.pending.len() >= 2 {
                 break;
             }
+            let cached = self.hash(entry).or_else(|| previews.cached_dhash(entry));
             let source = entry.clone();
-            let task = Task::start(
-                jobs,
-                Duration::from_secs(95),
-                move |cancel| match reader::call(
-                    &Request::ImageHash {
-                        entry: source,
-                        cached,
-                    },
-                    cancel,
-                )? {
-                    Reply::ImageHash(hash) => Ok(hash),
-                    _ => Err("Invalid image hash reply".into()),
-                },
-            );
+            let task = Task::start(jobs, Duration::from_secs(95), move |cancel| {
+                analyze(source, cached, reference, cancel)
+            });
             self.pending.push((entry.clone(), task));
         }
-        self.values.len() != previous
     }
+}
+
+fn analyze(entry: Entry, cached: Option<u64>, reference: bool, cancel: &AtomicBool) -> HashResult {
+    if cancel.load(Ordering::Relaxed) || index_excluded(&entry.path) {
+        return Ok(None);
+    }
+    let path = entry.path.clone();
+    let result = if let Some(hash) = cached.filter(|_| !reference) {
+        crate::file_manager::filesystem::check_revision(&path, entry.revision).map(|()| hash)
+    } else {
+        match reader::call(&Request::ImageHash { entry, cached }, cancel) {
+            Ok(Reply::ImageHash(hash)) => Ok(hash),
+            Ok(_) => Err("Invalid image hash reply".into()),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    if index_excluded(&path) {
+        return Ok(None);
+    }
+    result.map(Some)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn encoded_color_and_version_fields_are_not_part_of_dhash() {
@@ -322,8 +344,10 @@ mod tests {
         assert_eq!(parse("0000000000000000"), None);
     }
 
-    fn fixture() -> (tempfile::TempDir, Directory) {
-        let folder = tempfile::tempdir().unwrap();
+    fn fixture(parent: Option<&std::path::Path>) -> (tempfile::TempDir, Directory) {
+        let folder = parent
+            .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+            .unwrap();
         for name in [
             "reference.png",
             "near.png",
@@ -341,7 +365,7 @@ mod tests {
     }
     #[test]
     fn distance_orders_xor_bits_and_keeps_missing_last_in_both_directions() {
-        let (_folder, directory) = fixture();
+        let (_folder, directory) = fixture(None);
         let reference = directory
             .entries
             .iter()
@@ -359,9 +383,9 @@ mod tests {
         order.reference_checked = true;
         for entry in &directory.entries {
             let value = match entry.name.as_str() {
-                "reference.png" => Ok(u64::MAX),
-                "near.png" => Ok(u64::MAX ^ 1),
-                "foo_2.png" | "foo_10.png" => Ok(0),
+                "reference.png" => Ok(Some(u64::MAX)),
+                "near.png" => Ok(Some(u64::MAX ^ 1)),
+                "foo_2.png" | "foo_10.png" => Ok(Some(0)),
                 "bad.png" => Err("decoder unavailable".into()),
                 _ => continue,
             };
@@ -402,7 +426,7 @@ mod tests {
     }
     #[test]
     fn raw_hash_order_is_unsigned_and_an_invalid_reference_keeps_the_prior_request() {
-        let (_folder, directory) = fixture();
+        let (_folder, directory) = fixture(None);
         let mut order = ImageOrder::default();
         order
             .begin(
@@ -413,8 +437,10 @@ mod tests {
             .unwrap();
         let a = &directory.entries[0];
         let b = &directory.entries[1];
-        order.values.insert(ImageOrder::key(a), Ok(u64::MAX));
-        order.values.insert(ImageOrder::key(b), Ok(1_u64 << 63));
+        order.values.insert(ImageOrder::key(a), Ok(Some(u64::MAX)));
+        order
+            .values
+            .insert(ImageOrder::key(b), Ok(Some(1_u64 << 63)));
         let mut visible = vec![0, 1];
         order.order(&directory, &mut visible, false);
         assert_eq!(visible, [1, 0]);
@@ -427,6 +453,64 @@ mod tests {
         assert!(order.active());
         assert_eq!(order.heading(), "dHash");
         assert_eq!(order.value(a), Some(u64::MAX));
+    }
+
+    #[test]
+    fn no_index_policy_hides_cached_hashes_and_retires_pending_results() {
+        use crate::file_manager::tests::{with_drive_policy, write_drive_policy};
+        with_drive_policy(|root| {
+            let (_folder, directory) = fixture(Some(root));
+            let entry = &directory.entries[0];
+            let key = ImageOrder::key(entry);
+            let cancel = AtomicBool::new(false);
+            let mut order = ImageOrder {
+                active: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                analyze(entry.clone(), Some(9), false, &cancel),
+                Ok(Some(9)),
+                "entry={:?} excluded_again={} policy={:?}",
+                entry.path,
+                index_excluded(&entry.path),
+                little_clip_core::drives::index_policy()
+            );
+            order.values.insert(key.clone(), Ok(Some(9)));
+            assert_eq!(order.value(entry), Some(9));
+
+            let jobs = BackgroundJobs::new(1, 2);
+            let (entered, running) = std::sync::mpsc::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let job = Task::start(&jobs, Duration::from_secs(5), move |_| {
+                entered.send(()).unwrap();
+                held.recv().unwrap();
+                Ok(Some(13))
+            });
+            order.pending.push((entry.clone(), job));
+            running.recv_timeout(Duration::from_secs(2)).unwrap();
+            write_drive_policy(vec![entry.path.clone()]);
+            assert!(order.invalidate_index_policy());
+            assert!(order.active());
+            assert_eq!(order.pending.len(), 1);
+            assert_eq!(order.value(entry), None);
+            assert_eq!(analyze(entry.clone(), Some(9), false, &cancel), Ok(None));
+            assert_eq!(analyze(entry.clone(), None, true, &cancel), Ok(None));
+
+            release.send(()).unwrap();
+            let started = Instant::now();
+            while !order.pending.is_empty() {
+                assert!(!order.poll());
+                assert!(started.elapsed() < Duration::from_secs(2));
+                std::thread::yield_now();
+            }
+            assert!(!order.values.contains_key(&key));
+
+            order.values.insert(key, Ok(None));
+            assert_eq!(order.cell(entry), "Excluded");
+            write_drive_policy(Vec::new());
+            assert!(order.invalidate_index_policy());
+            assert_eq!(analyze(entry.clone(), Some(9), false, &cancel), Ok(Some(9)));
+        });
     }
     #[test]
     fn expanded_reference_uses_captured_children_and_rejects_a_replaced_child() {
@@ -451,7 +535,9 @@ mod tests {
             .unwrap();
         order.reference_checked = true;
         order.reference_check = Some(Instant::now());
-        order.values.insert(ImageOrder::key(&reference), Ok(123));
+        order
+            .values
+            .insert(ImageOrder::key(&reference), Ok(Some(123)));
         let pool = BackgroundJobs::new(1, 2);
         let previews = EntryPreviews::default();
         let (_, error) = order.tick(
@@ -483,7 +569,7 @@ mod tests {
 
     #[test]
     fn refreshing_a_replaced_reference_invalidates_instead_of_switching_reference() {
-        let (_folder, mut directory) = fixture();
+        let (_folder, mut directory) = fixture(None);
         let reference = directory.entries[0].clone();
         let mut order = ImageOrder::default();
         order

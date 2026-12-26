@@ -1,5 +1,7 @@
 # Little Screen Clip
 
+See [Portable drives](docs/File%20Manager/portable-drives-user.md) for RAM copies, backups, folder sync and offline catalogs.
+
 ## Development setup
 
 Run the commands for your distribution, then build from the repository root.
@@ -12,6 +14,7 @@ sudo pacman -Syu --needed base-devel git python cmake pkgconf clang rust go jdk-
   openssl libusb systemd-libs wayland libxkbcommon libx11 fontconfig freetype2 lcms2 \
   libheif alsa-lib libpipewire pipewire ffmpeg gstreamer gst-plugins-base \
   gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
+  fuse3 e2fsprogs util-linux udisks2 btrfs-progs patch \
   poppler qpdf ghostscript wl-clipboard wtype xclip
 ```
 
@@ -20,7 +23,7 @@ If you already use rustup, omit `rust` from the command and run `rustup update s
 ### Ubuntu 26.04 LTS
 
 Enable the Ubuntu Universe repository if needed. The launch script installs
-the remaining ALSA, HEIF, FFmpeg and GStreamer development packages.
+the remaining audio, video and portable drive dependencies.
 
 ```sh
 sudo apt update

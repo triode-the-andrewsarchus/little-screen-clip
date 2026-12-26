@@ -123,14 +123,20 @@ with lock_cargo_cache(CargoLayout(root, build)):
         self.assertEqual(worker.wait(timeout=3), 0)
         self.assertTrue(marker.exists())
 
-    def test_partial_build_keeps_old_artifacts_and_packages_both_helpers(self):
+    def test_partial_build_keeps_old_artifacts_and_packages_helpers(self):
         self.cargo("--release")
         obsolete = self.root / "target/release/deps/old-1234567890abcdef.rlib"
         obsolete.write_bytes(b"old cache")
-        with patch("build_media_helper.build") as media, patch("build_multisample_helper.build") as nki:
+        with (
+            patch("build_media_helper.build") as media,
+            patch("build_multisample_helper.build") as nki,
+            patch("build_drive_tools.build") as drive,
+        ):
             self.assertEqual(build_workspace(["-p", "cache-app"], package=True), 0)
             media.assert_called_once_with(skip_build=False, layout=cargo_layout())
             nki.assert_called_once_with(skip_build=False, layout=cargo_layout())
+            target = cargo_layout().target
+            drive.assert_called_once_with(target / "release/drive-tools", target / "drive-tools-source")
         self.assertTrue(obsolete.exists())
 
     def test_failed_build_does_not_clean_any_artifacts(self):

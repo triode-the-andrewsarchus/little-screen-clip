@@ -107,6 +107,8 @@ struct DisplayLock {
 
 /// Shared runtime state across daemon IPC handlers, background workers, and display pipelines.
 pub struct DaemonContext {
+    /// Retained portable storage owner, independent from desktop clients.
+    drives: Option<clip_drives::Service>,
     /// Active application configuration.
     pub config: RwLock<little_clip_core::AppConfig>,
     // Serialize disk operations and publication without locking out config readers.
@@ -467,6 +469,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let mut manager = SlotManager::default();
     manager.apply_config(&config.slots);
     let ctx = Arc::new(DaemonContext {
+        drives: start_drive_service(config.drives.clone()).await,
         config: RwLock::new(config.clone()),
         config_update: Default::default(),
         previews: Mutex::default(),
@@ -534,6 +537,10 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     server::serve(listener, Arc::clone(&ctx), terminate, interrupt).await;
     workers.shutdown().await;
+    if let Some(service) = ctx.drives.clone() {
+        info!("Draining accepted drive operations and RAM filesystems...");
+        tokio::task::spawn_blocking(move || service.shutdown()).await??;
+    }
     drop(ctx);
     drop(_capture_worker);
     // Allow the display owner to release the interface after its last send.
@@ -751,6 +758,14 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
         }
     };
     let new_audio_config = new_config.audio.clone();
+    let drive_reload = drive_reply(
+        ctx.drives.as_ref(),
+        little_clip_core::drives::DriveRequest::Configure {
+            config: new_config.drives.clone(),
+        },
+        None,
+    )
+    .await;
     *ctx.config.write().await = new_config.clone();
     ctx.manager.write().await.apply_config(&new_config.slots);
     match ctx.rolling_capture_config.write() {
@@ -788,8 +803,65 @@ async fn reload_config(ctx: &Arc<DaemonContext>) -> IpcResponse {
         }
     }
     ctx.refresh_display().await;
-    IpcResponse::Success {
-        message: "Configuration reloaded and applied".to_string(),
+    reload_reply(drive_reload, ctx.drives.is_some())
+}
+
+async fn start_drive_service(
+    config: little_clip_core::drives::DriveConfig,
+) -> Option<clip_drives::Service> {
+    let service = tokio::task::spawn_blocking(move || {
+        clip_drives::Service::start(config, clip_drives::state_directory())
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result.map_err(|error| error.to_string()));
+    service
+        .inspect_err(|error| warn!("Drive services unavailable: {error}"))
+        .ok()
+}
+
+async fn drive_reply(
+    service: Option<&clip_drives::Service>,
+    request: little_clip_core::drives::DriveRequest,
+    request_id: Option<uuid::Uuid>,
+) -> IpcResponse {
+    let Some(service) = service.cloned() else {
+        return IpcResponse::Error {
+            error: "Drive services are unavailable; check daemon logs".into(),
+        };
+    };
+    match tokio::task::spawn_blocking(move || match request_id {
+        Some(id) => service.submit(id, request),
+        None => service.request(request),
+    })
+    .await
+    {
+        Ok(Ok(reply)) => IpcResponse::Drives(reply),
+        Ok(Err(error)) => IpcResponse::Error {
+            error: error.to_string(),
+        },
+        Err(error) => IpcResponse::Error {
+            error: error.to_string(),
+        },
+    }
+}
+
+fn reload_reply(drive_reply: IpcResponse, drive_available: bool) -> IpcResponse {
+    match drive_reply {
+        IpcResponse::Drives(little_clip_core::drives::DriveReply::Accepted(operation)) => {
+            IpcResponse::Success {
+                message: format!("Application configuration applied; drive configuration queued as operation {operation}. Check completion with clipctl drives status."),
+            }
+        }
+        IpcResponse::Error { error } if !drive_available => IpcResponse::Success {
+            message: format!("Application configuration applied; drive configuration was not applied: {error}"),
+        },
+        IpcResponse::Error { error } => IpcResponse::Error {
+            error: format!("Application configuration applied, but drive configuration was not accepted: {error}"),
+        },
+        _ => IpcResponse::Error {
+            error: "Application configuration applied, but the drive service returned an unexpected reload acknowledgement".into(),
+        },
     }
 }
 
@@ -833,6 +905,13 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                 version: 1,
                 base64_images: true,
             },
+            Ok(IpcRequest::Drives(request)) => {
+                drive_reply(ctx.drives.as_ref(), request, None).await
+            }
+            Ok(IpcRequest::SubmitDrive {
+                request_id,
+                request,
+            }) => drive_reply(ctx.drives.as_ref(), request, Some(request_id)).await,
             Ok(IpcRequest::GetState) => {
                 info!("Processing GetState...");
                 let mgr = ctx.manager.read().await;
@@ -1747,6 +1826,37 @@ pub use little_clip_core::ipc::socket_path as get_socket_path;
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod drive_reload;
+
+    #[tokio::test]
+    async fn identified_drive_dispatch_reconnects_to_one_retained_operation() {
+        use little_clip_core::drives::{DriveConfig, DriveReply, DriveRequest};
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let service = clip_drives::Service::start_fixture(
+            DriveConfig::default(),
+            temp.path().join("state"),
+            source,
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4();
+        let request = DriveRequest::BackupDirectory {
+            path: temp.path().join("backups"),
+        };
+        for _ in 0..2 {
+            let reply = drive_reply(Some(&service), request.clone(), Some(id)).await;
+            assert!(
+                matches!(reply, IpcResponse::Drives(DriveReply::Accepted(operation)) if operation == id.to_string())
+            );
+        }
+        let state = service.request(DriveRequest::Status { offset: 0 }).unwrap();
+        assert!(matches!(state, DriveReply::Status(state) if state.operations.len() == 1));
+        tokio::task::spawn_blocking(move || service.shutdown())
+            .await
+            .unwrap()
+            .unwrap();
+    }
     use std::io::Cursor;
 
     pub(super) const PIXEL_PNG: &[u8] = &[
@@ -1765,6 +1875,7 @@ mod tests {
         // An isolated handler: no daemon startup, USB thread, capture thread,
         // external clipboard process or user's socket is involved.
         Arc::new(DaemonContext {
+            drives: None,
             config: RwLock::new(config.clone()),
             config_update: Default::default(),
             previews: Mutex::default(),

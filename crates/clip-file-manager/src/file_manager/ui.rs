@@ -121,6 +121,7 @@ impl FileManager {
                 );
             }
         });
+        self.drive_windows(ui.ctx(), palette);
         self.naming_ui(ui.ctx(), palette);
         self.transfer_windows(ui.ctx(), palette);
         self.search_settings_ui(ui.ctx(), palette);
@@ -319,7 +320,8 @@ impl FileManager {
     }
 
     pub(super) fn browser_modal(&self) -> bool {
-        self.edits.dialog.is_some()
+        self.drives.modal()
+            || self.edits.dialog.is_some()
             || self.transfers_modal()
             || self.search.preferences.open
             || self.large_video_copy.is_some()
@@ -824,6 +826,26 @@ impl FileManager {
         });
     }
 
+    fn drive_status_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
+        let Some((message, failed)) = &self.drives.notice else {
+            return;
+        };
+        // Drive submissions belong to the daemon. Retrying navigation cannot
+        // retry a failed submission and must never repeat an accepted write.
+        let (icon, color) = if *failed {
+            (Icon::Alert, colors.warning)
+        } else {
+            (Icon::Drive, colors.text_secondary)
+        };
+        let (jobs, dismiss) = status_notice(ui, icon, message, color, "Jobs…", palette);
+        if jobs || dismiss {
+            self.drives.notice = None;
+        }
+        if jobs {
+            self.drives.open_details();
+        }
+    }
+
     fn error_status_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         let Some(error) = &self.error else {
             return;
@@ -831,26 +853,8 @@ impl FileManager {
         if self.last_status.as_ref().map(|s| &s.text) != Some(error) {
             self.last_status = Some(super::LastStatus::new(Icon::Alert, error.clone(), true));
         }
-        let (retry, dismiss) = ui
-            .horizontal_wrapped(|ui| {
-                ui.add(Icon::Alert.label(egui::RichText::new(error).color(colors.danger)));
-                let retry = ui
-                    .add(
-                        clip_ui::buttons::ButtonRole::Secondary
-                            .button("Retry", palette)
-                            .small(),
-                    )
-                    .clicked();
-                let dismiss = ui
-                    .add(
-                        clip_ui::buttons::ButtonRole::Secondary
-                            .button("Dismiss", palette)
-                            .small(),
-                    )
-                    .clicked();
-                (retry, dismiss)
-            })
-            .inner;
+        let (retry, dismiss) =
+            status_notice(ui, Icon::Alert, error, colors.danger, "Retry", palette);
         if retry {
             self.retry();
         }
@@ -890,6 +894,7 @@ impl FileManager {
             || edit_visible
             || self.error.is_some()
             || self.edits.report.is_some()
+            || self.drives.notice.is_some()
             || transfer_visible)
         {
             return;
@@ -931,6 +936,7 @@ impl FileManager {
                                     mount_visible,
                                 );
                                 self.error_status_ui(ui, colors, palette);
+                                self.drive_status_ui(ui, colors, palette);
                                 self.edit_status(ui, colors, palette, edit_visible);
                                 self.transfers.status(ui, colors, palette);
                             });
@@ -968,6 +974,9 @@ impl FileManager {
 
     fn apply_list_actions(&mut self, actions: ListActions) {
         self.engineering_selection = actions.engineering_selection.or(self.engineering_selection);
+        if let Some(path) = &actions.drive_policy {
+            self.open_folder_drive_policy(path);
+        }
         if actions.selection.is_some() || actions.clear {
             self.type_navigation.clear();
         }
@@ -1327,6 +1336,36 @@ impl FileManager {
     }
 }
 
+fn status_notice(
+    ui: &mut Ui,
+    icon: Icon,
+    text: &str,
+    color: Color32,
+    action: &str,
+    palette: &AppPalette,
+) -> (bool, bool) {
+    ui.horizontal_top(|ui| {
+        icon.ui(ui, clip_ui::ui_ext::CONTROL_ICON_SIZE, color);
+        // Reserve controls before wrapping. Each message line stays to the right
+        // of the icon, and long paths cannot push the actions out of view.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+            let button = |label| {
+                clip_ui::buttons::ButtonRole::Secondary
+                    .button(label, palette)
+                    .small()
+            };
+            let dismiss = ui.add(button("Dismiss")).clicked();
+            let result = (ui.add(button(action)).clicked(), dismiss);
+            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
+            });
+            result
+        })
+        .inner
+    })
+    .inner
+}
+
 fn nav_button(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool, palette: &AppPalette) -> bool {
     ui.add_enabled(
         enabled,
@@ -1343,7 +1382,12 @@ fn nav_button(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool, palette: &A
 }
 
 pub(super) fn entry_icon(entry: &super::filesystem::Entry) -> Icon {
-    if entry.directory {
+    if matches!(
+        entry.catalog_status,
+        Some(little_clip_core::catalog_metadata::CatalogEntryStatus::MetadataOnly(_))
+    ) {
+        Icon::Info
+    } else if entry.directory {
         Icon::Folder
     } else if entry.is_brush() {
         Icon::Brush
@@ -1369,8 +1413,28 @@ fn current_selection(
         .map(|location| &location.selection)
 }
 
-fn media_row(ui: &mut Ui, rect: Rect, selected: bool, colors: WorkbenchColors) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+fn file_row_response(
+    ui: &mut Ui,
+    rect: Rect,
+    entry: &super::filesystem::Entry,
+    selected: bool,
+    colors: WorkbenchColors,
+) -> egui::Response {
+    // Menus retain this path's identity when notices or preceding previews change.
+    ui.advance_cursor_after_rect(rect);
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("file_row", &entry.path)),
+        Sense::click_and_drag(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::ListItem,
+            response.enabled(),
+            selected,
+            &entry.name,
+        )
+    });
     row_background(ui, rect, selected, response.hovered(), colors);
     response
 }
@@ -1507,11 +1571,11 @@ pub(super) struct ListColumns {
 
 impl ListColumns {
     pub(super) fn new(header: Rect) -> Self {
-        let name_width = (header.width() - 245.0).max(header.width() * 0.4);
+        let name_width = (header.width() - 275.0).max(header.width() * 0.4);
         Self {
             left: header.left(),
             size: header.left() + name_width,
-            modified: header.left() + name_width + 90.0,
+            modified: header.left() + name_width + 120.0,
             right: header.right(),
             extra: None,
             extra_count: 0,
@@ -1590,7 +1654,14 @@ impl ListColumns {
     }
 
     fn paint(&self, ui: &Ui, row: Rect, size: &str, modified: &str, color: Color32) {
-        paint_text(ui, row, self.size - row.left() + 5.0, 80.0, size, color);
+        paint_text(
+            ui,
+            row,
+            self.size - row.left() + 5.0,
+            self.modified - self.size - 10.0,
+            size,
+            color,
+        );
         paint_text(
             ui,
             row,
@@ -1831,19 +1902,15 @@ fn file_row(
     count: Option<String>,
     colors: WorkbenchColors,
 ) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::ListItem,
-            response.enabled(),
-            selected,
-            &entry.name,
-        )
-    });
+    let response = file_row_response(ui, rect, entry, selected, colors);
     let response = if rect.height() <= ROW_HEIGHT && !popup_open(ui.ctx()) {
         response.on_hover_text(format!(
-            "{}{}",
+            "{}{}{}",
             display_path(&entry.path),
+            entry
+                .catalog_status
+                .map(|status| format!("\n{}: {}", status.label(), status.explanation()))
+                .unwrap_or_default(),
             entry
                 .warning
                 .as_ref()
@@ -1853,7 +1920,6 @@ fn file_row(
     } else {
         response
     };
-    row_background(ui, rect, selected, response.hovered(), colors);
     let rect = Rect::from_min_size(rect.min, vec2(rect.width(), ROW_HEIGHT));
     let name_width = columns.name_end() - rect.left();
     let count = count.filter(|_| name_width >= 260.0);
@@ -1935,12 +2001,15 @@ struct ListActions {
     can_compare: bool,
     engineering_selection: Option<super::EngineeringAction>,
     analyze_selection: bool,
+    drive_policy: Option<PathBuf>,
+    drive_roots: std::sync::Arc<[PathBuf]>,
 }
 
 impl ListActions {
     fn for_browser(browser: &FileManager) -> Self {
         Self {
             analyze_selection: browser.can_analyze_selection(),
+            drive_roots: browser.drives.mount_roots.clone(),
             search_results: browser.search.has_result_sources(),
             metadata_only: browser.search.has_offline_results(),
             context: browser.search_preview_context(),
@@ -2174,6 +2243,16 @@ impl ListActions {
                 ui.close();
             }
 
+            if entry.directory
+                && self
+                    .drive_roots
+                    .iter()
+                    .any(|root| entry.path.starts_with(root))
+                && ui.button("Catalog / indexing policy…").clicked()
+            {
+                self.drive_policy = Some(entry.path.clone());
+                ui.close();
+            }
             self.video_audio_menu(ui, entry);
             self.raw_iq_menu(ui, entry);
 
@@ -2781,6 +2860,74 @@ mod tests {
         assert!(screen.contains_rect(popup));
         assert!(popup.bottom() <= anchor.top());
         assert!(popup.width() > 300.0 && popup.height() > 180.0);
+    }
+
+    #[test]
+    fn folder_policy_menu_survives_status_dock_removal() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        #[derive(Default)]
+        struct State {
+            notice: bool,
+            row: Option<Id>,
+            policy: Option<PathBuf>,
+            open: Option<PathBuf>,
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("portable-folder")).unwrap();
+        let directory = super::super::filesystem::read_directory(
+            root.path(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let entry = &directory.entries[0];
+        let colors = WorkbenchColors::from_palette(&AppPalette::default());
+        let row = Rect::from_min_size(pos2(20.0, 50.0), vec2(700.0, ROW_HEIGHT));
+        let mut harness = Harness::builder().with_size([800.0, 600.0]).build_ui_state(
+            |ui, state: &mut State| {
+                if state.notice {
+                    egui::Panel::bottom("file_manager_status").show(ui, |ui| {
+                        ui.label("Backup directory configured");
+                    });
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let response =
+                        file_row(ui, row, entry, false, ListColumns::new(row), None, colors);
+                    state.row = Some(response.id);
+                    let mut actions = ListActions {
+                        drive_roots: [root.path().into()].into(),
+                        ..Default::default()
+                    };
+                    actions.row(ui, &response, entry, None, true, 0);
+                    // Retain delivered actions while the harness settles later frames.
+                    state.policy = actions.drive_policy.or(state.policy.take());
+                    state.open = actions.open.or(state.open.take());
+                });
+            },
+            State {
+                notice: true,
+                ..Default::default()
+            },
+        );
+        harness.run();
+        let initial = harness.state().row;
+        harness.get_by_label("portable-folder").click_secondary();
+        harness.run();
+        harness.get_by_label("Catalog / indexing policy…");
+        harness.state_mut().notice = false;
+        harness.run();
+        assert_eq!(
+            initial,
+            harness.state().row,
+            "Notice expiry must retain the row identity"
+        );
+        harness.get_by_label("Catalog / indexing policy…").click();
+        harness.run();
+        assert_eq!(harness.state().policy.as_ref(), Some(&entry.path));
+        assert!(
+            harness.state().open.is_none(),
+            "The click must not open the folder instead"
+        );
     }
 
     #[test]

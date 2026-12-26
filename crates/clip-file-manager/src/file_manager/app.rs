@@ -780,14 +780,9 @@ impl FileManagerApp {
         })
     }
 
-    fn request_app_close(&mut self, ctx: &egui::Context) {
-        if self.viewers.active() && !self.viewers.request_close() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            return;
-        }
-        // Search maintenance defers through Service::allow_close below so an
-        // accepted close completes after its write, rather than being discarded.
-        if self.browser.edit_busy()
+    fn file_operations_pending(&self) -> bool {
+        self.browser.edit_busy()
+            || self.browser.drives.submitting()
             || self.browser.transfers.busy()
             || self.browser.constellation.writing_pack()
             || self.browser.bookmarks.busy()
@@ -798,7 +793,16 @@ impl FileManagerApp {
             || self.browser.photo_globe.writes_pending()
             || self.browser.shelf.sending()
             || self.native.as_ref().is_some_and(|native| native.busy())
-        {
+    }
+
+    fn request_app_close(&mut self, ctx: &egui::Context) {
+        if self.viewers.active() && !self.viewers.request_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
+        // Search maintenance defers through Service::allow_close below so an
+        // accepted close completes after its write, rather than being discarded.
+        if self.file_operations_pending() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.browser.edits.report = Some(super::edits::EditReport {
                 text: "Wait for the file operation to finish before closing.".into(),
