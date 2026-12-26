@@ -38,8 +38,8 @@ def request(env, payload):
     return reply['Drives']
 
 
-def status(env):
-    return request(env, {'Status': {'offset': 0}})['Status']
+def status(env, offset=0):
+    return request(env, {'Status': {'offset': offset}})['Status']
 
 
 def completed(env, reply, expected_state='complete', *, timeout_seconds=20):
@@ -188,7 +188,7 @@ def cancel_review(session, shot):
 
 
 def dismiss_completion_notice(session, shot, title):
-    session.observe(shot, [title])
+    session.observe(shot, [title], timeout_seconds=60)
     point = session.word(shot, 'Dismiss', required=False) or session.word(shot, 'Dismiss', tree=True, required=False)
     if point is None:
         # The status dock height follows its message. Its action stays at the
@@ -345,10 +345,71 @@ def choose_partition_backup(session, label, *, mount_label=None, kind="Image"):
 
 def open_drive_jobs(session, jobs):
     session.observe(jobs, ['Mounts'])
-    x, y = session.word(jobs, 'Mounts', tree=True)
-    label = caption(session, jobs, (x + 90, y - 8, x + 138, y + 9))
-    assert label in {'jobs', 'lobs'}, (jobs, label)
-    session.click(x + 113, y)
+    x, y = (session.word(jobs, 'Jobs...', tree=True, required=False)
+            or session.word(jobs, 'Jobs…', tree=True, required=False)
+            or word_position(session, jobs, 'Jobs', tree=True))
+    assert x < 330, (jobs, 'missing sidebar Jobs button')
+    session.click(x + 8, y)
+
+
+def exercise_backup_recovery(session, root, restart):
+    env = session.env
+    session.observe('ready', ['Portable test drive'])
+    initial = status(env)
+    config = initial['config'] | {'backup_directory': str(root / 'backups')}
+    completed(env, request(env, {'Configure': {'config': config}}))
+    backup = {'Backup': {'drive': initial['drives'][0]['id'], 'kind': 'Files', 'restore_mounted': False}}
+    completed(env, request(env, backup))
+    original = Path(status(env)['backups'][0]['path'])
+    pointer = original.parent / 'current-files.json'
+    retained = root / 'saved-pointer'
+    pointer.rename(retained)
+    pointer.mkdir()  # Block atomic publication after the new version is prepared.
+    (root / 'portable/readme.txt').write_text('prepared version')
+    completed(env, request(env, backup), 'failed')
+    restart(abrupt=True)
+    wait_for(lambda: status(env)['recovery'], 'blocked publication after restart')
+    recovery, = status(env)['recovery']
+    prepared = Path(recovery['artifact'])
+    assert (prepared / 'readme.txt').read_text() == 'prepared version'
+    open_drive_jobs(session, 'recovery-ready')
+    session.observe('backup-recovery', ['Prepared backup needs recovery', 'Retained data'])
+    session.key('Escape')
+    pointer.rmdir()
+    retained.rename(pointer)
+    restart(abrupt=True)
+    wait_for(lambda: not status(env)['recovery'] and len(status(env)['backups']) == 2,
+             'automatic publication after restoring access')
+    assert json.loads(pointer.read_text())['id'] == recovery['id']
+    assert (original / 'readme.txt').read_text() == 'original portable contents\n'
+    assert (prepared / 'readme.txt').read_text() == 'prepared version'
+
+
+def exercise_job_pages(session, root):
+    env = session.env
+    session.observe('ready', ['Portable test drive'])
+    for number in range(101):
+        for folder in ['portable', 'local']:
+            (root / folder / f'report{number:03}.txt').write_text(folder)
+    completed(env, request(env, {'Pair': {'drive': status(env)['drives'][0]['id'],
+              'relative': '', 'local': str(root / 'local')}}), timeout_seconds=60)
+    first = status(env)
+    assert len(first['conflicts']) == 100 and first['next_offset'] == 100
+    older, = status(env, 100)['conflicts']
+    assert older['complete'] and not older['resolved']
+    open_drive_jobs(session, 'pages-ready')
+    session.observe('jobs-first', ['Next page', 'Page 1'])
+    click_word(session, 'jobs-first', 'Next', tree=True)
+    session.observe('jobs-older', ['Page 2', older['path'], 'keep variants'])
+    click_word(session, 'jobs-older', 'Acknowledge', tree=True)
+    wait_for(lambda: status(env, 100)['conflicts'][0]['resolved'], 'older conflict acknowledgement')
+    assert all(not item['resolved'] for item in status(env)['conflicts'])
+    for folder in ['portable', 'local']:
+        for variant in ['portable', 'local']:
+            assert (root / folder / older[variant]).read_text() == variant
+    session.observe('jobs-resolved', ['Page 2', 'Previous page'])
+    click_word(session, 'jobs-resolved', 'Previous', tree=True)
+    session.observe('jobs-returned', ['Page 1', 'Next page', 'keep variants'])
 
 
 def exercise_backup_progress(session, root):
@@ -829,7 +890,7 @@ def exercise(session, root):
         ('drive-confirm-ocr.png', (105, 270, 225, 325)),
         ('drive-dialog-buttons-ocr.png', (105, 230, 305, 380)),
         ('drive-catalog-menu-ocr.png', (305, 670, 475, 770)),
-        ('drive-status-ocr.png', (100, 440, 1184, 535)),
+        ('drive-status-ocr.png', (675, 560, 1184, 736)),
     ]
     portable, local, backups = root / 'portable', root / 'local', root / 'backups'
     try:
@@ -925,8 +986,7 @@ def exercise(session, root):
                 assert (folder / conflict['portable']).read_text() == 'offline portable edit\n'
                 assert (folder / conflict['local']).read_text() == 'offline RAM edit\n'
         dismiss_completion_notice(session, 'reconnected', 'Drive sync conflict')
-        session.observe('conflict-jobs', ['Jobs'])
-        click_word(session, 'conflict-jobs', 'Jobs', tree=True)
+        open_drive_jobs(session, 'conflict-jobs')
         session.observe('conflict-review', ['Drive operations and conflicts', 'Conflict', 'preserved'])
         session.key('Escape')
         assert not (Path(env['XDG_DATA_HOME']) / 'little-screen-clip/search/index.sqlite').exists()
@@ -1339,6 +1399,10 @@ def main():
     scenarios = {
         'backup-review-only': (exercise_backup_review,
             'Backup review: lazy selection, cancellation, file backup publication and image review'),
+        'backup-recovery-only': (lambda session, root: exercise_backup_recovery(session, root, fixture['restart']),
+            'Retained backup publication and automatic recovery across abrupt restarts'),
+        'job-pages-only': (exercise_job_pages,
+            'Review and acknowledge an older conflict without affecting current conflicts'),
         'backup-progress-only': (exercise_backup_progress,
             'Live file-backup progress, cancellation with retained staging, and verified retry'),
         'image-progress-only': (exercise_image_progress,
