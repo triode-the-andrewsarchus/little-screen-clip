@@ -62,7 +62,7 @@ impl Stack {
     pub(in super::super) fn coated(&self) -> bool {
         self.count > 0
     }
-    pub(in super::super) fn to_layers(&self) -> [Layer; 6] {
+    pub(in super::super) fn to_layers(self) -> [Layer; 6] {
         std::array::from_fn(|i| {
             if i < self.count {
                 let [n, thickness_nm] = self.layers[i];

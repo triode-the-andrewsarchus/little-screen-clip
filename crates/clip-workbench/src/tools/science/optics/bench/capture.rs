@@ -293,8 +293,8 @@ impl Capture {
                     let row = &result.preview.pixels[y * w as usize..][..w as usize];
                     let mut acc = [0.0_f32; 3];
                     for p in row {
-                        for c in 0..3 {
-                            acc[c] += p.i[c].max(0.0);
+                        for (sum, intensity) in acc.iter_mut().zip(p.i) {
+                            *sum += intensity.max(0.0);
                         }
                     }
                     acc.map(|v| v * inv_w)

@@ -12,6 +12,15 @@ struct RouteHit {
 
 type LayerRoutes = BTreeMap<u64, RouteHit>;
 
+// Every sampled vertex has the same depth layers. Keep the four corners in
+// mesh order, including missing hits along the edge of a route.
+fn route_corners(
+    vertices: [&[LayerRoutes]; 4],
+    route: u64,
+) -> impl Iterator<Item = [Option<&RouteHit>; 4]> + Clone {
+    (0..vertices[0].len()).map(move |layer| vertices.map(|v| v[layer].get(&route)))
+}
+
 impl Target<'_> {
     pub(super) fn pilot_routes(&self, obj: V, pupil: V, nm: f64) -> Vec<Landing> {
         let mut routes = LayerRoutes::new();
@@ -212,15 +221,12 @@ impl Target<'_> {
                 if cell_routes.is_empty() {
                     continue;
                 }
+                let vertices = corners_q.map(|q| cache[&q].as_slice());
+                let midpoint = &cache[&mid_q];
                 'check: for route in cell_routes {
-                    for l in 0..self.layers {
-                        let get = |q: (usize, usize)| {
-                            cache[&q][l]
-                                .get(&route)
-                                .map_or(Landing::default(), |h| h.point)
-                        };
-                        let corners = corners_q.map(get);
-                        let mid = get(mid_q);
+                    for (hits, layer) in route_corners(vertices, route).zip(midpoint) {
+                        let corners = hits.map(|hit| hit.map_or(Landing::default(), |h| h.point));
+                        let mid = layer.get(&route).map_or(Landing::default(), |h| h.point);
                         if needs_subdivision(&corners, mid, self.tol_px) {
                             split = true;
                             break 'check;
@@ -265,9 +271,10 @@ impl Target<'_> {
                 ];
                 let mut has_route = false;
                 let mut cell_corners = Vec::with_capacity(self.layers);
-                for l in 0..self.layers {
-                    let row = corners_q.map(|q| {
-                        cache[&q][l].get(&route).map_or(Landing::default(), |h| {
+                let layers = route_corners(corners_q.map(|q| cache[&q].as_slice()), route);
+                for hits in layers.clone() {
+                    let row = hits.map(|hit| {
+                        hit.map_or(Landing::default(), |h| {
                             has_route = true;
                             let mut pt = h.point;
                             pt.weight = pt.weight.map(|w| w * power as f32);
@@ -285,11 +292,9 @@ impl Target<'_> {
                 let n_slides = slides_meta.as_ref().map_or(0, Vec::len);
                 let mut cell_slides = Vec::with_capacity(n_slides * self.layers);
                 for s_idx in 0..n_slides {
-                    for l in 0..self.layers {
-                        let row = corners_q.map(|q| {
-                            cache[&q][l]
-                                .get(&route)
-                                .and_then(|h| h.slides.get(s_idx))
+                    for hits in layers.clone() {
+                        let row = hits.map(|hit| {
+                            hit.and_then(|h| h.slides.get(s_idx))
                                 .map_or(Landing::default(), |s| self.slide_position(s.0))
                         });
                         cell_slides.push(row);

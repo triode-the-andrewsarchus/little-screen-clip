@@ -502,7 +502,7 @@ fn fill_invalid_with_mean(corners: &mut [Landing; 4]) {
 fn finalize_layer_extrapolation<'a>(
     items: impl Iterator<Item = ([f32; 2], usize, usize, usize, &'a mut [Landing; 4])>,
 ) {
-    let mut collected: Vec<([f32; 2], usize, usize, usize, &mut [Landing; 4])> = items.collect();
+    let mut collected: Vec<_> = items.collect();
     let mut frames: Vec<([f32; 2], AffineFrame)> = Vec::new();
     for (center, _, _, span, corners) in &collected {
         if let Some(frame) = AffineFrame::from_corners(corners, *span) {

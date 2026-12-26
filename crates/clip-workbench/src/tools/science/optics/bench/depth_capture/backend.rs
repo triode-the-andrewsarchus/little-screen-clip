@@ -440,7 +440,8 @@ fn fill(field: Map, inferred: &Map) -> std::result::Result<Map, String> {
         .iter()
         .enumerate()
         .step_by(step)
-        .filter_map(|(i, &[z, c])| (c > 0.).then(|| (at(i), z)))
+        .filter(|(_, sample)| sample[1] > 0.)
+        .map(|(i, &[z, _])| (at(i), z))
         .collect::<Vec<_>>();
     if pairs.len() < 16 {
         return Ok(field);

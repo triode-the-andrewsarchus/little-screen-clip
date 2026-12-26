@@ -20,9 +20,7 @@ fn dir_table() -> &'static [[u32; 32]; DIMS] {
     static TABLE: OnceLock<[[u32; 32]; DIMS]> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut out = [[0u32; 32]; DIMS];
-        for k in 0..32 {
-            out[0][k] = 1u32 << (31 - k);
-        }
+        out[0] = std::array::from_fn(|k| 1u32 << (31 - k));
         let specs: [(usize, u32, &[u32]); 4] = [
             (1, 0, &[1]),
             (2, 1, &[1, 3]),

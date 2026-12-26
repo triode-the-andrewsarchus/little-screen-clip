@@ -96,17 +96,18 @@ pub(in super::super::super) fn paint(
         return Err(err);
     }
 
-    let batches: Arc<Vec<Arc<Vec<GlowSegment>>>> = Arc::new(
-        state
+    let frame = GlowFrame {
+        batches: state
             .batches
             .iter()
             .filter(|b| !b.segments.is_empty())
             .map(|b| Arc::clone(&b.segments))
             .collect(),
-    );
-    let epoch = state.epoch;
-    let scale_pt = scale_pt as f32;
-    let exposure = sanitize_exposure(exposure);
+        epoch: state.epoch,
+        center,
+        scale_pt: scale_pt as f32,
+        exposure: sanitize_exposure(exposure),
+    };
     let ctx = painter.ctx().clone();
     painter.add(egui::PaintCallback {
         rect,
@@ -126,9 +127,7 @@ pub(in super::super::super) fn paint(
                 return;
             }
             // SAFETY: egui_glow invokes this callback with its matching context current.
-            if let Err(err) =
-                unsafe { r.draw(gl, &info, &batches, epoch, center, scale_pt, exposure) }
-            {
+            if let Err(err) = unsafe { r.draw(gl, &info, &frame) } {
                 tracing::warn!(%err, "Glow GPU pass failed, falling back to SIMD");
                 r.error = Some(err);
                 ctx.request_repaint();
@@ -306,6 +305,14 @@ impl TargetTex {
     }
 }
 
+struct GlowFrame {
+    batches: Vec<Arc<Vec<GlowSegment>>>,
+    epoch: u64,
+    center: [f32; 2],
+    scale_pt: f32,
+    exposure: f32,
+}
+
 struct VboBatch {
     ptr: usize,
     vbo: glow::Buffer,
@@ -323,18 +330,8 @@ impl Renderer {
         &mut self,
         gl: &glow::Context,
         info: &egui::PaintCallbackInfo,
-        batches: &[Arc<Vec<GlowSegment>>],
-        epoch: u64,
-        center: [f32; 2],
-        scale_pt: f32,
-        exposure: f32,
+        frame: &GlowFrame,
     ) -> Result<(), String> {
-        let vp = info.viewport_in_pixels();
-        let w = vp.width_px.max(1);
-        let h = vp.height_px.max(1);
-        let ppp = info.pixels_per_point.max(0.5);
-        let scale_px = scale_pt * ppp;
-
         // SAFETY: callback runs on owning GL context. Backup restores all GL state on exit.
         unsafe {
             let backup = GlStateBackup::save(gl);
@@ -342,9 +339,7 @@ impl Renderer {
                 Some(r) => r,
                 slot => slot.insert(Resources::new(gl)?),
             };
-            let result = res.render(
-                gl, info, w, h, ppp, center, scale_px, exposure, epoch, batches,
-            );
+            let result = res.render(gl, info, frame);
             backup.restore(gl);
             result
         }
@@ -559,29 +554,28 @@ impl Resources {
         Ok(())
     }
 
-    #[expect(clippy::too_many_arguments)]
     unsafe fn render(
         &mut self,
         gl: &glow::Context,
         info: &egui::PaintCallbackInfo,
-        w: i32,
-        h: i32,
-        ppp: f32,
-        center: [f32; 2],
-        scale_px: f32,
-        exposure: f32,
-        epoch: u64,
-        batches: &[Arc<Vec<GlowSegment>>],
+        frame: &GlowFrame,
     ) -> Result<(), String> {
+        let vp = info.viewport_in_pixels();
+        let w = vp.width_px.max(1);
+        let h = vp.height_px.max(1);
+        let ppp = info.pixels_per_point.max(0.5);
+        let scale_px = frame.scale_pt * ppp;
+        let center = frame.center;
+        let exposure = frame.exposure;
         let prev_fbo;
         // SAFETY: GL context is current and state is backed up by caller.
         unsafe {
             prev_fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             self.ensure_targets(gl, w, h)?;
-            self.sync_vbos(gl, epoch, batches)?;
+            self.sync_vbos(gl, frame.epoch, &frame.batches)?;
 
             let key = CacheKey {
-                epoch,
+                epoch: frame.epoch,
                 center_x: center[0].to_bits(),
                 center_y: center[1].to_bits(),
                 scale: scale_px.to_bits(),
@@ -673,7 +667,6 @@ impl Resources {
 
             // Final composite + filmic tone map additively onto egui target FBO.
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, prev_fbo);
-            let vp = info.viewport_in_pixels();
             let clip = info.clip_rect_in_pixels();
             gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
             gl.enable(glow::SCISSOR_TEST);

@@ -366,8 +366,6 @@ impl Key {
         &self,
         ctx: &egui::Context,
         cache: Arc<Cache>,
-        quality: Quality,
-        batch: Option<BatchSpec>,
         existing_accum: Option<Accumulation>,
         map: Option<Arc<Map>>,
         depth: Option<Arc<clip_optics::depth::Map>>,
@@ -384,6 +382,8 @@ impl Key {
         };
         let progress = pass.progress.clone();
         let stage = pass.stage;
+        let quality = pass.quality;
+        let batch = pass.batch;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
             let input = cache.input(map.as_deref(), depth.as_deref());
             let accum = if let Some(batch_spec) = batch {
@@ -553,6 +553,8 @@ enum Compare {
 }
 
 struct Pass {
+    quality: Quality,
+    batch: Option<BatchSpec>,
     keeps_coarse: bool,
     stage: Stage,
     progress: Arc<Progress>,
@@ -857,21 +859,14 @@ impl Preview {
                 None
             };
             let pass = Pass {
+                quality,
+                batch,
                 keeps_coarse: stage == Stage::Coarse
                     || existing_accum.as_ref().is_some_and(|a| a.coarse.is_some()),
                 stage,
                 progress,
             };
-            let task = key.render(
-                ui.ctx(),
-                cache,
-                quality,
-                batch,
-                existing_accum,
-                map,
-                depth,
-                &pass,
-            );
+            let task = key.render(ui.ctx(), cache, existing_accum, map, depth, &pass);
             self.task = Some(AsyncSlot::new(pass, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }

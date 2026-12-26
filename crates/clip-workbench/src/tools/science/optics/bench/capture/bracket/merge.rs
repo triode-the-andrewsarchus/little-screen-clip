@@ -60,7 +60,7 @@ pub(super) fn run(
             if cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".to_owned());
             }
-            for (x, (out, flag)) in row.chunks_exact_mut(3).zip(mask).enumerate() {
+            for (x, (out, flag)) in row.as_chunks_mut::<3>().0.iter_mut().zip(mask).enumerate() {
                 let mut readings = [None; LIMIT];
                 for (reading, exposure) in readings.iter_mut().zip(&exposures) {
                     *reading = exposure.at(x as f64, y as f64);
