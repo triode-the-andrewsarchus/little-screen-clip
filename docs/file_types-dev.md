@@ -231,6 +231,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] `<head>` metadata (`<meta>` tags, Open Graph, Twitter Cards, canonical URL)
       - [ ] Embedded JSON-LD structured data (`<script type="application/ld+json">`)
     - [x] `.md`, `.markdown` — Markdown syntax highlighting
+      - [x] [Markdown and Hugo reading view](Studios/documents-user.md#markdown) — native tables, task lists, callouts, details, tabs, spoilers, figures and a subset of HTML and inline styles. No template or script execution.
+      - [x] Heading links and Back — `little-clip-render` retains original source ranges through shortcode expansion. The shared text studio tracks a source byte across Rendered and Source. Each host opens linked files through its own viewer lifecycle.
+      - [x] Local images — `little-clip-core::markdown_assets` resolves document and Hugo resource paths. The studio bounds concurrent thumbnails and rechecks host permissions on cache hits. Hover excerpts and display cards stay passive.
       - [x] Front matter parsing (YAML `---`, TOML `+++`, JSON `;;;` / `{...}`) — shared bounded metadata with diagnostics and large/small Markdown presentation
       - [x] Embedded LaTeX math blocks (`$...$`, `$$...$$`) — native bounded rendering, text baselines, transparent theme colors and diagnostics in both previews
       - [x] Inline diagram block rendering (Kroki-compatible language families; bounded local rendering and visible compatibility limits)

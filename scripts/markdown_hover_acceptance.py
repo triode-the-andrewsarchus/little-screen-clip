@@ -20,8 +20,9 @@ def exercise(session, root):
     before = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.glob("*.md")}
     session.observe("01-documents", ["a-document.md", "b-diagram.md", "c-unfinished.md"])
     _, y = session.word("01-documents", "a-document.md")
-    # The private runner fixes the client at 1280x800, with the full-width
-    # minimap from x=424 to 1168 and no front-matter panel for these fixtures.
+    # The default Shelf can cover the last preview row. Close it before hovering.
+    x, shelf_y = session.word("01-documents", "Shelf")
+    session.click(x + 10, shelf_y)
     hover_observation(session, "02-beginning", 426, y + 42, ["Markdown", "Beginning", "first section"], forbidden=["Preparing", "unavailable"])
     hover_observation(session, "03-destination", 1156, y + 42, ["Markdown", "Final destination", "last section"], forbidden=["Preparing", "unavailable"])
     _, diagram_y = session.word("01-documents", "b-diagram.md")
