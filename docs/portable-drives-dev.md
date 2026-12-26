@@ -1366,20 +1366,37 @@ Real Btrfs tests changed 4 KiB in an 8 MiB file and an 8 MiB partition image. Ea
 
 An isolated KVM guest now passes native FAT32, exFAT and kernel NTFS3 sync, file-backup, catalog, timestamp, conflict and filename checks. Literal directory-entry checks caught silent filename normalization; the backend now refuses ambiguous NTFS3 colon paths and FAT32/exFAT trailing-dot/space paths while retaining originals. Whole-volume loop fixtures exercise filesystem-UUID fallback. Real guest GPT partition imaging now passes authorized/denied access, busy-source refusal, full-device hashes, read-only image mounts, retained earlier versions and source mount restoration. Desktop password-agent interaction, ntfs-3g and alternate mount options remain separate checks. No attached user partition was used. Source filesystems need no Btrfs, ZFS or Git metadata.
 
-The complete workspace run passed **3,328 tests** across 50 suites, with 39 intentionally ignored host/fixture tests, using:
+Run the workspace checks from the repository root. Keep test parallelism low
+when shared preview queues or native helpers are under load. For a failure
+in a worker test, retry that suite with one test thread and compare with the
+same toolchain on the target revision.
 
 ```sh
 cargo test -j 2 --workspace -- --test-threads=2
 cargo fmt --check
 cargo clippy -j 2 --workspace --all-targets -- -D warnings
+python3 scripts/test_build_docs.py
+python3 scripts/build_docs.py
 ```
 
-Use bounded test parallelism: the default test-thread count on this host saturated the existing shared studio preview queues and produced `QueueFull` failures. All 843 studio tests passed with two test threads. The three explicit drive fixture tests (Btrfs, FUSE and million-file catalogs) also passed separately. The final FUSE test includes rejecting a backup provider that points back at the serving catalog.
+## Ownership and integration
 
-## Architecture audit
+- The daemon retains the storage coordinator and owns accepted operations.
+  The `clip-drives` crate uses core and storage libraries. It has no desktop
+  or egui dependency. Core owns the shared protocol, configuration and file
+  guards. Search consumes the published exclusion policy.
+- Files owns menus, dialogs and asynchronous IPC. The Jobs window follows
+  page offsets independently of the live sidebar. The daemon resolves all
+  enrolled pairs before ejecting a known partition. Files cannot infer the
+  absence of sync work from one status page.
+- The sidebar combines scanner entries with a separate snapshot of RAM
+  sessions, saved catalogs and additional partitions. Rebuild that snapshot
+  after discovery or status changes. Keep popup identities tied to the
+  underlying device or record when rendering visible rows.
+- Drive dialogs use the shared `clip-ui` modal frame, header, button roles
+  and active theme. The `files-drive-jobs` guide runs this same window on an
+  in-memory conflict. It never starts the IPC worker or polls the daemon.
 
-The backend depends on core and storage/runtime libraries, without egui or application-state dependencies. Core carries configuration/protocol models and existing guarded file primitives; the daemon owns the coordinator, Files owns menus/dialogs, and search consumes exclusion policy without owning drive state.
-
-Compared with the pre-feature baseline, whole-repository duplication fell from 7.30% to 7.24%, average measured complexity changed from 3.44 to 3.47, maximum complexity stayed at 274, and dependency-cycle count stayed at 143. The checker still classifies the branch as a regression because it counts eight additional clone groups and flags the new guarded storage state machines. This is recorded rather than suppressed.
-
-The review removed duplicated operation completion/progress/version checks, shared partition unmounting, reused scan observations for backup entries, split dialogs from menus, simplified positional streaming copies, and separated scan collection/descent from budget accounting (scanner complexity fell from 52 to 28). Remaining short similarities are entity construction, SQLite/FUSE adapters, guarded installation contracts and test fixtures; the backup/sync/publication branches retain their explicit error, identity, cancellation and durability checks. Existing browser action/context dispatch gained the required drive-policy action. Further generic builders or wrappers would obscure these contracts without removing a second implementation.
+See the [completion audit](portable-drive-completion-audit-dev.md) for test
+results and the limits of the fixtures. Measurements in the historical
+implementation record refer to the pre-rebase workspace.

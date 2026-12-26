@@ -16,7 +16,7 @@ import io
 from PIL import Image
 
 from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, preserve_file_clipboard,
+    _OCR_TIMEOUT, application_arguments, media_fixture_directory, preserve_file_clipboard,
     run_application_acceptance, wait_for,
 )
 from file_manager_search_controls_acceptance import type_text
@@ -66,31 +66,39 @@ def right_click(session, shot, word, *, tree=False, last=False):
     private.run_checked([str(session.pointer), 'right-click', *map(str, session.logical_size), str(x + 5), str(y)], env=session.env)
 
 
+def button_text(session, image, word, scale, mode, tree=None):
+    data = private.run_checked([
+        'tesseract', str(image), 'stdout', '--psm', mode,
+        '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0',
+    ], env=session.env, timeout=_OCR_TIMEOUT)
+    for item in csv.DictReader(io.StringIO(data), delimiter='\t', quoting=csv.QUOTE_NONE):
+        x = int(item['left']) // scale
+        if tree is not None and (x < 330) != tree:
+            continue
+        if item['text'].strip().strip('()[]{}|').rstrip('.…:;').lower() == word.lower():
+            return x + 5, (int(item['top']) + int(item['height']) // 2) // scale
+    return None
+
+
 def word_position(session, shot, word, *, tree=False):
-    position = session.word(shot, word, tree=tree, required=False) or session.word(shot, word, tree=not tree, required=False)
-    if position is None:
-        data = private.run_checked(['tesseract', str(session.output / (shot + '-ocr.png')), 'stdout', '--psm', '11', '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0'], env=session.env)
-        for item in csv.DictReader(io.StringIO(data), delimiter='\t', quoting=csv.QUOTE_NONE):
-            x = int(item['left']) // 3
-            if (x < 330) == tree and item['text'].strip().rstrip('.…:;').lower() == word.lower():
-                position = (x + 5, (int(item['top']) + int(item['height']) // 2) // 3)
-                break
-    if position is None:
-        # Rounded small buttons can disappear in full-window segmentation.
-        for bounds in [(120, 247, 193, 274), (114, 332, 193, 359), (105, 270, 225, 325), (105, 320, 240, 400), (105, 390, 300, 670), (820, 505, 888, 520), (1030, 440, 1184, 526)]:
-            crop = session.output / 'drive-button.png'
-            with Image.open(session.output / (shot + '.png')) as screen:
-                region = screen.crop(bounds)
-                region.resize((region.width * 6, region.height * 6)).save(crop)
-            data = private.run_checked(['tesseract', str(crop), 'stdout', '--psm', '6', '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0'], env=session.env)
-            for item in csv.DictReader(io.StringIO(data), delimiter='\t', quoting=csv.QUOTE_NONE):
-                if item['text'].strip().strip('()[]{}|').rstrip('.…:;').lower() == word.lower():
-                    position = (bounds[0] + int(item['left']) // 6 + 5, bounds[1] + (int(item['top']) + int(item['height']) // 2) // 6)
-                    break
-            if position:
-                break
-    assert position, (shot, word)
-    return position
+    for side in (tree, not tree):
+        if position := session.word(shot, word, tree=side, required=False):
+            return position
+    if position := button_text(session, session.output / (shot + '-ocr.png'), word, 3, '11', tree):
+        return position
+    # Segment the modal separately when a filled action blends into the page.
+    regions = [(105, 70, 645, 712), (120, 247, 193, 274), (114, 332, 193, 359),
+               (105, 270, 225, 325), (105, 320, 240, 400), (105, 390, 300, 670),
+               (820, 505, 888, 520), (1030, 440, 1184, 526)]
+    crop = session.output / 'drive-button.png'
+    with Image.open(session.output / (shot + '.png')) as screen:
+        for bounds in regions:
+            region = screen.crop(bounds)
+            scale = 3 if region.width > 300 else 6
+            region.resize((region.width * scale, region.height * scale)).save(crop)
+            if point := button_text(session, crop, word, scale, '6'):
+                return bounds[0] + point[0], bounds[1] + point[1]
+    raise AssertionError((shot, word))
 
 
 def click_word(session, shot, word, *, tree=False):
@@ -115,8 +123,11 @@ def drive_menu(session, label, *, mount_label=None):
     if mount_label and 'portabletestdrive' not in ''.join(visible.lower().split()):
         target = mount_label
     right_click(session, shot, target, tree=True, last=True)
-    # Let Files process the secondary click at its original position.
-    session.observe(label, ['Back up partition', 'Keep in sync', 'Contents catalog'], preserve_pointer=True)
+    # Keep the pointer on the row while Files processes the secondary click.
+    # A full fallback OCR pass can take longer than the normal observation
+    # deadline on a busy builder. Allow a second frame without clicking again.
+    session.observe(label, ['Back up partition', 'Keep in sync', 'Contents catalog'],
+                    preserve_pointer=True, timeout_seconds=90)
 
 
 def caption(session, shot, bounds):
@@ -164,26 +175,7 @@ def click_status_action(session, shot, label):
 
 
 def cancel_review(session, shot):
-    # Verify the bordered button's interior instead of accepting its frame as text.
-    point = session.word(shot, 'Start', tree=True, required=False) or session.word(shot, 'Start', required=False)
-    if point is None:
-        # Full-window OCR can omit small bordered buttons. The private fixture's
-        # settings region retains them; verify Cancel below before clicking.
-        bounds = (100, 145, 660, 690)
-        controls = session.output / (shot + '-backup-controls.png')
-        with Image.open(session.output / (shot + '.png')) as screen:
-            region = screen.crop(bounds)
-            region.resize((region.width * 3, region.height * 3)).save(controls)
-        data = private.run_checked(['tesseract', str(controls), 'stdout', '--psm', '6', '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0'], env=session.env)
-        for item in csv.DictReader(io.StringIO(data), delimiter='\t', quoting=csv.QUOTE_NONE):
-            if item['text'].strip().strip('|[]').lower() == 'start':
-                point = (bounds[0] + int(item['left']) // 3, bounds[1] + (int(item['top']) + int(item['height']) // 2) // 3)
-                break
-    if point is None:
-        raise RuntimeError(f'{shot}: no verified Start button')
-    x, y = point
-    assert caption(session, shot, (x - 3, y + 43, x + 54, y + 68)) == 'cancel'
-    session.click(x + 20, y + 54)
+    click_word(session, shot, 'Cancel', tree=True)
     session.observe(shot + '-closed', ['Mounts'])
 
 
@@ -929,7 +921,7 @@ def exercise(session, root):
         session.address(portable)
         session.observe('portable-folder', ['many', 'readme.txt'])
         right_click(session, 'portable-folder', 'many')
-        session.observe('folder-menu', ['Catalog / indexing'], preserve_pointer=True)
+        session.observe('folder-menu', ['Catalog / indexing'], preserve_pointer=True, timeout_seconds=90)
         click_word(session, 'folder-menu', 'Catalog')
         session.observe('folder-policy', ['Include metadata', 'Allow explicitly configured'])
         click_word(session, 'folder-policy', 'Include')

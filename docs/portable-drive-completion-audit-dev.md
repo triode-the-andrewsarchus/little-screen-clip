@@ -92,6 +92,64 @@ These checks cover the identified merge issues. They do not extend the
 earlier measurements to an uncapped million-entry database or establish
 coverage of every hardware interruption and authorization failure.
 
+## Architecture review after the merge checks
+
+The comparison uses the requested target `d020cc0af` and the review starting
+point `b1f8d7238`. Older percentages below describe different workspaces.
+
+| Repository measurement | Target | Before review | After review |
+| --- | ---: | ---: | ---: |
+| Duplicated lines | 5.07% | 4.85% | 4.85% |
+| Clone groups | 4,676 | 4,809 | 4,807 |
+| Mean cyclomatic complexity | 3.58 | 3.60 | 3.60 |
+| Maximum cyclomatic complexity | 274 | 274 | 274 |
+
+The checker still reports a regression. Of the added fragments in the initial
+comparison, 95 were in the vendored FUSE library. The review consolidated
+repeated preparation failures in the storage coordinator and removed the
+second implementation of the saved catalog menu. All 44 clone reports in
+the comparison with the review starting point matched an existing pair of
+files with the same line and token counts. The last comparison reported no
+new complexity hotspots. Publication and synchronization remain the most
+complex storage paths. Keep their identity checks, cancellation boundaries
+and durability ordering explicit when changing them.
+
+The two cycle reports added by the branch were single Python methods in the
+test harness. One called a temporary directory's cleanup method and the
+other closes the QMP reader and socket. The admission fixture now registers
+cleanup as each resource is acquired. Neither report describes recursion
+between components.
+
+Files now waits for local submissions to reach a reply before closing.
+Accepted operations continue under the daemon. Eject uses the full daemon
+inventory even when the relevant pair lies beyond the first status page.
+Regression tests also cover nested drive roots, expiring sidebar entries
+and stable conflict actions. The interactive example in the
+[portable drives guide](File%20Manager/portable-drives-user.md) uses a
+private in-memory conflict.
+
+### Verification after the architecture review
+
+The private desktop passed 58 observations in each theme. A separate Dark
+run exercised the second page of conflicts. All 341 active service tests,
+14 real FUSE catalog tests, three daemon drive tests and both admission
+tests passed. The offline RAM restart test now waits for the kernel watch
+before the edit and for rediscovery before checking routine scans. It
+passed three consecutive runs with those checks.
+
+The 24 focused Files tests, 58 shared UI tests and ten Files integration
+tests passed. The full Files library run had 1,059 passes, two office
+preview timeouts and 40 ignored tests. Both previews passed in isolation.
+The diagram suite passed with the Java runtime limited to two processors
+after a timeout under load. The workspace Clippy run and targeted checks
+together reproduced the same 18 diagnostics in unchanged optics and
+geography code.
+
+The site built 69 guides, 189 screens and 177 strip pages. On this loaded
+host the unrelated orbital viewer exceeded the 15-second render deadline.
+The successful build used a local 60-second deadline with the original
+sandbox and fixtures.
+
 ## Historical implementation record
 
 The following ledger and checkpoints describe the original branch. Commit
