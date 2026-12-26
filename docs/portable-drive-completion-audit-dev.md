@@ -1,8 +1,53 @@
 # Portable-drive completion audit
 
-The accepted plan remains the completion criterion. The previous goal turn made progress (implementation commits and test evidence), but did not prove every requirement. This audit treats unverified or incomplete items as unfinished. No item is marked complete solely because a broader test suite is green.
+## Rebase onto `d020cc0af`
 
-Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.toml` edits remain outside the task. Existing evidence is recorded in `docs/portable-drives.md`; further tests must match each requirement's scope. Host gates do not excuse independent implementation work.
+Files now applies indexing exclusions to recursive photo discovery, cached
+features, model input and photo GPS scans. Explicit reads remain available.
+Drive preferences share the current settings lock. Launcher shutdown retains
+the daemon while it drains accepted work. The packaging and IPC tests use
+owned subprocesses and wait for discovery before selecting a drive.
+
+The following checks use disposable media or owned directories.
+
+- Thirty native filesystem checks passed across FAT32, exFAT and NTFS3.
+  These cover conflict recovery, case aliases, catalog exclusions with full
+  sync and backup inclusion, source changes and guarded reads.
+- The daemon policy matrix passed all 77 available cases. Seven consumers
+  (Shelf summaries, image ordering, audio discovery, GPS locations, photo
+  traversal, feature caching and search extraction) verified exclusion and
+  re-enabling through literal, symbolic and bind paths on FAT32, exFAT and
+  NTFS3. FAT32 and exFAT also exercised case aliases. The default NTFS3
+  mount did not expose the uppercase alias.
+- Fourteen real FUSE tests passed. Native image coverage also checks time
+  precision and a surviving bind after covering the original image mount.
+  On FAT32, exFAT and NTFS3, the guest changed the backing of a live
+  read-only loop to a byte-identical image. Both a previously opened handle
+  and a new catalog open returned `ESTALE`. The guest paused its UDisks
+  monitor while replacing the image to keep the mount itself unchanged.
+- The private desktop exercised RAM eligibility, refusals at the capacity
+  and memory limits, and successful admission in both Light and Dark. It
+  also saved both flags unchanged for whole-drive and folder settings
+  beyond the first status page in Dark.
+- Five guest RAM cases covered admission limits, memory pressure, tmpfs
+  exhaustion, live helper loss and interrupted writeback. A separate gated
+  write recovered 262,144 acknowledged bytes and 10 stored bytes whose reply
+  was lost when the helper died. The writer observed a connection error.
+- An owned million-file tree took 9.18 seconds to create. Exclusion completed
+  in 6.82 ms. The capped scan recorded 1,000 entries in 77.48 ms with a
+  598,016-byte database and 19,788 KiB peak RSS. This measured bounded
+  traversal. The database held only the capped result.
+- Both Btrfs delta cases passed. The 8 MiB image retained 8,126,464 shared
+  bytes and 262,144 exclusive bytes after a small edit. Watch overflow and
+  fallback recovery passed on all three guest filesystems.
+
+## Historical implementation record
+
+The following ledger and checkpoints describe the original branch. Commit
+identifiers in this section refer to its history before the rebase. The cold
+NTFS3 `nocase` driver failure remains a separate compatibility limitation.
+
+Audit starting revision: `7202c4ec`. Personal `.cargo/config.toml` and `config.toml` edits remain outside the task. Existing evidence is recorded in `docs/portable-drives-dev.md`; further tests must match each requirement's scope. Host gates do not excuse independent implementation work.
 
 ## Concrete remaining acceptance targets
 
@@ -3203,7 +3248,7 @@ producing an empty successful file or activating a kernel pipe/device. Original
 file types remain available in the saved record, rather than being silently
 reported as ordinary source files. A real FIFO mode would select the kernel's
 pipe operations and bypass the catalog's payload callbacks; the primary kernel
-sources are linked in `docs/portable-drives.md`.
+sources are linked in `docs/portable-drives-dev.md`.
 
 Catalog scans now distinguish deliberately unread special-file payloads from
 missing metadata. A fully inventoried special entry does not make a metadata-only
@@ -3351,7 +3396,7 @@ access authority. Raw paths, sizes, modes/types and timestamp seconds/nanosecond
 remain unchanged. Modification-time storage resolution is a separate fact for
 verified kernel FAT, exFAT and NTFS3 mounts; unrecognized and FUSE drivers remain
 unknown. The descriptive precision field never loosens provider revision/hash
-checks. The driver sources are linked in `docs/portable-drives.md`.
+checks. The driver sources are linked in `docs/portable-drives-dev.md`.
 
 The shared scanner now owns depth-bounded frames, a 128-entry transactional batch,
 progress and the final coverage report. Catalog directory completion is written

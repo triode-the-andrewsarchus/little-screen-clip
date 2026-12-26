@@ -2,7 +2,7 @@
 
 Provide RAM mirrors, partition backups, automatic two-way folder synchronization, and mountable offline catalogs through the existing daemon and file manager. Source media must work as ordinary FAT32, exFAT, NTFS, or other supported filesystems. Btrfs optimizations belong entirely to the backup destination.
 
-Implementation branch: `feat/portable-drive-services`, created from local `main` at `bf6bf73e`. Preserve the pre-existing `.cargo/config.toml` and `config.toml` edits. This document records the implementation design and acceptance gates. Implementation and owned-fixture validation are on this branch; see [portable-drive operating notes](docs/portable-drives.md) for current behavior and evidence.
+Implementation branch: `feat/portable-drive-services`, created from local `main` at `bf6bf73e`. Preserve the pre-existing `.cargo/config.toml` and `config.toml` edits. This document records the implementation design and acceptance gates. Implementation and owned-fixture validation are on this branch; see [portable-drive operating notes](docs/portable-drives-dev.md) for current behavior and evidence.
 
 ## Agreed behavior
 

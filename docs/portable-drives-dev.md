@@ -11,6 +11,9 @@ python3 scripts/build_drive_tools.py --profile debug
 
 Keep `clip-drive-mount` beside `little-clipd`. Catalog mounts use FUSE and `fusermount3`; partition imaging and read-only image mounts use UDisks2 with the desktop's PolicyKit authentication agent. Btrfs destinations also need the `btrfs` utility. Ordinary file backups do not require Btrfs on either side.
 
+For everyday controls, see the [Files guide](File%20Manager/portable-drives-user.md).
+The [completion audit](portable-drive-completion-audit-dev.md) records native fixture coverage.
+
 ## RAM copies
 
 **Copy to RAM** is offered for drives with reported capacity below the configured limit, initially 4 GB. At admission, the daemon checks for at least 8 GB available RAM and sufficient bytes/inodes on the selected tmpfs filesystem. The limits use decimal bytes. A small partition on a larger physical drive does not satisfy the default drive-capacity limit.
@@ -110,6 +113,11 @@ file handles belong to the stopped view and can report an error; reopen the
 recovered path before editing. A successful export does not mean portable-media
 writeback completed. When the drive returns, normal conflict comparison still
 runs before writeback.
+
+A failed write can have an effect. The gated helper regression stops the helper
+after storage and before its FUSE response. The caller sees a connection error,
+while recovery includes both the confirmed prefix and the stored tail. Treat
+the last interrupted write as uncertain until inspection.
 
 Unsynchronized contents remain temporary: rebooting or losing tmpfs loses RAM-only data. Tmpfs can use swap. Legacy directory sessions remain recoverable, but must be saved/discarded before admitting another bounded session.
 
@@ -467,7 +475,7 @@ missing identities and inconsistent records remain protected for explicit
 recovery. Same-user loops pointing at an image do not, by themselves, prove which
 request created them. Restart recovery therefore does not adopt unidentified
 live mappings. The real two-boot acceptance evidence is recorded in the
-[completion audit](portable-drive-completion-audit.md#image-state-across-real-reboots).
+[completion audit](portable-drive-completion-audit-dev.md#image-state-across-real-reboots).
 
 ## Folder synchronization
 
@@ -563,7 +571,7 @@ Native FAT32, exFAT and NTFS acceptance now verifies the same pair after a safe
 eject and a change to both its device and mount paths. Offline edits merge using
 the saved baseline, including preserved timestamps. Attaching a cloned partition
 ID suspends queued writes until the ambiguity disappears; the pair then resumes
-automatically. See the [native reconnect evidence](portable-drive-completion-audit.md#native-reconnect-and-cloned-partition-checkpoint).
+automatically. See the [native reconnect evidence](portable-drive-completion-audit-dev.md#native-reconnect-and-cloned-partition-checkpoint).
 
 
 ## Offline catalogs and exclusions
@@ -1292,6 +1300,19 @@ clipctl drives prune DRIVE_ID
 clipctl drives cancel OPERATION_ID
 clipctl drives acknowledge CONFLICT_ID
 ```
+
+## Catalog image lifetimes
+
+A successful open keeps the image descriptor, its source revision and the
+recorded loop attachment. The catalog helper checks the loop generation,
+read-only state, backing path, offset and size limit through fixed sysfs
+attributes before and after a read. This detects a change of backing file
+even when the filesystem remains mounted. Existing descriptors fail with
+`ESTALE` instead of continuing on a different image. The helper needs no
+authorization to open a raw block device. Managed image boundaries follow
+the recorded device through bind aliases on the same boot, including when
+another mount covers the original path. A matching device number can exclude
+a path from automatic work. It grants no read or unmount authority.
 
 ## Validation
 
