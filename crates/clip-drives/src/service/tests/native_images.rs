@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 
 mod precision;
+mod provider_lifetime;
 mod restore_view;
 mod usb;
 
