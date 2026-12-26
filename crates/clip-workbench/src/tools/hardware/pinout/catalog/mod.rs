@@ -8,9 +8,33 @@ mod serial_debug;
 mod usb_firewire_net;
 
 use super::model::{
-    CableEnd, CableProject, CableWire, ConnectorDef, Gender, PinRef, ViewFace, WireColor,
+    CableEnd, CableProject, CableWire, ConnectorDef, Gender, PinGeom, PinRef, PinRole, PinShape,
+    PinSignal, ViewFace, WireColor,
 };
 use std::sync::LazyLock;
+
+const fn p(number: &'static str, x: f32, y: f32, shape: PinShape) -> PinGeom {
+    PinGeom {
+        number,
+        x,
+        y,
+        shape,
+    }
+}
+
+const fn s(
+    name: &'static str,
+    role: PinRole,
+    wire_color: Option<&'static str>,
+    note: &'static str,
+) -> PinSignal {
+    PinSignal {
+        name,
+        role,
+        wire_color,
+        note,
+    }
+}
 
 pub(super) fn connectors() -> &'static [ConnectorDef] {
     static ALL: LazyLock<Vec<ConnectorDef>> = LazyLock::new(|| {
@@ -23,22 +47,7 @@ pub(super) fn connectors() -> &'static [ConnectorDef] {
             display::CONNECTORS,
             memory_cards::CONNECTORS,
         ] {
-            for def in group {
-                all.push(ConnectorDef {
-                    id: def.id,
-                    name: def.name,
-                    short_name: def.short_name,
-                    family: def.family,
-                    canonical_gender: def.canonical_gender,
-                    gender_labels: def.gender_labels,
-                    outline: def.outline,
-                    aspect: def.aspect,
-                    description: def.description,
-                    keywords: def.keywords,
-                    pins: def.pins,
-                    profiles: def.profiles,
-                });
-            }
+            all.extend_from_slice(group);
         }
         all
     });
@@ -90,15 +99,15 @@ fn trs_insert_y_cable() -> CableProject {
             },
             CableEnd {
                 label: "FX In (Send TS)".into(),
-                connector_id: "trs".into(),
-                profile_id: "balanced".into(),
+                connector_id: "ts".into(),
+                profile_id: "mono".into(),
                 gender: Gender::Plug,
                 face: ViewFace::Solder,
             },
             CableEnd {
                 label: "FX Out (Return TS)".into(),
-                connector_id: "trs".into(),
-                profile_id: "balanced".into(),
+                connector_id: "ts".into(),
+                profile_id: "mono".into(),
                 gender: Gender::Plug,
                 face: ViewFace::Solder,
             },
@@ -106,31 +115,18 @@ fn trs_insert_y_cable() -> CableProject {
         wires: vec![
             wire(0, 0, 1, 0, WireColor::Red, "Send (Tip → Tip)", true),
             wire(0, 1, 2, 0, WireColor::White, "Return (Ring → Tip)", true),
-            wire(0, 2, 1, 2, WireColor::Shield, "Send GND / Sleeve", true),
-            wire(0, 2, 2, 2, WireColor::Shield, "Return GND / Sleeve", true),
-            wire(
-                1,
-                1,
-                1,
-                2,
-                WireColor::Black,
-                "TS Ring-to-Sleeve link",
-                false,
-            ),
-            wire(
-                2,
-                1,
-                2,
-                2,
-                WireColor::Black,
-                "TS Ring-to-Sleeve link",
-                false,
-            ),
+            wire(0, 2, 1, 1, WireColor::Shield, "Send sleeve", true),
+            wire(0, 2, 2, 1, WireColor::Shield, "Return sleeve", true),
         ],
     }
 }
 
-pub(super) fn cable_presets() -> Vec<CableProject> {
+pub(super) fn cable_presets() -> &'static [CableProject] {
+    static PRESETS: LazyLock<Vec<CableProject>> = LazyLock::new(build_presets);
+    &PRESETS
+}
+
+fn build_presets() -> Vec<CableProject> {
     vec![
         trs_insert_y_cable(),
         CableProject {
@@ -503,15 +499,15 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn every_connector_has_valid_geometry_unique_ids_and_at_least_three_pins() {
+    fn every_connector_has_valid_geometry_unique_ids_and_at_least_two_pins() {
         let mut ids = HashSet::new();
         let all = connectors();
         assert!(all.len() >= 50, "expected full catalog, got {}", all.len());
         for def in all {
             assert!(ids.insert(def.id), "duplicate connector id {}", def.id);
             assert!(
-                def.pins.len() >= 3,
-                "{} has fewer than 3 pins ({})",
+                def.pins.len() >= 2,
+                "{} has fewer than 2 pins ({})",
                 def.id,
                 def.pins.len()
             );
@@ -579,7 +575,8 @@ mod tests {
                     end.connector_id
                 );
             }
-            let warnings = validate_cable(&cable);
+            assert!(cable.valid(), "invalid pin or profile in {}", cable.name);
+            let warnings = validate_cable(cable);
             let errors: Vec<_> = warnings.iter().filter(|w| w.is_error).collect();
             assert!(
                 errors.is_empty(),
@@ -592,8 +589,9 @@ mod tests {
     #[test]
     fn drc_catches_power_to_ground_and_mixed_rail_shorts() {
         let mut euro = cable_presets()
-            .into_iter()
+            .iter()
             .find(|c| c.name.contains("Eurorack"))
+            .cloned()
             .unwrap();
         // Deliberately short Pin 9 (+12V) to Pin 2 (GND)
         euro.wires

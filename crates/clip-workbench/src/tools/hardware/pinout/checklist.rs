@@ -1,41 +1,33 @@
 //! Step-by-step continuity verification checklist for custom and preset cables.
 
 use super::catalog::find_connector;
-use super::model::{
-    CableProject, CableWire, CheckEntry, CheckStatus, PinRef, ViewFace, net_members,
-};
-use super::render::{RenderOptions, draw_connector};
+use super::model::{CableProject, CheckEntry, CheckStatus, PinRef, ViewFace, net_members};
 use crate::tools::view;
-use egui::{
-    Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, epaint::CubicBezierShape, pos2,
-    vec2,
-};
-use std::collections::HashMap;
+use egui::{Color32, RichText, ScrollArea, Sense, Ui, vec2};
 
 #[derive(Default)]
 pub(super) struct ChecklistState {
     pub entries: Vec<CheckEntry>,
     pub step: usize,
-    snapshot_wires: Vec<CableWire>,
+    snapshot: Option<CableProject>,
 }
 
 impl ChecklistState {
-    pub fn sync(&mut self, wires: &[CableWire]) {
-        if self.snapshot_wires != wires {
-            let mut next = vec![CheckEntry::default(); wires.len()];
-            for (i, w) in wires.iter().enumerate() {
-                if let Some(old_idx) = self.snapshot_wires.iter().position(|ow| ow == w)
-                    && let Some(old_entry) = self.entries.get(old_idx)
-                {
-                    next[i] = old_entry.clone();
-                }
-            }
-            self.entries = next;
-            self.snapshot_wires = wires.to_vec();
-            if self.step >= wires.len() {
-                self.step = 0;
-            }
+    pub fn sync(&mut self, cable: &CableProject) {
+        if self.snapshot.as_ref().is_some_and(|old| {
+            old.wires == cable.wires
+                && old.ends.len() == cable.ends.len()
+                && old.ends.iter().zip(&cable.ends).all(|(a, b)| {
+                    a.connector_id == b.connector_id
+                        && a.gender == b.gender
+                        && a.profile_id == b.profile_id
+                })
+        }) {
+            return;
         }
+        self.snapshot = Some(cable.clone());
+        self.entries = vec![CheckEntry::default(); cable.wires.len()];
+        self.step = 0;
     }
 
     pub fn reset(&mut self) {
@@ -68,8 +60,37 @@ impl ChecklistState {
         self.advance();
     }
 
+    fn handle_shortcuts(&mut self, ui: &Ui) {
+        // Keyboard shortcuts for rapid bench probing (only when no text box or popup has focus)
+        if ui.input(|i| i.modifiers.is_none())
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx())
+        {
+            let (pass, open, short, prev, next) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::P),
+                    i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::O),
+                    i.key_pressed(egui::Key::S),
+                    i.key_pressed(egui::Key::ArrowLeft),
+                    i.key_pressed(egui::Key::ArrowRight),
+                )
+            });
+            if pass {
+                self.record_and_advance(CheckStatus::Pass);
+            } else if open {
+                self.record_and_advance(CheckStatus::Open);
+            } else if short {
+                self.record_and_advance(CheckStatus::Short);
+            } else if prev && self.step > 0 {
+                self.step -= 1;
+            } else if next && self.step + 1 < self.entries.len() {
+                self.step += 1;
+            }
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, cable: &mut CableProject, go_cable: &mut bool) {
-        self.sync(&cable.wires);
+        self.sync(cable);
 
         if cable.wires.is_empty() {
             view::panel(ui, |ui| {
@@ -111,8 +132,7 @@ impl ChecklistState {
             if ui.button("Reset checklist").clicked() {
                 self.reset();
             }
-            let report = self.markdown_report(cable);
-            view::copy(ui, "Copy Test Report", &report);
+            view::copy_action(ui, "Copy Test Report", true, || self.markdown_report(cable));
         });
 
         ui.horizontal_wrapped(|ui| {
@@ -126,31 +146,9 @@ impl ChecklistState {
             }
         });
 
-        // Keyboard shortcuts for rapid bench probing (only when no text box or popup has focus)
-        if !ui.ctx().text_edit_focused() && !egui::Popup::is_any_open(ui.ctx()) {
-            let (pass, open, short, prev, next) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::P),
-                    i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::O),
-                    i.key_pressed(egui::Key::S),
-                    i.key_pressed(egui::Key::ArrowLeft),
-                    i.key_pressed(egui::Key::ArrowRight),
-                )
-            });
-            if pass {
-                self.record_and_advance(CheckStatus::Pass);
-            } else if open {
-                self.record_and_advance(CheckStatus::Open);
-            } else if short {
-                self.record_and_advance(CheckStatus::Short);
-            } else if prev && self.step > 0 {
-                self.step -= 1;
-            } else if next && self.step + 1 < total {
-                self.step += 1;
-            }
-        }
-
-        let wire = &cable.wires[self.step];
+        self.handle_shortcuts(ui);
+        let step = self.step;
+        let wire = &cable.wires[step];
         let expected_net = net_members(cable, wire.from);
 
         ScrollArea::vertical()
@@ -180,7 +178,7 @@ impl ChecklistState {
                         let extra: Vec<String> = expected_net
                             .iter()
                             .filter(|&&pr| pr != wire.from && pr != wire.to)
-                            .map(|&pr| describe_pin_short(cable, pr))
+                            .map(|&pr| cable.describe_pin(pr))
                             .collect();
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
@@ -229,7 +227,7 @@ impl ChecklistState {
                 });
 
                 ui.add_space(6.0);
-                self.show_probe_canvas(ui, cable, wire, &expected_net);
+                super::connections::canvas(ui, cable, Some(step), None, Some(&expected_net));
                 ui.add_space(8.0);
 
                 // Clickable table of all steps
@@ -262,24 +260,9 @@ impl ChecklistState {
                             {
                                 self.step = idx;
                             }
-                            if ui
-                                .selectable_label(active, describe_pin_short(cable, w.from))
-                                .clicked()
-                            {
+                            if super::connections::wire_cells(ui, cable, w, active) {
                                 self.step = idx;
                             }
-                            if ui
-                                .selectable_label(active, describe_pin_short(cable, w.to))
-                                .clicked()
-                            {
-                                self.step = idx;
-                            }
-                            ui.horizontal(|ui| {
-                                let (r, _) =
-                                    ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                                ui.painter().rect_filled(r, 2.0, w.color.rgb());
-                                ui.label(w.color.label());
-                            });
                             ui.weak(if entry.note.is_empty() {
                                 "—"
                             } else {
@@ -291,118 +274,6 @@ impl ChecklistState {
             });
     }
 
-    fn show_probe_canvas(
-        &self,
-        ui: &mut Ui,
-        cable: &CableProject,
-        active_wire: &CableWire,
-        expected_net: &[PinRef],
-    ) {
-        let total_w = ui.available_width().max(320.0);
-        let has_c = cable.ends.len() >= 3;
-        let canvas_h = if has_c { 340.0 } else { 250.0 };
-        let (canvas_rect, _) = ui.allocate_exact_size(vec2(total_w, canvas_h), Sense::hover());
-
-        let end_w = (total_w * 0.37).max(120.0);
-        let rect_a = Rect::from_min_max(
-            canvas_rect.min,
-            pos2(canvas_rect.left() + end_w, canvas_rect.bottom()),
-        );
-        let mut rects = vec![rect_a];
-        if has_c {
-            let half_h = (canvas_h - 10.0) * 0.5;
-            rects.push(Rect::from_min_max(
-                pos2(canvas_rect.right() - end_w, canvas_rect.top()),
-                pos2(canvas_rect.right(), canvas_rect.top() + half_h),
-            ));
-            rects.push(Rect::from_min_max(
-                pos2(
-                    canvas_rect.right() - end_w,
-                    canvas_rect.top() + half_h + 10.0,
-                ),
-                canvas_rect.max,
-            ));
-        } else {
-            rects.push(Rect::from_min_max(
-                pos2(canvas_rect.right() - end_w, canvas_rect.top()),
-                canvas_rect.max,
-            ));
-        }
-
-        let accent = ui.visuals().selection.stroke.color;
-        let amber = ui.visuals().warn_fg_color;
-        let mut pin_positions: HashMap<PinRef, Pos2> = HashMap::new();
-
-        for (ei, (end, &r)) in cable.ends.iter().zip(&rects).enumerate() {
-            let Some(def) = find_connector(&end.connector_id) else {
-                continue;
-            };
-            let prof = def.profile(&end.profile_id);
-            let mut highlights = Vec::new();
-            for &pr in expected_net {
-                if pr.end == ei && pr != active_wire.from && pr != active_wire.to {
-                    highlights.push((pr.pin, amber));
-                }
-            }
-            if active_wire.from.end == ei {
-                highlights.push((active_wire.from.pin, accent));
-            }
-            if active_wire.to.end == ei {
-                highlights.push((active_wire.to.pin, accent));
-            }
-
-            let hits = draw_connector(
-                ui,
-                r,
-                def,
-                prof,
-                &RenderOptions {
-                    gender: end.gender,
-                    face: end.face,
-                    selected_pin: (active_wire.from.end == ei)
-                        .then_some(active_wire.from.pin)
-                        .or_else(|| (active_wire.to.end == ei).then_some(active_wire.to.pin)),
-                    hovered_pin: None,
-                    highlighted_pins: highlights,
-                    dim_unhighlighted: true,
-                    show_pin_labels: true,
-                    emphasized_border: active_wire.from.end == ei || active_wire.to.end == ei,
-                    title: Some(end.label.clone()),
-                },
-            );
-            for h in hits {
-                pin_positions.insert(
-                    PinRef {
-                        end: ei,
-                        pin: h.pin,
-                    },
-                    h.center,
-                );
-            }
-        }
-
-        if let (Some(&a), Some(&b)) = (
-            pin_positions.get(&active_wire.from),
-            pin_positions.get(&active_wire.to),
-        ) {
-            let painter = ui.painter_at(canvas_rect);
-            let pts = if active_wire.from.end == active_wire.to.end {
-                let dir = if active_wire.from.end == 0 { 1.0 } else { -1.0 };
-                [a, a + vec2(dir * 42.0, 0.0), b + vec2(dir * 42.0, 0.0), b]
-            } else {
-                let dx = ((b.x - a.x).abs() * 0.48).max(40.0);
-                let dir = if a.x <= b.x { 1.0 } else { -1.0 };
-                [a, pos2(a.x + dir * dx, a.y), pos2(b.x - dir * dx, b.y), b]
-            };
-            painter.add(CubicBezierShape::from_points_stroke(
-                pts,
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(3.5, active_wire.color.rgb()),
-            ));
-        }
-    }
-
     fn markdown_report(&self, cable: &CableProject) -> String {
         let mut out = format!("# Continuity Test Report: {}\n\n", cable.name);
         out.push_str("| Step | Status | From | To | Color | Note |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n");
@@ -411,8 +282,8 @@ impl ChecklistState {
                 "| {} | {} | {} | {} | {} | {} |\n",
                 idx + 1,
                 entry.status.label(),
-                describe_pin_short(cable, w.from),
-                describe_pin_short(cable, w.to),
+                cable.describe_pin(w.from),
+                cable.describe_pin(w.to),
                 w.color.label(),
                 if entry.note.is_empty() {
                     "—"
@@ -423,20 +294,6 @@ impl ChecklistState {
         }
         out
     }
-}
-
-fn describe_pin_short(cable: &CableProject, pr: PinRef) -> String {
-    let Some(end) = cable.ends.get(pr.end) else {
-        return "?".into();
-    };
-    let Some(def) = find_connector(&end.connector_id) else {
-        return end.label.clone();
-    };
-    let sig = &def.profile(&end.profile_id).signals[pr.pin];
-    format!(
-        "{} Pin {} ({})",
-        end.label, def.pins[pr.pin].number, sig.name
-    )
 }
 
 fn describe_pin_verbose(cable: &CableProject, pr: PinRef) -> String {

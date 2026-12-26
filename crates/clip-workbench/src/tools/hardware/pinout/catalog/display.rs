@@ -5,28 +5,7 @@ use super::super::model::{
     PinRole::*, PinShape::*, PinSignal,
 };
 
-const fn p(number: &'static str, x: f32, y: f32, shape: super::super::model::PinShape) -> PinGeom {
-    PinGeom {
-        number,
-        x,
-        y,
-        shape,
-    }
-}
-
-const fn s(
-    name: &'static str,
-    role: super::super::model::PinRole,
-    wire_color: Option<&'static str>,
-    note: &'static str,
-) -> PinSignal {
-    PinSignal {
-        name,
-        role,
-        wire_color,
-        note,
-    }
-}
+use super::{p, s};
 
 // --- VGA DE-15 (HD-15) ---
 // Canonical Male Mating Face: row 1 (1..5), row 2 (6..10), row 3 (11..15)

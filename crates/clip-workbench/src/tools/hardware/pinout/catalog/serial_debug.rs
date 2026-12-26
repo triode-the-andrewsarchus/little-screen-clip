@@ -5,28 +5,7 @@ use super::super::model::{
     PinShape::*, PinSignal,
 };
 
-const fn p(number: &'static str, x: f32, y: f32, shape: super::super::model::PinShape) -> PinGeom {
-    PinGeom {
-        number,
-        x,
-        y,
-        shape,
-    }
-}
-
-const fn s(
-    name: &'static str,
-    role: super::super::model::PinRole,
-    wire_color: Option<&'static str>,
-    note: &'static str,
-) -> PinSignal {
-    PinSignal {
-        name,
-        role,
-        wire_color,
-        note,
-    }
-}
+use super::{p, s};
 
 // --- DE-9 (commonly called DB-9) ---
 // Canonical Male Mating Face: top row 1..5 L->R, bottom row 6..9 L->R

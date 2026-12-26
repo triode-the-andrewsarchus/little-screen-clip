@@ -2,7 +2,7 @@
 //! for the Connector & Cable Pinout Bench.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum Family {
@@ -62,7 +62,7 @@ impl GenderLabels {
         receptacle: "Host Slot",
     };
     pub const MODULAR: Self = Self {
-        plug: "Plug (8P8C / Cable)",
+        plug: "Cable plug",
         receptacle: "Jack (Port)",
     };
 
@@ -259,6 +259,7 @@ pub(super) struct PinProfile {
     pub signals: &'static [PinSignal],
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ConnectorDef {
     pub id: &'static str,
     pub name: &'static str,
@@ -448,6 +449,39 @@ pub(super) struct CableProject {
     pub wires: Vec<CableWire>,
 }
 
+impl CableProject {
+    pub fn contact(&self, pin: PinRef) -> Option<&'static PinGeom> {
+        let end = self.ends.get(pin.end)?;
+        super::catalog::find_connector(&end.connector_id)?
+            .pins
+            .get(pin.pin)
+            .filter(|p| p.shape != PinShape::MissingKey)
+    }
+
+    pub fn valid(&self) -> bool {
+        (2..=3).contains(&self.ends.len())
+            && self.ends.iter().all(|end| {
+                super::catalog::find_connector(&end.connector_id)
+                    .is_some_and(|def| def.profiles.iter().any(|p| p.id == end.profile_id))
+            })
+            && self.wires.iter().all(|w| {
+                w.from != w.to && self.contact(w.from).is_some() && self.contact(w.to).is_some()
+            })
+    }
+
+    pub fn describe_pin(&self, pr: PinRef) -> String {
+        let Some(pin) = self.contact(pr) else {
+            return "Unknown contact".into();
+        };
+        let end = &self.ends[pr.end];
+        let Some(def) = super::catalog::find_connector(&end.connector_id) else {
+            return end.label.clone();
+        };
+        let sig = &def.profile(&end.profile_id).signals[pr.pin];
+        format!("{} Pin {} ({})", end.label, pin.number, sig.name)
+    }
+}
+
 impl Default for CableProject {
     fn default() -> Self {
         super::catalog::default_cable_project()
@@ -514,58 +548,17 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
     let mut seen_pairs = BTreeSet::new();
     let mut dup_count = 0usize;
 
-    // Collect valid nodes present in wires.
-    let mut adj: std::collections::BTreeMap<PinRef, Vec<PinRef>> = Default::default();
     let mut has_signal_wire = false;
     let mut has_ground_or_shield_wire = false;
-
     for w in &project.wires {
-        let Some(end_a) = project.ends.get(w.from.end) else {
-            continue;
-        };
-        let Some(end_b) = project.ends.get(w.to.end) else {
-            continue;
-        };
-        let (Some(def_a), Some(def_b)) = (
-            super::catalog::find_connector(&end_a.connector_id),
-            super::catalog::find_connector(&end_b.connector_id),
-        ) else {
-            continue;
-        };
-        if w.from.pin >= def_a.pins.len() || w.to.pin >= def_b.pins.len() {
-            continue;
-        }
         if w.from == w.to {
             warnings.push(WiringWarning {
                 is_error: true,
-                message: format!(
-                    "Self-loop wire on {} pin {}",
-                    end_a.label, def_a.pins[w.from.pin].number
-                ),
+                message: format!("Self-loop wire on {}", project.describe_pin(w.from)),
             });
-            continue;
         }
         if !seen_pairs.insert(w.normalized_pair()) {
             dup_count += 1;
-        }
-        adj.entry(w.from).or_default().push(w.to);
-        adj.entry(w.to).or_default().push(w.from);
-
-        let prof_a = def_a.profile(&end_a.profile_id);
-        let role_a = prof_a.signals[w.from.pin].role;
-        let prof_b = def_b.profile(&end_b.profile_id);
-        let role_b = prof_b.signals[w.to.pin].role;
-        if matches!(
-            role_a,
-            PinRole::Ground | PinRole::Shield | PinRole::AudioCold
-        ) || matches!(
-            role_b,
-            PinRole::Ground | PinRole::Shield | PinRole::AudioCold
-        ) || w.shielded
-        {
-            has_ground_or_shield_wire = true;
-        } else if !matches!(role_a, PinRole::NcKey) || !matches!(role_b, PinRole::NcKey) {
-            has_signal_wire = true;
         }
     }
 
@@ -576,25 +569,9 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
         });
     }
 
-    // BFS each connected net.
-    let mut visited = BTreeSet::new();
-    for &start in adj.keys() {
-        if !visited.insert(start) {
-            continue;
-        }
-        let mut net = Vec::new();
-        let mut q = VecDeque::from([start]);
-        while let Some(cur) = q.pop_front() {
-            net.push(cur);
-            if let Some(nbrs) = adj.get(&cur) {
-                for &nxt in nbrs {
-                    if visited.insert(nxt) {
-                        q.push_back(nxt);
-                    }
-                }
-            }
-        }
-
+    let mut graph = connections(project);
+    while let Some(&start) = graph.keys().next() {
+        let net = take_net(&mut graph, start);
         let mut has_pos = false;
         let mut has_neg = false;
         let mut has_gnd = false;
@@ -609,8 +586,12 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
                     PinRole::PowerPos => has_pos = true,
                     PinRole::PowerNeg => has_neg = true,
                     PinRole::Ground => has_gnd = true,
+                    PinRole::Shield => has_ground_or_shield_wire = true,
+                    PinRole::NcKey => continue,
+
                     _ => {}
                 }
+                has_signal_wire = true;
                 if let Some(rail) = voltage_rail_tag(sig.name, sig.role) {
                     rails.insert(rail);
                 }
@@ -621,6 +602,7 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
             }
         }
 
+        has_ground_or_shield_wire |= has_gnd;
         if has_pos && has_gnd {
             warnings.push(WiringWarning {
                 is_error: true,
@@ -648,42 +630,63 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
         }
     }
 
-    if !project.wires.is_empty() && has_signal_wire && !has_ground_or_shield_wire {
+    if has_signal_wire && !has_ground_or_shield_wire {
         warnings.push(WiringWarning {
             is_error: false,
-            message: "No ground or shield return wired yet".into(),
+            message: "No ground or shield contacts connected".into(),
         });
     }
 
     warnings
 }
 
-/// All pins belonging to the same connected net as `pin` (sorted, including `pin`).
-pub(super) fn net_members(project: &CableProject, pin: PinRef) -> Vec<PinRef> {
+fn connections(project: &CableProject) -> BTreeMap<PinRef, Vec<PinRef>> {
+    let mut graph: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for w in &project.wires {
+        if project.contact(w.from).is_some() && project.contact(w.to).is_some() {
+            graph.entry(w.from).or_default().push(w.to);
+            graph.entry(w.to).or_default().push(w.from);
+        }
+    }
+    graph
+}
+
+// Remove each visited contact once so validation can inspect disjoint nets
+// without rescanning the entire wiring list for every pin.
+fn take_net(graph: &mut BTreeMap<PinRef, Vec<PinRef>>, pin: PinRef) -> Vec<PinRef> {
     let mut visited = BTreeSet::from([pin]);
-    let mut q = VecDeque::from([pin]);
-    while let Some(cur) = q.pop_front() {
-        for w in &project.wires {
-            let next = if w.from == cur {
-                Some(w.to)
-            } else if w.to == cur {
-                Some(w.from)
-            } else {
-                None
-            };
-            if let Some(n) = next
-                && visited.insert(n)
-            {
-                q.push_back(n);
+    let mut queue = VecDeque::from([pin]);
+    while let Some(cur) = queue.pop_front() {
+        for next in graph.remove(&cur).unwrap_or_default() {
+            if visited.insert(next) {
+                queue.push_back(next);
             }
         }
     }
     visited.into_iter().collect()
 }
 
+/// All pins belonging to the same connected net as `pin` (sorted, including `pin`).
+pub(super) fn net_members(project: &CableProject, pin: PinRef) -> Vec<PinRef> {
+    take_net(&mut connections(project), pin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shielding_a_signal_does_not_connect_a_ground_contact() {
+        let mut cable = CableProject::default();
+        cable.wires.retain(|w| w.from.pin == 1);
+        assert_eq!(cable.wires.len(), 1);
+        cable.wires[0].shielded = true;
+        assert!(
+            validate_cable(&cable)
+                .iter()
+                .any(|w| w.message.contains("No ground"))
+        );
+    }
 
     #[test]
     fn mirror_x_matches_physical_viewing_laws() {

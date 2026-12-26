@@ -1,21 +1,19 @@
-//! Interactive custom cable builder (2 or 3 ends), Bezier wire routing, DRC, undo/redo, and persistence.
+//! Interactive custom cable builder (2 or 3 ends), terminal wiring, DRC, undo/redo, and persistence.
 
 use super::catalog::{cable_presets, connectors, find_connector};
 use super::model::{
-    ALL_WIRE_COLORS, CableEnd, CableProject, CableWire, Gender, PinRef, ViewFace, WireColor,
-    validate_cable,
+    ALL_WIRE_COLORS, CableEnd, CableProject, CableWire, Gender, PinRef, PinRole, ViewFace,
+    WireColor, validate_cable,
 };
-use super::render::{RenderOptions, draw_connector};
+
 use crate::tools::history::history;
 use crate::tools::settings::{JsonFile, STORAGE, Writer};
 use crate::tools::view;
-use egui::{
-    Color32, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, epaint::CubicBezierShape, pos2, vec2,
-};
+use egui::{ScrollArea, Sense, Stroke, Ui, vec2};
 use little_clip_core::config::get_user_config_path;
 use little_clip_core::jobs::task::Task;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+
 use std::path::Path;
 
 const STORAGE_FILE: &str = "pinout_cables.json";
@@ -25,16 +23,17 @@ struct SavedCables {
     cables: Vec<CableProject>,
 }
 
+type Library = (JsonFile, Vec<CableProject>);
+
 pub(super) struct CableState {
     pub project: CableProject,
     pub undo: egui::util::undoer::Undoer<CableProject>,
     pub selected_wire: Option<usize>,
-    pub hovered_wire: Option<usize>,
     pub draft_from: Option<PinRef>,
     saved: Vec<CableProject>,
-    init_started: bool,
-    load_job: Option<Task<Result<Vec<CableProject>, String>>>,
-    writer: Writer<Vec<CableProject>>,
+    file: Option<JsonFile>,
+    load_job: Option<Task<Result<Library, String>>>,
+    writer: Writer<Library>,
     pub storage_error: Option<String>,
 }
 
@@ -44,10 +43,9 @@ impl Default for CableState {
             project: CableProject::default(),
             undo: egui::util::undoer::Undoer::default(),
             selected_wire: Some(0),
-            hovered_wire: None,
             draft_from: None,
             saved: Vec::new(),
-            init_started: false,
+            file: None,
             load_job: None,
             writer: Writer::default(),
             storage_error: None,
@@ -61,32 +59,42 @@ fn cables_path() -> Result<std::path::PathBuf, String> {
         .with_file_name(STORAGE_FILE))
 }
 
-fn load_cables_at(path: &Path) -> Result<Vec<CableProject>, String> {
-    let (_file, data) = JsonFile::read::<SavedCables>(path)?;
-    Ok(data.cables)
+fn load_cables_at(path: &Path) -> Result<Library, String> {
+    let (file, data) = JsonFile::read::<SavedCables>(path)?;
+    if let Some(bad) = data.cables.iter().find(|c| !c.valid()) {
+        return Err(format!(
+            "Unknown connector, profile or missing contact in {}",
+            bad.name
+        ));
+    }
+    Ok((file, data.cables))
 }
 
-fn save_cables_at(path: &Path, cables: &[CableProject]) -> Result<Vec<CableProject>, String> {
-    let (mut file, _bytes) = JsonFile::snapshot(path)?;
-    file.write(&SavedCables {
-        cables: cables.to_vec(),
-    })?;
-    Ok(cables.to_vec())
+fn save_cables(mut file: JsonFile, cables: Vec<CableProject>) -> Result<Library, String> {
+    let data = SavedCables { cables };
+    file.write(&data)?;
+    Ok((file, data.cables))
 }
 
 impl CableState {
     pub fn poll_save(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(job) = &self.load_job
-            && let Some(res) = job.poll()
-        {
-            self.load_job = None;
-            match res {
-                Ok(Ok(cables)) => self.saved = cables,
-                Ok(Err(e)) => self.storage_error = Some(e),
-                Err(e) => self.storage_error = Some(e.to_string()),
+        if let Some(job) = &self.load_job {
+            if let Some(result) = job.poll() {
+                self.load_job = None;
+                match result {
+                    Ok(Ok((file, cables))) => {
+                        self.file = Some(file);
+                        self.saved = cables;
+                    }
+                    Ok(Err(e)) => self.storage_error = Some(e),
+                    Err(e) => self.storage_error = Some(e.to_string()),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
         }
-        if let Some(saved) = self.writer.poll(ctx) {
+        if let Some((file, saved)) = self.writer.poll(ctx) {
+            self.file = Some(file);
             self.saved = saved;
             self.storage_error = None;
         }
@@ -97,49 +105,32 @@ impl CableState {
     }
 
     fn ensure_loaded(&mut self, ctx: &egui::Context) {
-        if self.init_started {
-            return;
-        }
-        self.init_started = true;
-        if let Ok(path) = cables_path() {
-            let ctx_wake = ctx.clone();
+        if self.file.is_none() && self.load_job.is_none() && self.storage_error.is_none() {
             self.load_job = Some(Task::start_unbounded(&STORAGE, move |_| {
-                let res = load_cables_at(&path);
-                ctx_wake.request_repaint();
-                res
+                load_cables_at(&cables_path()?)
             }));
+            ctx.request_repaint();
         }
     }
 
-    pub fn save_current(&mut self, ctx: &egui::Context) {
+    // Keep the original revision through the write. Publish the new list
+    // only when the existing settings writer confirms installation.
+    fn save(&mut self, ctx: &egui::Context, delete: Option<usize>) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        if self.writer.busy() {
+            return;
+        }
         let mut next = self.saved.clone();
-        if let Some(existing) = next.iter_mut().find(|c| c.name == self.project.name) {
+        if let Some(i) = delete {
+            next.remove(i);
+        } else if let Some(existing) = next.iter_mut().find(|c| c.name == self.project.name) {
             *existing = self.project.clone();
         } else {
             next.push(self.project.clone());
         }
-        self.saved = next.clone();
-        match cables_path() {
-            Ok(path) => {
-                self.writer.start(ctx, move || save_cables_at(&path, &next));
-            }
-            Err(e) => self.storage_error = Some(e),
-        }
-    }
-
-    pub fn delete_saved(&mut self, ctx: &egui::Context, idx: usize) {
-        if idx >= self.saved.len() {
-            return;
-        }
-        let mut next = self.saved.clone();
-        next.remove(idx);
-        self.saved = next.clone();
-        match cables_path() {
-            Ok(path) => {
-                self.writer.start(ctx, move || save_cables_at(&path, &next));
-            }
-            Err(e) => self.storage_error = Some(e),
-        }
+        self.writer.start(ctx, move || save_cables(file, next));
     }
 
     pub fn start_with_connector(&mut self, connector_id: &str, profile_id: &str, gender: Gender) {
@@ -170,76 +161,59 @@ impl CableState {
             ],
             wires: Vec::new(),
         };
-        self.auto_wire_one_to_one();
+        self.auto_wire(false);
+    }
+
+    fn auto_wire(&mut self, by_signal: bool) {
+        let [left, right, ..] = self.project.ends.as_slice() else {
+            return;
+        };
+        let (Some(a), Some(b)) = (
+            find_connector(&left.connector_id),
+            find_connector(&right.connector_id),
+        ) else {
+            return;
+        };
+        let source = a.profile(&left.profile_id);
+        let target = b.profile(&right.profile_id);
         self.draft_from = None;
-        self.selected_wire = self.project.wires.first().map(|_| 0);
-    }
-
-    pub fn auto_wire_one_to_one(&mut self) {
-        if self.project.ends.len() < 2 {
-            return;
-        }
-        let (Some(def_a), Some(def_b)) = (
-            find_connector(&self.project.ends[0].connector_id),
-            find_connector(&self.project.ends[1].connector_id),
-        ) else {
-            return;
-        };
-        let prof_a = def_a.profile(&self.project.ends[0].profile_id);
-        let n = def_a.pins.len().min(def_b.pins.len());
-        self.project.wires.clear();
-        for i in 0..n {
-            let sig = &prof_a.signals[i];
-            self.project.wires.push(CableWire {
-                from: PinRef { end: 0, pin: i },
-                to: PinRef { end: 1, pin: i },
-                color: WireColor::from_hint(sig.wire_color, sig.role),
-                label: format!("{} ({})", def_a.pins[i].number, sig.name),
-                shielded: matches!(sig.role, super::model::PinRole::Shield),
-            });
-        }
-        self.selected_wire = self.project.wires.first().map(|_| 0);
-    }
-
-    pub fn auto_wire_match_signals(&mut self) {
-        if self.project.ends.len() < 2 {
-            return;
-        }
-        let (Some(def_a), Some(def_b)) = (
-            find_connector(&self.project.ends[0].connector_id),
-            find_connector(&self.project.ends[1].connector_id),
-        ) else {
-            return;
-        };
-        let prof_a = def_a.profile(&self.project.ends[0].profile_id);
-        let prof_b = def_b.profile(&self.project.ends[1].profile_id);
-        let norm = |s: &str| {
-            s.split(['(', '/'])
-                .next()
-                .unwrap_or(s)
-                .trim()
-                .to_ascii_uppercase()
-        };
-        self.project.wires.clear();
-        let mut used_b = vec![false; def_b.pins.len()];
-        for (ia, sig_a) in prof_a.signals.iter().enumerate() {
-            let na = norm(sig_a.name);
-            if na.is_empty() || na == "NC" || na.starts_with("KEY") || na.starts_with("RSV") {
+        self.project
+            .wires
+            .retain(|w| w.from.end == 2 || w.to.end == 2 || w.from.end == w.to.end);
+        let mut used = vec![false; b.pins.len()];
+        for (i, pin) in a.pins.iter().enumerate() {
+            let from = PinRef { end: 0, pin: i };
+            if self.project.contact(from).is_none() {
                 continue;
             }
-            if let Some(ib) = prof_b
-                .signals
-                .iter()
-                .enumerate()
-                .position(|(ib, sig_b)| !used_b[ib] && norm(sig_b.name) == na)
-            {
-                used_b[ib] = true;
+            let signal = &source.signals[i];
+            let matched = b.pins.iter().enumerate().position(|(j, other)| {
+                if used[j] || self.project.contact(PinRef { end: 1, pin: j }).is_none() {
+                    return false;
+                }
+                if by_signal {
+                    // Keep polarity, voltage and suffixes. In particular, "Loop (+)"
+                    // and "Loop (−)" must never collapse into the same signal.
+                    let candidate = &target.signals[j];
+                    signal.role != PinRole::NcKey
+                        && candidate.role == signal.role
+                        && !signal.name.is_empty()
+                        && candidate
+                            .name
+                            .trim()
+                            .eq_ignore_ascii_case(signal.name.trim())
+                } else {
+                    other.number == pin.number
+                }
+            });
+            if let Some(j) = matched {
+                used[j] = true;
                 self.project.wires.push(CableWire {
-                    from: PinRef { end: 0, pin: ia },
-                    to: PinRef { end: 1, pin: ib },
-                    color: WireColor::from_hint(sig_a.wire_color, sig_a.role),
-                    label: sig_a.name.to_owned(),
-                    shielded: matches!(sig_a.role, super::model::PinRole::Shield),
+                    from,
+                    to: PinRef { end: 1, pin: j },
+                    color: WireColor::from_hint(signal.wire_color, signal.role),
+                    label: signal.name.to_owned(),
+                    shielded: signal.role == PinRole::Shield,
                 });
             }
         }
@@ -275,39 +249,18 @@ impl CableState {
     }
 
     fn prune_invalid_wires(&mut self) {
-        self.project.wires.retain(|w| {
-            let ok = |pr: PinRef| {
-                self.project
-                    .ends
-                    .get(pr.end)
-                    .and_then(|e| find_connector(&e.connector_id))
-                    .is_some_and(|d| pr.pin < d.pins.len())
-            };
-            ok(w.from) && ok(w.to) && w.from != w.to
-        });
-        if self
-            .selected_wire
-            .is_some_and(|i| i >= self.project.wires.len())
-        {
-            self.selected_wire = None;
-        }
-        if let Some(d) = self.draft_from {
-            let valid = self
-                .project
-                .ends
-                .get(d.end)
-                .and_then(|e| find_connector(&e.connector_id))
-                .is_some_and(|def| d.pin < def.pins.len());
-            if !valid {
-                self.draft_from = None;
-            }
-        }
+        let wires = std::mem::take(&mut self.project.wires);
+        self.project.wires = wires
+            .into_iter()
+            .filter(|w| {
+                self.project.contact(w.from).is_some() && self.project.contact(w.to).is_some()
+            })
+            .collect();
+        self.draft_from = None;
+        self.selected_wire = None;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, go_checklist: &mut bool) {
-        self.ensure_loaded(ui.ctx());
-        self.poll_save(ui.ctx());
-
+    fn project_controls(&mut self, ui: &mut Ui) {
         let presets = cable_presets();
 
         // Top toolbar
@@ -325,7 +278,7 @@ impl CableState {
             egui::ComboBox::from_id_salt("pinout_cable_presets")
                 .selected_text("Presets")
                 .show_ui(ui, |ui| {
-                    for preset in &presets {
+                    for preset in presets {
                         if ui
                             .selectable_label(self.project.name == preset.name, &preset.name)
                             .clicked()
@@ -353,7 +306,10 @@ impl CableState {
                                     self.selected_wire = self.project.wires.first().map(|_| 0);
                                 }
                                 if ui
-                                    .small_button("×")
+                                    .add_enabled(
+                                        !self.writer.busy(),
+                                        egui::Button::new("×").small(),
+                                    )
                                     .on_hover_text("Delete saved cable")
                                     .clicked()
                                 {
@@ -363,37 +319,47 @@ impl CableState {
                         }
                     });
                 if let Some(idx) = remove_idx {
-                    self.delete_saved(ui.ctx(), idx);
+                    self.save(ui.ctx(), Some(idx));
                 }
             }
 
             if ui
-                .button(if self.writer.busy() {
-                    "Saving…"
-                } else {
-                    "Save"
-                })
+                .add_enabled(
+                    self.file.is_some()
+                        && !self.writer.busy()
+                        && !self.project.name.trim().is_empty(),
+                    egui::Button::new(if self.writer.busy() {
+                        "Saving…"
+                    } else {
+                        "Save"
+                    }),
+                )
                 .on_hover_text("Save cable to pinout_cables.json")
                 .clicked()
             {
-                self.save_current(ui.ctx());
+                self.save(ui.ctx(), None);
             }
         });
+    }
 
+    pub fn show(&mut self, ui: &mut Ui, go_checklist: &mut bool) {
+        self.ensure_loaded(ui.ctx());
+        self.poll_save(ui.ctx());
+        self.project_controls(ui);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Auto-wire 1:1")
                 .on_hover_text("Connect matching pin numbers (1↔1, 2↔2, …) between End A & End B")
                 .clicked()
             {
-                self.auto_wire_one_to_one();
+                self.auto_wire(false);
             }
             if ui
                 .button("Match signals")
-                .on_hover_text("Connect matching signal names between End A & End B")
+                .on_hover_text("Connect exact signal names and roles between A and B")
                 .clicked()
             {
-                self.auto_wire_match_signals();
+                self.auto_wire(true);
             }
             let has_y = self.project.ends.len() >= 3;
             if ui
@@ -420,8 +386,7 @@ impl CableState {
                 self.selected_wire = None;
                 self.draft_from = None;
             }
-            let wiring_md = self.wiring_markdown();
-            view::copy(ui, "Copy Wiring List", &wiring_md);
+            view::copy_action(ui, "Copy Wiring List", true, || self.wiring_markdown());
             if view::primary(
                 ui,
                 "Step Continuity Checklist →",
@@ -433,6 +398,11 @@ impl CableState {
 
         if let Some(err) = &self.storage_error {
             ui.colored_label(ui.visuals().error_fg_color, format!("Storage: {err}"));
+            if ui.button("Reload saved cables").clicked() {
+                self.file = None;
+                self.storage_error = None;
+                self.saved.clear();
+            }
         }
 
         // Delete key removes selected wire when no text field is active
@@ -498,47 +468,57 @@ impl CableState {
                     continue;
                 };
                 let prof = def.profile(&end.profile_id);
-                egui::Frame::group(ui.style())
-                    .inner_margin(6)
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut end.label).desired_width(110.0));
-                            egui::ComboBox::from_id_salt(("end_conn", ei))
-                                .selected_text(def.short_name)
+                view::panel(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(["A", "B", "C"][ei]);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut end.label)
+                                .desired_width((ui.available_width() - 123.).clamp(65., 184.)),
+                        );
+                        egui::ComboBox::from_id_salt(("end_conn", ei))
+                            .selected_text(def.short_name)
+                            .show_ui(ui, |ui| {
+                                for c in all {
+                                    if ui
+                                        .selectable_label(end.connector_id == c.id, c.name)
+                                        .clicked()
+                                    {
+                                        end.connector_id = c.id.to_owned();
+                                        end.profile_id = c.profiles[0].id.to_owned();
+                                        end.gender = c.canonical_gender;
+                                        changed_conn = true;
+                                    }
+                                }
+                            });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if def.profiles.len() > 1 {
+                            egui::ComboBox::from_id_salt(("end_prof", ei))
+                                .selected_text(prof.name)
                                 .show_ui(ui, |ui| {
-                                    for c in all {
-                                        if ui
-                                            .selectable_label(end.connector_id == c.id, c.name)
-                                            .clicked()
-                                        {
-                                            end.connector_id = c.id.to_owned();
-                                            end.profile_id = c.profiles[0].id.to_owned();
-                                            end.gender = c.canonical_gender;
-                                            changed_conn = true;
-                                        }
+                                    for p in def.profiles {
+                                        ui.selectable_value(
+                                            &mut end.profile_id,
+                                            p.id.to_owned(),
+                                            p.name,
+                                        );
                                     }
                                 });
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            if def.profiles.len() > 1 {
-                                egui::ComboBox::from_id_salt(("end_prof", ei))
-                                    .selected_text(prof.name)
-                                    .show_ui(ui, |ui| {
-                                        for p in def.profiles {
-                                            ui.selectable_value(
-                                                &mut end.profile_id,
-                                                p.id.to_owned(),
-                                                p.name,
-                                            );
-                                        }
-                                    });
-                            }
-                            ui.selectable_value(&mut end.gender, Gender::Plug, "Plug");
-                            ui.selectable_value(&mut end.gender, Gender::Receptacle, "Socket");
-                            ui.selectable_value(&mut end.face, ViewFace::Mating, "Mating");
-                            ui.selectable_value(&mut end.face, ViewFace::Solder, "Solder");
-                        });
+                        }
+                        if n_ends == 3 && def.profiles.len() > 1 {
+                            ui.end_row();
+                        }
+                        let (plug, socket) = match def.gender_labels {
+                            super::model::GenderLabels::HEADER => ("Cable", "Header"),
+                            super::model::GenderLabels::CARD => ("Card", "Slot"),
+                            _ => ("Plug", "Socket"),
+                        };
+                        ui.selectable_value(&mut end.gender, Gender::Plug, plug);
+                        ui.selectable_value(&mut end.gender, Gender::Receptacle, socket);
+                        ui.selectable_value(&mut end.face, ViewFace::Mating, "Mating");
+                        ui.selectable_value(&mut end.face, ViewFace::Solder, "Solder");
                     });
+                });
             }
         });
         if changed_conn {
@@ -547,288 +527,47 @@ impl CableState {
     }
 
     fn show_canvas(&mut self, ui: &mut Ui) {
-        let total_w = ui.available_width().max(320.0);
-        let has_c = self.project.ends.len() >= 3;
-        let canvas_h = if has_c { 370.0 } else { 296.0 };
-
-        if let Some(draft) = self.draft_from {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(end) = self.project.ends.get(draft.end)
-                    && let Some(def) = find_connector(&end.connector_id)
-                {
-                    ui.colored_label(
-                        ui.visuals().selection.stroke.color,
-                        format!(
-                            "Wiring from {} pin {} — click destination pin (Esc or right-click to cancel)",
-                            end.label, def.pins[draft.pin].number
-                        ),
-                    );
-                }
-                if ui.small_button("Cancel wire").clicked() {
-                    self.draft_from = None;
-                }
-            });
+        if let Some(pin) = self.draft_from {
+            ui.label(format!(
+                "From {} · Choose a destination or right-click to cancel",
+                self.project.describe_pin(pin)
+            ));
         } else {
-            ui.weak("Click any pin on End A / B / C, then click another pin to route a wire. Click a wire to select & color it.");
+            ui.weak("Click two pins to connect them. Hover a wire to trace its contacts or click to edit.");
         }
-
-        let (canvas_rect, canvas_resp) =
-            ui.allocate_exact_size(vec2(total_w, canvas_h), Sense::click_and_drag());
-
-        let end_w = (total_w * 0.34).max(115.0);
-        let rect_a = Rect::from_min_max(
-            canvas_rect.min,
-            pos2(canvas_rect.left() + end_w, canvas_rect.bottom()),
+        let input = super::connections::canvas(
+            ui,
+            &self.project,
+            self.selected_wire,
+            self.draft_from,
+            None,
         );
-        let rect_b;
-        let mut rect_c = None;
-        if has_c {
-            let half_h = (canvas_h - 10.0) * 0.5;
-            rect_b = Rect::from_min_max(
-                pos2(canvas_rect.right() - end_w, canvas_rect.top()),
-                pos2(canvas_rect.right(), canvas_rect.top() + half_h),
-            );
-            rect_c = Some(Rect::from_min_max(
-                pos2(
-                    canvas_rect.right() - end_w,
-                    canvas_rect.top() + half_h + 10.0,
-                ),
-                canvas_rect.max,
-            ));
-        } else {
-            rect_b = Rect::from_min_max(
-                pos2(canvas_rect.right() - end_w, canvas_rect.top()),
-                canvas_rect.max,
-            );
-        }
-
-        let end_rects: Vec<Rect> = if let Some(rc) = rect_c {
-            vec![rect_a, rect_b, rc]
-        } else {
-            vec![rect_a, rect_b]
-        };
-
-        // Collect pin highlights per end from selected/hovered wire and draft pin
-        let mut highlights: Vec<Vec<(usize, Color32)>> = vec![Vec::new(); self.project.ends.len()];
-        let accent = ui.visuals().selection.stroke.color;
-        if let Some(d) = self.draft_from
-            && d.end < highlights.len()
-        {
-            highlights[d.end].push((d.pin, accent));
-        }
-        if let Some(wi) = self.selected_wire
-            && let Some(w) = self.project.wires.get(wi)
-        {
-            let c = w.color.rgb();
-            if w.from.end < highlights.len() {
-                highlights[w.from.end].push((w.from.pin, c));
-            }
-            if w.to.end < highlights.len() {
-                highlights[w.to.end].push((w.to.pin, c));
-            }
-        }
-
-        let mut pin_positions: HashMap<PinRef, Pos2> = HashMap::new();
-        let mut all_hits: Vec<(PinRef, Pos2, f32)> = Vec::new();
-        for (ei, (end, &r)) in self.project.ends.iter().zip(&end_rects).enumerate() {
-            let Some(def) = find_connector(&end.connector_id) else {
-                continue;
-            };
-            let prof = def.profile(&end.profile_id);
-            let hits = draw_connector(
-                ui,
-                r,
-                def,
-                prof,
-                &RenderOptions {
-                    gender: end.gender,
-                    face: end.face,
-                    selected_pin: self.draft_from.filter(|d| d.end == ei).map(|d| d.pin),
-                    hovered_pin: None,
-                    highlighted_pins: highlights[ei].clone(),
-                    dim_unhighlighted: false,
-                    show_pin_labels: true,
-                    emphasized_border: false,
-                    title: Some(end.label.clone()),
-                },
-            );
-            for h in hits {
-                let pr = PinRef {
-                    end: ei,
-                    pin: h.pin,
-                };
-                pin_positions.insert(pr, h.center);
-                all_hits.push((pr, h.center, h.hit_radius));
-            }
-        }
-
-        let painter = ui.painter_at(canvas_rect);
-        let pointer = canvas_resp
-            .hover_pos()
-            .or_else(|| canvas_resp.interact_pointer_pos());
-        let hovered_pin = pointer.and_then(|pt| {
-            all_hits
-                .iter()
-                .filter(|(_, c, r)| c.distance(pt) <= *r)
-                .min_by(|a, b| a.1.distance(pt).total_cmp(&b.1.distance(pt)))
-                .map(|(pr, _, _)| *pr)
-        });
-
-        // Bezier helper
-        let bezier_pts =
-            |a: Pos2, b: Pos2, from_end: usize, to_end: usize, idx: usize| -> [Pos2; 4] {
-                if from_end == to_end {
-                    // Same-connector jumper loops cleanly toward the center channel!
-                    let dir = if from_end == 0 { 1.0 } else { -1.0 };
-                    let bow = 36.0 + (idx % 4) as f32 * 10.0;
-                    [a, a + vec2(dir * bow, 0.0), b + vec2(dir * bow, 0.0), b]
-                } else {
-                    let dx = ((b.x - a.x).abs() * 0.48).max(40.0);
-                    let dir_a = if a.x <= b.x { 1.0 } else { -1.0 };
-                    let offset = ((idx as f32 % 5.0) - 2.0) * 4.0;
-                    [
-                        a,
-                        pos2(a.x + dir_a * dx, a.y + offset),
-                        pos2(b.x - dir_a * dx, b.y + offset),
-                        b,
-                    ]
-                }
-            };
-
-        // Detect wire hover when cursor isn't over a pin
-        let mut next_hover_wire = None;
-        if hovered_pin.is_none()
-            && let Some(pt) = pointer
-        {
-            let mut best_d = 9.0_f32;
-            for (idx, w) in self.project.wires.iter().enumerate() {
-                if let (Some(&a), Some(&b)) = (pin_positions.get(&w.from), pin_positions.get(&w.to))
-                {
-                    let pts = bezier_pts(a, b, w.from.end, w.to.end, idx);
-                    let d = bezier_distance_to_point(pts, pt);
-                    if d < best_d {
-                        best_d = d;
-                        next_hover_wire = Some(idx);
-                    }
-                }
-            }
-        }
-        self.hovered_wire = next_hover_wire;
-
-        // Paint existing wires cleanly across the center routing bay & endpoints
-        let casing_col = if ui.visuals().dark_mode {
-            Color32::from_rgb(16, 18, 22)
-        } else {
-            Color32::from_rgb(245, 246, 250)
-        };
-        for (idx, w) in self.project.wires.iter().enumerate() {
-            let (Some(&a), Some(&b)) = (pin_positions.get(&w.from), pin_positions.get(&w.to))
-            else {
-                continue;
-            };
-            let pts = bezier_pts(a, b, w.from.end, w.to.end, idx);
-            let selected = self.selected_wire == Some(idx);
-            let hovered = self.hovered_wire == Some(idx);
-            let core_w = if selected {
-                4.2
-            } else if hovered {
-                3.4
-            } else {
-                2.4
-            };
-            painter.add(CubicBezierShape::from_points_stroke(
-                pts,
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(core_w + 2.4, if selected { accent } else { casing_col }),
-            ));
-            painter.add(CubicBezierShape::from_points_stroke(
-                pts,
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(core_w, w.color.rgb()),
-            ));
-            if w.shielded {
-                // Draw subtle shield collar ticks near the wire midpoint
-                let mid = eval_cubic(pts, 0.5);
-                painter.circle(
-                    mid,
-                    4.5,
-                    casing_col,
-                    Stroke::new(1.5, WireColor::Shield.rgb()),
-                );
-            }
-        }
-
-        // Rubber-band draft wire
-        if let Some(draft) = self.draft_from
-            && let Some(&a) = pin_positions.get(&draft)
-        {
-            let target = hovered_pin
-                .and_then(|hp| pin_positions.get(&hp).copied())
-                .or(pointer)
-                .unwrap_or(a);
-            let pts = bezier_pts(
-                a,
-                target,
-                draft.end,
-                hovered_pin.map_or(1 - draft.end.min(1), |h| h.end),
-                0,
-            );
-            painter.add(CubicBezierShape::from_points_stroke(
-                pts,
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(2.5, accent),
-            ));
-        }
-
-        // Pin click/drag interaction
-        if let Some(hp) = hovered_pin {
-            if let Some(end) = self.project.ends.get(hp.end)
-                && let Some(def) = find_connector(&end.connector_id)
-            {
-                let prof = def.profile(&end.profile_id);
-                let sig = &prof.signals[hp.pin];
-                canvas_resp.clone().on_hover_text(format!(
-                    "{} · Pin {}: {} ({})",
-                    end.label,
-                    def.pins[hp.pin].number,
-                    sig.name,
-                    sig.role.label()
-                ));
-            }
-            if canvas_resp.drag_started() && self.draft_from.is_none() {
-                self.draft_from = Some(hp);
-            } else if canvas_resp.clicked() {
-                if let Some(from) = self.draft_from {
-                    if from != hp {
-                        self.add_wire(from, hp);
-                    }
-                    self.draft_from = None;
-                } else {
-                    self.draft_from = Some(hp);
-                }
-            } else if canvas_resp.drag_stopped()
-                && let Some(from) = self.draft_from
-            {
-                if from != hp {
-                    self.add_wire(from, hp);
-                }
-                self.draft_from = None;
-            }
-        } else if canvas_resp.drag_stopped() {
+        if let Some(i) = input.clicked {
+            self.selected_wire = Some(i);
             self.draft_from = None;
-        } else if canvas_resp.clicked() {
-            if let Some(wi) = self.hovered_wire {
-                self.selected_wire = Some(wi);
-            } else {
-                self.draft_from = None;
+        }
+        if input.start.is_some() {
+            self.draft_from = input.start;
+        }
+        if input.pressed || input.released {
+            match (self.draft_from.take(), input.pin) {
+                (Some(from), Some(to)) if from != to => self.add_wire(from, to),
+                (None, pin) if input.pressed => self.draft_from = pin,
+                _ => {}
             }
         }
     }
 
     fn add_wire(&mut self, from: PinRef, to: PinRef) {
+        if let Some(index) = self
+            .project
+            .wires
+            .iter()
+            .position(|w| w.normalized_pair() == (from.min(to), from.max(to)))
+        {
+            self.selected_wire = Some(index);
+            return;
+        }
         let mut color = WireColor::Cyan;
         let mut label = String::new();
         let mut shielded = false;
@@ -838,7 +577,7 @@ impl CableState {
             let sig = &def.profile(&end.profile_id).signals[from.pin];
             color = WireColor::from_hint(sig.wire_color, sig.role);
             label = sig.name.to_owned();
-            shielded = matches!(sig.role, super::model::PinRole::Shield);
+            shielded = matches!(sig.role, PinRole::Shield);
         }
         self.project.wires.push(CableWire {
             from,
@@ -921,19 +660,9 @@ impl CableState {
                     if ui.selectable_label(sel, format!("{}", idx + 1)).clicked() {
                         self.selected_wire = Some(idx);
                     }
-                    let from_s = self.describe_pin(w.from);
-                    let to_s = self.describe_pin(w.to);
-                    if ui.selectable_label(sel, &from_s).clicked() {
+                    if super::connections::wire_cells(ui, &self.project, w, sel) {
                         self.selected_wire = Some(idx);
                     }
-                    if ui.selectable_label(sel, &to_s).clicked() {
-                        self.selected_wire = Some(idx);
-                    }
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                        ui.painter().rect_filled(r, 2.0, w.color.rgb());
-                        ui.label(w.color.label());
-                    });
                     ui.label(if w.shielded {
                         format!("{} (shielded)", w.label)
                     } else {
@@ -942,20 +671,6 @@ impl CableState {
                     ui.end_row();
                 }
             });
-    }
-
-    pub fn describe_pin(&self, pr: PinRef) -> String {
-        let Some(end) = self.project.ends.get(pr.end) else {
-            return "?".into();
-        };
-        let Some(def) = find_connector(&end.connector_id) else {
-            return end.label.clone();
-        };
-        let sig = &def.profile(&end.profile_id).signals[pr.pin];
-        format!(
-            "{} Pin {} ({})",
-            end.label, def.pins[pr.pin].number, sig.name
-        )
     }
 
     fn wiring_markdown(&self) -> String {
@@ -977,8 +692,8 @@ impl CableState {
             out.push_str(&format!(
                 "| {} | {} | {} | {} | {} | {} |\n",
                 i + 1,
-                self.describe_pin(w.from),
-                self.describe_pin(w.to),
+                self.project.describe_pin(w.from),
+                self.project.describe_pin(w.to),
                 w.color.label(),
                 if w.shielded { "Yes" } else { "No" },
                 w.label
@@ -988,72 +703,59 @@ impl CableState {
     }
 }
 
-fn eval_cubic(pts: [Pos2; 4], t: f32) -> Pos2 {
-    let u = 1.0 - t;
-    let b0 = u * u * u;
-    let b1 = 3.0 * u * u * t;
-    let b2 = 3.0 * u * t * t;
-    let b3 = t * t * t;
-    pos2(
-        b0 * pts[0].x + b1 * pts[1].x + b2 * pts[2].x + b3 * pts[3].x,
-        b0 * pts[0].y + b1 * pts[1].y + b2 * pts[2].y + b3 * pts[3].y,
-    )
-}
-
-fn bezier_distance_to_point(pts: [Pos2; 4], target: Pos2) -> f32 {
-    let mut prev = pts[0];
-    let mut best = prev.distance(target);
-    for step in 1..=20 {
-        let cur = eval_cubic(pts, step as f32 / 20.0);
-        best = best.min(dist_point_segment(target, prev, cur));
-        prev = cur;
-    }
-    best
-}
-
-fn dist_point_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let len2 = ab.length_sq();
-    if len2 <= 1e-6 {
-        return p.distance(a);
-    }
-    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn cable_save_load_roundtrips_and_recovers_corrupt_json() {
-        let dir = std::env::temp_dir().join(format!("clip_pinout_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cables.json");
-
+    fn cable_library_preserves_concurrent_edits_and_rejects_invalid_contacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cables.json");
+        let (file, _) = load_cables_at(&path).unwrap();
         let presets = cable_presets();
-        let saved = save_cables_at(&path, &presets[..2]).unwrap();
-        assert_eq!(saved.len(), 2);
-        let loaded = load_cables_at(&path).unwrap();
-        assert_eq!(loaded, saved);
-
-        // Corrupt the JSON on disk and verify snapshot+write recovers cleanly
-        std::fs::write(&path, b"{not valid json").unwrap();
+        let (file, saved) = save_cables(file, presets[..2].to_vec()).unwrap();
+        assert_eq!(load_cables_at(&path).unwrap().1, saved);
+        std::fs::write(&path, b"invalid").unwrap();
         assert!(load_cables_at(&path).is_err());
-        let recovered = save_cables_at(&path, &presets[..1]).unwrap();
-        assert_eq!(load_cables_at(&path).unwrap(), recovered);
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(save_cables(file, saved.clone()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"invalid");
+        let mut bad = SavedCables { cables: saved };
+        bad.cables[0].wires[0].to.pin = usize::MAX;
+        std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        assert!(load_cables_at(&path).is_err());
     }
 
     #[test]
-    fn auto_wire_match_signals_crosswires_null_modem_or_straight() {
+    fn automatic_wiring_uses_contact_names_and_skips_keys() {
+        let mut state = CableState::default();
+        state.start_with_connector("din_5_180", "midi", Gender::Plug);
+        state.project.ends[1].connector_id = "de_9".into();
+        state.auto_wire(false);
+        assert_eq!(state.project.wires.len(), 5);
+        for wire in &state.project.wires {
+            assert_eq!(
+                state.project.contact(wire.from).unwrap().number,
+                state.project.contact(wire.to).unwrap().number
+            );
+        }
+        state.start_with_connector("ide_40", "pata40", Gender::Plug);
+        assert_eq!(state.project.wires.len(), 39);
+        assert!(
+            state
+                .project
+                .wires
+                .iter()
+                .all(|w| state.project.contact(w.to).unwrap().number != "20")
+        );
+    }
+
+    #[test]
+    fn matching_signals_connects_all_de9_contacts() {
         let mut st = CableState::default();
         st.start_with_connector("de_9", "rs232", Gender::Plug);
         assert_eq!(st.project.wires.len(), 9);
         st.project.wires.clear();
-        st.auto_wire_match_signals();
+        st.auto_wire(true);
         assert_eq!(st.project.wires.len(), 9);
     }
 

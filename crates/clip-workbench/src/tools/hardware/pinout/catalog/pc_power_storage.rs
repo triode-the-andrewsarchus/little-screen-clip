@@ -6,28 +6,7 @@ use super::super::model::{
     PinShape::*, PinSignal,
 };
 
-const fn p(number: &'static str, x: f32, y: f32, shape: super::super::model::PinShape) -> PinGeom {
-    PinGeom {
-        number,
-        x,
-        y,
-        shape,
-    }
-}
-
-const fn s(
-    name: &'static str,
-    role: super::super::model::PinRole,
-    wire_color: Option<&'static str>,
-    note: &'static str,
-) -> PinSignal {
-    PinSignal {
-        name,
-        role,
-        wire_color,
-        note,
-    }
-}
+use super::{p, s};
 
 // --- ATX 24-Pin Main Motherboard Power ---
 // Canonical Plug (Cable) Mating Face, Latch at TOP:

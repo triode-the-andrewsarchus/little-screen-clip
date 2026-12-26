@@ -6,6 +6,7 @@
 mod cable;
 mod catalog;
 mod checklist;
+mod connections;
 mod model;
 mod render;
 
@@ -82,7 +83,7 @@ impl Bench {
             ui.selectable_value(&mut self.mode, Mode::Checklist, "Continuity Checklist");
             ui.separator();
             if self.mode == Mode::Inspector {
-                ui.weak("Click or hover any pin to light it up on both Mating Face & Solder Side");
+                ui.weak("Hover to compare faces. Click a pin to inspect its signal.");
             }
         });
         ui.separator();
@@ -123,9 +124,7 @@ impl Bench {
                     .hint_text("Search connectors (DIN, XLR, ATX, eDP…)")
                     .desired_width((ui.available_width() - 56.0).max(80.0)),
             );
-            if view::clear_text(ui, &mut self.search) {
-                self.search.clear();
-            }
+            view::clear_text(ui, &mut self.search);
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -168,7 +167,7 @@ impl Bench {
                     }
                     shown += 1;
                     let selected = self.connector_id == def.id;
-                    let label = format!("{}  ({}p)", def.name, def.pins.len());
+                    let label = def.name;
                     if ui
                         .selectable_label(selected, label)
                         .on_hover_text(def.description)
@@ -188,7 +187,6 @@ impl Bench {
             return;
         };
         let prof = def.profile(&self.profile_id);
-        let dark = ui.visuals().dark_mode;
 
         ScrollArea::vertical()
             .id_salt("pinout_inspector_surface")
@@ -222,7 +220,7 @@ impl Bench {
                     }
 
                     ui.separator();
-                    ui.label("Gender:");
+                    ui.label("Connector:");
                     ui.selectable_value(
                         &mut self.gender,
                         Gender::Plug,
@@ -321,83 +319,91 @@ impl Bench {
                         ui.add_space(6.0);
                     }
                 } else {
-                    let gap = 10.0;
+                    let gap = ui.spacing().item_spacing.x;
                     let half_w = ((avail_w - gap) * 0.5).max(160.0);
                     ui.horizontal(|ui| {
                         draw_face(ui, faces[0], half_w);
-                        ui.add_space(gap);
                         draw_face(ui, faces[1], half_w);
                     });
+                }
+                if self.hovered_pin != next_hover {
+                    ui.ctx().request_repaint();
                 }
                 self.hovered_pin = next_hover;
                 ui.add_space(8.0);
 
-                // Selected pin readout card
-                if let Some(idx) = self.selected_pin.filter(|&i| i < def.pins.len()) {
-                    let pin = def.pins[idx];
-                    let sig = &prof.signals[idx];
-                    view::panel(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(format!("Pin {}", pin.number));
-                            ui.colored_label(
-                                sig.role.color(dark),
-                                RichText::new(sig.name).strong(),
-                            );
-                            ui.weak(format!("[{}]", sig.role.label()));
-                            if let Some(wc) = sig.wire_color {
-                                ui.separator();
-                                ui.weak(format!("Std color: {wc}"));
-                            }
-                        });
-                        if !sig.note.is_empty() {
-                            ui.label(sig.note);
-                        }
-                    });
-                    ui.add_space(8.0);
-                }
-
-                // Full pinout table (clickable rows light up both faces!) + Copy Markdown / CSV
-                let md_export = format_markdown_table(def, prof);
-                let csv_export = format_csv_table(def, prof);
-                view::heading(ui, "Pinout Reference", |ui| {
-                    view::copy(ui, "Copy CSV", &csv_export);
-                    view::copy(ui, "Copy Markdown", &md_export);
+                self.pin_reference(ui, def, prof);
+            });
+    }
+    fn pin_reference(&mut self, ui: &mut Ui, def: &model::ConnectorDef, prof: &model::PinProfile) {
+        let dark = ui.visuals().dark_mode;
+        // Selected pin readout card
+        if let Some(idx) = self.selected_pin.filter(|&i| i < def.pins.len()) {
+            let pin = def.pins[idx];
+            let sig = &prof.signals[idx];
+            view::panel(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("Pin {}", pin.number));
+                    ui.colored_label(
+                        view::trace_color(ui, sig.role.color(dark)),
+                        RichText::new(sig.name).strong(),
+                    );
+                    ui.weak(format!("[{}]", sig.role.label()));
+                    if let Some(wc) = sig.wire_color {
+                        ui.separator();
+                        ui.weak(format!("Std color: {wc}"));
+                    }
                 });
-                ui.add_space(4.0);
+                if !sig.note.is_empty() {
+                    ui.label(sig.note);
+                }
+            });
+            ui.add_space(8.0);
+        }
 
-                egui::Grid::new(("pinout_table", def.id, prof.id))
-                    .striped(true)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("Pin");
-                        ui.strong("Signal");
-                        ui.strong("Role");
-                        ui.strong("Color");
-                        ui.strong("Notes");
-                        ui.end_row();
-                        for (idx, (pin, sig)) in def.pins.iter().zip(prof.signals).enumerate() {
-                            let selected = self.selected_pin == Some(idx);
-                            if ui
-                                .selectable_label(selected, RichText::new(pin.number).monospace())
-                                .clicked()
-                            {
-                                self.selected_pin = Some(idx);
-                            }
-                            if ui
-                                .selectable_label(
-                                    selected,
-                                    RichText::new(sig.name).color(sig.role.color(dark)),
-                                )
-                                .clicked()
-                            {
-                                self.selected_pin = Some(idx);
-                            }
-                            ui.weak(sig.role.label());
-                            ui.weak(sig.wire_color.unwrap_or("—"));
-                            ui.label(sig.note);
-                            ui.end_row();
-                        }
-                    });
+        // Full pinout table (clickable rows light up both faces!) + Copy Markdown / CSV
+
+        view::heading(ui, "Pinout Reference", |ui| {
+            view::copy_action(ui, "Copy CSV", true, || format_csv_table(def, prof));
+            view::copy_action(ui, "Copy Markdown", true, || {
+                format_markdown_table(def, prof)
+            });
+        });
+        ui.add_space(4.0);
+
+        egui::Grid::new(("pinout_table", def.id, prof.id))
+            .striped(true)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.strong("Pin");
+                ui.strong("Signal");
+                ui.strong("Role");
+                ui.strong("Color");
+                ui.strong("Notes");
+                ui.end_row();
+                for (idx, (pin, sig)) in def.pins.iter().zip(prof.signals).enumerate() {
+                    let selected = self.selected_pin == Some(idx);
+                    if ui
+                        .selectable_label(selected, RichText::new(pin.number).monospace())
+                        .clicked()
+                    {
+                        self.selected_pin = Some(idx);
+                    }
+                    if ui
+                        .selectable_label(
+                            selected,
+                            RichText::new(sig.name)
+                                .color(view::trace_color(ui, sig.role.color(dark))),
+                        )
+                        .clicked()
+                    {
+                        self.selected_pin = Some(idx);
+                    }
+                    ui.weak(sig.role.label());
+                    ui.weak(sig.wire_color.unwrap_or("—"));
+                    ui.label(sig.note);
+                    ui.end_row();
+                }
             });
     }
 }
@@ -466,14 +472,31 @@ mod tests {
     #[test]
     fn checklist_steps_through_y_cable_shared_nets_and_advances() {
         let mut bench = Bench::default();
-        bench.checklist.sync(&bench.cable.project.wires);
+        bench.checklist.sync(&bench.cable.project);
         assert_eq!(bench.checklist.step, 0);
-        // TRS insert cable wire 2 (Sleeve -> Send Sleeve) shares net with End C Sleeve & TS links
+        // TRS insert cable wire 2 (Sleeve -> Send Sleeve) shares net with End C Sleeve
         let net = model::net_members(&bench.cable.project, bench.cable.project.wires[2].from);
         assert!(net.len() >= 3);
         bench.checklist.record_and_advance(model::CheckStatus::Pass);
         assert_eq!(bench.checklist.entries[0].status, model::CheckStatus::Pass);
         assert_eq!(bench.checklist.step, 1);
+    }
+
+    #[test]
+    fn continuity_results_follow_the_cable_not_the_view() {
+        let mut bench = Bench::default();
+        let cable = &mut bench.cable.project;
+        let state = &mut bench.checklist;
+        assert_eq!(cable.wires.len(), 4);
+        assert_eq!(cable.ends[1].connector_id, "ts");
+        state.sync(cable);
+        state.record_and_advance(model::CheckStatus::Pass);
+        cable.ends[0].face = ViewFace::Mating;
+        state.sync(cable);
+        assert_eq!(state.entries[0].status, model::CheckStatus::Pass);
+        cable.ends[0].gender = Gender::Receptacle;
+        state.sync(cable);
+        assert_eq!(state.entries[0].status, model::CheckStatus::Pending);
     }
 
     #[test]

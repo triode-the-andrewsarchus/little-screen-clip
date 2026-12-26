@@ -5,28 +5,7 @@ use super::super::model::{
     PinShape::*, PinSignal,
 };
 
-const fn p(number: &'static str, x: f32, y: f32, shape: super::super::model::PinShape) -> PinGeom {
-    PinGeom {
-        number,
-        x,
-        y,
-        shape,
-    }
-}
-
-const fn s(
-    name: &'static str,
-    role: super::super::model::PinRole,
-    wire_color: Option<&'static str>,
-    note: &'static str,
-) -> PinSignal {
-    PinSignal {
-        name,
-        role,
-        wire_color,
-        note,
-    }
-}
+use super::{p, s};
 
 // --- DIN-3 (180 deg) ---
 // Canonical Female Mating Face: notch TOP (y < 0), bottom arc L->R: 1, 2, 3
@@ -1087,6 +1066,28 @@ pub(super) static CONNECTORS: &[ConnectorDef] = &[
         profiles: MINI_DIN8_PROFS,
     },
     ConnectorDef {
+        id: "ts",
+        name: "TS Phone Plug / Jack (2-pole)",
+        short_name: "TS",
+        family: Family::AudioMidi,
+        canonical_gender: Gender::Plug,
+        gender_labels: GenderLabels::STANDARD,
+        outline: OutlineKind::TrsDiagram { rings: 0 },
+        aspect: 2.5,
+        description: "Two contacts for an unbalanced mono signal.",
+        keywords: "ts insert jack mono guitar unbalanced",
+        pins: &[p("T", -0.58, 0.0, Blade), p("S", 0.58, 0.0, Blade)],
+        profiles: &[PinProfile {
+            id: "mono",
+            name: "Unbalanced mono",
+            summary: "Tip carries the signal and sleeve is the return.",
+            signals: &[
+                s("Signal", AudioHot, None, "Tip"),
+                s("Ground", Ground, None, "Sleeve"),
+            ],
+        }],
+    },
+    ConnectorDef {
         id: "trs",
         name: "TRS Phone Plug / Jack (3-pole)",
         short_name: "TRS",
@@ -1123,7 +1124,7 @@ pub(super) static CONNECTORS: &[ConnectorDef] = &[
         gender_labels: GenderLabels::STANDARD,
         outline: OutlineKind::Circular {
             notch_top: true,
-            latch_top: false,
+            latch_top: true,
         },
         aspect: 1.0,
         description: "3-pin XLR latching connector for balanced audio microphones/line and 3-pin DMX512.",
@@ -1140,7 +1141,7 @@ pub(super) static CONNECTORS: &[ConnectorDef] = &[
         gender_labels: GenderLabels::STANDARD,
         outline: OutlineKind::Circular {
             notch_top: true,
-            latch_top: false,
+            latch_top: true,
         },
         aspect: 1.0,
         description: "5-pin XLR connector mandated for standard DMX512-A lighting and used in stereo balanced mics.",
