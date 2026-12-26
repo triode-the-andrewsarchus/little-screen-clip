@@ -285,11 +285,15 @@ impl MarkdownExcerptView {
         }
         self.tick(ui.ctx());
         self.images.poll(ui.ctx());
+        // A tooltip starts with the previous frame's size (often just the
+        // loading label). Let the first ready frame use the whole budget.
+        // ScrollArea still shrinks to fit shorter excerpts.
+        let height = height.clamp(1.0, 640.0);
         egui::ScrollArea::vertical()
             .id_salt(("markdown_source_excerpt", self.id))
             .scroll_source(egui::scroll_area::ScrollSource::NONE)
-            .min_scrolled_height(0.0)
-            .max_height(height.clamp(1.0, 640.0))
+            .min_scrolled_height(height)
+            .max_height(height)
             .show(ui, |ui| {
                 super::render_blocks_with_media(
                     ui,
@@ -310,6 +314,21 @@ mod tests {
     use super::*;
     use little_clip_render::markdown::MarkdownSpan;
     static LIVE: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn ready_excerpt_uses_its_height_budget_on_the_first_frame() {
+        let source = "# Pier\n\nOne\n\nTwo\n\nThree\n\nFour\n";
+        let data = MarkdownExcerptData::prepare(source, 1, &LIVE).unwrap();
+        let mut view = MarkdownExcerptView::new(data);
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                ui.set_max_height(20.0);
+                view.show(ui, 80.0, &Default::default());
+                assert_eq!(ui.min_rect().height(), 80.0);
+            });
+        });
+    }
 
     #[test]
     fn source_position_selects_the_matching_section_instead_of_the_start() {
