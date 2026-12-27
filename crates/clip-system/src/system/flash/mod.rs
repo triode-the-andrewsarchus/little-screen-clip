@@ -148,13 +148,13 @@ fn collect_with(
         .push(Relation::new("Flash metadata object", root.clone()));
     fields(document, &root, reads);
     if matches!(selected, Object::MtdRo(_)) {
-        let mut fact = Fact::text(
+        // mtdNro has its own sysfs registration. Every alias of that object
+        // shares this policy, even though geometry is read from mtdN.
+        document.facts.push(Fact::text(
             "Read-only flash access interface",
-            "Yes; distinct from the underlying kernel write capability",
+            "Yes. Kernel write capability is a separate property.",
             sys.into(),
-        );
-        fact.interface = true;
-        document.facts.push(fact);
+        ));
     }
     match object(&root) {
         Some(Object::Mtd(id)) => {
@@ -845,6 +845,8 @@ mod tests {
     }
     #[test]
     fn read_only_alias_keeps_interface_semantics_separate_from_geometry_flags() {
+        use super::super::identity::{Key, fingerprint};
+        use little_clip_core::kernel_interface::Kind;
         let fixture = Fixture::new();
         let mut values = fixture.values.clone();
         values.insert(fixture.partition.join("flags"), b"0x400".to_vec());
@@ -860,7 +862,24 @@ mod tests {
             ro.join("subsystem"),
         )
         .unwrap();
-        let mut document = fixture.document();
+        let registered = |object: &Path, minor| {
+            let mut doc = fixture.document();
+            doc.path = Path::new("/dev").join(object.file_name().unwrap());
+            doc.kind = Kind::Character { major: 90, minor };
+            doc.kernel_identity = Some(fingerprint(&std::fs::metadata(object).unwrap()));
+            doc.relations
+                .push(Relation::new("Kernel object", object.into()));
+            doc
+        };
+        let mut document = registered(&ro, 7);
+        let mut regular = registered(&fixture.partition, 6);
+        collect_with(
+            &mut regular,
+            &fixture.partition,
+            &mut Reads::fixture(values.clone()),
+            &mut |_| {},
+            &fixture.classes,
+        );
         collect_with(
             &mut document,
             &ro,
@@ -876,12 +895,17 @@ mod tests {
                 .any(|fact| fact.label == "Kernel flash write capability"
                     && fact.value.as_deref().unwrap_or("").starts_with("Writable"))
         );
-        assert!(
-            document
-                .facts
-                .iter()
-                .any(|fact| fact.label == "Read-only flash access interface" && fact.interface)
-        );
+        let label = "Read-only flash access interface";
+        let policy = document.observed_fact(label).unwrap();
+        assert_eq!(policy.source, ro);
+        assert!(!policy.interface);
+        assert!(regular.observed_fact(label).is_none());
+        assert_eq!(Key::for_document(&document).path, ro);
+        assert_eq!(Key::for_document(&regular).path, fixture.partition);
+        assert_ne!(Key::for_document(&regular), Key::for_document(&document));
+        let mut alias = registered(&ro, 7);
+        alias.path = "/dev/another-name".into();
+        assert_eq!(Key::for_document(&document), Key::for_document(&alias));
         assert_eq!(document.storage.as_ref().unwrap().capacity, Some(8192));
     }
     #[test]
