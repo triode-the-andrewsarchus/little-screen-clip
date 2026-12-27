@@ -55,6 +55,7 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             _ => None,
         },
         Format::Plantuml if machine::is_state(s) => Some(states),
+        Format::Plantuml | Format::Structurizr => architecture::kind(f, s),
         _ => None,
     }
 }

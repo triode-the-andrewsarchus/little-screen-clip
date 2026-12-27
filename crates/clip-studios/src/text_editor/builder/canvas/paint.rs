@@ -33,6 +33,32 @@ impl Scene<'_> {
             y += step;
         }
     }
+    fn heading(&self, card: &Card, r: Rect, active: bool) {
+        let scale = self.scale();
+        let ink = if active {
+            self.colors.accent
+        } else {
+            self.colors.text_primary
+        };
+        let bg = if active {
+            self.colors.accent.gamma_multiply(0.2)
+        } else {
+            self.colors.raised
+        };
+        self.paint.rect(
+            r,
+            5.,
+            bg,
+            Stroke::new(
+                if active { 2. } else { 1. },
+                ink.gamma_multiply(if active { 1. } else { 0.42 }),
+            ),
+            StrokeKind::Inside,
+        );
+        let caption = format!("{}     ·     {}", short(&card.title, 30), card.detail);
+        self.fitted_text(r.center(), caption, ink, 14., r.width() - 18. * scale);
+    }
+
     fn card(&self, card: &Card, rect: Rect, selected: bool, hover: bool) {
         if !rect.intersects(self.r) {
             return;
@@ -96,7 +122,7 @@ impl Scene<'_> {
     }
     fn caption(&self, card: &Card, rect: Rect, fg: Color32) {
         let scale = self.scale();
-        let actor = card.shape == Shape::Actor;
+        let actor = matches!(card.shape, Shape::Actor | Shape::Component);
         let pad = if actor {
             vec2(13. * scale, 0.)
         } else {
@@ -196,6 +222,18 @@ impl Scene<'_> {
                 };
                 self.paint
                     .rect(r, radius, color, stroke, StrokeKind::Inside);
+                if shape == Shape::Component {
+                    let at = r.left_center() + vec2(19., 0.) * scale;
+                    let body = Rect::from_center_size(at, vec2(14., 19.) * scale);
+                    self.paint.rect_stroke(body, 1., stroke, StrokeKind::Inside);
+                    for y in [-4.5, 4.5] {
+                        let tab = Rect::from_center_size(
+                            body.left_center() + vec2(0., y) * scale,
+                            vec2(7., 5.) * scale,
+                        );
+                        self.paint.rect(tab, 1., color, stroke, StrokeKind::Inside);
+                    }
+                }
                 if shape == Shape::Actor {
                     let center = r.left_center() + vec2(19., 0.) * scale;
                     self.paint
@@ -310,7 +348,7 @@ impl Scene<'_> {
             self.colors.text_primary
         };
         self.paint.rect_filled(r, 4., self.colors.recessed);
-        self.fitted_text(r.center(), short(text, 17), fg, 12.5, r.width() - 3.);
+        self.fitted_text(r.center(), short(text, 21), fg, 12.5, r.width() - 3.);
     }
     fn tip(&self, tip: Pos2, back: Pos2, style: Tip, ink: Color32) {
         let along = (back - tip).normalized() * (10. * self.scale()).clamp(4., 12.);
@@ -397,15 +435,22 @@ impl Board {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);
     }
-    pub(super) fn draw(
-        &self,
-        scene: &Scene,
-        hover: Option<Pick>,
-        pt: Option<Pos2>,
-        origin: Option<Pos2>,
-    ) {
-        scene.background();
-        let active = |pick| self.selected == Some(pick) || hover == Some(pick);
+    fn background(&self, scene: &Scene, active: impl Fn(Pick) -> bool) {
+        for &(i, frame) in &self.groups {
+            let ink = if active(Pick::from(i)) {
+                scene.colors.accent
+            } else {
+                scene.colors.text_muted
+            };
+            let rect = scene.rect(frame);
+            scene.paint.rect(
+                rect,
+                7.,
+                ink.gamma_multiply(0.065),
+                Stroke::new(1., ink.gamma_multiply(0.6)),
+                StrokeKind::Inside,
+            );
+        }
         for (i, wire) in self.wires.iter().enumerate() {
             scene.line(
                 &self.paths[i],
@@ -421,11 +466,27 @@ impl Board {
                 scene.line_label(label, &wire.label, active(Pick::Link(i)));
             }
         }
+    }
+
+    pub(super) fn draw(
+        &self,
+        scene: &Scene,
+        hover: Option<Pick>,
+        pt: Option<Pos2>,
+        origin: Option<Pos2>,
+    ) {
+        scene.background();
+        let active = |pick| self.selected == Some(pick) || hover == Some(pick);
+        self.background(scene, active);
         for (i, card) in self.cards.iter().enumerate() {
             let selected = matches!(self.selected,Some(Pick::Port(port)) if port.node==i);
             let hovered = matches!(hover,Some(Pick::Port(port)) if port.node==i);
             let r = scene.rect(self.boxes[i]);
-            scene.card(card, r, selected, hovered);
+            if self.groups.iter().any(|&(node, _)| node == i) {
+                scene.heading(card, r, selected || hovered);
+            } else {
+                scene.card(card, r, selected, hovered);
+            }
             for pick in [self.selected, hover] {
                 if let Some(Pick::Port(Port {
                     node,

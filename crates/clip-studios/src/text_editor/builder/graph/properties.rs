@@ -122,31 +122,6 @@ impl Properties {
     }
 }
 
-pub(super) fn closing(s: &str, at: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quoted = false;
-    let mut escape = false;
-    for (offset, c) in s.get(at..)?.char_indices() {
-        if escape {
-            escape = false;
-            continue;
-        }
-        match c {
-            '\\' => escape = true,
-            '"' => quoted = !quoted,
-            '{' if !quoted => depth += 1,
-            '}' if !quoted => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(at + offset);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn shape(item: &Node, s: &str) -> Shape {
     let shape = Properties::text(s, &item.effective().shape);
     match shape {
@@ -155,8 +130,6 @@ fn shape(item: &Node, s: &str) -> Shape {
         "cylinder" | "database" => Shape::Storage,
         "roundedbox" | "ovalbox" | "stadium" => Shape::Round,
         "person" => Shape::Actor,
-        _ if item.kind.to_lowercase().contains("person") => Shape::Actor,
-        _ if item.kind.ends_with("Db") => Shape::Storage,
         _ => Shape::Box,
     }
 }
@@ -168,11 +141,7 @@ impl Node {
         let mut card = Card::new(&self.name);
         card.shape = shape(self, s);
         card.color = Color32::from_hex(Properties::text(s, &self.effective().fill)).ok();
-        card.detail = if !self.group.is_empty() {
-            self.group.clone()
-        } else if !self.kind.is_empty() {
-            self.kind.clone()
-        } else if !self.id.eq_ignore_ascii_case(&self.name) {
+        card.detail = if !self.id.eq_ignore_ascii_case(&self.name) {
             self.id.clone()
         } else {
             String::new()
@@ -180,55 +149,17 @@ impl Node {
         card.position = self.position.as_ref().map(|(_, point)| *point);
         card
     }
-    fn read_kind(&mut self, f: Format, decl: &str) {
-        let word = match f {
-            Structurizr => decl
-                .split_once('=')
-                .map(|(_, tail)| tail.split_whitespace().next().unwrap_or("")),
-            Plantuml => decl.split_once('(').map(|(name, _)| name),
-            _ => None,
-        };
-        if let Some(word) = word {
-            self.kind = word.into();
-        }
-    }
 }
 
 impl Graph {
-    pub(super) fn decorate(&mut self, s: &str) -> Result<(), String> {
+    pub(super) fn decorate(&mut self, s: &str) {
         if self.format == D2 {
             self.d2(s);
         }
         if self.format == Tikz {
             self.tikz(s);
         }
-        for node in &mut self.nodes {
-            if let Some(line) = &node.line {
-                node.read_kind(self.format, s[line.clone()].trim());
-            }
-        }
-        if self.format == Structurizr {
-            let mut parents = vec![];
-            for node in &self.nodes {
-                if let Some(line) = &node.line
-                    && let Some(open) = s[line.clone()].find('{')
-                {
-                    let start = line.start + open;
-                    let end = closing(s, start).ok_or("Unclosed architecture block.")?;
-                    parents.push((start..end, node.name.clone()));
-                }
-            }
-            for node in &mut self.nodes {
-                if let Some(line) = &node.line
-                    && let Some((_, group)) =
-                        parents.iter().rev().find(|(r, _)| r.contains(&line.start))
-                {
-                    node.group = group.clone();
-                }
-            }
-        }
         self.compose(s);
-        Ok(())
     }
     fn compose(&mut self, s: &str) {
         let cards = self.nodes.iter().map(|n| n.card(s)).collect();

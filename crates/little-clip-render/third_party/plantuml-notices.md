@@ -10,9 +10,10 @@ Original crate revision: e4806bd9daa7d9542d219d05788cef60a0846f24
 The released crate and the repository's original MIT notice were imported
 separately before local modifications. See `vendor/plantuml-core`.
 
-Local changes are limited to the manifest's shared Graphviz 1.2.0 pin, an
-additive render-report API retaining warnings, and an additive checked block
-splitter that reports incomplete diagrams. Original string-returning and
+Local changes include the manifest's shared Graphviz 1.2.0 pin, an
+additive render-report API retaining warnings, an additive checked block
+splitter that reports incomplete diagrams, and use-case symbols for typed
+leaves without explicit artwork. Original string-returning and
 permissive splitter APIs remain available. The application adapter uses only
 bundled resources, bounded embedded images and the existing worker/SVG pipeline.
 

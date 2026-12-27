@@ -12,9 +12,7 @@ struct Node {
     inherited: Properties,
     line: Option<Range<usize>>,
     props: Properties,
-    kind: String,
     position: Option<(Range<usize>, egui::Pos2)>,
-    group: String,
     id: String,
     name: String,
     span: Option<Range<usize>>,
@@ -48,7 +46,6 @@ pub(super) struct Graph {
     nodes: Vec<Node>,
     links: Vec<Link>,
     name: String,
-    kind: &'static str,
     message: String,
     reply: bool,
     start: Option<usize>,
@@ -73,7 +70,6 @@ impl Graph {
             nodes: vec![],
             links: vec![],
             name: String::new(),
-            kind: "System",
             message: if syntax.sequence { "Message" } else { "Uses" }.into(),
             reply: false,
             start: None,
@@ -97,7 +93,7 @@ impl Graph {
         if graph.sequence {
             graph.lanes = sequence::Lanes::read(&graph, source);
         } else {
-            graph.decorate(source)?;
+            graph.decorate(source);
         }
         if graph.sequence
             && format == Format::Plantuml
@@ -272,121 +268,6 @@ impl Graph {
         let last = links.get(i.max(j))?.line.clone()?;
         (first.end == last.start).then_some([first, last])
     }
-
-    fn matrix(&mut self, ui: &mut Ui, p: &AppPalette) -> Option<(usize, usize)> {
-        ui.small("From row → to column     ·     Click an empty cell to link or a dot to inspect");
-        let n = self.nodes.len();
-        let size = 32.;
-        let width = 166.;
-        let (rect, response) = ui.allocate_exact_size(
-            vec2(width + size * n as f32, size * (n + 1) as f32),
-            Sense::click(),
-        );
-        let accent = crate::hex_to_c32(&p.harmonies.base);
-        let paint = ui.painter_at(rect);
-        let fg = ui.visuals().text_color();
-        let mut occupied = vec![None; n * n];
-        for (k, e) in self.links.iter().enumerate() {
-            occupied[e.from * n + e.to] = Some(k);
-        }
-        let mut link = None;
-        let mut select = None;
-        let hovered = response.hover_pos();
-        for (i, node) in self.nodes.iter().enumerate() {
-            let y = rect.top() + (i as f32 + 1.5) * size;
-            let x = rect.left() + width + (i as f32 + 0.5) * size;
-            let active = hovered
-                .is_some_and(|pt| (pt.y - y).abs() < size * 0.5 || (pt.x - x).abs() < size * 0.5);
-            let ink = if active { accent } else { fg };
-            paint.text(
-                pos2(x, rect.top() + size / 2.),
-                Align2::CENTER_CENTER,
-                i + 1,
-                FontId::monospace(13.),
-                ink,
-            );
-            paint.text(
-                pos2(rect.left() + 4., y),
-                Align2::LEFT_CENTER,
-                format!("{:02}   {}", i + 1, short(&node.name, 16)),
-                FontId::proportional(14.),
-                ink,
-            );
-            for j in 0..n {
-                let center = pos2(rect.left() + width + (j as f32 + 0.5) * size, y);
-                let cell = Rect::from_center_size(center, vec2(size - 3., size - 3.));
-                if !ui.is_rect_visible(cell) {
-                    continue;
-                }
-                let entry = occupied[i * n + j];
-                let hover = hovered.is_some_and(|pt| cell.contains(pt));
-                draw_cell(
-                    &paint,
-                    ui.visuals(),
-                    cell,
-                    hover,
-                    i == j,
-                    entry.map(|k| self.selected == Some(k)),
-                    accent,
-                );
-                if hover && (i != j || entry.is_some()) {
-                    response
-                        .clone()
-                        .on_hover_text(format!("{} → {}", node.name, self.nodes[j].name));
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    if response.clicked() {
-                        if entry.is_some() {
-                            select = entry;
-                        } else {
-                            link = Some((i, j));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(k) = select {
-            self.select(k);
-        }
-        link
-    }
-}
-
-fn draw_cell(
-    paint: &egui::Painter,
-    visuals: &egui::Visuals,
-    cell: Rect,
-    hover: bool,
-    diagonal: bool,
-    entry: Option<bool>,
-    accent: egui::Color32,
-) {
-    let center = cell.center();
-    let fg = visuals.text_color();
-    let fill = if hover {
-        visuals.widgets.hovered.bg_fill
-    } else {
-        visuals.faint_bg_color
-    };
-    paint.rect_filled(cell, 4., fill);
-    if let Some(selected) = entry {
-        paint.circle_filled(center, 6., accent);
-        if selected {
-            paint.rect_stroke(cell, 4., Stroke::new(2., accent), StrokeKind::Inside);
-        }
-    } else if diagonal {
-        paint.line_segment(
-            [center - vec2(4., 4.), center + vec2(4., 4.)],
-            Stroke::new(1., fg),
-        );
-    } else if hover {
-        paint.text(
-            center,
-            Align2::CENTER_CENTER,
-            "+",
-            FontId::proportional(18.),
-            fg,
-        );
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -421,9 +302,7 @@ mod tests {
             (Actdiag, example!("review.actdiag"), 3),
             (Seqdiag, example!("request.seqdiag"), 3),
             (Plantuml, example!("sequence.puml"), 2),
-            (Plantuml, example!("architecture.puml"), 2),
             (Tikz, example!("native-tikz.tikz"), 3),
-            (Structurizr, example!("stages.structurizr"), 2),
             (
                 Mermaid,
                 "sequenceDiagram\r\n  participant Dana\r\n  participant Eli\r\n  Dana->>Eli: Hello\r\n",

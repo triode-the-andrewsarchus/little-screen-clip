@@ -6,7 +6,9 @@ use clip_ui::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Color32, Pos2, Vec2};
 use little_clip_render::diagram::DrawingLayout;
 mod arrange;
+mod groups;
 pub(super) use arrange::clear_segment;
+mod matrix;
 mod paint;
 pub(super) use paint::Scene;
 const HEADER: f32 = 42.;
@@ -21,6 +23,7 @@ pub(super) enum Shape {
     Ellipse,
     Storage,
     Actor,
+    Component,
     Start,
     End,
 }
@@ -51,7 +54,7 @@ impl Card {
             Shape::Start | Shape::End => Vec2::splat(32.),
             Shape::Diamond => vec2(width + 54., 110.),
             Shape::Ellipse => vec2(width + 16., 78.),
-            Shape::Storage | Shape::Actor => vec2(width + 22., 86.),
+            Shape::Storage | Shape::Actor | Shape::Component => vec2(width + 22., 86.),
             _ => vec2(width, 62.),
         }
     }
@@ -76,6 +79,7 @@ pub(super) enum Tip {
     Diamond(bool),
     Cardinality { many: bool, optional: bool },
 }
+#[derive(Clone)]
 pub(super) struct Wire {
     pub from: Port,
     pub to: Port,
@@ -218,6 +222,7 @@ pub(super) struct Board {
     cards: Vec<Card>,
     wires: Vec<Wire>,
     boxes: Vec<Rect>,
+    groups: Vec<(usize, Rect)>,
     paths: Vec<Vec<Pos2>>,
     labels: Vec<Option<Rect>>,
     drag: Option<Port>,
@@ -236,6 +241,9 @@ impl Board {
     pub fn new(cards: Vec<Card>, wires: Vec<Wire>, vertical: bool) -> Self {
         let boxes = arrange::layout(&cards, &wires, vertical);
         let paths = arrange::paths(&cards, &boxes, &wires, vertical);
+        Self::placed(cards, wires, boxes, paths)
+    }
+    fn placed(cards: Vec<Card>, wires: Vec<Wire>, boxes: Vec<Rect>, paths: Vec<Vec<Pos2>>) -> Self {
         let labels = arrange::labels(&wires, &boxes, &paths);
         Self {
             labels,
@@ -252,6 +260,9 @@ impl Board {
     }
     fn bounds(&self) -> Rect {
         let mut bounds = self.boxes.iter().copied().fold(Rect::NOTHING, Rect::union);
+        for (_, frame) in &self.groups {
+            bounds = bounds.union(*frame);
+        }
         for &pt in self.paths.iter().flatten() {
             bounds.extend_with(pt);
         }
@@ -301,6 +312,7 @@ impl Board {
             .boxes
             .iter_mut()
             .chain(self.labels.iter_mut().flatten())
+            .chain(self.groups.iter_mut().map(|(_, area)| area))
         {
             *b = Rect::from_two_pos(flip(b.min), flip(b.max));
         }

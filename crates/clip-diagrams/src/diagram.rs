@@ -34,6 +34,7 @@ mod plantuml;
 mod python;
 mod script;
 mod structurizr;
+pub mod structurizr_source;
 mod symbolator;
 mod tikz;
 mod vega;

@@ -44,9 +44,9 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
 | TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
-| Structurizr `.structurizr` | Add elements and relationships in a flat model block. View definitions still determine what appears. |
-| C4 with PlantUML `.puml` | Add people, systems and labeled relationships in a diagram with a bundled C4 include. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has class and state editors. Use Source for complex groups. |
+| Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
+| C4 with PlantUML `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
+| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has class, state, component and use-case editors. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
@@ -85,6 +85,33 @@ drag between participant headings or click them in order. Select a message
 to edit, reply or remove it. Drag it vertically to reorder it within a
 continuous run of messages. **Earlier** and **Later** swap adjacent lines.
 Moves stop at activation changes, comments and control statements.
+
+## Architecture and use cases
+
+Start with [a component diagram](../examples/diagrams/components.puml),
+[use cases](../examples/diagrams/use-cases.puml),
+[a C4 model](../examples/diagrams/containers.puml) or
+[a Structurizr workspace](../examples/diagrams/architecture.structurizr).
+
+1. Pick an element type. The **in** menu lists compatible parents. For
+   example, choose **Container** in **File manager**, enter a name and
+   click **Add**. Selecting a group heading helps set the destination.
+2. Set the link style and label. Drag between elements, or select the
+   first element and use **Add linked** to add its neighbor and the
+   relationship in one step. Use **Matrix** for distant endpoints.
+3. Select a shape or link to edit its fields. **Apply** commits the fields
+   together. **Reverse** swaps link endpoints. For an existing element,
+   choose a different parent under **Inside** and click **Move**.
+4. Click a connection or child listed in the inspector to locate it.
+   Click blank space for the outline. The **Line** button opens the
+   original declaration.
+
+The canvas arranges the model for editing. **Rendered** reflects the
+language’s layout, selected views and styles. A Structurizr container
+can be present in the model even when a system landscape hides its detail.
+Use Source for view definitions, nested macros, repeated local identifiers
+and statements that share a line with other elements. C4 creation choices
+depend on the bundled library included in the document.
 
 ## Classes, tables and networks
 

@@ -8,6 +8,7 @@ use little_clip_core::{
 };
 use std::{ops::Range, sync::Arc, time::Duration};
 
+mod architecture;
 mod ascii;
 mod canvas;
 mod chart;

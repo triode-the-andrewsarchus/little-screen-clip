@@ -15,6 +15,40 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def use_cases(session, source):
+    drag(session, (207, 497), (683, 522))
+    return source.replace(b"@enduml", b"reader --> Info\n@enduml")
+
+
+def components(session, source):
+    session.click(462, 586)
+    session.observe("component", ["Component", "Inside"])
+    replace_field(session, 985, 240, "Render")
+    session.click(861, 274)
+    return source.replace(b"[Preview worker]", b"[Render]")
+
+
+def c4(session, source):
+    session.click(585, 444)
+    session.observe("link", ["Technology", "Reverse"])
+    replace_field(session, 941, 274, "Unix socket")
+    session.click(862, 309)
+    return source.replace(b'"IPC"', b'"Unix socket"')
+
+
+def architecture(session, source):
+    session.click(627, 342)
+    session.observe("system", ["Contains", "File manager"])
+    session.click(205, 204)
+    session.observe("palette", ["Container", "Component"])
+    session.click(155, 314)
+    session.observe("target", ["File manager", "Element name"])
+    replace_field(session, 431, 204, "Export")
+    session.click(533, 203)
+    return source.replace(b'        }\n        reader ->',
+                          b'            item1 = container "Export"\n        }\n        reader ->')
+
+
 def kanban(session, source):
     drag(session, (198, 321), (455, 423))
     card = b"    docs[Write guide]@{ assigned: 'Ada', priority: 'High' }\n"
@@ -150,6 +184,10 @@ def rack(session, source):
 
 
 CASES = {
+    "use-cases": ("use-cases.puml", ["Use cases", "Matrix"], use_cases),
+    "components": ("components.puml", ["Components", "Matrix"], components),
+    "c4": ("containers.puml", ["Element name", "Matrix"], c4),
+    "architecture": ("architecture.structurizr", ["Architecture", "Matrix"], architecture),
     "kanban": ("sprint.mermaid", ["Card title", "Priority"], kanban),
     "journey": ("review.mermaid", ["New person", "Review design"], journey),
     "timeline": ("release.mermaid", ["Event name", "Draft board"], timeline),

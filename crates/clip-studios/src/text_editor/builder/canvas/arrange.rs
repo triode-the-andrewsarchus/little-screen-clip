@@ -63,8 +63,22 @@ fn rows(count: usize, wires: &[Wire]) -> Vec<Vec<usize>> {
 }
 
 pub(super) fn layout(cards: &[Card], wires: &[Wire], vertical: bool) -> Vec<Rect> {
-    let rows = rows(cards.len(), wires);
-    let mut boxes = vec![Rect::NOTHING; cards.len()];
+    let mut boxes = pack(
+        &cards.iter().map(Card::size).collect::<Vec<_>>(),
+        wires,
+        vertical,
+    );
+    for (card, rect) in cards.iter().zip(&mut boxes) {
+        if let Some(point) = card.position {
+            *rect = Rect::from_center_size(point, rect.size());
+        }
+    }
+    boxes
+}
+
+pub(super) fn pack(sizes: &[Vec2], wires: &[Wire], vertical: bool) -> Vec<Rect> {
+    let rows = rows(sizes.len(), wires);
+    let mut boxes = vec![Rect::NOTHING; sizes.len()];
     let orient = |v: Vec2| if vertical { vec2(v.y, v.x) } else { v };
     let mut across = 0.;
     let gap = if wires.iter().any(|e| !e.label.is_empty()) && !vertical {
@@ -73,21 +87,18 @@ pub(super) fn layout(cards: &[Card], wires: &[Wire], vertical: bool) -> Vec<Rect
         76.
     };
     for row in rows {
-        let width = row
-            .iter()
-            .map(|&i| orient(cards[i].size()).x)
-            .fold(0., f32::max);
+        let width = row.iter().map(|&i| orient(sizes[i]).x).fold(0., f32::max);
         let height = row
             .iter()
-            .map(|&i| orient(cards[i].size()).y + GUTTER)
+            .map(|&i| orient(sizes[i]).y + GUTTER)
             .sum::<f32>()
             - GUTTER;
         let mut y = -height * 0.5;
         for i in row {
-            let size = cards[i].size();
+            let size = sizes[i];
             let h = orient(size).y;
             let center = orient(vec2(across + width * 0.5, y + h * 0.5)).to_pos2();
-            boxes[i] = Rect::from_center_size(cards[i].position.unwrap_or(center), size);
+            boxes[i] = Rect::from_center_size(center, size);
             y += h + GUTTER;
         }
         across += width + gap;

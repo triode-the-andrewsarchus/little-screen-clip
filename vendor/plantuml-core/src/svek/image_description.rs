@@ -33,11 +33,16 @@ fn empty_block() -> Rc<dyn TextBlock> {
     })
 }
 
-/// The symbol chosen for an entity, falling back to the component style.
+/// Full declarations may specify a use case by leaf type alone. Respect
+/// that type when there is no explicit symbol, just as for shorthand forms.
 pub fn entity_symbol(entity: &Entity, skin: &SkinParam) -> Rc<dyn USymbol> {
-    entity
-        .usymbol()
-        .unwrap_or_else(|| skin.component_style().to_usymbol())
+    use crate::abel::LeafType;
+    use crate::decoration::usymbol::usymbols;
+    entity.usymbol().unwrap_or_else(|| match entity.leaf_type() {
+        Some(LeafType::Usecase) => usymbols::usecase(),
+        Some(LeafType::UsecaseBusiness) => usymbols::usecase_business(),
+        _ => skin.component_style().to_usymbol(),
+    })
 }
 
 fn symbol_shape(symbol: &Rc<dyn USymbol>, hide_text: bool) -> ShapeType {

@@ -18,14 +18,11 @@ impl Syntax {
             Graphviz | Blockdiag | Seqdiag | Actdiag => s.rfind('}'),
             Plantuml => s.rfind("@enduml"),
             Tikz => s.rfind("\\end{tikzpicture}"),
-            Structurizr => s
-                .find("model {")
-                .and_then(|i| properties::closing(s, i + 6)),
             _ => Some(s.len()),
         }
         .ok_or("Could not locate a single insertion point in this document.")?;
         Ok(Self {
-            nodes: Regex::new(node_pattern(f, sequence)?).unwrap(),
+            nodes: Regex::new(node_pattern(f)?).unwrap(),
             link: Regex::new(if sequence {
                 message_pattern(f)
             } else {
@@ -38,20 +35,16 @@ impl Syntax {
     }
 }
 
-fn node_pattern(f: Format, sequence: bool) -> Result<&'static str, String> {
+fn node_pattern(f: Format) -> Result<&'static str, String> {
     Ok(match f {
         Graphviz | Blockdiag | Actdiag | Seqdiag => {
             r#"^(\w+)\s*\[\s*label\s*=\s*"([^"]*)"[^\]]*\]\s*;?$"#
         }
         D2 => r#"^([\w-]+):\s*"?([^"{}]+?)"?\s*(?:\{.*\})?$"#,
         Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
-        Plantuml if !sequence => r#"^(?:Person|System|Container|Component)\(\s*(\w+),\s*"([^"]*)""#,
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
         Tikz => r"^\\node(?:\[.*\])?\s*\(([\w-]+)\).*?\{([^{}]*)\};$",
-        Structurizr => {
-            r#"^(\w+)\s*=\s*(?:element|person|softwareSystem|container|component|infrastructureNode)\s+"([^"]*)""#
-        }
         _ => return Err("Unsupported diagram".into()),
     })
 }
@@ -65,10 +58,8 @@ fn message_pattern(f: Format) -> &'static str {
 }
 fn link_pattern(f: Format) -> &'static str {
     match f {
-        Plantuml => r#"^Rel\((\w+),\s*(\w+),\s*"([^"]*)"\)$"#,
         D2 => r#"^([\w-]+?)\s*->\s*([\w-]+)(?:\s*:\s*"?([^"{}]+?)"?)?$"#,
         Tikz => r"^\\draw\[->[^\]]*\]\s*\(([\w-]+)\)\s*--\s*\(([\w-]+)\);$",
-        Structurizr => r#"^(\w+)\s*->\s*(\w+)\s*"([^"]*)"(?:\s+"[^"]*")?$"#,
         _ => r"^([\w-]+?)\s*->\s*([\w-]+);?$",
     }
 }
@@ -90,14 +81,12 @@ impl Graph {
             Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
             Lini => format!("|box#{id}| \"{name}\""),
             D2 => format!("{id}: \"{name}\""),
-            Structurizr => format!("        {id} = element \"{name}\" \"Stage\""),
             Tikz => format!(
                 "  \\node[draw,rounded corners] ({id}) at ({},0) {{{name}}};",
                 self.nodes.len() as f32 * 3.5
             ),
             Mermaid => format!("    participant {id} as {name}"),
-            Plantuml if self.sequence => format!("participant \"{name}\" as {id}"),
-            Plantuml => format!("{}({id}, \"{name}\", \"\")", self.kind),
+            Plantuml => format!("participant \"{name}\" as {id}"),
             Seqdiag => format!("  {id} [label = \"{name}\"];"),
             _ => unreachable!(),
         }
@@ -117,9 +106,7 @@ impl Graph {
             Graphviz | Blockdiag | Actdiag => format!("  {a} -> {b};"),
             Seqdiag => format!("  {a} {dash}> {b} [label = \"{label}\"];"),
             Mermaid => format!("    {a}{dash}>>{b}: {label}"),
-            Plantuml if self.sequence => format!("{a} {dash}> {b}: {label}"),
-            Plantuml => format!("Rel({a}, {b}, \"{label}\")"),
-            Structurizr => format!("        {a} -> {b} \"{label}\""),
+            Plantuml => format!("{a} {dash}> {b}: {label}"),
             Tikz => format!("  \\draw[->] ({a}) -- ({b});"),
             _ => format!("{a} -> {b}"),
         }

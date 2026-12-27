@@ -1,0 +1,12 @@
+@startuml
+!include <C4/C4_Container>
+Person(reader, "Reader", "Explores local files")
+System_Boundary(app, "Files") {
+  Container(browser, "Browser", "Rust", "Selects a file")
+  Container(worker, "Preview worker", "Rust", "Renders bounded previews")
+  ContainerDb(index, "Index", "SQLite", "Stores metadata")
+}
+Rel(reader, browser, "Browses")
+Rel(browser, worker, "Requests", "IPC")
+Rel(worker, index, "Reads", "SQL")
+@enduml

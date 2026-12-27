@@ -32,6 +32,18 @@ and retains their line endings. The DOT index tracks attribute ranges,
 including read-only inherited style defaults scoped by braces. Local
 overrides never write into a default declaration.
 
+Architecture diagrams reuse the graph canvas and its adjacency matrix.
+The canvas lays out siblings recursively and projects edges onto the
+smallest enclosing region. A heading and each of its children have separate
+hit targets. The architecture adapter keeps declarations, field spans and
+relationship endpoints in the source revision. The Structurizr adapter
+uses the bounded DSL parser and lexer to isolate the model, including
+inline nested declarations. Locations count Unicode characters, while
+editor patches use byte offsets. Existing view and style blocks stay outside
+the edit range. PlantUML declarations need to precede references from C4
+macros. Creation and reparenting use the first relationship in the target
+scope as a boundary. The renderer remains in the worker.
+
 DBML parsing and column resolution live in `clip_diagrams::diagram::dbml_source`.
 The DOT emitter and design index use the same ordered pairs, including inline
 references, aliases and composite keys. Only the disposable renderer invokes

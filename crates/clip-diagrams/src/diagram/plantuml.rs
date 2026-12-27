@@ -57,6 +57,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_use_case_declarations_use_an_oval_and_components_keep_their_symbol() {
+        for (kind, oval) in [("usecase", true), ("usecase/", true), ("component", false)] {
+            let input = format!("@startuml\n{kind} \"Inspect file\" as inspect\n@enduml");
+            let report = plantuml_core::render_report(
+                &input,
+                Rc::new(plantuml_core::tim::resolver::BundledResolver),
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                report.svg.contains("<ellipse"),
+                oval,
+                "{kind}: {}",
+                report.svg
+            );
+        }
+    }
+
+    #[test]
     fn renders_native_uml_c4_and_extended_families() {
         for source in [
             "@startuml\nAlice -> Bob: Hello\nBob --> Alice: Ack\n@enduml",

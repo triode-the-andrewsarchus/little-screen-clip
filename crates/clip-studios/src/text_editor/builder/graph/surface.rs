@@ -2,7 +2,7 @@
 use super::*;
 use Format::*;
 use canvas::View;
-use clip_ui::buttons::{choice, toggle};
+use clip_ui::buttons::toggle;
 use egui::Key;
 
 impl Graph {
@@ -25,18 +25,8 @@ impl Graph {
         ui.add_space(6.);
         let mut edit = self.header(ui, p, s, view);
         ui.add_space(4.);
-        let height = (ui.available_height() - if view.docked { 32. } else { 148. }).max(116.);
-        if view.matrix {
-            let link = egui::ScrollArea::both()
-                .id_salt("matrix")
-                .max_height(height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.matrix(ui, p))
-                .inner;
-            if let Some((a, b)) = link {
-                edit = self.join(s, a, b);
-            }
-        } else if let Some(event) = self.board.show(ui, view, height, p) {
+        let height = drawing::height(ui, view);
+        if let Some(event) = self.board.graph(ui, view, height, p) {
             edit = self.respond(s, event);
         }
         if let Some(note) = &self.note {
@@ -123,11 +113,6 @@ impl Graph {
     fn header(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, view: &mut View) -> Option<String> {
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
-            if self.format == Plantuml {
-                for kind in ["Person", "System", "Container", "Component"] {
-                    choice(ui, &mut self.kind, kind, kind);
-                }
-            }
             edit = self.create_node(ui, p, s, view);
             if matches!(self.format, Graphviz | D2) {
                 ui.separator();
@@ -160,12 +145,6 @@ impl Graph {
                 view.controls(ui, p);
             }
         });
-        if self.labeled() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("New relationship");
-                field(ui, &mut self.message, "Label", 155.);
-            });
-        }
         edit
     }
     fn create_node(
@@ -192,11 +171,8 @@ impl Graph {
         view.focus = Some(id);
         Some(draft)
     }
-    fn labeled(&self) -> bool {
-        matches!(self.format, Structurizr | Plantuml)
-    }
     fn can_link(&self) -> bool {
-        self.links.len() < 256 && (!self.labeled() || plain(&self.message))
+        self.links.len() < 256
     }
     fn add(&self, s: &str, after: Option<usize>) -> (String, String) {
         let name = self.name.trim();
@@ -211,7 +187,7 @@ impl Graph {
 
     fn join(&mut self, s: &str, i: usize, j: usize) -> Option<String> {
         if !self.can_link() {
-            self.note = Some("Check the relationship label or the 256-link limit.".into());
+            self.note = Some("The canvas supports up to 256 links.".into());
             return None;
         }
         if let Some(k) = self.links.iter().position(|e| {
