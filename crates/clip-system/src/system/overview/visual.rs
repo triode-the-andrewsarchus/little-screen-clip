@@ -94,6 +94,29 @@ pub fn metrics(
     }
 }
 
+/// Mode and owner belong to the selected access path, even on an alias.
+pub(super) fn access_readings(doc: &Document) -> Vec<(&'static str, &str, &'static str)> {
+    [("Permissions", "Permissions"), ("Owner · UID:GID", "Owner")]
+        .into_iter()
+        .filter_map(|(label, key)| Some((label, doc.interface_fact(key)?.display_value(), key)))
+        .collect()
+}
+
+/// The console panel already explains explicit capture and its access limitations.
+pub(super) fn access(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
+    let mut readings = access_readings(doc);
+    let mode = doc.interface_fact("Permissions").and_then(Fact::mode_bits);
+    if let Some(mode) = &mode {
+        readings.push(("Owner · group · other", mode, "Permissions"));
+    }
+    metrics(ui, c, focus, &readings);
+    if doc.observed_fact("Console screen access").is_none()
+        && let Some(note) = doc.interface_fact("Access")
+    {
+        ui.colored_label(c.text_secondary, note.display_value());
+    }
+}
+
 /// Shows one common group of comparable fields at the same scale.
 pub fn measures(ui: &mut Ui, colors: WorkbenchColors, data: &[(&str, f64, &str)], maximum: f64) {
     for &(name, amount, label) in data {
@@ -150,6 +173,11 @@ pub fn distribution(ui: &mut Ui, parts: &[(&str, f64, &str, Color32)]) {
 }
 
 impl Document {
+    pub(super) fn interface_fact(&self, key: &str) -> Option<&Fact> {
+        self.observed_fact(key)
+            .filter(|f| f.interface && f.source == self.path)
+    }
+
     pub(super) fn reading(&self, key: &str) -> Option<&str> {
         self.observed_fact(key).map(Fact::display_value)
     }

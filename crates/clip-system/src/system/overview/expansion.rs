@@ -7,7 +7,7 @@ mod tests;
 use super::{
     Document, Fact, Focus, Outcome,
     peripherals::{cells, leaf, pair},
-    visual,
+    visual::{self, access_readings},
 };
 use crate::system::{buses::Topology, strip::line};
 use clip_ui::ui_appearance::WorkbenchColors;
@@ -100,20 +100,6 @@ pub(super) fn inspector(
     true
 }
 
-fn access_readings(doc: &Document) -> Vec<(&'static str, &str, &'static str)> {
-    [("Permissions", "Permissions"), ("Owner · UID:GID", "Owner")]
-        .into_iter()
-        .filter_map(|(label, key)| {
-            let fact = doc.observed_fact(key)?;
-            (fact.interface && fact.source == doc.path).then_some((
-                label,
-                fact.display_value(),
-                key,
-            ))
-        })
-        .collect()
-}
-
 fn access(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     let device = matches!(doc.kind, Kind::Character { .. });
     ui.separator();
@@ -122,15 +108,7 @@ fn access(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     } else {
         "Kernel registration directory"
     });
-    let mut readings = access_readings(doc);
-    let mode = doc.observed_fact("Permissions").and_then(Fact::mode_bits);
-    if let Some(mode) = &mode {
-        readings.push(("Owner · group · other", mode, "Permissions"));
-    }
-    visual::metrics(ui, c, focus, &readings);
-    if let Some(text) = doc.reading("Access") {
-        ui.weak(text);
-    }
+    visual::access(ui, doc, c, focus);
 }
 
 fn membership(doc: &Document) -> String {

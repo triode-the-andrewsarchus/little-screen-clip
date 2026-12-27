@@ -9,6 +9,7 @@ mod instruments;
 mod network;
 pub use history::local_time;
 mod expansion;
+mod handles;
 mod peripherals;
 mod platform;
 pub(in crate::system) mod readouts;
@@ -39,6 +40,7 @@ pub fn dashboard(
                 || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus)
                 || expansion::inspector(ui, doc, c, focus)
+                || handles::inspector(ui, doc, c, focus)
                 || registries::inspector(ui, doc, c, focus))
 }
 
@@ -82,6 +84,7 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
         .or_else(|| expansion::headline(doc))
+        .or_else(|| handles::headline(doc))
         .or_else(|| registries::headline(doc))
 }
 
@@ -101,6 +104,7 @@ pub(super) fn strip(
                 || platform::strip(ui, rect, doc, c)
                 || drives::strip(ui, rect, doc, c)
                 || expansion::strip(ui, rect, doc, c)
+                || handles::strip(ui, rect, doc, c)
                 || registries::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }

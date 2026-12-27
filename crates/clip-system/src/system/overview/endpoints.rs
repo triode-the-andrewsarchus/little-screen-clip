@@ -115,25 +115,12 @@ pub(super) fn inspector(
 }
 
 fn ownership(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
-    let Some(mode) = doc.observed_fact("Permissions") else {
+    if doc.interface_fact("Permissions").is_none() {
         return;
-    };
-    let bits = mode.mode_bits();
-    let mut values = vec![("Mode", mode.display_value(), "Permissions")];
-    if let Some(bits) = &bits {
-        values.push(("Owner / group / others", bits, "Permissions"));
-    }
-    if let Some(owner) = doc.reading("Owner") {
-        values.push(("Owner · UID:GID", owner, "Owner"));
     }
     ui.add_space(4.);
     visual::panel(ui, c, |ui| {
         ui.strong("Node permissions");
-        visual::metrics(ui, c, focus, &values);
-        if doc.observed_fact("Console screen access").is_none()
-            && let Some(access) = doc.reading("Access")
-        {
-            ui.colored_label(c.text_secondary, access);
-        }
+        visual::access(ui, doc, c, focus);
     });
 }
