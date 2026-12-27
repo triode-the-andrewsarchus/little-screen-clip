@@ -36,7 +36,7 @@ pub(super) struct Builder {
     tools: ascii::Tools,
     view: canvas::View,
     output: canvas::View,
-    chart_cursor: (usize, usize),
+    chart_cursor: chart::Cursor,
 }
 
 enum Design {
@@ -123,6 +123,7 @@ impl Builder {
         match &mut self.design {
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.board.cancel(),
+            Some(Ok(Design::Chart(chart))) => chart.cancel(),
             _ => {}
         }
     }
@@ -196,10 +197,7 @@ impl Builder {
                     Some(Ok(Design::Layout(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Grid(grid))) => self.tools.show(ui, grid, source),
                     Some(Ok(Design::Chart(chart))) => {
-                        (chart.series, chart.selected) = self.chart_cursor;
-                        let edit = chart.show(ui, source, palette);
-                        self.chart_cursor = (chart.series, chart.selected);
-                        edit
+                        chart.show(ui, source, palette, &mut self.chart_cursor)
                     }
                     Some(Ok(Design::Graph(graph))) => graph.show(ui, source, palette),
                     Some(Ok(Design::Slots(slots))) => slots.show(ui, source, palette),
@@ -260,13 +258,23 @@ impl super::Editor {
                 {
                     changed = Some(next);
                 }
-                builder.rendered(ui, format, &self.text, preview, palette);
+                let area = builder.rendered(ui, format, &self.text, preview, palette);
+                if !source
+                    && let Some(Ok(Design::Chart(chart))) = &builder.design
+                    && let Some(edit) =
+                        chart.drop_zones(ui, area, &self.text, palette, &builder.chart_cursor)
+                {
+                    changed = Some(edit);
+                }
             });
         } else {
             preview.suspend();
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
-            if matches!(builder.design, Some(Ok(Design::Schema(_)))) {
+            if matches!(
+                builder.design,
+                Some(Ok(Design::Schema(_) | Design::Chart(_)))
+            ) {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
                 self.apply_graphical_edit(ui.ctx(), id, edit);
@@ -471,7 +479,7 @@ impl Builder {
         s: &str,
         preview: &mut crate::diagram_preview::Preview,
         p: &AppPalette,
-    ) {
+    ) -> Rect {
         let frame = preview.native_frame(ui, format, s);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Rendered");
@@ -500,7 +508,7 @@ impl Builder {
             if !preview.failed() {
                 egui::Spinner::new().paint_at(ui, r);
             }
-            return;
+            return r;
         };
         self.output.update(ui, &response, frame.layout, 8.);
         if response.double_clicked() {
@@ -525,6 +533,7 @@ impl Builder {
         response
             .on_hover_cursor(egui::CursorIcon::Grab)
             .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit");
+        r
     }
 }
 

@@ -1,0 +1,160 @@
+use super::super::tests::render;
+use super::*;
+use serde_json::{Value, json};
+
+const VEGA: &str = include_str!("../../../../../../docs/examples/diagrams/native-vega.vega.json");
+const LITE: &str =
+    include_str!("../../../../../../docs/examples/diagrams/native-vega-lite.vl.json");
+
+fn sheet(c: &Chart) -> Sheet<'_> {
+    Sheet::new(&c.root, c.lite, &c.layers[0])
+}
+
+fn json(s: &str) -> Value {
+    serde_json::from_str(s).unwrap()
+}
+
+#[test]
+fn removing_edge_rows_keeps_valid_json() {
+    let s = r#"{"mark":"bar","data":{"values":[{"x":1}, {"x":2}, {"x":3}]}}"#;
+    let chart = Chart::parse(Format::VegaLite, s).unwrap();
+    for i in 0..3 {
+        let edited = sheet(&chart).remove_row(s, i).unwrap();
+        let next = Chart::parse(Format::VegaLite, &edited).unwrap();
+        let rows = sheet(&next)
+            .rows()
+            .iter()
+            .map(|n| n.get("x").unwrap().raw(&edited))
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        assert!(!rows.contains(&(i + 1).to_string().as_str()));
+    }
+}
+
+#[test]
+fn edit_one_value_preserves_expressions_encoding_and_number_spelling() {
+    for (f, s) in [(Format::Vega, VEGA), (Format::VegaLite, LITE)] {
+        let chart = Chart::parse(f, s).unwrap();
+        let spec = sheet(&chart);
+        let col = &spec.layer.fields[spec.layer.numeric[0]];
+        let range = spec.rows()[0].get(&col.name).unwrap().span.clone();
+        let edited = replace(s, range.clone(), "33.5");
+        assert_eq!(replace(&edited, range.start..range.start + 4, &s[range]), s);
+        render(f, &edited);
+    }
+}
+
+#[test]
+fn every_mark_thumbnail_has_a_renderable_action() {
+    for (f, s) in [(Format::Vega, VEGA), (Format::VegaLite, LITE)] {
+        let chart = Chart::parse(f, s).unwrap();
+        let spec = sheet(&chart);
+        for &mark in spec.gallery() {
+            let next = spec.mark_edit(s, mark).unwrap();
+            let after = Chart::parse(f, &next).unwrap();
+            assert_eq!(sheet(&after).mark(), mark);
+            render(f, &next);
+        }
+    }
+}
+
+#[test]
+fn offset_and_axis_properties_are_swapped_together() {
+    let c = Chart::parse(Format::VegaLite, LITE).unwrap();
+    let next = sheet(&c).transpose(LITE).unwrap();
+    let after = Chart::parse(Format::VegaLite, &next).unwrap();
+    assert_eq!(json(&next)["encoding"]["x"]["aggregate"], "mean");
+    assert!(next.contains("\"yOffset\""));
+    assert_eq!(sheet(&after).transpose(&next).unwrap(), LITE);
+    render(Format::VegaLite, &next);
+}
+
+#[test]
+fn drag_creates_a_missing_channel_and_changes_only_the_bound_layer() {
+    let s = r#"{"data":{"name":"series"},"datasets":{"series":[{"k":"sample","v":4.500e0,"series":"A"}]},"encoding":{"x":{"field":"k","type":"nominal"},"y":{"field":"v","type":"quantitative"}},"layer":[{"mark":"bar"},{"mark":"point"}]}"#;
+    let chart = Chart::parse(Format::VegaLite, s).unwrap();
+    let second = Sheet::new(&chart.root, true, &chart.layers[1]);
+    assert!(second.own("x").is_none());
+    assert_eq!(second.binding("x").unwrap().text("field"), Some("k"));
+    let next = second.assign(s, "color", 2).unwrap();
+    assert!(next.contains("4.500e0"));
+    let doc = json(&next);
+    assert_eq!(
+        doc["layer"][1]["encoding"]["color"],
+        json!({"field":"series","type":"nominal"})
+    );
+    assert_eq!(doc["layer"][0], json(s)["layer"][0]);
+    render(Format::VegaLite, &next);
+    let new = Chart::parse(Format::VegaLite, &next).unwrap();
+    let second = Sheet::new(&new.root, true, &new.layers[1]);
+    let mapped = second.assign(&next, "x", 2).unwrap();
+    assert_eq!(json(&mapped)["encoding"], json(s)["encoding"]);
+    assert_eq!(
+        json(&mapped)["layer"][1]["encoding"]["x"]["field"],
+        "series"
+    );
+    render(Format::VegaLite, &mapped);
+}
+
+#[test]
+fn rebinding_text_drops_numeric_summary_and_preserves_title() {
+    let c = Chart::parse(Format::VegaLite, LITE).unwrap();
+    let next = sheet(&c).assign(LITE, "y", 2).unwrap();
+    let enc = &json(&next)["encoding"]["y"];
+    assert_eq!(enc["type"], "nominal");
+    assert_eq!(enc["field"], "phase");
+    assert_eq!(enc["title"], "Mean latency (ms)");
+    assert!(enc.get("aggregate").is_none());
+    render(Format::VegaLite, &next);
+}
+
+#[test]
+fn raw_vega_updates_the_private_scale_and_keeps_calculations() {
+    let c = Chart::parse(Format::Vega, VEGA).unwrap();
+    let spec = sheet(&c);
+    assert_eq!(spec.layer.fields[2].name, "budget");
+    let direct = spec.assign(VEGA, "y", 1).unwrap();
+    assert_eq!(
+        direct,
+        VEGA.replace(r#""field": "budget""#, r#""field": "ms""#)
+    );
+    assert!(spec.assign(VEGA, "y", 0).is_none());
+    let color = spec.assign(VEGA, "fill", 0).unwrap();
+    let v = json(&color);
+    assert_eq!(
+        v["scales"][2]["domain"],
+        json!({"field":"stage","data":"table"})
+    );
+    assert_eq!(
+        v["marks"][0]["encode"]["enter"]["fill"]["scale"],
+        v["scales"][2]["name"]
+    );
+    for edited in [direct, color] {
+        render(Format::Vega, &edited);
+    }
+}
+
+#[test]
+fn a_shared_domain_and_signal_encodings_survive_a_layer_edit() {
+    let mut obj = json(VEGA);
+    let extra = obj["marks"][0].clone();
+    obj["marks"].as_array_mut().unwrap().push(extra);
+    obj["marks"][0]["encode"]["update"] = json!({"fill":{"signal":"datum.ink"}});
+    let s = obj.to_string();
+    let c = Chart::parse(Format::Vega, &s).unwrap();
+    assert!(sheet(&c).assign(&s, "fill", 1).is_none());
+    let next = sheet(&c).assign(&s, "y", 1).unwrap();
+    obj["marks"][0]["encode"]["enter"]["y"]["field"] = json!("ms");
+    assert_eq!(json(&next), obj);
+}
+
+#[test]
+fn add_column_is_atomic_and_preserves_cells() {
+    let c = Chart::parse(Format::VegaLite, LITE).unwrap();
+    let spec = sheet(&c);
+    let next = spec.add_column(LITE, "total", false).unwrap();
+    assert_eq!(next.matches("\"total\": 0").count(), 5);
+    assert_eq!(next.replace(", \"total\": 0", ""), LITE);
+    assert!(spec.add_column(LITE, "phase", true).is_none());
+    assert!(spec.add_column(LITE, "a.b", true).is_none());
+}

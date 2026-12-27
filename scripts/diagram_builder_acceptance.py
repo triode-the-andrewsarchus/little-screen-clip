@@ -15,8 +15,24 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
 def chart(session, source):
-    drag(session, (155, 300), (155, 245))
+    session.click(191, 206)
+    session.observe("records", ["Inline data", "latency"])
+    drag(session, (155, 359), (155, 272))
     return source.replace(b'"latency": 12', b'"latency": 22.5', 1)
+
+
+def channel(session, source):
+    # Rebind color on the native preview while retaining the explicit range.
+    session.observe("rendered", ["Latency by renderer"], timeout_seconds=45)
+    drag(session, (142, 354), (979, 425))
+    return source.replace(b'"color": {"field": "phase"', b'"color": {"field": "renderer"')
+
+
+def scale(session, source):
+    # The private scale and the mark must change together.
+    session.observe("rendered", ["throughput"], timeout_seconds=45)
+    drag(session, (224, 354), (794, 460))
+    return source.replace(b'"field": "budget"', b'"field": "ms"')
 
 
 def plan(session, source):
@@ -62,7 +78,9 @@ def rack(session, source):
 
 
 CASES = {
-    "chart": ("native-vega-lite.vl.json", ["Inline data", "latency"], chart),
+    "chart": ("native-vega-lite.vl.json", ["Style", "latency"], chart),
+    "channel": ("native-vega-lite.vl.json", ["Fields", "Channels"], channel),
+    "scale": ("native-vega.vega.json", ["Fields", "Channels"], scale),
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
     "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
     "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),

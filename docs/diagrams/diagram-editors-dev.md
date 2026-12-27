@@ -42,8 +42,15 @@ Failed checks retain the last valid drawing and discard deferred actions for
 the rejected change. Navigating away can cancel indexing, while an accepted
 proposal remains owned by the session.
 
-The chart index borrows JSON values and stores their byte ranges. Editing a
-data point leaves other numbers, formatting and expressions untouched.
+The chart index borrows JSON values to locate exact source spans, including
+escaped keys. It rejects ambiguous duplicate keys. Each supported layer
+resolves its own dataset, calculated fields and inherited encodings. A
+field drag carries the identity of one layer in one revision. The chart
+and preview targets use the same binding rules. A Vega mark and its private
+scale change in a single proposal. A Vega-Lite override copies inherited
+properties locally. The background check verifies JSON and reindexes the
+result. The native renderer remains responsible for chart semantics.
+
 The XML plan uses parsed source ranges for attributes and coordinates.
 Simple BPMN insertion generates a process record and the corresponding
 diagram interchange record together, using the document's namespaces.
@@ -69,5 +76,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `chart`, `graph`, `matrix`, `schema`, `plan`, `grid` and `rack`. Each exercises a complete
+  `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.

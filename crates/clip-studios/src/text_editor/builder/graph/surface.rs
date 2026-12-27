@@ -268,10 +268,10 @@ impl Graph {
             let n = &self.nodes[i];
             ui.strong("Node");
             ui.monospace(short(&n.id, 16));
-            if n.span.is_some() || matches!(self.format, Graphviz | Blockdiag | Actdiag | D2) {
-                if commit_label(ui, p, &mut self.rename, &n.name) {
-                    edit = self.label(s, i, &self.rename);
-                }
+            if (n.span.is_some() || matches!(self.format, Graphviz | Blockdiag | Actdiag | D2))
+                && commit_label(ui, p, &mut self.rename, &n.name)
+            {
+                edit = self.label(s, i, &self.rename);
             }
             self.board.connect_button(ui, i.into());
             let span = n.line.clone().or_else(|| {

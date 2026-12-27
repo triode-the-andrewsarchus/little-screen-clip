@@ -184,7 +184,7 @@ impl Node {
         let word = match f {
             Structurizr => decl
                 .split_once('=')
-                .map(|(_, tail)| tail.trim_start().split_whitespace().next().unwrap_or("")),
+                .map(|(_, tail)| tail.split_whitespace().next().unwrap_or("")),
             Plantuml => decl.split_once('(').map(|(name, _)| name),
             _ => None,
         };

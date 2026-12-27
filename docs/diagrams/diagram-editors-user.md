@@ -38,8 +38,8 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | --- | --- |
 | [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts and sequences. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
-| Vega `.vega.json` | Drag values in the first inline dataset, edit rows, choose mark types, fields, scale domains and solid paints. |
-| Vega-Lite `.vl.json` | Edit individual observations, then choose a mark, fields, types and aggregations on existing channels. |
+| Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
+| Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
 | GraphViz `.gv`, D2 `.d2`, Lini `.lini` | Drag links between nodes. Change shapes, fills and layout direction in GraphViz and D2. DOT supports directed and undirected graphs. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
@@ -113,15 +113,29 @@ sample records keep their columns fixed so values stay aligned.
 
 ## Work with data
 
-In a chart, the small bars are individual values. The preview on the right
-can aggregate several observations into one mark. Select a numeric field,
-then drag a bar or click it and set an exact row value. **Duplicate row**
-copies the source record and selects the copy. **Remove row** keeps at
-least one observation. Choose compatible field types, marks and scales.
-Changing one property leaves existing transformations and other channel
-settings in place. For example, changing a field does not rewrite a custom
-axis title.
+In **Build**, choose a layer and a mark. Drag a field onto the bottom of
+the preview for X, the left for Y or the middle for color. You can also
+click a field and then its channel, or choose a field from a channel menu.
+**#** marks a numeric column and **fx** a calculated field. Unavailable
+targets indicate an incompatible type or a custom mapping.
 
-The row controls read up to 128 inline records with matching scalar fields,
-up to 24 fields. The chart tools target a single view. Use Source for
-layered specifications and nested marks. The preview is static.
+Try **Swap axes** in the Vega-Lite latency example. The grouping moves
+with its axis. Choose **Raw** in a summary menu to show observations
+without aggregation. Change a field on an inherited channel to override it
+for the current layer. Removing that override restores the shared mapping.
+**Style** controls the title, fixed dimensions, paints and axis settings.
+Custom titles stay in place when a field changes.
+
+For Vega, changing a field also updates a dedicated scale whose domain
+matches that field. For a shared scale, inspect the domains under **Style**.
+Changing one there affects every mark using it.
+
+In **Data**, each small bar represents a single observation, even if the
+preview combines several rows. Drag a bar or select a table cell and enter
+an exact value. Choose **Apply** or press Enter. **Duplicate row** copies
+the entire record. **Add column** starts a number at zero or text with an
+empty string across all rows. **Remove row** keeps at least one observation.
+
+The table accepts up to 128 inline records. It shows consistent scalar
+columns among the first 24 fields. Use Source for nested groups, compound
+encodings and custom expressions. The preview shows a static rendering.
