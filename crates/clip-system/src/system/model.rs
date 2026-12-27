@@ -58,6 +58,12 @@ pub enum Value {
     },
     CpuTime(Box<CpuTime>),
     Block(Box<BlockRecord>),
+    Traffic(Box<TrafficSample>),
+    NetworkAddress {
+        cidr: String,
+        scope: u8,
+        flags: u32,
+    },
     Selection {
         selected: Option<String>,
         available: Vec<String>,
@@ -88,6 +94,18 @@ pub(crate) struct IoSample {
     pub sample_ms: u64,
     #[serde(skip)]
     pub per_second: Option<(u64, u64)>,
+}
+
+/// One direction of a verified interface's IFLA_STATS64 reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrafficSample {
+    pub(crate) bytes: u64,
+    pub(crate) packets: u64,
+    pub(crate) errors: u64,
+    pub(crate) dropped: u64,
+    pub(crate) sample_ms: u64,
+    #[serde(skip)]
+    pub(crate) per_second: Option<u64>,
 }
 
 /// The first eight CPU columns in procfs order, before any rounding.
@@ -210,6 +228,21 @@ impl Fact {
         }
     }
 }
+/// Sampling time shared by the disposable helpers. Wall time is only for display.
+pub(super) fn sample_ms() -> u64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000
+}
+
+/// Treat reset counters, rapid duplicates, and stale samples as a gap.
+pub(super) fn rate(now: u64, before: u64, elapsed_ms: u64) -> Option<u64> {
+    if !(100..=15_000).contains(&elapsed_ms) {
+        return None;
+    }
+    let delta = u128::from(now.checked_sub(before)?);
+    u64::try_from((delta * 1000) / u128::from(elapsed_ms)).ok()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

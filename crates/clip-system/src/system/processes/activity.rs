@@ -313,7 +313,7 @@ mod tests {
         let old = snapshot(35.0, 4.0, 3.0);
         let fresh = snapshot(37.0, 6.0, 4.0);
         let mut result = fresh.clone();
-        proc_reports::interval(&mut result, &old);
+        crate::system::cache::interval(&mut result, &old);
         let cpu = result.observed_fact("CPU usage").unwrap();
         assert_eq!(cpu.value.as_deref(), Some("150.0%"));
         assert_eq!(cpu.observed_generation, Some(5));
@@ -323,7 +323,7 @@ mod tests {
             snapshot(55.0, 5.0, 6.0),
             snapshot(37.0, 2.0, 12.0),
         ] {
-            proc_reports::interval(&mut invalid, &old);
+            crate::system::cache::interval(&mut invalid, &old);
             assert!(invalid.observed_fact("CPU usage").is_none());
         }
         for n in 0..5 {
@@ -335,7 +335,7 @@ mod tests {
                 3 => invalid.namespace.pid = None,
                 _ => invalid.last_error = Some("Observation lost".into()),
             }
-            proc_reports::interval(&mut invalid, &old);
+            crate::system::cache::interval(&mut invalid, &old);
             assert!(invalid.observed_fact("CPU usage").is_none());
         }
     }

@@ -2,12 +2,11 @@
 //! partitions, independently of the physical sector size. Only the named
 //! table is read. Verified sysfs links are metadata-only navigation targets.
 use super::{Document, Fact, Relation, Value, invalid};
-use crate::system::model::{BlockMetric, BlockRecord, IoSample, Outcome};
+use crate::system::model::{BlockMetric, BlockRecord, IoSample, Outcome, rate, sample_ms};
 use little_clip_core::{
     file_inventory::format_size,
     kernel_interface::{Filesystem, Kind, MountIdentity},
 };
-use rustix::time::{ClockId, clock_gettime};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -97,8 +96,7 @@ impl BlockRecord {
 
 pub(super) fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     let activity = path == IO;
-    let time = clock_gettime(ClockId::Monotonic);
-    let now = time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000;
+    let now = sample_ms();
     let mut seen = BTreeSet::new();
     let mut facts = Vec::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -185,16 +183,12 @@ pub(super) fn link(doc: &mut Document) {
 impl IoSample {
     fn rates(&self, old: &Self) -> Option<(u64, u64)> {
         let ms = self.sample_ms.checked_sub(old.sample_ms)?;
-        if !(100..=15_000).contains(&ms) || self.reads < old.reads || self.writes < old.writes {
+        if self.reads < old.reads || self.writes < old.writes {
             return None;
         }
-        let rate = |n: u64, old: u64| {
-            let bytes = n.checked_sub(old)?;
-            u64::try_from((u128::from(bytes) * 1000) / u128::from(ms)).ok()
-        };
         Some((
-            rate(self.read_bytes, old.read_bytes)?,
-            rate(self.written_bytes, old.written_bytes)?,
+            rate(self.read_bytes, old.read_bytes, ms)?,
+            rate(self.written_bytes, old.written_bytes, ms)?,
         ))
     }
 }

@@ -263,9 +263,9 @@ mod ui_tests {
         doc.stamp_fact_generations();
         let mut stale = doc.clone();
         stale.observed_ms += 20000;
-        super::super::interval(&mut stale, &earlier);
+        crate::system::cache::interval(&mut stale, &earlier);
         assert!(stale.observed_fact("CPU busy").is_none());
-        super::super::interval(&mut doc, &earlier);
+        crate::system::cache::interval(&mut doc, &earlier);
         assert_eq!(
             doc.observed_fact("CPU busy").unwrap().display_value(),
             "50.0%"

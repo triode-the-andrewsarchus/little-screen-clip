@@ -175,6 +175,27 @@ fn kernel_current(document: &Document) -> bool {
         && document.kernel_context.is_some()
 }
 
+/// Only successive accepted observations of the same interface and object
+/// lifetime may contribute an interval. Do this before retaining failed reads.
+pub(super) fn interval(doc: &mut Document, old: &Document) {
+    if doc.path != old.path
+        || doc.generation == 0
+        || doc.generation != old.generation
+        || !doc.namespace.known()
+        || doc.last_error.is_some()
+        || old.last_error.is_some()
+        || !super::identity::same_observation(doc, old)
+        || !super::identity::same_interface(doc, old)
+    {
+        return;
+    }
+    if doc.observed_fact("Interface name").is_some() {
+        super::network::interval(doc, old);
+    } else {
+        super::proc_reports::interval(doc, old);
+    }
+}
+
 /// Preserve a failed attempt only across a revalidated, unchanged lifetime.
 fn retained_failure(
     mut current: Document,
@@ -273,7 +294,7 @@ fn observe_with(
             Err("Object changed after request admission".into())
         } else {
             if let Some(previous) = &previous {
-                super::proc_reports::interval(&mut document, previous);
+                interval(&mut document, previous);
                 document.retain_failed_values(previous);
             }
             Ok(Arc::new(document))

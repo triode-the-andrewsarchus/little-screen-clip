@@ -6,6 +6,7 @@ mod drives;
 mod endpoints;
 mod history;
 mod instruments;
+mod network;
 pub use history::local_time;
 mod expansion;
 mod peripherals;
@@ -33,6 +34,7 @@ pub fn dashboard(
         || doc.selected_fact().is_none()
             && (catalog::inspector(ui, doc, c, focus)
                 || endpoints::inspector(ui, doc, c, focus)
+                || network::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
                 || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus)

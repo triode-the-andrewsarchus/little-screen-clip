@@ -491,6 +491,11 @@ fn group_cells(doc: &Document, group: &[(&str, &str)]) -> Option<Vec<Readout>> {
         }
         let value = fact.current_value();
         if !value.is_empty() {
+            let value = if key == "Administrative state" {
+                value.trim_end_matches(" (configured)")
+            } else {
+                value
+            };
             let mut cell = Readout::text(caption, value, key);
             if key == "Carrier"
                 && let Some(Value::Boolean(up)) = fact.semantic
@@ -572,6 +577,20 @@ fn readouts(doc: &Document) -> Vec<Readout> {
         && let Some(first) = cells.first_mut()
     {
         *first = Readout::text("Assigned addresses", &interface.label, "address");
+        if let Some((rx, tx)) = super::network::rates(doc) {
+            use little_clip_core::file_inventory::format_size;
+            cells.retain(|cell| cell.query != "Carrier" && cell.query != "Administrative state");
+            for (name, amount, key) in [
+                ("Received", rx, "Traffic received"),
+                ("Sent", tx, "Traffic sent"),
+            ] {
+                cells.push(Readout::text(
+                    name,
+                    &format!("{}/s", format_size(amount)),
+                    key,
+                ));
+            }
+        }
     }
     cells
 }

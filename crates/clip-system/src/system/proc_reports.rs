@@ -211,16 +211,7 @@ impl Document {
 
 /// Derives rates only between accepted readings of a single object lifetime.
 pub(super) fn interval(doc: &mut Document, old: &Document) {
-    if doc.kind != PROC
-        || doc.path != old.path
-        || doc.generation == 0
-        || doc.generation != old.generation
-        || !doc.namespace.known()
-        || doc.last_error.is_some()
-        || old.last_error.is_some()
-        || !super::identity::same_observation(doc, old)
-        || !super::identity::same_interface(doc, old)
-    {
+    if doc.kind != PROC {
         return;
     }
     if doc.path == Path::new(block::IO) {
