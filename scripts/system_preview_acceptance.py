@@ -86,7 +86,7 @@ def exercise(session, root):
     session.key("Down")
     session.key("Return")
     session.observe("09-uptime", ["System uptime", "Time since boot", "Estimated boot", "Explore CPU topology"])
-    session.click(*session.word("09-uptime", "Explore", minimum_y=220))
+    session.click(*session.word("09-uptime", "Explore", tree=True, minimum_y=220))
     session.observe("09a-explore", ["CPU membership", "Online CPUs", "Back in inspector"])
     session.click(*session.word("09a-explore", "Back", minimum_y=90))
     session.observe("09b-report", ["Time since boot", "Idle time", "Explore CPU topology"])

@@ -5,6 +5,7 @@ mod history;
 pub use history::local_time;
 pub(in crate::system) mod readouts;
 mod registrations;
+mod reports;
 pub(in crate::system) mod visual;
 pub use visual::Focus;
 
@@ -17,12 +18,13 @@ pub fn dashboard(
     comparison: &Comparison,
 ) -> bool {
     activity::inspector(ui, doc, c, focus, comparison)
+        || reports::inspector(ui, doc, c, focus, comparison)
 }
 
 impl Document {
     /// Returns whether the overview itself presents the related objects.
     pub fn panoramic(&self) -> bool {
-        self.observed_fact("Process start tick").is_some()
+        self.observed_fact("Process start tick").is_some() || self.report_guide().is_some()
     }
 }
 

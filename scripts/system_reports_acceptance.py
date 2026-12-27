@@ -16,8 +16,9 @@ def exercise(session, root):
     session.observe("03-overview", ["Processes and kernel reports", "Total RAM",
                                     "Runnable tasks", "Memory and swap", "System load"])
     # The link goes to the actual report. The back stack should restore the index.
-    session.click(*session.word("03-overview", "swap", minimum_y=230))
-    session.observe("04-memory", ["Available RAM", "Page cache", "Free swap", "Free RAM"])
+    session.click(*session.word("03-overview", "swap", tree=True, minimum_y=230))
+    session.observe("04-memory", ["Available RAM", "Page cache", "Free swap", "Free RAM",
+                                  "Memory categories", "In writeback"])
     session.filter_inspector("MemAvailable")
     session.observe("05-source", ["Available RAM", "procfs meminfo", "MemAvailable", "Raw"])
     session.key("Escape")
@@ -28,7 +29,8 @@ def exercise(session, root):
     session.observe("08-return", ["a-proc", "c-memory", "d-load"])
     x, y = session.word("08-return", "d-load")
     session.click(x + 32, y + 55)
-    session.observe("09-load", ["System load", "Total tasks", "1 minute", "5 minutes", "15 minutes"])
+    session.observe("09-load", ["System load", "Total tasks", "1 minute", "5 minutes", "15 minutes",
+                                 "Running or ready at each reading"])
     session.click(*session.word("09-load", "Track"))
     session.observe("09a-readings", ["Choose a reading", "Runnable tasks"])
     session.click(*session.word("09a-readings", "Runnable", minimum_y=220))
@@ -47,6 +49,12 @@ def exercise(session, root):
         x, y = session.word("11-pressure", "b-pressure")
         session.click(x + 32, y + 55)
         session.observe("12-pressure-index", ["Resource pressure", "CPU pressure", "Memory pressure"])
+        session.click(*session.word("12-pressure-index", "Memory", tree=True, minimum_y=235))
+        session.observe("12a-stalls", ["Memory pressure", "At least one task", "All non-idle tasks",
+                                       "Recent pressure", "Explore NUMA nodes"])
+        session.click(*session.word("12a-stalls", "Back", minimum_y=90))
+        session.observe("12b-index", ["Resource pressure", "CPU pressure", "Memory pressure",
+                                      "Time with a stalled task"])
         session.key("Escape")
     session.observe("13-final", ["a-proc", "c-memory", "d-load"])
 

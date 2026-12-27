@@ -22,18 +22,30 @@ impl Comparison {
             });
             return;
         };
-        let peak = trend
+        let Some(high) = trend
             .samples
             .iter()
-            .map(|s| s.value)
-            .fold(minimum_peak, f64::max);
-        trend.chart(ui, c, 0.0, peak);
+            .max_by(|a, b| a.value.total_cmp(&b.value))
+        else {
+            return;
+        };
+        let peak = high.value.max(minimum_peak);
+        let label = if minimum_peak > high.value {
+            format!("{minimum_peak:.0}%")
+        } else {
+            high.display.clone()
+        };
+        trend.draw(ui, c, 0.0, peak, Some(&label));
     }
 }
 
 impl Trend {
     /// Draws a time series for the supplied vertical range, with a sample cursor.
     pub fn chart(&self, ui: &mut Ui, c: WorkbenchColors, low: f64, high: f64) {
+        self.draw(ui, c, low, high, None);
+    }
+
+    fn draw(&self, ui: &mut Ui, c: WorkbenchColors, low: f64, high: f64, top: Option<&str>) {
         let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
             return;
         };
@@ -47,6 +59,30 @@ impl Trend {
             return;
         }
         plot.max.y -= 16.0;
+        if let Some(label) = top
+            && plot.width() > 216.0
+        {
+            let font = FontId::monospace(11.0);
+            let size = painter
+                .layout_no_wrap(label.into(), font.clone(), c.text_secondary)
+                .size();
+            let start = plot.left() + size.x;
+            painter.text(
+                pos2(start, plot.top()),
+                Align2::RIGHT_CENTER,
+                label,
+                font.clone(),
+                c.text_secondary,
+            );
+            painter.text(
+                pos2(start, plot.bottom()),
+                Align2::RIGHT_CENTER,
+                "0",
+                font,
+                c.text_secondary,
+            );
+            plot.min.x = start + 9.0;
+        }
         for y in [plot.top(), plot.center().y, plot.bottom()] {
             painter.hline(plot.x_range(), y, (1.0, c.border_subtle));
         }
@@ -57,6 +93,8 @@ impl Trend {
             let x = sample.time.saturating_sub(first.time) as f32 / span as f32;
             let y = if high > low {
                 ((high - sample.value) / (high - low)).clamp(0.0, 1.0) as f32
+            } else if top.is_some() {
+                1.0
             } else {
                 0.5
             };

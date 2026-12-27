@@ -3,7 +3,7 @@
 use super::{Document, Fact};
 use crate::system::{Relation, strip::line};
 use clip_ui::ui_appearance::WorkbenchColors;
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use std::path::Path;
 
 /// Collects navigation requested by the current frame.
@@ -113,6 +113,40 @@ pub fn measures(ui: &mut Ui, colors: WorkbenchColors, data: &[(&str, f64, &str)]
         }
         line(ui, right, label, 14.0, colors.text_primary);
     }
+}
+
+/// Shows the components of a single measured whole with a text legend.
+pub fn distribution(ui: &mut Ui, parts: &[(&str, f64, &str, Color32)]) {
+    let sum: f64 = parts.iter().map(|p| p.1).sum();
+    if sum > 0.0 && sum.is_finite() {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+        let mut x = rect.left();
+        for &(_, amount, _, color) in parts {
+            let end = x + (amount / sum) as f32 * rect.width();
+            if end > x {
+                let part = Rect::from_x_y_ranges(x..=end, rect.y_range());
+                ui.painter().rect_filled(part, 1.0, color);
+            }
+            x = end;
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 15.0;
+        for &(name, _, value, color) in parts {
+            // Allocate each legend entry as a single widget so a line break
+            // can never separate a swatch from its measurement.
+            let mut job = egui::text::LayoutJob::default();
+            let style = egui::TextFormat::simple(
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().text_color(),
+            );
+            job.append(&format!("{name}  {value}"), 15.0, style);
+            let entry = ui.add(egui::Label::new(job).extend());
+            let key =
+                Rect::from_center_size(entry.rect.left_center() + vec2(5.0, 0.0), vec2(9.0, 9.0));
+            ui.painter().rect_filled(key, 2.0, color);
+        }
+    });
 }
 
 impl Document {

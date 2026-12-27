@@ -638,3 +638,68 @@ mod tests {
         assert!(decode("/proc/pressure/cpu", &sample.repeat(2)).is_err());
     }
 }
+
+#[cfg(all(test, feature = "ui"))]
+mod overview_tests {
+    use super::*;
+    use crate::system::{overview, retained_provenance_fixture};
+    use clip_ui::ui_appearance::{WorkbenchColors, palette_for_ui};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
+        for (path, text, caption, query) in [
+            (
+                "/proc/meminfo",
+                "MemAvailable: 1000 kB\nMemTotal: 2048 kB\nSwapFree: 0 kB\nSwapTotal: 0 kB\nDirty: 16 kB\n",
+                "Inspect Dirty pages",
+                "Dirty pages",
+            ),
+            (
+                "/proc/loadavg",
+                "3.01 2.52 0.24 7/500 312\n",
+                "Inspect Runnable tasks",
+                "Runnable tasks",
+            ),
+            (
+                "/proc/pressure/io",
+                "some avg10=1.22 avg60=1.00 avg300=0.50 total=300\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+                "Show fields",
+                "procfs pressure",
+            ),
+            (
+                "/proc/uptime",
+                "11020.2 58471.21\n",
+                "Inspect Idle time",
+                "idle time",
+            ),
+        ] {
+            let mut doc = retained_provenance_fixture();
+            doc.path = path.into();
+            doc.facts = decode(path, text).unwrap();
+            doc.stamp_fact_generations();
+            let history = overview::Comparison::start(&doc);
+            assert!(doc.panoramic());
+            for width in [286., 705., 1100.] {
+                let mut h = Harness::builder()
+                    .with_size(egui::vec2(width, 1400.))
+                    .build_ui_state(
+                        |ui, focus| {
+                            let c = WorkbenchColors::from_palette(palette_for_ui(ui));
+                            assert!(overview::dashboard(ui, &doc, c, focus, &history));
+                            assert!(
+                                ui.min_rect().width() <= width + 1.,
+                                "{path} exceeded {width} pixels with {:?}",
+                                ui.min_rect()
+                            );
+                        },
+                        overview::Focus::default(),
+                    );
+                h.run();
+                h.get_by_label_contains(caption).click();
+                h.run();
+                assert_eq!(h.state().query, query);
+            }
+        }
+    }
+}

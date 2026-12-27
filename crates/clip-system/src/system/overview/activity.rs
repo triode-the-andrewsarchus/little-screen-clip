@@ -26,6 +26,7 @@ pub(super) fn inspector(
     }
     if doc.reading("Uptime").is_some() {
         uptime(ui, doc, c, focus);
+        super::reports::navigation(ui, doc, focus);
         return true;
     }
     false
