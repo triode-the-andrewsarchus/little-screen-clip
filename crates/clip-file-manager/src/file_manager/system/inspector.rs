@@ -454,10 +454,12 @@ impl Inspector {
                     super::cpu::inspector(ui, cpu, colors, palette);
                 }
                 if let Some(storage) = &doc.storage {
-                    super::storage::inspector(ui, storage, palette);
+                    super::storage::inspector(ui, storage, palette, doc, focus);
+                    return true;
                 }
                 if let Some(data) = &doc.numa {
-                    super::numa::inspector(ui, data, colors, palette);
+                    super::numa::inspector(ui, data, colors, palette, doc, focus);
+                    return true;
                 }
                 self.console.show(ui, doc, palette);
                 false

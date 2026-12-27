@@ -7,6 +7,19 @@ use super::{
     model::Fact,
 };
 use std::path::Path;
+
+pub(super) const SCSI_HOST: &str = "SCSI host metadata";
+pub(super) const ATA_PORT: &str = "ATA port metadata";
+pub(super) const ATA_LINK: &str = "ATA link metadata";
+pub(super) const ATA_DEVICE: &str = "ATA device metadata";
+
+// Drivers can successfully return the literal sentinel even for all three
+// SATA speeds. Preserve it in the source fields, never as a measured speed.
+pub(super) fn reported(value: &str) -> bool {
+    let value = value.trim().trim_matches(['<', '>']);
+    !value.is_empty() && !value.eq_ignore_ascii_case("unknown")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Object {
     Scsi,
@@ -108,15 +121,32 @@ pub(super) fn collect(
         checkpoint(document);
     }
     let title = match kind {
-        Object::Scsi => "SCSI host metadata",
-        Object::AtaPort => "ATA port metadata",
-        Object::AtaLink => "ATA link metadata",
-        Object::AtaDevice => "ATA device metadata",
+        Object::Scsi => SCSI_HOST,
+        Object::AtaPort => ATA_PORT,
+        Object::AtaLink => ATA_LINK,
+        Object::AtaDevice => ATA_DEVICE,
         Object::Mdio(true) => "Registered MDIO PHY metadata",
         Object::Mdio(false) => "Registered MDIO device metadata",
     };
     document.title = title.into();
-    let summary = buses::attribute_summary(document, root);
+    let summary = if matches!(kind, Object::Mdio(_)) {
+        buses::attribute_summary(document, root)
+    } else {
+        buses::scoped_summary(document, root, |fact| {
+            let value = fact.value.as_deref().filter(|v| reported(v))?;
+            Some(match fact.label.as_str() {
+                "SCSI host driver label"
+                | "SCSI host kernel state"
+                | "ATA device class"
+                | "Configured transfer mode"
+                | "Reported SATA link speed" => value.into(),
+                "Host-local ATA port number" => format!("Port {value}"),
+                "Host queue capacity" => format!("Queue capacity {value}"),
+                "Registered port-multiplier link count" => format!("Multiplier links {value}"),
+                _ => return None,
+            })
+        })
+    };
     let mut topology = Topology::new("Registered controller/device relationships", summary);
     let ancestors = buses::ancestors(root, 12, |path| {
         object(path).is_some()

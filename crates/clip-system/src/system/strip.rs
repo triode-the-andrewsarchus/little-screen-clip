@@ -24,7 +24,7 @@ pub fn paint(
         return;
     }
     if let Some(data) = &doc.numa {
-        numa::paint(ui, body, data, colors, palette);
+        numa::paint(ui, body, data, colors, palette, doc);
     } else if let Some(data) = &doc.storage
         && data.has_layout()
     {
@@ -83,6 +83,9 @@ fn headline(doc: &Document) -> String {
     }
     if let Some(fact) = doc.selected_fact() {
         return format!("{} · {}", fact.label, reading(fact));
+    }
+    if let Some(value) = super::overview::headline(doc) {
+        return value;
     }
     if let Some(semantics) = doc.observed_raw("Interface semantics") {
         return semantics.to_owned();

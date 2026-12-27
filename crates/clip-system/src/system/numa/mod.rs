@@ -1,5 +1,7 @@
 //! NUMA membership and relative distance snapshots; no migration or hotplug controls.
 #[cfg(any(test, feature = "ui"))]
+mod resources;
+#[cfg(any(test, feature = "ui"))]
 mod ui;
 use super::{
     Document, Relation,
@@ -218,9 +220,11 @@ fn collect_at(
     validate_mapping(document, root, reads, &mut data);
     if selected.is_none() {
         data.summary = format!(
-            "NUMA · {} represented nodes · {} online distance columns · {}",
+            "NUMA · {} represented node{} · {} online destination{} · {}",
             data.rows.len(),
+            if data.rows.len() == 1 { "" } else { "s" },
             data.columns.len(),
+            if data.columns.len() == 1 { "" } else { "s" },
             data.coverage
         );
     }
@@ -748,6 +752,7 @@ mod rendering_tests {
             coverage: Outcome::Observed,
             verified_mapping: true,
         };
+        let doc = super::super::retained_provenance_fixture();
         let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(600.0, 42.0));
         for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
             let palette = AppPalette::for_appearance(appearance);
@@ -765,7 +770,7 @@ mod rendering_tests {
                 |context| {
                     context.root_ui(|ui| {
                         egui::CentralPanel::default().show(ui, |ui| {
-                            paint(ui, rect, &data, colors, &palette);
+                            paint(ui, rect, &data, colors, &palette, &doc);
                         })
                     });
                 },

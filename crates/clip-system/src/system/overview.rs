@@ -1,6 +1,7 @@
 //! Presentation of accepted snapshots. Never resolve paths or query a device here.
 mod activity;
 mod comparison;
+mod drives;
 mod history;
 pub use history::local_time;
 pub(in crate::system) mod readouts;
@@ -19,6 +20,7 @@ pub fn dashboard(
 ) -> bool {
     activity::inspector(ui, doc, c, focus, comparison)
         || reports::inspector(ui, doc, c, focus, comparison)
+        || doc.selected_fact().is_none() && drives::inspector(ui, doc, c, focus)
 }
 
 impl Document {
@@ -28,6 +30,19 @@ impl Document {
     }
 }
 
+pub(super) fn headline(doc: &Document) -> Option<String> {
+    drives::headline(doc)
+}
+
+pub(super) fn strip(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    doc: &Document,
+    c: clip_ui::ui_appearance::WorkbenchColors,
+) -> bool {
+    doc.selected_fact().is_none() && drives::strip(ui, rect, doc, c)
+        || readouts::strip(ui, rect, doc, c)
+}
 use super::{
     Document,
     model::{Fact, Outcome, Value},
@@ -35,7 +50,6 @@ use super::{
 pub use comparison::{Comparison, Trend};
 use little_clip_core::kernel_interface::{Filesystem, Kind};
 pub use readouts::inspector;
-pub(super) use readouts::strip;
 pub use registrations::inventory;
 
 fn proportion(

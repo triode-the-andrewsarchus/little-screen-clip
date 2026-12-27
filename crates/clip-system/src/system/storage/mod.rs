@@ -634,6 +634,10 @@ fn partitions(
     candidates.sort();
     if candidates.len() > 12 {
         storage.coverage = Outcome::Truncated;
+        // Keep the object being inspected even when its name sorts late.
+        if let Some(index) = candidates.iter().position(|path| path == selected) {
+            candidates[..=index].rotate_right(1);
+        }
         candidates.truncate(12);
     }
     let mut completed_coverage = storage.coverage.clone();
@@ -646,6 +650,7 @@ fn partitions(
                     .relations
                     .push(Relation::new(format!("Partition {}", partition.name), path));
                 storage.partitions.push(partition);
+                storage.partitions.sort_by_key(|part| part.start);
             }
             Err(error) => {
                 inventory_failure(
@@ -661,7 +666,6 @@ fn partitions(
         checkpoint(document);
     }
     storage.coverage = completed_coverage;
-    storage.partitions.sort_by_key(|partition| partition.start);
 }
 
 #[cfg(test)]
@@ -750,14 +754,18 @@ mod tests {
         partitions(
             &mut document,
             disk,
-            disk,
+            &disk.join("part12"),
             &mut reads,
             &mut storage,
             &[],
-            &mut |_| {},
+            &mut |doc| {
+                let parts = &doc.storage.as_ref().unwrap().partitions;
+                assert!(parts.is_sorted_by_key(|part| part.start));
+            },
         );
         assert_eq!(storage.coverage, Outcome::Truncated);
         assert_eq!(storage.partitions.len(), 11);
+        assert!(storage.partitions.last().unwrap().selected);
         assert!(
             document
                 .facts

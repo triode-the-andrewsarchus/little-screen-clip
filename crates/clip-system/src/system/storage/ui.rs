@@ -1,6 +1,14 @@
-use super::{Layout, Storage, bytes};
+use super::{Layout, Partition, Storage, bytes};
+use crate::system::{
+    Document,
+    model::Outcome,
+    overview::{Focus, readouts::percentage, visual},
+    strip::{line, map_panel},
+};
 use clip_ui::ui_appearance::WorkbenchColors;
-use egui::{Align2, FontId, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontId, Rect, Sense, StrokeKind, Ui, pos2, vec2};
+use little_clip_core::palette::AppPalette;
+use std::path::{Path, PathBuf};
 
 impl Storage {
     pub(in crate::system) fn has_layout(&self) -> bool {
@@ -52,200 +60,522 @@ fn paint_layers(ui: &mut Ui, rect: Rect, storage: &Storage, colors: WorkbenchCol
             );
         }
         let (key, data) = layer.split_top_bottom_at_fraction(0.4);
-        super::super::strip::line(ui, key, label, 11.0, colors.text_secondary);
-        super::super::strip::line(ui, data, value, 13.0, colors.text_primary);
+        line(ui, key, label, 11.0, colors.text_secondary);
+        line(ui, data, value, 13.0, colors.text_primary);
     }
 }
 
-pub fn paint(
-    ui: &mut Ui,
-    rect: Rect,
-    storage: &Storage,
-    palette: &little_clip_core::palette::AppPalette,
-) {
-    let colors = WorkbenchColors::from_palette(palette);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+/// Only the top track encodes geometry. Equal-width captions keep small
+/// partitions identifiable even when the true extent is below one pixel.
+struct DiskMap<'a> {
+    storage: &'a Storage,
+    c: WorkbenchColors,
+    keys: [Color32; 5],
+}
 
-    painter.rect_filled(rect, 3.0, colors.panel);
-    if storage.partitions.is_empty() && storage.has_layout() {
-        paint_layers(ui, rect, storage, colors);
-        return;
-    }
-    let Some(capacity) = storage.disk_capacity.filter(|value| *value != 0) else {
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "Layout unavailable",
-            FontId::proportional(12.0),
-            colors.text_secondary,
-        );
-        return;
-    };
-    if storage.partitions.is_empty() {
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "No partition ranges observed",
-            FontId::proportional(12.0),
-            colors.text_secondary,
-        );
-    }
-    for (index, partition) in storage.partitions.iter().enumerate() {
-        let left =
-            rect.left() + (partition.start as f64 / capacity as f64 * rect.width() as f64) as f32;
-        let right = rect.left()
-            + ((partition.start.saturating_add(partition.bytes)) as f64 / capacity as f64
-                * rect.width() as f64) as f32;
-        let bar = Rect::from_min_max(
-            pos2(left, rect.top()),
-            pos2(right.max(left + 0.5).min(rect.right()), rect.bottom()),
-        );
-        if !bar.is_positive() || partition.bytes == 0 {
-            continue;
+impl<'a> DiskMap<'a> {
+    fn new(storage: &'a Storage, palette: &AppPalette) -> Self {
+        let h = &palette.harmonies;
+        let keys = [
+            &h.triadic_2,
+            &h.triadic_1,
+            &h.tetradic_1,
+            &h.split_comp_1,
+            &h.tetradic_2,
+        ]
+        .map(|s| clip_ui::hex_to_c32(s));
+        Self {
+            storage,
+            c: WorkbenchColors::from_palette(palette),
+            keys,
         }
-        let color = if partition.selected {
-            colors.accent
-        } else if index % 2 == 0 {
-            colors.link.gamma_multiply(0.70)
+    }
+
+    fn color(&self, index: usize) -> Color32 {
+        let key = if self.storage.partitions[index].selected {
+            self.c.accent
         } else {
-            colors.text_secondary.gamma_multiply(0.65)
+            self.keys[index % self.keys.len()]
         };
-        let fill = if storage.retained {
-            color.gamma_multiply(0.5)
+        if self.storage.retained {
+            key.gamma_multiply(0.5)
         } else {
-            color
-        };
-        painter.rect_filled(bar, 1.0, fill);
-        if bar.width() > 70.0 {
-            let label_color = clip_ui::ui_ext::contrast_text_c32_on(
-                fill,
-                colors.panel,
-                Some(colors.text_primary),
-                palette,
-            );
-            painter.with_clip_rect(bar.intersect(rect)).text(
-                bar.center(),
-                Align2::CENTER_CENTER,
-                if bar.width() > 165.0 {
-                    format!("{} · {}", partition.name, bytes(partition.bytes))
-                } else {
-                    partition.name.clone()
-                },
-                FontId::proportional(11.0),
-                label_color,
+            key
+        }
+    }
+
+    fn device_name(&self, ui: &mut Ui, doc: &Document, focus: &mut Focus, path: &Path) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if self.storage.retained
+            || (self.storage.disk == path && !self.storage.partitions.iter().any(|p| p.selected))
+        {
+            ui.label(name);
+        } else {
+            focus.link(ui, doc, path, &name);
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui, rect: Rect, focus: Option<usize>) -> Option<usize> {
+        let painter = map_panel(ui, rect, self.c, None)?;
+        let detailed = focus.is_some();
+        let parts = &self.storage.partitions;
+        let width = rect.width() / parts.len() as f32;
+        let capacity = self.storage.disk_capacity.filter(|n| *n != 0);
+        let (track, rest) = rect.split_top_bottom_at_fraction(0.19);
+        let (_, captions) = rest.split_top_bottom_at_fraction(if detailed { 0.34 } else { 0.28 });
+        if capacity.is_some() {
+            painter.rect_filled(track, 1.0, self.c.recessed);
+        } else {
+            line(
+                ui,
+                Rect::from_min_max(rect.min, pos2(rect.right(), captions.top())),
+                "Disk scale unavailable",
+                12.0,
+                self.c.text_secondary,
             );
         }
-        if !clip_ui::ui_ext::popup_open(ui.ctx()) {
-            ui.interact(
-                bar,
-                ui.scope_id().with(("partition-preview", &partition.path)),
-                Sense::hover(),
-            )
-            .on_hover_text(partition_hover(partition, storage));
-        }
-    }
-    if !clip_ui::ui_ext::popup_open(ui.ctx()) {
-        ui.interact(rect, ui.scope_id().with(("partition-layout", &storage.disk)), Sense::hover())
-            .on_hover_text(format!("{}\nCapacity: {}\nCoverage: {}\nGray areas are outside observed partition ranges, not a free-space measurement.", storage.disk.display(), bytes(capacity), storage.coverage));
-    }
-}
-fn partition_hover(partition: &super::Partition, storage: &Storage) -> String {
-    let geometry = format!(
-        "{}\n{}\nStart: {} · Size: {}",
-        partition.name,
-        partition.path.display(),
-        bytes(partition.start),
-        bytes(partition.bytes)
-    );
-    if storage.layout == Layout::Flash {
-        return format!(
-            "{geometry}\nObserved raw-flash extent, not filesystem usage or per-block health.{}",
-            if storage.retained {
-                " Last observation."
-            } else {
-                ""
-            }
-        );
-    }
-    format!(
-        "{geometry}\nFilesystem metadata: {} · label {} · UUID {}\nMounts: {}\n{}",
-        partition.filesystem.as_deref().unwrap_or("unavailable"),
-        partition.label.as_deref().unwrap_or("unavailable"),
-        partition.uuid.as_deref().unwrap_or("unavailable"),
-        partition
-            .mounts
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
-        if storage.retained {
-            "Last observed layout"
-        } else {
-            "Observed sysfs extent; not filesystem usage"
-        }
-    )
-}
-pub fn inspector(ui: &mut Ui, storage: &Storage, palette: &little_clip_core::palette::AppPalette) {
-    ui.heading(if storage.layout == Layout::Flash {
-        "Flash partition layout"
-    } else {
-        "Storage topology"
-    });
-    ui.label(storage.summary());
-    if storage.retained {
-        ui.colored_label(
-            WorkbenchColors::from_palette(palette).warning,
-            "Last observed layout",
-        );
-    }
-    if storage.has_layout() {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-        paint(ui, rect, storage, palette);
-    }
-    ui.label(format!(
-        "Partition inventory: {} · disk {}",
-        storage.coverage,
-        storage.disk.display()
-    ));
-    if !storage.partitions.is_empty() {
-        ui.small("Ranges show disk offsets. Gaps are outside observed extents and do not measure free space.");
-        for p in &storage.partitions {
-            ui.horizontal_wrapped(|ui| {
-                if p.selected {
-                    ui.strong(format!("{} · selected", p.name));
-                } else {
-                    ui.strong(&p.name);
+        let mut clicked = None;
+        for (index, p) in parts.iter().enumerate() {
+            let key = self.color(index);
+            let x = rect.left() + index as f32 * width;
+            let cell = Rect::from_x_y_ranges(x..=x + width, captions.y_range())
+                .shrink2(vec2((width * 0.06).min(2.0), 0.0))
+                .intersect(rect);
+            if let Some(total) = capacity {
+                let at = |offset| {
+                    track.left() + (f64::from(track.width()) * offset as f64 / total as f64) as f32
+                };
+                let range = Rect::from_x_y_ranges(
+                    at(p.start)..=at(p.start.saturating_add(p.bytes)),
+                    track.y_range(),
+                )
+                .intersect(track);
+                if range.is_positive() {
+                    painter.rect_filled(range, 0.0, key);
                 }
-                ui.monospace(bytes(p.bytes));
-                ui.weak(format!("at {}", bytes(p.start)));
+                let source = range.center_bottom();
+                painter.line_segment(
+                    [source, cell.center_top()],
+                    (if detailed { 1.5 } else { 1.0 }, key),
+                );
+            }
+            let active = focus == Some(index);
+            painter.rect_filled(
+                cell,
+                3.0,
+                self.c
+                    .panel
+                    .lerp_to_gamma(key, if active { 0.19 } else { 0.09 }),
+            );
+            painter.hline(cell.x_range(), cell.top() + 1.0, (2.0, key));
+            let bounds = cell.shrink2(vec2(5.0, 1.0));
+            self.caption(ui, bounds, index, detailed);
+            if self.interact(ui, cell, p, detailed, active) {
+                clicked = Some(index);
+            }
+        }
+        clicked
+    }
+
+    fn caption(&self, ui: &mut Ui, cell: Rect, index: usize, detailed: bool) {
+        if !cell.is_positive() {
+            return;
+        }
+        let p = &self.storage.partitions[index];
+        let disk = self
+            .storage
+            .disk
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let suffix = p
+            .name
+            .strip_prefix(disk)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&p.name);
+        let name = if cell.width() < 84.0 { suffix } else { &p.name };
+        if detailed {
+            let (top, bottom) = cell.split_top_bottom_at_fraction(0.54);
+            line(ui, top, name, 15.0, self.c.text_primary);
+            line(ui, bottom, &bytes(p.bytes), 13.0, self.c.text_secondary);
+        } else {
+            let title = if cell.width() >= 129.0 {
+                format!("{name}  ·  {}", bytes(p.bytes))
+            } else if cell.width() >= 85.0 {
+                format!("{suffix}  ·  {}", bytes(p.bytes))
+            } else {
+                name.to_owned()
+            };
+            line(ui, cell, &title, 12.5, self.c.text_primary);
+        }
+    }
+
+    fn interact(
+        &self,
+        ui: &mut Ui,
+        cell: Rect,
+        p: &Partition,
+        detailed: bool,
+        active: bool,
+    ) -> bool {
+        let id = ui
+            .scope_id()
+            .with(("partition", &self.storage.name, &p.path));
+        let response = ui.interact(
+            cell,
+            id,
+            if detailed {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let response = if detailed {
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled(),
+                    format!("Show {} · {}", p.name, bytes(p.bytes)),
+                )
+            });
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        };
+        if active || p.selected || response.hovered() || response.has_focus() {
+            let color = if p.selected {
+                self.c.accent
+            } else {
+                self.c.text_primary
+            };
+            ui.painter()
+                .with_clip_rect(cell.intersect(ui.clip_rect()))
+                .rect_stroke(cell, 3.0, (1.6, color), StrokeKind::Inside);
+        }
+        let clicked = response.clicked();
+        if !clip_ui::ui_ext::popup_open(ui.ctx()) {
+            response.on_hover_ui(|ui| {
+                ui.strong(&p.name);
+                ui.monospace(p.path.to_string_lossy());
+                ui.label(format!("Start {} bytes · Size {} bytes", p.start, p.bytes,));
                 if let Some(fs) = &p.filesystem {
                     ui.label(fs);
                 }
-                if let Some(label) = &p.label {
-                    ui.label(label);
-                }
                 for path in &p.mounts {
-                    ui.monospace(path.display().to_string());
+                    ui.monospace(path.to_string_lossy());
                 }
-            })
-            .response
-            .on_hover_text(partition_hover(p, storage));
+                ui.weak(if self.storage.layout == Layout::Flash {
+                    "Raw flash extent"
+                } else {
+                    "Block device extent"
+                });
+                if self.storage.retained {
+                    ui.colored_label(self.c.warning, "Last observation");
+                }
+            });
         }
+        clicked
+    }
+}
+
+pub fn paint(ui: &mut Ui, rect: Rect, storage: &Storage, palette: &AppPalette) {
+    if !storage.partitions.is_empty() {
+        DiskMap::new(storage, palette).draw(ui, rect, None);
+        return;
+    }
+    let c = WorkbenchColors::from_palette(palette);
+    let message = (!storage.has_layout()).then_some("No partition ranges observed");
+    if map_panel(ui, rect, c, message).is_some() {
+        paint_layers(ui, rect, storage, c);
+    }
+}
+
+fn partition_map(ui: &mut Ui, map: &DiskMap<'_>, doc: &Document, focus: &mut Focus) {
+    let parts = &map.storage.partitions;
+    let id = ui.make_persistent_id(("view-partition", &map.storage.disk, &map.storage.name));
+    let selected = ui.data(|store| store.get_temp::<PathBuf>(id));
+    let mut index = parts
+        .iter()
+        .position(|p| Some(&p.path) == selected.as_ref())
+        .or_else(|| parts.iter().position(|p| p.selected))
+        .or_else(|| parts.iter().position(|p| !p.mounts.is_empty()))
+        .unwrap_or(0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 95.0), Sense::hover());
+    if let Some(next) = map.draw(ui, rect, Some(index)) {
+        ui.data_mut(|store| store.insert_temp(id, parts[next].path.clone()));
+        ui.ctx().request_repaint();
+        index = next;
+    }
+    if map.storage.disk_capacity.is_some_and(|n| n > 0) {
+        ui.weak("The top bar shows disk offsets to scale. Gaps indicate unobserved ranges. Choose a label for details.");
+    }
+    let p = &parts[index];
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        let (key, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+        ui.painter().rect_filled(key, 2.0, map.color(index));
+        ui.strong(&p.name);
+        if p.selected {
+            ui.label("Selected partition");
+        } else if !map.storage.retained {
+            focus.link(ui, doc, &p.path, "Open partition");
+        }
+        if let Some(fs) = &p.filesystem {
+            ui.label(fs);
+        }
+        if let Some(label) = &p.label {
+            ui.label(label);
+        }
+    });
+    let start = bytes(p.start);
+    let size = bytes(p.bytes);
+    let share = map
+        .storage
+        .disk_capacity
+        .filter(|&n| n > 0)
+        .map(|n| percentage(p.bytes as f64 / n as f64));
+    let mut metrics = vec![
+        ("Start offset", start.as_str(), ""),
+        ("Size", size.as_str(), ""),
+    ];
+    if let Some(share) = &share {
+        metrics.push(("Share of disk", share.as_str(), ""));
+    }
+    visual::metrics(ui, map.c, focus, &metrics);
+    if let Some(uuid) = &p.uuid {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Filesystem UUID");
+            ui.monospace(uuid);
+        });
+    }
+    for (i, mounted) in parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.mounts.is_empty())
+    {
+        ui.horizontal_wrapped(|ui| {
+            if i != index {
+                let (key, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                ui.painter().rect_filled(key, 2.0, map.color(i));
+                ui.label(&mounted.name);
+            }
+            ui.weak("Mounted at");
+            for path in &mounted.mounts {
+                ui.monospace(path.to_string_lossy());
+            }
+        });
+    }
+}
+
+pub fn inspector(
+    ui: &mut Ui,
+    storage: &Storage,
+    palette: &AppPalette,
+    doc: &Document,
+    focus: &mut Focus,
+) {
+    let map = DiskMap::new(storage, palette);
+    let c = map.c;
+    visual::panel(ui, c, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(if storage.layout == Layout::Flash {
+                "Flash partition layout"
+            } else {
+                "Storage topology"
+            });
+            map.device_name(ui, doc, focus, &storage.disk);
+        });
+        if storage.retained {
+            ui.colored_label(c.warning, "Last observed layout");
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Disk capacity  {}",
+                storage
+                    .disk_capacity
+                    .map(bytes)
+                    .unwrap_or_else(|| "Unavailable".into())
+            ));
+            if let Some(number) = doc.observed_raw("Partition number") {
+                ui.strong(format!("Partition number  {number}"));
+            }
+            let color = if storage.coverage == Outcome::Observed {
+                c.text_secondary
+            } else {
+                c.warning
+            };
+            ui.colored_label(
+                color,
+                format!(
+                    "Partition inventory  {} · {}",
+                    storage.partitions.len(),
+                    storage.coverage
+                ),
+            );
+        });
+        if storage.partitions.is_empty() {
+            ui.label(storage.summary());
+            if storage.has_layout() {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+                paint(ui, rect, storage, palette);
+            }
+        } else {
+            partition_map(ui, &map, doc, focus);
+        }
+    });
+    let identity = if doc.observed_fact("Storage model").is_some() {
+        ("Model", "Storage model")
+    } else {
+        ("Device", "Device number")
+    };
+    let fields: Vec<_> = [
+        identity,
+        ("Logical sector", "Logical sector"),
+        ("Physical sector", "Physical sector"),
+        ("Read only", "Read only"),
+        ("Array state", "Array state"),
+        ("RAID level", "RAID level"),
+        ("Mapped name", "Mapped name"),
+    ]
+    .into_iter()
+    .filter_map(|(name, key)| Some((name, doc.observed_fact(key)?.display_value(), key)))
+    .collect();
+    if !fields.is_empty() {
+        ui.add_space(4.0);
+        visual::panel(ui, c, |ui| visual::metrics(ui, c, focus, &fields));
     }
     for (label, targets) in [
         ("Backing block devices", &storage.dependencies),
         ("Holders", &storage.holders),
     ] {
         if !targets.is_empty() {
-            ui.label(format!(
-                "{label}: {}",
-                targets
-                    .iter()
-                    .map(|path| path.file_name().unwrap_or_default().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(label);
+                for path in targets {
+                    map.device_name(ui, doc, focus, path);
+                }
+            });
         }
     }
-    ui.separator();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use little_clip_core::config::WorkbenchAppearance;
+    use std::path::Path;
+
+    fn uneven_disk() -> Storage {
+        let mut layout = super::super::tests::storage(Path::new("/example/nvme0n1"));
+        let total = 4u64 << 40;
+        let tiny = 16u64 << 20;
+        layout.capacity = Some(total);
+        layout.disk_capacity = Some(total);
+        for (i, (start, bytes)) in [(0, tiny), (tiny, total - 2 * tiny), (total - tiny, tiny)]
+            .into_iter()
+            .enumerate()
+        {
+            let name = format!("nvme0n1p{}", i + 1);
+            layout.partitions.push(Partition {
+                path: layout.disk.join(&name),
+                name,
+                start,
+                bytes,
+                selected: i == 1,
+                filesystem: None,
+                label: Some(format!("Label {}", i + 1)),
+                uuid: None,
+                mounts: vec![],
+            });
+        }
+        layout.partitions[1].mounts.push("/example/mount".into());
+        layout
+    }
+
+    #[test]
+    fn tiny_partitions_keep_distinct_keys_without_exaggerating_the_disk_track() {
+        let storage = uneven_disk();
+        for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
+            let palette = AppPalette::for_appearance(theme);
+            let c = WorkbenchColors::from_palette(&palette);
+            for width in [64.0, 204.0, 765.0] {
+                let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 42.0));
+                let frame = clip_ui::test_support::run_frame(
+                    &egui::Context::default(),
+                    Default::default(),
+                    |ctx| {
+                        ctx.root_ui(|ui| paint(ui, rect, &storage, &palette));
+                    },
+                );
+                let mut titles = Vec::new();
+                let mut scale = false;
+                for shape in frame.shapes {
+                    match shape.shape {
+                        egui::Shape::Text(text) => {
+                            assert!(rect.contains_rect(shape.clip_rect));
+                            titles.push(text.galley.job.text.clone());
+                        }
+                        egui::Shape::Rect(bar) if bar.fill == c.accent => {
+                            scale = (bar.rect.width() - width).abs() < 0.01;
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(scale);
+                assert_eq!(titles.len(), 3);
+                assert!(titles[0].contains("p1") && titles[2].contains("p3"));
+                if width > 500.0 {
+                    assert!(titles[0].contains("16.0 MiB"));
+                    assert!(titles[1].contains("4.0 TiB"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn choosing_a_different_range_keeps_the_mounted_location_and_original_selection() {
+        let storage = uneven_disk();
+        let doc = crate::system::retained_provenance_fixture();
+        let palette = AppPalette::for_appearance(WorkbenchAppearance::Dark);
+        let ctx = egui::Context::default();
+        let draw = |events| {
+            let frame = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(650.0, 700.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        inspector(ui, &storage, &palette, &doc, &mut Focus::default())
+                    });
+                },
+            );
+            frame
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.job.text.clone(), t.pos)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = draw(vec![]);
+        assert!(initial.iter().any(|(s, _)| s == "Label 2"));
+        let pos = initial.iter().find(|(s, _)| s == "nvme0n1p1").unwrap().1 + vec2(9.0, 6.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![egui::Event::PointerMoved(pos), click(true)]);
+        draw(vec![click(false)]);
+        let after = draw(vec![]);
+        assert!(after.iter().any(|(s, _)| s == "Label 1"));
+        assert!(after.iter().any(|(s, _)| s == "/example/mount"));
+        assert!(storage.partitions[1].selected);
+    }
 }
