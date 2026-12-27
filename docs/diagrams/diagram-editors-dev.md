@@ -100,6 +100,17 @@ the Vega and pie editors. Whole-number series accept fractional values via
 Shift or the inspector. The shared diagram title control updates a single
 matching title after the Mermaid header and leaves front matter alone.
 
+The storyboard index pairs original-source symbols with Kanban nodes and
+with journey and timeline section occurrences. It keeps card metadata and
+multiline event blocks intact when moving whole items. Never index a CRLF
+file using a location computed against normalized line endings. The editor
+uses the original symbol ranges, including for implicit card IDs.
+
+The native Mermaid SVG adapter permits glyph overhang in generated HTML
+label fallback viewports. Approximate text metrics can otherwise cut the
+edges of the bundled glyphs after outlining. Standalone SVG crops and
+explicit clip paths still apply.
+
 ## Verification
 
 Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
@@ -113,5 +124,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
+  `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.

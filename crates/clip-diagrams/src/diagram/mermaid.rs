@@ -42,7 +42,14 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     )
 }
 
-/// Wrap actual renderer semantics without replacing generated DOM/resource IDs.
+#[derive(Default)]
+struct Group {
+    selection: Option<String>,
+    fallback_label: bool,
+}
+
+/// Wrap renderer selections and adapt the generated label viewports before
+/// font materialization, leaving resource IDs and authored SVG clips intact.
 fn selection_groups(svg: &str) -> Result<String, String> {
     use quick_xml::{
         Reader, Writer,
@@ -51,14 +58,15 @@ fn selection_groups(svg: &str) -> Result<String, String> {
     use std::collections::HashMap;
     let mut reader = Reader::from_str(svg);
     let mut writer = Writer::new(Vec::with_capacity(svg.len()));
-    let mut stack = Vec::new();
+    let mut stack: Vec<Group> = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
     loop {
         let event = reader.read_event().map_err(|error| error.to_string())?;
-        match &event {
+        let output = label_viewport(&event, stack.last())?;
+        let closed = match &event {
             Event::Start(element) | Event::Empty(element) => {
-                let selection = selection_base(element, &reader)?;
-                if let Some(base) = &selection {
+                let info = group_info(element, &reader)?;
+                if let Some(base) = &info.selection {
                     let count = counts.entry(base.clone()).or_default();
                     let id = format!("{base}-part-{count}");
                     *count += 1;
@@ -68,40 +76,55 @@ fn selection_groups(svg: &str) -> Result<String, String> {
                         .write_event(Event::Start(group))
                         .map_err(|error| error.to_string())?;
                 }
-                writer
-                    .write_event(event.clone())
-                    .map_err(|error| error.to_string())?;
                 if matches!(event, Event::Start(_)) {
-                    stack.push(selection.is_some());
-                } else if selection.is_some() {
-                    writer
-                        .write_event(Event::End(BytesEnd::new("g")))
-                        .map_err(|error| error.to_string())?;
+                    stack.push(info);
+                    None
+                } else {
+                    Some(info)
                 }
             }
-            Event::End(_) => {
-                writer
-                    .write_event(event.clone())
-                    .map_err(|error| error.to_string())?;
-                if stack.pop().unwrap_or(false) {
-                    writer
-                        .write_event(Event::End(BytesEnd::new("g")))
-                        .map_err(|error| error.to_string())?;
-                }
-            }
+            Event::End(_) => stack.pop(),
             Event::Eof => break,
-            _ => writer
-                .write_event(event)
-                .map_err(|error| error.to_string())?,
+            _ => None,
+        };
+        writer
+            .write_event(output)
+            .map_err(|error| error.to_string())?;
+        if closed.is_some_and(|group| group.selection.is_some()) {
+            writer
+                .write_event(Event::End(BytesEnd::new("g")))
+                .map_err(|error| error.to_string())?;
         }
     }
     String::from_utf8(writer.into_inner()).map_err(|error| error.to_string())
 }
 
-fn selection_base(
+/// The fallback pipeline wraps HTML labels in nested SVGs sized with
+/// approximate metrics. Bundled font outlines can overhang by several pixels.
+fn label_viewport<'a>(
+    event: &'a quick_xml::events::Event<'_>,
+    parent: Option<&Group>,
+) -> Result<quick_xml::events::Event<'a>, String> {
+    use quick_xml::events::{BytesStart, Event};
+    if let Event::Start(element) = event
+        && element.name().as_ref() == b"svg"
+        && parent.is_some_and(|group| group.fallback_label)
+    {
+        let raw = std::str::from_utf8(element.as_ref()).map_err(|err| err.to_string())?;
+        let open = raw.replacen("overflow:hidden;", "overflow:visible;", 1);
+        return Ok(Event::Start(BytesStart::from_content(
+            open,
+            element.name().as_ref().len(),
+        )));
+    }
+    Ok(event.borrow())
+}
+
+fn group_info(
     element: &quick_xml::events::BytesStart<'_>,
     reader: &quick_xml::Reader<&[u8]>,
-) -> Result<Option<String>, String> {
+) -> Result<Group, String> {
+    let mut info = Group::default();
     let mut kind = None;
     let mut identity = None;
     for attribute in element.attributes() {
@@ -110,12 +133,17 @@ fn selection_base(
             .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
             .map_err(|error| error.to_string())?;
         match attribute.key.as_ref() {
+            b"id" if element.name().as_ref() == b"g" => {
+                info.fallback_label = value
+                    .strip_prefix("merman-foreignobject-label-")
+                    .is_some_and(|n| n.parse::<usize>().is_ok());
+            }
             b"data-et" => kind = Some(value.into_owned()),
             b"data-id" => identity = Some(value.into_owned()),
             _ => (),
         }
     }
-    Ok(kind
+    info.selection = kind
         .as_deref()
         .zip(identity.as_deref())
         .filter(|(kind, _)| {
@@ -124,7 +152,8 @@ fn selection_base(
                 ("node", b"g") | ("edge", b"path") | ("edge-label", b"g")
             )
         })
-        .map(|(kind, id)| little_clip_core::diagram::mermaid::selection_id(kind, id)))
+        .map(|(kind, id)| little_clip_core::diagram::mermaid::selection_id(kind, id));
+    Ok(info)
 }
 
 #[cfg(test)]
@@ -145,6 +174,22 @@ mod tests {
             assert!(!output.contains("<foreignObject"));
             super::super::retained::prepare(&output).unwrap();
         }
+    }
+
+    #[test]
+    fn card_text_uses_the_whole_glyph_after_outlining() {
+        let source = include_str!("../../../../docs/examples/diagrams/sprint.mermaid");
+        let (output, _) = svg(source).unwrap();
+        assert!(output.contains("<path"));
+        assert!(
+            !output.contains("<clipPath"),
+            "label viewports clipped the outlines"
+        );
+        super::super::retained::prepare_preview(&output).unwrap();
+        let input = r#"<svg><g id="original"><svg style="overflow:hidden;"><text>Clip</text></svg></g><g id="merman-foreignobject-label-0"><svg style="overflow:hidden;"><text>Fit</text></svg></g></svg>"#;
+        let adapted = selection_groups(input).unwrap();
+        assert!(adapted.contains(r#"style="overflow:hidden;"><text>Clip"#));
+        assert!(adapted.contains(r#"style="overflow:visible;"><text>Fit"#));
     }
 
     #[test]

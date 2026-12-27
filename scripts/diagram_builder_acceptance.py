@@ -15,6 +15,23 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def kanban(session, source):
+    drag(session, (198, 321), (455, 423))
+    card = b"    docs[Write guide]@{ assigned: 'Ada', priority: 'High' }\n"
+    return source.replace(card, b"").replace(b"  done", card + b"  done")
+
+
+def journey(session, source):
+    drag(session, (475, 551), (475, 452))
+    return source.replace(b"Read diff: 3", b"Read diff: 5")
+
+
+def timeline(session, source):
+    drag(session, (212, 511), (439, 539))
+    return source.replace(b" : Order parts", b"").replace(
+        b"Assemble", b"Assemble : Order parts")
+
+
 def mindmap(session, source):
     drag(session, (594, 419), (325, 479))
     branch = b"    Inspect\n      Preview\n      Compare\n"
@@ -133,6 +150,9 @@ def rack(session, source):
 
 
 CASES = {
+    "kanban": ("sprint.mermaid", ["Card title", "Priority"], kanban),
+    "journey": ("review.mermaid", ["New person", "Review design"], journey),
+    "timeline": ("release.mermaid", ["Event name", "Draft board"], timeline),
     "mindmap": ("ideas.mermaid", ["New topic", "Drag a branch"], mindmap),
     "pie": ("build-time.mermaid", ["Slice name", "Amount"], pie),
     "xy": ("reviews.mermaid", ["Daily reviews", "Category"], xy),

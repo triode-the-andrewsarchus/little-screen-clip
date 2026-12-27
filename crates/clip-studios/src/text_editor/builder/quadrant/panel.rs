@@ -3,7 +3,9 @@ use clip_ui::buttons::{ButtonRole::Destructive, toggle};
 
 impl Surface for Chart {
     fn cancel(&mut self) {
-        self.drag = None;
+        if let Some((i, _)) = self.drag.take() {
+            self.values = self.points[i].pos.map(|n| n.to_string());
+        }
     }
     fn selected(&self) -> Option<Pick> {
         self.selected

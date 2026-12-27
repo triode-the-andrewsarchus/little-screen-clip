@@ -205,9 +205,6 @@ impl Tree {
                 view.reset();
             }
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.drag = None
-        }
         if response.dragged() && self.drag.is_none() {
             view.pan(response.drag_delta());
         }

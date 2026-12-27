@@ -191,29 +191,13 @@ impl Tree {
         let item = &self.topics[from];
         let span = item.branch.clone();
         let indent = self.child_indent(to);
-        let mut body = String::new();
-        for line in s[span.clone()].split_inclusive('\n') {
-            if line.trim().is_empty() {
-                body.push_str(line);
-                continue;
-            }
-            let tail = line
-                .strip_prefix(&item.indent)
-                .ok_or("Use Source for mixed indentation in this branch.")?;
-            body.push_str(&indent);
-            body.push_str(tail);
-        }
-        let mut at = self.topics[to].branch.end;
+        let at = self.topics[to].branch.end;
         let count = self
             .topics
             .iter()
             .filter(|node| node.branch.start < at && !span.contains(&node.branch.start))
             .count();
-        if at >= span.end {
-            at -= span.len()
-        }
-        let rest = replace(s, span, "");
-        let text = insert(&rest, at, body.trim_end_matches(['\r', '\n']));
+        let text = drawing::move_lines(s, span, at, &item.indent, &indent)?;
         view.focus = Some(count.to_string());
         Ok(text)
     }

@@ -303,20 +303,12 @@ impl Chart {
         s: &str,
         view: &mut View,
     ) -> Option<String> {
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.cancel();
-            return None;
-        }
-        if response.clicked() || response.drag_started() {
-            response.request_focus();
-            let pt = ui
-                .input(|i| i.pointer.press_origin())
-                .or_else(|| response.interact_pointer_pos())?;
-            if let Some(cell) = hit(marks, pt, self.selected.row) {
-                self.select(cell.row, cell.col);
-                if response.drag_started() {
-                    self.drag = Some((cell, pt, self.number(cell)));
-                }
+        if let Some(pt) = drawing::press(ui, &response)
+            && let Some(cell) = hit(marks, pt, self.selected.row)
+        {
+            self.select(cell.row, cell.col);
+            if response.drag_started() {
+                self.drag = Some((cell, pt, self.number(cell)));
             }
         }
         if let Some((cell, start, _)) = self.drag {

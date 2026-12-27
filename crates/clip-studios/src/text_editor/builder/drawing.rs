@@ -27,6 +27,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
     };
     match f {
         Format::Mermaid => match mermaid_family(s) {
+            "kanban" | "timeline" | "journey" => Some(Kind {
+                title: storyboard::title(s),
+                parse: storyboard::parse,
+            }),
             "mindmap" => Some(Kind {
                 title: "Mind map",
                 parse: mindmap::parse,
@@ -53,6 +57,17 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
         Format::Plantuml if machine::is_state(s) => Some(states),
         _ => None,
     }
+}
+
+/// Preserve the original hit when the pointer crosses a small target before
+/// egui recognizes a drag. Claim keyboard focus for subsequent Undo or Escape.
+pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
+    if !response.clicked() && !response.drag_started() {
+        return None;
+    }
+    response.request_focus();
+    ui.input(|i| i.pointer.press_origin())
+        .or_else(|| response.interact_pointer_pos())
 }
 
 pub(super) fn height(ui: &Ui, view: &View) -> f32 {
@@ -109,4 +124,35 @@ pub(super) fn entry_line(s: &str, span: Range<usize>) -> Option<Range<usize>> {
         .find('\n')
         .map_or(s.len(), |i| span.end + i + 1);
     s[start..span.start].trim().is_empty().then_some(start..end)
+}
+
+/// Move complete physical lines as one edit. Preserve the relative
+/// indentation of continuations, nested topics, and local metadata.
+pub(super) fn move_lines(
+    s: &str,
+    span: Range<usize>,
+    mut at: usize,
+    from: &str,
+    indent: &str,
+) -> Result<String, &'static str> {
+    if at > span.start && at < span.end {
+        return Err("Choose a destination outside the selected block.");
+    }
+    let mut body = String::new();
+    for line in s[span.clone()].split_inclusive('\n') {
+        if line.trim().is_empty() {
+            body.push_str(line);
+            continue;
+        }
+        let tail = line
+            .strip_prefix(from)
+            .ok_or("Use Source for mixed indentation in the selected block.")?;
+        body.push_str(indent);
+        body.push_str(tail);
+    }
+    if at >= span.end {
+        at -= span.len()
+    }
+    let rest = replace(s, span, "");
+    Ok(insert(&rest, at, body.trim_end_matches(['\r', '\n'])))
 }

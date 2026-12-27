@@ -26,6 +26,7 @@ mod schedule;
 mod schema;
 mod slots;
 pub(super) mod starters;
+mod storyboard;
 mod validation;
 mod xy;
 
@@ -195,7 +196,12 @@ impl Builder {
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
             let draft = match design {
-                Design::Drawing(data) => Some(data.show(ui, source, palette, &mut self.view)),
+                Design::Drawing(data) => {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        data.cancel();
+                    }
+                    Some(data.show(ui, source, palette, &mut self.view))
+                }
                 Design::Graph(graph) if !graph.sequence => {
                     Some(graph.surface(ui, source, palette, &mut self.view))
                 }
@@ -565,7 +571,11 @@ impl Builder {
         );
         let Some(frame) = frame else {
             if !preview.failed() {
-                egui::Spinner::new().paint_at(ui, r);
+                let side = crate::ui_ext::CONTROL_ICON_SIZE
+                    .min(r.width())
+                    .min(r.height());
+                egui::Spinner::new()
+                    .paint_at(ui, Rect::from_center_size(r.center(), Vec2::splat(side)));
             }
             return r;
         };

@@ -10,9 +10,6 @@ impl Surface for Pie {
         self.selected.map(Pick::from)
     }
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.cancel();
-        }
         if let Some(i) = view.take_index(self.sections.len()) {
             self.select(i);
         }

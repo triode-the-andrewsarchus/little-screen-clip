@@ -190,9 +190,7 @@ impl Schedule {
                 .input(|i| i.pointer.press_origin())
                 .and_then(|pt| sheet.hit(self, pt).map(|drag| (drag, pt.x)));
         }
-        if ui.input(|i| {
-            i.key_pressed(egui::Key::Escape) || !i.pointer.any_down() && !response.drag_stopped()
-        }) {
+        if ui.input(|i| !i.pointer.any_down() && !response.drag_stopped()) {
             self.drag = None;
         }
         let cursor = match self.drag.map(|(drag, _)| drag).or(hit) {

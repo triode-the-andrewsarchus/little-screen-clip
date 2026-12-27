@@ -219,9 +219,6 @@ impl Chart {
         plane.background(ui, p, r);
         plane.captions(ui, self, &c);
         let snap = view.snap || ui.input(|i| i.modifiers.shift);
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.drag = None
-        }
         if let (Some((i, start)), Some(pt)) = (self.drag, pt) {
             let original = plane.plots[i];
             let pos = coordinates(plane.bounds, original + (pt - start), snap);

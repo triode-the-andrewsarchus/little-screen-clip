@@ -2,7 +2,7 @@
 
 Open a `.mermaid` file in **Diagram**. Choose an example in an empty draft to try a different diagram type. **Source** shows the text beside the diagram.
 
-In pie, quadrant and XY charts and Gantt schedules, click the diagram
+In charts, Gantt schedules, journeys and timelines, click the diagram
 title to change it or choose **+ Title** to add one. Use Source for
 titles set in front matter or embedded in a declaration.
 
@@ -137,3 +137,40 @@ exact values. Whole-number series snap to integers unless you hold Shift.
   Numeric X axes use **+ Column** and calculate the labels. **Earlier**,
   **Later** and **Delete** move or remove a column across all series.
   Complete uneven series in Source before using these tools.
+
+## Kanban boards
+
+Try the [sprint board](../examples/diagrams/sprint.mermaid). Drag a card
+to the blue insertion line in another column, or use **Move to** in the
+inspector. Hold near an edge to scroll across a large board. Drag column
+headings to move all their cards together.
+
+Click a column or one of its cards before adding a card. The toolbar shows
+the destination. Select a card to change its title, assignee, ticket or
+priority. Clear a field and choose **Set** to remove its value. You can
+remove an empty column from its inspector. Use Source for custom properties
+and multiline metadata.
+
+## User journeys
+
+Open [Review design](../examples/diagrams/review.mermaid). Drag a face up
+or down, click the grid below a step or choose a score from 0 to 5 in the
+inspector. Select the names of people involved in the step or add a new
+person. Colored dots match the names in the legend.
+
+Drag the step card to change its position or section. Enter a name and
+initial score to add another step to the selected section. Use
+**Add section** for a new phase. Drag the header to move a phase and its steps.
+
+## Timelines
+
+In [A release](../examples/diagrams/release.mermaid), drag **Order parts**
+below **Assemble** in June. Moving an event keeps other events in place.
+Drag the May card to move May and all its events together. Use the section
+headers to reorganize the timeline by phase.
+
+Click a period, enter an event name and choose **Add event**. Select an
+event to rename it, change its period, reorder it or remove it. **Earlier**
+and **Later** follow the file order. A period can have no events. In
+timelines and journeys, avoid beginning a period or step name with a
+Mermaid keyword such as `section` or `title`.
