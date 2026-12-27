@@ -1,4 +1,4 @@
-//! DOT and BlockDiag both allow several statements per line. Retain the
+//! DOT allows several statements per line. Retain the
 //! statement and value ranges rather than splitting on every ';' or '->'.
 use super::*;
 use regex::Regex;
@@ -26,7 +26,7 @@ impl Grammar {
         }
     }
 
-    fn props(&self, s: &str, offset: usize, format: Format) -> Properties {
+    fn props(&self, s: &str, offset: usize) -> Properties {
         let mut props = Properties::default();
         let Some(prefix) = s.find('[') else {
             props.append = Some(offset + s.len());
@@ -40,8 +40,8 @@ impl Grammar {
             match c[1].to_ascii_lowercase().as_str() {
                 "label" => props.label = Some(range),
                 "shape" => props.shape = Some(range),
-                "color" if format == Format::Graphviz => props.stroke = Some(range),
-                "color" | "fillcolor" => props.fill = Some(range),
+                "color" => props.stroke = Some(range),
+                "fillcolor" => props.fill = Some(range),
                 "style" => props.style = Some(range),
                 _ => {}
             }
@@ -60,18 +60,14 @@ fn quote_body(source: &str, range: &Range<usize>) -> Range<usize> {
 
 impl Graph {
     pub(super) fn dot(&mut self, end: usize, s: &str) -> Result<(), String> {
-        let header =
-            Regex::new(r#"(?im)^\s*(?:strict\s+)?(digraph|graph|blockdiag|actdiag)\b[^{]*\{"#)
-                .unwrap();
+        let header = Regex::new(r#"(?im)^\s*(?:strict\s+)?(digraph|graph)\b[^{]*\{"#).unwrap();
         let mut roots = header.captures_iter(s);
         let root = roots.next().ok_or("No diagram block found.")?;
         if roots.next().is_some() {
             return Err("Open a single diagram to edit it on the canvas.".into());
         }
         self.directed = !root[1].eq_ignore_ascii_case("graph");
-        if self.format == Format::Graphviz {
-            self.flow = Direction::Down;
-        }
+        self.flow = Direction::Down;
         let start = root.get(0).unwrap().end();
         if start > end {
             return Err("The diagram has no closing brace.".into());
@@ -118,7 +114,7 @@ impl Graph {
         } else if let Some(c) = grammar.node.captures(line) {
             let id = &c[1];
             if id.eq_ignore_ascii_case("node") {
-                *defaults = grammar.props(line, at, self.format).inherit(defaults);
+                *defaults = grammar.props(line, at).inherit(defaults);
                 return;
             }
             if ["edge", "graph"].iter().any(|n| n.eq_ignore_ascii_case(id)) {
@@ -128,7 +124,7 @@ impl Graph {
             if self.nodes[i].line.is_some() && !line.contains('[') {
                 return;
             }
-            let props = grammar.props(line, at, self.format);
+            let props = grammar.props(line, at);
             let node = &mut self.nodes[i];
             let props = props.inherit(&node.props);
             node.name = id.trim_matches('"').to_owned();
@@ -146,7 +142,7 @@ impl Graph {
                 .take(66)
                 .map(|m| self.index(m.as_str()))
                 .collect();
-            let props = grammar.props(line, at, self.format);
+            let props = grammar.props(line, at);
             let span = props.label.as_ref().map(|r| quote_body(s, r));
             let label = span.as_ref().map_or("", |r| &s[r.clone()]);
             let standalone = ids.len() == 2;

@@ -43,6 +43,16 @@ into rows and remaps both ends of existing links. Arrow operators have
 separate ranges on a chain. Captions and styles have statement scope.
 The inspector only offers removal for independent statements.
 
+The BlockDiag family uses a bounded statement and block index. Each
+heading, option, assignment and node reference retains the original
+UTF-8 range. BlockDiag and ActDiag track the statement that establishes
+membership separately from the node's display properties. A shared
+declaration cannot be moved as a single task. The canvas appends group
+headings after linkable cards, so matrix indices stay aligned. ActDiag
+distributes successive graph ranks over fixed columns with room for
+branches and empty lanes. BlockDiag reuses recursive group layout.
+Both reparse and render proposed edits in a worker before publishing.
+
 Architecture diagrams reuse the graph canvas and its adjacency matrix.
 The canvas lays out siblings recursively and projects edges onto the
 smallest enclosing region. A heading and each of its children have separate

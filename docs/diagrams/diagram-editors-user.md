@@ -43,7 +43,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | GraphViz `.gv` | Connect nodes, edit fills, borders and link styles, or change layout direction. DOT supports directed and undirected graphs. |
 | D2 `.d2` | Build nested diagrams, style elements, connect table columns and edit individual arrows in a chain. |
 | Lini `.lini` | Drag links between nodes. |
-| BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
+| BlockDiag `.blockdiag`, ActDiag `.actdiag` | Group steps, assign tasks to lanes, and edit the shape, color and direction of each connection or step. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
 | TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
 | Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
@@ -99,6 +99,23 @@ drag between participant headings or click them in order. Select a message
 to edit, reply or remove it. Drag it vertically to reorder it within a
 continuous run of messages. **Earlier** and **Later** swap adjacent lines.
 Moves stop at activation changes, comments and control statements.
+
+### Assign tasks and group steps
+
+Open [Review](../examples/diagrams/review.actdiag). Drag **Review** onto
+the **Author** heading. Turn on **Assign** to drop a task anywhere in
+a column. Turn it off to draw connections again. Pick a task for its
+**Lane** menu. **Automatic** lets ActDiag choose a lane from the incoming
+steps. Empty lanes stay available here even when the preview omits them.
+
+Enter a name and choose **Add lane** or **Add group**. Select its heading
+to edit the title and fill, change its order, inspect its members or add
+a node inside. You can remove a simple empty group or lane. In
+[Pipeline](../examples/diagrams/pipeline.blockdiag), select **Parse** and
+choose **Ungrouped** to take it out of **Validation**. The two arrows stay
+connected. Use **Source** to split a shared membership statement or edit
+class rules. A link's arrow style applies to its segment. Its label and
+color apply to the full chain.
 
 ## Architecture and use cases
 

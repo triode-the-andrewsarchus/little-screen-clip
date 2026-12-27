@@ -23,6 +23,12 @@ pub(super) struct Proposal {
     region: Option<layout::Region>,
     job: Option<EditTask>,
 }
+fn validate_render(f: Format) -> bool {
+    matches!(
+        f,
+        Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
+    )
+}
 impl Proposal {
     fn reindex(&mut self) {
         self.job.get_or_insert_with(|| {
@@ -44,7 +50,7 @@ impl Proposal {
                     if let (Some(part), Design::Layout(book)) = (region, &mut model) {
                         part.verify(book)?;
                     }
-                    let pixels = matches!(format, Format::Tikz | Format::Pikchr)
+                    let pixels = validate_render(format)
                         .then(|| Pixels::render(format, &source, None, cancelled))
                         .transpose()?;
                     Ok(Checked {
@@ -72,7 +78,8 @@ impl Builder {
     /// Structured editors reparse a proposal off the UI thread before
     /// it can replace the current document or enter the undo history.
     pub(super) fn needs_validation(&self, format: Format) -> bool {
-        matches!(format, Format::D2 | Format::Tikz | Format::Pikchr)
+        validate_render(format)
+            || format == Format::D2
             || matches!(
                 self.design,
                 Some(Ok(Design::Drawing(_)

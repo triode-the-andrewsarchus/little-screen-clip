@@ -281,6 +281,30 @@ def d2(session, source):
     return source + b'desktop.browser -> store: "Lookup" { style.stroke-dash: 4 }\n'
 
 
+def lane(session, source):
+    session.click(480, 207)
+    drag(session, (571, 504), (344, 497))
+    session.observe("moved", ["Connections", "Empty"])
+    return source.replace(b"    review;\n", b"").replace(
+        b"    publish;", b"    publish;\n    review;")
+
+
+def lane_order(session, source):
+    session.click(570, 292)
+    session.observe("editor", ["Earlier", "Members"])
+    session.click(865, 308)
+    session.observe("first", ["Unsaved", "Author"])
+    start = source.index(b"  lane author")
+    second = source.index(b"  lane editor")
+    return source[:start] + source[second:-2] + source[start:second] + source[-2:]
+
+
+def block(session, source):
+    drag(session, (718, 473), (466, 322))
+    session.observe("member", ["Connections", "Validation"])
+    return source.replace(b"  }\n", b"    preview;\n  }\n")
+
+
 def graph(session, source):
     drag(session, (206, 457), (728, 457))
     return source.replace(b"}\n", b"  source -> preview;\n}\n")
@@ -343,6 +367,9 @@ CASES = {
     "columns": ("tables.d2", ["Posts", "Users"], columns),
     "chain": ("pipeline.gv", ["Matrix", "Native renderer"], chain),
     "d2": ("portal.d2", ["New link", "Matrix"], d2),
+    "lane": ("review.actdiag", ["Matrix", "Author"], lane),
+    "lane-order": ("review.actdiag", ["Matrix", "Author"], lane_order),
+    "block": ("pipeline.blockdiag", ["Matrix", "Validation"], block),
     "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
     "schema": ("schema.dbml", ["posts", "users", "Connections"], schema),
     "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),

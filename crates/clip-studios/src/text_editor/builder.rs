@@ -10,6 +10,7 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 mod architecture;
 mod ascii;
+mod blocks;
 mod canvas;
 mod chart;
 use egui::Vec2;

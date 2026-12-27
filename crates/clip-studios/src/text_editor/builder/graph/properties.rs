@@ -195,12 +195,14 @@ impl Properties {
 fn shape(item: &Node, s: &str) -> Shape {
     let shape = Properties::text(s, &item.effective().shape);
     match shape {
-        "diamond" => Shape::Diamond,
+        "diamond" | "minidiamond" => Shape::Diamond,
         "oval" | "ellipse" | "circle" => Shape::Ellipse,
-        "cylinder" | "database" => Shape::Storage,
+        "cylinder" | "database" | "flowchart.database" => Shape::Storage,
         "note" | "document" | "file" => Shape::File,
-        "roundedbox" | "ovalbox" | "stadium" => Shape::Round,
-        "person" => Shape::Actor,
+        "roundedbox" | "ovalbox" | "stadium" | "flowchart.terminator" => Shape::Round,
+        "person" | "actor" => Shape::Actor,
+        "beginpoint" => Shape::Start,
+        "endpoint" => Shape::End,
         _ => Shape::Box,
     }
 }
@@ -235,7 +237,11 @@ impl Graph {
             .map(|(i, link)| {
                 let mut wire = Wire::new(link.from, link.to, &link.label);
                 [wire.from, wire.to] = link.ports();
-                link.arrow.style(&mut wire);
+                if self.regions.is_some() {
+                    block::style(s, link, &mut wire);
+                } else {
+                    link.arrow.style(&mut wire);
+                }
                 if !self.directed {
                     wire.tips[1] = canvas::Tip::Line
                 }
@@ -248,7 +254,9 @@ impl Graph {
             })
             .collect();
         let vertical = matches!(self.flow, Direction::Down | Direction::Up);
-        self.board = if self.nodes.iter().any(|n| n.parent.is_some()) {
+        self.board = if let Some(regions) = &self.regions {
+            regions.decorate(s, cards, wires, vertical)?
+        } else if self.nodes.iter().any(|n| n.parent.is_some()) {
             let parents: Vec<_> = self.nodes.iter().map(|n| n.parent).collect();
             Board::nested(cards, wires, &parents, vertical)?
         } else {
@@ -297,6 +305,11 @@ impl Graph {
             Blockdiag | Actdiag => &[
                 ("Box", "box"),
                 ("Round", "roundedbox"),
+                ("Storage", "flowchart.database"),
+                ("Document", "note"),
+                ("Actor", "actor"),
+                ("Start", "beginpoint"),
+                ("End", "endpoint"),
                 ("Decision", "diamond"),
                 ("Ellipse", "ellipse"),
             ],
@@ -328,6 +341,14 @@ impl Graph {
                 let word = flow.dot().to_owned();
                 (word.clone(), format!("  rankdir={word};"))
             }
+            Blockdiag => {
+                let word = if flow == Direction::Down {
+                    "portrait"
+                } else {
+                    "landscape"
+                };
+                (word.to_owned(), format!("  orientation = {word};"))
+            }
             D2 => {
                 let word = flow.name().to_ascii_lowercase();
                 (word.clone(), format!("direction: {word}"))
@@ -348,9 +369,14 @@ impl Graph {
         if self.format == D2 {
             return node.d2_color(s, "stroke", &node.props.stroke, color);
         }
+        let key = if self.regions.is_some() {
+            "linecolor"
+        } else {
+            "color"
+        };
         node.props
-            .set_stroke(s, color)
-            .unwrap_or_else(|| insert(s, self.end, &format!("  {} [color=\"{color}\"];", node.id)))
+            .set(s, &node.props.stroke, key, color)
+            .unwrap_or_else(|| insert(s, self.end, &format!("  {} [{key}=\"{color}\"];", node.id)))
     }
     pub(super) fn fill(&self, s: &str, i: usize, color: &str) -> Option<String> {
         let node = &self.nodes[i];

@@ -22,7 +22,8 @@ impl Board {
     }
     fn matrix(&self, ui: &mut Ui, p: &AppPalette) -> Option<Gesture> {
         ui.small("From row → to column     ·     Click an empty cell to link or a dot to inspect");
-        let n = self.cards.len();
+        // Non-linkable layout headings follow the node cards.
+        let n = self.cards.iter().take_while(|c| !c.section).count();
         let size = 32.;
         let width = 166.;
         let (rect, response) = ui.allocate_exact_size(
@@ -38,7 +39,7 @@ impl Board {
         }
 
         let hovered = response.hover_pos();
-        for (i, node) in self.cards.iter().enumerate() {
+        for (i, node) in self.cards.iter().take(n).enumerate() {
             let y = rect.top() + (i as f32 + 1.5) * size;
             let x = rect.left() + width + (i as f32 + 0.5) * size;
             let active = hovered

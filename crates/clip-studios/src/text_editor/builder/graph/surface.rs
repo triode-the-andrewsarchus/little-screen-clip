@@ -51,11 +51,7 @@ impl Graph {
         ui.add_space(4.);
         let height = drawing::height(ui, view);
         if let Some(event) = self.board.graph(ui, view, height, p) {
-            let joining = matches!(event, Gesture::Join(..));
-            edit = self.respond(s, event);
-            if joining && edit.is_some() {
-                view.focus = Some(format!("#link{}", self.links.len()));
-            }
+            edit = self.event(s, event, view);
         }
         if let Some(note) = &self.note {
             ui.colored_label(ui.visuals().warn_fg_color, note);
@@ -67,6 +63,8 @@ impl Graph {
                     units(self.d2.omitted, "statement")
                 ),
             );
+        } else if self.regions.is_some() && self.board.moving {
+            ui.small("Drag a node into a group or lane · Turn off Assign to draw connections");
         } else if self.board.moving {
             ui.small("Drag a node to move it · Turn off Move to draw connections");
         } else if !view.matrix {
@@ -85,6 +83,9 @@ impl Graph {
         {
             return pic.properties(ui, panel);
         }
+        if let Some(i) = self.regions.as_ref().and_then(|m| m.active) {
+            return self.area_edit(ui, i, panel);
+        }
         let drawing::Inspector {
             source: s,
             palette: p,
@@ -94,7 +95,7 @@ impl Graph {
         let mut next = None;
         if let Some(i) = self.selected {
             ui.strong("Connection");
-            next = self.link_edit(ui, p, s, i, view, reveal);
+            return self.link_edit(ui, p, s, i, view, reveal);
         } else if let Some(Pick::Port(port)) = self.board.selected
             && port.row.is_some()
         {
@@ -114,16 +115,23 @@ impl Graph {
             if view.docked {
                 self.neighbors(ui, i.into());
             }
+            if next.is_some() && view.field_focus.is_none() {
+                view.focus = Some(self.nodes[i].id.clone());
+            }
         } else {
             outline_heading(ui, "node", self.nodes.len(), self.links.len());
             self.outline(ui);
         }
-        if next.is_some() && view.field_focus.is_none() && self.selected_node.is_some() {
-            view.focus = self.selected_node.map(|i| self.nodes[i].id.clone());
-        }
         next
     }
     fn outline(&mut self, ui: &mut Ui) {
+        if let Some(m) = &self.regions {
+            if let Some(pick) = m.outline(ui, &self.nodes) {
+                self.focus(Some(pick));
+                self.board.reveal = true;
+            }
+            return;
+        }
         let mut pick = None;
         for (i, n) in self.nodes.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -179,7 +187,29 @@ impl Graph {
     fn header(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, view: &mut View) -> Option<String> {
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
+            if self.regions.is_some() {
+                ui.spacing_mut().item_spacing.x = 5.;
+            }
             edit = self.create_node(ui, p, s, view);
+            if let Some(m) = &self.regions {
+                edit = m.header(ui, p, s, self, view).or(edit.take());
+                self.board.moving = view.moving && !view.matrix;
+            }
+            if self.format == Blockdiag {
+                let (label, next) = if self.flow == Direction::Right {
+                    ("→ Right", Direction::Down)
+                } else {
+                    ("↓ Down", Direction::Right)
+                };
+                if ui
+                    .add(ButtonRole::Secondary.button(label, p).compact())
+                    .on_hover_text("Switch flow direction")
+                    .clicked()
+                {
+                    edit = self.redirect(s, next);
+                    view.reset();
+                }
+            }
             if matches!(self.format, Graphviz | D2) {
                 ui.separator();
                 egui::ComboBox::from_id_salt("graph_direction")
@@ -231,7 +261,11 @@ impl Graph {
         s: &str,
         view: &mut View,
     ) -> Option<String> {
-        field(ui, &mut self.name, "New node", 132.);
+        let (hint, width) = match self.format {
+            Blockdiag | Actdiag => ("Name", 110.),
+            _ => ("New node", 132.),
+        };
+        field(ui, &mut self.name, hint, width);
         let valid = self.nodes.len() < 64 && plain(&self.name);
         let alone = action(ui, p, "Add node", valid);
         let after = ui
@@ -273,6 +307,10 @@ impl Graph {
             Some(i) => format!("{}.{key}", self.nodes[i].id),
             None => key,
         };
+        if let Some(m) = &self.regions {
+            let draft = self.add_member(s, m, &id, after);
+            return (id, draft);
+        }
         let mut text = self.declare(&id, name);
         if let Some(i) = after {
             text.push_str(newline(s));
@@ -298,6 +336,25 @@ impl Graph {
         }
         Some(self.connect(s, i, j))
     }
+    fn event(&mut self, s: &str, event: Gesture, view: &mut View) -> Option<String> {
+        let n = self.nodes.len();
+        let drop = match event {
+            Gesture::Join(a, b) if b.node >= n => Some((a.node, b.node)),
+            Gesture::Move(i, _, target) if self.regions.is_some() => Some((i, target?)),
+            _ => None,
+        };
+        if let Some((i, header)) = drop {
+            let text = self.assign(s, i, Some(header.checked_sub(n)?))?;
+            view.focus = Some(self.nodes[i].id.clone());
+            return Some(text);
+        }
+        let joining = matches!(event, Gesture::Join(..));
+        let edit = self.respond(s, event)?;
+        if joining {
+            view.focus = Some(format!("#link{}", self.links.len()));
+        }
+        Some(edit)
+    }
     fn respond(&mut self, s: &str, event: Gesture) -> Option<String> {
         match event {
             Gesture::Select(pick) => {
@@ -305,7 +362,7 @@ impl Graph {
                 None
             }
             Gesture::Join(a, b) => self.join(s, a, b),
-            Gesture::Move(i, delta) => {
+            Gesture::Move(i, delta, _) => {
                 let edit = self.move_node(s, i, delta);
                 if edit.is_none() {
                     self.note = Some("Move requires explicit numeric coordinates.".into());
@@ -320,10 +377,14 @@ impl Graph {
             .and_then(|s| s.parse().ok())
             .filter(|&i| i < self.links.len())
             .map(Pick::Link)
+            .or_else(|| self.regions.as_ref()?.lookup(id))
             .or_else(|| self.nodes.iter().position(|n| n.id == id).map(Pick::from))
     }
 
-    fn focus(&mut self, pick: Option<Pick>) {
+    pub(super) fn focus(&mut self, pick: Option<Pick>) {
+        if let Some(m) = &mut self.regions {
+            m.active = None;
+        }
         self.note = None;
         self.selected = None;
         self.selected_node = None;
@@ -331,6 +392,10 @@ impl Graph {
         self.board.cancel();
         match pick {
             Some(Pick::Port(port)) => {
+                if let Some(title) = self.regions.as_mut().and_then(|m| m.focus(port)) {
+                    self.rename = title;
+                    return;
+                }
                 self.selected_node = Some(port.node);
                 let node = self.endpoint(port);
                 self.rename = if port.row.is_some() && node.span.is_none() {
@@ -385,6 +450,9 @@ impl Graph {
                 edit = Some(replace(s, range, ""));
             }
         });
+        if let Some(choice) = self.regions.as_ref().and_then(|m| m.assignment(ui, i)) {
+            return self.assign(s, i, choice);
+        }
         self.node_colors(ui, s, i).or(edit)
     }
     fn node_colors(&self, ui: &mut Ui, s: &str, i: usize) -> Option<String> {
@@ -395,7 +463,7 @@ impl Graph {
         if let Some(color) = paint_picker(ui, "Fill", Properties::text(s, &props.fill), FILLS) {
             return self.fill(s, i, &color);
         }
-        if matches!(self.format, Graphviz | D2)
+        if matches!(self.format, Graphviz | D2 | Blockdiag | Actdiag)
             && let Some(color) = props.stroke_picker(ui, s, "Border")
         {
             return Some(self.border(s, i, &color));
@@ -454,6 +522,7 @@ impl Graph {
         if self.format == D2 {
             return self.d2_edge(ui, p, s, i, view);
         }
+        let mut removed = false;
         if e.line.is_none() {
             if e.props.append.is_none() {
                 ui.small("Open the source line to edit this group.");
@@ -481,16 +550,14 @@ impl Graph {
                     .clicked()
             {
                 edit = Some(replace(s, line.clone(), ""));
-                return;
-            }
-            if edit.is_some() {
-                view.focus = Some(format!("#link{i}"));
+                removed = true;
             }
         });
-        if self.format == Graphviz
-            && let Some(color) = e.props.stroke_picker(ui, s, "Line")
-        {
-            edit = e.props.set_stroke(s, &color);
+        if removed {
+            return edit;
+        }
+        edit = e.style_controls(ui, self.format, s).or(edit);
+        if edit.is_some() {
             view.focus = Some(format!("#link{i}"));
         }
         edit
@@ -522,6 +589,21 @@ pub(super) fn commit_label(ui: &mut Ui, p: &AppPalette, value: &mut String, curr
 }
 
 impl Link {
+    fn style_controls(&self, ui: &mut Ui, format: Format, s: &str) -> Option<String> {
+        if !matches!(format, Graphviz | Blockdiag | Actdiag) {
+            return None;
+        }
+        if format != Graphviz
+            && let Some(r) = &self.operator
+            && let Some(edit) = block::choose(ui, format, s, r.clone())
+        {
+            return Some(edit);
+        }
+        self.props
+            .stroke_picker(ui, s, "Line")
+            .and_then(|c| self.props.set_stroke(s, &c))
+    }
+
     pub(super) fn ports(&self) -> [Port; 2] {
         [
             Port {

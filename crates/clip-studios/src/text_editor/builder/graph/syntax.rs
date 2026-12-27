@@ -15,7 +15,7 @@ impl Syntax {
     pub fn new(f: Format, s: &str) -> Result<Self, String> {
         let sequence = sequence(f, s);
         let end = match f {
-            Graphviz | Blockdiag | Seqdiag | Actdiag => s.rfind('}'),
+            Graphviz | Seqdiag => s.rfind('}'),
             Plantuml => s.rfind("@enduml"),
             _ => Some(s.len()),
         }
@@ -36,9 +36,7 @@ impl Syntax {
 
 fn node_pattern(f: Format) -> Result<&'static str, String> {
     Ok(match f {
-        Graphviz | Blockdiag | Actdiag | Seqdiag => {
-            r#"^(\w+)\s*\[\s*label\s*=\s*"([^"]*)"[^\]]*\]\s*;?$"#
-        }
+        Graphviz | Seqdiag => r#"^(\w+)\s*\[\s*label\s*=\s*"([^"]*)"[^\]]*\]\s*;?$"#,
         Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",

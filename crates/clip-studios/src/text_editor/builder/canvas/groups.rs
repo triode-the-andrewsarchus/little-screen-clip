@@ -49,7 +49,13 @@ impl Hierarchy<'_> {
                 continue;
             }
             let size = self.cards[i].size();
-            let child = if self.parents.contains(&Some(i)) {
+            let child = if self.cards[i].section && !self.parents.contains(&Some(i)) {
+                Region {
+                    size: vec2(136., 52.),
+                    ..Default::default()
+                }
+                .enclose(i, size)
+            } else if self.parents.contains(&Some(i)) {
                 self.region(Some(i), vertical).enclose(i, size)
             } else {
                 Region {
@@ -144,16 +150,69 @@ fn routes(cards: &[Card], wires: &[Wire], boxes: &[Rect], vertical: &[bool]) -> 
 }
 
 impl Board {
+    pub(super) fn section_at(&self, pt: Pos2) -> Option<usize> {
+        self.groups
+            .iter()
+            .rev()
+            .find_map(|(i, r)| (self.cards[*i].section && r.contains(pt)).then_some(*i))
+    }
+    /// Keep the whole column, including its unused rows, available for a drop.
+    /// Advancing the next rank together keeps a fork below its source even
+    /// when multiple tasks in the same lane compete for a row.
+    pub fn lanes(
+        cards: Vec<Card>,
+        wires: Vec<Wire>,
+        parents: &[Option<usize>],
+    ) -> Result<Self, String> {
+        let n = parents.len();
+        let mut widths = vec![212_f32; cards.len() - n];
+        let mut columns = Vec::with_capacity(n);
+        for (i, &parent) in parents.iter().enumerate() {
+            let j = parent
+                .and_then(|p| p.checked_sub(n))
+                .filter(|&j| j < widths.len())
+                .ok_or("Check the lane assignment.")?;
+            widths[j] = widths[j].max(cards[i].size().x + 66.);
+            columns.push(j);
+        }
+        let mut boxes = vec![Rect::NOTHING; cards.len()];
+        let mut x = 0.;
+        for (j, &width) in widths.iter().enumerate() {
+            boxes[n + j] = Rect::from_min_size(pos2(x, 0.), vec2(width, HEADER));
+            x += width + 10.;
+        }
+        let levels = arrange::ranks(n, &wires);
+        let mut y = HEADER + 28.;
+        for level in 0..=levels.iter().copied().max().unwrap_or(0) {
+            let mut slots = vec![y; widths.len()];
+            for i in (0..n).filter(|&i| levels[i] == level) {
+                let j = columns[i];
+                let size = cards[i].size();
+                let center = pos2(boxes[n + j].center().x, slots[j] + size.y * 0.5);
+                boxes[i] = Rect::from_center_size(center, size);
+                slots[j] += size.y + 76.;
+            }
+            y = slots.into_iter().fold(y, f32::max);
+        }
+        let bottom = (y - 50.).max(164.);
+        let groups = (n..cards.len())
+            .map(|i| (i, boxes[i].with_max_y(bottom)))
+            .collect();
+        let paths = arrange::paths(&cards, &boxes, &wires, true);
+        let mut board = Self::placed(cards, wires, boxes, paths);
+        board.groups = groups;
+        Ok(board)
+    }
     pub fn nested(
         cards: Vec<Card>,
         wires: Vec<Wire>,
         parents: &[Option<usize>],
         top_down: bool,
     ) -> Result<Self, String> {
-        if cards.len() != parents.len() || cards.len() > 64 {
-            return Err("The canvas supports up to 64 elements.".into());
+        if cards.len() != parents.len() || cards.len() > 96 {
+            return Err("The canvas supports up to 96 elements.".into());
         }
-        if parents.iter().all(Option::is_none) {
+        if parents.iter().all(Option::is_none) && !cards.iter().any(|c| c.section) {
             return Ok(Self::new(cards, wires, top_down));
         }
         let mut vertical = vec![false; wires.len()];
@@ -181,6 +240,27 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lanes_preserve_columns_rows_and_a_drop_target_for_empty_lanes() {
+        let mut cards = ["A", "B", "C", "D", "Author", "Editor", "Empty"].map(Card::new);
+        for heading in &mut cards[4..] {
+            heading.section = true;
+        }
+        let wires = vec![
+            Wire::new(0, 1, ""),
+            Wire::new(0, 2, ""),
+            Wire::new(2, 3, ""),
+        ];
+        let board =
+            Board::lanes(cards.into(), wires, &[Some(4), Some(5), Some(5), Some(4)]).unwrap();
+        let r = &board.boxes;
+        assert_eq!(r[0].center().x, r[3].center().x);
+        assert!(
+            r[1].top() > r[0].bottom() && r[2].top() > r[1].bottom() && r[3].top() > r[2].bottom()
+        );
+        assert_eq!(board.section_at(r[3].center()), Some(4));
+        assert_eq!(board.section_at(board.groups[2].1.center()), Some(6));
+    }
     #[test]
     fn nested_regions_keep_outer_links_in_order_and_have_clickable_headers() {
         let cards = ["Team", "App", "API", "Worker", "Database", "User"].map(Card::new);

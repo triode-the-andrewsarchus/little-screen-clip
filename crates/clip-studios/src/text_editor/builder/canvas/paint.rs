@@ -403,14 +403,21 @@ impl Board {
         origin: Option<Pos2>,
     ) {
         scene.background();
-        let active = |pick| self.selected == Some(pick) || hover == Some(pick);
+        let target = if self.moving && self.drag.is_some() {
+            pt.and_then(|p| self.section_at(world(scene.camera, p, scene.r)))
+                .map(Pick::from)
+        } else {
+            None
+        };
+        let active =
+            |pick| self.selected == Some(pick) || hover == Some(pick) || target == Some(pick);
         self.background(scene, active);
         for (i, card) in self.cards.iter().enumerate() {
             let selected = matches!(self.selected,Some(Pick::Port(port)) if port.node==i);
             let hovered = matches!(hover,Some(Pick::Port(port)) if port.node==i);
             let r = scene.rect(self.boxes[i]);
             if self.groups.iter().any(|&(node, _)| node == i) {
-                scene.heading(card, r, selected || hovered);
+                scene.heading(card, r, active(Pick::from(i)));
             } else {
                 scene.card(card, r, selected, hovered);
             }
@@ -435,7 +442,7 @@ impl Board {
         self.feedback(scene, pt, origin);
     }
     fn feedback(&self, scene: &Scene, pt: Option<Pos2>, origin: Option<Pos2>) {
-        let Some(from) = self.drag.or(self.connect) else {
+        let Some(from) = self.drag.map(|(port, _)| port).or(self.connect) else {
             return;
         };
         let r = scene.rect(self.boxes[from.node]);

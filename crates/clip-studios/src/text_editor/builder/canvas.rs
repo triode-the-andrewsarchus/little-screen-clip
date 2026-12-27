@@ -38,6 +38,7 @@ pub(super) struct Card {
     pub stroke: Option<Color32>,
     pub shape: Shape,
     pub position: Option<Pos2>,
+    pub section: bool,
 }
 
 impl Card {
@@ -122,7 +123,7 @@ impl From<usize> for Pick {
 pub(super) enum Gesture {
     Select(Option<Pick>),
     Join(Port, Port),
-    Move(usize, Vec2),
+    Move(usize, Vec2, Option<usize>),
 }
 
 #[derive(Default)]
@@ -234,7 +235,7 @@ pub(super) struct Board {
     groups: Vec<(usize, Rect)>,
     paths: Vec<Vec<Pos2>>,
     labels: Vec<Option<Rect>>,
-    drag: Option<Port>,
+    drag: Option<(Port, Pos2)>,
     pub reveal: bool,
     pub moving: bool,
     pub selected: Option<Pick>,
@@ -440,10 +441,10 @@ impl Board {
             response.request_focus();
         }
         if response.drag_started_by(egui::PointerButton::Primary) {
-            self.drag = match origin.and_then(hit) {
-                Some(Pick::Port(port)) => Some(port),
+            self.drag = origin.and_then(|start| match hit(start) {
+                Some(Pick::Port(port)) if !self.cards[port.node].section => Some((port, start)),
                 _ => None,
-            };
+            });
         }
         let event = self.gesture(ui, &response, view, hover);
         let scene = paint::Scene {
@@ -476,11 +477,20 @@ impl Board {
             view.pan(response.drag_delta());
         }
         if response.drag_stopped_by(Primary) {
-            let from = self.drag.take()?;
+            // egui clears press_origin on the release frame.
+            let (from, start) = self.drag.take()?;
             if self.moving {
-                let delta =
-                    ui.input(|i| Some(i.pointer.interact_pos()? - i.pointer.press_origin()?))?;
-                return Some(Gesture::Move(from.node, delta / view.camera.scale as f32));
+                let at = ui.input(|i| i.pointer.interact_pos())?;
+                if !response.rect.contains(at) {
+                    return None;
+                }
+                let delta = at - start;
+                let target = self.section_at(view.world(at, response.rect));
+                return Some(Gesture::Move(
+                    from.node,
+                    delta / view.camera.scale as f32,
+                    target,
+                ));
             }
             if let Some(Pick::Port(to)) = hover
                 && from != to

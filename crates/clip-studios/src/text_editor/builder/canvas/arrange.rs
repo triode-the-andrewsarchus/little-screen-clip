@@ -4,7 +4,7 @@ use super::*;
 
 const GUTTER: f32 = 46.;
 
-fn ranks(count: usize, wires: &[Wire]) -> Vec<usize> {
+pub(super) fn ranks(count: usize, wires: &[Wire]) -> Vec<usize> {
     let mut ranks = vec![0; count];
     let mut pending = vec![0; count];
     let mut outgoing = vec![Vec::new(); count];

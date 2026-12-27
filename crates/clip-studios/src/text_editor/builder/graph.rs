@@ -1,4 +1,5 @@
 use super::*;
+mod block;
 mod d2;
 mod dot;
 mod properties;
@@ -44,6 +45,7 @@ struct Link {
 pub(super) struct Graph {
     format: Format,
     d2: d2::Tools,
+    regions: Option<Box<block::Regions>>,
     picture: Option<Box<tikz::Picture>>,
     pub(super) sequence: bool,
     lanes: sequence::Lanes,
@@ -70,6 +72,7 @@ impl Graph {
             format,
             sequence,
             d2: Default::default(),
+            regions: None,
             picture: None,
             lanes: Default::default(),
             board: Default::default(),
@@ -91,18 +94,18 @@ impl Graph {
     }
 
     pub fn parse(format: Format, source: &str) -> Result<Self, String> {
-        if format == Format::D2 {
-            return d2::parse(source);
+        match format {
+            Format::Blockdiag | Format::Actdiag => block::parse(format, source),
+            Format::D2 => d2::parse(source),
+            Format::Tikz => tikz::parse(source),
+            _ => Self::from_statements(format, source),
         }
-        if format == Format::Tikz {
-            return tikz::parse(source);
-        }
+    }
+
+    fn from_statements(format: Format, source: &str) -> Result<Self, String> {
         let syntax = syntax::Syntax::new(format, source)?;
         let mut graph = Self::blank(format, syntax.sequence, syntax.end);
-        if matches!(
-            format,
-            Format::Graphviz | Format::Blockdiag | Format::Actdiag
-        ) {
+        if format == Format::Graphviz {
             graph.dot(syntax.end, source)?;
         } else {
             for (line, start, range) in statements(&source[..syntax.end]) {
