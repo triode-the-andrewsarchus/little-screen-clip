@@ -7,6 +7,8 @@ mod tests;
 use little_clip_core::geography::basemap::{BasemapAssets, ElevationSampler, ElevationSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Same range as an individual terrestrial link.
+pub const MAX_RADIUS_KM: f32 = 200.;
 const EARTH: f64 = 6_371_000.;
 const EFFECTIVE_RADIUS: f32 = EARTH as f32 * (4. / 3.);
 const UNKNOWN: f32 = -32_768.;
@@ -141,7 +143,7 @@ impl Site {
         let [lat, lon] = self.center;
         if !(-90.0..=90.).contains(&lat)
             || !(-180.0..=180.).contains(&lon)
-            || !(1.0..=60.).contains(&self.radius_km)
+            || !(1.0..=MAX_RADIUS_KM).contains(&self.radius_km)
             || !(30.0..=6000.).contains(&self.mhz)
             || !(0.5..=1000.).contains(&self.tx_height)
             || !(0.5..=1000.).contains(&self.rx_height)
@@ -193,7 +195,7 @@ impl Site {
             return Err("Invalid receiver coordinates".into());
         }
         let (bearing, distance) = self.polar(target);
-        if !(1.0..=200_000.).contains(&distance) {
+        if !(1.0..=MAX_RADIUS_KM * 1000.).contains(&distance) {
             return Err("Place the receiver between 1 m and 200 km from the transmitter.".into());
         }
         let steps = (distance / 30.).ceil() as usize;
@@ -202,9 +204,7 @@ impl Site {
         let ground = terrain.transmitter(self.center)?;
         let mut profile = Vec::with_capacity(steps);
         for i in 1..=steps {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
-            }
+            check_cancel(cancel)?;
             let point = if i == steps {
                 target
             } else {
@@ -227,10 +227,47 @@ impl Site {
         })
     }
 
+    fn sample_ray(
+        self,
+        terrain: &mut Terrain<'_>,
+        angle: f64,
+        step: f32,
+        row: &mut [f32],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        if !self.terrain {
+            row.fill(0.);
+            return Ok(());
+        }
+        for i in 0..row.len() {
+            check_cancel(cancel)?;
+            let point = self.destination(angle, (i + 1) as f64 * f64::from(step));
+            let Some(height) = terrain.sample(point) else {
+                // The preceding batch may have had valid terrain here.
+                row[i..].fill(UNKNOWN);
+                break;
+            };
+            row[i] = height;
+        }
+        Ok(())
+    }
+
     /// Blocking worker entry point. Elevations are taken from the same asset
     /// snapshot as the map, independent of the current display LOD or tilt.
     pub fn simulate(self, assets: &BasemapAssets, cancel: &AtomicBool) -> Result<Coverage, String> {
+        self.simulate_with_progress(assets, cancel, |_| {})
+    }
+
+    /// Reports completed bearings, including CPU fallback. The callback runs
+    /// on the worker and never receives partial output for display.
+    pub fn simulate_with_progress(
+        self,
+        assets: &BasemapAssets,
+        cancel: &AtomicBool,
+        completed: impl FnMut(usize),
+    ) -> Result<Coverage, String> {
         self.validate()?;
+        check_cancel(cancel)?;
         let radius = self.radius_km * 1000.;
         let rays = self.rays();
         let spacing = if self.fine { 30. } else { 90. };
@@ -238,29 +275,8 @@ impl Site {
         let step_m = radius / steps as f32;
         let mut terrain = Terrain::new(self, assets);
         let ground = terrain.transmitter(self.center)?;
-        let mut heights = vec![UNKNOWN; rays * steps];
-        for (i, row) in heights.chunks_exact_mut(steps).enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
-            }
-            let angle = 360. * i as f64 / rays as f64;
-            for (j, h) in row.iter_mut().enumerate() {
-                let Some(height) =
-                    terrain.sample(self.destination(angle, (j + 1) as f64 * f64::from(step_m)))
-                else {
-                    break;
-                };
-                *h = height;
-            }
-        }
         let parameters = self.parameters(ground, step_m);
-        let (backend, loss) = match gpu::compute(&heights, steps, parameters, cancel) {
-            Ok(output) => output,
-            Err(reason) => (
-                format!("CPU · {reason}"),
-                cpu(&heights, steps, parameters, cancel)?,
-            ),
-        };
+        let (backend, loss) = self.trace(&mut terrain, parameters, steps, cancel, completed)?;
         let missing = loss.iter().filter(|&&v| v == UNKNOWN).count();
         if missing == loss.len() {
             return Err("No complete paths. Install elevation tiles around the site.".into());
@@ -276,12 +292,54 @@ impl Site {
             loss,
         })
     }
+
+    /// Stream terrain through the solver in bearing order. Only completed
+    /// losses are retained across batches, bounding staging memory per job.
+    fn trace(
+        self,
+        terrain: &mut Terrain<'_>,
+        parameters: Parameters,
+        steps: usize,
+        cancel: &AtomicBool,
+        mut completed: impl FnMut(usize),
+    ) -> Result<(String, Vec<f32>), String> {
+        let rays = self.rays();
+        check_cancel(cancel)?;
+        let mut solver = gpu::Solver::open();
+        // Smooth Earth is rotationally symmetric. Solve it once, then apply
+        // directional antenna gain separately when coloring the disk.
+        let paths = if self.terrain { rays } else { 1 };
+        let mut loss = Vec::with_capacity(paths * steps);
+        const BATCH: usize = 32;
+        let mut heights = vec![UNKNOWN; steps * paths.min(BATCH)];
+        for first in (0..paths).step_by(BATCH) {
+            let count = BATCH.min(paths - first);
+            let batch = &mut heights[..count * steps];
+            for (offset, row) in batch.chunks_exact_mut(steps).enumerate() {
+                let angle = 360. * (first + offset) as f64 / rays as f64;
+                self.sample_ray(terrain, angle, parameters.step, row, cancel)?;
+            }
+            parameters.solve_batch(&mut solver, batch, steps, cancel, &mut loss, |done| {
+                completed(done * rays / paths)
+            })?;
+        }
+        check_cancel(cancel)?;
+        let backend = match solver {
+            Ok(gpu) => format!("GPU · {}", gpu.name),
+            Err(reason) => format!("CPU · {reason}"),
+        };
+        Ok((backend, loss))
+    }
 }
 
 impl Coverage {
     pub fn signals(&self, link: Link) -> impl Iterator<Item = impl Iterator<Item = Option<f32>>> {
         self.loss
             .chunks_exact(self.steps)
+            // Smooth Earth stores just one path. Apply each bearing's gain
+            // as we stream it instead of allocating identical copies.
+            .cycle()
+            .take(self.rays)
             .enumerate()
             .map(move |(i, row)| {
                 let bearing = 360. * i as f32 / self.rays as f32;
@@ -318,23 +376,52 @@ struct Parameters {
     wavelength: f32,
 }
 
-fn cpu(
-    heights: &[f32],
-    steps: usize,
-    p: Parameters,
-    cancel: &AtomicBool,
-) -> Result<Vec<f32>, String> {
-    let mut loss = Vec::with_capacity(heights.len());
-    for row in heights.chunks_exact(steps) {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-        loss.extend((1..=steps).map(|n| p.path(&row[..n])));
+fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Cancelled".into())
+    } else {
+        Ok(())
     }
-    Ok(loss)
 }
 
 impl Parameters {
+    /// Append complete rows only. A device failure retires the GPU for the
+    /// remaining batches without discarding paths already delivered.
+    fn solve_batch(
+        self,
+        solver: &mut Result<gpu::Solver, String>,
+        heights: &[f32],
+        steps: usize,
+        cancel: &AtomicBool,
+        loss: &mut Vec<f32>,
+        mut completed: impl FnMut(usize),
+    ) -> Result<(), String> {
+        check_cancel(cancel)?;
+        if let Ok(gpu) = solver {
+            match gpu.compute(heights, steps, self, cancel) {
+                Ok(values) => {
+                    loss.extend(values);
+                    completed(loss.len() / steps);
+                    return Ok(());
+                }
+                Err(reason) => *solver = Err(reason),
+            }
+        }
+        for row in heights.chunks_exact(steps) {
+            self.cpu_ray(row, loss, cancel)?;
+            completed(loss.len() / steps);
+        }
+        Ok(())
+    }
+
+    fn cpu_ray(self, row: &[f32], loss: &mut Vec<f32>, cancel: &AtomicBool) -> Result<(), String> {
+        for n in 1..=row.len() {
+            check_cancel(cancel)?;
+            loss.push(self.path(&row[..n]));
+        }
+        Ok(())
+    }
+
     // ITU-R P.526 §4.5.1, actual-profile Bullington component. Slopes
     // here are in m/m. Each elevation above the chord includes Earth bulge.
     fn path(self, row: &[f32]) -> f32 {

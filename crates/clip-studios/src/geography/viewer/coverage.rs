@@ -1,7 +1,7 @@
 //! Receive estimates are a viewer overlay. Inputs and the retained terrain
 //! snapshot own each job, so panning never restarts a sweep.
 use super::{AssetsDialogTab, Viewer};
-use clip_geography::radio::{Coverage, Link, Reception, Site};
+use clip_geography::radio::{Coverage, Link, MAX_RADIUS_KM, Reception, Site};
 use clip_ui::{
     buttons::ButtonRole::{Primary, Secondary},
     ui_ext::{legend_item, section_header},
@@ -16,7 +16,7 @@ use little_clip_core::{
 use std::{
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -41,7 +41,7 @@ pub(super) struct Planner {
     link: Link,
     place: bool,
     receiver: Option<Receiver>,
-    job: Option<Task<Result<Plot, String>>>,
+    job: Option<Sweep>,
     cached: Option<Arc<Coverage>>,
     layer: Option<Layer>,
     error: Option<String>,
@@ -145,6 +145,30 @@ impl Receiver {
     }
 }
 
+// Progress belongs to one task. A retired worker cannot advance its successor.
+struct Sweep {
+    task: Task<Result<Plot, String>>,
+    completed: Arc<AtomicUsize>,
+    cached: bool,
+}
+
+impl Sweep {
+    fn progress(&self, rays: usize) -> (f32, String) {
+        let done = self.completed.load(Ordering::Relaxed);
+        // Reserve the final 5% for the texture. A budget-only change skips tracing.
+        let trace = if self.cached { 0. } else { 0.95 };
+        if done < rays {
+            (
+                trace * done as f32 / rays as f32,
+                format!("Tracing {done} / {rays} bearings"),
+            )
+        } else {
+            let colored = (done - rays) as f32 / rays as f32;
+            (trace + (1. - trace) * colored, "Coloring map".into())
+        }
+    }
+}
+
 struct Plot {
     coverage: Arc<Coverage>,
     image: egui::ColorImage,
@@ -156,17 +180,28 @@ struct Layer {
 }
 
 impl Plot {
-    fn new(coverage: Arc<Coverage>, link: Link, cancel: &AtomicBool) -> Result<Self, String> {
-        let mut pixels = Vec::with_capacity(coverage.steps * coverage.rays);
+    fn new(
+        coverage: Arc<Coverage>,
+        link: Link,
+        max_side: usize,
+        cancel: &AtomicBool,
+        completed: &AtomicUsize,
+    ) -> Result<Self, String> {
+        // Keep the full-resolution statistics even if the display needs a smaller texture.
+        let width = coverage.steps.min(max_side);
+        let height = coverage.rays.min(max_side);
+        let mut pixels = vec![Color32::TRANSPARENT; width * height];
         let mut known = 0u64;
         let mut served = 0u64;
-        for row in coverage.signals(link) {
+        for (ray, row) in coverage.signals(link).enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
+            let start = (ray * height / coverage.rays) * width;
             for (i, signal) in row.enumerate() {
+                let pixel = &mut pixels[start + i * width / coverage.steps];
                 let Some(signal) = signal else {
-                    pixels.push(Color32::TRANSPARENT);
+                    *pixel = Color32::TRANSPARENT;
                     continue;
                 };
                 let margin = link.margin(signal);
@@ -178,11 +213,12 @@ impl Plot {
                 if band > 0 {
                     served += area
                 }
-                pixels.push(BANDS[band].0);
+                *pixel = BANDS[band].0;
             }
+            completed.store(coverage.rays + ray + 1, Ordering::Relaxed);
         }
         Ok(Self {
-            image: egui::ColorImage::new([coverage.steps, coverage.rays], pixels),
+            image: egui::ColorImage::new([width, height], pixels),
             coverage,
             fraction: served as f32 / known.max(1) as f32,
         })
@@ -222,28 +258,72 @@ impl Planner {
         camera.zoom = 0.96 * 6371. / f64::from(self.site.radius_km);
     }
 
-    fn start(&mut self, assets: Arc<BasemapAssets>) {
+    fn start(&mut self, assets: Arc<BasemapAssets>, max_side: usize) {
         let site = self.site;
         let link = self.link;
         let cached = self.cached.clone().filter(|map| map.site == site);
         self.error = None;
         self.place = false;
-        let limit = Duration::from_secs(90);
-        self.job = Some(
-            Task::start(&SWEEPS, limit, move |cancel| {
-                let coverage = match cached {
-                    Some(map) => map,
-                    None => Arc::new(site.simulate(&assets, cancel)?),
-                };
-                Plot::new(coverage, link, cancel)
-            })
-            .with_response_deadline(limit),
-        );
+        let reuse = cached.is_some();
+        let completed = Arc::new(AtomicUsize::new(if reuse { site.rays() } else { 0 }));
+        let progress = completed.clone();
+        // The amount of work is bounded by the site limits. Large CPU sweeps
+        // may take minutes. Task drop still cancels queued or active work.
+        let task = Task::start_unbounded(&SWEEPS, move |cancel| {
+            let coverage = match cached {
+                Some(map) => map,
+                None => Arc::new(site.simulate_with_progress(&assets, cancel, |n| {
+                    progress.store(n, Ordering::Relaxed)
+                })?),
+            };
+            Plot::new(coverage, link, max_side, cancel, &progress)
+        });
+        self.job = Some(Sweep {
+            task,
+            completed,
+            cached: reuse,
+        });
+    }
+
+    fn sweep_controls(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        camera: &mut GlobeCamera,
+        assets: Option<&Arc<BasemapAssets>>,
+    ) {
+        if let Some(job) = &self.job {
+            let (fraction, text) = job.progress(self.site.rays());
+            ui.small(format!("{}% · {text}", (100. * fraction) as u32));
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .desired_width(ui.available_width())
+                    .desired_height(10.),
+            );
+            if ui
+                .add(Secondary.button("Cancel sweep", palette).compact())
+                .clicked()
+            {
+                self.job = None;
+                ui.ctx().request_repaint();
+            }
+        } else if ui
+            .add_enabled(
+                assets.is_some(),
+                Primary.button("Calculate coverage", palette),
+            )
+            .clicked()
+            && let Some(assets) = assets
+        {
+            self.fit(camera);
+            self.start(assets.clone(), ui.input(|i| i.max_texture_side));
+            ui.ctx().request_repaint();
+        }
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
-        let Some(result) = job.poll() else {
+        let Some(result) = job.task.poll() else {
             ctx.request_repaint_after(Duration::from_millis(60));
             return;
         };
@@ -288,7 +368,7 @@ impl Planner {
         let s = &mut self.site;
         egui::Grid::new("radio-site").num_columns(2).show(ui, |ui| {
             coordinates(ui, &mut s.center);
-            value(ui, "Radius", &mut s.radius_km, 1.0..=60., " km");
+            value(ui, "Radius", &mut s.radius_km, 1.0..=MAX_RADIUS_KM, " km");
             value(ui, "Frequency", &mut s.mhz, 30.0..=6000., " MHz");
             value(ui, "TX height", &mut s.tx_height, 0.5..=1000., " m");
             value(ui, "RX height", &mut s.rx_height, 0.5..=1000., " m");
@@ -453,7 +533,7 @@ impl Viewer {
             && let Some(assets) = &self.assets
         {
             planner.demo_pending = false;
-            planner.start(assets.clone());
+            planner.start(assets.clone(), ctx.input(|i| i.max_texture_side));
         }
         planner.poll(ctx);
     }
@@ -464,31 +544,17 @@ impl Viewer {
         if self.camera.orbit.active() {
             ui.small("Choose Fit site to show coverage from above.");
         }
+        let ready = self
+            .assets
+            .as_ref()
+            .filter(|a| !planner.site.terrain || a.has_elevation());
+        // Keep the job controls reachable even when scrolled down to the budget.
+        planner.sweep_controls(ui, palette, &mut self.camera, ready);
         egui::ScrollArea::vertical()
             .id_salt("radio-coverage")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let ready = self
-                    .assets
-                    .as_ref()
-                    .is_some_and(|a| !planner.site.terrain || a.has_elevation());
-                if planner.job.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        if ui.add(Secondary.button("Cancel sweep", palette)).clicked() {
-                            planner.job = None;
-                        }
-                    });
-                } else if ui
-                    .add_enabled(ready, Primary.button("Calculate coverage", palette))
-                    .clicked()
-                    && let Some(assets) = &self.assets
-                {
-                    planner.fit(&mut self.camera);
-                    planner.start(assets.clone());
-                    ui.ctx().request_repaint();
-                }
-                if !ready && self.assets_job.is_none() {
+                if ready.is_none() && self.assets_job.is_none() {
                     ui.small(
                         "Install elevation data or turn off terrain for a smooth Earth estimate.",
                     );
@@ -683,16 +749,83 @@ mod tests {
     }
 
     #[test]
+    fn cancel_button_retires_only_the_current_sweep() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let (release, worker) = std::sync::mpsc::channel();
+        let task = Task::start_unbounded(&SWEEPS, move |_| {
+            let _ = worker.recv_timeout(Duration::from_secs(5));
+            Err("late completion".to_owned())
+        });
+        let token = task.token.clone();
+        let completed = Arc::new(AtomicUsize::new(512));
+        let planner = Planner {
+            job: Some(Sweep {
+                task,
+                completed: completed.clone(),
+                cached: false,
+            }),
+            ..Planner::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(245., 110.))
+            .build_ui_state(
+                |ui, planner| {
+                    planner.poll(ui.ctx());
+                    planner.sweep_controls(
+                        ui,
+                        &AppPalette::default(),
+                        &mut GlobeCamera::default(),
+                        None,
+                    );
+                },
+                planner,
+            );
+        let job = harness.state().job.as_ref().unwrap();
+        let tracing = job.progress(2048).0;
+        assert!(tracing > 0. && tracing < 0.5);
+        completed.store(3072, Ordering::Relaxed);
+        assert!(job.progress(2048).0 > tracing);
+        harness.step();
+        harness.get_by_label_contains("Coloring map");
+        harness.get_by_label("Cancel sweep").click();
+        harness.run_steps(3);
+        assert!(token.load(Ordering::Relaxed));
+        let _ = release.send(());
+        harness.run_steps(2);
+        harness.get_by_label("Calculate coverage");
+        assert!(harness.state().job.is_none() && harness.state().error.is_none());
+    }
+
+    #[test]
+    fn small_texture_limits_keep_full_area_statistics() {
+        let site = Site {
+            terrain: false,
+            fine: false,
+            radius_km: 5.,
+            ..Site::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let progress = AtomicUsize::new(0);
+        let map = Arc::new(site.simulate(&BasemapAssets::default(), &cancel).unwrap());
+        let small = Plot::new(map.clone(), Link::default(), 32, &cancel, &progress).unwrap();
+        assert_eq!(small.image.size, [32, 32]);
+        assert_eq!(progress.load(Ordering::Relaxed), site.rays() * 2);
+        let full = Plot::new(map, Link::default(), 2048, &cancel, &progress).unwrap();
+        assert_eq!(full.fraction, small.fraction);
+    }
+
+    #[test]
     fn changing_site_retires_in_flight_coverage() {
         let mut planner = Planner::default();
         planner.position([1., 2.]);
         let mut rx = Receiver::new([1., 2.01]);
         rx.path = Some(Err("previous site".into()));
         planner.receiver = Some(rx);
-        planner.start(Arc::new(BasemapAssets::default()));
-        assert!(planner.job.is_some());
+        planner.start(Arc::new(BasemapAssets::default()), 2048);
+        let token = planner.job.as_ref().unwrap().task.token.clone();
         planner.position([2., 3.]);
         assert!(planner.job.is_none() && planner.cached.is_none() && planner.layer.is_none());
+        assert!(token.load(Ordering::Relaxed));
         assert_eq!(planner.site.center, [2., 3.]);
         let rx = planner.receiver.unwrap();
         assert_eq!(rx.point, [1., 2.01]);

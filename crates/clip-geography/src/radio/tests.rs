@@ -76,9 +76,13 @@ fn gpu_matches_cpu_for_ridges_valleys_and_missing_paths() {
         .collect();
     heights[steps * 30..].fill(UNKNOWN);
     let flag = AtomicBool::new(false);
-    let expected = cpu(&heights, steps, p, &flag).unwrap();
-    let (name, actual) = gpu::compute(&heights, steps, p, &flag).unwrap();
-    eprintln!("{name}");
+    let mut expected = Vec::new();
+    for row in heights.chunks_exact(steps) {
+        p.cpu_ray(row, &mut expected, &flag).unwrap();
+    }
+    let gpu = gpu::Solver::open().unwrap();
+    let actual = gpu.compute(&heights, steps, p, &flag).unwrap();
+    eprintln!("{}", gpu.name);
     assert_eq!(actual.len(), expected.len());
     for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
         assert!((a - b).abs() < 0.05, "{i}: {a} vs {b}");
@@ -169,4 +173,115 @@ fn point_to_point_uses_exact_coordinates_outside_the_sweep_and_rejects_stale_rea
     );
     cancel.store(true, Ordering::Relaxed);
     assert!(site.reception(rx, &assets, &cancel).is_err());
+}
+
+#[test]
+fn long_sweeps_respect_the_limit_and_cancel_between_batches() {
+    let mut site = Site {
+        radius_km: MAX_RADIUS_KM,
+        ..Site::default()
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("N20E000.hgt"), vec![0u8; 1201 * 1201 * 2]).unwrap();
+    let assets = BasemapAssets::load(root.path(), Some(root.path()));
+    let cancel = AtomicBool::new(false);
+    let mut done = 0;
+    let result = site.simulate_with_progress(&assets, &cancel, |rays| {
+        assert!(rays > done && rays < site.rays());
+        done = rays;
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert!(done > 0);
+    assert_eq!(result.err().as_deref(), Some("Cancelled"));
+    site.radius_km += 1.;
+    assert!(site.validate().is_err());
+}
+
+#[test]
+#[ignore = "requires hardware compute"]
+fn full_radius_fine_coverage_finishes_on_gpu() {
+    let root = tempfile::tempdir().unwrap();
+    let tile = vec![0u8; 1201 * 1201 * 2];
+    for lat in 18..22 {
+        for lon in 0..4 {
+            std::fs::write(root.path().join(format!("N{lat}E{lon:03}.hgt")), &tile).unwrap();
+        }
+    }
+    let assets = BasemapAssets::load(root.path(), Some(root.path()));
+    let site = Site {
+        center: [20., 2.],
+        radius_km: MAX_RADIUS_KM,
+        ..Site::default()
+    };
+    let mut done = 0;
+    let start = std::time::Instant::now();
+    let cancel = AtomicBool::new(false);
+    let coverage = site
+        .simulate_with_progress(&assets, &cancel, |n| {
+            assert!(n - done > 1, "GPU batch fell back to the CPU");
+            done = n;
+        })
+        .unwrap();
+    eprintln!(
+        "{} · {} samples in {:?}",
+        coverage.backend,
+        coverage.loss.len(),
+        start.elapsed()
+    );
+    assert!(coverage.backend.starts_with("GPU"));
+    assert_eq!(done, site.rays());
+    assert_eq!(coverage.missing, 0);
+    assert_eq!(coverage.steps, 6667);
+    assert!(coverage.step_m <= 30.);
+    let expected = site
+        .reception(site.destination(90., 200000.), &assets, &cancel)
+        .unwrap();
+    assert!((coverage.loss.last().unwrap() - expected.loss).abs() < 0.05);
+}
+
+#[test]
+fn smooth_earth_reuses_one_path_with_directional_gain_at_every_bearing() {
+    let site = Site {
+        terrain: false,
+        radius_km: 3.,
+        ..Site::default()
+    };
+    let mut done = 0;
+    let coverage = site
+        .simulate_with_progress(&BasemapAssets::default(), &AtomicBool::new(false), |n| {
+            done = n
+        })
+        .unwrap();
+    assert_eq!(done, site.rays());
+    assert_eq!(coverage.loss.len(), coverage.steps);
+    let link = Link {
+        beamwidth: 60.,
+        ..Link::default()
+    };
+    let mut signals = coverage.signals(link);
+    let north = signals.next().unwrap().next().unwrap().unwrap();
+    let south = signals
+        .nth(site.rays() / 2 - 1)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert!((north - south - 30.).abs() < 0.001);
+    assert_eq!(signals.count(), site.rays() / 2 - 1);
+}
+
+#[test]
+fn cpu_fallback_preserves_finished_paths_and_stops_after_cancellation() {
+    let p = Site::default().parameters(0., 30.);
+    let mut solver = Err("no device".to_owned());
+    let mut loss = vec![42.; 4];
+    let cancel = AtomicBool::new(false);
+    let result = p.solve_batch(&mut solver, &[0.; 12], 4, &cancel, &mut loss, |done| {
+        assert_eq!(done, 2);
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(result.unwrap_err(), "Cancelled");
+    assert_eq!(loss.len(), 8);
+    assert_eq!(loss[..4], [42.; 4]);
+    assert_eq!(loss[7], p.path(&[0.; 4]));
 }
