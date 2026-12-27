@@ -8,6 +8,9 @@ use crate::{file_manager::display_path, icons::Icon, ui_appearance::WorkbenchCol
 use clip_ui::{buttons, ui_ext};
 use egui::{Key, Modifiers, RichText, Ui, vec2};
 use little_clip_core::palette::AppPalette;
+use std::collections::BTreeMap;
+
+type Rows<'a> = BTreeMap<Section, Vec<(usize, &'a Fact)>>;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Scope {
@@ -175,9 +178,9 @@ impl View {
             || self.contains(&fact.outcome.to_string())
     }
 
-    fn rows<'a>(&self, doc: &'a Document) -> Vec<(usize, &'a Fact, Section)> {
+    fn rows<'a>(&self, doc: &'a Document) -> Rows<'a> {
         let focus = doc.selected_fact();
-        let mut rows = Vec::new();
+        let mut rows = Rows::new();
         for (index, fact) in doc.facts.iter().enumerate() {
             let selected = focus.is_some_and(|f| std::ptr::eq(f, fact));
             let earlier = self.comparison.earlier.get(&index);
@@ -187,25 +190,36 @@ impl View {
             let old_match =
                 self.scope == Scope::Changes && earlier.is_some_and(|text| self.contains(text));
             if self.matches(fact) || old_match || (selected && self.overview()) {
-                rows.push((
-                    index,
-                    fact,
-                    if selected {
-                        Section::Selected
-                    } else {
-                        doc.section_for(fact)
-                    },
-                ));
+                let section = if selected {
+                    Section::Selected
+                } else {
+                    doc.section_for(fact)
+                };
+                rows.entry(section).or_default().push((index, fact));
             }
         }
         rows
     }
 
-    fn show_sources(&self, fact: &Fact) -> bool {
-        self.sources
-            || (!self.needle.is_empty()
-                && !self.contains(&fact.label)
-                && !self.contains(fact.display_value()))
+    fn annotations(
+        &self,
+        ui: &mut Ui,
+        fact: &Fact,
+        palette: &AppPalette,
+        now: u64,
+        focused: bool,
+        show_path: bool,
+    ) {
+        let colors = WorkbenchColors::from_palette(palette);
+        let detail = focused && fact.focused_detail(ui, colors);
+        let matched_source = !self.needle.is_empty()
+            && !self.contains(&fact.label)
+            && !self.contains(fact.display_value());
+        if detail || self.sources || matched_source {
+            sources(ui, fact, palette, colors, now);
+        } else if show_path {
+            path_label(ui, &display_path(&fact.source), true);
+        }
     }
 
     pub fn facts(
@@ -219,6 +233,8 @@ impl View {
             return 0;
         }
         let rows = self.rows(doc);
+        let count = rows.values().map(Vec::len).sum();
+        let focused = count == 1 && !self.needle.is_empty();
         let colors = WorkbenchColors::from_palette(palette);
         let compact = self.overview() && !self.sources;
         if self.scope == Scope::Gaps {
@@ -246,44 +262,42 @@ impl View {
             if group == Section::Properties && self.overview() {
                 summarized = overview(ui);
             }
+            let Some(group_rows) = rows.get(&group) else {
+                continue;
+            };
             if compact && summarized {
-                let count = rows.iter().filter(|(_, _, g)| *g == group).count();
-                if count > 0 {
-                    egui::CollapsingHeader::new(format!("{heading} · {count}"))
-                        .id_salt((&doc.path, heading))
-                        .show(ui, |ui| self.section(ui, &rows, group, heading, palette));
-                }
+                egui::CollapsingHeader::new(format!("{heading} · {}", group_rows.len()))
+                    .id_salt((&doc.path, heading))
+                    .show(ui, |ui| {
+                        self.section(ui, group_rows, group, focused, palette)
+                    });
             } else {
-                self.section(ui, &rows, group, heading, palette);
+                ui_ext::section_header(ui, heading, palette);
+                self.section(ui, group_rows, group, focused, palette);
             }
         }
-        rows.len()
+        count
     }
 
     fn section(
         &self,
         ui: &mut Ui,
-        rows: &[(usize, &Fact, Section)],
+        rows: &[(usize, &Fact)],
         group: Section,
-        heading: &str,
+        focused: bool,
         palette: &AppPalette,
     ) {
         let colors = WorkbenchColors::from_palette(palette);
         let now = super::model::now_ms();
-        let mut group_rows = rows.iter().filter(|(_, _, g)| *g == group).peekable();
-        if group_rows.peek().is_none() {
-            return;
-        }
-        let mut counts = std::collections::BTreeMap::new();
-        for (_, fact, _) in group_rows.clone() {
+        let mut counts = BTreeMap::new();
+        for (_, fact) in rows {
             *counts.entry(&fact.label).or_insert(0) += 1;
         }
-        ui_ext::section_header(ui, heading, palette);
+        let selected = group == Section::Selected;
         let fold = self.overview()
             && !self.sources
             && matches!(group, Section::Properties | Section::Ancestors);
-        for (row, (index, fact, _)) in group_rows.enumerate() {
-            let selected = group == Section::Selected;
+        for (row, (index, fact)) in rows.iter().enumerate() {
             let fill = if selected || row % 2 == 0 {
                 colors.panel
             } else {
@@ -302,14 +316,8 @@ impl View {
                         } else {
                             fact_row(ui, fact, selected, fold, palette, colors, now);
                         }
-                        let detail = rows.len() == 1
-                            && !self.needle.is_empty()
-                            && fact.focused_detail(ui, colors);
-                        if detail || self.show_sources(fact) {
-                            sources(ui, fact, palette, colors, now);
-                        } else if group == Section::BusDevices || counts[&fact.label] > 1 {
-                            path_label(ui, &display_path(&fact.source), true);
-                        }
+                        let show_path = group == Section::BusDevices || counts[&fact.label] > 1;
+                        self.annotations(ui, fact, palette, now, focused, show_path);
                     });
             });
         }

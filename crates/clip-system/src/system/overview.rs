@@ -23,11 +23,78 @@ pub(super) mod testing;
 pub(in crate::system) mod visual;
 pub use visual::Focus;
 
-/// Draws a specialized overview and returns whether it replaces the standard readouts.
-pub fn dashboard(
+use clip_ui::ui_appearance::WorkbenchColors;
+use little_clip_core::palette::AppPalette;
+
+// Keep the same precedence for an object's title, strip and full viewer.
+// Some views can also describe individual attributes. They run before this list.
+macro_rules! object_views {
+    ($render:ident) => {
+        [
+            catalog::$render,
+            endpoints::$render,
+            display::$render,
+            peripherals::$render,
+            platform::$render,
+            drives::$render,
+            expansion::$render,
+            handles::$render,
+            registries::$render,
+        ]
+    };
+}
+
+/// Paint the observation, returning whether its detailed fields can start folded.
+pub fn inspector(
     ui: &mut egui::Ui,
     doc: &Document,
-    c: clip_ui::ui_appearance::WorkbenchColors,
+    palette: &AppPalette,
+    focus: &mut Focus,
+    comparison: &Comparison,
+) -> bool {
+    let c = WorkbenchColors::from_palette(palette);
+    if dashboard(ui, doc, c, focus, comparison)
+        || doc.telemetry.as_ref().is_some_and(|data| {
+            super::telemetry::inspector(ui, data, c, palette, doc, focus, comparison)
+        })
+        || doc
+            .cpu
+            .as_ref()
+            .is_some_and(|cpu| super::cpu::inspector(ui, cpu, c, palette, doc, focus))
+    {
+        return true;
+    }
+
+    if let Some(guide) = doc.report_guide() {
+        ui.colored_label(c.text_secondary, guide);
+    } else if let Some(topic) = doc.proc_topic() {
+        ui.heading(topic);
+        ui.colored_label(c.text_secondary, "Metadata only · contents were not read");
+    }
+    if let Some(topology) = &doc.topology {
+        if topology.retained {
+            ui.colored_label(c.warning, "Last observed topology");
+        }
+        ui.add(
+            egui::Label::new(egui::RichText::new(&topology.summary).strong().size(16.0)).truncate(),
+        )
+        .on_hover_text(&topology.summary);
+    }
+    readouts::inspector(ui, doc, c, &mut focus.query);
+    if let Some(storage) = &doc.storage {
+        super::storage::inspector(ui, storage, palette, doc, focus);
+    } else if let Some(data) = &doc.numa {
+        super::numa::inspector(ui, data, c, palette, doc, focus);
+    } else {
+        return false;
+    }
+    true
+}
+
+fn dashboard(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    c: WorkbenchColors,
     focus: &mut Focus,
     comparison: &Comparison,
 ) -> bool {
@@ -36,16 +103,10 @@ pub fn dashboard(
         || instruments::inspector(ui, doc, c, focus)
         || resources::inspector(ui, doc, c, focus)
         || doc.selected_fact().is_none()
-            && (catalog::inspector(ui, doc, c, focus)
-                || endpoints::inspector(ui, doc, c, focus)
-                || network::inspector(ui, doc, c, focus)
-                || display::inspector(ui, doc, c, focus)
-                || peripherals::inspector(ui, doc, c, focus)
-                || platform::inspector(ui, doc, c, focus)
-                || drives::inspector(ui, doc, c, focus)
-                || expansion::inspector(ui, doc, c, focus)
-                || handles::inspector(ui, doc, c, focus)
-                || registries::inspector(ui, doc, c, focus))
+            && (network::inspector(ui, doc, c, focus)
+                || object_views!(inspector)
+                    .into_iter()
+                    .any(|render| render(ui, doc, c, focus)))
 }
 
 impl Document {
@@ -83,36 +144,26 @@ impl Document {
 pub(super) fn headline(doc: &Document) -> Option<String> {
     instruments::headline(doc)
         .or_else(|| resources::headline(doc))
-        .or_else(|| catalog::headline(doc))
-        .or_else(|| endpoints::headline(doc))
-        .or_else(|| display::headline(doc))
-        .or_else(|| peripherals::headline(doc))
-        .or_else(|| platform::headline(doc))
-        .or_else(|| drives::headline(doc))
-        .or_else(|| expansion::headline(doc))
-        .or_else(|| handles::headline(doc))
-        .or_else(|| registries::headline(doc))
+        .or_else(|| {
+            object_views!(headline)
+                .into_iter()
+                .find_map(|render| render(doc))
+        })
 }
 
 pub(super) fn strip(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     doc: &Document,
-    c: clip_ui::ui_appearance::WorkbenchColors,
+    c: WorkbenchColors,
 ) -> bool {
     instruments::strip(ui, rect, doc, c)
         || resources::strip(ui, rect, doc, c)
         || doc.selected_fact().is_none()
             && (reports::strip(ui, rect, doc, c)
-                || catalog::strip(ui, rect, doc, c)
-                || endpoints::strip(ui, rect, doc, c)
-                || display::strip(ui, rect, doc, c)
-                || peripherals::strip(ui, rect, doc, c)
-                || platform::strip(ui, rect, doc, c)
-                || drives::strip(ui, rect, doc, c)
-                || expansion::strip(ui, rect, doc, c)
-                || handles::strip(ui, rect, doc, c)
-                || registries::strip(ui, rect, doc, c))
+                || object_views!(strip)
+                    .into_iter()
+                    .any(|render| render(ui, rect, doc, c)))
         || readouts::strip(ui, rect, doc, c)
 }
 use super::{
@@ -121,15 +172,9 @@ use super::{
 };
 pub use comparison::{Comparison, Trend};
 use little_clip_core::kernel_interface::{Filesystem, Kind};
-pub use readouts::inspector;
 pub use registrations::inventory;
 
-fn proportion(
-    painter: &egui::Painter,
-    bar: egui::Rect,
-    fraction: f64,
-    colors: clip_ui::ui_appearance::WorkbenchColors,
-) {
+fn proportion(painter: &egui::Painter, bar: egui::Rect, fraction: f64, colors: WorkbenchColors) {
     painter.rect_filled(bar, 2.0, colors.recessed);
     let filled = bar
         .split_left_right_at_fraction(fraction.clamp(0.0, 1.0) as f32)
@@ -144,7 +189,7 @@ fn proportion(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Section {
     Selected,
     Registrations,

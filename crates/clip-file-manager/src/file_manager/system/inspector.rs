@@ -422,61 +422,10 @@ impl Inspector {
         let doc = &self.document;
         let count = self.view.facts(ui, doc, palette, |ui| {
             ui.push_id(&doc.path, |ui| {
-                if super::overview::dashboard(ui, doc, colors, focus, &self.view.comparison) {
-                    self.console.show(ui, doc, palette);
-                    return true;
-                }
-                if let Some(data) = &doc.telemetry
-                    && super::telemetry::inspector(
-                        ui,
-                        data,
-                        colors,
-                        palette,
-                        doc,
-                        focus,
-                        &self.view.comparison,
-                    )
-                {
-                    return true;
-                }
-                if let Some(cpu) = &doc.cpu
-                    && super::cpu::inspector(ui, cpu, colors, palette, doc, focus)
-                {
-                    return true;
-                }
-                if let Some(guide) = doc.report_guide() {
-                    ui.colored_label(colors.text_secondary, guide);
-                } else if let Some(topic) = doc.proc_topic() {
-                    ui.heading(topic);
-                    ui.colored_label(
-                        colors.text_secondary,
-                        "Metadata only · contents were not read",
-                    );
-                }
-                if let Some(topology) = &doc.topology {
-                    if topology.retained {
-                        ui.colored_label(colors.warning, "Last observed topology");
-                    }
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&topology.summary).strong().size(16.0),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&topology.summary);
-                }
-                super::overview::inspector(ui, doc, colors, &mut focus.query);
-
-                if let Some(storage) = &doc.storage {
-                    super::storage::inspector(ui, storage, palette, doc, focus);
-                    return true;
-                }
-                if let Some(data) = &doc.numa {
-                    super::numa::inspector(ui, data, colors, palette, doc, focus);
-                    return true;
-                }
+                let summarized =
+                    super::overview::inspector(ui, doc, palette, focus, &self.view.comparison);
                 self.console.show(ui, doc, palette);
-                false
+                summarized
             })
             .inner
         });
