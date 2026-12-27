@@ -129,7 +129,7 @@ impl Design {
             Symbolator => ports::Ports::parse(source).map(Self::Ports),
             Pikchr => pipeline::Pipeline::parse(source).map(Self::Pipeline),
             Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
-            Goat | Ditaa | Svgbob => ascii::Grid::parse(source).map(Self::Grid),
+            Goat | Ditaa | Svgbob => ascii::Grid::parse(format, source).map(Self::Grid),
             Vega | VegaLite => chart::Chart::parse(format, source).map(Self::Chart),
             Packetdiag | Rackdiag | Bytefield => {
                 slots::Slots::parse(format, source).map(Self::Slots)
@@ -208,6 +208,12 @@ impl Builder {
                 Design::Graph(graph) if !graph.sequence => {
                     Some(graph.surface(ui, source, palette, &mut self.view, frame))
                 }
+                Design::Grid(grid) => {
+                    return self
+                        .tools
+                        .show(ui, grid, source, palette)
+                        .filter(|edit| edit != source);
+                }
                 Design::Layout(plan) => Some(plan.show(ui, source, palette, &mut self.view)),
                 Design::Schema(schema) => Some(schema.show(ui, source, palette, &mut self.view)),
                 _ => None,
@@ -238,7 +244,7 @@ impl Builder {
                     Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Pipeline(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Layout(_))) => unreachable!(),
-                    Some(Ok(Design::Grid(grid))) => self.tools.show(ui, grid, source),
+                    Some(Ok(Design::Grid(_))) => unreachable!(),
                     Some(Ok(Design::Chart(chart))) => {
                         chart.show(ui, source, palette, &mut self.chart_cursor)
                     }

@@ -89,8 +89,18 @@ modified page into the old container, then reparses and verifies it before
 publishing the result. Undo keeps the complete original document.
 
 
-The character canvas produces a sparse set of cell changes and updates
-only affected lines. The rack grows up from unit one and the packet grid
+The character canvas reads Unicode scalar cells within the same 256 × 128
+limits as the renderers. For Ditaa the body excludes the header and footer.
+A drag previews sparse replacements against the original grid. Only the
+affected rows are written, retaining their own line terminators.
+
+A box move can trace simple strokes from each wall to a terminal or the
+next box. Automatic routing searches vacant cells with a bend penalty and
+a shared 4096-cell budget per gesture update. Existing strokes are cleared
+only in the preview until every replacement path is available. Shared
+borders and ambiguous junctions require an explicit cell edit.
+
+The rack grows up from unit one and the packet grid
 wraps at the declared column count.
 
 The dedicated Mermaid flowchart editor reparses and verifies each change
@@ -165,5 +175,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `tikz`, `tikz-move`, `tikz-curve`, `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
+  `tikz`, `tikz-move`, `tikz-curve`, `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid`, `grid-label`, `grid-copy`, `grid-arrow`, `goat`, `ditaa` and `rack`. Each exercises a complete
   gesture in the desktop host.

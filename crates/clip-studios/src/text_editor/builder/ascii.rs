@@ -1,12 +1,28 @@
-//! A drag previews a sparse stamp. Only touched rows are patched on release.
+//! Character drawings edit cells in the original source. Keep styling
+//! tokens, wrappers, untouched rows and line terminators byte-for-byte.
 use super::*;
+use egui::{Color32, Pos2, Response};
 use std::collections::BTreeMap;
+
+mod connect;
+mod controls;
+mod pen;
+mod selection;
+mod sheet;
+#[cfg(test)]
+mod tests;
+use pen::{Route, Symbols};
+use selection::{Area, Plan};
+
 type Cell = (usize, usize);
 type Stamp = BTreeMap<Cell, char>;
+const COLS: usize = 256;
+const ROWS: usize = 128;
 
-#[derive(Default, PartialEq, Clone, Copy)]
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
 enum Tool {
     #[default]
+    Select,
     Box,
     Arrow,
     Line,
@@ -17,69 +33,110 @@ enum Tool {
 pub(super) struct Tools {
     tool: Tool,
     text: String,
-    drag: Option<Cell>,
-    small: bool,
+    drag: Option<Drag>,
+    selected: Option<Area>,
+    level: i8,
+    fit: Option<(Vec2, f32)>,
+    copy: bool,
+    cells_only: bool,
+    replace: bool,
+    rounded: bool,
+    route: Route,
+    dashed: bool,
+    tint: Option<usize>,
+    shape: usize,
+    note: Option<String>,
+    rename: Option<Area>,
+    focus_label: bool,
+    reveal: Option<Cell>,
 }
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    Draw(Cell),
+    Marquee(Cell),
+    Move(Area, Cell, bool),
+    Resize(Area),
+}
+
 pub(super) struct Grid {
+    format: Format,
+    body: Range<usize>,
     rows: Vec<Vec<char>>,
     width: usize,
+    symbols: Symbols,
+    boxes: Vec<Area>,
+    fills: Vec<(Area, Color32)>,
 }
-impl Grid {
-    pub fn parse(s: &str) -> Result<Self, String> {
-        let rows: Vec<Vec<char>> = s.lines().map(|l| l.chars().collect()).collect();
-        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if width > 240 || rows.len() > 160 || s.contains('\t') {
-            return Err(
-                "Canvas supports 240 columns and 160 rows. Expand tabs to spaces first.".into(),
-            );
-        }
-        Ok(Self { rows, width })
+fn content(format: Format, s: &str) -> Result<Range<usize>, String> {
+    let start = s.len() - s.trim_start_matches('\u{feff}').len();
+    if format != Format::Ditaa || !s[start..].trim_start().starts_with("@startditaa") {
+        return Ok(start..s.len());
     }
-    fn paint(
-        &self,
-        ui: &Ui,
-        r: Rect,
-        step: egui::Vec2,
-        cell: impl Fn(egui::Pos2) -> Cell,
-        stamp: &Stamp,
-    ) {
-        let paint = ui.painter_at(r);
-        let accent = ui.visuals().selection.bg_fill;
-        let fg = ui.visuals().text_color();
-        paint.rect_filled(r, 3., ui.visuals().extreme_bg_color);
-        let (a, b) = cell(ui.clip_rect().min);
-        let (c, d) = cell(ui.clip_rect().max);
-        for y in b..=d {
-            for x in a..=c {
-                let center = r.min + vec2((x as f32 + 0.5) * step.x, (y as f32 + 0.5) * step.y);
-                let preview = stamp.get(&(x, y));
-                if preview.is_some() {
-                    paint.rect_filled(
-                        Rect::from_center_size(center, step),
-                        1.,
-                        accent.gamma_multiply(0.28),
-                    );
-                }
-                let ch = preview
-                    .or_else(|| self.rows.get(y)?.get(x))
-                    .copied()
-                    .unwrap_or(' ');
-                if ch == ' ' {
-                    paint.circle_filled(center, 0.8, fg.gamma_multiply(0.22));
-                } else {
-                    paint.text(
-                        center,
-                        Align2::CENTER_CENTER,
-                        ch,
-                        FontId::monospace(1.6 * step.x),
-                        fg,
-                    );
-                }
-            }
+    let mut lines = statements(s).filter(|(line, _, _)| !line.is_empty());
+    let header = lines.next().unwrap().2;
+    let Some(("@endditaa", _, last)) = lines.last() else {
+        return Err("Close the Ditaa block with @endditaa before drawing.".into());
+    };
+    Ok(header.end..last.start)
+}
+
+impl Grid {
+    pub fn parse(format: Format, s: &str) -> Result<Self, String> {
+        let body = content(format, s)?;
+        let data = &s[body.clone()];
+        let rows: Vec<Vec<char>> = data.lines().map(|l| l.chars().collect()).collect();
+        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if width > COLS || rows.len() > ROWS {
+            return Err(format!(
+                "The canvas supports {COLS} columns and {ROWS} rows."
+            ));
         }
+        if data.contains('\t') {
+            return Err("Expand tabs to spaces before drawing.".into());
+        }
+        let symbols = if format == Format::Ditaa {
+            Symbols::Ditaa
+        } else if format == Format::Goat
+            && data.chars().any(|c| ('\u{2500}'..='\u{257f}').contains(&c))
+        {
+            Symbols::Unicode
+        } else {
+            Symbols::Ascii
+        };
+        let mut grid = Self {
+            format,
+            body,
+            rows,
+            width,
+            symbols,
+            boxes: vec![],
+            fills: vec![],
+        };
+        grid.boxes = grid.enclosures();
+        if format == Format::Ditaa {
+            grid.fills = grid
+                .boxes
+                .iter()
+                .filter_map(|&a| {
+                    let (i, _) = grid.token(a, &pen::TINTS)?;
+                    Some((a, Color32::from_hex(pen::COLORS[i]).ok()?))
+                })
+                .collect();
+        }
+        Ok(grid)
+    }
+    fn at(&self, (x, y): Cell) -> char {
+        self.rows
+            .get(y)
+            .and_then(|r| r.get(x))
+            .copied()
+            .unwrap_or(' ')
     }
     fn apply(&self, s: &str, stamp: &Stamp) -> String {
-        let mut rows: Vec<_> = s.split_inclusive('\n').map(str::to_owned).collect();
+        let mut rows: Vec<_> = s[self.body.clone()]
+            .split_inclusive('\n')
+            .map(str::to_owned)
+            .collect();
         let nl = newline(s);
         let mut updates = BTreeMap::new();
         for (&(x, y), &ch) in stamp {
@@ -113,158 +170,6 @@ impl Grid {
             };
             rows[y] = row.into_iter().collect::<String>() + end;
         }
-        rows.concat()
-    }
-}
-impl Tools {
-    pub fn cancel(&mut self) {
-        self.drag = None;
-    }
-    fn stamp(&self, (x, y): Cell, (u, v): Cell) -> Stamp {
-        let mut result = Stamp::new();
-        let (left, right) = (x.min(u), x.max(u));
-        let (top, bottom) = (y.min(v), y.max(v));
-        match self.tool {
-            Tool::Box if left != right && top != bottom => {
-                for i in left..=right {
-                    let ch = if i == left || i == right { '+' } else { '-' };
-                    result.insert((i, top), ch);
-                    result.insert((i, bottom), ch);
-                }
-                for j in top + 1..bottom {
-                    result.insert((left, j), '|');
-                    result.insert((right, j), '|');
-                }
-            }
-            Tool::Erase => {
-                for j in top..=bottom {
-                    for i in left..=right {
-                        result.insert((i, j), ' ');
-                    }
-                }
-            }
-            Tool::Text => {
-                for (i, c) in self.text.chars().take(240 - x).enumerate() {
-                    result.insert((x + i, y), c);
-                }
-            }
-            _ => {
-                let (tip, head) = if right - left >= bottom - top {
-                    result.extend((left..=right).map(|i| ((i, y), '-')));
-                    ((u, y), if x > u { '<' } else { '>' })
-                } else {
-                    result.extend((top..=bottom).map(|j| ((x, j), '|')));
-                    ((x, v), if y > v { '^' } else { 'v' })
-                };
-                if self.tool == Tool::Arrow {
-                    result.insert(tip, head);
-                }
-            }
-        }
-        result
-    }
-    pub fn show(&mut self, ui: &mut Ui, grid: &Grid, source: &str) -> Option<String> {
-        ui.horizontal_wrapped(|ui| {
-            for (tool, name) in [
-                (Tool::Box, "Box"),
-                (Tool::Arrow, "Arrow"),
-                (Tool::Line, "Line"),
-                (Tool::Text, "Label"),
-                (Tool::Erase, "Erase"),
-            ] {
-                ui.selectable_value(&mut self.tool, tool, name);
-            }
-            ui.separator();
-            ui.checkbox(&mut self.small, "Compact");
-        });
-        if self.tool == Tool::Text {
-            field(ui, &mut self.text, "Click a cell to stamp text", 220.);
-        } else {
-            ui.small("Drag on the grid to draw. Release to apply or press Esc to cancel.");
-        }
-        let mut edit = None;
-        egui::ScrollArea::horizontal()
-            .id_salt("cell_canvas")
-            .show(ui, |ui| {
-                let scale = if self.small { 0.8 } else { 1. };
-                let step = vec2(10., 18.) * scale;
-                let w = (grid.width + 16).clamp(68, 240);
-                let h = (grid.rows.len() + 8).clamp(18, 160);
-                let (r, response) = ui.allocate_exact_size(
-                    vec2(w as f32 * step.x, h as f32 * step.y),
-                    Sense::click_and_drag(),
-                );
-                let cell = |pt: egui::Pos2| {
-                    let d = pt - r.min;
-                    (
-                        ((d.x / step.x) as usize).min(w - 1),
-                        ((d.y / step.y) as usize).min(h - 1),
-                    )
-                };
-                if response.drag_started_by(egui::PointerButton::Primary) {
-                    self.drag = ui.input(|i| i.pointer.press_origin()).map(cell);
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.cancel();
-                }
-                let pointer = ui.input(|i| i.pointer.interact_pos()).filter(|pt| {
-                    r.contains(*pt)
-                        && ui.clip_rect().contains(*pt)
-                        && (response.hovered() || self.drag.is_some())
-                });
-                let mut stamp = Stamp::new();
-                if let Some(pt) = pointer {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-                    let end = cell(pt);
-                    stamp = self.stamp(self.drag.unwrap_or(end), end);
-                    if response.clicked()
-                        || (self.drag.is_some()
-                            && response.drag_stopped_by(egui::PointerButton::Primary))
-                    {
-                        edit = Some(grid.apply(source, &stamp));
-                    }
-                }
-                if !response.dragged() {
-                    self.cancel();
-                }
-                grid.paint(ui, r, step, cell, &stamp);
-            });
-        edit
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn erasing_blank_space_does_not_extend_the_draft() {
-        let src = "keep";
-        let grid = Grid::parse(src).unwrap();
-        let tools = Tools {
-            tool: Tool::Erase,
-            ..Default::default()
-        };
-        assert_eq!(grid.apply(src, &tools.stamp((5, 0), (12, 8))), src);
-        assert_eq!(grid.apply(src, &tools.stamp((3, 0), (9, 4))), "kee ");
-    }
-
-    #[test]
-    fn drawing_preserves_untouched_unicode_and_line_endings() {
-        let src = "●╰──  \r\n\r\nkeep\n";
-        let grid = Grid::parse(src).unwrap();
-        let tools = Tools {
-            tool: Tool::Arrow,
-            ..Default::default()
-        };
-        assert_eq!(
-            grid.apply(src, &tools.stamp((4, 1), (1, 1))),
-            "●╰──  \r\n <---\r\nkeep\n"
-        );
-        assert_eq!(
-            Grid::parse("")
-                .unwrap()
-                .apply("", &Tools::default().stamp((3, 2), (0, 0))),
-            "+--+\n|  |\n+--+\n"
-        );
+        replace(s, self.body.clone(), &rows.concat())
     }
 }

@@ -174,11 +174,62 @@ def umlet(session, source):
 
 
 def box(session, source):
-    drag(session, (170, 343), (295, 391))
+    session.click(185, 206)
+    session.observe("box", ["Box label"])
+    drag(session, (199, 382), (321, 432))
     return source + (b"\n\n       +-----------+\n"
                      b"       |           |\n"
                      b"       |           |\n"
                      b"       +-----------+\n")
+
+
+def grid_arrow(session, source):
+    session.click(240, 207)
+    session.observe("arrow", ["Horizontal first", "Vertical first"])
+    drag(session, (182, 315), (609, 315))
+    wall = source.rindex(b"+----------+") + 5
+    return (source[:wall] + b"+" + source[wall + 1:]
+            + b"     |" + b" " * 42 + b"^\n"
+            + b"     |" + b" " * 42 + b"|\n"
+            + b"     +" + b"-" * 42 + b"+\n")
+
+
+def grid_label(session, source):
+    session.click(392, 312, delay=0.04)
+    session.click(392, 312)
+    session.observe("label", ["Cancel"])
+    replace_field(session, 167, 235, "Engine")
+    session.key("Return")
+    return source.replace(b"Native renderer", b"Engine         ")
+
+
+def grid_copy(session, source):
+    session.click(172, 311)
+    session.click(186, 240)
+    drag(session, (172, 311), (392, 419))
+    return source + b"\n\n\n" + b"".join(
+        b" " * 22 + row[:12] + b"\n" for row in source.splitlines())
+
+
+def goat_resize(session, source):
+    session.click(242, 315)
+    session.observe("source-box", ["Cells only"])
+    drag(session, (282, 338), (299, 400))
+    return (
+        "    ╭─────────╮    ╭────────╮     ╭─────────╮\n"
+        "○──►│ Source  ├───►│ Render ├────►│ Preview ├──●\n"
+        "    │         │    ╰────────╯     ╰─────────╯\n"
+        "    │         │\n"
+        "    │         │\n"
+        "    ╰─────────╯\n"
+    ).encode()
+
+
+def ditaa_color(session, source):
+    session.click(205, 318)
+    session.observe("document", ["Document"])
+    session.click(568, 241)
+    return source.replace(b"cBLU {d}", b"cGRE {d}")
 
 
 def columns(session, source):
@@ -250,7 +301,12 @@ CASES = {
     "drawio": ("pipeline.drawio", ["Source", "Preview", "Ellipse"], drawio),
     "umlet": ("umlet/class-relations.uxf", ["FileSource", "Preview", "Reader"], umlet),
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
-    "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
+    "grid": ("pipeline.svgbob", ["Overwrite", "Rendered"], box),
+    "grid-label": ("pipeline.svgbob", ["Overwrite", "Rendered"], grid_label),
+    "grid-arrow": ("pipeline.svgbob", ["Overwrite", "Rendered"], grid_arrow),
+    "grid-copy": ("pipeline.svgbob", ["Overwrite", "Rendered"], grid_copy),
+    "goat": ("unicode.goat", ["Overwrite", "Rendered"], goat_resize),
+    "ditaa": ("shapes.ditaa", ["Overwrite", "Rendered"], ditaa_color),
     "columns": ("tables.d2", ["Posts", "Users"], columns),
     "chain": ("pipeline.gv", ["Matrix", "Native renderer"], chain),
     "d2": ("portal.d2", ["New link", "Matrix"], d2),

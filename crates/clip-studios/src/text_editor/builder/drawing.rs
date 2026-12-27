@@ -71,6 +71,18 @@ pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
         .or_else(|| response.interact_pointer_pos())
 }
 
+pub(super) fn scroll_edges(ui: &Ui, response: &egui::Response) {
+    let Some(pt) = response.interact_pointer_pos() else {
+        return;
+    };
+    let edge = Rect::from_center_size(pt, Vec2::splat(54.));
+    let clip = ui.clip_rect();
+    if clip.contains(pt) && !clip.contains_rect(edge) {
+        ui.scroll_to_rect_animation(edge, None, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+}
+
 pub(super) fn height(ui: &Ui, view: &View) -> f32 {
     (ui.available_height() - if view.docked { 32. } else { 156. }).max(116.)
 }

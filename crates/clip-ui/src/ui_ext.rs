@@ -7,6 +7,20 @@ use egui::{
 };
 use little_clip_core::palette::{AppPalette, contrast_ratio};
 
+/// Focus a just-shown text editor and select the requested character prefix.
+/// Pass the character count of a label to start a full replacement.
+pub fn focus_text(ctx: &egui::Context, output: &mut egui::text_edit::TextEditOutput, chars: usize) {
+    output.response.request_focus();
+    output
+        .state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(chars),
+        )));
+    output.state.clone().store(ctx, output.response.id);
+}
+
 /// Returns whether any popup or context menu is currently open or opening.
 pub fn popup_open(ctx: &egui::Context) -> bool {
     ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())

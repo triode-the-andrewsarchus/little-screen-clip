@@ -52,7 +52,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
-| Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Drag boxes, lines, arrows and eraser rectangles. Choose **Label**, type text and stamp it onto the character grid. |
+| Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Move, copy and resize boxes on a character grid, connect them and edit labels. Ditaa also has shape and color controls. |
 | Pikchr `.pikchr` | Select shapes in a simple pipeline, change their type and label, move them earlier or later, and append steps. |
 | RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
 | Bytefield `.bytefield` | Build the header one box at a time. Set the span and append before the payload, or select a field to rename or remove it. |
@@ -151,6 +151,35 @@ edits. A small **Line** button takes you to its declaration.
 The DBML drawing includes fields inherited from shared partials. Use Source
 to change their definitions or grouped references. Tables with positional
 sample records keep their columns fixed so values stay aligned.
+
+## Draw on a character grid
+
+Open [the Svgbob pipeline](../examples/diagrams/pipeline.svgbob).
+Click a box in **Select**. Drag the box or use the arrow keys to move it.
+Hold Shift to nudge five cells. Drag the lower right handle to resize.
+The editor follows simple connections and redraws them around occupied cells.
+Use **Cells only** to leave the lines where they are, including at shared
+walls and complex junctions.
+
+- Drag on empty space to select a rectangle. Shift-drag starts a new
+  selection even inside a box. Use **Copy on drag** or hold Alt and drag
+  to keep the original. **Delete** clears the selection.
+- Double-click a label to replace it, then press Enter. To put text
+  elsewhere, choose **Label**, type it and click the starting cell.
+- Choose **Box**, enter an optional label and drag opposite corners.
+  In [Ditaa](../examples/diagrams/shapes.ditaa), pick a shape and a color.
+  You can change them later by selecting the box. Click its current
+  swatch again to remove the color.
+- Choose **Arrow** or **Line** and drag from one box to another.
+  **Auto** looks for a free route. For precise control use **Straight**,
+  **Horizontal first** or **Vertical first**. In a
+  [Unicode GoAT drawing](../examples/diagrams/unicode.goat), new strokes
+  use matching box-drawing characters.
+
+The grid highlights cells that would be replaced. **Overwrite** permits
+replacement for the active tool. Esc cancels a gesture. Use the zoom
+buttons to work on details and **Fit to view** to return to the drawing.
+The grid supports 256 columns and 128 rows. Expand tabs in Source first.
 
 ## Draw on a TikZ figure
 

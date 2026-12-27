@@ -760,22 +760,12 @@ impl MermaidEditor {
         if let Some(target) = self.selected.clone() {
             self.formatting(ui, model, &target, palette);
             ui.label("Label");
-            let response = ui.add(
-                egui::TextEdit::multiline(&mut self.label)
-                    .desired_rows(2)
-                    .desired_width(ui.available_width()),
-            );
+            let mut field = egui::TextEdit::multiline(&mut self.label)
+                .desired_rows(2)
+                .desired_width(ui.available_width())
+                .show(ui);
             if std::mem::take(&mut self.edit_label) {
-                response.request_focus();
-                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
-                    state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(self.label.chars().count()),
-                        )));
-                    state.store(ui.ctx(), response.id);
-                }
+                clip_ui::ui_ext::focus_text(ui.ctx(), &mut field, self.label.chars().count());
             }
             if ui
                 .add_enabled(

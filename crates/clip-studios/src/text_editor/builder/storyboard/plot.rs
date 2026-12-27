@@ -278,21 +278,9 @@ impl Board {
             }
         }
         if response.dragged() && !matches!(self.drag, None | Some(Drag::Score(..))) {
-            Self::scroll_edges(ui, response);
+            drawing::scroll_edges(ui, response);
         }
         self.finish_drag(layout, response, s, view)
-    }
-
-    fn scroll_edges(ui: &Ui, response: &egui::Response) {
-        let Some(pt) = response.interact_pointer_pos() else {
-            return;
-        };
-        let edge = Rect::from_center_size(pt, Vec2::splat(54.));
-        let clip = ui.clip_rect();
-        if clip.contains(pt) && !clip.contains_rect(edge) {
-            ui.scroll_to_rect_animation(edge, None, egui::style::ScrollAnimation::none());
-            ui.ctx().request_repaint();
-        }
     }
 
     fn finish_drag(

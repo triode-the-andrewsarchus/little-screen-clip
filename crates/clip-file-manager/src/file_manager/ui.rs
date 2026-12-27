@@ -2356,21 +2356,7 @@ fn inspection_button(ui: &mut Ui, entry: &super::filesystem::Entry) -> Option<Pa
         .then(|| entry.path.clone())
 }
 
-pub(super) fn focus_text(
-    ctx: &egui::Context,
-    output: &mut egui::text_edit::TextEditOutput,
-    chars: usize,
-) {
-    output.response.request_focus();
-    output
-        .state
-        .cursor
-        .set_char_range(Some(egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(chars),
-        )));
-    output.state.clone().store(ctx, output.response.id);
-}
+pub(super) use clip_ui::ui_ext::focus_text;
 
 fn drop_files(
     ui: &Ui,
