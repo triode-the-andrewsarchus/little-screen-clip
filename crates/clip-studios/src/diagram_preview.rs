@@ -440,7 +440,18 @@ impl Preview {
                     size: [f64::from(size.x), f64::from(size.y)],
                 }
             }
-            _ => return None,
+            _ => {
+                let size = self
+                    .artwork
+                    .vector
+                    .as_ref()
+                    .map_or_else(|| texture.size_vec2(), |scene| scene.size());
+                preview_aspect(size)?;
+                little_clip_render::diagram::DrawingLayout {
+                    origin: [0.; 2],
+                    size: [size.x.into(), size.y.into()],
+                }
+            }
         };
         Some(NativeFrame {
             texture: texture.id(),
@@ -513,6 +524,10 @@ impl Preview {
         if let Some(texture) = &self.texture {
             egui::Image::new(texture).paint_at(ui, image);
         }
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.error.is_some()
     }
 
     pub(crate) fn has_status(&self) -> bool {

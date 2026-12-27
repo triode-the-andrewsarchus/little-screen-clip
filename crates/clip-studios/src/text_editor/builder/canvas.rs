@@ -1,0 +1,406 @@
+//! Shared working graph. Semantic panels own edits and decide which gestures
+//! have source equivalents. Only view state survives a source replacement.
+use super::*;
+use crate::diagram_preview::Camera;
+use clip_ui::{icons::Icon, ui_appearance::WorkbenchColors};
+use egui::{Color32, Pos2, Vec2};
+use little_clip_render::diagram::DrawingLayout;
+mod arrange;
+mod paint;
+const HEADER: f32 = 42.;
+const ROW: f32 = 24.;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Shape {
+    #[default]
+    Box,
+    Round,
+    Diamond,
+    Ellipse,
+    Storage,
+    Actor,
+}
+
+#[derive(Default)]
+pub(super) struct Card {
+    pub title: String,
+    pub detail: String,
+    pub rows: Vec<(String, String)>,
+    pub color: Option<Color32>,
+    pub shape: Shape,
+    pub position: Option<Pos2>,
+}
+
+impl Card {
+    pub fn new(title: &str) -> Self {
+        Self {
+            title: title.to_string(),
+            ..Default::default()
+        }
+    }
+    fn size(&self) -> Vec2 {
+        if !self.rows.is_empty() {
+            return vec2(206., HEADER + ROW * self.rows.len() as f32 + 6.);
+        }
+        let width = (self.title.chars().take(24).count() as f32 * 8.2 + 30.).clamp(112., 212.);
+        match self.shape {
+            Shape::Diamond => vec2(width + 54., 110.),
+            Shape::Ellipse => vec2(width + 16., 78.),
+            Shape::Storage | Shape::Actor => vec2(width + 22., 86.),
+            _ => vec2(width, 62.),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Port {
+    pub node: usize,
+    pub row: Option<usize>,
+}
+impl From<usize> for Port {
+    fn from(node: usize) -> Self {
+        Self { node, row: None }
+    }
+}
+
+pub(super) struct Wire {
+    pub from: Port,
+    pub to: Port,
+    pub label: String,
+    pub dashed: bool,
+    pub directed: bool,
+}
+impl Wire {
+    pub fn new(from: usize, to: usize, label: &str) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+            label: label.into(),
+            dashed: false,
+            directed: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pick {
+    Port(Port),
+    Link(usize),
+}
+
+#[derive(Debug)]
+pub(super) enum Gesture {
+    Select(Option<Pick>),
+    Join(Port, Port),
+    Move(usize, Vec2),
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    pub focus: Option<String>,
+    pub matrix: bool,
+    pub docked: bool,
+    pub moving: bool,
+    camera: Camera,
+    manual: bool,
+}
+
+impl View {
+    pub fn reset(&mut self) {
+        self.manual = false;
+        self.camera.fitted = false;
+    }
+    pub fn controls(&mut self, ui: &mut Ui, p: &AppPalette) {
+        let mut button = |icon, tip: &str| {
+            ui.add(
+                ButtonRole::Secondary
+                    .button_with_icon(Some(icon), "", p)
+                    .compact(),
+            )
+            .on_hover_text(tip)
+            .clicked()
+        };
+        if button(Icon::ZoomOut, "Zoom out") {
+            self.zoom(0.8);
+        }
+        if button(Icon::ZoomFit, "Fit to view") {
+            self.reset();
+        }
+        if button(Icon::ZoomIn, "Zoom in") {
+            self.zoom(1.25);
+        }
+    }
+    fn zoom(&mut self, factor: f64) {
+        if self.camera.fitted {
+            self.camera.scale = (self.camera.scale * factor).clamp(0.02, 8.);
+            self.manual = true;
+        }
+    }
+    pub fn update(&mut self, ui: &Ui, response: &egui::Response, layout: DrawingLayout, max: f64) {
+        if !self.manual {
+            self.camera.fit(layout, response.rect);
+            self.camera.scale = self.camera.scale.min(max);
+        }
+        let before = self.camera.scale;
+        self.camera.input(ui, response, response.rect);
+        if before != self.camera.scale || response.dragged_by(egui::PointerButton::Middle) {
+            self.manual = true;
+        }
+    }
+    pub fn pan(&mut self, delta: Vec2) {
+        self.manual = true;
+        self.camera.pan(delta);
+    }
+    pub fn image(&self, layout: DrawingLayout, rect: Rect) -> Rect {
+        self.camera.image_rect(layout, rect)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Board {
+    cards: Vec<Card>,
+    wires: Vec<Wire>,
+    boxes: Vec<Rect>,
+    paths: Vec<Vec<Pos2>>,
+    drag: Option<Port>,
+    pub reveal: bool,
+    pub moving: bool,
+    pub selected: Option<Pick>,
+    pub connect: Option<Port>,
+}
+
+fn world(camera: &Camera, pt: Pos2, r: Rect) -> Pos2 {
+    let [x, y] = camera.world(pt, r);
+    pos2(x as f32, y as f32)
+}
+
+impl Board {
+    pub fn new(cards: Vec<Card>, wires: Vec<Wire>, vertical: bool) -> Self {
+        let boxes = arrange::layout(&cards, &wires, vertical);
+        let paths = arrange::paths(&cards, &boxes, &wires, vertical);
+        Self {
+            cards,
+            wires,
+            boxes,
+            paths,
+            ..Default::default()
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.drag = None;
+        self.connect = None;
+    }
+    fn bounds(&self) -> Rect {
+        let mut bounds = self.boxes.iter().copied().fold(Rect::NOTHING, Rect::union);
+        for &pt in self.paths.iter().flatten() {
+            bounds.extend_with(pt);
+        }
+        bounds.expand(20.)
+    }
+    fn pick(&self, pt: Pos2, scale: f32) -> Option<Pick> {
+        if let Some(node) = self.boxes.iter().rposition(|r| r.expand(3.).contains(pt)) {
+            let y = pt.y - self.boxes[node].top() - HEADER;
+            let row = (y / ROW) as usize;
+            return Some(Pick::Port(Port {
+                node,
+                row: (y >= 0. && row < self.cards[node].rows.len()).then_some(row),
+            }));
+        }
+        let mut closest = 7. / scale;
+        let mut hit = None;
+        for (i, path) in self.paths.iter().enumerate() {
+            let d = path
+                .windows(2)
+                .map(|s| Rect::from_two_pos(s[0], s[1]).distance_to_pos(pt))
+                .fold(f32::INFINITY, f32::min);
+            if d < closest || self.label_rect(i).is_some_and(|r| r.contains(pt)) {
+                closest = d;
+                hit = Some(Pick::Link(i));
+            }
+        }
+        hit
+    }
+    fn label_rect(&self, index: usize) -> Option<Rect> {
+        let text = &self.wires[index].label;
+        if text.is_empty() {
+            return None;
+        }
+        let path = &self.paths[index];
+        let seg = path
+            .windows(2)
+            .max_by_key(|p| ((p[1].x - p[0].x).abs() * 1.5 + (p[1].y - p[0].y).abs()) as i32)?;
+        let width = 18. + text.chars().take(17).count() as f32 * 7.;
+        let center = seg[0].lerp(seg[1], 0.5);
+        Some(Rect::from_center_size(center, vec2(width, 24.)))
+    }
+    pub fn mirror(&mut self, vertical: bool) {
+        let flip = |p: Pos2| {
+            if vertical {
+                pos2(p.x, -p.y)
+            } else {
+                pos2(-p.x, p.y)
+            }
+        };
+        for b in &mut self.boxes {
+            *b = Rect::from_two_pos(flip(b.min), flip(b.max));
+        }
+        for p in self.paths.iter_mut().flatten() {
+            *p = flip(*p);
+        }
+    }
+
+    fn reveal_selection(&mut self, view: &mut View, r: Rect) {
+        if !std::mem::take(&mut self.reveal) {
+            return;
+        }
+        let bounds = match self.selected {
+            Some(Pick::Port(port)) => self.boxes[port.node],
+            Some(Pick::Link(i)) => self
+                .label_rect(i)
+                .unwrap_or_else(|| Rect::from_points(&self.paths[i])),
+            None => return,
+        };
+        if view.camera.scale < 0.66
+            || !r
+                .shrink(10.)
+                .contains_rect(view.camera.screen_rect(bounds, r))
+        {
+            view.camera.scale = view.camera.scale.max(1.);
+            view.pan(r.center() - view.camera.screen_rect(bounds, r).center());
+        }
+    }
+
+    fn navigate(
+        ui: &mut Ui,
+        view: &mut View,
+        r: Rect,
+        bounds: Rect,
+    ) -> Option<egui::emath::RectTransform> {
+        let scale = view.camera.scale as f32;
+        if !view.manual
+            || r.width() < 360.
+            || r.height() < 160.
+            || (r.width() >= bounds.width() * scale && r.height() >= bounds.height() * scale)
+        {
+            return None;
+        }
+        let fit = (126. / bounds.width()).min(78. / bounds.height());
+        let size = bounds.size() * fit;
+        let region = Rect::from_min_size(r.max - vec2(14., 14.) - size, size);
+        let map = egui::emath::RectTransform::from_to(bounds, region);
+        let response = ui
+            .interact(
+                region.expand(5.),
+                ui.scope_id().with("canvas_navigator"),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::Crosshair)
+            .on_hover_text("Click or drag to pan to this part of the diagram");
+        if (response.clicked() || response.dragged())
+            && let Some(pt) = response.interact_pointer_pos()
+        {
+            let world = map.inverse().transform_pos_clamped(pt);
+            view.pan(r.center() - view.camera.screen([world.x.into(), world.y.into()], r));
+        }
+        Some(map)
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        height: f32,
+        p: &AppPalette,
+    ) -> Option<Gesture> {
+        let (r, response) = ui.allocate_exact_size(
+            vec2(ui.available_width().max(1.), height.max(116.)),
+            Sense::click_and_drag(),
+        );
+        let colors = WorkbenchColors::from_palette(p);
+        if self.cards.is_empty() {
+            ui.painter().rect_filled(r, 5., colors.recessed);
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "Add a node to begin",
+                FontId::proportional(15.),
+                colors.text_secondary,
+            );
+            return None;
+        }
+        let bounds = self.bounds();
+        let layout = DrawingLayout {
+            origin: [bounds.min.x.into(), bounds.min.y.into()],
+            size: [bounds.width().into(), bounds.height().into()],
+        };
+        view.update(ui, &response, layout, 1.35);
+        self.reveal_selection(view, r);
+        let navigator = Self::navigate(ui, view, r, bounds);
+        let hit = |pt| self.pick(world(&view.camera, pt, r), view.camera.scale as f32);
+        let pt = response
+            .interact_pointer_pos()
+            .or_else(|| response.hover_pos());
+        let hover = pt.filter(|pt| r.contains(*pt)).and_then(hit);
+        let origin = ui.input(|i| i.pointer.press_origin());
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.drag = match origin.and_then(hit) {
+                Some(Pick::Port(port)) => Some(port),
+                _ => None,
+            };
+        }
+        let event = self.gesture(ui, &response, view, hover);
+        let scene = paint::Scene {
+            camera: &view.camera,
+            r,
+            colors,
+            paint: ui.painter_at(r),
+        };
+        self.draw(&scene, hover, pt, origin);
+        self.hover_hint(&response, hover);
+        if let Some(map) = navigator {
+            self.minimap(&scene, map);
+        }
+        event
+    }
+
+    fn gesture(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &mut View,
+        hover: Option<Pick>,
+    ) -> Option<Gesture> {
+        use egui::PointerButton::Primary;
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cancel();
+            return None;
+        }
+        if response.dragged_by(Primary) && self.drag.is_none() {
+            view.pan(response.drag_delta());
+        }
+        if response.drag_stopped_by(Primary) {
+            let from = self.drag.take()?;
+            if self.moving {
+                let delta =
+                    ui.input(|i| Some(i.pointer.interact_pos()? - i.pointer.press_origin()?))?;
+                return Some(Gesture::Move(from.node, delta / view.camera.scale as f32));
+            }
+            if let Some(Pick::Port(to)) = hover
+                && from != to
+            {
+                self.connect = None;
+                return Some(Gesture::Join(from, to));
+            }
+            return None;
+        }
+        if response.clicked() {
+            if let (Some(from), Some(Pick::Port(to))) = (self.connect.take(), hover)
+                && from != to
+            {
+                return Some(Gesture::Join(from, to));
+            }
+            self.selected = hover;
+            return Some(Gesture::Select(hover));
+        }
+        None
+    }
+}

@@ -4,6 +4,8 @@
 //! changes authored byte ranges or appends ordinary Mermaid statements, then
 //! reparses and verifies the complete semantic delta before publishing text.
 //! Other Mermaid families and unproved compound removals remain source-only.
+mod formatting;
+pub use formatting::Connector;
 use merman_core::{
     EditorRenamePolicy, EditorSemanticCompleteness, EditorSemanticFacts, EditorSemanticRole,
     ParsedEditorFacts, SemanticParseOutcome, SemanticParser, SemanticSnapshotCapture,
@@ -82,6 +84,18 @@ impl Shape {
 #[derive(Clone, Debug)]
 pub enum Change {
     Direction(String),
+    Shape {
+        id: String,
+        shape: Shape,
+    },
+    Fill {
+        id: String,
+        value: String,
+    },
+    Connector {
+        id: String,
+        style: Connector,
+    },
     NodeLabel {
         id: String,
         label: String,
@@ -190,16 +204,19 @@ impl Editable {
             Target::Edge(id) => self.edge_index(id).ok().is_some_and(|index| {
                 let edge = &self.flow.edges[index];
                 edge.label_type.as_deref() != Some("markdown")
-                    && edge.label.as_deref().is_some_and(|label| {
-                        self.labels.iter().filter(|(text, _)| text == label).count() == 1
-                            && self
-                                .flow
-                                .edges
-                                .iter()
-                                .filter(|item| item.label.as_deref() == Some(label))
-                                .count()
-                                == 1
-                    })
+                    && edge.label.as_deref().map_or_else(
+                        || self.operator(id).is_some(),
+                        |label| {
+                            self.labels.iter().filter(|(text, _)| text == label).count() == 1
+                                && self
+                                    .flow
+                                    .edges
+                                    .iter()
+                                    .filter(|item| item.label.as_deref() == Some(label))
+                                    .count()
+                                    == 1
+                        },
+                    )
             }),
         }
     }
@@ -248,6 +265,9 @@ impl Editable {
     fn patch(&self, change: &Change) -> Result<String, String> {
         match change {
             Change::Direction(value) => self.redirect(value),
+            Change::Shape { id, shape } => self.reshape(id, *shape),
+            Change::Fill { id, value } => self.paint_node(id, value),
+            Change::Connector { id, style } => self.edit_operator(id, *style),
             Change::NodeLabel { id, label } => self.node_label(id, label),
             Change::EdgeLabel { id, label } => self.edge_label(id, label),
             Change::AddNode { id, label, shape } => self.add_node(id, label, *shape),
@@ -280,9 +300,9 @@ impl Editable {
 
     fn edge_label(&self, id: &str, label: &str) -> Result<String, String> {
         let edge = &self.flow.edges[self.edge_index(id)?];
-        let old = edge.label.as_deref().ok_or(
-            "This edge has no source label; edit it in Source or add a labeled connection",
-        )?;
+        let Some(old) = edge.label.as_deref() else {
+            return self.add_edge_label(id, label);
+        };
         let matches: Vec<_> = self.labels.iter().filter(|(text, _)| text == old).collect();
         if matches.len() != 1
             || self
@@ -457,6 +477,13 @@ impl Editable {
         let mut before = meaning(&self.flow)?;
         let mut next = meaning(after)?;
         match change {
+            Change::Shape { id, shape } => {
+                self.verify_shape(after, id, *shape, &mut before, &next)?
+            }
+            Change::Fill { id, value } => self.verify_fill(after, id, value, &mut before, &next)?,
+            Change::Connector { id, style } => {
+                self.verify_connector(after, id, *style, &mut before)?
+            }
             Change::Direction(value) => {
                 if after.direction.as_deref() != Some(value.as_str()) {
                     return Err("The layout is overridden by another declaration.".into());
@@ -469,17 +496,15 @@ impl Editable {
             Change::AddNode { .. } | Change::Connect { .. } => {
                 self.verify_addition(after, change, &mut next)?
             }
-            Change::Delete(Target::Node(id)) => {
-                before["nodes"]
+            Change::Delete(target) => {
+                let (collection, index) = match target {
+                    Target::Node(id) => ("nodes", self.node_index(id)?),
+                    Target::Edge(id) => ("edges", self.edge_index(id)?),
+                };
+                before[collection]
                     .as_array_mut()
-                    .ok_or("Missing node model")?
-                    .remove(self.node_index(id)?);
-            }
-            Change::Delete(Target::Edge(id)) => {
-                before["edges"]
-                    .as_array_mut()
-                    .ok_or("Missing edge model")?
-                    .remove(self.edge_index(id)?);
+                    .ok_or("Missing diagram model")?
+                    .remove(index);
             }
         }
         if before != next {

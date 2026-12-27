@@ -9,7 +9,9 @@ use little_clip_core::{
 use std::{ops::Range, sync::Arc, time::Duration};
 
 mod ascii;
+mod canvas;
 mod chart;
+use egui::Vec2;
 mod graph;
 mod layout;
 mod pipeline;
@@ -21,11 +23,16 @@ pub(super) mod starters;
 #[derive(Default)]
 pub(super) struct Builder {
     revision: Option<Arc<str>>,
+    format: Option<Format>,
+    reveal: Option<Range<usize>>,
+    notices: bool,
     parsing: Option<Task<Result<Design, String>>>,
     design: Option<Result<Design, String>>,
     pub source: bool,
     pub full: bool,
     tools: ascii::Tools,
+    view: canvas::View,
+    output: canvas::View,
     chart_cursor: (usize, usize),
 }
 
@@ -64,7 +71,7 @@ pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
         Packetdiag | Bytefield | Rackdiag => "Layout",
         _ if sequence(format, source) => "Sequence editor",
         D2 | Graphviz | Blockdiag | Actdiag | Lini | Nomnoml | Plantuml | Structurizr | Tikz => {
-            "Connections"
+            "Graph"
         }
         _ => return None,
     })
@@ -95,12 +102,17 @@ impl Builder {
     pub fn suspend(&mut self) {
         self.parsing = None;
         self.tools.cancel();
+        if let Some(Ok(Design::Graph(graph))) = &mut self.design {
+            graph.board.cancel();
+        }
     }
 
     fn sync(&mut self, ui: &mut Ui, format: Format, source: &str) {
-        if self.revision.as_deref() != Some(source) {
+        if self.revision.as_deref() != Some(source) || self.format != Some(format) {
+            self.format = Some(format);
             self.suspend();
             self.design = None;
+            self.reveal = None;
             self.revision = Some(Arc::from(source));
         }
         if let Some(result) = self.parsing.as_ref().and_then(Task::poll) {
@@ -133,6 +145,13 @@ impl Builder {
     ) -> Option<String> {
         self.sync(ui, format, source);
         let mut edit = None;
+        if let Some(Ok(Design::Graph(graph))) = self.design.as_mut()
+            && !graph.sequence
+        {
+            return graph
+                .surface(ui, source, palette, &mut self.view, &mut self.reveal)
+                .filter(|s| s != source);
+        }
         egui::ScrollArea::vertical()
             .id_salt("design_scroll")
             .auto_shrink([false, false])
@@ -189,15 +208,42 @@ impl super::Editor {
         });
         let builder = self.builder.get_or_insert_default();
         let source = builder.source;
+        let graph = !source
+            && matches!(
+                format,
+                Format::Graphviz
+                    | Format::D2
+                    | Format::Nomnoml
+                    | Format::Blockdiag
+                    | Format::Actdiag
+                    | Format::Tikz
+                    | Format::Structurizr
+                    | Format::Lini
+                    | Format::Plantuml
+            )
+            && !sequence(format, &self.text);
         let layout = StudioPanelLayout {
             right: !builder.full,
-            right_width: ui.available_width() * 0.42,
+            right_width: ui.available_width() * if graph { 0.32 } else { 0.42 },
             ..Default::default()
         }
-        .allocate_resizable(ui, palette, "diagram_builder");
+        .allocate_resizable(
+            ui,
+            palette,
+            if graph {
+                "diagram_graph"
+            } else {
+                "diagram_builder"
+            },
+        );
+        builder.view.docked = graph && layout.right.is_some();
+        let mut changed = None;
         StudioPanelLayout::show_region(ui, layout.center, |ui| {
             if source {
-                self.builder.as_mut().unwrap().suspend();
+                let builder = self.builder.as_mut().unwrap();
+                builder.suspend();
+                let range = builder.reveal.take();
+                self.reveal_source(ui, id, range);
                 self.source_ui(ui, palette, Some(format), id);
             } else if let Some(edit) = self
                 .builder
@@ -205,19 +251,39 @@ impl super::Editor {
                 .unwrap()
                 .show(ui, format, &self.text, palette)
             {
-                self.apply_graphical_edit(ui.ctx(), id, edit);
+                changed = Some(edit);
             }
         });
+        let builder = self.builder.as_mut().unwrap();
         if let Some(right) = layout.right {
             StudioPanelLayout::show_region(ui, right, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("designer_preview")
-                    .show(ui, |ui| {
-                        preview.show(ui, format, &self.text, palette);
-                    });
+                if builder.view.docked
+                    && let Some(Ok(Design::Graph(graph))) = builder.design.as_mut()
+                {
+                    let height = (ui.available_height() * 0.49).max(90.);
+                    let edit = graph.properties(
+                        ui,
+                        &self.text,
+                        palette,
+                        &mut builder.view,
+                        &mut builder.reveal,
+                        height,
+                    );
+                    if edit.is_some() {
+                        changed = edit;
+                    }
+                    ui.separator();
+                }
+                builder.rendered(ui, format, &self.text, preview, palette);
             });
         } else {
             preview.suspend();
+        }
+        if let Some(edit) = changed.filter(|s| s != &self.text) {
+            self.apply_graphical_edit(ui.ctx(), id, edit);
+        } else if builder.reveal.is_some() {
+            builder.source = true;
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -238,11 +304,27 @@ fn replace(source: &str, range: Range<usize>, text: &str) -> String {
     result
 }
 
+// Apply disjoint source ranges from right to left. Insertion offsets and
+// field spans are always relative to the same immutable revision.
+fn patches(s: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
+    changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    let mut out = s.to_owned();
+    for (r, value) in changes {
+        out.replace_range(r, &value);
+    }
+    out
+}
+
 fn swap(s: &str, [first, last]: [Range<usize>; 2]) -> String {
     let content = |r: Range<usize>| r.start..r.start + s[r].trim_end_matches(['\r', '\n']).len();
     let (first, last) = (content(first), content(last));
-    let result = replace(s, last.clone(), &s[first.clone()]);
-    replace(&result, first, &s[last])
+    patches(
+        s,
+        vec![
+            (last.clone(), s[first.clone()].into()),
+            (first, s[last].into()),
+        ],
+    )
 }
 
 fn newline(source: &str) -> &'static str {
@@ -266,6 +348,15 @@ fn insert(source: &str, at: usize, statement: &str) -> String {
 fn simple_identifier(v: &str) -> bool {
     v.starts_with(|c: char| c.is_ascii_alphabetic())
         && v.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+fn short(label: &str, count: usize) -> String {
+    let mut chars = label.chars();
+    let mut text: String = chars.by_ref().take(count).collect();
+    if chars.next().is_some() {
+        text.push('…');
+    }
+    text
 }
 
 fn plain(text: &str) -> bool {
@@ -295,5 +386,70 @@ mod tests {
     pub(super) fn render(format: Format, source: &str) {
         clip_diagrams::diagram::render_fixture(format, source, None)
             .unwrap_or_else(|e| panic!("{format:?}: {source}\n{e}"));
+    }
+}
+
+impl Builder {
+    fn rendered(
+        &mut self,
+        ui: &mut Ui,
+        format: Format,
+        s: &str,
+        preview: &mut crate::diagram_preview::Preview,
+        p: &AppPalette,
+    ) {
+        let frame = preview.native_frame(ui, format, s);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Rendered");
+            self.output.controls(ui, p);
+            if preview.has_status() {
+                let label = if preview.failed() { "Error" } else { "Notes" };
+                let color = if preview.failed() {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().warn_fg_color
+                };
+                ui.toggle_value(&mut self.notices, egui::RichText::new(label).color(color));
+            }
+        });
+        if preview.failed() || self.notices && preview.has_status() {
+            egui::ScrollArea::vertical()
+                .id_salt("render_notices")
+                .max_height(ui.available_height() * 0.30)
+                .show(ui, |ui| preview.status_ui(ui));
+        }
+        let (r, response) = ui.allocate_exact_size(
+            ui.available_size().max(Vec2::splat(1.)),
+            Sense::click_and_drag(),
+        );
+        let Some(frame) = frame else {
+            if !preview.failed() {
+                egui::Spinner::new().paint_at(ui, r);
+            }
+            return;
+        };
+        self.output.update(ui, &response, frame.layout, 8.);
+        if response.double_clicked() {
+            self.output.reset();
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            self.output.pan(response.drag_delta());
+        }
+        let image = self.output.image(frame.layout, r);
+        let paint = ui.painter_at(r);
+        paint.rect_filled(r, 4., egui::Color32::WHITE);
+        frame.paint(ui, r, image, Default::default(), egui::Color32::WHITE);
+        crate::diagram_preview::paint_updating_badge(
+            &paint,
+            ui,
+            r,
+            !frame.fresh && !preview.failed(),
+            "Updating…",
+            "design_output",
+            p,
+        );
+        response
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit");
     }
 }

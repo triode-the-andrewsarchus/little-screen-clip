@@ -74,6 +74,8 @@ pub(super) struct MermaidEditor {
     camera: Camera,
     focus: Option<egui::Id>,
     pub(super) show_source: bool,
+    pub(super) reveal: Option<std::ops::Range<usize>>,
+    edit_label: bool,
     paint_notice: Option<String>,
 }
 impl Default for MermaidEditor {
@@ -99,6 +101,8 @@ impl Default for MermaidEditor {
             camera: Camera::default(),
             focus: None,
             show_source: false,
+            reveal: None,
+            edit_label: false,
             paint_notice: None,
         }
     }
@@ -144,6 +148,8 @@ impl MermaidEditor {
                 self.source = Some(Arc::from(current));
             }
             self.selected = None;
+            self.reveal = None;
+            self.edit_label = false;
             self.delete_proved = false;
             self.connect_from = None;
             self.drag = None;
@@ -187,6 +193,13 @@ impl MermaidEditor {
                     }
                 }
                 if changed {
+                    if self.accepted.as_ref().is_some_and(|request| {
+                        request.changes.iter().any(|change| {
+                            matches!(change, Change::AddNode { .. } | Change::Direction(_))
+                        })
+                    }) {
+                        self.camera.fitted = false;
+                    }
                     self.accepted = None;
                     self.error = None;
                     self.delete_proved = false;
@@ -273,14 +286,13 @@ impl MermaidEditor {
     }
 
     fn transaction(&mut self, changes: Vec<Change>) {
-        if self.busy()
-            || self.pending.is_some()
-            || self.model.is_none()
-            || self.model_stale
-            || self.parse_error.is_some()
-        {
+        if self.busy() || self.model.is_none() || self.model_stale || self.parse_error.is_some() {
             return;
         }
+        // Deletion proofs are speculative. A quick second gesture should
+        // preempt the proof, without superseding an already accepted edit.
+        self.pending = None;
+        self.proof_due = None;
         self.error = None;
         self.retry = None;
         self.accepted = Some(Accepted {
@@ -349,7 +361,6 @@ impl MermaidEditor {
                                 && value != direction
                             {
                                 self.queue(Change::Direction(value.into()));
-                                self.camera.fitted = false;
                             }
                         }
                     });
@@ -386,8 +397,7 @@ impl MermaidEditor {
         let current = self.source.as_deref() == Some(source)
             && self.model.is_some()
             && !self.model_stale
-            && !self.busy()
-            && self.pending.is_none();
+            && !self.busy();
         let fresh = current && frame.as_ref().is_some_and(|frame| frame.fresh);
         let has_notices =
             self.error.is_some() || self.paint_notice.is_some() || preview.has_status();
@@ -481,10 +491,28 @@ impl MermaidEditor {
             .and_then(pick);
         let origin_node = ui.input(|i| i.pointer.press_origin()).and_then(pick);
         self.drag_connection(ui, response, ready, origin_node, hover.as_ref(), accent);
+        if ready {
+            self.canvas_input(ui, response, &hover);
+        }
+        self.highlight(&painter, rect, accent, &hover, hits);
+    }
+
+    fn canvas_input(&mut self, ui: &egui::Ui, response: &egui::Response, hover: &Option<Target>) {
         if matches!(hover, Some(Target::Node(_))) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
-        if ready && response.clicked() {
+        if response.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
+            self.camera.pan(response.drag_delta());
+        }
+        if response.has_focus()
+            && self.delete_proved
+            && let Some(target) = self.selected.clone()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+        {
+            self.queue(Change::Delete(target));
+            self.select(None);
+        }
+        if response.clicked() {
             response.request_focus();
             if let (Some(from), Some(Target::Node(to))) = (self.connect_from.take(), hover.clone())
             {
@@ -495,9 +523,9 @@ impl MermaidEditor {
                 });
             } else {
                 self.select(hover.clone());
+                self.edit_label = response.double_clicked() && hover.is_some();
             }
         }
-        self.highlight(&painter, rect, accent, &hover, hits);
     }
 
     fn highlight(
@@ -574,9 +602,11 @@ impl MermaidEditor {
         let Some(model) = self.model.clone() else {
             return;
         };
-        self.add_panel(ui, palette, &model);
-        ui.separator();
-        self.selection_panel(ui, palette, &model);
+        if self.connect_from.is_none() {
+            self.add_panel(ui, palette, &model);
+            ui.separator();
+            self.selection_panel(ui, palette, &model);
+        }
         self.relationship_panel(ui, palette, &model);
     }
 
@@ -586,15 +616,7 @@ impl MermaidEditor {
         egui::ComboBox::from_id_salt("mermaid_new_shape")
             .selected_text(self.shape.name())
             .show_ui(ui, |ui| {
-                for shape in [
-                    Shape::Box,
-                    Shape::Rounded,
-                    Shape::Decision,
-                    Shape::Circle,
-                    Shape::Stadium,
-                    Shape::Database,
-                    Shape::Subroutine,
-                ] {
+                for shape in Shape::ALL {
                     ui.selectable_value(&mut self.shape, shape, shape.name());
                 }
             });
@@ -633,27 +655,116 @@ impl MermaidEditor {
         });
     }
 
-    fn selection_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
-        if let Some(target) = self.selected.clone() {
-            match &target {
+    fn formatting(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: &Model,
+        target: &Target,
+        palette: &AppPalette,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            match target {
                 Target::Node(id) => {
                     ui.strong(id);
-                    if let Some(node) = model.editable.nodes.iter().find(|node| node.id == *id) {
-                        ui.small(format!("Shape: {}", node.shape));
-                    }
+                    let current = model.editable.node_shape(id);
+                    egui::ComboBox::from_id_salt("mermaid_selected_shape")
+                        .selected_text(
+                            current.map_or("Shape".to_owned(), |s| format!("Shape  {}", s.name())),
+                        )
+                        .width(136.)
+                        .show_ui(ui, |ui| {
+                            for shape in Shape::ALL {
+                                if ui
+                                    .selectable_label(current == Some(shape), shape.name())
+                                    .clicked()
+                                    && current != Some(shape)
+                                {
+                                    self.queue(Change::Shape {
+                                        id: id.clone(),
+                                        shape,
+                                    });
+                                }
+                            }
+                        });
                 }
                 Target::Edge(id) => {
-                    if let Some(edge) = model.editable.edges.iter().find(|edge| edge.id == *id) {
+                    if let Some(edge) = model.editable.edges.iter().find(|e| e.id == *id) {
                         ui.strong(format!("{} → {}", edge.from, edge.to));
                     }
                 }
             }
+            if let Some(span) = model.editable.source_range(target) {
+                let line = model.editable.line_number(span.start);
+                if ui
+                    .add(
+                        ButtonRole::Secondary
+                            .button(format!("Line {line}"), palette)
+                            .compact(),
+                    )
+                    .on_hover_text("Select this declaration in Source")
+                    .clicked()
+                {
+                    self.show_source = true;
+                    self.reveal = Some(span);
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        match target {
+            Target::Node(id) => {
+                let fill = model.editable.node_fill(id).unwrap_or("");
+                if let Some(value) = clip_ui::ui_ext::swatches(ui, fill, super::FILLS) {
+                    self.queue(Change::Fill {
+                        id: id.clone(),
+                        value,
+                    });
+                }
+            }
+            Target::Edge(id) => {
+                if model.editable.operator(id).is_some() {
+                    ui.horizontal_wrapped(|ui| {
+                        for style in mermaid::Connector::ALL {
+                            if ui
+                                .add(
+                                    ButtonRole::Secondary
+                                        .button(style.token(), palette)
+                                        .compact(),
+                                )
+                                .clicked()
+                            {
+                                self.queue(Change::Connector {
+                                    id: id.clone(),
+                                    style,
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn selection_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
+        if let Some(target) = self.selected.clone() {
+            self.formatting(ui, model, &target, palette);
             ui.label("Label");
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::multiline(&mut self.label)
                     .desired_rows(2)
                     .desired_width(ui.available_width()),
             );
+            if std::mem::take(&mut self.edit_label) {
+                response.request_focus();
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(self.label.chars().count()),
+                        )));
+                    state.store(ui.ctx(), response.id);
+                }
+            }
             if ui
                 .add_enabled(
                     !self.label.trim().is_empty() && model.editable.label_editable(&target),
@@ -699,7 +810,7 @@ impl MermaidEditor {
 
     fn relationship_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
         if let Some(from) = self.connect_from.clone() {
-            ui.label(format!("Connect from {from}: click a destination node"));
+            ui.label(format!("Connect from {from} · Choose a destination"));
             if ui
                 .add(ButtonRole::Secondary.button("Cancel connection", palette))
                 .clicked()

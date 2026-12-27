@@ -14,28 +14,24 @@ pub(super) struct Syntax {
 impl Syntax {
     pub fn new(f: Format, s: &str) -> Result<Self, String> {
         let sequence = sequence(f, s);
-        if f == Graphviz
-            && !Regex::new(r"(?im)^\s*(?:strict\s+)?digraph\b")
-                .unwrap()
-                .is_match(s)
-        {
-            return Err("Connections require a directed DOT graph (digraph).".into());
-        }
         let end = match f {
             Graphviz | Blockdiag | Seqdiag | Actdiag => s.rfind('}'),
             Plantuml => s.rfind("@enduml"),
             Tikz => s.rfind("\\end{tikzpicture}"),
-            Structurizr => s.find("model {").and_then(|i| {
-                let start = i + "model {".len();
-                let (body, _) = s[start..].split_once('}')?;
-                (!body.contains('{')).then_some(start + body.len())
-            }),
+            Structurizr => s
+                .find("model {")
+                .and_then(|i| properties::closing(s, i + 6)),
             _ => Some(s.len()),
         }
         .ok_or("Could not locate a single insertion point in this document.")?;
         Ok(Self {
             nodes: Regex::new(node_pattern(f, sequence)?).unwrap(),
-            link: Regex::new(link_pattern(f, sequence)).unwrap(),
+            link: Regex::new(if sequence {
+                message_pattern(f)
+            } else {
+                link_pattern(f)
+            })
+            .unwrap(),
             sequence,
             end,
         })
@@ -54,18 +50,27 @@ fn node_pattern(f: Format, sequence: bool) -> Result<&'static str, String> {
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
         Tikz => r"^\\node(?:\[.*\])?\s*\(([\w-]+)\).*?\{([^{}]*)\};$",
-        Structurizr => r#"^(\w+)\s*=\s*(?:element|person|softwareSystem)\s+"([^"]*)""#,
+        Structurizr => {
+            r#"^(\w+)\s*=\s*(?:element|person|softwareSystem|container|component|infrastructureNode)\s+"([^"]*)""#
+        }
         _ => return Err("Unsupported diagram".into()),
     })
 }
-fn link_pattern(f: Format, sequence: bool) -> &'static str {
+fn message_pattern(f: Format) -> &'static str {
     match f {
-        Plantuml if !sequence => r#"^Rel\((\w+),\s*(\w+),\s*"([^"]*)"\)$"#,
-        Plantuml | Mermaid => r"^(\w+)\s*(--?>>?)\s*(\w+)\s*:\s*(.+)$",
+        Mermaid => r"^([\w]+)\s*(--?>>?[+-]?)\s*([\w]+)\s*:\s*([^;]+)$",
+        Plantuml => r"^(\w+)\s*(--?>>?|<<--?|<--?)\s*(\w+)\s*:\s*(.+)$",
         Seqdiag => r#"^(\w+)\s*(--?>|<--?)\s*(\w+)\s*\[label\s*=\s*"([^"]*)"\];$"#,
+        _ => unreachable!(),
+    }
+}
+fn link_pattern(f: Format) -> &'static str {
+    match f {
+        Plantuml => r#"^Rel\((\w+),\s*(\w+),\s*"([^"]*)"\)$"#,
+        D2 => r#"^([\w-]+?)\s*->\s*([\w-]+)(?:\s*:\s*"?([^"{}]+?)"?)?$"#,
         Nomnoml => r"^\[([\w .-]+)\]\s*->\s*\[([\w .-]+)\]$",
         Tikz => r"^\\draw\[->[^\]]*\]\s*\(([\w-]+)\)\s*--\s*\(([\w-]+)\);$",
-        Structurizr => r#"^(\w+)\s*->\s*(\w+)\s*"([^"]*)"$"#,
+        Structurizr => r#"^(\w+)\s*->\s*(\w+)\s*"([^"]*)"(?:\s+"[^"]*")?$"#,
         _ => r"^([\w-]+?)\s*->\s*([\w-]+);?$",
     }
 }
@@ -73,10 +78,16 @@ fn link_pattern(f: Format, sequence: bool) -> &'static str {
 impl Graph {
     pub(super) fn statement(&self, source: &str) -> String {
         let name = self.name.trim();
-        let id = (1..)
+        let id = self.next_id(source);
+        self.declare(&id, name)
+    }
+    pub(super) fn next_id(&self, source: &str) -> String {
+        (1..)
             .map(|n| format!("step{n}"))
             .find(|id| !source.contains(id))
-            .unwrap();
+            .unwrap()
+    }
+    pub(super) fn declare(&self, id: &str, name: &str) -> String {
         match self.format {
             Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
             Lini => format!("|box#{id}| \"{name}\""),
@@ -98,9 +109,14 @@ impl Graph {
     pub(super) fn connect(&self, s: &str, i: usize, j: usize) -> String {
         let a = &self.nodes[i].id;
         let b = &self.nodes[j].id;
+        let text = self.relation(a, b);
+        insert(s, self.end, &text)
+    }
+    pub(super) fn relation(&self, a: &str, b: &str) -> String {
         let label = self.message.trim();
         let dash = if self.reply { "--" } else { "-" };
-        let text = match self.format {
+        match self.format {
+            Graphviz if !self.directed => format!("  {a} -- {b};"),
             Graphviz | Blockdiag | Actdiag => format!("  {a} -> {b};"),
             Seqdiag => format!("  {a} {dash}> {b} [label = \"{label}\"];"),
             Mermaid => format!("    {a}{dash}>>{b}: {label}"),
@@ -110,7 +126,6 @@ impl Graph {
             Nomnoml => format!("[{a}] -> [{b}]"),
             Tikz => format!("  \\draw[->] ({a}) -- ({b});"),
             _ => format!("{a} -> {b}"),
-        };
-        insert(s, self.end, &text)
+        }
     }
 }

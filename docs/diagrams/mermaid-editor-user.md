@@ -6,7 +6,11 @@ and **Sequence** examples. **Source** shows the text beside the diagram.
 ## Flowcharts
 
 - Click a rendered node or edge to inspect it. Change **Label** and choose
-  **Apply label**. The relationship list helps select small or diagonal edges.
+  **Apply label**. Double-click an object to focus its label. The relationship
+  list helps select small or diagonal edges.
+- Choose a new **Shape** or fill color on a selected node. Select a link
+  to change its stroke and arrowheads or add a label. **Line** selects
+  the corresponding text in the source pane.
 - Drag from one node to another to connect them. Press Escape to cancel.
   You can also select the first node, fill in **Connection label**, choose
   **Connect to node** and click the destination.
@@ -23,10 +27,15 @@ can require source editing.
 
 ## Sequences
 
-In a `sequenceDiagram`, add participants, enter a message and click two
-participant headings in order. **Reply** draws a dashed message.
-Click a message to relabel, reorder or remove it. The timeline focuses on
-simple message statements. The preview includes the rest of the document.
+In a `sequenceDiagram`, add participants or actors. Enter the message,
+then drag from sender to receiver or click the two headings in order.
+Click the same heading twice for a self-call. **Reply** draws a dashed
+message. Select a participant to rename it or add a note.
+
+Click a message to relabel it, change the line style, insert a reply or
+remove it. Drag a message up or down to reorder it within a block.
+Activation changes, comments and grouping statements stop a move. Inspect
+the rendered preview for notes, loops and the rest of the document.
 
 Other Mermaid families use the highlighted source editor and live preview.
 See the [diagram editor catalog](diagram-editors-user.md) for other formats.

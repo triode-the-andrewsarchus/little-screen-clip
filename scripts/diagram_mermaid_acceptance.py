@@ -7,7 +7,9 @@ saved fixture bytes prove every edit and exact shared-session undo.
 """
 from pathlib import Path
 
-from diagram_vector_acceptance import color_bounds
+from functools import partial
+
+from diagram_vector_acceptance import color_bounds as artwork_bounds
 from diagram_wireviz_wiring_acceptance import drag
 from file_manager_acceptance import (
     application_arguments,
@@ -17,6 +19,8 @@ from file_manager_acceptance import (
     wait_for,
 )
 
+# Exclude the inspector. Its color picker includes the same fill shades.
+color_bounds = partial(artwork_bounds, right=893)
 SOURCE = (Path(__file__).resolve().parents[1] /
           "docs/examples/diagrams/mermaid-editor.mermaid").read_bytes()
 SEQUENCE = b"sequenceDiagram\n  participant Dana\n  participant Eli\n  Dana->>Eli: Hello\n"
@@ -78,7 +82,7 @@ def undo_exact(session, path, expected, reason):
 
 def label_edit(session, path):
     select_blue_node(session, "02-canvas")
-    session.observe("03-node-selected", ["Shape:", "Apply label", "Connection label"])
+    session.observe("03-node-selected", ["Shape", "Apply label", "Connection label"])
     _, y = session.word("03-node-selected", "Label", minimum_y=300)
     replace_field(session, 1040, y + 28, "Plan")
     session.observe("04-label-entered", ["Plan", "Apply label"])
@@ -140,10 +144,14 @@ def sequence_editor(session, root):
     open_fixture(session, path.name, "15")
     session.observe("16-timeline", ["Dana", "Eli", "Hello"], timeout_seconds=45)
     # Sender and receiver headers on the private 1280 x 800 desktop.
-    session.click(317, 312)
-    session.click(170, 312)
+    session.click(561, 312)
+    session.click(251, 312)
     save_exact(session, path, SEQUENCE + b"    Eli->>Dana: Message\n", "timeline appends a real message")
     session.observe("17-message", ["Dana", "Eli", "Message"])
+    drag(session, (413, 377), (413, 436))
+    reordered = SEQUENCE.replace(b"  Dana->>", b"    Eli->>Dana: Message\n  Dana->>")
+    save_exact(session, path, reordered, "dragging a message moves the whole statement")
+    undo_exact(session, path, SEQUENCE + b"    Eli->>Dana: Message\n", "one undo restores order")
     undo_exact(session, path, SEQUENCE, "timeline undo restores sequence source")
     session.click(336, 162)  # Highlighted source beside the preview
     session.observe("18-source", ["sequenceDiagram", "Hello"])

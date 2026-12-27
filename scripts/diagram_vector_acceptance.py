@@ -11,13 +11,13 @@ from file_manager_acceptance import (
 )
 
 
-def color_bounds(path, color=(208, 235, 255)):
+def color_bounds(path, color=(208, 235, 255), *, right=None):
     with Image.open(path).convert("RGB") as image:
         mask = image.point(lambda _: 0).convert("L")
         pixels, marked = image.load(), mask.load()
         count = 0
         for y in range(280, image.height - 50):
-            for x in range(100, image.width - 20):
+            for x in range(100, right or image.width - 20):
                 if all(abs(a - b) <= 3 for a, b in zip(pixels[x, y], color)):
                     marked[x, y] = 255
                     count += 1

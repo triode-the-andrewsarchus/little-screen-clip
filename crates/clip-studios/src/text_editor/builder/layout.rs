@@ -175,12 +175,7 @@ impl Shape {
                     ),
             );
         }
-        changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        let mut out = s.to_owned();
-        for (r, value) in changes {
-            out.replace_range(r, &value);
-        }
-        out
+        patches(s, changes)
     }
 }
 impl Layout {

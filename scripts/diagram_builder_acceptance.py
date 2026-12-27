@@ -34,7 +34,14 @@ def box(session, source):
                      b"       +-----------+\n")
 
 
+def graph(session, source):
+    drag(session, (206, 457), (728, 457))
+    return source.replace(b"}\n", b"  source -> preview;\n}\n")
+
+
 def link(session, source):
+    session.click(590, 201)
+    session.observe("matrix", ["From row", "Native renderer"])
     session.click(344, 305)
     return source.replace(b"}\n", b"  source -> preview;\n}\n")
 
@@ -51,7 +58,8 @@ CASES = {
     "chart": ("native-vega-lite.vl.json", ["Inline data", "latency"], chart),
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
     "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
-    "matrix": ("pipeline.gv", ["From row", "Native renderer"], link),
+    "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
+    "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),
     "rack": ("server.rackdiag", ["Switch", "Storage"], rack),
 }
 

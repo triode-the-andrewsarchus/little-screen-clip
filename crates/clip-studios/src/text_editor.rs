@@ -22,6 +22,10 @@ enum Mode {
 }
 use crate::diagram_preview::GraphicalUpdate;
 mod builder;
+/// Document colors shared by the graph, process and chart tools.
+const FILLS: &[&str] = &[
+    "#d0ebff", "#b2f2bb", "#ffec99", "#ffc9c9", "#e5dbff", "#dee2e6", "#ffffff",
+];
 mod mermaid;
 
 /// Owns a guarded UTF-8 source editor and its live previews.
@@ -786,6 +790,22 @@ impl Editor {
         });
         self.pending = Some(receiver);
     }
+    fn reveal_source(&self, ui: &egui::Ui, id: egui::Id, span: Option<std::ops::Range<usize>>) {
+        let Some(span) = span.filter(|r| self.text.get(r.clone()).is_some()) else {
+            return;
+        };
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let cursor = |i| egui::text::CCursor::new(self.text[..i].chars().count());
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                cursor(span.start),
+                cursor(span.end),
+            )));
+        state.store(ui.ctx(), id);
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+
     fn source_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -860,8 +880,11 @@ impl Editor {
             return;
         }
         if format == Format::Mermaid {
-            let show_source = self.mermaid.get_or_insert_default().toolbar(ui, palette);
+            let editor = self.mermaid.get_or_insert_default();
+            let show_source = editor.toolbar(ui, palette);
             if show_source {
+                let range = editor.reveal.take();
+                self.reveal_source(ui, source_id, range);
                 ui.columns(2, |columns| {
                     self.source_ui(&mut columns[0], palette, Some(format), source_id);
                     self.mermaid.as_mut().unwrap().show(

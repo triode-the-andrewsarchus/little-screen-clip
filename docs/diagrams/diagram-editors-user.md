@@ -40,10 +40,10 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
 | Vega `.vega.json` | Drag values in the first inline dataset, edit rows, choose mark types, fields, scale domains and solid paints. |
 | Vega-Lite `.vl.json` | Edit individual observations, then choose a mark, fields, types and aggregations on existing channels. |
-| GraphViz `.gv`, D2 `.d2`, Lini `.lini` | Add nodes, edit simple labels and connect nodes in a directed graph. Use a directed DOT graph for GraphViz. |
+| GraphViz `.gv`, D2 `.d2`, Lini `.lini` | Drag links between nodes. Change shapes, fills and layout direction in GraphViz and D2. DOT supports directed and undirected graphs. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
 | Nomnoml `.nomnoml` | Add named boxes and link them. Use single identifiers for new boxes. |
-| TikZ `.tikz` | Add named nodes along a row and connect them. Edit coordinates and custom paths in Source. |
+| TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
 | Structurizr `.structurizr` | Add elements and relationships in a flat model block. View definitions still determine what appears. |
 | C4 with PlantUML `.puml` | Add people, systems and labeled relationships in a diagram with a bundled C4 include. |
 | SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants and send messages in a simple sequence diagram. Use Source for activation and control blocks. |
@@ -63,16 +63,28 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 
 ## Build a graph
 
-Type a name and choose **Add node**. The row is the starting node and the
-number above a column is the destination. Hover a cell to see both names.
-Click an empty cell to connect them. Select a filled dot to inspect a link.
-A standalone link can be removed. Use Source for a segment in a chain.
-Open **Node labels** to change an editable label without renaming its ID.
+Type a name and choose **Add node**. Select an existing node first to
+use **Add after**, which adds the new node and the connection in one step.
+Drag between two nodes to connect them or use **Connect** in the inspector.
+Select a node, a wire or its label to see available edits. **Line** takes
+you to the declaration in **Source**. A link in a chain shares its statement
+with other links. Edit that line as a group.
+
+Drag blank space to pan, scroll over a point to zoom, or use the fit button
+to see the whole graph. When zoomed in, click or drag in the overview to
+move across the drawing. The outline helps locate small nodes. The canvas
+lays out recognized relationships. **Rendered** shows what the diagram
+engine draws, including custom styles and layout rules.
+
+For a dense graph, switch to **Matrix**. The row is the starting node and
+the number above a column is the destination. Hover a cell for both names.
+Click an empty cell to connect the nodes or a filled dot to inspect a link.
 
 For a sequence, enter the message, choose **Request** or **Reply**, then
-click the sender and receiver headings. Select a message to edit or remove
-it. **Earlier** and **Later** swap adjacent message lines. They stop at
-comments and control statements.
+drag between participant headings or click them in order. Select a message
+to edit, reply or remove it. Drag it vertically to reorder it within a
+continuous run of messages. **Earlier** and **Later** swap adjacent lines.
+Moves stop at activation changes, comments and control statements.
 
 ## Work with data
 

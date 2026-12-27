@@ -1,13 +1,31 @@
 use super::*;
+mod dot;
+mod properties;
+mod sequence;
+mod surface;
 mod syntax;
+use canvas::{Board, Card, Gesture, Pick, Shape, Wire};
+use properties::{Direction, Properties};
 
+#[derive(Default)]
 struct Node {
+    inherited: Properties,
+    line: Option<Range<usize>>,
+    props: Properties,
+    kind: String,
+    position: Option<(Range<usize>, egui::Pos2)>,
+    group: String,
     id: String,
     name: String,
     span: Option<Range<usize>>,
 }
 
+#[derive(Default)]
 struct Link {
+    operator: Option<Range<usize>>,
+    activation: Option<char>,
+    range: Range<usize>,
+    props: Properties,
     from: usize,
     to: usize,
     label: String,
@@ -18,7 +36,14 @@ struct Link {
 
 pub(super) struct Graph {
     format: Format,
-    sequence: bool,
+    pub(super) sequence: bool,
+    lanes: sequence::Lanes,
+    pub(super) board: Board,
+    flow: Direction,
+    directed: bool,
+    direction: Option<Range<usize>>,
+    selected_node: Option<usize>,
+    note: Option<String>,
     end: usize,
     nodes: Vec<Node>,
     links: Vec<Link>,
@@ -37,6 +62,13 @@ impl Graph {
         let mut graph = Self {
             format,
             sequence: syntax.sequence,
+            lanes: Default::default(),
+            board: Default::default(),
+            flow: Direction::Right,
+            direction: None,
+            directed: true,
+            selected_node: None,
+            note: None,
             end: syntax.end,
             nodes: vec![],
             links: vec![],
@@ -48,14 +80,24 @@ impl Graph {
             selected: None,
             rename: String::new(),
         };
-        for (line, start, range) in statements(&source[..syntax.end]) {
-            if line.is_empty() || ["//", "%%", "#", "'"].iter().any(|p| line.starts_with(p)) {
-                continue;
+        if matches!(
+            format,
+            Format::Graphviz | Format::Blockdiag | Format::Actdiag
+        ) {
+            graph.dot(syntax.end, source)?;
+        } else {
+            for (line, start, range) in statements(&source[..syntax.end]) {
+                if line.is_empty() || ["//", "%%", "#", "'"].iter().any(|p| line.starts_with(p)) {
+                    continue;
+                }
+                graph.read_line(&syntax, line, start, range);
+                graph.enforce_limits()?;
             }
-            graph.read_line(&syntax, line, start, range);
-            if graph.nodes.len() > 64 || graph.links.len() > 256 {
-                return Err("Design view fits 64 nodes and 256 connections.".into());
-            }
+        }
+        if graph.sequence {
+            graph.lanes = sequence::Lanes::read(&graph, source);
+        } else {
+            graph.decorate(source)?;
         }
         if graph.sequence
             && format == Format::Plantuml
@@ -77,6 +119,12 @@ impl Graph {
         Ok(graph)
     }
 
+    fn enforce_limits(&self) -> Result<(), String> {
+        if self.nodes.len() > 64 || self.links.len() > 256 {
+            return Err("Design view fits 64 nodes and 256 connections.".into());
+        }
+        Ok(())
+    }
     fn index(&mut self, id: &str) -> usize {
         if let Some(i) = self.nodes.iter().position(|n| n.id == id) {
             return i;
@@ -84,7 +132,7 @@ impl Graph {
         self.nodes.push(Node {
             id: id.into(),
             name: id.into(),
-            span: None,
+            ..Default::default()
         });
         self.nodes.len() - 1
     }
@@ -97,7 +145,7 @@ impl Graph {
         range: Range<usize>,
     ) {
         let span = |m: regex::Match<'_>| start + m.start()..start + m.end();
-        self.read_nodes(syntax, line, span);
+        self.read_nodes(syntax, line, span, range.clone());
         self.read_links(syntax, line, range, span);
     }
     fn read_nodes<'a>(
@@ -105,6 +153,7 @@ impl Graph {
         syntax: &syntax::Syntax,
         line: &'a str,
         span: impl Fn(regex::Match<'a>) -> Range<usize>,
+        range: Range<usize>,
     ) {
         for captures in syntax.nodes.captures_iter(line).take(65) {
             let (id, label) = if self.format == Format::Plantuml && self.sequence {
@@ -118,6 +167,9 @@ impl Graph {
                 continue;
             }
             let i = self.index(&captures[id]);
+            if self.format != Format::Nomnoml || self.nodes[i].line.is_none() {
+                self.nodes[i].line = Some(range.clone());
+            }
             if let Some(m) = captures.get(label) {
                 self.nodes[i].name = m.as_str().into();
                 self.nodes[i].span = Some(span(m));
@@ -140,11 +192,21 @@ impl Graph {
             let to = self.index(b);
             let label = c.get(if self.sequence { 4 } else { 3 });
             self.links.push(Link {
+                operator: self.sequence.then(|| span(c.get(2).unwrap())),
+                activation: if self.sequence {
+                    c[2].chars()
+                        .last()
+                        .filter(|ch| matches!(*ch, '+' | '-') && !c[2].starts_with('<'))
+                } else {
+                    None
+                },
                 from,
                 to,
                 label: label.map_or("", |m| m.as_str()).into(),
                 reply: self.sequence && c[2].contains("--"),
-                line: Some(range),
+                line: Some(range.clone()),
+                range,
+                props: Default::default(),
                 span: label.map(span),
             });
         } else if self.sequence {
@@ -153,34 +215,39 @@ impl Graph {
                 .or_else(|| line.strip_prefix("actor "))
                 .filter(|s| identifier(s))
             {
-                self.index(id);
+                let i = self.index(id);
+                self.nodes[i].line = Some(range);
             }
         } else if line.contains("->") {
-            let names: Vec<_> = line
-                .trim_end_matches(';')
-                .split("->")
-                .map(|s| {
-                    s.trim()
-                        .trim_matches(['[', ']'])
-                        .split('|')
-                        .next()
-                        .unwrap_or("")
-                })
-                .take(65)
-                .collect();
-            if names.iter().all(|n| identifier(n)) {
-                for pair in names.windows(2) {
-                    let from = self.index(pair[0]);
-                    let to = self.index(pair[1]);
-                    self.links.push(Link {
-                        from,
-                        to,
-                        label: String::new(),
-                        reply: false,
-                        line: None,
-                        span: None,
-                    });
-                }
+            self.chain(line, range);
+        }
+    }
+    fn chain(&mut self, line: &str, range: Range<usize>) {
+        let names: Vec<_> = line
+            .trim_end_matches(';')
+            .split("->")
+            .map(|s| {
+                s.trim()
+                    .trim_matches(['[', ']'])
+                    .split('|')
+                    .next()
+                    .unwrap_or("")
+            })
+            .take(65)
+            .collect();
+        if names.iter().all(|n| identifier(n)) {
+            for pair in names.windows(2) {
+                let from = self.index(pair[0]);
+                let to = self.index(pair[1]);
+                self.links.push(Link {
+                    from,
+                    to,
+                    label: String::new(),
+                    reply: false,
+                    line: None,
+                    range: range.clone(),
+                    ..Default::default()
+                });
             }
         }
     }
@@ -192,143 +259,6 @@ fn identifier(s: &str) -> bool {
 }
 
 impl Graph {
-    pub fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette) -> Option<String> {
-        let (mut edit, labeled) = self.toolbar(ui, s, p);
-        let link = egui::ScrollArea::horizontal()
-            .id_salt("links")
-            .show(ui, |ui| {
-                if self.nodes.is_empty() {
-                    ui.label("Add a node to begin.");
-                    None
-                } else if self.sequence {
-                    self.timeline(ui, p)
-                } else {
-                    self.matrix(ui, p)
-                }
-            })
-            .inner;
-        if let Some((a, b)) = link
-            && (!labeled || plain(&self.message))
-            && self.links.len() < 256
-        {
-            edit = Some(self.connect(s, a, b));
-        }
-        ui.separator();
-        self.inspector(ui, s, p).or(edit)
-    }
-    fn toolbar(&mut self, ui: &mut Ui, s: &str, p: &AppPalette) -> (Option<String>, bool) {
-        let mut edit = None;
-        let c4 = self.format == Format::Plantuml && !self.sequence;
-        ui.horizontal_wrapped(|ui| {
-            if c4 {
-                for kind in ["Person", "System"] {
-                    ui.selectable_value(&mut self.kind, kind, kind);
-                }
-            }
-            let noun = if self.sequence { "Participant" } else { "Node" };
-            field(ui, &mut self.name, noun, 154.);
-            let valid = plain(&self.name)
-                && (self.format != Format::Nomnoml || identifier(self.name.trim()));
-            if action(
-                ui,
-                p,
-                &format!("Add {}", noun.to_lowercase()),
-                valid && self.nodes.len() < 64,
-            ) {
-                let at = if self.sequence {
-                    self.links
-                        .first()
-                        .and_then(|l| l.line.as_ref())
-                        .map_or(self.end, |r| r.start)
-                } else {
-                    self.end
-                };
-                edit = Some(insert(s, at, &self.statement(s)));
-            }
-        });
-        let labeled = self.sequence || c4 || self.format == Format::Structurizr;
-        if labeled {
-            ui.horizontal_wrapped(|ui| {
-                field(ui, &mut self.message, "Connection label", 185.);
-                if self.sequence {
-                    ui.selectable_value(&mut self.reply, false, "Request");
-                    ui.selectable_value(&mut self.reply, true, "Reply");
-                }
-                if !plain(&self.message) {
-                    ui.small("Use a plain text label.");
-                }
-            });
-        }
-        ui.separator();
-        (edit, labeled)
-    }
-    fn inspector(&mut self, ui: &mut Ui, s: &str, p: &AppPalette) -> Option<String> {
-        let mut edit = None;
-        if let Some(i) = self.selected {
-            let link = &self.links[i];
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(format!(
-                    "{} → {}",
-                    self.nodes[link.from].name, self.nodes[link.to].name
-                ));
-                if let Some(span) = &link.span {
-                    field(ui, &mut self.rename, "Label", 140.);
-                    if action(ui, p, "Apply", plain(&self.rename)) {
-                        edit = Some(replace(s, span.clone(), &self.rename));
-                    }
-                }
-                if self.sequence {
-                    for (caption, step) in [("Earlier", -1), ("Later", 1)] {
-                        if let Some(swapped) = Self::adjacent(&self.links, i, step)
-                            && ui
-                                .add(ButtonRole::Secondary.button(caption, p).compact())
-                                .clicked()
-                        {
-                            edit = Some(swap(s, swapped));
-                        }
-                    }
-                }
-                if let Some(range) = &link.line {
-                    if ui
-                        .add(ButtonRole::Destructive.button("Remove link", p).compact())
-                        .clicked()
-                    {
-                        edit = Some(replace(s, range.clone(), ""));
-                    }
-                } else {
-                    ui.small("Part of a chain. Edit in Source.");
-                }
-            });
-        }
-        ui.collapsing(
-            if self.sequence {
-                "Participant labels"
-            } else {
-                "Node labels"
-            },
-            |ui| {
-                for node in &mut self.nodes {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.monospace(&node.id);
-                        if let Some(range) = &node.span {
-                            field(ui, &mut node.name, "Label", 165.);
-                            if action(
-                                ui,
-                                p,
-                                "Apply",
-                                plain(&node.name) && s[range.clone()] != node.name,
-                            ) {
-                                edit = Some(replace(s, range.clone(), &node.name));
-                            }
-                        }
-                    });
-                }
-            },
-        );
-        ui.small("Only recognized declarations and links appear here. Preview includes the full document.");
-        edit
-    }
-
     fn select(&mut self, i: usize) {
         self.rename = self.links[i].label.clone();
         self.selected = Some(i);
@@ -337,6 +267,9 @@ impl Graph {
     // Don't reorder across activation, grouping or comment boundaries.
     fn adjacent(links: &[Link], i: usize, step: isize) -> Option<[Range<usize>; 2]> {
         let j = i.checked_add_signed(step)?;
+        if links[i].activation.is_some() || links.get(j)?.activation.is_some() {
+            return None;
+        }
         let first = links[i.min(j)].line.clone()?;
         let last = links.get(i.max(j))?.line.clone()?;
         (first.end == last.start).then_some([first, last])
@@ -418,118 +351,6 @@ impl Graph {
         }
         link
     }
-
-    fn timeline(&mut self, ui: &mut Ui, p: &AppPalette) -> Option<(usize, usize)> {
-        ui.small("Click sender then receiver to append a message. Select a message to edit.");
-        let accent = crate::hex_to_c32(&p.harmonies.base);
-        let step = 146.;
-        let width = (self.nodes.len() as f32 * step).max(280.);
-        let (r, response) = ui.allocate_exact_size(
-            vec2(width, 58. + self.links.len() as f32 * 52.),
-            Sense::click(),
-        );
-        let paint = ui.painter_at(r);
-        let fg = ui.visuals().text_color();
-        let x = |i: usize| r.left() + step * (i as f32 + 0.5);
-        let mut link = None;
-        for (i, node) in self.nodes.iter().enumerate() {
-            let center = pos2(x(i), r.top() + 20.);
-            let header = Rect::from_center_size(center, vec2(step - 10., 36.));
-            let hover = response.hover_pos().is_some_and(|pt| header.contains(pt));
-            let selected = self.start == Some(i);
-            let style = &ui.visuals().widgets;
-            paint.line_segment(
-                [center, pos2(x(i), r.bottom())],
-                style.noninteractive.bg_stroke,
-            );
-            paint.rect_filled(
-                header,
-                6.,
-                if hover || selected {
-                    ui.visuals().selection.bg_fill
-                } else {
-                    style.inactive.bg_fill
-                },
-            );
-            paint.rect_stroke(
-                header,
-                6.,
-                Stroke::new(
-                    1.5,
-                    if selected {
-                        accent
-                    } else {
-                        style.inactive.bg_stroke.color
-                    },
-                ),
-                StrokeKind::Inside,
-            );
-            paint.text(
-                center,
-                Align2::CENTER_CENTER,
-                short(&node.name, 16),
-                FontId::proportional(14.),
-                fg,
-            );
-            if hover {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if response.clicked() {
-                    if let Some(from) = self.start.take() {
-                        if from != i {
-                            link = Some((from, i));
-                        }
-                    } else {
-                        self.start = Some(i);
-                    }
-                }
-            }
-        }
-        let mut select = None;
-        for (k, e) in self.links.iter().enumerate() {
-            let y = r.top() + 80. + k as f32 * 52.;
-            let row = Rect::from_min_size(pos2(r.left(), y - 31.), vec2(width, 46.));
-            let hover = response.hover_pos().is_some_and(|pt| row.contains(pt));
-            if hover || self.selected == Some(k) {
-                paint.rect_filled(row, 5., accent.gamma_multiply(0.14));
-            }
-            e.draw(&paint, pos2(x(e.from), y), pos2(x(e.to), y), accent, fg);
-            if hover && response.clicked() {
-                select = Some(k);
-            }
-        }
-        if let Some(k) = select {
-            self.select(k);
-        }
-        link
-    }
-}
-impl Link {
-    fn draw(
-        &self,
-        paint: &egui::Painter,
-        a: egui::Pos2,
-        b: egui::Pos2,
-        accent: egui::Color32,
-        fg: egui::Color32,
-    ) {
-        let stroke = Stroke::new(2., accent);
-        if a != b {
-            let d = (b - a).normalized();
-            if self.reply {
-                paint.extend(egui::Shape::dashed_line(&[a, b - d * 10.], stroke, 6., 4.));
-            } else {
-                paint.line_segment([a, b], stroke);
-            }
-            paint.arrow(b - d * 12., d * 12., stroke);
-        }
-        paint.text(
-            a.lerp(b, 0.5) - vec2(0., 5.),
-            Align2::CENTER_BOTTOM,
-            short(&self.label, 26),
-            FontId::proportional(13.),
-            fg,
-        );
-    }
 }
 
 fn draw_cell(
@@ -569,15 +390,6 @@ fn draw_cell(
         );
     }
 }
-fn short(label: &str, count: usize) -> String {
-    let mut chars = label.chars();
-    let mut text: String = chars.by_ref().take(count).collect();
-    if chars.next().is_some() {
-        text.push('…');
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,7 +405,7 @@ mod tests {
             swap(source, Graph::adjacent(&g.links, 1, -1).unwrap()),
             "sequenceDiagram\r\n  B-->>A: Ready\r\n  A->>B: Hello\r\n  %% keep\r\n  A->>B: Again"
         );
-        assert!(Graph::parse(Graphviz, "graph {a -- b}").is_err());
+        assert!(!Graph::parse(Graphviz, "graph {a -- b}").unwrap().directed);
     }
 
     #[test]

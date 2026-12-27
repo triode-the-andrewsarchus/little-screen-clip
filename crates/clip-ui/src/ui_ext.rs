@@ -2642,3 +2642,49 @@ mod tests {
         assert_eq!(pos_3, pos_4);
     }
 }
+
+/// Choose an authored color from the supplied swatches or a transparent patch.
+pub fn swatches(ui: &mut egui::Ui, selected: &str, colors: &[&str]) -> Option<String> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for &color in colors {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(27.0), egui::Sense::click());
+            if color == "transparent" {
+                ui.painter().rect_filled(rect, 4.0, Color32::WHITE);
+                for (x, y) in [(0.0, 0.0), (1.0, 1.0)] {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(
+                            rect.min + egui::vec2(x * 13.5, y * 13.5),
+                            Vec2::splat(13.5),
+                        ),
+                        0.0,
+                        Color32::LIGHT_GRAY,
+                    );
+                }
+            } else if let Ok(value) = Color32::from_hex(color) {
+                ui.painter().rect_filled(rect, 4.0, value);
+            }
+            if selected.eq_ignore_ascii_case(color) {
+                ui.painter().rect_stroke(
+                    rect.expand(2.0),
+                    5.0,
+                    egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    response.enabled(),
+                    selected == color,
+                    color,
+                )
+            });
+            if response.on_hover_text(color).clicked() {
+                chosen = Some(color.into());
+            }
+        }
+    });
+    chosen
+}

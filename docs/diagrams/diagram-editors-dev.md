@@ -24,6 +24,14 @@ cross comments or control blocks. These indexes recognize subsets of each
 language. They do not validate an arbitrary document or promise that every
 edit is semantically compatible with its surrounding source.
 
+The working graph in `text_editor/builder/canvas` maps semantic nodes,
+rows and links into world coordinates once per source revision. Ports
+identify a node and an optional row. Picks and gestures go back to the
+format adapter. Reordering a sequence moves complete message statements
+and retains their line endings. The DOT index tracks attribute ranges,
+including read-only inherited style defaults scoped by braces. Local
+overrides never write into a default declaration.
+
 The chart index borrows JSON values and stores their byte ranges. Editing a
 data point leaves other numbers, formatting and expressions untouched.
 The XML plan uses parsed source ranges for attributes and coordinates.
@@ -51,5 +59,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `chart`, `matrix`, `plan`, `grid` and `rack`. Each exercises a complete
+  `chart`, `graph`, `matrix`, `plan`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.
