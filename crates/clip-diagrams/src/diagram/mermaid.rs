@@ -76,13 +76,17 @@ fn selection_groups(svg: &str) -> Result<String, String> {
     let mut reader = Reader::from_str(svg);
     let mut writer = Writer::new(Vec::with_capacity(svg.len()));
     let mut stack: Vec<Group> = Vec::new();
+    let mut label_prefix = String::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
     loop {
         let event = reader.read_event().map_err(|error| error.to_string())?;
         let output = label_viewport(&event, stack.last())?;
         let closed = match &event {
             Event::Start(element) | Event::Empty(element) => {
-                let info = group_info(element, &reader)?;
+                if stack.is_empty() {
+                    label_prefix = fallback_prefix(element)?;
+                }
+                let info = group_info(element, &reader, &label_prefix)?;
                 if let Some(base) = &info.selection {
                     let count = counts.entry(base.clone()).or_default();
                     let id = format!("{base}-part-{count}");
@@ -137,9 +141,28 @@ fn label_viewport<'a>(
     Ok(event.borrow())
 }
 
+/// Merman namespaces its HTML fallback groups with the root SVG's
+/// fragment-safe id. Some diagram families set their own id.
+fn fallback_prefix(root: &quick_xml::events::BytesStart<'_>) -> Result<String, String> {
+    let id = root
+        .try_get_attribute("id")
+        .map_err(|err| err.to_string())?;
+    let prefix = id
+        .as_ref()
+        .and_then(|a| std::str::from_utf8(&a.value).ok())
+        .filter(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+        })
+        .unwrap_or("merman");
+    Ok(format!("{prefix}-foreignobject-label-"))
+}
+
 fn group_info(
     element: &quick_xml::events::BytesStart<'_>,
     reader: &quick_xml::Reader<&[u8]>,
+    label_prefix: &str,
 ) -> Result<Group, String> {
     let mut info = Group::default();
     let mut kind = None;
@@ -152,7 +175,7 @@ fn group_info(
         match attribute.key.as_ref() {
             b"id" if element.name().as_ref() == b"g" => {
                 info.fallback_label = value
-                    .strip_prefix("merman-foreignobject-label-")
+                    .strip_prefix(label_prefix)
                     .is_some_and(|n| n.parse::<usize>().is_ok());
             }
             b"data-et" => kind = Some(value.into_owned()),
@@ -234,6 +257,27 @@ mod tests {
         let adapted = selection_groups(input).unwrap();
         assert!(adapted.contains(r#"style="overflow:hidden;"><text>Clip"#));
         assert!(adapted.contains(r#"style="overflow:visible;"><text>Fit"#));
+    }
+
+    #[test]
+    fn requirement_names_and_fields_keep_both_ends_of_their_outlines() {
+        let input = r#"<svg id="requirement">
+            <g id="other-foreignobject-label-1"><svg style="overflow:hidden;"><text>Clip</text></svg></g>
+            <g id="requirement-foreignobject-label-2"><svg style="overflow:hidden;"><text>Fit</text></svg></g>
+        </svg>"#;
+        let adapted = selection_groups(input).unwrap();
+        assert!(adapted.contains(r#"style="overflow:hidden;"><text>Clip"#));
+        assert!(adapted.contains(r#"style="overflow:visible;"><text>Fit"#));
+        let source = r#"requirementDiagram
+    requirement acquisition {
+        id: REQ-01
+        text: "Capture source data"
+        risk: high
+        verifymethod: test
+    }
+"#;
+        let (output, _) = svg(source).unwrap();
+        assert!(!output.contains("<clipPath"), "clipped requirement labels");
     }
 
     #[test]
