@@ -18,11 +18,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Mermaid, "Gantt", example!("build.mermaid")),
     (Mermaid, "States", example!("recorder.mermaid")),
     (Plantuml, "States", example!("recorder.puml")),
-    (
-        Mermaid,
-        "Sequence",
-        "sequenceDiagram\n    participant User\n    participant Service\n    User->>Service: Request\n",
-    ),
+    (Mermaid, "Sequence", example!("dispatch.mermaid")),
     (
         Mermaid,
         "Classes",
@@ -51,6 +47,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Plantuml, "Containers", example!("containers.puml")),
     (Structurizr, "System", example!("architecture.structurizr")),
     (Seqdiag, "Request", example!("request.seqdiag")),
+    (Seqdiag, "Nested calls", example!("orders.seqdiag")),
     (Structurizr, "Work stages", example!("stages.structurizr")),
     (Tikz, "Pipeline", example!("native-tikz.tikz")),
     (Pikchr, "Flow", example!("pipeline.pikchr")),

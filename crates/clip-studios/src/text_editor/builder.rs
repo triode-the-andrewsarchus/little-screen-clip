@@ -210,7 +210,10 @@ impl Builder {
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
                 Design::Pikchr(data) => Some(data.show(ui, source, palette, &mut self.view, frame)),
-                Design::Graph(graph) if !graph.sequence => {
+                Design::Graph(graph) if graph.sequence => {
+                    Some(graph.sequence_surface(ui, source, palette, &mut self.view))
+                }
+                Design::Graph(graph) => {
                     Some(graph.surface(ui, source, palette, &mut self.view, frame))
                 }
                 Design::Grid(grid) => {
@@ -253,7 +256,7 @@ impl Builder {
                     Some(Ok(Design::Chart(chart))) => {
                         chart.show(ui, source, palette, &mut self.chart_cursor)
                     }
-                    Some(Ok(Design::Graph(graph))) => graph.show(ui, source, palette),
+                    Some(Ok(Design::Graph(_))) => unreachable!(),
                     Some(Ok(Design::Slots(slots))) => slots.show(ui, source, palette),
                 };
             });
@@ -389,7 +392,9 @@ impl Builder {
                         | Format::Structurizr
                         | Format::Lini
                         | Format::Plantuml
-                ) && !sequence(format, s));
+                        | Format::Seqdiag
+                )
+                || sequence(format, s));
         let layout = StudioPanelLayout {
             right: !self.full,
             right_width: ui.available_width() * if graph { 0.32 } else { 0.42 },
@@ -438,6 +443,7 @@ impl Builder {
                 match design {
                     Design::Drawing(data) => data.properties(ui, &mut panel),
                     Design::Pikchr(data) => data.properties(ui, &mut panel),
+                    Design::Graph(g) if g.sequence => g.sequence_inspector(ui, panel),
                     Design::Graph(g) => g.properties(ui, panel),
                     Design::Schema(d) => d.properties(ui, panel),
                     Design::Layout(plan) => plan.properties(ui, s, palette, panel.reveal),

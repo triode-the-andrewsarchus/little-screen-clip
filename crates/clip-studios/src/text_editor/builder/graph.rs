@@ -48,7 +48,7 @@ pub(super) struct Graph {
     regions: Option<Box<block::Regions>>,
     picture: Option<Box<tikz::Picture>>,
     pub(super) sequence: bool,
-    lanes: sequence::Lanes,
+    lanes: Box<sequence::Lanes>,
     pub(super) board: Board,
     flow: Direction,
     directed: bool,
@@ -98,49 +98,40 @@ impl Graph {
             Format::Blockdiag | Format::Actdiag => block::parse(format, source),
             Format::D2 => d2::parse(source),
             Format::Tikz => tikz::parse(source),
-            _ => Self::from_statements(format, source),
+            Format::Seqdiag => sequence::seqdiag::parse(source),
+            Format::Plantuml | Format::Mermaid if super::sequence(format, source) => {
+                sequence::notation::parse(format, source)
+            }
+            Format::Graphviz => {
+                let end = source.rfind('}').ok_or("No closing brace.")?;
+                let mut graph = Self::blank(format, false, end);
+                graph.dot(end, source)?;
+                graph.decorate(source)?;
+                Ok(graph)
+            }
+            Format::Lini => Self::lini(source),
+            _ => Err("This diagram family uses Source and Rendered.".to_owned()),
         }
     }
 
-    fn from_statements(format: Format, source: &str) -> Result<Self, String> {
-        let syntax = syntax::Syntax::new(format, source)?;
-        let mut graph = Self::blank(format, syntax.sequence, syntax.end);
-        if format == Format::Graphviz {
-            graph.dot(syntax.end, source)?;
-        } else {
-            for (line, start, range) in statements(&source[..syntax.end]) {
-                if line.is_empty() || ["//", "%%", "#", "'"].iter().any(|p| line.starts_with(p)) {
-                    continue;
-                }
-                graph.read_line(&syntax, line, start, range);
-                graph.enforce_limits()?;
+    fn lini(source: &str) -> Result<Self, String> {
+        let mut graph = Self::blank(Format::Lini, false, source.len());
+        let node = regex::Regex::new(r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#).unwrap();
+        for (line, start, range) in statements(source) {
+            if let Some(c) = node.captures(line) {
+                let i = graph.index(&c[1]);
+                let m = c.get(2).unwrap();
+                graph.nodes[i].line = Some(range);
+                graph.nodes[i].name = m.as_str().into();
+                graph.nodes[i].span = Some(start + m.start()..start + m.end());
+            } else if line.contains("->") {
+                graph.chain(line, range);
             }
+            graph.enforce_limits()?;
         }
-        if graph.sequence {
-            graph.lanes = sequence::Lanes::read(&graph, source);
-        } else {
-            graph.decorate(source)?;
-        }
-        if graph.sequence
-            && format == Format::Plantuml
-            && source.lines().any(|l| {
-                [
-                    "class ",
-                    "object ",
-                    "component ",
-                    "usecase ",
-                    "state ",
-                    "interface ",
-                ]
-                .iter()
-                .any(|p| l.trim().starts_with(p))
-            })
-        {
-            return Err("This PlantUML drawing uses a different family. The sequence editor works with participants and messages.".into());
-        }
+        graph.decorate(source)?;
         Ok(graph)
     }
-
     fn enforce_limits(&self) -> Result<(), String> {
         if self.nodes.len() > 64 || self.links.len() > 256 {
             return Err("Design view fits 64 nodes and 256 connections.".into());
@@ -159,84 +150,6 @@ impl Graph {
         self.nodes.len() - 1
     }
 
-    fn read_line(
-        &mut self,
-        syntax: &syntax::Syntax,
-        line: &str,
-        start: usize,
-        range: Range<usize>,
-    ) {
-        let span = |m: regex::Match<'_>| start + m.start()..start + m.end();
-        self.read_nodes(syntax, line, span, range.clone());
-        self.read_links(syntax, line, range, span);
-    }
-    fn read_nodes<'a>(
-        &mut self,
-        syntax: &syntax::Syntax,
-        line: &'a str,
-        span: impl Fn(regex::Match<'a>) -> Range<usize>,
-        range: Range<usize>,
-    ) {
-        for captures in syntax.nodes.captures_iter(line).take(65) {
-            let (id, label) = if self.format == Format::Plantuml && self.sequence {
-                (2, 1)
-            } else {
-                (1, 2)
-            };
-            let i = self.index(&captures[id]);
-            self.nodes[i].line = Some(range.clone());
-            if let Some(m) = captures.get(label) {
-                self.nodes[i].name = m.as_str().into();
-                self.nodes[i].span = Some(span(m));
-            }
-        }
-    }
-    fn read_links<'a>(
-        &mut self,
-        syntax: &syntax::Syntax,
-        line: &'a str,
-        range: Range<usize>,
-        span: impl Fn(regex::Match<'a>) -> Range<usize>,
-    ) {
-        if let Some(c) = syntax.link.captures(line) {
-            let (mut a, mut b) = (&c[1], &c[if self.sequence { 3 } else { 2 }]);
-            if self.sequence && c[2].starts_with('<') {
-                std::mem::swap(&mut a, &mut b)
-            }
-            let from = self.index(a);
-            let to = self.index(b);
-            let label = c.get(if self.sequence { 4 } else { 3 });
-            self.links.push(Link {
-                operator: self.sequence.then(|| span(c.get(2).unwrap())),
-                activation: if self.sequence {
-                    c[2].chars()
-                        .last()
-                        .filter(|ch| matches!(*ch, '+' | '-') && !c[2].starts_with('<'))
-                } else {
-                    None
-                },
-                from,
-                to,
-                label: label.map_or("", |m| m.as_str()).into(),
-                reply: self.sequence && c[2].contains("--"),
-                line: Some(range.clone()),
-                range,
-                span: label.map(span),
-                ..Default::default()
-            });
-        } else if self.sequence {
-            if let Some(id) = line
-                .strip_prefix("participant ")
-                .or_else(|| line.strip_prefix("actor "))
-                .filter(|s| identifier(s))
-            {
-                let i = self.index(id);
-                self.nodes[i].line = Some(range);
-            }
-        } else if line.contains("->") {
-            self.chain(line, range);
-        }
-    }
     fn chain(&mut self, line: &str, range: Range<usize>) {
         let names: Vec<_> = line
             .trim_end_matches(';')
@@ -259,7 +172,7 @@ impl Graph {
                     to,
                     label: String::new(),
                     reply: false,
-                    line: None,
+                    line: (names.len() == 2).then(|| range.clone()),
                     range: range.clone(),
                     ..Default::default()
                 });

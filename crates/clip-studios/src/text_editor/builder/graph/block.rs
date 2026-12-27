@@ -190,7 +190,13 @@ pub(super) fn properties(s: &str, e: &Entry, edge: bool) -> Properties {
     }
 }
 
-fn declaration(s: &str, node: &mut Node, e: &Entry, mut props: Properties, shared: bool) {
+pub(super) fn declaration(
+    s: &str,
+    node: &mut Node,
+    e: &Entry,
+    mut props: Properties,
+    shared: bool,
+) {
     if node.line.is_some() && e.append.is_none() {
         return;
     }

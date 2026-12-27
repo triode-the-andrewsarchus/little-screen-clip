@@ -23,12 +23,6 @@ pub(super) struct Proposal {
     region: Option<layout::Region>,
     job: Option<EditTask>,
 }
-fn validate_render(f: Format) -> bool {
-    matches!(
-        f,
-        Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
-    )
-}
 impl Proposal {
     fn reindex(&mut self) {
         self.job.get_or_insert_with(|| {
@@ -50,7 +44,8 @@ impl Proposal {
                     if let (Some(part), Design::Layout(book)) = (region, &mut model) {
                         part.verify(book)?;
                     }
-                    let pixels = validate_render(format)
+                    let pixels = model
+                        .validate_render(format)
                         .then(|| Pixels::render(format, &source, None, cancelled))
                         .transpose()?;
                     Ok(Checked {
@@ -65,6 +60,12 @@ impl Proposal {
 }
 
 impl Design {
+    fn validate_render(&self, format: Format) -> bool {
+        matches!(
+            format,
+            Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
+        ) || matches!(self,Self::Graph(g) if g.sequence)
+    }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {
         Task::start(
             BackgroundJobs::global(),
@@ -78,14 +79,14 @@ impl Builder {
     /// Structured editors reparse a proposal off the UI thread before
     /// it can replace the current document or enter the undo history.
     pub(super) fn needs_validation(&self, format: Format) -> bool {
-        validate_render(format)
+        let Some(Ok(design)) = &self.design else {
+            return false;
+        };
+        design.validate_render(format)
             || format == Format::D2
             || matches!(
-                self.design,
-                Some(Ok(Design::Drawing(_)
-                    | Design::Schema(_)
-                    | Design::Chart(_)
-                    | Design::Layout(_)))
+                design,
+                Design::Drawing(_) | Design::Schema(_) | Design::Chart(_) | Design::Layout(_)
             )
     }
 

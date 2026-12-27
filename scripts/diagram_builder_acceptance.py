@@ -281,6 +281,50 @@ def d2(session, source):
     return source + b'desktop.browser -> store: "Lookup" { style.stroke-dash: 4 }\n'
 
 
+def seq_return(session, source):
+    session.click(571, 459)
+    session.observe("return", ["Return", "Apply"])
+    replace_field(session, 878, 264, "Read from disk")
+    session.key("Return")
+    return source.replace(b'return="Hit"', b'return="Read from disk"')
+
+
+def seq_order(session, source):
+    session.click(428, 206)
+    drag(session, (714, 298), (240, 294))
+    return source.replace(b'  browser [', b'  cache;\n  browser [').replace(
+        b'  browser ->', b'  service;\n  browser ->')
+
+
+def seq_loop(session, source):
+    session.click(554, 418)
+    session.click(1012, 205)
+    session.observe("range", ["Through", "Condition"])
+    session.click(978, 242)
+    session.click(942, 316)
+    replace_field(session, 882, 274, "Cold start")
+    session.click(1001, 276)
+    first = source.index(b"  service ->")
+    end = source.index(b"  browser <--")
+    body = b"".join(b"  " + line for line in source[first:end].splitlines(keepends=True))
+    return source[:first] + b'  loop "Cold start" {\n' + body + b"  }\n" + source[end:]
+
+
+def seq_branch(session, source):
+    session.click(476, 547)
+    session.observe("branch", ["Fragment", "invalid"])
+    replace_field(session, 882, 264, "missing file")
+    session.key("Return")
+    return source.replace(b"else invalid", b"else missing file")
+
+
+def seq_plantuml(session, source):
+    session.click(308, 291)
+    session.observe("actor", ["Browser", "Add note"])
+    session.click(927, 278)
+    return source.replace(b"participant Browser", b"participant Browser #b2f2bb")
+
+
 def lane(session, source):
     session.click(480, 207)
     drag(session, (571, 504), (344, 497))
@@ -367,6 +411,11 @@ CASES = {
     "columns": ("tables.d2", ["Posts", "Users"], columns),
     "chain": ("pipeline.gv", ["Matrix", "Native renderer"], chain),
     "d2": ("portal.d2", ["New link", "Matrix"], d2),
+    "seq-return": ("orders.seqdiag", ["Participant", "HTML"], seq_return),
+    "seq-order": ("request.seqdiag", ["Participant", "cache"], seq_order),
+    "seq-loop": ("request.seqdiag", ["Participant", "cache"], seq_loop),
+    "seq-branch": ("dispatch.mermaid", ["Participant", "Actor"], seq_branch),
+    "seq-plantuml": ("sequence.puml", ["Participant", "Browser"], seq_plantuml),
     "lane": ("review.actdiag", ["Matrix", "Author"], lane),
     "lane-order": ("review.actdiag", ["Matrix", "Author"], lane_order),
     "block": ("pipeline.blockdiag", ["Matrix", "Validation"], block),

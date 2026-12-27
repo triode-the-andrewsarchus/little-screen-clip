@@ -113,7 +113,7 @@ pub(super) struct Properties {
 }
 
 impl Properties {
-    fn set(
+    pub(super) fn set(
         &self,
         source: &str,
         span: &Option<Range<usize>>,

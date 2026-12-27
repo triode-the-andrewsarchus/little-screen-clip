@@ -9,6 +9,7 @@ use egui::Key;
 impl Graph {
     pub(in crate::text_editor::builder) fn cancel(&mut self) {
         self.board.cancel();
+        self.lanes.drag = None;
         if let Some(pic) = &mut self.picture {
             pic.cancel();
         }

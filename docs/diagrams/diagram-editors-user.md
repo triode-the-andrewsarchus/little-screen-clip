@@ -48,7 +48,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
 | Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
 | C4 with PlantUML `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has class, state, component and use-case editors. |
+| SeqDiag `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has class, state, component and use-case editors. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
@@ -94,11 +94,29 @@ For a dense graph, switch to **Matrix**. The row is the starting node and
 the number above a column is the destination. Hover a cell for both names.
 Click an empty cell to connect the nodes or a filled dot to inspect a link.
 
-For a sequence, enter the message, choose **Request** or **Reply**, then
-drag between participant headings or click them in order. Select a message
-to edit, reply or remove it. Drag it vertically to reorder it within a
-continuous run of messages. **Earlier** and **Later** swap adjacent lines.
-Moves stop at activation changes, comments and control statements.
+### Build a sequence
+
+Open [Request](../examples/diagrams/request.seqdiag) or
+[Browser and renderer](../examples/diagrams/sequence.puml). Enter the
+message, choose **Request** or **Reply**, then drag between participant
+headings or click them in order. **Order** changes that gesture to moving
+columns. It works with ungrouped participants and consecutive declarations.
+Headers stay visible as you scroll. Click an outline entry to reveal it.
+
+Select a message to change the sender, receiver, text or arrow style.
+Use **Insert reply** for a response immediately below the selected arrow.
+Drag a message vertically to move it within a continuous run, or use
+**Earlier** and **Later**. Moves stop at activation changes, comments
+and control statements. Select **Wrap**, choose the last message in
+**Through**, type the condition and choose **Loop** or **Alt**.
+
+In [Nested calls](../examples/diagrams/orders.seqdiag), select **Hit**
+and change just the return value. **Call + return** creates another pair.
+A simple pair can be removed together. Use **Source** to restructure
+a nested call or chain. Select a participant for **New group**. Click the
+heading above a group to rename or color it, add an ungrouped participant,
+or keep its participants with **Ungroup**. Groups with custom properties
+need to be ungrouped in Source.
 
 ### Assign tasks and group steps
 

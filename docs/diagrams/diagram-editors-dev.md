@@ -43,6 +43,17 @@ into rows and remaps both ends of existing links. Arrow operators have
 separate ranges on a chain. Captions and styles have statement scope.
 The inspector only offers removal for independent statements.
 
+The sequence timeline indexes participant references separately from
+visible events. Mermaid and PlantUML track explicit activation markers.
+SeqDiag visits forward calls before nested blocks and reverse messages
+on the way out. A single statement can produce several visible arrows.
+Only independent lines have movement ranges. A paired return writes to
+the return option while the request writes to the label option. Changing
+implicit column order materializes the participant declarations in one
+edit. Grouped participants retain the native column order. Notes, control
+bands, messages and sticky headers share the same scroll and hit geometry.
+The worker validates the resulting draft against its native renderer.
+
 The BlockDiag family uses a bounded statement and block index. Each
 heading, option, assignment and node reference retains the original
 UTF-8 range. BlockDiag and ActDiag track the statement that establishes

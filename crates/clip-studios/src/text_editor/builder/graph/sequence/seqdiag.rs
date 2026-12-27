@@ -1,0 +1,309 @@
+//! Ordered walk of the bundled SeqDiag grammar. Forward arrows enter a
+//! statement in source order, reverse arrows leave it in reverse order.
+use super::*;
+use blocks::{Document, Entry, content, value};
+
+struct Index<'a> {
+    s: &'a str,
+    doc: &'a Document,
+    graph: Graph,
+    signals: Vec<(usize, usize, bool)>,
+}
+
+type Sent = (Link, Message, bool);
+
+pub(in crate::text_editor::builder::graph) fn parse(s: &str) -> Result<Graph, String> {
+    let doc = Document::read(s)?;
+    let mut index = Index {
+        graph: Graph::blank(Format::Seqdiag, true, doc.sections[0].body.end),
+        s,
+        doc: &doc,
+        signals: vec![],
+    };
+    index.visit(0)?;
+    let mut g = index.graph;
+    if let Some(first) = g.links.first() {
+        let source = if first
+            .operator
+            .as_ref()
+            .is_some_and(|r| s[r.clone()].starts_with('<'))
+        {
+            first.to
+        } else {
+            first.from
+        };
+        index.signals.insert(0, (0, source, true));
+    }
+    if doc
+        .property(s, 0, "activation")
+        .is_some_and(|r| matches!(value(s, r), "none" | "off" | "false"))
+    {
+        index.signals.clear();
+    }
+    g.finish_timeline(index.signals);
+    g.lanes.index = Some(doc);
+    Ok(g)
+}
+
+impl Index<'_> {
+    fn visit(&mut self, owner: usize) -> Result<(), String> {
+        let entries = self
+            .doc
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.owner == owner)
+            .map(|(i, e)| (e.span.start, i, false));
+        let sections = self
+            .doc
+            .sections
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, sec)| sec.parent == owner)
+            .map(|(i, sec)| (sec.heading.span.start, i, true));
+        let mut items: Vec<_> = entries.chain(sections).collect();
+        items.sort_by_key(|item| item.0);
+        for (_, i, nested) in items {
+            if nested {
+                self.section(i)?;
+            } else {
+                self.entry(&self.doc.entries[i])?;
+            }
+            self.graph.enforce_limits()?;
+            if self.graph.lanes.events.len() > 512 {
+                return Err("Design view fits 512 timeline rows.".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn section(&mut self, i: usize) -> Result<(), String> {
+        let sec = &self.doc.sections[i];
+        let header = &sec.heading;
+        let label = self
+            .doc
+            .property(self.s, i, "label")
+            .or_else(|| header.terms.get(1).cloned());
+        let text = label.as_ref().map_or("", |r| value(self.s, r.clone()));
+        match header.term(self.s, 0) {
+            Some("group") => {
+                let title = if text.is_empty() { "Group" } else { text };
+                self.graph.lanes.teams.push(Team {
+                    section: i,
+                    name: title.into(),
+                    color: self.doc.property(self.s, i, "color"),
+                    members: vec![],
+                });
+                self.visit(i)?;
+            }
+            Some(kind @ ("loop" | "alt")) => {
+                self.graph.lanes.band(Band {
+                    kind: BandKind::Begin,
+                    title: format!("{kind}   {text}"),
+                    body: label.map(|r| content(self.s, r)),
+                    range: header.span.clone(),
+                    line: None,
+                });
+                self.visit(i)?;
+                self.graph.lanes.band(Band {
+                    kind: BandKind::End,
+                    title: kind.to_owned(),
+                    body: None,
+                    range: sec.body.end..sec.body.end + 1,
+                    line: None,
+                });
+            }
+            _ => self.chain(header, Some(i))?,
+        }
+        Ok(())
+    }
+
+    fn entry(&mut self, e: &Entry) -> Result<(), String> {
+        let Some(word) = e.term(self.s, 0) else {
+            return Ok(());
+        };
+        if e.assignment(self.s).is_some() || word == "class" {
+            return Ok(());
+        }
+        if word == "plugin" {
+            return Err("Plugins are disabled in local previews.".to_owned());
+        }
+        if word.len() >= 6 && (word.starts_with("===") || word.starts_with("...")) {
+            let body = trimmed(self.s, e.span.start + 3..e.span.end - 3);
+            self.graph.lanes.band(Band {
+                kind: BandKind::Divider,
+                title: self.s[body.clone()].into(),
+                range: e.span.clone(),
+                body: Some(body),
+                line: Some(e.removable(self.s)),
+            });
+        } else if e.terms.len() == 1 || e.term(self.s, 1) == Some(",") {
+            self.declare(e)?;
+        } else {
+            self.chain(e, None)?;
+        }
+        Ok(())
+    }
+
+    fn participant(&mut self, r: Range<usize>) -> Result<usize, String> {
+        let i = self.graph.index(&self.s[r.clone()]);
+        self.graph.enforce_limits()?;
+        let node = &mut self.graph.nodes[i];
+        if node.span.is_none() {
+            node.name = value(self.s, r).into();
+        }
+        Ok(i)
+    }
+
+    fn declare(&mut self, e: &Entry) -> Result<(), String> {
+        let group = self.doc.sections[e.owner].heading.term(self.s, 0) == Some("group");
+        let style = block::properties(self.s, e, false);
+        let active = flag(self.s, e, "activated");
+        for r in e.terms.iter().step_by(2) {
+            let i = self.participant(r.clone())?;
+            block::declaration(
+                self.s,
+                &mut self.graph.nodes[i],
+                e,
+                style.clone(),
+                e.terms.len() > 1,
+            );
+            if group && let Some(team) = self.graph.lanes.teams.last_mut() {
+                team.members.push(i);
+            }
+            if active {
+                self.signals.push((0, i, true));
+            }
+        }
+        Ok(())
+    }
+
+    fn chain(&mut self, e: &Entry, section: Option<usize>) -> Result<(), String> {
+        if e.terms.len() < 3 || e.terms.len().is_multiple_of(2) {
+            return Err("Check both ends of this message.".into());
+        }
+        let mut pending = vec![];
+        let mut from = self.participant(e.terms[0].clone())?;
+        for pos in (1..e.terms.len()).step_by(2) {
+            let token = &self.s[e.terms[pos].clone()];
+            if !matches!(
+                token,
+                "->" | "->>" | "-->" | "-->>" | "<-" | "<<-" | "<--" | "<<--" | "=>"
+            ) {
+                return Err("Use Source to edit this SeqDiag statement.".into());
+            }
+            let to = self.participant(e.terms[pos + 1].clone())?;
+            let arrow = ArrowPart {
+                entry: e,
+                pos,
+                from,
+                to,
+                scoped: section.is_some(),
+            };
+            if !token.starts_with('<') {
+                self.send(arrow.build(self.s, false));
+            }
+            if token.starts_with('<') || token == "=>" {
+                pending.push(arrow.build(self.s, true));
+            }
+            if self.graph.links.len() + pending.len() > 256 {
+                return Err("Design view fits 256 messages.".into());
+            }
+            from = to;
+        }
+        if let Some(k) = section {
+            self.visit(k)?;
+        }
+        for message in pending.into_iter().rev() {
+            self.send(message);
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, (edge, message, active): Sent) {
+        let lanes = &mut self.graph.lanes;
+        let row = lanes.events.len();
+        if active {
+            let back = message.kind == Delivery::Return
+                || edge
+                    .operator
+                    .as_ref()
+                    .is_some_and(|r| self.s[r.clone()].starts_with('<'));
+            self.signals.push(if back {
+                (row + 1, edge.from, false)
+            } else {
+                (row, edge.to, true)
+            });
+        }
+        self.graph.links.push(edge);
+        lanes.message(message);
+    }
+}
+
+struct ArrowPart<'a> {
+    entry: &'a Entry,
+    pos: usize,
+    from: usize,
+    to: usize,
+    scoped: bool,
+}
+
+impl ArrowPart<'_> {
+    fn build(&self, s: &str, reverse: bool) -> Sent {
+        let e = self.entry;
+        let op = e.terms[self.pos].clone();
+        let token = &s[op.clone()];
+        let paired = token == "=>";
+        let grouped = self.scoped || e.terms.len() > 3;
+        let mut props = block::properties(s, e, true);
+        let returning = paired && reverse;
+        if returning {
+            props.label = e.option(s, "return");
+        }
+        let span = props.label.clone().map(|r| content(s, r));
+        let label = span.as_ref().map_or("", |r| &s[r.clone()]).to_owned();
+        let mut ends = [e.terms[self.pos - 1].clone(), e.terms[self.pos + 1].clone()];
+        let (from, to) = if reverse {
+            ends.swap(0, 1);
+            (self.to, self.from)
+        } else {
+            (self.from, self.to)
+        };
+        let reply = returning || token.contains("--") || props.dashed(s);
+        let kind = match (returning, paired, grouped) {
+            (true, ..) => Delivery::Return,
+            (_, true, _) => Delivery::Call,
+            (_, _, true) => Delivery::Grouped,
+            _ => Delivery::Plain,
+        };
+        let edge = Link {
+            from,
+            to,
+            range: e.span.clone(),
+            props,
+            reply,
+            label,
+            span,
+            operator: Some(op),
+            line: (kind == Delivery::Plain).then(|| e.removable(s)),
+            ..Default::default()
+        };
+        let message = Message {
+            ends: (!grouped).then_some(ends),
+            kind,
+            asynchronous: token.contains(">>") || token.contains("<<"),
+            note: (!returning)
+                .then(|| e.option(s, "note").or_else(|| e.option(s, "rightnote")))
+                .flatten(),
+        };
+        let active = (from != to || paired) && !flag(s, e, "failed") && !flag(s, e, "noactivate");
+        (edge, message, active)
+    }
+}
+fn flag(s: &str, e: &Entry, name: &str) -> bool {
+    e.options
+        .iter()
+        .enumerate()
+        .any(|(i, r)| (i == 0 || &s[e.options[i - 1].clone()] == ",") && &s[r.clone()] == name)
+}

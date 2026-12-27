@@ -1,56 +1,6 @@
-//! Recognize complete, independent declarations only. All spans are byte
-//! offsets into the captured source, including indentation and CRLF for removal.
+//! Source spelling for node and connection creation.
 use super::*;
 use Format::*;
-use regex::Regex;
-
-pub(super) struct Syntax {
-    pub nodes: Regex,
-    pub link: Regex,
-    pub sequence: bool,
-    pub end: usize,
-}
-
-impl Syntax {
-    pub fn new(f: Format, s: &str) -> Result<Self, String> {
-        let sequence = sequence(f, s);
-        let end = match f {
-            Graphviz | Seqdiag => s.rfind('}'),
-            Plantuml => s.rfind("@enduml"),
-            _ => Some(s.len()),
-        }
-        .ok_or("Could not locate a single insertion point in this document.")?;
-        Ok(Self {
-            nodes: Regex::new(node_pattern(f)?).unwrap(),
-            link: Regex::new(if sequence {
-                message_pattern(f)
-            } else {
-                r"^([\w-]+?)\s*->\s*([\w-]+);?$"
-            })
-            .unwrap(),
-            sequence,
-            end,
-        })
-    }
-}
-
-fn node_pattern(f: Format) -> Result<&'static str, String> {
-    Ok(match f {
-        Graphviz | Seqdiag => r#"^(\w+)\s*\[\s*label\s*=\s*"([^"]*)"[^\]]*\]\s*;?$"#,
-        Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
-        Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
-        Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
-        _ => return Err("Unsupported diagram".into()),
-    })
-}
-fn message_pattern(f: Format) -> &'static str {
-    match f {
-        Mermaid => r"^([\w]+)\s*(--?>>?[+-]?)\s*([\w]+)\s*:\s*([^;]+)$",
-        Plantuml => r"^(\w+)\s*(--?>>?|<<--?|<--?)\s*(\w+)\s*:\s*(.+)$",
-        Seqdiag => r#"^(\w+)\s*(--?>|<--?)\s*(\w+)\s*\[label\s*=\s*"([^"]*)"\];$"#,
-        _ => unreachable!(),
-    }
-}
 impl Graph {
     pub(super) fn statement(&self, source: &str) -> String {
         let name = self.name.trim();

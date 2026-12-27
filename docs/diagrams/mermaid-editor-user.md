@@ -37,8 +37,14 @@ message. Select a participant to rename it or add a note.
 
 Click a message to relabel it, change the line style, insert a reply or
 remove it. Drag a message up or down to reorder it within a block.
-Activation changes, comments and grouping statements stop a move. Inspect
-the rendered preview for notes, loops and the rest of the document.
+Activation changes, comments and grouping statements stop a move. Use
+**Order** to drag participant columns instead of sending a message.
+
+Try [the local preview sequence](../examples/diagrams/dispatch.mermaid).
+Select **else invalid** to edit the branch condition, or select the note
+to edit its text. On a simple message, choose **Wrap**, set the last
+message and condition, then choose **Loop** or **Alt**. The outline
+jumps to the selected message and the headers stay visible as you scroll.
 
 ## Classes and entities
 
