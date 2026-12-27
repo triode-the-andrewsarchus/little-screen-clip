@@ -1,5 +1,6 @@
 //! Fixed procfs reports, decoded only by the disposable system helper.
 //! No process payloads, sysctls, arbitrary filenames or cross-mount projections.
+pub(super) mod block;
 pub(super) mod scheduler;
 use super::{
     Document, Relation, attributes, collector,
@@ -28,6 +29,8 @@ const INDEX: &[(&str, &str)] = &[
 
 const EXTRA: &[(&str, &str)] = &[
     ("/proc/stat", "CPU activity"),
+    (block::IO, "Disk activity"),
+    (block::PARTITIONS, "Disk and partition sizes"),
     ("/proc/uptime", "System uptime"),
 ];
 
@@ -146,6 +149,8 @@ impl Document {
             Some("/proc/pressure") => {
                 "Time with at least one stalled task · 10-second average".into()
             }
+            Some(block::IO) => "Disk reads and writes · devices and partitions overlap".into(),
+            Some(block::PARTITIONS) => "Disk and partition sizes · capacity, not free space".into(),
             Some("/proc/uptime") => "Time since boot · includes time asleep".into(),
             Some("/proc/stat") => format!(
                 "CPU activity · {}",
@@ -176,6 +181,12 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            block::IO => {
+                "Rows can overlap. Throughput needs two observations of the same registered device. A dash means no comparable interval."
+            }
+            block::PARTITIONS => {
+                "Sizes use 1,024-byte blocks. Devices, partitions and logical layers can overlap. Open a device for its layout."
+            }
             "/proc/stat" => {
                 "Busy includes user, kernel and interrupt time. I/O wait is approximate. Reset counters leave a gap."
             }
@@ -201,6 +212,7 @@ impl Document {
 /// Derives rates only between accepted readings of a single object lifetime.
 pub(super) fn interval(doc: &mut Document, old: &Document) {
     if doc.kind != PROC
+        || doc.path != old.path
         || doc.generation == 0
         || doc.generation != old.generation
         || !doc.namespace.known()
@@ -211,7 +223,11 @@ pub(super) fn interval(doc: &mut Document, old: &Document) {
     {
         return;
     }
-    if doc.path == Path::new("/proc/stat") && old.path == doc.path {
+    if doc.path == Path::new(block::IO) {
+        block::interval(doc, old);
+        return;
+    }
+    if doc.path == Path::new("/proc/stat") {
         if doc
             .observed_ms
             .checked_sub(old.observed_ms)
@@ -244,7 +260,12 @@ pub(super) fn collect(document: &mut Document) -> bool {
     };
     document.title = title.into();
     match read_report(&document.path, document.interface_context) {
-        Ok(facts) => document.facts.extend(facts),
+        Ok(facts) => {
+            document.facts.extend(facts);
+            if matches!(path, block::IO | block::PARTITIONS) {
+                block::link(document);
+            }
+        }
         Err(error) => document
             .facts
             .push(Fact::failure(title, path.into(), error)),
@@ -374,7 +395,7 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
             "Report mount or identity changed",
         ));
     }
-    let limit = if matches!(path, "/proc/stat") {
+    let limit = if matches!(path, "/proc/stat" | block::IO | block::PARTITIONS) {
         TABLE_LIMIT
     } else {
         MAX_BYTES
@@ -418,6 +439,7 @@ fn bounded_report(path: &str, file: impl Read, limit: u64) -> io::Result<Vec<Fac
 
 fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     match path {
+        block::IO | block::PARTITIONS => block::decode(path, text),
         "/proc/stat" => scheduler::decode(text),
         "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
@@ -734,6 +756,18 @@ mod overview_tests {
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
         for (path, text, caption, query) in [
             (
+                block::IO,
+                "8 0 sda 2 3 10 1 5 2 30 4 3 12 17\n8 1 sda1 2 3 50 1 5 2 10 4 2 12 17\n",
+                "Inspect Most read",
+                "sda1 · 8:1",
+            ),
+            (
+                block::PARTITIONS,
+                "major minor #blocks name\n8 0 512 vol\n8 1 16 vol1\n",
+                "Inspect Largest row",
+                "vol · 8:0",
+            ),
+            (
                 "/proc/meminfo",
                 "MemAvailable: 1000 kB\nMemTotal: 2048 kB\nSwapFree: 0 kB\nSwapTotal: 0 kB\nDirty: 16 kB\n",
                 "Inspect Dirty pages",
@@ -764,7 +798,7 @@ mod overview_tests {
             doc.stamp_fact_generations();
             let history = overview::Comparison::start(&doc);
             assert!(doc.panoramic());
-            for width in [286., 705., 1100.] {
+            for width in [286., 705., 745., 1100.] {
                 let mut h = Harness::builder()
                     .with_size(egui::vec2(width, 1400.))
                     .build_ui_state(
@@ -780,6 +814,20 @@ mod overview_tests {
                         overview::Focus::default(),
                     );
                 h.run();
+                if path == block::IO {
+                    assert!(
+                        h.get_by_label("sda1 · 8:1").rect().top()
+                            < h.get_by_label("sda · 8:0").rect().top()
+                    );
+                    h.get_by_label("Busiest first").click();
+                    h.run();
+                    let a = h.get_by_label("sda · 8:0").rect();
+                    let b = h.get_by_label("sda1 · 8:1").rect();
+                    assert!(a.top() < b.top());
+                    if width >= 745. {
+                        assert!(b.top() - a.top() < 45., "wrapped disk row at {width}");
+                    }
+                }
                 h.get_by_label_contains(caption).click();
                 h.run();
                 assert_eq!(h.state().query, query);

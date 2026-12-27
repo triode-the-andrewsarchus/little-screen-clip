@@ -57,11 +57,39 @@ pub enum Value {
         verified: bool,
     },
     CpuTime(Box<CpuTime>),
+    Block(Box<BlockRecord>),
     Selection {
         selected: Option<String>,
         available: Vec<String>,
     },
 }
+/// A single row from the kernel block reports. Whole devices and partitions
+/// can cover the same storage. Never add the rows to produce a system total.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlockRecord {
+    pub(crate) device: (u32, u32),
+    pub(crate) name: String,
+    pub(crate) metric: BlockMetric,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum BlockMetric {
+    Capacity(u64),
+    Io(IoSample),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct IoSample {
+    pub reads: u64,
+    pub read_bytes: u64,
+    pub writes: u64,
+    pub written_bytes: u64,
+    pub pending: u64,
+    pub sample_ms: u64,
+    #[serde(skip)]
+    pub per_second: Option<(u64, u64)>,
+}
+
 /// The first eight CPU columns in procfs order, before any rounding.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CpuTime {

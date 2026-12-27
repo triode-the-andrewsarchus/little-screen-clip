@@ -1,6 +1,8 @@
 //! Overview links are sourced from the same verified relationships as Related.
+mod disks;
 mod scheduling;
 use super::{Comparison, Document, Focus, readouts::percentage, visual};
+use crate::system::{model::BlockMetric, proc_reports::block};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{RichText, Ui};
 use little_clip_core::file_inventory::format_size;
@@ -14,6 +16,12 @@ impl super::Fact {
         }
         match &self.semantic {
             Some(super::Value::CpuTime(cpu)) => cpu.detail(ui, c),
+            Some(super::Value::Block(row)) => match &row.metric {
+                BlockMetric::Io(io) => io.detail(ui, c),
+                BlockMetric::Capacity(bytes) => {
+                    ui.label(format!("{bytes} bytes · {} KiB", bytes / 1024));
+                }
+            },
             _ => return false,
         }
         true
@@ -21,7 +29,11 @@ impl super::Fact {
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchColors) -> bool {
-    doc.path == Path::new("/proc/stat") && scheduling::strip(ui, rect, doc, c)
+    match doc.path.to_str() {
+        Some("/proc/stat") => scheduling::strip(ui, rect, doc, c),
+        Some(block::IO | block::PARTITIONS) => disks::strip(ui, rect, doc, c),
+        _ => false,
+    }
 }
 
 pub(super) fn inspector(
@@ -60,6 +72,10 @@ pub(super) fn inspector(
             return true;
         }
         Some("/proc/stat") => scheduling::inspector(ui, doc, c, focus, history),
+        Some(block::IO | block::PARTITIONS) => {
+            disks::inspector(ui, doc, c, focus);
+            return true;
+        }
         Some("/proc/meminfo") => memory(ui, doc, c, focus, history),
         Some("/proc/loadavg") => load(ui, doc, c, focus, history),
         Some("/proc/pressure/cpu" | "/proc/pressure/memory" | "/proc/pressure/io") => {
@@ -76,11 +92,11 @@ pub(super) fn inspector(
 pub(super) fn navigation(ui: &mut Ui, doc: &Document, focus: &mut Focus) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        for r in doc
-            .relations
-            .iter()
-            .filter(|r| r.target != doc.path && r.label != "Kernel object")
-        {
+        for r in doc.relations.iter().filter(|r| {
+            r.target != doc.path
+                && r.label != "Kernel object"
+                && !r.target.starts_with("/sys/dev/block")
+        }) {
             focus.link(ui, doc, &r.target, &r.label);
         }
     });
