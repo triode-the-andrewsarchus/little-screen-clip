@@ -3,6 +3,7 @@ mod activity;
 mod catalog;
 mod comparison;
 mod drives;
+mod endpoints;
 mod history;
 mod instruments;
 pub use history::local_time;
@@ -28,6 +29,7 @@ pub fn dashboard(
         || instruments::inspector(ui, doc, c, focus)
         || doc.selected_fact().is_none()
             && (catalog::inspector(ui, doc, c, focus)
+                || endpoints::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
                 || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus)
@@ -68,6 +70,7 @@ impl Document {
 pub(super) fn headline(doc: &Document) -> Option<String> {
     instruments::headline(doc)
         .or_else(|| catalog::headline(doc))
+        .or_else(|| endpoints::headline(doc))
         .or_else(|| peripherals::headline(doc))
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
@@ -84,6 +87,7 @@ pub(super) fn strip(
         || doc.selected_fact().is_none()
             && (reports::strip(ui, rect, doc, c)
                 || catalog::strip(ui, rect, doc, c)
+                || endpoints::strip(ui, rect, doc, c)
                 || peripherals::strip(ui, rect, doc, c)
                 || platform::strip(ui, rect, doc, c)
                 || drives::strip(ui, rect, doc, c)

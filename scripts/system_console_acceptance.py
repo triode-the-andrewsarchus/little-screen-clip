@@ -7,11 +7,12 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 
 def exercise(session, root, *, passive_only):
-    session.observe('01-console-row', ['a-screen', 'VT 1'])
+    session.observe('01-console-row', ['a-screen', 'VT 1', 'Cell format', 'On request'])
     session.hide_shelf()
     x, y = session.word('01-console-row', 'a-screen')
     session.click(x + 32, y + 55)
-    session.observe('02-console-inspector', ['Capture console snapshot', 'Console screen access', 'Unverified'])
+    session.observe('02-console-inspector', ['Capture console snapshot', 'Console screen access',
+                                             'Unverified', '2 bytes per cell', 'cursor position'])
     if not passive_only:
         x, y = session.word('02-console-inspector', 'Capture', tree=True)
         session.click(x + 10, y)

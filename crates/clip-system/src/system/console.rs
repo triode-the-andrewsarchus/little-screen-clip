@@ -64,25 +64,29 @@ pub(super) fn describe(document: &mut Document) {
         Format::Unicode => "Unicode screen data",
         Format::Attributes => "Glyph/attribute screen data",
     };
-    document.title = format!(
-        "{name} · {}",
-        if vt == 0 {
-            "active virtual console".into()
-        } else {
-            format!("VT {vt}")
-        }
-    );
+    let target = if vt == 0 {
+        "active virtual console".into()
+    } else {
+        format!("VT {vt}")
+    };
+    let layout = match format {
+        Format::Glyphs => "1 byte per glyph",
+        Format::Unicode => "4 bytes per Unicode cell",
+        Format::Attributes => "2 bytes per cell",
+    };
+    document.title = format!("{name} · {target}");
     for (label, value) in [
+        ("Console screen interface", document.title.clone()),
+        ("Console target", target),
+        ("Console cell layout", layout.to_owned()),
         (
-            "Console screen interface",
-            format!(
-                "{name} · {}",
-                if vt == 0 {
-                    "active virtual console".into()
-                } else {
-                    format!("VT {vt}")
-                }
-            ),
+            "Console header",
+            if format == Format::Attributes {
+                "4 bytes for row count, column count and cursor position"
+            } else {
+                "No dimensions or cursor position"
+            }
+            .into(),
         ),
         (
             "Console screen access",
@@ -91,6 +95,7 @@ pub(super) fn describe(document: &mut Document) {
     ] {
         let mut fact = super::Fact::text(label, value, document.path.clone());
         fact.interface = true;
+        fact.origin = "Character device major and minor numbers".into();
         document.facts.push(fact);
     }
 }
@@ -632,6 +637,31 @@ mod tests {
                 .any(|f| f.label == "Console screen access"
                     && f.value.as_ref().unwrap().contains("Unverified"))
         );
+        assert_eq!(document.observed_raw("Console target"), Some("VT 1"));
+        assert_eq!(
+            document.observed_raw("Console cell layout"),
+            Some("2 bytes per cell")
+        );
+        assert!(
+            document
+                .observed_raw("Console header")
+                .unwrap()
+                .contains("cursor position")
+        );
+        for (minor, layout) in [(0, "1 byte per glyph"), (64, "4 bytes per Unicode cell")] {
+            document.facts.clear();
+            document.kind = Kind::Character { major: 7, minor };
+            describe(&mut document);
+            assert_eq!(
+                document.observed_raw("Console target"),
+                Some("active virtual console")
+            );
+            assert_eq!(document.observed_raw("Console cell layout"), Some(layout));
+            assert_eq!(
+                document.observed_raw("Console header"),
+                Some("No dimensions or cursor position")
+            );
+        }
     }
 }
 

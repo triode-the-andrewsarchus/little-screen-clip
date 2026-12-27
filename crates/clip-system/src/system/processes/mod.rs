@@ -487,6 +487,15 @@ fn terminal_facts(
         );
         fact.observed_ms = observed_ms;
         fact.origin = "shared bounded process scan · stat fields".into();
+        fact.semantic = Some(super::model::Value::Terminal {
+            pid: stat.pid,
+            name: stat.name.clone(),
+            start: stat.start,
+            session: stat.session,
+            group: stat.group,
+            foreground: stat.foreground,
+            verified,
+        });
         if let Some(failure) = failure {
             fact.retained = true;
             fact.outcome = failure.outcome.clone();
@@ -905,6 +914,9 @@ mod tests {
             assert_eq!(fact.source, PathBuf::from(format!("/proc/{pid}/stat")));
             assert_eq!(fact.observed_ms, 123);
         }
+        assert!(matches!(&document.facts[0].semantic,
+            Some(super::super::model::Value::Terminal {pid:42,name,start:100,session:42,group:42,foreground:43,verified:true}) if name=="leader"
+        ));
         let leader = document.facts[0].value.as_deref().unwrap();
         assert!(leader.contains("session leader (not necessarily a shell)"));
         assert!(!leader.contains("foreground group member"));
@@ -982,6 +994,14 @@ mod tests {
         document.facts.clear();
         let process = process_fixture();
         terminal_facts(&mut document, &[&process], 123, false, None);
+        assert!(matches!(
+            document.facts[0].semantic,
+            Some(super::super::model::Value::Terminal {
+                pid: 42,
+                verified: false,
+                ..
+            })
+        ));
         assert!(
             document.facts[0]
                 .label

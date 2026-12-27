@@ -47,6 +47,15 @@ pub enum Value {
         unit: String,
     },
     CpuList(Vec<(u32, u32)>),
+    Terminal {
+        pid: u32,
+        name: String,
+        start: u64,
+        session: i32,
+        group: i32,
+        foreground: i32,
+        verified: bool,
+    },
     CpuTime(Box<CpuTime>),
     Selection {
         selected: Option<String>,

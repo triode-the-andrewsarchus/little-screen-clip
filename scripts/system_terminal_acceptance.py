@@ -7,13 +7,14 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 
 def exercise(session, root):
-    session.observe('01-terminal-folder', ['a-current-vt', 'b-specific-vt'])
+    session.observe('01-terminal-folder', ['a-current-vt', 'b-specific-vt', 'Allocation', 'Mode'])
     session.hide_shelf()
     x, y = session.word('01-terminal-folder', 'a-current-vt')
     session.click(x + 32, y + 55)
     session.observe('02-current-vt', ['Virtual-console activity', 'Current-console alias'])
     expected = json.loads((session.output / 'active-process-fixture.json').read_text())
     if expected['pid'] is not None:
+        session.observe('02a-session-groups', ['Observed terminal relationships', 'foreground group', 'Process scan'])
         session.filter_inspector(f"PID {expected['pid']}")
         session.observe('02b-active-process', ['Observed terminal relationships', f"PID {expected['pid']}"])
         session.key('Escape')
@@ -22,7 +23,10 @@ def exercise(session, root):
     session.observe('04-folder-return', ['a-current-vt', 'b-specific-vt'])
     x, y = session.word('04-folder-return', 'b-specific-vt')
     session.click(x + 32, y + 55)
-    session.observe('05-specific-vt', ['Virtual-console activity', 'tty1'])
+    # Keep the related sidebar out of the two-line activity note during OCR.
+    session.ocr_regions = [('terminal-scope.png', (98, 225, 775, 383))]
+    session.observe('05-specific-vt', ['Virtual-console activity', 'tty1', 'Virtual-console allocation',
+                                       'No screen contents were read'])
     session.key('Escape')
     session.observe('06-final-folder', ['a-current-vt', 'b-specific-vt'])
 

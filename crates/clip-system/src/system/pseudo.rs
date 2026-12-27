@@ -64,13 +64,47 @@ pub(super) fn describe(document: &mut Document) {
         fact.origin = "Character device major and minor numbers".into();
         document.facts.insert(0, fact);
     }
-    let (reads, writes) = match (major, minor) {
-        (1, 3) => ("End of file", "Discarded"),
-        (1, 5) => ("Zero-filled bytes", "Discarded"),
-        (1, 7) => ("Zero-filled bytes", "No space left (ENOSPC)"),
+    // These are interface contracts from null(4), full(4) and random(4).
+    // Never test them by opening the node, including through an alias.
+    let fields: &[(&str, &str)] = match (major, minor) {
+        (1, 3) => &[
+            ("Reads", "End of file"),
+            ("Writes", "Discarded"),
+            (
+                "Typical use",
+                "Silence unwanted output or give a program empty input.",
+            ),
+        ],
+        (1, 5) => &[
+            ("Reads", "Zero-filled bytes"),
+            ("Writes", "Discarded"),
+            (
+                "Typical use",
+                "Supply a fixed amount of zero-filled input. A reader waiting for end of file would keep reading.",
+            ),
+        ],
+        (1, 7) => &[
+            ("Reads", "Zero-filled bytes"),
+            ("Writes", "No space left (ENOSPC)"),
+            (
+                "Typical use",
+                "Test how a program handles a failed write without filling a disk.",
+            ),
+        ],
+        (1, 8) => &[
+            ("Early boot", "Reads may wait for initialization."),
+            ("Random interface", "/dev/random"),
+        ],
+        (1, 9) => &[
+            (
+                "Early boot",
+                "Reads can return bytes before initialization finishes.",
+            ),
+            ("Random interface", "/dev/urandom"),
+        ],
         _ => return,
     };
-    for (label, value) in [("Reads", reads), ("Writes", writes)] {
+    for &(label, value) in fields {
         let mut fact = Fact::text(label, value, document.path.clone());
         fact.interface = true;
         fact.origin = "Character device major and minor numbers".into();
@@ -185,6 +219,11 @@ mod tests {
             let streams = matches!((major, minor), (1, 3 | 5 | 7));
             assert_eq!(document.observed_raw("Reads").is_some(), streams);
             assert_eq!(document.observed_raw("Writes").is_some(), streams);
+            assert_eq!(document.observed_raw("Typical use").is_some(), streams);
+            assert_eq!(
+                document.observed_raw("Early boot").is_some(),
+                matches!((major, minor), (1, 8 | 9))
+            );
         }
         for kind in [
             Kind::Content,
