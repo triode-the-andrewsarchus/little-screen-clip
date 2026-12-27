@@ -11,14 +11,14 @@ def fixtures(root):
 
 
 def exercise(session,root):
-    session.observe('01-filesystem-strips',['a-config','b-bpf','Kernel configuration objects'])
+    session.observe('01-filesystem-strips',['a-config','b-bpf','Kernel configuration objects','Metadata only','Subdirectories'])
     session.hide_shelf()
     session.observe('02-mixed-folder',['a-config','b-bpf','c-pstore'])
     previous='02-mixed-folder'
     for name,label,expected in [('a-config','config',['Kernel configuration objects','creates no objects']),('b-bpf','bpf',['Pinned BPF objects','does not acquire object handles']),('c-pstore','pstore',['Persistent kernel records','reads no record payloads'])]:
         x,y=session.word(previous,name)
         session.click(x+32,y+55)
-        session.observe(f'inspector-{label}',expected)
+        session.observe(f'inspector-{label}',[*expected,'Metadata only','Directory mode','Effective access'])
         session.key('Escape')
         previous=f'return-{label}'
         session.observe(previous,['a-config','b-bpf','c-pstore'])

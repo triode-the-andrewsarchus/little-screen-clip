@@ -3,7 +3,7 @@ mod audio;
 mod input;
 mod media;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod usb;
 use super::{Document, Focus, Outcome, visual};
 use crate::system::{
@@ -81,7 +81,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
     true
 }
 
-fn leaf(path: &Path) -> &str {
+pub(super) fn leaf(path: &Path) -> &str {
     path.file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("—")
@@ -106,7 +106,7 @@ pub(super) fn pair(ui: &mut Ui, rect: Rect, c: WorkbenchColors, label: &str, val
 }
 
 /// Draw a connection from the observed parent to a wrapped group of interfaces.
-fn branch(
+pub(super) fn branch(
     ui: &mut Ui,
     c: WorkbenchColors,
     y: &mut f32,

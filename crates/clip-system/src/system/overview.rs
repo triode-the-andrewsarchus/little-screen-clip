@@ -6,6 +6,7 @@ mod drives;
 mod history;
 pub use history::local_time;
 mod peripherals;
+mod platform;
 pub(in crate::system) mod readouts;
 mod registrations;
 mod reports;
@@ -25,6 +26,7 @@ pub fn dashboard(
         || doc.selected_fact().is_none()
             && (catalog::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
+                || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus))
 }
 
@@ -34,10 +36,19 @@ impl Document {
         self.selected_fact().is_none()
             && self.topology.as_ref().is_some_and(|tree| {
                 !tree.retained
-                    && matches!(
-                        tree.heading.as_str(),
-                        "ALSA sound card" | "Media access interfaces" | "Input access interfaces"
-                    )
+                    && ((tree.nodes.len() == 1
+                        && self.observed_fact("Passive inspection policy").is_some())
+                        || matches!(
+                            tree.heading.as_str(),
+                            "ALSA sound card"
+                                | "Media access interfaces"
+                                | "Input access interfaces"
+                                | "Firmware/platform relationships"
+                                | "Firmware interfaces"
+                                | "EFI interfaces"
+                                | "Device-tree hierarchy"
+                                | "Machine firmware identity"
+                        ))
             })
     }
 
@@ -52,6 +63,7 @@ impl Document {
 pub(super) fn headline(doc: &Document) -> Option<String> {
     catalog::headline(doc)
         .or_else(|| peripherals::headline(doc))
+        .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
 }
 
@@ -65,6 +77,7 @@ pub(super) fn strip(
         && (reports::strip(ui, rect, doc, c)
             || catalog::strip(ui, rect, doc, c)
             || peripherals::strip(ui, rect, doc, c)
+            || platform::strip(ui, rect, doc, c)
             || drives::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }

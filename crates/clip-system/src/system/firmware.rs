@@ -59,7 +59,12 @@ pub(super) fn collect(
         checkpoint(document);
         return;
     };
-    document.title = format!("{kind} firmware/platform device");
+    document.title = match kind {
+        "WMI" => "WMI firmware interface",
+        "ACPI" => "ACPI enumeration node",
+        _ => "Platform device",
+    }
+    .into();
     let mut chain = root
         .ancestors()
         .skip(1)
@@ -183,16 +188,6 @@ fn identity(document: &mut Document, root: &Path, kind: &str, reads: &mut Reads)
         }
         document.facts.push(Fact::text("ACPI observation policy", "Cached enumeration only; cid/status/description/hrv and firmware methods not requested", root.into()));
     }
-    let field = if kind == "WMI" {
-        "guid"
-    } else if kind == "ACPI" {
-        "hid"
-    } else {
-        "modalias"
-    };
-    let value = reads
-        .read(&root.join(field))
-        .unwrap_or_else(|_| "identity unavailable".into());
     let driver = buses::driver(root).unwrap_or_else(|| "binding unavailable".into());
     document.facts.push(Fact::text(
         "Registered driver binding",
@@ -204,7 +199,15 @@ fn identity(document: &mut Document, root: &Path, kind: &str, reads: &mut Reads)
             .relations
             .push(Relation::new("Firmware/platform driver", path));
     }
-    format!("{name} · {value} · {driver}")
+    let mut parts = match kind {
+        "WMI" => vec!["WMI interface".into()],
+        "ACPI" => vec![format!("ACPI node · {name}")],
+        _ => vec![format!("Platform device · {name}")],
+    };
+    if driver != "binding unavailable" {
+        parts.push(format!("Driver {driver}"));
+    }
+    parts.join(" · ")
 }
 
 fn acpi_ids(alias: &str) -> io::Result<Vec<String>> {
@@ -257,10 +260,7 @@ fn firmware_links(
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) => {
-            document
-                .facts
-                .push(Fact::failure("Firmware link inventory", root.into(), error));
-            topology.coverage = Outcome::Unsupported;
+            topology.inventory_failure(document, "Firmware link inventory", root, error);
             return;
         }
     };
@@ -481,6 +481,11 @@ mod tests {
         collect(&mut doc, &fixture.wmi, &mut reads, &mut |_| {});
         assert!(doc.title.starts_with("WMI"));
         let topology = doc.topology.as_ref().unwrap();
+        assert_eq!(topology.summary, "WMI interface · Driver example");
+        assert_eq!(
+            doc.observed_raw("WMI interface GUID"),
+            Some("12345678-1234-5678-ABCD-123456789ABC")
+        );
         assert!(topology.nodes.iter().any(|node| node.path == fixture.own));
         assert!(
             topology

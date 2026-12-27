@@ -4,7 +4,7 @@ use super::{
     attributes::{self, Format, Rule},
     buses::{self, Topology},
     collector::Reads,
-    model::{Fact, Outcome},
+    model::Fact,
 };
 use little_clip_core::kernel_interface::{Filesystem, Kind};
 use std::path::Path;
@@ -125,7 +125,7 @@ fn collect_at(
     let (title, description, fields) = match filesystem {
         Filesystem::Trace => (
             "Tracing facilities",
-            "Tracefs exposes tracer configuration and event facilities. Recording disabled does not prove that all tracing overhead has stopped. Trace, trace_pipe, snapshots and raw buffers are never opened for payloads.",
+            "Tracing can still have overhead with recording disabled. Live traces, snapshots and raw buffers stay unread.",
             if trace_configuration(root) {
                 TRACE
             } else {
@@ -134,7 +134,7 @@ fn collect_at(
         ),
         Filesystem::Security => (
             "Security subsystem state",
-            "Only limited kernel-reported state is inspected. Readable attributes do not establish the complete security posture. Policies, keys, labels, measurements and logs remain metadata-only.",
+            "These kernel settings cannot establish the complete security posture. Policies, keys, labels, measurements and logs stay unread.",
             if super::boot_firmware::same_object(root, security_root) {
                 SECURITY
             } else {
@@ -143,7 +143,7 @@ fn collect_at(
         ),
         Filesystem::FuseControl => (
             "FUSE control connections",
-            "Connection identifiers and request counts are observations, not permanent identities. Outstanding requests alone do not prove a hung daemon. Background and congestion limits are configuration, not current load. Abort is never opened for payloads and no connection setting is changed.",
+            "Connection IDs can change. A single request count cannot establish that a daemon has stalled. Settings are read-only here and the abort control stays unopened.",
             if let Some(id) = fuse_connection(root, fuse_root) {
                 document.facts.push(Fact::text(
                     "Connection identifier",
@@ -157,22 +157,22 @@ fn collect_at(
         ),
         Filesystem::Debug => (
             "Debug interfaces",
-            "Debugfs callbacks are driver-specific and may have side effects even when read. This preview inventories names and metadata only; no debug payload or control is opened.",
+            "Reading a driver callback can have side effects. The preview checks names and metadata only. Debug payloads and controls stay unopened.",
             &[][..],
         ),
         Filesystem::Config => (
             "Kernel configuration objects",
-            "Configfs directories and attributes configure kernel objects. Creation, removal and writes can change live kernel state. This preview reads no attribute payloads and creates no objects.",
+            "Writes and directory changes can configure live kernel objects. This preview reads no attribute payloads and creates no objects.",
             &[][..],
         ),
         Filesystem::Bpf => (
             "Pinned BPF objects",
-            "Bpffs names reference pinned kernel BPF objects, not ordinary file contents. This preview does not acquire object handles, query maps/programs, or unpin objects.",
+            "Names refer to pinned kernel objects. This preview does not acquire object handles, query maps or programs, or unpin objects.",
             &[][..],
         ),
         Filesystem::Pstore => (
             "Persistent kernel records",
-            "Pstore exposes persistent crash and firmware records. Contents may be sensitive; removing records can erase persistent evidence. This preview reads no record payloads and removes nothing.",
+            "Crash records can contain sensitive data. This preview reads no record payloads and removes nothing.",
             &[][..],
         ),
         Filesystem::ResourceControl => (
@@ -250,12 +250,7 @@ fn inventory(document: &mut Document, root: &Path, title: &str) {
             }
         }
         Err(error) => {
-            topology.coverage = Outcome::Unsupported;
-            document.facts.push(Fact::failure(
-                "Interface directory inventory",
-                root.into(),
-                error,
-            ));
+            topology.inventory_failure(document, "Interface directory inventory", root, error)
         }
     }
     document.facts.push(Fact::text("Inventory coverage", format!("{} immediate directories retained; at most 128 entries scanned and 16 retained; no recursive traversal", topology.nodes.len().saturating_sub(1)), root.into()));
@@ -265,6 +260,7 @@ fn inventory(document: &mut Document, root: &Path, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::model::Outcome;
     use std::{io, path::PathBuf};
     fn fixture(
         filesystem: Filesystem,

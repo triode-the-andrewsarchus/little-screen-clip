@@ -13,11 +13,14 @@ def source():
 
 
 def exercise(session, root):
-    session.observe('01-fuse-connection', ['a-fuse', 'Outstanding userspace requests'])
+    session.observe('01-fuse-connection', ['a-fuse', 'FUSE connection', 'Outstanding requests',
+                                           'Congestion threshold', 'Background limit'])
     session.hide_shelf()
     x, y = session.word('01-fuse-connection', 'a-fuse')
     session.click(x + 32, y + 55)
-    session.observe('02-fuse-inspector', ['FUSE control connections', 'Connection identifier', 'Background request limit'])
+    session.observe('02-fuse-inspector', ['FUSE control connections', 'Connection identifier',
+                                           'Outstanding userspace requests', 'Background request limit',
+                                           'Congestion threshold'])
     session.key('Escape')
     session.observe('03-returned-folder', ['a-fuse', 'b-notes.txt'])
 

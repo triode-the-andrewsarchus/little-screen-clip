@@ -12,7 +12,8 @@ def fixtures(root):
 
 
 def exercise(session, root):
-    session.observe('01-security-strips', ['a-security', 'd-tracing', 'Security subsystem state'])
+    session.observe('01-security-strips', ['a-security', 'd-tracing', 'Security subsystem state',
+                                         'Lockdown', 'Security modules', 'Tracer and buffer settings'])
     session.hide_shelf()
     session.observe('02-mixed-directories', ['a-security', 'd-tracing', 'e-debug'])
     x, y = session.word('02-mixed-directories', 'a-security')
@@ -22,7 +23,11 @@ def exercise(session, root):
     session.observe('04-folder-return', ['a-security', 'd-tracing', 'e-debug'])
     x, y = session.word('04-folder-return', 'd-tracing')
     session.click(x + 32, y + 55)
-    session.observe('05-tracing-inspector', ['Tracing facilities', 'Ring-buffer recording', 'Permission denied'])
+    session.observe('05-tracing-inspector', ['Tracing facilities', 'Ring-buffer recording', 'Permission denied',
+                                              'checks', 'Directory mode'])
+    session.filter_inspector('Ring-buffer')
+    session.observe('05b-tracing-evidence', ['Ring-buffer recording', 'Permission denied'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('06-folder-return', ['a-security', 'd-tracing', 'e-debug'])
     x, y = session.word('06-folder-return', 'e-debug')

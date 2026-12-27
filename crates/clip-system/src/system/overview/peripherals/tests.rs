@@ -2,7 +2,11 @@ use super::*;
 use crate::system::model::Fact;
 use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
 
-fn snapshot(heading: &str, name: &str, fields: &[(&str, &str, &str)]) -> Document {
+pub(in crate::system::overview) fn snapshot(
+    heading: &str,
+    name: &str,
+    fields: &[(&str, &str, &str)],
+) -> Document {
     let mut doc = crate::system::retained_provenance_fixture();
     doc.path = Path::new("/sys/devices/example").join(name);
     doc.interface_directory = true;
@@ -84,37 +88,45 @@ fn strips_clip_in_both_themes_and_inspectors_fit_narrow_columns() {
             ],
         ),
     ] {
-        for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let c = WorkbenchColors::from_palette(&AppPalette::for_appearance(theme));
-            let ctx = egui::Context::default();
-            for width in [46.0, 180.0, 370.0, 670.0] {
-                let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(width, 42.0));
-                let output = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-                    ctx.root_ui(|ui| assert!(strip(ui, rect, &doc, c)));
-                });
-                assert!(!output.shapes.is_empty());
-                for shape in output.shapes {
-                    assert!(rect.contains_rect(shape.clip_rect), "{:?}", shape.clip_rect);
-                    if let egui::Shape::Text(text) = shape.shape {
-                        assert_eq!(text.galley.rows.len(), 1);
-                    }
+        assert_layout(&doc, strip, inspector);
+    }
+}
+
+pub(in crate::system::overview) fn assert_layout(
+    doc: &Document,
+    strip: fn(&mut Ui, Rect, &Document, WorkbenchColors) -> bool,
+    inspector: fn(&mut Ui, &Document, WorkbenchColors, &mut Focus) -> bool,
+) {
+    for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
+        let c = WorkbenchColors::from_palette(&AppPalette::for_appearance(theme));
+        let ctx = egui::Context::default();
+        for width in [46.0, 180.0, 370.0, 670.0] {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(width, 42.0));
+            let output = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+                ctx.root_ui(|ui| assert!(strip(ui, rect, doc, c)));
+            });
+            assert!(!output.shapes.is_empty());
+            for shape in output.shapes {
+                assert!(rect.contains_rect(shape.clip_rect), "{:?}", shape.clip_rect);
+                if let egui::Shape::Text(text) = shape.shape {
+                    assert_eq!(text.galley.rows.len(), 1);
                 }
-                if width < 180.0 {
-                    continue;
-                }
-                clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-                    ctx.root_ui(|ui| {
-                        ui.set_width(width);
-                        assert!(inspector(ui, &doc, c, &mut Focus::default()));
-                        assert!(
-                            ui.min_rect().width() <= width + 1.0,
-                            "{} width {} exceeded {width}",
-                            doc.path.display(),
-                            ui.min_rect().width()
-                        );
-                    });
-                });
             }
+            if width < 180.0 {
+                continue;
+            }
+            clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    ui.set_width(width);
+                    assert!(inspector(ui, doc, c, &mut Focus::default()));
+                    assert!(
+                        ui.min_rect().width() <= width + 1.0,
+                        "{} width {} exceeded {width}",
+                        doc.path.display(),
+                        ui.min_rect().width()
+                    );
+                });
+            });
         }
     }
 }

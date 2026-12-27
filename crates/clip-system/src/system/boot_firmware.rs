@@ -114,21 +114,7 @@ fn dmi(document: &mut Document, interface: &Path, root: &Path, reads: &mut Reads
     for rule in attributes::rules(&context) {
         reads.observe(document, root, &rule);
     }
-    let mut summary = String::new();
-    for name in ["sys_vendor", "product_name", "bios_version"] {
-        if let Ok(value) = reads.read(&root.join(name))
-            && !value.is_empty()
-        {
-            if !summary.is_empty() {
-                summary.push_str(" · ");
-            }
-            summary.push_str(&value);
-        }
-    }
-    if summary.is_empty() {
-        summary = "Machine identity not exposed".into();
-    }
-    let mut topology = Topology::new("Machine firmware identity", summary);
+    let mut topology = Topology::new("Machine firmware identity", machine_identity(document));
     let parent = buses::add(
         &mut topology,
         document,
@@ -147,6 +133,59 @@ fn dmi(document: &mut Document, interface: &Path, root: &Path, reads: &mut Reads
     }
     document.facts.push(Fact::text("DMI collection policy", "Cached identity only; serial numbers, UUIDs, asset tags and raw SMBIOS tables not requested", root.into()));
     document.topology = Some(topology);
+}
+
+/// Suppress only known template strings in summaries. Preserve the exact
+/// firmware values and their source attributes in Fields and Sources.
+pub(super) fn dmi_value<'a>(document: &'a Document, label: &str) -> Option<&'a str> {
+    let value = document.observed_raw(label)?.trim();
+    let placeholder = matches!(
+        value.trim_end_matches('.').to_ascii_lowercase().as_str(),
+        "" | "none"
+            | "unknown"
+            | "not specified"
+            | "not applicable"
+            | "n/a"
+            | "default string"
+            | "to be filled by o.e.m"
+            | "to be filled by oem"
+            | "system manufacturer"
+            | "system product name"
+            | "system version"
+            | "system family"
+            | "base board manufacturer"
+            | "base board product name"
+            | "base board version"
+            | "chassis manufacturer"
+            | "chassis version"
+            | "rev x.0x"
+    );
+    (!placeholder).then_some(value)
+}
+
+pub(super) fn machine_identity(document: &Document) -> String {
+    for (source, maker, model) in [
+        ("System", "System manufacturer", "System product/model"),
+        ("Board", "Board manufacturer", "Board model"),
+    ] {
+        if let Some(model) = dmi_value(document, model) {
+            let manufacturer = dmi_value(document, maker)
+                .filter(|value| !model.starts_with(value))
+                .map(|value| format!("{value} "))
+                .unwrap_or_default();
+            return format!("{source} · {manufacturer}{model}");
+        }
+    }
+    for label in [
+        "System manufacturer",
+        "Board manufacturer",
+        "BIOS/UEFI vendor",
+    ] {
+        if let Some(value) = dmi_value(document, label) {
+            return format!("{label} · {value}");
+        }
+    }
+    "Machine identity unavailable".into()
 }
 
 fn width(document: &mut Document, root: &Path, reads: &mut Reads) -> Option<u32> {
@@ -322,6 +361,32 @@ fn directory(document: &mut Document, root: &Path, locations: &Locations) {
 mod tests {
     use super::*;
     use std::{collections::BTreeMap, os::unix::fs::symlink};
+
+    #[test]
+    fn board_identity_replaces_oem_templates_without_rewriting_system_fields() {
+        let mut doc = super::super::worker::interface(Path::new("/proc/uptime")).unwrap();
+        let root = Path::new("/sys/class/dmi/id");
+        let product = " System Product Name ";
+        doc.facts = [
+            ("System manufacturer", "System manufacturer", "sys_vendor"),
+            ("System product/model", product, "product_name"),
+            ("Board manufacturer", "Example", "board_vendor"),
+            ("Board model", "BoardX", "board_name"),
+            (
+                "System product family",
+                "To be filled by O.E.M.",
+                "product_family",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, value, file)| Fact::text(name, value, root.join(file)))
+        .collect();
+        assert_eq!(machine_identity(&doc), "Board · Example BoardX");
+        assert_eq!(doc.observed_raw("System product/model"), Some(product));
+        assert!(dmi_value(&doc, "System product family").is_none());
+        doc.facts[3].retained = true;
+        assert_eq!(machine_identity(&doc), "Board manufacturer · Example");
+    }
 
     #[test]
     fn dmi_identity_fields_exclude_serials_uuids_and_asset_tags() {
