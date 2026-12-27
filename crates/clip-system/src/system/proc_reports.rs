@@ -16,6 +16,7 @@ const PROC: Kind = Kind::Kernel {
 };
 const MAX_BYTES: u64 = 16 * 1024;
 const REPORTS: &[(&str, &str)] = &[
+    ("/proc/uptime", "System uptime"),
     ("/proc/meminfo", "Memory and swap"),
     ("/proc/loadavg", "System load"),
     ("/proc/pressure/cpu", "CPU pressure"),
@@ -135,6 +136,7 @@ impl Document {
             Some("/proc/pressure") => {
                 "Time with at least one stalled task · 10-second average".into()
             }
+            Some("/proc/uptime") => "Time since boot · includes time asleep".into(),
             Some("/proc/meminfo") => "Memory available for new applications · free swap".into(),
             Some("/proc/loadavg") => {
                 "Load averages · running, runnable and uninterruptible tasks".into()
@@ -156,6 +158,9 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            "/proc/uptime" => {
+                "Time since boot includes suspend. Idle time adds up across all CPUs and can exceed uptime."
+            }
             "/proc/meminfo" => {
                 "Available RAM estimates how much new applications can use without swapping. It includes reclaimable memory."
             }
@@ -169,6 +174,28 @@ impl Document {
                 "Some means at least one task was stalled. Full means all non-idle tasks were stalled together."
             }
         })
+    }
+}
+
+/// Derives rates only between accepted readings of a single object lifetime.
+pub(super) fn interval(doc: &mut Document, old: &Document) {
+    if doc.kind != PROC
+        || doc.generation == 0
+        || doc.generation != old.generation
+        || !doc.namespace.known()
+        || doc.last_error.is_some()
+        || old.last_error.is_some()
+        || !super::identity::same_observation(doc, old)
+        || !super::identity::same_interface(doc, old)
+    {
+        return;
+    }
+    if let Some(start) = doc.observed_raw("Process start tick")
+        && old.observed_raw("Process start tick") == Some(start)
+        && let Some(fact) = super::processes::activity::cpu_usage(doc, old)
+    {
+        doc.facts.push(fact);
+        doc.stamp_fact_generations();
     }
 }
 
@@ -206,7 +233,7 @@ fn directory(document: &mut Document) -> bool {
     }
     .into();
     for &(path, label) in REPORTS {
-        if pressure && !path.starts_with("/proc/pressure/") {
+        if path == "/proc/uptime" || (pressure && !path.starts_with("/proc/pressure/")) {
             continue;
         }
         let link = Relation::new(label, path.into());
@@ -246,12 +273,64 @@ fn index_fields(path: &str, title: &str, mut facts: Vec<Fact>) -> Vec<Fact> {
     facts
 }
 
+/// Pins a fixed report or a numeric PID's typed metadata on the root procfs mount.
+pub(super) fn pin_proc(path: &Path) -> io::Result<std::fs::File> {
+    let root = MountIdentity::directory(Path::new("/proc"))?;
+    let file = kernel_interface::pin(path, false)?;
+    let context = ObjectContext::pinned(&file)?;
+    if context.kind != PROC || !root.same_hierarchy_mount(context.object) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Unexpected procfs mount",
+        ));
+    }
+    Ok(file)
+}
+
+pub(super) fn elapsed(seconds: u64) -> String {
+    let days = seconds / 86400;
+    let time = format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    if days == 0 {
+        time
+    } else {
+        format!("{days}d {time}")
+    }
+}
+
+fn uptime(text: &str) -> io::Result<Vec<Fact>> {
+    let mut fields = text.split_whitespace();
+    let mut facts = Vec::new();
+    for label in ["Uptime", "Cumulative CPU idle time"] {
+        let raw = fields.next().ok_or_else(invalid)?;
+        let value: f64 = raw.parse().map_err(|_| invalid())?;
+        if !(0.0..u64::MAX as f64).contains(&value) {
+            return Err(invalid());
+        }
+        let mut fact = Fact::text(label, elapsed(value as u64), "/proc/uptime".into());
+        fact.origin = "procfs uptime · seconds".into();
+        fact.raw = Some(raw.into());
+        fact.semantic = Some(Value::Measurement {
+            value,
+            unit: "s".into(),
+        });
+        facts.push(fact);
+    }
+    if fields.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(facts)
+}
+
 fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec<Fact>> {
     let (path, _) = named_report(target).ok_or(io::ErrorKind::Unsupported)?;
-    let root = MountIdentity::directory(Path::new("/proc"))?;
-    let pin = kernel_interface::pin(Path::new(path), false)?;
+    let pin = pin_proc(Path::new(path))?;
     let context = ObjectContext::pinned(&pin)?;
-    if captured != Some(context) || !root.same_hierarchy_mount(context.object) {
+    if captured != Some(context) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "Report mount or identity changed",
@@ -272,6 +351,7 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
 
 fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     match path {
+        "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
         "/proc/loadavg" => load(text),
         "/proc/pressure/cpu" | "/proc/pressure/memory" | "/proc/pressure/io" => {
@@ -421,10 +501,29 @@ mod tests {
     use crate::system::{model::Outcome, worker};
 
     #[test]
+    fn uptime_is_elapsed_time_and_idle_can_exceed_the_wall_clock() {
+        let facts = decode("/proc/uptime", "90062.31 375000.0\n").unwrap();
+        assert_eq!(facts[0].value.as_deref(), Some("1d 01:01:02"));
+        assert_eq!(facts[1].value.as_deref(), Some("4d 08:10:00"));
+        assert_eq!(facts[0].raw.as_deref(), Some("90062.31"));
+        for invalid in [
+            "not a time",
+            "12",
+            "0 NaN",
+            "0 1 extra",
+            "12 -42",
+            "inf 5",
+            "1e+123 1",
+        ] {
+            assert!(decode("/proc/uptime", invalid).is_err());
+        }
+    }
+
+    #[test]
     fn only_named_reports_on_the_proc_mount_can_be_opened() {
         let mut doc = worker::interface(Path::new("/proc/uptime")).unwrap();
         for path in [
-            "/proc/uptime",
+            "/proc/kcore",
             "/proc/12/meminfo",
             "/proc/12/environ",
             "/proc/driver/loadavg",
@@ -458,6 +557,7 @@ mod tests {
     #[test]
     fn explorer_names_do_not_enable_a_report_or_match_a_process_subpath() {
         let mut doc = worker::interface(Path::new("/proc/uptime")).unwrap();
+        doc.path = "/proc/interrupts".into();
         doc.relations.clear();
         let fields = doc.facts.len();
         assert!(!collect(&mut doc));
@@ -471,7 +571,7 @@ mod tests {
         doc.path = "/proc/234/root/proc/cpuinfo".into();
         assert!(!collect(&mut doc));
         assert!(doc.relations.is_empty());
-        doc.path = "/proc/modules".into();
+        doc.path = "/proc/driver".into();
         doc.interface_context = None;
         assert!(!collect(&mut doc));
         assert!(doc.relations.is_empty());
@@ -480,7 +580,7 @@ mod tests {
     #[test]
     fn directory_summaries_keep_selected_windows_sources_and_failures() {
         let sample = "some avg10=2.10 avg60=3.40 avg300=4.80 total=23\nfull avg10=0 avg60=0 avg300=0 total=0\n";
-        let (path, label) = REPORTS[4];
+        let (path, label) = named_report(Path::new("/proc/pressure/io")).unwrap();
         let fields = index_fields(path, label, decode(path, sample).unwrap());
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].label, "I/O pressure · 10 s");

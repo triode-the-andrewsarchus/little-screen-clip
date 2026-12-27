@@ -255,6 +255,7 @@ fn observe_with(
             Err("Object changed after request admission".into())
         } else {
             if let Some(previous) = &previous {
+                super::proc_reports::interval(&mut document, previous);
                 document.retain_failed_values(previous);
             }
             Ok(Arc::new(document))

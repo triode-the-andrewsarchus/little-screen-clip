@@ -104,6 +104,12 @@ impl Fact {
             generation_pending: true,
         }
     }
+    pub(super) fn counter(label: &str, value: u64, source: &std::path::Path, origin: &str) -> Self {
+        let mut fact = Self::text(label, value.to_string(), source.to_owned());
+        fact.semantic = Some(Value::Integer(value.into()));
+        fact.origin = origin.into();
+        fact
+    }
     /// Materializes a bounded read while retaining raw data on parse failure.
     pub(super) fn attribute(
         label: &str,

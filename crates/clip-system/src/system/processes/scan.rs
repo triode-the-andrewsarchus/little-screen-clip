@@ -145,6 +145,7 @@ mod tests {
             name: "fixture".into(),
             state: 'S',
             threads: Some(1),
+            activity: Default::default(),
             parent: 1,
             group: 42,
             session: 42,

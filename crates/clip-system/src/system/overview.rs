@@ -1,7 +1,31 @@
 //! Presentation of accepted snapshots. Never resolve paths or query a device here.
+mod activity;
 mod comparison;
-mod readouts;
+mod history;
+pub use history::local_time;
+pub(in crate::system) mod readouts;
 mod registrations;
+pub(in crate::system) mod visual;
+pub use visual::Focus;
+
+/// Draws a specialized overview and returns whether it replaces the standard readouts.
+pub fn dashboard(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    c: clip_ui::ui_appearance::WorkbenchColors,
+    focus: &mut Focus,
+    comparison: &Comparison,
+) -> bool {
+    activity::inspector(ui, doc, c, focus, comparison)
+}
+
+impl Document {
+    /// Returns whether the overview itself presents the related objects.
+    pub fn panoramic(&self) -> bool {
+        self.observed_fact("Process start tick").is_some()
+    }
+}
+
 use super::{
     Document,
     model::{Fact, Outcome, Value},
@@ -592,6 +616,7 @@ mod tests {
     #[test]
     fn focused_failure_precedes_healthy_context_and_interface_metadata() {
         let mut doc = crate::system::worker::interface(Path::new("/proc/uptime")).unwrap();
+        doc.path = "/sys/object/sensor".into();
         let mut policy = Fact::text("Attribute policy", "Not requested", doc.path.clone());
         policy.outcome = Outcome::NotRequested;
         doc.facts.push(policy);

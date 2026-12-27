@@ -52,7 +52,8 @@ def main():
         pressure = [f"/proc/pressure/{name}" for name in ("cpu", "memory", "io")
                     if Path(f"/proc/pressure/{name}").is_file()]
         reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
-        targets = {"/dev/null": [], "/proc/uptime": [], "/sys/class/net/lo/operstate": []}
+        targets = {"/dev/null": [], "/proc/uptime": ["/proc/uptime"], "/proc/sys/kernel/hostname": [],
+                   "/sys/class/net/lo/operstate": []}
         for name in ("cpuinfo", "diskstats", "modules"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []

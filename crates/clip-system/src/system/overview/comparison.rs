@@ -24,7 +24,7 @@ impl From<&Fact> for Field {
     }
 }
 
-/// Retain just one chosen series, never a history of whole observations.
+/// Holds a single metric, without retaining whole observations.
 pub struct Trend {
     pub field: Field,
     pub samples: VecDeque<Sample>,
@@ -51,6 +51,19 @@ fn numeric(fact: &Fact) -> Option<(f64, Option<&str>)> {
 }
 
 impl Trend {
+    fn start(fact: &Fact) -> Option<Self> {
+        let (_, unit) = numeric(fact)?;
+        let mut trend = Self {
+            field: Field::from(fact),
+            samples: VecDeque::new(),
+            unit: unit.map(str::to_owned),
+            unavailable: false,
+            interrupted: false,
+        };
+        trend.observe(Some(fact));
+        Some(trend)
+    }
+
     fn observe(&mut self, next: Option<&Fact>) {
         let point = next.and_then(|fact| {
             let (value, unit) = numeric(fact)?;
@@ -93,6 +106,8 @@ pub struct Comparison {
     /// Only unambiguous numeric readings in the current document are eligible.
     pub numeric_rows: Vec<usize>,
     pub trend: Option<Trend>,
+    /// Up to two short overview traces, independent of the user's chosen series.
+    pub(super) recent: Vec<Trend>,
 }
 
 fn readings(doc: &Document) -> BTreeMap<Field, (usize, &str)> {
@@ -131,18 +146,53 @@ impl Comparison {
             .into_iter()
             .map(|(key, (_, value))| (key, value.to_owned()))
             .collect();
-        Self {
+        let mut comparison = Self {
             baseline,
             numeric_rows,
             since_ms: Some(doc.observed_ms),
             ..Self::default()
+        };
+        comparison.start_traces(doc);
+        comparison
+    }
+
+    fn start_traces(&mut self, doc: &Document) {
+        let labels: &[&str] = if doc.observed_fact("Process start tick").is_some() {
+            &["CPU usage", "Resident memory"]
+        } else {
+            match doc.path.to_str() {
+                Some("/proc/stat") => &["CPU busy"],
+                Some("/proc/meminfo") => &["Available RAM"],
+                Some("/proc/loadavg") => &["1 minute", "Runnable tasks"],
+                Some("/proc/pressure/cpu" | "/proc/pressure/memory" | "/proc/pressure/io") => {
+                    &["Some · 10 s"]
+                }
+                _ => return,
+            }
+        };
+        for &key in labels {
+            if self.recent.iter().any(|t| t.field.label == key) {
+                continue;
+            }
+            let mut matches = self
+                .numeric_rows
+                .iter()
+                .map(|&i| &doc.facts[i])
+                .filter(|fact| fact.label == key);
+            if let (Some(fact), None) = (matches.next(), matches.next())
+                && let Some(trace) = Trend::start(fact)
+            {
+                self.recent.push(trace);
+            }
         }
     }
 
     pub fn reset_reference(&mut self, doc: &Document) {
+        let recent = std::mem::take(&mut self.recent);
         let trend = self.trend.take();
         *self = Self::start(doc);
         self.trend = trend;
+        self.recent = recent;
     }
 
     pub fn track(&mut self, doc: &Document, index: usize) {
@@ -152,23 +202,12 @@ impl Comparison {
         let Some(fact) = doc.facts.get(index) else {
             return;
         };
-        let Some((_, unit)) = numeric(fact) else {
-            return;
-        };
-        let mut trend = Trend {
-            field: Field::from(fact),
-            samples: VecDeque::new(),
-            unit: unit.map(str::to_owned),
-            unavailable: false,
-            interrupted: false,
-        };
-        trend.observe(Some(fact));
-        self.trend = Some(trend);
+        self.trend = Trend::start(fact);
     }
 
     /// A pause or navigation is a break, even if the next value is unchanged.
     pub fn interrupt(&mut self) {
-        if let Some(trend) = &mut self.trend {
+        for trend in self.recent.iter_mut().chain(&mut self.trend) {
             trend.interrupted = true;
         }
     }
@@ -189,12 +228,13 @@ impl Comparison {
         self.compared = 0;
         let fields = readings(current);
         self.numeric_rows = numeric_rows(current, &fields);
-        if let Some(trend) = &mut self.trend {
+        for trend in self.recent.iter_mut().chain(&mut self.trend) {
             let next = fields
                 .get(&trend.field)
                 .map(|(index, _)| &current.facts[*index]);
             trend.observe(next);
         }
+        self.start_traces(current);
         for (key, (index, value)) in fields {
             if let Some(old) = self.baseline.get(&key) {
                 self.compared += 1;

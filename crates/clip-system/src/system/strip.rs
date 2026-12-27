@@ -90,8 +90,11 @@ fn headline(doc: &Document) -> String {
     if let Some(summary) = doc.visual_summary() {
         return summary;
     }
-    if let Some(process) = doc.observed_fact("Process identity") {
-        return process.display_value().to_owned();
+    if doc.observed_fact("Process identity").is_some() {
+        return match doc.observed_raw("Parent PID") {
+            Some(pid) => format!("{} · parent {pid}", doc.title),
+            None => doc.title.clone(),
+        };
     }
     if let Some(policy) = doc
         .facts

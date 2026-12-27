@@ -1,4 +1,5 @@
 //! Shared, throttled process observations. FD targets are pinned for metadata only.
+pub(super) mod activity;
 mod scan;
 mod stat;
 use super::{Document, Fact, Relation, identity::Namespace, model::Outcome, worker};
@@ -534,14 +535,19 @@ pub(super) fn describe(document: &mut Document) {
             }
             document.title = format!("Process {} · {}", stat.pid, stat.name);
             let source = path.join("stat");
+            activity::counters(document, &stat);
+            activity::resources(document, &stat);
             let mut state = Fact::text("Process state", state_label(stat.state), source.clone());
             state.raw = Some(stat.state.to_string());
             state.origin = "procfs stat · state".into();
             document.facts.push(state);
             if let Some(threads) = stat.threads {
-                let mut fact = Fact::text("Threads", threads.to_string(), source.clone());
-                fact.origin = "procfs stat · num_threads".into();
-                document.facts.push(fact);
+                document.facts.push(Fact::counter(
+                    "Threads",
+                    u64::from(threads),
+                    &source,
+                    "procfs stat · num_threads",
+                ));
             }
             for (label, value) in [
                 (
@@ -845,6 +851,7 @@ mod tests {
                 name: "fixture".into(),
                 state: 'S',
                 threads: Some(1),
+                activity: Default::default(),
                 parent: 1,
                 group: 42,
                 session: 42,
@@ -1083,6 +1090,7 @@ mod tests {
             name: "fixture".into(),
             state: 'S',
             threads: Some(1),
+            activity: Default::default(),
             parent: 1,
             group: 42,
             session: 42,

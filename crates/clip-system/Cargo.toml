@@ -12,7 +12,7 @@ test-support = ["ui"]
 [dependencies]
 clip-ui = { path = "../clip-ui", optional = true }
 egui = { workspace = true, optional = true }
-rustix.workspace = true
+rustix = { workspace = true, features = ["param", "time"] }
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 serde_json.workspace = true
@@ -23,6 +23,7 @@ libc = "0.2"
 chrono = "0.4"
 
 [dev-dependencies]
+egui_kittest.workspace = true
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 egui.workspace = true
 

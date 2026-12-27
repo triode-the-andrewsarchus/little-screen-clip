@@ -67,7 +67,7 @@ impl View {
             .count();
         ui.horizontal_wrapped(|ui| {
             for (scope, label) in [
-                (Scope::All, "All".into()),
+                (Scope::All, "Overview".into()),
                 (Scope::Fields, format!("Fields {fields}")),
                 (Scope::Related, format!("Related {}", doc.relations.len())),
                 (Scope::Gaps, format!("Gaps {gaps}")),
@@ -213,7 +213,7 @@ impl View {
         ui: &mut Ui,
         doc: &Document,
         palette: &AppPalette,
-        mut overview: impl FnMut(&mut Ui),
+        mut overview: impl FnMut(&mut Ui) -> bool,
     ) -> usize {
         if self.scope == Scope::Related {
             return 0;
@@ -225,6 +225,7 @@ impl View {
             ui.colored_label(colors.text_secondary,
                 "Optional fields can be absent. Last observations are marked when a refresh failed.");
         }
+        let mut summarized = false;
         for (group, heading) in [
             (Section::Selected, "Selected attribute"),
             (Section::Registrations, "Registration counts"),
@@ -243,9 +244,18 @@ impl View {
                 continue;
             }
             if group == Section::Properties && self.overview() {
-                overview(ui);
+                summarized = overview(ui);
             }
-            self.section(ui, &rows, group, heading, palette);
+            if compact && summarized {
+                let count = rows.iter().filter(|(_, _, g)| *g == group).count();
+                if count > 0 {
+                    egui::CollapsingHeader::new(format!("{heading} · {count}"))
+                        .id_salt((&doc.path, heading))
+                        .show(ui, |ui| self.section(ui, &rows, group, heading, palette));
+                }
+            } else {
+                self.section(ui, &rows, group, heading, palette);
+            }
         }
         rows.len()
     }
@@ -303,15 +313,7 @@ impl View {
     }
 }
 
-pub(super) fn local_time(ms: u64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms as i64)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_else(|| "unknown time".into())
-}
+pub(super) use super::overview::local_time;
 
 fn change_row(ui: &mut Ui, fact: &Fact, old: &str, palette: &AppPalette, colors: WorkbenchColors) {
     ui.horizontal_top(|ui| {

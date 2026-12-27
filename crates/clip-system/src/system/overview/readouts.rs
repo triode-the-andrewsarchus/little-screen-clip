@@ -140,7 +140,7 @@ const PAIRS: &[Pair] = &[
 ];
 
 /// Avoid rounding small amounts to zero or a nearly full allocation to 100%.
-fn percentage(fraction: f64) -> String {
+pub(in crate::system) fn percentage(fraction: f64) -> String {
     let percent = 100.0 * fraction;
     if percent > 0.0 && percent < 1.0 {
         "<1%".into()
@@ -180,7 +180,7 @@ fn comparison(doc: &Document, (name, measured, reference, query): &Pair) -> Opti
 }
 
 impl Fact {
-    fn unsigned_value(&self) -> Option<u64> {
+    pub(in crate::system) fn unsigned_value(&self) -> Option<u64> {
         match self.semantic {
             Some(Value::Integer(number)) => u64::try_from(number).ok(),
             _ => None,
@@ -189,7 +189,11 @@ impl Fact {
 }
 
 impl Document {
-    fn comparison_pair(&self, measured: &str, reference: &str) -> Option<(&Fact, &Fact)> {
+    pub(in crate::system) fn comparison_pair(
+        &self,
+        measured: &str,
+        reference: &str,
+    ) -> Option<(&Fact, &Fact)> {
         let current = self.observed_fact(measured)?;
         let limit = self.observed_fact(reference)?;
         let parent = current.source.parent()?;
@@ -275,9 +279,14 @@ const GROUPS: &[&[(&str, &str)]] = &[
     ],
     &[
         ("Process state", "State"),
+        ("CPU usage", "CPU · one core"),
+        ("Resident memory", "Resident memory"),
         ("Threads", "Threads"),
-        ("Parent PID", "Parent PID"),
-        ("Session", "Session"),
+        ("Elapsed time", "Elapsed"),
+    ],
+    &[
+        ("Uptime", "Time since boot"),
+        ("Cumulative CPU idle time", "Idle · all CPUs"),
     ],
     &[("Reads", "Reads"), ("Writes", "Writes")],
     &[

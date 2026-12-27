@@ -241,7 +241,7 @@ impl Inspector {
             }
             let space = ui.available_width();
             let width = if space > 720.0 {
-                space - 425.0
+                space - 555.0
             } else {
                 (space - ui.spacing().item_spacing.x).max(1.0)
             };
@@ -348,6 +348,7 @@ impl Inspector {
         super::trend::panel(ui, &mut self.view.comparison, palette);
         ui.separator();
         let split = self.view.overview()
+            && !self.document.panoramic()
             && ui.available_width() >= 890.0
             && !self.document.relations.is_empty();
         let scroll = |name: &str| {
@@ -367,6 +368,7 @@ impl Inspector {
         };
         let main = scroll("system-inspector-document");
         let links = scroll("system-inspector-links");
+        let mut focus = super::overview::Focus::default();
         let action = if split {
             let size = ui.available_size();
             let right = (size.x * 0.36).clamp(330.0, 470.0);
@@ -375,7 +377,7 @@ impl Inspector {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(left, size.y), column, |ui| {
                     ui.set_width(left);
-                    main.show(ui, |ui| self.contents(ui, palette));
+                    main.show(ui, |ui| self.contents(ui, palette, &mut focus));
                 });
                 ui.separator();
                 ui.allocate_ui_with_layout(egui::vec2(right, size.y), column, |ui| {
@@ -387,12 +389,16 @@ impl Inspector {
             .inner
         } else {
             main.show(ui, |ui| {
-                self.contents(ui, palette);
+                self.contents(ui, palette, &mut focus);
                 self.relations_ui(ui, palette)
             })
             .inner
         };
-        match action {
+        if !focus.query.is_empty() {
+            self.view.query = focus.query;
+            ui.ctx().request_repaint();
+        }
+        match action.or_else(|| focus.inspect.map(RelationAction::Inspect)) {
             Some(RelationAction::Inspect(relation)) => self.request_relation(
                 relation.target.clone(),
                 Some(relation),
@@ -403,15 +409,22 @@ impl Inspector {
         }
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    fn contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        focus: &mut super::overview::Focus,
+    ) {
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         if let Some(error) = &self.error {
             ui.colored_label(colors.warning, format!("Observation incomplete · {error}"));
         }
         let doc = &self.document;
-        let mut filter = String::new();
         let count = self.view.facts(ui, doc, palette, |ui| {
             ui.push_id(&doc.path, |ui| {
+                if super::overview::dashboard(ui, doc, colors, focus, &self.view.comparison) {
+                    return true;
+                }
                 if let Some(guide) = doc.report_guide() {
                     ui.colored_label(colors.text_secondary, guide);
                 } else if let Some(topic) = doc.proc_topic() {
@@ -433,7 +446,7 @@ impl Inspector {
                     )
                     .on_hover_text(&topology.summary);
                 }
-                super::overview::inspector(ui, doc, colors, &mut filter);
+                super::overview::inspector(ui, doc, colors, &mut focus.query);
                 if let Some(data) = &doc.telemetry {
                     super::telemetry::inspector(ui, data, colors, palette);
                 }
@@ -447,11 +460,10 @@ impl Inspector {
                     super::numa::inspector(ui, data, colors, palette);
                 }
                 self.console.show(ui, doc, palette);
-            });
+                false
+            })
+            .inner
         });
-        if !filter.is_empty() {
-            self.view.query = filter;
-        }
         let related = self
             .document
             .relations
@@ -463,6 +475,9 @@ impl Inspector {
         }
     }
     fn relations_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<RelationAction> {
+        if self.view.overview() && self.document.panoramic() {
+            return None;
+        }
         let mut action = None;
         let mut presented = std::collections::BTreeSet::new();
         if self.view.show_topology()

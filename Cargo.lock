@@ -2089,6 +2089,7 @@ dependencies = [
  "chrono",
  "clip-ui",
  "egui",
+ "egui_kittest",
  "libc",
  "little-clip-core",
  "raw-cpuid",

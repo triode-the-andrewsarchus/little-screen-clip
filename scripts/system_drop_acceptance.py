@@ -49,7 +49,7 @@ def exercise(session, root):
     session.click(x + 20, y)
     assert sorted(path.name for path in (root / 'DROPBOX').iterdir()) == ['a-note.txt']
     assert (root / 'a-note.txt').read_bytes() == copied.read_bytes()
-    assert (root / 'b-kernel').readlink() == Path('/proc/uptime')
+    assert (root / 'b-kernel').readlink() == Path('/proc/sys/kernel/hostname')
     assert (root / 'c-device').readlink() == Path('/dev/zero')
     # Copying a kernel interface publishes references, never its bytes.
     session.address(root)
@@ -82,15 +82,15 @@ def main():
         root = Path(shared)
         (root / 'DROPBOX').mkdir()
         (root / 'a-note.txt').write_text('Shared memory remains ordinary.\n')
-        (root / 'b-kernel').symlink_to('/proc/uptime')
+        (root / 'b-kernel').symlink_to('/proc/sys/kernel/hostname')
         (root / 'c-device').symlink_to('/dev/zero')
         result = run_application_acceptance(
             args, output, root, exercise, 'shared-memory content and protected native drops',
             prepare_environment=lambda env, _: env.update(WAYLAND_DEBUG='client'))
     # Assert actual content I/O absence, including aliases resolved in FD annotations.
     forbidden = [line for line in trace.read_text().splitlines()
-                 if re.search(r'(?:read|write|ioctl)\(\d+<(?:/proc/uptime|/dev/zero)(?:<[^>]+>)?>', line)
-                 or ('openat(' in line and any(path in line for path in ('/proc/uptime', '/dev/zero'))
+                 if re.search(r'(?:read|write|ioctl)\(\d+<(?:/proc/sys/kernel/hostname|/dev/zero)(?:<[^>]+>)?>', line)
+                 or ('openat(' in line and any(path in line for path in ('/proc/sys/kernel/hostname', '/dev/zero'))
                      and 'O_PATH' not in line)]
     (output / 'forbidden-io.json').write_text(json.dumps(forbidden, indent=2))
     report_path = output / 'report.json'
@@ -99,7 +99,7 @@ def main():
     native = {'offer': 'offer("text/uri-list")' in protocol,
               'receive': 'receive("text/uri-list"' in protocol}
     report.update(forbidden_content_io=len(forbidden), native_uri_protocol=native,
-                  content_io_scope=['/proc/uptime', '/dev/zero'])
+                  content_io_scope=['/proc/sys/kernel/hostname', '/dev/zero'])
     if forbidden or (result == 0 and not all(native.values())):
         report.update(status='failed', error='Forbidden content I/O or missing native URI protocol evidence')
         result = 1
