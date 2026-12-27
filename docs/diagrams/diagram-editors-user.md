@@ -45,7 +45,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Lini `.lini` | Drag links between nodes. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
-| TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
+| TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
 | Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
 | C4 with PlantUML `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
 | SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has class, state, component and use-case editors. |
@@ -151,6 +151,31 @@ edits. A small **Line** button takes you to its declaration.
 The DBML drawing includes fields inherited from shared partials. Use Source
 to change their definitions or grouped references. Tables with positional
 sample records keep their columns fixed so values stay aligned.
+
+## Draw on a TikZ figure
+
+Open [the TikZ example](../examples/diagrams/native-tikz.tikz) in **Figure**.
+Choose **Connect** and drag from *Source* to *Preview*. **Auto** tries bends
+on both sides to clear the middle node. Choose a specific bend or drag the
+new stroke to adjust it. Click each end in turn if that is easier.
+
+- In **Select**, drag a node to move it. The links keep their anchors.
+  For the blue curve, drag just one of its two control handles. The values in
+  **Position** are local to the surrounding scope and displayed in centimetres.
+  **Apply position** keeps each coordinate's original unit in the file.
+- Use **Node** to place a labeled shape. Drag between opposite corners for
+  **Rectangle**, or from the center outwards for **Circle**. **Snap** rounds
+  movement to a quarter centimetre. Hold Shift to invert it for one gesture.
+- Select an object on the page or in **Objects**. Change its shape, fill,
+  stroke, text or arrowheads. A label can include simple inline math such
+  as `$x^{2}+y^{2}$`. Use the line number for more complex TeX.
+- Switch to **Nodes** or **Matrix** for the named connections alone.
+  **Move** in Nodes changes coordinates. Turn it off to create links.
+
+The canvas shows the renderer’s actual macro and loop output. For instance,
+the four dots under the curve come from one loop. Change its definition in
+**Source**. Computed coordinates and rotated scopes also need Source for
+placement. The editor never expands a macro into a set of independent edits.
 
 ## Lay out a diagram
 

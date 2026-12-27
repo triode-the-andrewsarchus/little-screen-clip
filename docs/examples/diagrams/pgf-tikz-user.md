@@ -1,6 +1,6 @@
-# Pgf Tikz previews
+# PGF and TikZ previews
 
-Local source and rendered views of the same diagrams.
+Try [moving the nodes and editing the blue curve](../../diagrams/diagram-editors-user.md#draw-on-a-tikz-figure) in the first example.
 
 ## native-tikz.tikz
 
@@ -16,7 +16,7 @@ Local source and rendered views of the same diagrams.
   \draw[->,stageblue] (source) -- (layout);
   \draw[->,stageblue] (layout) -- (preview);
   \draw[->,stagegold,bend left=28] (preview.south) to node[below] {$x^2+y^2=r^2$} (source.south);
-  \begin{scope}[shift={(2,-2)}]
+  \begin{scope}[shift={(2,-3.4)}]
     \foreach \x in {0,1,2,3} {
       \fill[stagegold] (\x,0) circle (\radius);
     }

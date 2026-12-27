@@ -37,7 +37,7 @@ mod script;
 mod structurizr;
 pub mod structurizr_source;
 mod symbolator;
-mod tikz;
+pub mod tikz;
 mod vega;
 mod wavedrom;
 mod wireviz;

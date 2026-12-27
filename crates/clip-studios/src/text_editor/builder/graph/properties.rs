@@ -2,7 +2,6 @@
 use super::*;
 use Format::*;
 use egui::Color32;
-use regex::Regex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Direction {
@@ -34,6 +33,71 @@ impl Direction {
             .into_iter()
             .find(|d| d.dot().eq_ignore_ascii_case(token) || d.name().eq_ignore_ascii_case(token))
             .unwrap_or(Self::Down)
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Arrow {
+    #[default]
+    Forward,
+    Reverse,
+    Both,
+    Line,
+}
+impl Arrow {
+    pub(super) fn read(s: &str) -> Option<Self> {
+        Some(match s {
+            "->" => Self::Forward,
+            "<-" => Self::Reverse,
+            "<->" => Self::Both,
+            "--" => Self::Line,
+            _ => return None,
+        })
+    }
+    pub(super) fn endpoints<T>(self, a: T, b: T) -> (T, T) {
+        if self == Self::Reverse {
+            (b, a)
+        } else {
+            (a, b)
+        }
+    }
+}
+
+impl Arrow {
+    pub(super) fn style(self, wire: &mut Wire) {
+        use canvas::Tip;
+        match self {
+            Self::Line => wire.tips = [Tip::Line; 2],
+            Self::Both => wire.tips = [Tip::Arrow; 2],
+            _ => {}
+        }
+    }
+    pub(super) fn token(self) -> &'static str {
+        match self {
+            Self::Forward => "->",
+            Self::Reverse => "<-",
+            Self::Both => "<->",
+            Self::Line => "--",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Forward => "Forward",
+            Self::Reverse => "Reverse",
+            Self::Both => "Two-way",
+            Self::Line => "Line",
+        }
+    }
+
+    pub(super) fn choose(&mut self, ui: &mut Ui, salt: &str) {
+        egui::ComboBox::from_id_salt(salt)
+            .width(94.)
+            .selected_text(self.name())
+            .show_ui(ui, |ui| {
+                for mode in [Self::Forward, Self::Reverse, Self::Both, Self::Line] {
+                    ui.selectable_value(self, mode, format!("{}    {}", mode.name(), mode.token()));
+                }
+            });
     }
 }
 
@@ -155,17 +219,13 @@ impl Node {
             String::new()
         };
         card.rows = self.members.iter().map(Node::row).collect();
-        card.position = self.position.as_ref().map(|(_, point)| *point);
+        card.position = self.position;
         card
     }
 }
 
 impl Graph {
     pub(super) fn decorate(&mut self, s: &str) -> Result<(), String> {
-        if self.format == Tikz {
-            self.tikz(s);
-        }
-
         let cards = self.nodes.iter().map(|n| n.card(s)).collect();
         let wires = self
             .links
@@ -174,6 +234,7 @@ impl Graph {
             .map(|(i, link)| {
                 let mut wire = Wire::new(link.from, link.to, &link.label);
                 [wire.from, wire.to] = link.ports();
+                link.arrow.style(&mut wire);
                 if !self.directed {
                     wire.tips[1] = canvas::Tip::Line
                 }
@@ -196,36 +257,6 @@ impl Graph {
             self.board.mirror(vertical);
         }
         Ok(())
-    }
-    fn tikz(&mut self, s: &str) {
-        let xy = Regex::new(r"\bat\s*\(([-+\d.]+)\s*,\s*([-+\d.]+)\)").unwrap();
-        for n in &mut self.nodes {
-            let Some(line) = n.line.clone() else {
-                continue;
-            };
-            let Some(c) = xy.captures(&s[line.clone()]) else {
-                continue;
-            };
-            let (Ok(x), Ok(y)) = (c[1].parse::<f32>(), c[2].parse::<f32>()) else {
-                continue;
-            };
-            if x.abs() > 1000. || y.abs() > 1000. {
-                continue;
-            }
-            let range =
-                line.start + c.get(1).unwrap().start()..line.start + c.get(2).unwrap().end();
-            n.position = Some((range, pos2(x * 68., -y * 68.)));
-        }
-    }
-    pub(super) fn move_node(&self, s: &str, i: usize, delta: Vec2) -> Option<String> {
-        let (range, point) = self.nodes[i].position.as_ref()?;
-        let xy = *point + delta;
-        let unit = |v: f32| (v / 6.8).round() / 10.;
-        Some(replace(
-            s,
-            range.clone(),
-            &format!("{},{}", unit(xy.x), unit(-xy.y)),
-        ))
     }
     pub(super) fn label(&self, s: &str, i: usize, name: &str) -> Option<String> {
         let n = &self.nodes[i];

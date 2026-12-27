@@ -833,7 +833,7 @@ fn tex_extents(mut b: MathBox) -> MathBox {
     let metrics = tex_metrics();
     let (mut ink_top, mut ink_bottom, mut top, mut bottom) = (f32::MIN, f32::MIN, f32::MIN, f32::MIN);
     for item in &b.items {
-        if let mathra::layout::Item::Glyph { id, y, scale, .. } = item {
+        if let mathra::layout::Item::Glyph { id, y, scale, font: None, .. } = item {
             let (_, y0, _, y1) = font.limits(*id);
             let (h, d) = metrics.get(&id.0).copied().unwrap_or((y1.max(0.0), (-y0).max(0.0)));
             ink_top = ink_top.max(y + y1.max(0.0) * scale);
@@ -853,6 +853,7 @@ fn tex_extents(mut b: MathBox) -> MathBox {
 }
 
 thread_local! {
+    pub(crate) static FALLBACKS: std::cell::Cell<&'static [mathra::font::FallbackFont]> = const { std::cell::Cell::new(&[]) };
     /// How text is kerned: as TeX's OT1 fonts, or T1 ones after `\usepackage[T1]{fontenc}`.
     static KERNING: std::cell::Cell<mathra::layout::kerning::TextKerning> = const { std::cell::Cell::new(mathra::layout::kerning::TextKerning::Ot1) };
 }
@@ -866,8 +867,7 @@ pub fn set_kerning(kerning: mathra::layout::kerning::TextKerning) {
 fn typeset(text: &str, bold: bool, sc: bool, face: mathra::font::MathFont, warnings: &mut Vec<String>) -> MathBox {
     // (Times is kerned by `times`, as TeX's `ptm`)
     let kerning = if face == FONT { KERNING.with(|k| k.get()) } else { mathra::layout::kerning::TextKerning::None };
-    // no fallback fonts, whatever mathra's features: every glyph is the face's, which the figure's defs draw
-    let options = mathra::Options { display: false, text_kerning: kerning, fallback_fonts: Vec::new(), ..Default::default() };
+    let options = mathra::Options { display: false, text_kerning: kerning, fallback_fonts: FALLBACKS.get().to_vec(), ..Default::default() };
     let text = if sc { format!("\\textsc{{{text}}}") } else { text.to_string() };
     let tex = if bold { format!("\\text{{\\textbf{{{text}}}}}") } else { format!("\\text{{{text}}}") };
     match mathra::typeset_in_font(&tex, &options, face) {

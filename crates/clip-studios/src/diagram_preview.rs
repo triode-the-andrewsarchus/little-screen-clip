@@ -53,16 +53,19 @@ impl Pixels {
         };
         let vector = {
             match prepared.and_then(|prepared| {
-                if matches!(format, Format::Wireviz | Format::Mermaid) {
-                    geometry = Some(Arc::new(clip_ui::vectors::svg::Geometry::from_tree(
-                        &prepared.tree,
-                        if format == Format::Mermaid {
-                            "graph-0-clip-mermaid-"
-                        } else {
-                            "graph-0-"
-                        },
-                    )));
+                use clip_ui::vectors::svg::Geometry;
+                let tree = &prepared.tree;
+                geometry = match format {
+                    Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
+                    Format::Mermaid => Some(Geometry::from_tree(tree, "graph-0-clip-mermaid-")),
+                    Format::Tikz => Some(Geometry::with_traces(
+                        tree,
+                        clip_diagrams::diagram::tikz::PREFIX,
+                        "graph-0-clip-tikz-part_",
+                    )),
+                    _ => None,
                 }
+                .map(Arc::new);
                 let scene = clip_ui::vectors::svg::Scene::new(prepared.tree, prepared.images)?;
                 if preview_aspect(scene.size()).is_none() {
                     geometry = None;
@@ -429,7 +432,7 @@ impl Preview {
         let texture = self.texture.as_ref()?;
         let layout = match format {
             Format::Excalidraw => self.artwork.drawing?,
-            Format::Wireviz | Format::Mermaid => {
+            Format::Wireviz | Format::Mermaid | Format::Tikz => {
                 let size = self
                     .artwork
                     .geometry

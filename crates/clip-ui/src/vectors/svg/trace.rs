@@ -1,0 +1,134 @@
+//! Bounded outlines for selecting individual strokes in an interactive SVG.
+//! Built beside the scene on the worker. Coordinates include ancestor transforms.
+use egui::{
+    Pos2, Rect,
+    epaint::{CubicBezierShape, QuadraticBezierShape},
+    pos2,
+};
+use usvg::tiny_skia_path::PathSegment;
+
+#[derive(Default)]
+pub struct Trace {
+    pub strokes: Vec<Vec<Pos2>>,
+    fills: Vec<Rect>,
+}
+
+impl Trace {
+    /// Distance to the painted center line or a filled label, in SVG units.
+    pub fn distance(&self, point: Pos2) -> f32 {
+        let outline = self
+            .strokes
+            .iter()
+            .flat_map(|points| points.windows(2))
+            .map(|pair| crate::ui_ext::segment_hit(point, pair[0], pair[1]).1);
+        self.fills
+            .iter()
+            .map(|r| r.distance_sq_to_pos(point))
+            .chain(outline)
+            .fold(f32::INFINITY, f32::min)
+            .sqrt()
+    }
+
+    pub(super) fn collect(group: &usvg::Group, remaining: &mut usize) -> Option<Self> {
+        let mut result = Self::default();
+        let mut allowance = (*remaining).min(4096);
+        let initial = allowance;
+        let mut todo = vec![group];
+        while let Some(g) = todo.pop() {
+            for child in g.children() {
+                if allowance == 0 {
+                    break;
+                }
+                match child {
+                    usvg::Node::Group(sub) => todo.push(sub),
+                    usvg::Node::Path(path) if path.is_visible() => result.add(path, &mut allowance),
+                    _ => {}
+                }
+            }
+        }
+        *remaining -= initial - allowance;
+        (!result.strokes.is_empty() || !result.fills.is_empty()).then_some(result)
+    }
+
+    fn add(&mut self, path: &usvg::Path, remaining: &mut usize) {
+        if path.fill().is_some()
+            && let Some(r) = path.abs_bounding_box()
+        {
+            self.fills.push(Rect::from_min_max(
+                pos2(r.left(), r.top()),
+                pos2(r.right(), r.bottom()),
+            ));
+            *remaining -= 1;
+        }
+        if path.stroke().is_none() {
+            return;
+        }
+        let point = |mut p| {
+            path.abs_transform().map_point(&mut p);
+            pos2(p.x, p.y)
+        };
+        let mut points = vec![];
+        for segment in path.data().segments() {
+            if *remaining < 17 {
+                break;
+            }
+            let last = points.last().copied().unwrap_or(Pos2::ZERO);
+            let mut cost = 1;
+            match segment {
+                PathSegment::MoveTo(p) => {
+                    if points.len() > 1 {
+                        self.strokes.push(std::mem::take(&mut points));
+                    }
+                    points.clear();
+                    points.push(point(p));
+                }
+                PathSegment::LineTo(p) => points.push(point(p)),
+                PathSegment::QuadTo(a, b) => {
+                    let curve = QuadraticBezierShape::from_points_stroke(
+                        [last, point(a), point(b)],
+                        false,
+                        egui::Color32::TRANSPARENT,
+                        egui::Stroke::NONE,
+                    );
+                    cost = 12;
+                    points.extend((1..=cost).map(|i| curve.sample(i as f32 / cost as f32)));
+                }
+                PathSegment::CubicTo(a, b, c) => {
+                    let curve = CubicBezierShape::from_points_stroke(
+                        [last, point(a), point(b), point(c)],
+                        false,
+                        egui::Color32::TRANSPARENT,
+                        egui::Stroke::NONE,
+                    );
+                    cost = 16;
+                    points.extend((1..=cost).map(|i| curve.sample(i as f32 / cost as f32)));
+                }
+                PathSegment::Close => {
+                    if let Some(start) = points.first().copied() {
+                        points.push(start)
+                    }
+                }
+            }
+            *remaining -= cost;
+        }
+        if points.len() > 1 {
+            self.strokes.push(points);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vectors::svg::Geometry;
+    #[test]
+    fn curves_and_zero_height_lines_use_their_transformed_strokes() {
+        let tree=usvg::Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><g transform="translate(10 20) scale(2)"><g id="item-curve"><path fill="none" stroke="red" d="M0 0C0 40 40 40 40 0"/></g><g id="item-line"><path fill="none" stroke="blue" d="M0 0h40"/></g></g></svg>"#,&Default::default()).unwrap();
+        let geometry = Geometry::with_traces(&tree, "item-", "item-");
+        let curve = &geometry.traces["item-curve"];
+        assert!(curve.distance(pos2(50., 80.)) < 0.01);
+        assert!(curve.distance(pos2(50., 25.)) > 20.);
+        assert!(geometry.groups.contains_key("item-line"));
+        assert!(geometry.traces["item-line"].distance(pos2(50., 20.)) < 0.01);
+    }
+}

@@ -107,7 +107,8 @@ pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
         Vega | VegaLite => "Chart designer",
         Packetdiag | Bytefield | Rackdiag => "Layout",
         _ if sequence(format, source) => "Sequence editor",
-        D2 | Graphviz | Blockdiag | Actdiag | Lini | Plantuml | Structurizr | Tikz => "Graph",
+        Tikz => "Figure",
+        D2 | Graphviz | Blockdiag | Actdiag | Lini | Plantuml | Structurizr => "Graph",
         _ => return None,
     })
 }
@@ -145,7 +146,7 @@ impl Builder {
         match &mut self.design {
             Some(Ok(Design::Drawing(data))) => data.cancel(),
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
-            Some(Ok(Design::Graph(graph))) => graph.board.cancel(),
+            Some(Ok(Design::Graph(graph))) => graph.cancel(),
             Some(Ok(Design::Chart(chart))) => chart.cancel(),
             Some(Ok(Design::Layout(plan))) => plan.cancel(),
             _ => {}
@@ -192,6 +193,7 @@ impl Builder {
         format: Format,
         source: &str,
         palette: &AppPalette,
+        frame: Option<&crate::diagram_preview::NativeFrame>,
     ) -> Option<String> {
         self.sync(ui, format, source);
         let mut edit = None;
@@ -204,7 +206,7 @@ impl Builder {
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
                 Design::Graph(graph) if !graph.sequence => {
-                    Some(graph.surface(ui, source, palette, &mut self.view))
+                    Some(graph.surface(ui, source, palette, &mut self.view, frame))
                 }
                 Design::Layout(plan) => Some(plan.show(ui, source, palette, &mut self.view)),
                 Design::Schema(schema) => Some(schema.show(ui, source, palette, &mut self.view)),
@@ -264,12 +266,26 @@ impl super::Editor {
             let builder = self.builder.get_or_insert_default();
             ui.selectable_value(&mut builder.source, false, title);
             ui.selectable_value(&mut builder.source, true, "Source");
-            ui.checkbox(&mut builder.full, "Hide preview");
+            let native = builder.native(format);
+            ui.checkbox(
+                &mut builder.full,
+                if native {
+                    "Wide canvas"
+                } else {
+                    "Hide preview"
+                },
+            );
             ui.separator();
             self.history_ui(ui, id, palette);
         });
         let builder = self.builder.get_or_insert_default();
         let source = builder.source;
+        let native = builder.native(format);
+        let frame = if native {
+            preview.native_frame(ui, format, &self.text)
+        } else {
+            None
+        };
         if builder.busy() {
             ui.disable();
         }
@@ -282,11 +298,11 @@ impl super::Editor {
                 let range = builder.reveal.take();
                 self.reveal_source(ui, id, range);
                 self.source_ui(ui, palette, Some(format), id);
-            } else if let Some(edit) = self
-                .builder
-                .as_mut()
-                .unwrap()
-                .show(ui, format, &self.text, palette)
+            } else if let Some(edit) =
+                self.builder
+                    .as_mut()
+                    .unwrap()
+                    .show(ui, format, &self.text, palette, frame.as_ref())
             {
                 changed = Some(edit);
             }
@@ -294,33 +310,18 @@ impl super::Editor {
         let builder = self.builder.as_mut().unwrap();
         if let Some(right) = layout.right {
             StudioPanelLayout::show_region(ui, right, |ui| {
-                if builder.view.docked
-                    && let Some(next) = builder.inspector(ui, palette, &self.text)
-                {
-                    changed = Some(next);
-                }
-                let area = builder.rendered(ui, format, &self.text, preview, palette);
-                if !source
-                    && let Some(Ok(Design::Chart(chart))) = &builder.design
-                    && let Some(edit) =
-                        chart.drop_zones(ui, area, &self.text, palette, &builder.chart_cursor)
-                {
-                    changed = Some(edit);
-                }
+                changed = builder
+                    .sidebar(ui, format, &self.text, preview, palette, native)
+                    .or(changed.take());
             });
-        } else {
+        } else if !native {
             preview.suspend();
         }
+        if native && preview.has_status() {
+            crate::diagram_preview::show_notices(ui, layout.center, |ui| preview.status_ui(ui));
+        }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
-            if format == Format::D2
-                || matches!(
-                    builder.design,
-                    Some(Ok(Design::Drawing(_)
-                        | Design::Schema(_)
-                        | Design::Chart(_)
-                        | Design::Layout(_)))
-                )
-            {
+            if builder.needs_validation(format) {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
                 self.apply_graphical_edit(ui.ctx(), id, edit);
@@ -333,6 +334,9 @@ impl super::Editor {
 }
 
 impl Builder {
+    fn native(&self, format: Format) -> bool {
+        !self.source && format == Format::Tikz && !self.view.schematic && !self.view.matrix
+    }
     fn layout(
         &mut self,
         ui: &mut Ui,
@@ -375,6 +379,7 @@ impl Builder {
         layout
     }
     fn inspector(&mut self, ui: &mut Ui, palette: &AppPalette, s: &str) -> Option<String> {
+        let native = self.format.is_some_and(|format| self.native(format));
         let design = self.design.as_mut()?.as_mut().ok()?;
         let selection = match design {
             Design::Drawing(data) => data.selected(),
@@ -383,7 +388,7 @@ impl Builder {
             Design::Layout(plan) => plan.selected(),
             _ => return None,
         };
-        let height = if self.view.docked {
+        let height = if self.view.docked && !native {
             (ui.available_height() * 0.49).max(90.)
         } else {
             ui.available_height()
@@ -534,6 +539,32 @@ mod tests {
 }
 
 impl Builder {
+    fn sidebar(
+        &mut self,
+        ui: &mut Ui,
+        format: Format,
+        source: &str,
+        preview: &mut crate::diagram_preview::Preview,
+        palette: &AppPalette,
+        native: bool,
+    ) -> Option<String> {
+        let mut edit = None;
+        if self.view.docked {
+            edit = self.inspector(ui, palette, source);
+        }
+        if native {
+            return edit;
+        }
+        let area = self.rendered(ui, format, source, preview, palette);
+        if !self.source
+            && let Some(Ok(Design::Chart(chart))) = &self.design
+        {
+            edit = chart
+                .drop_zones(ui, area, source, palette, &self.chart_cursor)
+                .or(edit);
+        }
+        edit
+    }
     fn rendered(
         &mut self,
         ui: &mut Ui,

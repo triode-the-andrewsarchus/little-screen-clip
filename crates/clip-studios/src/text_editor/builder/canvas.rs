@@ -133,6 +133,7 @@ pub(super) struct View {
     pub steps: i8,
     pub docked: bool,
     pub moving: bool,
+    pub schematic: bool,
     camera: Camera,
     manual: bool,
 }

@@ -21,7 +21,7 @@ fn nested_paths_and_cross_group_relationships_are_indexed_once() {
     assert_eq!(g.nodes[2].parent, Some(1));
     assert_eq!(g.links.len(), 3);
     assert_eq!((g.links[1].from, g.links[1].to), (0, 2));
-    assert_eq!(g.d2.edges[2].arrow, Arrow::Both);
+    assert_eq!(g.links[2].arrow, Arrow::Both);
     assert!(g.d2.edges[2].dashed(PORTAL));
     assert_eq!(g.d2.omitted, 0);
     let color = g.fill(PORTAL, 3, "#73b0fd").unwrap();

@@ -56,6 +56,19 @@ impl Design {
 }
 
 impl Builder {
+    /// Structured editors reparse a proposal off the UI thread before
+    /// it can replace the current document or enter the undo history.
+    pub(super) fn needs_validation(&self, format: Format) -> bool {
+        matches!(format, Format::D2 | Format::Tikz)
+            || matches!(
+                self.design,
+                Some(Ok(Design::Drawing(_)
+                    | Design::Schema(_)
+                    | Design::Chart(_)
+                    | Design::Layout(_)))
+            )
+    }
+
     pub fn busy(&self) -> bool {
         self.proposal.is_some()
     }

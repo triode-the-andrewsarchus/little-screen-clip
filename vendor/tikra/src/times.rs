@@ -223,10 +223,10 @@ pub fn retarget(mut b: MathBox, bold: bool) -> MathBox {
     let (mut top, mut bottom, mut any) = (f32::MIN, f32::MIN, false);
     for i in order {
         match &mut b.items[i] {
-            Item::Glyph { id, x, y, scale, .. } => {
+            Item::Glyph { id, x, y, scale, font, .. } => {
                 *x += shift;
-                // (what Termes lacks, a math symbol, stays in STIX Two)
-                let found = map.get(&id.0).and_then(|&(c, style)| {
+                // Neither a fallback face nor a math symbol uses Termes substitutions.
+                let found = map.get(&id.0).filter(|_| font.is_none()).and_then(|&(c, style)| {
                     let style = if style == Style::Regular && bold { Style::Bold } else { style } as usize;
                     face(style).glyph_index(c).map(|g| (c, style, g))
                 });
@@ -268,7 +268,7 @@ pub fn retarget(mut b: MathBox, bold: bool) -> MathBox {
     if any {
         // the height and depth of the letters' ink, as TeX's metrics of Times have them; what else
         // the box holds (a rule) as mathra measured it
-        let others = b.items.iter().any(|it| !matches!(it, Item::Glyph { id, .. } if is_termes(*id)));
+        let others = b.items.iter().any(|it| !matches!(it, Item::Glyph { id, font: None, .. } if is_termes(*id)));
         b.height = if others { b.height.max(top) } else { top.max(0.0) };
         b.depth = if others { b.depth.max(bottom) } else { bottom.max(0.0) };
     }

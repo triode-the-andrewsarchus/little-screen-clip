@@ -1,4 +1,5 @@
 //! Retained canonical SVG paths painted directly at the current camera scale.
+mod trace;
 use super::{Canvas, OpenGl, femtovg as vg};
 use std::{
     collections::{HashMap, HashSet},
@@ -7,6 +8,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use trace::Trace;
 use vg::{Color, FillRule, Paint, Path, Transform2D};
 
 type ClipPaths = Vec<(usvg::tiny_skia_path::Path, usvg::FillRule)>;
@@ -31,6 +33,7 @@ pub struct Scene {
 pub struct Geometry {
     pub size: egui::Vec2,
     pub groups: HashMap<String, egui::Rect>,
+    pub traces: HashMap<String, Trace>,
 }
 /// Per-frame transforms and ready replacement geometry for named SVG groups.
 #[derive(Clone, Default)]
@@ -72,13 +75,30 @@ impl Geometry {
     /// coordinate system used by [`Scene::paint`]. Geometry remains available
     /// when canonical SVG effects require the caller's raster paint fallback.
     pub fn from_tree(tree: &usvg::Tree, prefix: &str) -> Self {
+        Self::collect(tree, prefix, None)
+    }
+    /// Also retain limited stroke geometry for the requested subset of groups.
+    pub fn with_traces(tree: &usvg::Tree, prefix: &str, traced: &str) -> Self {
+        Self::collect(tree, prefix, Some(traced))
+    }
+    fn collect(tree: &usvg::Tree, prefix: &str, traced: Option<&str>) -> Self {
         let mut groups = HashMap::new();
+        let mut traces = HashMap::new();
+        let mut remaining = 65_536;
         let mut pending = vec![tree.root()];
         while let Some(group) = pending.pop() {
             if !group.id().is_empty()
                 && group.id().starts_with(prefix)
-                && let Some(bounds) = group.abs_bounding_box()
+                && let Some(bounds) = group
+                    .abs_bounding_box()
+                    .or_else(|| group.abs_stroke_bounding_box())
             {
+                if remaining > 0
+                    && traced.is_some_and(|p| group.id().starts_with(p))
+                    && let Some(trace) = Trace::collect(group, &mut remaining)
+                {
+                    traces.insert(group.id().to_owned(), trace);
+                }
                 groups.insert(
                     group.id().to_owned(),
                     egui::Rect::from_min_max(
@@ -98,6 +118,7 @@ impl Geometry {
         Self {
             size: egui::vec2(tree.size().width(), tree.size().height()),
             groups,
+            traces,
         }
     }
 }

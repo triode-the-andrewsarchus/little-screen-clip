@@ -28,6 +28,10 @@ Only the following boundaries differ from upstream:
   Font data remains Mathra-owned. The distinct Latin Modern GUST Font License is
   retained verbatim in `third_party/` alongside the upstream font README; this
   font is not labeled OFL.
+- The optional label fallbacks reuse the application's bundled CJK and emoji
+  faces. Each slide sets the list alongside the existing kerning setting.
+  SVG definitions retain the face of each glyph. Computer Modern metrics and
+  Times substitutions apply only to the primary face.
 
 No command runner, network client, source include resolver, file cache, external
 TeX fallback, custom diagram grammar or parallel raster path was added. Upstream

@@ -72,6 +72,8 @@ pub use mathra::locale::Locale;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
+    /// Optional application-provided label faces for missing characters, in order.
+    pub fallback_fonts: &'static [mathra::font::FallbackFont],
     /// The language of the figure in words. English by default.
     pub locale: Locale,
     /// The construction animation: the SVG draws itself, path by path, in the order TikZ drew it
@@ -100,7 +102,7 @@ pub struct Options {
 
 impl Options {
     pub fn locale(locale: Locale) -> Options {
-        Options { locale, animate: false, steps: false, source: false, parts: false, play: false, points: false }
+        Options { locale, fallback_fonts: &[], animate: false, steps: false, source: false, parts: false, play: false, points: false }
     }
 
     /// These options, with the construction animation.
@@ -218,6 +220,7 @@ pub fn click_through(slides: &[Output]) -> Option<String> {
 
 /// A slide of the figure, and how many slides its code has shown.
 fn convert_slide(code: &str, options: &Options, libraries: &[&'static extension::Library], slide: usize) -> Result<(Output, usize), Error> {
+    label::FALLBACKS.set(options.fallback_fonts);
     label::set_kerning(mathra::layout::kerning::TextKerning::Ot1);
     let mut early = Vec::new();
     // TikZ escaped twice (\\draw, \\coordinate): the same repair mathra applies to equations

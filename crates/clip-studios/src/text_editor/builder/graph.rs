@@ -6,7 +6,8 @@ mod sequence;
 mod surface;
 mod syntax;
 use canvas::{Board, Card, Gesture, Pick, Port, Shape, Wire};
-use properties::{Direction, Properties};
+use properties::{Arrow, Direction, Properties};
+mod tikz;
 
 #[derive(Default)]
 struct Node {
@@ -18,7 +19,7 @@ struct Node {
     inherited: Properties,
     line: Option<Range<usize>>,
     props: Properties,
-    position: Option<(Range<usize>, egui::Pos2)>,
+    position: Option<egui::Pos2>,
     id: String,
     name: String,
     span: Option<Range<usize>>,
@@ -27,6 +28,7 @@ struct Node {
 #[derive(Default)]
 struct Link {
     operator: Option<Range<usize>>,
+    arrow: Arrow,
     activation: Option<char>,
     rows: [Option<usize>; 2],
     range: Range<usize>,
@@ -42,6 +44,7 @@ struct Link {
 pub(super) struct Graph {
     format: Format,
     d2: d2::Tools,
+    picture: Option<Box<tikz::Picture>>,
     pub(super) sequence: bool,
     lanes: sequence::Lanes,
     pub(super) board: Board,
@@ -67,6 +70,7 @@ impl Graph {
             format,
             sequence,
             d2: Default::default(),
+            picture: None,
             lanes: Default::default(),
             board: Default::default(),
             flow: Direction::Right,
@@ -89,6 +93,9 @@ impl Graph {
     pub fn parse(format: Format, source: &str) -> Result<Self, String> {
         if format == Format::D2 {
             return d2::parse(source);
+        }
+        if format == Format::Tikz {
+            return tikz::parse(source);
         }
         let syntax = syntax::Syntax::new(format, source)?;
         let mut graph = Self::blank(format, syntax.sequence, syntax.end);
@@ -197,7 +204,6 @@ impl Graph {
             let to = self.index(b);
             let label = c.get(if self.sequence { 4 } else { 3 });
             self.links.push(Link {
-                rows: [None; 2],
                 operator: self.sequence.then(|| span(c.get(2).unwrap())),
                 activation: if self.sequence {
                     c[2].chars()
@@ -212,8 +218,8 @@ impl Graph {
                 reply: self.sequence && c[2].contains("--"),
                 line: Some(range.clone()),
                 range,
-                props: Default::default(),
                 span: label.map(span),
+                ..Default::default()
             });
         } else if self.sequence {
             if let Some(id) = line

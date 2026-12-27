@@ -2,7 +2,7 @@
 //! ancestors and keys in their authored scope. A label is independent of
 //! its key, even when a key occurs in several statements or a chain.
 use super::*;
-use canvas::{Tip, View};
+use canvas::View;
 use clip_diagrams::diagram::d2_source::{self, Part, Statement, Value};
 
 mod edit;
@@ -24,36 +24,8 @@ struct Edge {
     label_at: usize,
     block: Option<Range<usize>>,
     dashed: Option<Range<usize>>,
-    arrow: Arrow,
     shared: bool,
     fixed: bool,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(super) enum Arrow {
-    #[default]
-    Forward,
-    Reverse,
-    Both,
-    Line,
-}
-impl Arrow {
-    fn read(s: &str) -> Option<Self> {
-        Some(match s {
-            "->" => Self::Forward,
-            "<-" => Self::Reverse,
-            "<->" => Self::Both,
-            "--" => Self::Line,
-            _ => return None,
-        })
-    }
-    pub(super) fn endpoints<T>(self, a: T, b: T) -> (T, T) {
-        if self == Self::Reverse {
-            (b, a)
-        } else {
-            (a, b)
-        }
-    }
 }
 
 pub(super) fn parse(source: &str) -> Result<Graph, String> {
@@ -180,6 +152,7 @@ impl Graph {
             let (from, to) = arrow.endpoints(a, b);
             let shared = row.edges.len() > 1;
             self.links.push(Link {
+                arrow,
                 from,
                 to,
                 operator: Some(part.operator.clone()),
@@ -200,7 +173,6 @@ impl Graph {
             self.d2.edges.push(Edge {
                 label_at: row.label_at,
                 block: row.block.clone(),
-                arrow,
                 shared,
                 dashed: style_span(&row.children, "stroke-dash"),
                 fixed: caption.is_some_and(|v| !v.literal),
@@ -261,11 +233,6 @@ impl Node {
 impl Tools {
     pub(super) fn wire(&self, s: &str, i: usize, wire: &mut Wire) {
         let edge = &self.edges[i];
-        match edge.arrow {
-            Arrow::Both => wire.tips = [Tip::Arrow; 2],
-            Arrow::Line => wire.tips = [Tip::Line; 2],
-            _ => {}
-        }
         wire.dashed = edge.dashed(s);
     }
 }

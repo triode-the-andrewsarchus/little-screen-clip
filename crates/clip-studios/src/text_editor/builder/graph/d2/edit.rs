@@ -1,36 +1,6 @@
 use super::*;
 use clip_ui::buttons::{ButtonRole::Destructive, toggle};
 
-impl Arrow {
-    fn token(self) -> &'static str {
-        match self {
-            Self::Forward => "->",
-            Self::Reverse => "<-",
-            Self::Both => "<->",
-            Self::Line => "--",
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Self::Forward => "Forward",
-            Self::Reverse => "Reverse",
-            Self::Both => "Two-way",
-            Self::Line => "Line",
-        }
-    }
-
-    fn choose(&mut self, ui: &mut Ui, salt: &str) {
-        egui::ComboBox::from_id_salt(salt)
-            .width(94.)
-            .selected_text(self.name())
-            .show_ui(ui, |ui| {
-                for mode in [Self::Forward, Self::Reverse, Self::Both, Self::Line] {
-                    ui.selectable_value(self, mode, format!("{}    {}", mode.name(), mode.token()));
-                }
-            });
-    }
-}
-
 fn quoted(s: &str, span: &Range<usize>, value: &str) -> String {
     let old = &s[span.clone()];
     let text = if old.starts_with('"') {
@@ -184,9 +154,9 @@ impl Graph {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            let mut arrow = edge.arrow;
+            let mut arrow = link.arrow;
             arrow.choose(ui, "graph_d2_segment");
-            if arrow != edge.arrow
+            if arrow != link.arrow
                 && let Some(r) = &link.operator
             {
                 edit = Some(replace(s, r.clone(), arrow.token()));

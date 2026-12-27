@@ -1,0 +1,164 @@
+use super::super::super::tests::render;
+use super::*;
+use Format::Tikz;
+use options::{Setting, Shape};
+const NATIVE: &str = include_str!("../../../../../../../docs/examples/diagrams/native-tikz.tikz");
+
+fn read(s: &str) -> Box<Picture> {
+    parse(s).unwrap().picture.unwrap()
+}
+
+#[test]
+fn anchor_and_equation_ranges_match_the_worker_through_a_scope() {
+    let graph = parse(NATIVE).unwrap();
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(graph.links.len(), 3);
+    let pic = graph.picture.unwrap();
+    assert_eq!(pic.items.len(), 7);
+    let eq = &pic.items[5];
+    assert_eq!(eq.kind, Command::Connect);
+    assert_eq!(&NATIVE[eq.refs[0].span.clone()], "preview.south");
+    assert_eq!(
+        eq.label.as_ref().map(|r| &NATIVE[r.clone()]),
+        Some("$x^2+y^2=r^2$")
+    );
+    assert_eq!(eq.options.bend(NATIVE), 28.);
+    assert_eq!(pic.items[6].points.len(), 4);
+    assert_eq!(pic.items[6].mapping.unwrap().offset, vec2(2., -3.4));
+    assert_eq!(pic.items[1].options.shape(NATIVE), Shape::Round);
+    let output = clip_diagrams::diagram::render_fixture(Tikz, NATIVE, None).unwrap();
+    let svg = clip_diagrams::diagram::retained::prepare_preview(&output.svg).unwrap();
+    let geometry = clip_ui::vectors::svg::Geometry::with_traces(
+        &svg.tree,
+        clip_diagrams::diagram::tikz::PREFIX,
+        "graph-0-clip-tikz-part_",
+    );
+    let mut found = vec![];
+    for id in geometry.groups.keys() {
+        if let Some(clip_diagrams::diagram::tikz::Mark::Statement(r)) =
+            clip_diagrams::diagram::tikz::Mark::read(id)
+        {
+            found.push(r);
+        }
+    }
+    for item in &pic.items {
+        assert!(
+            found.contains(&item.range),
+            "{:?} not in {found:?}",
+            item.range
+        );
+    }
+}
+
+#[test]
+fn changing_one_control_point_leaves_the_translated_scope_and_equation_intact() {
+    let pic = read(NATIVE);
+    let curve = &pic.items[6];
+    let next = curve.shifted(NATIVE, vec2(0., 0.5), Some(1)).unwrap();
+    assert_eq!(next, NATIVE.replace("controls (1,1)", "controls (1,1.5)"));
+    let eq = &pic.items[5];
+    assert_eq!(
+        eq.bend(NATIVE, -40.).unwrap(),
+        NATIVE.replace("bend left=28", "bend right=40")
+    );
+    let math = eq.caption(NATIVE, "$x^{3}+y^2=r^2$").unwrap();
+    assert!(eq.caption(NATIVE, "$x^2").is_none());
+    assert!(eq.caption(NATIVE, "} ;").is_none());
+    assert!(eq.removable(NATIVE).is_some());
+    assert!(pic.items[0].removable(NATIVE).is_none());
+    render(Tikz, &next);
+    render(Tikz, &math);
+}
+
+#[test]
+fn comments_macro_bodies_units_and_the_second_command_on_one_line_are_preserved() {
+    let s = "\\def\\example{\\node (skip){hidden};}\r\n\\begin{tikzpicture}[scale=2]\r\n% \\node (n) {hidden};\r\n  \\node[draw] (n) at (-12mm, 3.5cm) {Résumé}; \\node (b) at (2,0) {B};\r\n\\draw (n) to[bend left=20] (b);\r\n\\end{tikzpicture}";
+    let graph = parse(s).unwrap();
+    let moved = graph.move_node(s, 0, vec2(68., 68.)).unwrap();
+    assert_eq!(moved, s.replace("-12mm, 3.5cm", "-7mm, 3cm"));
+    let pic = graph.picture.unwrap();
+    assert_eq!(pic.items.len(), 3);
+    let node = &pic.items[0];
+    assert_eq!(node.mapping.unwrap().scale, Vec2::splat(2.));
+    let draft = node.shifted(s, vec2(0.7, -0.5), None).unwrap();
+    assert_eq!(draft, s.replace("-12mm, 3.5cm", "-5mm, 3cm"));
+    let link = &pic.items[2];
+    let bend = link.bend(s, 36.).unwrap();
+    assert_eq!(bend, s.replace("bend left=20", "bend left=36"));
+    let label = link.caption(s, "Review").unwrap();
+    assert!(label.contains("to[bend left=20] node[above] {Review} (b)"));
+    render(Tikz, &draft);
+    render(Tikz, &label);
+}
+
+#[test]
+fn local_options_keep_other_keys_and_nested_color_components() {
+    let pic = read(NATIVE);
+    let first = &pic.items[0];
+    let fill = first
+        .options
+        .paint(NATIVE, Setting::Fill, "#d0ebff")
+        .unwrap();
+    assert_eq!(
+        fill,
+        NATIVE.replacen(
+            "fill=stageblue!10",
+            "fill={rgb,255:red,208;green,235;blue,255}",
+            1
+        )
+    );
+    let parsed = read(&fill);
+    let again = parsed.items[0]
+        .options
+        .paint(&fill, Setting::Fill, "#b2f2bb")
+        .unwrap();
+    assert_eq!(
+        again,
+        fill.replace("208;green,235;blue,255", "178;green,242;blue,187")
+    );
+    let edge = &pic.items[3];
+    let curved = edge.bend(NATIVE, -24.).unwrap();
+    assert_eq!(
+        curved,
+        NATIVE.replace(
+            r"\draw[->,stageblue] (source) --",
+            r"\draw[->,stageblue,bend right=24] (source) to"
+        )
+    );
+    render(Tikz, &again);
+    render(Tikz, &curved);
+}
+
+#[test]
+fn each_drawing_tool_uses_the_current_insertion_point() {
+    let mut pic = read(NATIVE);
+    let mut view = View::default();
+    pic.name = "Review".into();
+    for tool in [
+        Tool::Node,
+        Tool::Line,
+        Tool::Circle,
+        Tool::Rectangle,
+        Tool::Curve,
+    ] {
+        pic.tool = tool;
+        let draft = pic
+            .place(NATIVE, &mut view, vec2(-4., 1.), vec2(-2., 2.))
+            .unwrap();
+        let edited = read(&draft);
+        assert_eq!(edited.items.len(), 8, "{draft}");
+        assert_eq!(view.take_index(8), Some(7));
+        assert_eq!(
+            replace(
+                &draft,
+                drawing::entry_line(&draft, edited.items[7].range.clone()).unwrap(),
+                ""
+            ),
+            NATIVE
+        );
+        render(Tikz, &draft);
+    }
+    let link = pic.connect(NATIVE, &mut view, 0, 2, 0.).unwrap();
+    assert!(link.contains(r"(source) -- node[above] {Review} (preview)"));
+    render(Tikz, &link);
+}

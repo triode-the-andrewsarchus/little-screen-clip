@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use mathra::font::{GlyphId, MathFont};
+use mathra::font::{FallbackFont, GlyphId, MathFont};
 use mathra::layout::Item as MathItem;
 
 use crate::canvas::{Animation, Canvas, Cap, DataPoint, Fill, Item, Join, Moving, Paint, Shading, SourceSpan, Stroke};
@@ -98,7 +98,7 @@ struct Defs {
     text: String,
     count: usize,
     /// glyphs drawn inside definitions (a pattern's tile)
-    glyphs: Vec<(MathFont, GlyphId)>,
+    glyphs: Vec<Glyph>,
     /// the page's lower left corner (SVG units): patterns tile from there, as in PDF
     corner: (f64, f64),
 }
@@ -334,9 +334,14 @@ fn label_matrix(t: &Transform) -> String {
     format!("matrix({} {} {} {} {} {})", num(t.a, 5), num(-t.b, 5), num(-t.c, 5), num(t.d, 5), n(t.e * BP), n(-t.f * BP))
 }
 
-/// The id of a glyph's definition: `tr-g` and its number in the label font, `tr-gt` in Times.
-fn glyph_id(font: MathFont, g: GlyphId) -> String {
-    if font == crate::label::FONT {
+type Glyph = (MathFont, Option<FallbackFont>, GlyphId);
+
+/// Glyph indices are local to their face. Number fallbacks in document order.
+fn glyph_id((font, fallback, g): Glyph) -> String {
+    if let Some(face) = fallback {
+        let index = crate::label::FALLBACKS.get().iter().position(|f| *f == face).unwrap_or_default();
+        format!("tr-f{index}-g{}", g.0)
+    } else if font == crate::label::FONT {
         format!("tr-g{}", g.0)
     } else {
         format!("tr-gt{}", g.0)
@@ -345,21 +350,21 @@ fn glyph_id(font: MathFont, g: GlyphId) -> String {
 
 /// The items of a mathra box with its baseline at `origin` (label cm, y up), `scale` cm per unit,
 /// glyphs `stretch` times as wide.
-fn math_box(c: &mathra::layout::MathBox, origin: Point, scale: f64, stretch: f64, font: MathFont, glyphs: &mut Vec<(MathFont, GlyphId)>) -> String {
+fn math_box(c: &mathra::layout::MathBox, origin: Point, scale: f64, stretch: f64, font: MathFont, glyphs: &mut Vec<Glyph>) -> String {
     let mut s = String::new();
     let k = scale * BP;
     let inner = |x: f64, y: f64| -> (f64, f64) { ((origin.x + x * scale) * BP, -(origin.y + y * scale) * BP) };
     for item in &c.items {
         match item {
-            // (no glyph comes from a fallback font: `label::typeset` gives mathra none)
-            MathItem::Glyph { id, x, y, scale: gs, color, flip, .. } => {
-                glyphs.push((font, *id));
+            MathItem::Glyph { id, x, y, scale: gs, color, flip, font: fallback, .. } => {
+                let glyph = (font, *fallback, *id);
+                glyphs.push(glyph);
                 let (px, py) = inner(*x as f64, *y as f64);
                 let f = *gs as f64 * k;
                 // a mirrored glyph (`\reflectbox`) is drawn leftward from its x
                 let fx = if *flip { -f * stretch } else { f * stretch };
                 let fill = color.as_ref().map(|c| format!(r#" fill="{c}""#)).unwrap_or_default();
-                let _ = write!(s, r##"<use href="#{}" transform="translate({} {}) scale({} {})"{fill}/>"##, glyph_id(font, *id), n(px), n(py), num(fx, 5), num(-f, 5));
+                let _ = write!(s, r##"<use href="#{}" transform="translate({} {}) scale({} {})"{fill}/>"##, glyph_id(glyph), n(px), n(py), num(fx, 5), num(-f, 5));
             }
             MathItem::Rule { x, y, width, height, color } => {
                 let (px, py) = inner(*x as f64, (*y + *height) as f64);
@@ -421,7 +426,7 @@ fn math_box(c: &mathra::layout::MathBox, origin: Point, scale: f64, stretch: f64
 }
 
 /// A label's lines: the first baseline at y = 0, the others below, aligned within the label's width.
-fn label(l: &Label, glyphs: &mut Vec<(MathFont, GlyphId)>) -> String {
+fn label(l: &Label, glyphs: &mut Vec<Glyph>) -> String {
     let width = l.width();
     let mut s = String::new();
     for (k, line) in l.lines.iter().enumerate() {
@@ -803,7 +808,7 @@ fn seams(items: &[Item]) -> HashMap<usize, (Vec<(Point, Point)>, f64)> {
 const SEAM: f64 = 2.0 / BP;
 
 /// The items as SVG elements, into `body`; their definitions (gradients, clips, masks) into `defs`.
-fn items_svg(items: &[Item], body: &mut String, defs: &mut Defs, glyphs: &mut Vec<(MathFont, GlyphId)>, steps: &mut Steps, sources: &[SourceSpan], parts: &[String]) {
+fn items_svg(items: &[Item], body: &mut String, defs: &mut Defs, glyphs: &mut Vec<Glyph>, steps: &mut Steps, sources: &[SourceSpan], parts: &[String]) {
     let seams = seams(items);
     for (i, item) in items.iter().enumerate() {
         let drawn = match item {
@@ -1080,10 +1085,10 @@ pub fn svg_with(canvas: &Canvas, source: &str, words: &crate::describe::Descript
     items_svg(&canvas.items, &mut body, &mut defs, &mut glyphs, &mut steps, &canvas.sources, &canvas.parts);
     glyphs.append(&mut defs.glyphs);
     let mut seen = HashSet::new();
-    for (font, g) in glyphs {
-        if seen.insert((font, g.0)) {
-            let d = if font == crate::label::TIMES && crate::times::is_termes(g) { crate::times::outline(g) } else { font.get().outline(g) };
-            let _ = write!(defs.text, r#"<path id="{}" d="{d}"/>"#, glyph_id(font, g));
+    for glyph @ (font, fallback, g) in glyphs {
+        if seen.insert((font, fallback, g.0)) {
+            let d = if let Some(f) = fallback { f.get().outline(g) } else if font == crate::label::TIMES && crate::times::is_termes(g) { crate::times::outline(g) } else { font.get().outline(g) };
+            let _ = write!(defs.text, r#"<path id="{}" d="{d}"/>"#, glyph_id(glyph));
         }
     }
     // the words' ids are the figure's own: a page with many figures labels each by its own words

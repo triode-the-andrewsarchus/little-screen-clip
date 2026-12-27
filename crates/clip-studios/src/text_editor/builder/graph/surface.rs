@@ -7,13 +7,36 @@ use clip_ui::buttons::toggle;
 use egui::Key;
 
 impl Graph {
+    pub(in crate::text_editor::builder) fn cancel(&mut self) {
+        self.board.cancel();
+        if let Some(pic) = &mut self.picture {
+            pic.cancel();
+        }
+    }
+
     pub(in crate::text_editor::builder) fn surface(
         &mut self,
         ui: &mut Ui,
         s: &str,
         p: &AppPalette,
         view: &mut View,
+        frame: Option<&crate::diagram_preview::NativeFrame>,
     ) -> Option<String> {
+        if let Some(pic) = &mut self.picture {
+            let active = !view.schematic && !view.matrix;
+            if pic.modes(ui, s, p, view, self.board.selected) {
+                if active {
+                    let selected = pic.pick();
+                    self.focus(selected);
+                }
+                return None;
+            }
+            if active {
+                let edit = pic.show(ui, s, p, view, frame);
+                self.board.selected = pic.pick();
+                return edit;
+            }
+        }
         let requested = view
             .focus
             .take()
@@ -56,6 +79,12 @@ impl Graph {
         ui: &mut Ui,
         panel: drawing::Inspector<'_>,
     ) -> Option<String> {
+        if let Some(pic) = &mut self.picture
+            && !panel.view.schematic
+            && !panel.view.matrix
+        {
+            return pic.properties(ui, panel);
+        }
         let drawing::Inspector {
             source: s,
             palette: p,
@@ -188,7 +217,7 @@ impl Graph {
     }
     fn view_controls(&mut self, ui: &mut Ui, p: &AppPalette, view: &mut View) {
         ui.separator();
-        if toggle(ui, &mut view.matrix, "Matrix").changed() {
+        if self.format != Tikz && toggle(ui, &mut view.matrix, "Matrix").changed() {
             self.focus(None);
         }
         if !view.matrix {
@@ -468,7 +497,12 @@ impl Graph {
     }
 }
 
-fn paint_picker(ui: &mut Ui, label: &str, current: &str, colors: &[&str]) -> Option<String> {
+pub(super) fn paint_picker(
+    ui: &mut Ui,
+    label: &str,
+    current: &str,
+    colors: &[&str],
+) -> Option<String> {
     ui.horizontal(|ui| {
         ui.add_sized([48., 27.], egui::Label::new(label));
         clip_ui::ui_ext::swatches(ui, current, colors)

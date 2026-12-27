@@ -17,7 +17,6 @@ impl Syntax {
         let end = match f {
             Graphviz | Blockdiag | Seqdiag | Actdiag => s.rfind('}'),
             Plantuml => s.rfind("@enduml"),
-            Tikz => s.rfind("\\end{tikzpicture}"),
             _ => Some(s.len()),
         }
         .ok_or("Could not locate a single insertion point in this document.")?;
@@ -26,7 +25,7 @@ impl Syntax {
             link: Regex::new(if sequence {
                 message_pattern(f)
             } else {
-                link_pattern(f)
+                r"^([\w-]+?)\s*->\s*([\w-]+);?$"
             })
             .unwrap(),
             sequence,
@@ -43,7 +42,6 @@ fn node_pattern(f: Format) -> Result<&'static str, String> {
         Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
-        Tikz => r"^\\node(?:\[.*\])?\s*\(([\w-]+)\).*?\{([^{}]*)\};$",
         _ => return Err("Unsupported diagram".into()),
     })
 }
@@ -55,13 +53,6 @@ fn message_pattern(f: Format) -> &'static str {
         _ => unreachable!(),
     }
 }
-fn link_pattern(f: Format) -> &'static str {
-    match f {
-        Tikz => r"^\\draw\[->[^\]]*\]\s*\(([\w-]+)\)\s*--\s*\(([\w-]+)\);$",
-        _ => r"^([\w-]+?)\s*->\s*([\w-]+);?$",
-    }
-}
-
 impl Graph {
     pub(super) fn statement(&self, source: &str) -> String {
         let name = self.name.trim();

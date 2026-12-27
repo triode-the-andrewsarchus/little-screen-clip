@@ -15,6 +15,31 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def tikz(session, source):
+    session.observe("figure", ["Drag to move or bend"])
+    session.click(205, 239)
+    session.observe("tool", ["Auto", "Forward"])
+    drag(session, (220, 368), (714, 368))
+    end = b"\\end{tikzpicture}"
+    return source.replace(end, b"  \\draw[->] (source) to[bend left=22] (preview);\n" + end)
+
+
+def tikz_move(session, source):
+    session.observe("figure", ["Drag to move or bend"])
+    session.click(345, 206)
+    drag(session, (461, 358), (532, 287))
+    return source.replace(b"at (3.5,0)", b"at (4.5,1)")
+
+
+def tikz_curve(session, source):
+    session.observe("figure", ["Drag to move or bend"])
+    session.click(345, 206)
+    session.click(397, 578)
+    session.observe("curve", ["Handle 1", "Handle 2"])
+    drag(session, (427, 528), (427, 493))
+    return source.replace(b"controls (1,1)", b"controls (1,1.5)")
+
+
 def use_cases(session, source):
     drag(session, (207, 497), (683, 522))
     return source.replace(b"@enduml", b"reader --> Info\n@enduml")
@@ -203,6 +228,9 @@ def rack(session, source):
 
 
 CASES = {
+    "tikz": ("native-tikz.tikz", ["Matrix", "Curve"], tikz),
+    "tikz-move": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_move),
+    "tikz-curve": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_curve),
     "use-cases": ("use-cases.puml", ["Use cases", "Matrix"], use_cases),
     "components": ("components.puml", ["Components", "Matrix"], components),
     "c4": ("containers.puml", ["Element name", "Matrix"], c4),

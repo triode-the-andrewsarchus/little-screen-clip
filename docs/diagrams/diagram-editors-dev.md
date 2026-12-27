@@ -134,6 +134,24 @@ label fallback viewports. Approximate text metrics can otherwise cut the
 edges of the bundled glyphs after outlining. Standalone SVG crops and
 explicit clip paths still apply.
 
+## TikZ selection and placement
+
+Within the builder source budget Tikra emits parts. The diagram adapter
+translates inclusive Unicode source locations to UTF-8 byte ranges including
+any leading BOM, then tags the groups and picture origin before composition.
+Only numeric ids survive into the outlined SVG. The vector worker flattens
+bounded picking traces for these groups. A fresh frame, the figure origin
+and the current camera determine the transformation in both directions.
+Old frames can be painted during a render but cannot receive gestures.
+
+The editor scans balanced groups and comments without evaluating TeX. It
+matches only complete statements to rendered groups. Numeric operands keep
+their units, and nested scales and translations are inverted before patching
+a point. The named-node view uses the same operands. Routing samples candidate
+curves against visible boxes and existing links between the same pair.
+The render helper also supplies the existing Mathra fallback faces for
+non-ASCII labels. See [the renderer adaptations](../../vendor/tikra/ADAPTATIONS.md).
+
 ## Verification
 
 Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
@@ -147,5 +165,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
+  `tikz`, `tikz-move`, `tikz-curve`, `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.
