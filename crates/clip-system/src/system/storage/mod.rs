@@ -106,10 +106,7 @@ fn class(document: &Document, sys: &Path, size: Option<u64>) -> String {
     if document.observed_raw("Partition number").is_some() {
         return "Partition".into();
     }
-    if name
-        .strip_prefix("loop")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()))
-    {
+    if loops::is_loop(sys) {
         return if size == Some(0)
             && document
                 .facts

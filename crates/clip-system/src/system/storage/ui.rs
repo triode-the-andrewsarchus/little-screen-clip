@@ -413,15 +413,16 @@ pub fn inspector(
                 ),
             );
         });
-        if storage.partitions.is_empty() {
+        let loop_view = super::loops::view::device(ui, doc, storage, c, focus);
+        if !storage.partitions.is_empty() {
+            partition_map(ui, &map, doc, focus);
+        } else if !loop_view {
             ui.label(storage.summary());
             if storage.has_layout() {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
                 paint(ui, rect, storage, palette);
             }
-        } else {
-            partition_map(ui, &map, doc, focus);
         }
     });
     let identity = if doc.observed_fact("Storage model").is_some() {

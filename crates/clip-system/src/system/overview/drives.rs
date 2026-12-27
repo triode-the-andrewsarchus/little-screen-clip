@@ -2,6 +2,7 @@
 use super::{Document, Focus, Outcome, readouts::percentage, visual};
 use crate::system::{
     buses::Node,
+    storage::loops::view as loop_view,
     storage_bus::{ATA_DEVICE, ATA_LINK, ATA_PORT, SCSI_HOST, reported},
     strip::{line, map_panel},
 };
@@ -281,12 +282,13 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
     {
         return Some(format!("Btrfs · {label} · allocation by class"));
     }
-    Controller::new(doc).map(|controller| controller.headline())
+    loop_view::headline(doc)
+        .or_else(|| Controller::new(doc).map(|controller| controller.headline()))
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
     let Some(controller) = Controller::new(doc) else {
-        return false;
+        return loop_view::strip(ui, rect, doc, c);
     };
     controller.strip(ui, rect, c);
     true
@@ -298,6 +300,9 @@ pub(super) fn inspector(
     c: WorkbenchColors,
     focus: &mut Focus,
 ) -> bool {
+    if loop_view::file(ui, doc, c, focus) {
+        return true;
+    }
     if let Some(controller) = Controller::new(doc) {
         controller.inspector(ui, c, focus);
         return true;
