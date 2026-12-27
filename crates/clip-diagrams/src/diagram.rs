@@ -27,7 +27,7 @@ use images::Policy as ImagePolicy;
 mod blockdiag;
 mod drawio;
 pub use document_svg_drawio::source as drawio_source;
-mod lini;
+pub mod lini;
 mod math;
 mod mermaid;
 pub use mermaid::source as mermaid_source;

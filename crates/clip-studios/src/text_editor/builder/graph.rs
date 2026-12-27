@@ -8,6 +8,7 @@ mod surface;
 mod syntax;
 use canvas::{Board, Card, Gesture, Pick, Port, Shape, Wire};
 use properties::{Arrow, Direction, Properties};
+mod lini;
 mod tikz;
 
 #[derive(Default)]
@@ -47,6 +48,7 @@ pub(super) struct Graph {
     d2: d2::Tools,
     regions: Option<Box<block::Regions>>,
     picture: Option<Box<tikz::Picture>>,
+    scene: Option<Box<lini::Editor>>,
     pub(super) sequence: bool,
     lanes: Box<sequence::Lanes>,
     pub(super) board: Board,
@@ -74,6 +76,7 @@ impl Graph {
             d2: Default::default(),
             regions: None,
             picture: None,
+            scene: None,
             lanes: Default::default(),
             board: Default::default(),
             flow: Direction::Right,
@@ -109,29 +112,11 @@ impl Graph {
                 graph.decorate(source)?;
                 Ok(graph)
             }
-            Format::Lini => Self::lini(source),
+            Format::Lini => lini::parse(source),
             _ => Err("This diagram family uses Source and Rendered.".to_owned()),
         }
     }
 
-    fn lini(source: &str) -> Result<Self, String> {
-        let mut graph = Self::blank(Format::Lini, false, source.len());
-        let node = regex::Regex::new(r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#).unwrap();
-        for (line, start, range) in statements(source) {
-            if let Some(c) = node.captures(line) {
-                let i = graph.index(&c[1]);
-                let m = c.get(2).unwrap();
-                graph.nodes[i].line = Some(range);
-                graph.nodes[i].name = m.as_str().into();
-                graph.nodes[i].span = Some(start + m.start()..start + m.end());
-            } else if line.contains("->") {
-                graph.chain(line, range);
-            }
-            graph.enforce_limits()?;
-        }
-        graph.decorate(source)?;
-        Ok(graph)
-    }
     fn enforce_limits(&self) -> Result<(), String> {
         if self.nodes.len() > 64 || self.links.len() > 256 {
             return Err("Design view fits 64 nodes and 256 connections.".into());
@@ -148,36 +133,6 @@ impl Graph {
             ..Default::default()
         });
         self.nodes.len() - 1
-    }
-
-    fn chain(&mut self, line: &str, range: Range<usize>) {
-        let names: Vec<_> = line
-            .trim_end_matches(';')
-            .split("->")
-            .map(|s| {
-                s.trim()
-                    .trim_matches(['[', ']'])
-                    .split('|')
-                    .next()
-                    .unwrap_or("")
-            })
-            .take(65)
-            .collect();
-        if names.iter().all(|n| identifier(n)) {
-            for pair in names.windows(2) {
-                let from = self.index(pair[0]);
-                let to = self.index(pair[1]);
-                self.links.push(Link {
-                    from,
-                    to,
-                    label: String::new(),
-                    reply: false,
-                    line: (names.len() == 2).then(|| range.clone()),
-                    range: range.clone(),
-                    ..Default::default()
-                });
-            }
-        }
     }
 }
 fn identifier(s: &str) -> bool {

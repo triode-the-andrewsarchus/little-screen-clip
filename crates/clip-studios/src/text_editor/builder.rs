@@ -202,6 +202,11 @@ impl Builder {
         self.sync(ui, format, source);
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
+            let page = drawing::plane::Page {
+                source,
+                palette,
+                frame,
+            };
             let draft = match design {
                 Design::Drawing(data) => {
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -209,13 +214,11 @@ impl Builder {
                     }
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
-                Design::Pikchr(data) => Some(data.show(ui, source, palette, &mut self.view, frame)),
+                Design::Pikchr(data) => Some(data.show(ui, &mut self.view, page)),
                 Design::Graph(graph) if graph.sequence => {
                     Some(graph.sequence_surface(ui, source, palette, &mut self.view))
                 }
-                Design::Graph(graph) => {
-                    Some(graph.surface(ui, source, palette, &mut self.view, frame))
-                }
+                Design::Graph(graph) => Some(graph.surface(ui, &mut self.view, page)),
                 Design::Grid(grid) => {
                     return self
                         .tools
@@ -366,7 +369,9 @@ impl Builder {
     fn native(&self, format: Format) -> bool {
         !self.source
             && (format == Format::Pikchr
-                || format == Format::Tikz && !self.view.schematic && !self.view.matrix)
+                || matches!(format, Format::Lini | Format::Tikz)
+                    && !self.view.schematic
+                    && !self.view.matrix)
     }
     fn layout(
         &mut self,

@@ -11,7 +11,7 @@ The design view indexes one immutable revision on the bounded background
 queue. A revision change drops the task and the index together. The controls
 become available after the replacement arrives. Hiding a session cancels
 pending indexing. The preview uses its existing worker, debounce and stale
-image handling independently. Mermaid flowcharts, TikZ and Pikchr use current
+image handling independently. Mermaid flowcharts, Lini, TikZ and Pikchr use current
 rendered geometry for picking. A stale picture never supplies node coordinates for an
 edit.
 
@@ -164,6 +164,25 @@ The native Mermaid SVG adapter permits glyph overhang in generated HTML
 label fallback viewports. Approximate text metrics can otherwise cut the
 edges of the bundled glyphs after outlining. Standalone SVG crops and
 explicit clip paths still apply.
+
+## Lini selection and placement
+
+`clip-diagrams::diagram::lini` verifies the highlighter's lossless text runs
+against the original bytes. It masks comments and quoted punctuation, pairs
+style and child scopes, and indexes identity bars, link operators, inline
+properties and labels. Qualified paths include the enclosing groups.
+The native compiler's SVG supplies matching node IDs and endpoint paths.
+The index annotates unambiguous matches with numeric source offsets. Explicit
+and inferred nodes, cross-scope links and fan-out share a single matrix and
+canvas selection. Re-indexing and a checked render happen before accepting a
+change. Unrecognized constructs keep their authored text and native output.
+
+Lini, Pikchr and TikZ share the figure camera and stroke hit tests. Lini
+uses downward-positive pixel offsets. Moving a shape translates its retained
+group while the pointer is down. The compiler reroutes links on release.
+The SVG backend compiles opaque rectangular luminance knockouts into disjoint
+clip regions on the worker, keeping label gaps clear during vector zoom.
+Other masks continue to use the renderer's raster output.
 
 ## Pikchr selection and placement
 

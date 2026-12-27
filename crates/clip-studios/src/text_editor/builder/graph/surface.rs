@@ -10,22 +10,26 @@ impl Graph {
     pub(in crate::text_editor::builder) fn cancel(&mut self) {
         self.board.cancel();
         self.lanes.drag = None;
+        if let Some(scene) = &mut self.scene {
+            scene.input.cancel();
+        }
         if let Some(pic) = &mut self.picture {
-            pic.cancel();
+            pic.input.cancel();
         }
     }
 
     pub(in crate::text_editor::builder) fn surface(
         &mut self,
         ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
         view: &mut View,
-        frame: Option<&crate::diagram_preview::NativeFrame>,
+        page: drawing::plane::Page<'_>,
     ) -> Option<String> {
+        if let Some(scene) = &mut self.scene {
+            return scene.show(ui, view, page, &mut self.board);
+        }
         if let Some(pic) = &mut self.picture {
             let active = !view.schematic && !view.matrix;
-            if pic.modes(ui, s, p, view, self.board.selected) {
+            if pic.modes(ui, page.source, page.palette, view, self.board.selected) {
                 if active {
                     let selected = pic.pick();
                     self.focus(selected);
@@ -33,11 +37,21 @@ impl Graph {
                 return None;
             }
             if active {
-                let edit = pic.show(ui, s, p, view, frame);
+                let edit = pic.show(ui, view, page);
                 self.board.selected = pic.pick();
                 return edit;
             }
         }
+        self.board_surface(ui, page.source, page.palette, view)
+    }
+
+    fn board_surface(
+        &mut self,
+        ui: &mut Ui,
+        s: &str,
+        p: &AppPalette,
+        view: &mut View,
+    ) -> Option<String> {
         let requested = view
             .focus
             .take()
@@ -76,14 +90,21 @@ impl Graph {
     pub(in crate::text_editor::builder) fn properties(
         &mut self,
         ui: &mut Ui,
-        panel: drawing::Inspector<'_>,
+        mut panel: drawing::Inspector<'_>,
     ) -> Option<String> {
+        if let Some(scene) = &mut self.scene {
+            return scene.properties(ui, &mut panel);
+        }
         if let Some(pic) = &mut self.picture
             && !panel.view.schematic
             && !panel.view.matrix
         {
             return pic.properties(ui, panel);
         }
+        self.board_properties(ui, panel)
+    }
+
+    fn board_properties(&mut self, ui: &mut Ui, panel: drawing::Inspector<'_>) -> Option<String> {
         if let Some(i) = self.regions.as_ref().and_then(|m| m.active) {
             return self.area_edit(ui, i, panel);
         }

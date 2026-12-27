@@ -35,14 +35,15 @@ impl Figure {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
         view: &mut View,
-        frame: Option<&NativeFrame>,
+        page: drawing::plane::Page<'_>,
     ) -> Option<String> {
+        let s = page.source;
+        let p = page.palette;
         self.toolbar(ui, p, view);
-        let sheet = self.input.open(ui, view, p, &self.items, frame)?;
-        if let Some(i) = sheet.focus {
+        let sheet = page.open(ui, view, &mut self.input, &self.items)?;
+        sheet.render(ui, Default::default());
+        if let Some(i) = view.take_index(self.items.len()) {
             self.select(s, Some(i));
         }
         for part in &sheet.plane.parts {
@@ -105,10 +106,10 @@ impl Figure {
     ) -> Option<String> {
         let Some(i) = hit.filter(|&i| !self.items[i].line()) else {
             self.cancel();
-            self.note = Some("Choose a shape.");
+            self.input.note = Some("Choose a shape.");
             return None;
         };
-        self.note = None;
+        self.input.note = None;
         if let Some(from) = self.input.start.take() {
             let change = self.connect(s, from, i)?;
             view.focus = Some(self.items.len().to_string());
@@ -165,12 +166,13 @@ impl Figure {
             if item.path().is_some() {
                 self.input.drag = Some(Drag::Via(i));
             } else {
-                self.note = Some("Drag a circular handle to move a path point.");
+                self.input.note = Some("Drag a circular handle to move a path point.");
             }
         } else if item.auto() || item.anchor(s).is_some() {
             self.input.drag = Some(Drag::Move(i, pt));
         } else {
-            self.note = Some("This position uses a reference or expression. Edit it in Source.");
+            self.input.note =
+                Some("This position uses a reference or expression. Edit it in Source.");
         }
     }
 
@@ -215,7 +217,7 @@ impl Figure {
             view.focus.get_or_insert_with(|| i.to_string());
         }
         if draft.is_none() {
-            self.note = Some("This change uses a computed value. Edit it in Source.");
+            self.input.note = Some("This change uses a computed value. Edit it in Source.");
         }
         draft
     }
@@ -385,7 +387,7 @@ impl Figure {
     }
 
     fn status(&self, ui: &mut Ui, plane: &Plane<'_>, pt: Option<Pos2>, snap: bool) {
-        let message = self.note.unwrap_or(match self.input.tool {
+        let message = self.input.note.unwrap_or(match self.input.tool {
             Tool::Select if self.flow => "Drag a step to pin the flow. Double-click to rename.",
             Tool::Select => "Drag a shape or a handle. Double-click to rename.",
             Tool::Connect if self.input.start.is_some() => "Choose the destination",

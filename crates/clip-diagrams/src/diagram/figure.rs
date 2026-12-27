@@ -32,14 +32,15 @@ impl Mark {
     pub fn read(id: &str) -> Option<Self> {
         let bare = id
             .strip_prefix(super::tikz::PREFIX)
-            .or_else(|| id.strip_prefix(super::pikchr::PREFIX))?;
+            .or_else(|| id.strip_prefix(super::pikchr::PREFIX))
+            .or_else(|| id.strip_prefix(super::lini::PREFIX))?;
         let mut fields = bare.split('_');
         let mark = match fields.next()? {
             "plane" => Self::Plane {
                 zero: pair(&mut fields)?,
                 width: fields.next()?.parse().ok()?,
             },
-            "part" => Self::Statement(key(&mut fields)?.0),
+            "part" | "node" => Self::Statement(key(&mut fields)?.0),
             "object" => {
                 let (span, order) = key(&mut fields)?;
                 Self::Object {

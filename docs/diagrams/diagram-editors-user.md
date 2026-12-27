@@ -42,7 +42,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
 | GraphViz `.gv` | Connect nodes, edit fills, borders and link styles, or change layout direction. DOT supports directed and undirected graphs. |
 | D2 `.d2` | Build nested diagrams, style elements, connect table columns and edit individual arrows in a chain. |
-| Lini `.lini` | Drag links between nodes. |
+| Lini `.lini` | Move, resize and connect shapes on the rendered drawing. Arrange groups in rows, columns or a grid. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Group steps, assign tasks to lanes, and edit the shape, color and direction of each connection or step. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
 | TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
@@ -93,6 +93,33 @@ engine draws, including custom styles and layout rules.
 For a dense graph, switch to **Matrix**. The row is the starting node and
 the number above a column is the destination. Hover a cell for both names.
 Click an empty cell to connect the nodes or a filled dot to inspect a link.
+
+### Arrange a Lini drawing
+
+Open [the grouped example](../examples/diagrams/workbench.lini) in **Graph**.
+Click a shape, group title, connector or link label to inspect it. **All
+objects** returns to the outline and the diagram layout. The line button
+locates the selected statement in **Source**.
+
+- Pick a shape, enter a label and choose **Add**. **Add inside** inserts a
+  child in the selected group. **Add after** creates a new node at the top
+  level and connects the selection to it.
+- **Move** changes the offset from the automatic layout. Drag a selected
+  shape's lower-right handle to resize it. **Snap** rounds to eight pixels.
+  Hold Shift to reverse snapping during a drag. Use **Reset** to remove an
+  offset or **Order** to exchange two positions within one group.
+- Choose **Connect**, pick an arrow and optionally enter a label. Drag between
+  nodes or click each end in turn. **Matrix** works across group boundaries
+  too. Use **Assign ID** for an unnamed shape or **Make explicit** to give a
+  box created by a link its own shape and placement.
+- Select a group or the whole drawing to change its direction, grid, gap and
+  routing. Switching a grid back to a row or column replaces the column
+  settings. Several arrows may share one statement. The inspector identifies
+  these before editing a shared label or style.
+
+Use **Source** for custom layout engines, calculated sizes, style rules and
+links that declare their own endpoints. The local renderer checks each change
+before it enters the draft.
 
 ### Build a sequence
 

@@ -54,7 +54,7 @@ impl Picture {
         if old == current {
             return false;
         }
-        self.cancel();
+        self.input.cancel();
         if current == (false, false) {
             let selected =
                 selection.and_then(|p| self.items.iter().position(|item| item.pick == Some(p)));
@@ -90,8 +90,7 @@ impl Picture {
             }
         });
         if self.input.tool != before {
-            self.cancel();
-            self.note = None;
+            self.input.cancel();
             self.name.clear();
         }
         if self.input.tool != Tool::Select {

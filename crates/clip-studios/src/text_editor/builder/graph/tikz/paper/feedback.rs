@@ -144,7 +144,7 @@ impl Picture {
 
     pub(super) fn footer(&self, ui: &mut Ui, plane: &Plane<'_>, here: Option<Pos2>, snap: bool) {
         ui.horizontal_wrapped(|ui| {
-            if let Some(note) = &self.note {
+            if let Some(note) = self.input.note {
                 ui.colored_label(ui.visuals().warn_fg_color, note);
             } else {
                 let selected = self.selected.map(|i| self.items[i].kind);

@@ -1,0 +1,8 @@
+{ direction: row; gap: 60; padding: 32 }
+|group#client| "Workbench" {direction: column; gap: 24; padding: 18; fill: --sky-wash} [
+    |box#a| "Browse" {fill: --sky-soft}
+    |diamond#b| "Valid?" {fill: --amber-wash}
+]
+|cyl#cache| "Index" {fill: --teal-wash}
+client.a -> client.b "Open"
+client.b -> cache "Yes"

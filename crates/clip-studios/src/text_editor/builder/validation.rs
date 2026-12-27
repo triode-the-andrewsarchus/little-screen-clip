@@ -63,7 +63,7 @@ impl Design {
     fn validate_render(&self, format: Format) -> bool {
         matches!(
             format,
-            Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
+            Format::Lini | Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
         ) || matches!(self,Self::Graph(g) if g.sequence)
     }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {

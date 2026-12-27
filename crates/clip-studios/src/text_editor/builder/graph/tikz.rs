@@ -1,7 +1,6 @@
 //! Direct manipulation of the worker's canonical TikZ figure. A statement
 //! can have several visible parts. Only the authored tokens are patched.
 use super::*;
-use crate::diagram_preview::NativeFrame;
 use canvas::View;
 use clip_diagrams::diagram::tikz::color;
 use egui::{Color32, Pos2};
@@ -19,7 +18,7 @@ pub(super) use source::parse;
 use source::{Command, Item, Mapping, Point};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Tool {
+pub(super) enum Tool {
     #[default]
     Select,
     Connect,
@@ -36,10 +35,9 @@ pub(super) struct Picture {
     end: Option<usize>,
     mapping: Option<Mapping>,
     selected: Option<usize>,
-    input: drawing::plane::Interaction<Tool, paper::Drag>,
+    pub(super) input: drawing::plane::Interaction<Tool, paper::Drag>,
     name: String,
     form: panel::Form,
-    note: Option<String>,
     colors: HashMap<String, color::Color>,
     new_id: String,
     new_arrow: Arrow,
@@ -48,10 +46,6 @@ pub(super) struct Picture {
 }
 
 impl Picture {
-    pub(super) fn cancel(&mut self) {
-        self.input.cancel();
-        self.note = None;
-    }
     fn select(&mut self, s: &str, index: Option<usize>) {
         self.selected = index;
         self.form = panel::Form::default();
@@ -59,7 +53,7 @@ impl Picture {
             self.form = panel::Form::read(s, &self.items[i]);
         }
         self.input.start = None;
-        self.note = None;
+        self.input.note = None;
     }
     pub(super) fn pick(&self) -> Option<Pick> {
         self.items.get(self.selected?)?.pick

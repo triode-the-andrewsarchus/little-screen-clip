@@ -37,6 +37,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Graphviz, "Pipeline", example!("pipeline.gv")),
     (D2, "Pipeline", example!("pipeline.d2")),
     (Lini, "Pipeline", example!("pipeline.lini")),
+    (Lini, "Groups", example!("workbench.lini")),
     (Nomnoml, "Pipeline", example!("pipeline.nomnoml")),
     (Blockdiag, "Pipeline", example!("pipeline.blockdiag")),
     (Actdiag, "Review", example!("review.actdiag")),

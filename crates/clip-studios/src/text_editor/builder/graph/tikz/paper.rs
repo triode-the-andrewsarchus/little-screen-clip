@@ -7,7 +7,7 @@ use drawing::plane::{Element, Plane, Sheet};
 pub(super) use route::Route;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Drag {
+pub(in crate::text_editor::builder::graph) enum Drag {
     Pan,
     Move(usize, Pos2, Option<usize>),
     Draw(Pos2),
@@ -24,22 +24,23 @@ impl Picture {
     pub(in crate::text_editor::builder::graph) fn show(
         &mut self,
         ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
         view: &mut View,
-        frame: Option<&NativeFrame>,
+        page: drawing::plane::Page<'_>,
     ) -> Option<String> {
+        let s = page.source;
         self.toolbar(ui);
         ui.add_space(4.);
+        let sheet = page.open(ui, view, &mut self.input, &self.items)?;
+        sheet.render(ui, Default::default());
         let Sheet {
             plane,
             response,
             paint,
-            focus,
             snap,
             pointer: here,
-        } = self.input.open(ui, view, p, &self.items, frame)?;
-        if let Some(i) = focus {
+            ..
+        } = sheet;
+        if let Some(i) = view.take_index(self.items.len()) {
             self.select(s, Some(i));
         }
         let hit = here.and_then(|pt| plane.pick(pt));
@@ -78,10 +79,10 @@ impl Picture {
                 Tool::Select => self.press(s, plane, i, pt, clicked),
                 Tool::Connect => {
                     let Some(i) = i.filter(|&j| self.items[j].name().is_some()) else {
-                        self.note = Some("Choose a named node.".into());
+                        self.input.note = Some("Choose a named node.");
                         return None;
                     };
-                    self.note = None;
+                    self.input.note = None;
                     if let Some(from) = self.input.start.take() {
                         return self.connect(s, view, from, i, self.angle(s, plane, from, i)?);
                     }
@@ -134,9 +135,8 @@ impl Picture {
         } else if item.kind == Command::Connect && item.route.is_some() {
             self.input.drag = Some(Drag::Bend(i));
         } else {
-            self.note = Some(
-                "This placement uses a relative or computed position. Edit it in Source.".into(),
-            );
+            self.input.note =
+                Some("This placement uses a relative or computed position. Edit it in Source.");
         }
     }
 

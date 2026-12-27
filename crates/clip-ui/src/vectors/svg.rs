@@ -1,4 +1,5 @@
 //! Retained canonical SVG paths painted directly at the current camera scale.
+mod cutouts;
 mod trace;
 use super::{Canvas, OpenGl, femtovg as vg};
 use std::{
@@ -153,7 +154,7 @@ impl Scene {
             return Err("Native SVG raster assets exceed the preview budget.".into());
         }
         validate_group(tree.root(), &images, 0)?;
-        let clips = tree
+        let mut clips = tree
             .clip_paths()
             .iter()
             .map(|clip| {
@@ -162,6 +163,11 @@ impl Scene {
                 Ok((clip.as_ref() as *const usvg::ClipPath as usize, paths))
             })
             .collect::<Result<HashMap<_, _>, String>>()?;
+        for mask in tree.masks() {
+            let paths = cutouts::compile(mask)
+                .ok_or("This drawing's masks still use the raster preview.")?;
+            clips.insert(Arc::as_ptr(mask) as usize, paths);
+        }
         let mut foldable_opacity = HashSet::new();
         collect_foldable_opacity(tree.root(), &mut foldable_opacity);
         Ok(Arc::new(Self {
@@ -212,7 +218,15 @@ impl Scene {
                 image_rect.width() / scene.tree.size().width(),
                 image_rect.height() / scene.tree.size().height(),
             );
-            let result = cached.group(canvas, scene.tree.root(), &scene, &motion, 1.0);
+            let result = cached.group(
+                canvas,
+                PaintLayer {
+                    group: scene.tree.root(),
+                    scene: &scene,
+                    motion: &motion,
+                    alpha: 1.0,
+                },
+            );
             canvas.restore();
             if let Err(error) = result {
                 tracing::error!(%error,"Native vector artwork failed");
@@ -228,7 +242,7 @@ fn validate_group(
     images: &HashMap<usize, Arc<image::RgbaImage>>,
     shadow_depth: u8,
 ) -> Result<(), String> {
-    if group.mask().is_some() || group.blend_mode() != usvg::BlendMode::Normal {
+    if group.blend_mode() != usvg::BlendMode::Normal {
         return Err(
             "This drawing's masks, filters or blend effects still use the raster preview.".into(),
         );
@@ -490,6 +504,16 @@ pub(super) struct Cached {
     clips: HashMap<usize, Vec<(Path, FillRule)>>,
     replacements: HashMap<(usize, u64), Cached>,
 }
+/// The effective artwork and folded opacity of a subtree. Mask clips,
+/// shadows and replacements must all see the same transformations.
+#[derive(Clone, Copy)]
+struct PaintLayer<'a> {
+    group: &'a usvg::Group,
+    scene: &'a Scene,
+    motion: &'a Changes,
+    alpha: f32,
+}
+
 impl Cached {
     fn new(scene: &Arc<Scene>) -> Self {
         Self {
@@ -513,15 +537,13 @@ impl Cached {
         }
     }
 
-    fn group(
+    fn group_geometry(
         &mut self,
         canvas: &mut Canvas<OpenGl>,
         group: &usvg::Group,
         scene: &Scene,
         motion: &Changes,
-        alpha: f32,
-    ) -> Result<(), String> {
-        canvas.save();
+    ) {
         apply_transform(canvas, group.transform());
         if let Some(coefficients) = motion.transforms.get(group.id()) {
             canvas.set_transform(&Transform2D(*coefficients));
@@ -532,6 +554,25 @@ impl Cached {
         if let Some(clip) = group.clip_path() {
             self.clip(canvas, clip, scene);
         }
+        if let Some(mask) = group.mask() {
+            self.apply_clip(
+                canvas,
+                mask as *const usvg::Mask as usize,
+                usvg::Transform::default(),
+                scene,
+            );
+        }
+    }
+
+    fn group(&mut self, canvas: &mut Canvas<OpenGl>, paint: PaintLayer<'_>) -> Result<(), String> {
+        let PaintLayer {
+            group,
+            scene,
+            motion,
+            alpha,
+        } = paint;
+        canvas.save();
+        self.group_geometry(canvas, group, scene, motion);
         let has_replacement = motion.replacements.contains_key(group.id());
         let opacity = group.opacity().get();
         let has_opacity = opacity != 1.0;
@@ -560,7 +601,13 @@ impl Cached {
         };
         let captured = !layer || canvas.begin_layer(&vg::LayerEffects::new().with_opacity(opacity));
         let result = if captured {
-            self.filtered_contents(canvas, group, scene, motion, child_alpha)
+            self.filtered_contents(
+                canvas,
+                PaintLayer {
+                    alpha: child_alpha,
+                    ..paint
+                },
+            )
         } else {
             Err("Native SVG opacity layer allocation failed.".into())
         };
@@ -571,34 +618,12 @@ impl Cached {
         result
     }
 
-    fn contents(
-        &mut self,
-        canvas: &mut Canvas<OpenGl>,
-        group: &usvg::Group,
-        scene: &Scene,
-        motion: &Changes,
-        alpha: f32,
-    ) -> Result<(), String> {
-        if let Some(replacement) = motion.replacements.get(group.id()) {
-            self.replacement(
-                canvas,
-                group as *const usvg::Group as usize,
-                replacement,
-                alpha,
-            )
-        } else {
-            self.children(canvas, group, scene, motion, alpha)
-        }
-    }
-
     fn filtered_contents(
         &mut self,
         canvas: &mut Canvas<OpenGl>,
-        group: &usvg::Group,
-        scene: &Scene,
-        motion: &Changes,
-        alpha: f32,
+        paint: PaintLayer<'_>,
     ) -> Result<(), String> {
+        let group = paint.group;
         if let Some(shadow) = shadow(group)? {
             let bounds = group.filters()[0].rect();
             let mut clip = Path::new();
@@ -631,12 +656,18 @@ impl Cached {
             };
             canvas.save();
             canvas.translate(shadow.dx(), shadow.dy());
-            if let Some(bounds) = motion.static_layer_bounds(group) {
+            if let Some(bounds) = paint.motion.static_layer_bounds(group) {
                 tighten_layer_scissor(canvas, bounds, 2.0);
             }
             let captured = canvas.begin_layer(&vg::LayerEffects::new().with_filters(&[matrix]));
             let result = if captured {
-                self.contents(canvas, group, scene, motion, 1.0)
+                self.children(
+                    canvas,
+                    PaintLayer {
+                        alpha: 1.0,
+                        ..paint
+                    },
+                )
             } else {
                 Err("Native SVG shadow layer allocation failed.".into())
             };
@@ -644,7 +675,7 @@ impl Cached {
             canvas.restore();
             result?;
         }
-        self.contents(canvas, group, scene, motion, alpha)
+        self.children(canvas, paint)
     }
 
     fn replacement(
@@ -669,24 +700,32 @@ impl Cached {
         canvas.translate(replacement.offset[0], replacement.offset[1]);
         cached.group(
             canvas,
-            replacement.scene.tree.root(),
-            &replacement.scene,
-            &Changes::default(),
-            alpha,
+            PaintLayer {
+                group: replacement.scene.tree.root(),
+                scene: &replacement.scene,
+                motion: &Changes::default(),
+                alpha,
+            },
         )
     }
 
     fn children(
         &mut self,
         canvas: &mut Canvas<OpenGl>,
-        group: &usvg::Group,
-        scene: &Scene,
-        motion: &Changes,
-        alpha: f32,
+        paint: PaintLayer<'_>,
     ) -> Result<(), String> {
+        let group = paint.group;
+        if let Some(replacement) = paint.motion.replacements.get(group.id()) {
+            return self.replacement(
+                canvas,
+                group as *const usvg::Group as usize,
+                replacement,
+                paint.alpha,
+            );
+        }
         for node in group.children() {
             match node {
-                usvg::Node::Group(group) => self.group(canvas, group, scene, motion, alpha)?,
+                usvg::Node::Group(group) => self.group(canvas, PaintLayer { group, ..paint })?,
                 usvg::Node::Path(path) => self.path(canvas, path),
                 usvg::Node::Image(image) => {
                     canvas.save();
@@ -695,7 +734,7 @@ impl Cached {
                     // origin by applying only the transform relative to its group.
                     if let Some(inverse) = group.abs_transform().invert() {
                         apply_transform(canvas, inverse.pre_concat(image.abs_transform()));
-                        let result = self.image(canvas, image, scene);
+                        let result = self.image(canvas, image, paint.scene);
                         canvas.restore();
                         result?;
                     } else {
@@ -724,6 +763,16 @@ impl Cached {
             self.clip(canvas, parent, scene);
         }
         let key = clip as *const usvg::ClipPath as usize;
+        self.apply_clip(canvas, key, clip.transform(), scene);
+    }
+
+    fn apply_clip(
+        &mut self,
+        canvas: &mut Canvas<OpenGl>,
+        key: usize,
+        transform: usvg::Transform,
+        scene: &Scene,
+    ) {
         let paths = self.clips.entry(key).or_insert_with(|| {
             scene
                 .clips
@@ -734,7 +783,7 @@ impl Cached {
                 .collect()
         });
         let before = canvas.transform();
-        apply_transform(canvas, clip.transform());
+        apply_transform(canvas, transform);
         if let [(only_path, only_fill)] = paths.as_slice() {
             canvas.clip_paths(&[(only_path, *only_fill)]);
         } else {

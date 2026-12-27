@@ -45,6 +45,43 @@ def pikchr_label(session, source):
     return source.replace(b'"Report"', b'"Publish"')
 
 
+def lini(session, source):
+    session.click(190, 203)
+    session.observe("connect", ["Forward", "Browse"])
+    drag(session, (345, 445), (625, 515))
+    return source + b"client.a -> cache\n"
+
+
+def lini_label(session, source):
+    session.click(450, 511)
+    session.observe("line", ["Connection", "Open"])
+    replace_field(session, 930, 348, "Start")
+    session.click(1045, 348)
+    return source.replace(b'"Open"', b'"Start"')
+
+
+def lini_add(session, source):
+    session.click(289, 345)
+    session.observe("group", ["client", "Routing"])
+    replace_field(session, 279, 238, "Retry")
+    session.click(464, 240)
+    session.observe("child", ["Retry", "Offset"])
+    return source.replace(b"\n]\n", b'\n    |box#step1| "Retry"\n]\n')
+
+
+def lini_grid(session, source):
+    session.click(1019, 229)
+    session.observe("grid", ["Columns"])
+    return source.replace(b"direction: row", b"layout: grid; columns: repeat(2)")
+
+
+def lini_move(session, source):
+    session.click(412, 201)
+    drag(session, (215, 495), (215, 404))
+    session.observe("offset", ["Offset", "Reset"])
+    return source.replace(b"{ fill: --sky", b"{ translate: 0 -64; fill: --sky")
+
+
 def tikz(session, source):
     session.observe("figure", ["Drag to move or bend"])
     session.click(205, 239)
@@ -380,6 +417,11 @@ CASES = {
     "pikchr": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr),
     "pikchr-link": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr_link),
     "pikchr-label": ("batch.pikchr", ["Wide canvas", "Connect"], pikchr_label),
+    "lini": ("workbench.lini", ["Matrix", "Browse"], lini),
+    "lini-label": ("workbench.lini", ["Matrix", "Browse"], lini_label),
+    "lini-add": ("workbench.lini", ["Matrix", "Browse"], lini_add),
+    "lini-grid": ("pipeline.lini", ["Matrix", "Native renderer"], lini_grid),
+    "lini-move": ("pipeline.lini", ["Matrix", "Native renderer"], lini_move),
     "tikz": ("native-tikz.tikz", ["Matrix", "Curve"], tikz),
     "tikz-move": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_move),
     "tikz-curve": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_curve),

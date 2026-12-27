@@ -16,6 +16,7 @@ pub(crate) struct Interaction<T, D> {
     pub drag: Option<D>,
     pub start: Option<usize>,
     pub ink: Color32,
+    pub note: Option<&'static str>,
 }
 impl<T: Default, D> Default for Interaction<T, D> {
     fn default() -> Self {
@@ -24,6 +25,7 @@ impl<T: Default, D> Default for Interaction<T, D> {
             drag: None,
             start: None,
             ink: Color32::BLACK,
+            note: None,
         }
     }
 }
@@ -31,23 +33,35 @@ impl<T: Default, D> Interaction<T, D> {
     pub fn cancel(&mut self) {
         self.drag = None;
         self.start = None;
+        self.note = None;
     }
-    pub fn open<'a, E: Element>(
-        &mut self,
+}
+
+/// The frame and the editable source share a revision. A stale preview is
+/// paint-only until the matching geometry arrives.
+pub(crate) struct Page<'a> {
+    pub source: &'a str,
+    pub palette: &'a AppPalette,
+    pub frame: Option<&'a NativeFrame>,
+}
+impl<'a> Page<'a> {
+    pub fn open<T: Default, D, E: Element>(
+        &self,
         ui: &mut Ui,
         view: &mut View,
-        p: &AppPalette,
+        input: &mut Interaction<T, D>,
         items: &[E],
-        frame: Option<&'a NativeFrame>,
     ) -> Option<Sheet<'a>> {
+        let p = self.palette;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.cancel();
-            self.tool = T::default();
+            input.cancel();
+            input.tool = T::default();
         }
-        self.ink = clip_ui::ui_ext::trace_ink(Color32::WHITE, crate::hex_to_c32(&p.harmonies.base));
-        let sheet = Sheet::prepare(ui, view, p, items, frame);
+        input.ink =
+            clip_ui::ui_ext::trace_ink(Color32::WHITE, crate::hex_to_c32(&p.harmonies.base));
+        let sheet = Sheet::prepare(ui, view, p, items, self.frame);
         if sheet.is_none() {
-            self.cancel();
+            input.cancel();
         }
         sheet
     }
@@ -61,6 +75,7 @@ pub(crate) trait Element {
 }
 pub(crate) struct Part<'a> {
     pub index: usize,
+    pub id: &'a str,
     pub rect: Rect,
     pub bounds: Option<Rect>,
     order: usize,
@@ -112,6 +127,7 @@ impl<'a> Index<'a> {
                 && *items[i].span() == span
             {
                 index.parts.push(Part {
+                    id,
                     index: i,
                     rect,
                     bounds,
@@ -239,12 +255,24 @@ pub(crate) struct Sheet<'a> {
     pub plane: Plane<'a>,
     pub response: Response,
     pub paint: Painter,
-    pub focus: Option<usize>,
+    frame: &'a NativeFrame,
     pub pointer: Option<Pos2>,
     pub snap: bool,
 }
 
 impl<'a> Sheet<'a> {
+    pub fn render(&self, ui: &mut Ui, changes: clip_ui::vectors::svg::Changes) {
+        if let Some(error) = self.frame.paint(
+            ui,
+            self.response.rect,
+            self.plane.image,
+            changes,
+            Color32::WHITE,
+        ) {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    }
+
     fn prepare<E: Element>(
         ui: &mut Ui,
         view: &mut View,
@@ -294,9 +322,6 @@ impl<'a> Sheet<'a> {
         if view.snap || items.is_empty() {
             plane.grid(&paint, r, E::GRID);
         }
-        if let Some(error) = frame.paint(ui, r, plane.image, Default::default(), Color32::WHITE) {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
         let pointer = response
             .interact_pointer_pos()
             .or_else(|| response.hover_pos())
@@ -306,7 +331,7 @@ impl<'a> Sheet<'a> {
             plane,
             response,
             paint,
-            focus: view.take_index(items.len()),
+            frame,
             pointer,
             snap,
         })

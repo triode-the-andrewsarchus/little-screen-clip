@@ -77,6 +77,11 @@ impl Pixels {
                 geometry = match format {
                     Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
                     Format::Mermaid => Some(Geometry::from_tree(tree, "graph-0-clip-mermaid-")),
+                    Format::Lini => Some(Geometry::with_traces(
+                        tree,
+                        clip_diagrams::diagram::lini::PREFIX,
+                        "clip-lini-part_",
+                    )),
                     Format::Pikchr => Some(Geometry::with_traces(
                         tree,
                         clip_diagrams::diagram::pikchr::PREFIX,
@@ -456,7 +461,7 @@ impl Preview {
         let texture = self.texture.as_ref()?;
         let layout = match format {
             Format::Excalidraw => self.artwork.drawing?,
-            Format::Wireviz | Format::Mermaid | Format::Tikz | Format::Pikchr => {
+            Format::Wireviz | Format::Mermaid | Format::Tikz | Format::Pikchr | Format::Lini => {
                 let size = self
                     .artwork
                     .geometry
