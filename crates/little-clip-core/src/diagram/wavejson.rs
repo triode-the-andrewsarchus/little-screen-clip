@@ -2,7 +2,34 @@
 use json_five::tokenize::TokType;
 use serde_json::Value;
 
+pub mod logic;
+pub mod register;
+mod syntax;
 pub mod timing;
+
+/// A lossless source index for one of the three WaveJSON figure families.
+pub enum Figure {
+    Signals(timing::Document),
+    Register(register::Register),
+    Logic(logic::Circuit),
+}
+
+/// Validate and index a single immutable document on a bounded worker.
+/// Every resulting proposal must be re-indexed before publication.
+///
+/// # Errors
+/// Rejects invalid WaveJSON, unsupported structures and ambiguous source keys.
+pub fn for_edit(source: &str) -> Result<Figure, String> {
+    let value = parse(source)?;
+    let syntax = syntax::Syntax::parse(source)?;
+    if value.get("signal").is_some() {
+        timing::Document::read(source, &value, syntax).map(Figure::Signals)
+    } else if value.get("reg").is_some() {
+        register::Register::read(source, &value, syntax).map(Figure::Register)
+    } else {
+        logic::Circuit::read(source, &value, syntax).map(Figure::Logic)
+    }
+}
 
 const MAX_SOURCE: usize = 256 * 1024;
 

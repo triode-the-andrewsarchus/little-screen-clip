@@ -1,0 +1,7 @@
+{
+  // Toggle request, busy and retry in the one-bit probe.
+  assign: [
+    ['read_en', ['&', 'request', ['~', 'busy']]],
+    ['ack', ['|', 'read_en', 'retry']],
+  ],
+}
