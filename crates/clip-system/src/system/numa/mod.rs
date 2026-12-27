@@ -11,7 +11,10 @@ use super::{
     model::{Fact, Outcome, Value},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 #[cfg(any(test, feature = "ui"))]
 pub use ui::{inspector, paint};
 
@@ -51,14 +54,8 @@ impl Numa {
     }
 }
 fn node_id(path: &Path) -> Option<u32> {
-    let name = path.file_name()?.to_str()?.strip_prefix("node")?;
-    if name.is_empty()
-        || !name.bytes().all(|b| b.is_ascii_digit())
-        || buses::subsystem(path).as_deref() != Some("node")
-    {
-        return None;
-    }
-    name.parse().ok()
+    let id = buses::parse_numbered(path.file_name()?.to_str()?, "node")?;
+    (buses::subsystem(path).as_deref() == Some("node")).then_some(id)
 }
 pub(super) fn is_root(path: &Path) -> bool {
     super::boot_firmware::same_object(path, Path::new("/sys/devices/system/node"))
@@ -129,6 +126,38 @@ pub(super) fn collect(
         checkpoint,
     );
 }
+/// Keep inventory truncation distinct from failures parsing individual rows.
+fn node_paths(document: &mut Document, root: &Path, coverage: &mut Outcome) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            document
+                .facts
+                .push(Fact::failure("NUMA node inventory", root.into(), error));
+            *coverage = Outcome::Unsupported;
+            return Vec::new();
+        }
+    };
+    let (paths, status) =
+        buses::select_children(entries, |entry| node_id(&entry.path()).is_some(), 16);
+    if status == Outcome::Truncated {
+        let mut fact = Fact::text(
+            "NUMA node inventory",
+            format!(
+                "{} registered node rows retained; at most 128 entries scanned and 16 retained",
+                paths.len()
+            ),
+            root.into(),
+        );
+        fact.outcome = Outcome::Truncated;
+        document.facts.push(fact);
+    }
+    if status != Outcome::Observed {
+        *coverage = status;
+    }
+    paths
+}
+
 fn collect_at(
     document: &mut Document,
     sys: &Path,
@@ -136,20 +165,18 @@ fn collect_at(
     reads: &mut Reads,
     checkpoint: &mut dyn FnMut(&Document),
 ) {
-    let selected = node_id(sys);
-    let root = if selected.is_some() {
+    let selected = node_id(sys).is_some();
+    let root = if selected {
         let Some(parent) = sys.parent() else {
             return;
         };
-        if !super::boot_firmware::same_object(parent, reference) {
-            return;
-        }
         parent
-    } else if super::boot_firmware::same_object(sys, reference) {
-        sys
     } else {
-        return;
+        sys
     };
+    if !super::boot_firmware::same_object(root, reference) {
+        return;
+    }
     let mut data = Numa {
         summary: "NUMA topology".into(),
         columns: Vec::new(),
@@ -165,35 +192,11 @@ fn collect_at(
             document.facts.push(fact);
         }
     }
-    let (paths, coverage) = match selected {
-        Some(_) => (vec![sys.to_path_buf()], Outcome::Observed),
-        None => match std::fs::read_dir(root) {
-            Ok(entries) => {
-                buses::select_children(entries, |entry| node_id(&entry.path()).is_some(), 16)
-            }
-            Err(error) => {
-                document
-                    .facts
-                    .push(Fact::failure("NUMA node inventory", root.into(), error));
-                (Vec::new(), Outcome::Unsupported)
-            }
-        },
+    let paths = if selected {
+        vec![sys.to_path_buf()]
+    } else {
+        node_paths(document, root, &mut data.coverage)
     };
-    if coverage != Outcome::Observed {
-        data.coverage = coverage.clone();
-    }
-    if coverage == Outcome::Truncated {
-        let mut fact = Fact::text(
-            "NUMA node inventory",
-            format!(
-                "{} registered node rows retained; at most 128 entries scanned and 16 retained",
-                paths.len()
-            ),
-            root.into(),
-        );
-        fact.outcome = coverage;
-        document.facts.push(fact);
-    }
     document.title = "NUMA node topology".into();
     for path in paths {
         let Some(id) = node_id(&path) else {
@@ -206,7 +209,7 @@ fn collect_at(
         if row.outcome != Outcome::Observed && data.coverage != Outcome::Truncated {
             data.coverage = row.outcome.clone();
         }
-        node_facts(document, &path, id, selected.is_some(), &mut data.summary);
+        node_facts(document, &path, id, selected, &mut data.summary);
         data.rows.push(row);
         let mut pending = data.clone();
         for row in &mut pending.rows {
@@ -218,7 +221,7 @@ fn collect_at(
         checkpoint(document);
     }
     validate_mapping(document, root, reads, &mut data);
-    if selected.is_none() {
+    if !selected {
         data.summary = format!(
             "NUMA · {} represented node{} · {} online destination{} · {}",
             data.rows.len(),
@@ -262,22 +265,15 @@ fn distance_row(document: &Document, path: &Path, id: u32, columns: &[u32]) -> R
 fn node_facts(document: &mut Document, path: &Path, id: u32, selected: bool, summary: &mut String) {
     if selected {
         *summary = format!("node{id}");
-    }
-    if let Some(fact) = document.facts.iter().find(|fact| {
-        fact.source == path.join("cpulist") && fact.outcome == Outcome::Observed && !fact.retained
-    }) && selected
-        && let Some(raw) = &fact.raw
-    {
-        summary.push_str(&format!(" · CPUs {raw}"));
+        if let Some(raw) = document
+            .observed_attribute(path, "cpulist")
+            .and_then(|fact| fact.raw.as_deref())
+        {
+            summary.push_str(&format!(" · CPUs {raw}"));
+        }
     }
     let meminfo = document
-        .facts
-        .iter()
-        .find(|fact| {
-            fact.source == path.join("meminfo")
-                && fact.outcome == Outcome::Observed
-                && !fact.retained
-        })
+        .observed_attribute(path, "meminfo")
         .cloned()
         .and_then(|mut fact| fact.raw.take().map(|raw| (fact, raw)));
     if let Some((meminfo, raw)) = meminfo {

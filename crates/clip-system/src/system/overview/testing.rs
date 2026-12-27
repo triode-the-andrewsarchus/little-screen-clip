@@ -64,3 +64,55 @@ pub(super) fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
         .with_context_setup(clip_ui::ui_ext::configure_workbench_style);
     dashboard(doc, vec2(width, 1420.0), None, builder)
 }
+
+// A strip has its own clip inside the same list row as links and file actions.
+// Check text clipping in both appearances before making domain-specific assertions.
+pub(in crate::system) struct Strip {
+    pub rect: egui::Rect,
+    pub colors: WorkbenchColors,
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    pub labels: Vec<String>,
+}
+
+pub(in crate::system) fn strips(
+    widths: [f32; 3],
+    paint: impl Fn(&mut egui::Ui, egui::Rect, WorkbenchColors, &little_clip_core::palette::AppPalette),
+) -> Vec<Strip> {
+    use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+    let mut strips = Vec::new();
+    for appearance in [WorkbenchAppearance::Light, WorkbenchAppearance::Dark] {
+        let palette = AppPalette::for_appearance(appearance);
+        let colors = WorkbenchColors::from_palette(&palette);
+        for width in widths {
+            let rect = egui::Rect::from_min_size(egui::pos2(20., 40.), vec2(width, 42.));
+            let frame = clip_ui::test_support::run_frame(
+                &egui::Context::default(),
+                Default::default(),
+                |ctx| {
+                    ctx.root_ui(|ui| paint(ui, rect, colors, &palette));
+                },
+            );
+            let labels = frame
+                .shapes
+                .iter()
+                .filter_map(|s| {
+                    let egui::Shape::Text(t) = &s.shape else {
+                        return None;
+                    };
+                    assert!(
+                        rect.contains_rect(s.clip_rect),
+                        "Text outside {rect:?} in {appearance:?}"
+                    );
+                    Some(t.galley.job.text.clone())
+                })
+                .collect();
+            strips.push(Strip {
+                rect,
+                colors,
+                shapes: frame.shapes,
+                labels,
+            });
+        }
+    }
+    strips
+}

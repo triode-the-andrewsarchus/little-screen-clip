@@ -497,39 +497,19 @@ mod tests {
     #[test]
     fn tiny_partitions_keep_distinct_keys_without_exaggerating_the_disk_track() {
         let storage = uneven_disk();
-        for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(theme);
-            let c = WorkbenchColors::from_palette(&palette);
-            for width in [64.0, 204.0, 765.0] {
-                let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 42.0));
-                let frame = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| paint(ui, rect, &storage, &palette));
-                    },
-                );
-                let mut titles = Vec::new();
-                let mut scale = false;
-                for shape in frame.shapes {
-                    match shape.shape {
-                        egui::Shape::Text(text) => {
-                            assert!(rect.contains_rect(shape.clip_rect));
-                            titles.push(text.galley.job.text.clone());
-                        }
-                        egui::Shape::Rect(bar) if bar.fill == c.accent => {
-                            scale = (bar.rect.width() - width).abs() < 0.01;
-                        }
-                        _ => {}
-                    }
-                }
-                assert!(scale);
-                assert_eq!(titles.len(), 3);
-                assert!(titles[0].contains("p1") && titles[2].contains("p3"));
-                if width > 500.0 {
-                    assert!(titles[0].contains("16.0 MiB"));
-                    assert!(titles[1].contains("4.0 TiB"));
-                }
+        for frame in
+            crate::system::overview::testing::strips([64., 204., 765.], |ui, rect, _, palette| {
+                paint(ui, rect, &storage, palette)
+            })
+        {
+            let width = frame.rect.width();
+            assert!(frame.shapes.iter().any(|s|matches!(&s.shape, egui::Shape::Rect(bar) if bar.fill==frame.colors.accent && (bar.rect.width()-width).abs()<0.01)));
+            let titles = frame.labels;
+            assert_eq!(titles.len(), 3);
+            assert!(titles[0].contains("p1") && titles[2].contains("p3"));
+            if width > 500. {
+                assert!(titles[0].contains("16.0 MiB"));
+                assert!(titles[1].contains("4.0 TiB"));
             }
         }
     }

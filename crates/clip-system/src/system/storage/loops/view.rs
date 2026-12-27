@@ -249,7 +249,10 @@ pub(in crate::system) fn device(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{retained_provenance_fixture, storage::tests::storage};
+    use crate::system::{
+        retained_provenance_fixture,
+        storage::{loops::tests::mapping_facts, tests::storage},
+    };
     use std::path::Path;
 
     #[test]
@@ -257,16 +260,7 @@ mod tests {
         let mut doc = retained_provenance_fixture();
         let root = Path::new("/fixture/loop7");
         let disk = storage(root);
-        let mut offset = Fact::text("Backing offset", "4096", root.join("loop/offset"));
-        offset.semantic = Some(Value::Measurement {
-            value: 4096.0,
-            unit: "bytes".into(),
-        });
-        doc.facts = vec![
-            offset,
-            Fact::counter("Disk sequence", 7, &root.join("diskseq"), "fixture"),
-            Fact::counter("Capacity", 512000, &root.join("size"), "fixture"),
-        ];
+        doc.facts = mapping_facts(root, 7);
         assert_eq!(extent(&doc, &disk, 7), Some((4096, 516096)));
         assert_eq!(extent(&doc, &disk, 8), None);
         doc.facts[0].retained = true;

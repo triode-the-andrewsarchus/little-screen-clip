@@ -354,8 +354,6 @@ fn profile(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
 mod tests {
     use super::*;
     use crate::system::retained_provenance_fixture;
-    use egui::pos2;
-    use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
 
     #[test]
     fn runtime_conversions_accept_only_nonnegative_milliseconds() {
@@ -406,31 +404,19 @@ mod tests {
             "/fixture".into(),
         ));
         assert_eq!(headline(&doc).as_deref(), Some("RTC · fixture"));
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let c = WorkbenchColors::from_palette(&palette);
-            for width in [42.0, 170.0, 640.0] {
-                let rect = Rect::from_min_size(pos2(10.0, 15.0), vec2(width, 42.0));
-                let frame = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| assert!(strip(ui, rect, &doc, c)));
-                    },
-                );
-                let mut dial = false;
-                for shape in frame.shapes {
-                    match shape.shape {
-                        egui::Shape::Text(_) => assert!(rect.contains_rect(shape.clip_rect)),
-                        egui::Shape::Circle(_) => {
-                            dial = true;
-                            assert!(rect.contains_rect(shape.clip_rect));
-                        }
-                        _ => {}
-                    }
+        for frame in
+            crate::system::overview::testing::strips([42., 170., 640.], |ui, rect, c, _| {
+                assert!(strip(ui, rect, &doc, c))
+            })
+        {
+            let mut dial = false;
+            for shape in frame.shapes {
+                if matches!(shape.shape, egui::Shape::Circle(_)) {
+                    assert!(frame.rect.contains_rect(shape.clip_rect));
+                    dial = true;
                 }
-                assert_eq!(dial, width == 640.0);
             }
+            assert_eq!(dial, frame.rect.width() == 640.);
         }
     }
 }

@@ -228,11 +228,16 @@ impl<'a> Levels<'a> {
 mod tests {
     use super::*;
     use crate::system::{attributes::Context, collector::registered_fixture, telemetry};
-    use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+
+    fn level_fixture(subsystem: &str, name: &str, values: &[(&str, &str)]) -> Document {
+        let (_temp, root, mut reads, mut doc) = registered_fixture(subsystem, name, values);
+        telemetry::collect(&mut doc, &root, &Context::discover(&root), &mut reads);
+        doc
+    }
 
     #[test]
     fn binary_strip_separates_level_from_active_trigger_and_hides_the_choice_list() {
-        let (_temp, root, mut reads, mut doc) = registered_fixture(
+        let doc = level_fixture(
             "leds",
             "input0::capslock",
             &[
@@ -241,45 +246,29 @@ mod tests {
                 ("trigger", "other-choice [kbd-capslock] timer"),
             ],
         );
-        telemetry::collect(&mut doc, &root, &Context::discover(&root), &mut reads);
         let data = doc.telemetry.as_ref().unwrap();
         let levels = Levels::read(&doc, data).unwrap();
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let c = WorkbenchColors::from_palette(&palette);
-            for width in [45.0, 213.0, 756.0] {
-                let rect = Rect::from_min_size(pos2(18.0, 20.0), vec2(width, 42.0));
-                let frame = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| levels.strip(ui, rect, c));
-                    },
-                );
-                let mut rendered = String::new();
-                for shape in frame.shapes {
-                    if let egui::Shape::Text(text) = shape.shape {
-                        rendered.push_str(&text.galley.job.text);
-                        assert!(rect.contains_rect(shape.clip_rect));
-                    }
-                }
-                assert!(!rendered.contains("other-choice"));
-                if width > 700.0 {
-                    assert!(rendered.contains("Off · 0 / 1"));
-                    assert!(rendered.contains("kbd-capslock"));
-                }
+        for frame in
+            crate::system::overview::testing::strips([45., 213., 756.], |ui, rect, c, _| {
+                levels.strip(ui, rect, c)
+            })
+        {
+            let rendered = frame.labels.concat();
+            assert!(!rendered.contains("other-choice"));
+            if frame.rect.width() > 700. {
+                assert!(rendered.contains("Off · 0 / 1"));
+                assert!(rendered.contains("kbd-capslock"));
             }
         }
     }
 
     #[test]
     fn a_missing_or_incompatible_maximum_cannot_define_discrete_states() {
-        let (_temp, root, mut reads, mut doc) = registered_fixture(
+        let mut doc = level_fixture(
             "thermal",
             "cooling_device12",
             &[("cur_state", "2"), ("max_state", "5")],
         );
-        telemetry::collect(&mut doc, &root, &Context::discover(&root), &mut reads);
         let data = doc.telemetry.as_ref().unwrap();
         let levels = Levels::read(&doc, data).unwrap();
         assert_eq!(levels.rows[0].reading(true), "2 / 5");

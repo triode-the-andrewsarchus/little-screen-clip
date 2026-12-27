@@ -83,7 +83,7 @@ pub(super) fn directory_group(
 ) -> Option<(Option<std::path::PathBuf>, String)> {
     use little_clip_core::kernel_interface::{Filesystem, Kind};
     let name = sys.file_name()?.to_str()?;
-    if Context::discover(sys).family != Family::Cpu || !super::buses::numbered(name, "cpu") {
+    if Context::discover(sys).family != Family::Cpu {
         return None;
     }
     let number = numbered(name, "cpu")?;
@@ -136,6 +136,32 @@ fn root_sets(document: &mut Document, reads: &mut Reads, root: &Path) -> Vec<Mem
     .map(|name| membership(document, reads, root, root, name))
     .into()
 }
+/// Keep the selected mask first among additional sets. These fields were
+/// already accepted by the attribute or topology collector.
+fn include_masks(document: &Document, members: &mut Vec<Member>) -> Option<usize> {
+    let selected = document.facts.iter().find(|fact| {
+        fact.source == document.path
+            && fact.outcome == Outcome::Observed
+            && !fact.retained
+            && matches!(fact.semantic, Some(Value::CpuList(_)))
+    });
+    let related = ["Package CPUs", "Policy CPUs", "Affected CPUs"]
+        .into_iter()
+        .filter_map(|key| document.observed_fact(key));
+    for fact in selected.into_iter().chain(related) {
+        if let Some(Value::CpuList(ranges)) = &fact.semantic
+            && !members.iter().any(|member| member.label == fact.label)
+        {
+            members.push(Member {
+                label: fact.label.clone(),
+                ranges: Some(ranges.clone()),
+            });
+        }
+    }
+    let label = &selected?.label;
+    members.iter().position(|member| &member.label == label)
+}
+
 pub(super) fn collect(
     document: &mut Document,
     sys: &Path,
@@ -146,91 +172,42 @@ pub(super) fn collect(
     let Some(group) = group(sys, root) else {
         return;
     };
-    let logical = match group {
-        Group::Logical(id) | Group::Topology(id) | Group::CacheRoot(id) | Group::Cache(id) => {
-            Some(id)
-        }
-        _ => None,
-    };
     let mut members = root_sets(document, reads, root);
-    let leaf = sys.file_name().unwrap_or_default().to_string_lossy();
-    let role = role(group);
-    let summary = match group {
-        Group::Cache(_) => {
-            for rule in attributes::cpu_rules(sys, root) {
-                reads.observe(document, sys, &rule);
-            }
+    let root_count = members.len();
+    let (logical, summary) = match group {
+        Group::Cache(id) => {
+            observe_group(document, reads, root, sys);
             members.push(membership(document, reads, root, sys, "shared_cpu_list"));
-            format!(
+            let summary = format!(
                 "L{} · {} · {}",
                 value(document, "Cache level"),
                 value(document, "Cache type"),
                 value(document, "Cache size")
-            )
+            );
+            (Some(id), summary)
         }
         Group::Policy => {
-            frequency(document, reads, root, sys);
+            observe_group(document, reads, root, sys);
             members.push(membership(document, reads, root, sys, "related_cpus"));
-            format!(
+            let summary = format!(
                 "{} · {} · {}",
-                leaf,
+                sys.file_name().unwrap_or_default().to_string_lossy(),
                 value(document, "Governor"),
                 value(document, "Requested/current policy frequency")
-            )
+            );
+            (None, summary)
         }
-        _ => match logical {
-            Some(id) => logical_cpu(document, reads, root, id, &mut members, checkpoint),
-            None => {
-                inventory(document, sys);
-                if group == Group::FrequencyRoot {
-                    let count = document
-                        .relations
-                        .iter()
-                        .filter(|r| r.label == "Frequency policy")
-                        .count();
-                    format!("{count} observed frequency policies · system CPU membership")
-                } else {
-                    "CPU membership".into()
-                }
-            }
-        },
+        Group::Logical(id) | Group::Topology(id) | Group::CacheRoot(id) => {
+            let summary = logical_cpu(document, reads, root, id, &mut members, checkpoint);
+            (Some(id), summary)
+        }
+        Group::Root | Group::FrequencyRoot => {
+            inventory(document, sys);
+            (None, String::new())
+        }
     };
-    let requested = document
-        .facts
-        .iter()
-        .find(|fact| {
-            fact.source == document.path && matches!(fact.semantic, Some(Value::CpuList(_)))
-        })
-        .map(|fact| fact.label.clone());
-    let requested_focus = requested.as_ref().map(|label| {
-        if let Some(index) = members.iter().position(|member| member.label == *label) {
-            index
-        } else {
-            let name = document
-                .path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            members.push(membership(document, reads, root, sys, &name));
-            members.len() - 1
-        }
-    });
-    let focus = requested_focus.or_else(|| (members.len() > 6).then_some(members.len() - 1));
-    // The topology and frequency pass already collected these masks. Retain
-    // their separate meanings without replacing the selected attribute.
-    for label in ["Package CPUs", "Policy CPUs", "Affected CPUs"] {
-        if !members.iter().any(|member| member.label == label)
-            && let Some(Value::CpuList(ranges)) = document
-                .observed_fact(label)
-                .and_then(|f| f.semantic.as_ref())
-        {
-            members.push(Member {
-                label: label.into(),
-                ranges: Some(ranges.clone()),
-            });
-        }
-    }
+    let default_focus = (members.len() > root_count).then_some(root_count);
+    let requested_focus = include_masks(document, &mut members);
     // Include every observed mask, including reserved/offline IDs beyond the
     // possible set and useful sets whose other domain attributes were denied.
     let domain = attributes::merge_cpu_ranges(
@@ -257,30 +234,35 @@ pub(super) fn collect(
             |fact| fact.outcome.clone(),
         );
     let mut data = Cpu {
-        role: role.into(),
+        role: role(group).into(),
         summary,
         bins,
         memberships: members.into_iter().map(|member| member.label).collect(),
-        focus,
+        focus: requested_focus.or(default_focus),
         coverage,
         retained: false,
     };
-    if logical.is_none() && role == "CPU topology" {
-        data.summary = format!(
-            "{} online · {} present · {} possible logical CPUs",
-            count_label(data.count(0)),
-            count_label(data.count(1)),
-            count_label(data.count(2))
-        );
-    }
     if let Some(index) = requested_focus {
         data.summary = format!(
             "{} · {} reported CPU IDs",
             data.memberships[index],
             count_label(data.count(index))
         );
+    } else if group == Group::Root {
+        data.summary = format!(
+            "{} online · {} present · {} possible logical CPUs",
+            count_label(data.count(0)),
+            count_label(data.count(1)),
+            count_label(data.count(2))
+        );
+    } else if group == Group::FrequencyRoot {
+        let count = document
+            .relations
+            .iter()
+            .filter(|r| r.label == "Frequency policy")
+            .count();
+        data.summary = format!("{count} observed frequency policies · system CPU membership");
     }
-    document.cpu = Some(data);
     if document.interface_directory
         && matches!(
             document.kind,
@@ -289,8 +271,9 @@ pub(super) fn collect(
             }
         )
     {
-        document.title = role.into();
+        document.title.clone_from(&data.role);
     }
+    document.cpu = Some(data);
     document.facts.push(Fact::text("CPU interpretation","Topology IDs and sibling sets are kernel-reported and can have architecture defaults. Policy frequency can be a requested P-state; it is not a guaranteed instantaneous hardware clock. No CPUID or MSR device is opened.",sys.into()));
     checkpoint(document);
 }
@@ -352,7 +335,7 @@ fn logical_cpu(
         document
             .relations
             .push(Relation::new("Frequency policy", target.clone()));
-        frequency(document, reads, root, &target);
+        observe_group(document, reads, root, &target);
     }
     checkpoint(document);
     caches(document, reads, root, &cpu.join("cache"), checkpoint);
@@ -377,9 +360,9 @@ fn logical_cpu(
         value(document, "Requested/current policy frequency")
     )
 }
-fn frequency(document: &mut Document, reads: &mut Reads, root: &Path, policy: &Path) {
-    for rule in attributes::cpu_rules(policy, root) {
-        reads.observe(document, policy, &rule);
+fn observe_group(document: &mut Document, reads: &mut Reads, root: &Path, sys: &Path) {
+    for rule in attributes::cpu_rules(sys, root) {
+        reads.observe(document, sys, &rule);
     }
 }
 fn caches(
@@ -602,6 +585,27 @@ mod tests {
                     && !path.ends_with("cpuid"))
         );
     }
+    #[test]
+    fn selected_policy_mask_stays_focused_without_duplicating_related_sets() {
+        let (temp, mut document, mut reads) = fixture();
+        let root = temp.path().join("cpu");
+        let policy = document.path.join("cpufreq");
+        document.interface_directory = false;
+        for (name, label, count) in [
+            ("affected_cpus", "Affected CPUs", 1),
+            ("related_cpus", "Policy CPUs", 2),
+        ] {
+            document.path = policy.join(name);
+            observe(&mut document, &mut reads, &root, &policy, name).unwrap();
+            collect(&mut document, &policy, &root, &mut reads, &mut |_| {});
+            let cpu = document.cpu.as_ref().unwrap();
+            let focus = cpu.focus.unwrap();
+            assert_eq!(cpu.memberships[focus], label);
+            assert_eq!(cpu.count(focus), Some(count));
+            assert_eq!(&cpu.memberships[6..], ["Policy CPUs", "Affected CPUs"]);
+        }
+    }
+
     #[test]
     fn whitespace_policy_cpu_lists_are_typed_and_missing_masks_stay_unknown() {
         let (temp, mut document, mut reads) = fixture();

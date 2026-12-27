@@ -451,7 +451,6 @@ fn filesystem(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus
 mod tests {
     use super::*;
     use crate::system::{collector::registered_fixture, model::Fact, storage_bus};
-    use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
 
     #[test]
     fn link_placeholders_leave_the_controller_visible_and_raw_fields_intact() {
@@ -484,28 +483,18 @@ mod tests {
             "SATA link · link1 · Speed not reported"
         );
         assert!(Controller::new(&doc).unwrap().readings().is_empty());
-        for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(theme);
-            let colors = WorkbenchColors::from_palette(&palette);
-            for width in [39.0, 180.0, 615.0] {
-                let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 42.0));
-                let frame = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| assert!(strip(ui, rect, &doc, colors)));
-                    },
-                );
-                let mut model = false;
-                for shape in frame.shapes {
-                    if let egui::Shape::Text(text) = shape.shape {
-                        model |= text.galley.job.text.contains("Fixture controller");
-                        assert!(!text.galley.job.text.to_lowercase().contains("unknown"));
-                        assert!(rect.contains_rect(shape.clip_rect));
-                    }
-                }
-                assert!(model);
-            }
+        for frame in
+            crate::system::overview::testing::strips([39., 180., 615.], |ui, rect, c, _| {
+                assert!(strip(ui, rect, &doc, c))
+            })
+        {
+            assert!(
+                frame
+                    .labels
+                    .iter()
+                    .any(|l| l.contains("Fixture controller"))
+            );
+            assert!(!frame.labels.concat().to_lowercase().contains("unknown"));
         }
         doc.topology.as_mut().unwrap().retained = true;
         assert!(Controller::new(&doc).is_none());

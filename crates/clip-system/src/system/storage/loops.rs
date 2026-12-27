@@ -423,6 +423,19 @@ mod tests {
             .unwrap()
             .clone()
     }
+    pub(super) fn mapping_facts(root: &Path, sequence: u64) -> Vec<Fact> {
+        let mut offset = Fact::text("Backing offset", "4096", root.join("loop/offset"));
+        offset.semantic = Some(crate::system::model::Value::Measurement {
+            value: 4096.0,
+            unit: "bytes".into(),
+        });
+        vec![
+            offset,
+            Fact::counter("Disk sequence", sequence, &root.join("diskseq"), "fixture"),
+            Fact::counter("Capacity", 512000, &root.join("size"), "fixture"),
+        ]
+    }
+
     #[test]
     fn verified_backing_range_renders_only_for_the_observed_sequence() {
         use crate::system::{model::Value, overview::Focus};
@@ -433,16 +446,7 @@ mod tests {
         disk.backing = Some(doc.path.clone());
         let link = forward_link(&mut doc, &root, &mut reads);
         assert_eq!(link.loop_association.unwrap().sequence, 12);
-        let mut offset = Fact::text("Backing offset", "4096", root.join("loop/offset"));
-        offset.semantic = Some(Value::Measurement {
-            value: 4096.0,
-            unit: "bytes".into(),
-        });
-        doc.facts = vec![
-            offset,
-            Fact::counter("Disk sequence", 12, &root.join("diskseq"), "fixture"),
-            Fact::counter("Capacity", 512000, &root.join("size"), "fixture"),
-        ];
+        doc.facts = mapping_facts(&root, 12);
         let palette = AppPalette::for_appearance(WorkbenchAppearance::Light);
         let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
         for (sequence, show_range) in [(12, true), (13, false)] {
@@ -456,7 +460,10 @@ mod tests {
                     });
                 },
             );
-            let range=frame.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.job.text.contains("Backing bytes 4096 to 516096")));
+            let range = frame.shapes.iter().any(|shape| {
+                matches!(&shape.shape,egui::Shape::Text(t)
+                    if t.galley.job.text.contains("Backing bytes 4096 to 516096"))
+            });
             assert_eq!(range, show_range);
         }
     }

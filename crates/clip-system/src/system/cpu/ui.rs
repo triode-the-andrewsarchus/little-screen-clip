@@ -335,7 +335,6 @@ mod tests {
         model::Outcome,
         retained_provenance_fixture,
     };
-    use little_clip_core::config::WorkbenchAppearance;
 
     #[test]
     fn low_level_aliases_identify_the_interface_without_using_device_paths() {
@@ -369,27 +368,12 @@ mod tests {
             retained: false,
         };
         assert!(target(&doc, &cpu.bins[0]).is_none());
-        for theme in [WorkbenchAppearance::Light, WorkbenchAppearance::Dark] {
-            let palette = AppPalette::for_appearance(theme);
-            let c = WorkbenchColors::from_palette(&palette);
-            for width in [38.0, 246.0, 690.0] {
-                let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(width, 42.0));
-                let frame = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| paint(ui, rect, &cpu, c, &palette, &doc));
-                    },
-                );
-                let mut labels = 0;
-                for shape in frame.shapes {
-                    if let egui::Shape::Text(_) = shape.shape {
-                        labels += 1;
-                        assert!(rect.contains_rect(shape.clip_rect));
-                    }
-                }
-                assert!(labels >= 2);
-            }
+        for frame in
+            crate::system::overview::testing::strips([38., 246., 690.], |ui, rect, c, palette| {
+                paint(ui, rect, &cpu, c, palette, &doc)
+            })
+        {
+            assert!(frame.labels.len() >= 2);
         }
     }
 }
