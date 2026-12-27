@@ -13,8 +13,14 @@ width, line pattern, finish and opacity controls for the current tool or
 selection.
 
 - Double-click a shape to add or edit its label. **T** creates standalone
-  text at the next click. Enter the text in the sidebar and choose **Apply
-  text**. If a label does not fit, shorten the draft and try again.
+  text at the next click. Type in the sidebar, pick a font, then drag the
+  size value or choose a preset. **Apply text** or **Ctrl+Enter** accepts
+  the text and formatting together. **Cancel** discards the draft.
+- Use **Left**, **Center** or **Right** to align a label. A shape label
+  also has **Top**, **Middle** and **Bottom** positions. **Fit** centers
+  the label and reduces its font size if needed. If the lettering is too
+  small, enlarge the shape or split the label over two lines.
+- Choose **Remove label** to keep the object and its connections.
 - Select a shape and drag a corner to resize it. Standalone text and images
   keep their proportions. A label belongs to its shape. Clicking either one
   selects the shape, and moving the shape carries the label with it.
@@ -26,6 +32,10 @@ the arrow. Its ends stop at their outlines and follow them when they move.
 A second arrow between the same shapes can take a separate path. Hold
 **Alt** or clear **Attach to shapes** to draw a free arrow. Use **L** for
 a plain line.
+
+Double-click an arrow to add a caption, or select it and choose **Add
+label**. Drag the caption to bend the arrow. It stays on the middle of
+the route as the endpoints move.
 
 Select a connection and use the handles on its path.
 

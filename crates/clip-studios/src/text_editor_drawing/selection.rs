@@ -103,7 +103,16 @@ impl DrawingEditor {
             }
             _ => [0.; 2],
         };
+        if self.selected.is_empty() {
+            return;
+        }
         let mut groups = std::collections::HashMap::new();
+        let labelled: std::collections::HashSet<_> = self
+            .model
+            .iter()
+            .flat_map(|s| &s.items)
+            .filter_map(|i| i.container.as_ref())
+            .collect();
         for item in self.selected_items() {
             if item.is_connector() && matches!(gesture, Some(Gesture::Path(_))) {
                 continue;
@@ -132,7 +141,9 @@ impl DrawingEditor {
                 let area = groups.entry(group).or_insert(Rect::NOTHING);
                 *area = area.union(Rect::from_points(&points));
             }
-            painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, accent)));
+            if item.kind != Kind::Arrow || !labelled.contains(&item.id) {
+                painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, accent)));
+            }
         }
         for area in groups.values().filter(|area| area.intersects(rect)) {
             let area = area.expand(6.);
@@ -180,13 +191,12 @@ impl DrawingEditor {
     }
 
     pub(super) fn can_label(&self) -> bool {
-        self.single().is_some_and(|item| {
-            item.is_shape()
-                && self
-                    .model
-                    .as_ref()
-                    .is_some_and(|model| matches!(model.text_info(&item.id), Ok(None)))
-        })
+        let (Some(item), Some(model)) = (self.single(), &self.model) else {
+            return false;
+        };
+        (item.is_shape() || (item.kind == Kind::Arrow && model.route(&item.id).is_ok()))
+            && self.text_draft.is_none()
+            && matches!(model.text_info(&item.id), Ok(None))
     }
 
     pub(super) fn double_click(&mut self, model: &Scene) {

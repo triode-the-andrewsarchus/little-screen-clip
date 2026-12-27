@@ -9,10 +9,12 @@ mod layers;
 pub use layers::LayerAction;
 mod outline;
 mod routing;
-pub use routing::Route;
+pub use routing::{Route, caption_bounds};
 mod resize;
 mod text;
-pub use excalidraw_document::{Arrowhead, FillStyle, Number, StrokeStyle, TextContent};
+pub use excalidraw_document::{
+    Arrowhead, FillStyle, Number, StrokeStyle, TextAlign, TextContent, VerticalAlign,
+};
 pub use resize::ResizePlan;
 pub use text::{TextCreation, TextInfo, TextStyle};
 
@@ -328,6 +330,15 @@ pub enum Change {
         id: String,
         content: TextContent,
     },
+    Typeset {
+        id: String,
+        content: TextContent,
+        font: TextStyle,
+        center: bool,
+    },
+    RemoveLabel {
+        id: String,
+    },
     CreateText(TextCreation),
     Connect {
         id: String,
@@ -431,7 +442,14 @@ impl Scene {
     pub fn apply(&self, change: Change) -> Result<Option<String>, Error> {
         let mut next = self.document.clone();
         match change {
-            Change::Text { id, content } => self.replace_text(&mut next, &id, content),
+            Change::Text { id, content } => self.replace_text(&mut next, &id, content, None, false),
+            Change::Typeset {
+                id,
+                content,
+                font,
+                center,
+            } => self.replace_text(&mut next, &id, content, Some(font), center),
+            Change::RemoveLabel { id } => self.remove_label(&mut next, &id),
             Change::CreateText(creation) => self.create_text(&mut next, creation),
             Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds),
             Change::Arrange {

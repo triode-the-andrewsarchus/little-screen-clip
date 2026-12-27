@@ -1,5 +1,6 @@
 use super::*;
 mod layers;
+mod typography;
 
 fn fixture() -> Value {
     let mut value: Value = serde_json::from_str(include_str!(

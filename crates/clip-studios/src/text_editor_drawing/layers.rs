@@ -11,29 +11,6 @@ use std::collections::HashSet;
 mod panel;
 
 impl DrawingEditor {
-    pub(super) fn accept_edit(&mut self, edit: Action, scene: &Scene) {
-        if let Action::Change(change) = &edit
-            && matches!(
-                change.as_ref(),
-                Change::Layers {
-                    action: LayerAction::Duplicate(_),
-                    ..
-                }
-            )
-            && let Some(old) = self.model.as_ref()
-        {
-            self.selected = scene
-                .items
-                .iter()
-                .skip(old.items.len())
-                .filter(|i| i.container.is_none())
-                .map(|i| i.id.clone())
-                .collect();
-            self.reset_selection();
-        }
-        self.accept_text(edit);
-    }
-
     fn layer_action(&mut self, action: LayerAction, ctx: &egui::Context) {
         if !self.selected.is_empty() && !self.busy() {
             self.bend = None;

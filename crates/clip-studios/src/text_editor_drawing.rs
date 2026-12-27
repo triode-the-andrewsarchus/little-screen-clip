@@ -382,7 +382,13 @@ impl DrawingEditor {
         {
             match model.route_motion(id, &d.route) {
                 Ok(movement) => {
-                    return self.movement_artwork(ctx, &model.clone(), &lines.clone(), movement);
+                    return self.movement_artwork(
+                        ctx,
+                        &model.clone(),
+                        &lines.clone(),
+                        movement,
+                        origin,
+                    );
                 }
                 Err(error) => {
                     self.edit_error = Some(error.to_string());
@@ -417,7 +423,7 @@ impl DrawingEditor {
                 Ok(movement) => {
                     let model = model.clone();
                     let lines = lines.clone();
-                    changes = self.movement_artwork(ctx, &model, &lines, movement);
+                    changes = self.movement_artwork(ctx, &model, &lines, movement, origin);
                 }
                 Err(error) => self.edit_error = Some(error.to_string()),
             }

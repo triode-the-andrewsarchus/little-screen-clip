@@ -1,6 +1,8 @@
 //! Text drafts are measured in the existing accepted edit job, then one source edit.
 use super::*;
 use little_clip_core::diagram::drawing::{TextContent, TextCreation, TextStyle};
+mod typography;
+use typography::Submit;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum TextTarget {
@@ -23,6 +25,8 @@ impl TextTarget {
 pub(super) struct TextDraft {
     pub target: TextTarget,
     pub value: String,
+    pub font: TextStyle,
+    pub fit: bool,
 }
 #[derive(Clone)]
 pub(super) enum Action {
@@ -39,58 +43,69 @@ impl Action {
     pub(super) fn resolve(self, model: &Scene) -> Result<Change, String> {
         match self {
             Self::Change(change) => Ok(*change),
-            Self::Text(draft) => {
-                let font = match &draft.target {
-                    TextTarget::Existing(id) => {
-                        model
-                            .text_info(id)
-                            .map_err(|e| e.to_string())?
-                            .ok_or("No text selected")?
-                            .font
-                    }
-                    TextTarget::New { .. } => TextStyle::default(),
+            Self::Text(draft) => draft.resolve(model),
+        }
+    }
+}
+
+impl TextDraft {
+    fn measure(&self) -> Result<[f64; 2], String> {
+        clip_diagrams::diagram::measure_drawing_text(
+            &self.value,
+            self.font.family,
+            self.font.size,
+            self.font.line_height,
+        )
+    }
+    fn resolve(mut self, model: &Scene) -> Result<Change, String> {
+        let mut size = self.measure()?;
+        if self.fit {
+            let id = match &self.target {
+                TextTarget::Existing(id) => id,
+                TextTarget::New {
+                    container: Some(id),
+                    ..
+                } => id,
+                _ => return Err("Select a shape label to fit.".into()),
+            };
+            model
+                .fit_label(id, size, &mut self.font)
+                .map_err(|e| e.message)?;
+            size = self.measure()?;
+        }
+        let content = TextContent::plain(
+            self.value,
+            excalidraw_number(size[0])?,
+            excalidraw_number(size[1])?,
+        );
+        let font = self.font;
+        match self.target {
+            TextTarget::Existing(id) => Ok(Change::Typeset {
+                id,
+                content,
+                font,
+                center: self.fit,
+            }),
+            TextTarget::New {
+                id,
+                at,
+                container,
+                style,
+            } => {
+                let position = match &container {
+                    Some(owner) => model
+                        .label_position(owner, size, &font)
+                        .map_err(|e| e.message)?,
+                    None => at,
                 };
-                let size = clip_diagrams::diagram::measure_drawing_text(
-                    &draft.value,
-                    font.family,
-                    font.size,
-                    font.line_height,
-                )?;
-                let content = TextContent::plain(
-                    draft.value,
-                    excalidraw_number(size[0])?,
-                    excalidraw_number(size[1])?,
-                );
-                match draft.target {
-                    TextTarget::Existing(id) => Ok(Change::Text { id, content }),
-                    TextTarget::New {
-                        id,
-                        mut at,
-                        container,
-                        style,
-                    } => {
-                        if let Some(container) = &container {
-                            let bounds = model
-                                .items
-                                .iter()
-                                .find(|item| &item.id == container)
-                                .ok_or("Container disappeared")?
-                                .bounds;
-                            at = [
-                                bounds.x + (bounds.width - size[0]) / 2.0,
-                                bounds.y + (bounds.height - size[1]) / 2.0,
-                            ];
-                        }
-                        Ok(Change::CreateText(TextCreation {
-                            id,
-                            position: at,
-                            content,
-                            font,
-                            style: *style,
-                            container,
-                        }))
-                    }
-                }
+                Ok(Change::CreateText(TextCreation {
+                    id,
+                    position,
+                    content,
+                    font,
+                    style: *style,
+                    container,
+                }))
             }
         }
     }
@@ -100,7 +115,45 @@ fn excalidraw_number(value: f64) -> Result<little_clip_core::diagram::drawing::N
 }
 
 impl DrawingEditor {
-    pub(super) fn accept_text(&mut self, action: Action) {
+    pub(super) fn accept_edit(&mut self, edit: Action, scene: &Scene) {
+        if let Action::Change(change) = &edit
+            && matches!(
+                change.as_ref(),
+                Change::Layers {
+                    action: LayerAction::Duplicate(_),
+                    ..
+                }
+            )
+            && let Some(old) = self.model.as_ref()
+        {
+            self.selected = scene
+                .items
+                .iter()
+                .skip(old.items.len())
+                .filter(|i| i.container.is_none())
+                .map(|i| i.id.clone())
+                .collect();
+            self.reset_selection();
+        }
+        if let Action::Change(change) = &edit
+            && matches!(change.as_ref(), Change::RemoveLabel { .. })
+        {
+            self.reset_selection();
+        }
+        if let Action::Change(change) = &edit
+            && let Change::Resize { id, .. } = change.as_ref()
+            && let Some(draft) = &mut self.text_draft
+            && draft.target.id() == id
+            && let Ok(Some(info)) = scene.text_info(id)
+        {
+            // Corner resizing also changes the standalone font. Keep typed
+            // words but don't restore the stale size on the next Apply.
+            draft.font.size = info.font.size;
+        }
+        self.accept_text(edit);
+    }
+
+    fn accept_text(&mut self, action: Action) {
         if let Action::Text(draft) = action
             && self.text_draft.as_ref() == Some(&draft)
         {
@@ -123,7 +176,13 @@ impl DrawingEditor {
         let id = uuid::Uuid::new_v4().to_string();
         self.text_selection = Some(id.clone());
         self.text_focus = true;
+        let mut font = TextStyle::default();
+        if container.is_some() {
+            font.centered();
+        }
         self.text_draft = Some(TextDraft {
+            fit: false,
+            font,
             target: TextTarget::New {
                 id,
                 at,
@@ -158,6 +217,8 @@ impl DrawingEditor {
                     self.text_draft = Some(TextDraft {
                         target: TextTarget::Existing(info.id),
                         value: info.text,
+                        font: info.font,
+                        fit: false,
                     });
                 }
                 Err(error) => {
@@ -170,58 +231,40 @@ impl DrawingEditor {
             self.text_focus = false;
             return;
         };
-        ui.separator();
-        crate::ui_ext::section_header(ui, "Text", palette);
-        let mut apply = false;
-        let mut cancel = false;
-        ui.add_enabled_ui(!self.busy(), |ui| {
-            let mut output = egui::TextEdit::multiline(&mut draft.value)
-                .desired_width(f32::INFINITY)
-                .desired_rows(4)
-                .show(ui);
-            if self.text_focus {
-                use egui::text::{CCursor, CCursorRange};
-                output.response.request_focus();
-                output.state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(0),
-                    CCursor::new(draft.value.chars().count()),
-                )));
-                output.state.store(ui.ctx(), output.response.id);
-                output.response.scroll_to_me(None);
-                self.text_focus = false;
+        let owner = self.single();
+        let bound = owner.is_some_and(|i| i.is_shape());
+        let arrow = owner.is_some_and(|i| i.kind == Kind::Arrow);
+        let submit = ui
+            .add_enabled_ui(!self.busy(), |ui| {
+                draft.controls(ui, palette, &mut self.text_focus, bound, arrow)
+            })
+            .inner;
+        match submit {
+            Submit::Commit { fit } => {
+                if let TextTarget::New {
+                    style,
+                    container: None,
+                    ..
+                } = &mut draft.target
+                {
+                    **style = self.style.clone();
+                }
+                draft.fit = fit;
+                self.queue(Action::Text(draft.clone()));
+                self.tool = None;
+                self.text_draft = Some(draft);
             }
-            let valid = draft.value.chars().count() <= 4096;
-            if !valid {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "Text is limited to 4096 characters",
-                );
+            Submit::Remove => {
+                self.queue(Change::RemoveLabel {
+                    id: draft.target.id().to_string(),
+                });
+                self.text_draft = Some(draft);
             }
-            ui.horizontal(|ui| {
-                apply = ui
-                    .add_enabled(
-                        valid,
-                        clip_ui::buttons::ButtonRole::Primary.button("Apply text", palette),
-                    )
-                    .clicked();
-                cancel = ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Cancel", palette))
-                    .clicked();
-            });
-            output
-                .response
-                .response
-                .on_hover_text("Wrapped or unsupported bindings can be edited in Source.");
-        });
-        if apply {
-            self.queue(Action::Text(draft.clone()));
-            self.tool = None;
-            self.text_draft = Some(draft);
-        } else if !cancel {
-            self.text_draft = Some(draft);
-        } else {
-            self.tool = None;
-            self.edit_error = None;
+            Submit::Cancel => {
+                self.tool = None;
+                self.edit_error = None;
+            }
+            Submit::Idle => self.text_draft = Some(draft),
         }
     }
 }
@@ -235,6 +278,8 @@ mod tests {
         TextDraft {
             target: TextTarget::Existing("capture-label".into()),
             value: value.into(),
+            font: TextStyle::default(),
+            fit: false,
         }
     }
 
@@ -247,6 +292,12 @@ mod tests {
             text_draft: Some(draft.clone()),
             ..Default::default()
         }
+    }
+
+    fn assert_unchanged(editor: &DrawingEditor) {
+        assert!(!editor.busy());
+        assert_eq!(editor.source.as_deref(), Some(SOURCE));
+        assert_eq!(editor.model.as_ref().unwrap().source(), SOURCE);
     }
 
     fn complete(editor: &mut DrawingEditor) -> Option<Poll> {
@@ -278,9 +329,7 @@ mod tests {
             assert!(matches!(complete(&mut editor), Some(Poll::Failed)));
             assert!(editor.text_draft.as_ref() == Some(&submitted));
             assert!(editor.edit_error.is_some());
-            assert!(!editor.busy());
-            assert_eq!(editor.source.as_deref(), Some(SOURCE));
-            assert_eq!(editor.model.as_ref().unwrap().source(), SOURCE);
+            assert_unchanged(&editor);
         }
     }
 
@@ -299,8 +348,7 @@ mod tests {
                 Some(Poll::Failed)
             ));
             assert!(editor.text_draft.as_ref() == Some(newer.as_ref().unwrap_or(&submitted)));
-            assert!(!editor.busy());
-            assert_eq!(editor.model.as_ref().unwrap().source(), SOURCE);
+            assert_unchanged(&editor);
         }
     }
 
@@ -347,9 +395,7 @@ mod tests {
             assert!(complete(&mut editor).is_none());
             assert!(editor.text_draft.as_ref() == newer.as_ref());
             assert!(editor.edit_error.is_none());
-            assert!(!editor.busy());
-            assert_eq!(editor.source.as_deref(), Some(SOURCE));
-            assert_eq!(editor.model.as_ref().unwrap().source(), SOURCE);
+            assert_unchanged(&editor);
         }
     }
 
@@ -358,7 +404,7 @@ mod tests {
         let mut editor = editor(&draft("Submitted"));
         let newer = TextDraft {
             target: TextTarget::Existing("caption".into()),
-            value: "Newer exact input\nfor a different target".into(),
+            ..draft("Newer exact input\nfor a different target")
         };
         editor.text_selection = Some("caption".into());
         editor.text_draft = Some(newer.clone());
@@ -376,19 +422,47 @@ mod tests {
     fn text_requests_measure_inside_the_existing_edit_job_and_keep_the_shared_model_owner() {
         let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
         let model = Scene::parse(source).unwrap();
-        let action = Action::Text(TextDraft {
-            target: TextTarget::Existing("capture-label".into()),
-            value: "Label".into(),
-        });
+        let action = Action::Text(draft("Label"));
         let change = action.resolve(&model).unwrap();
-        let Change::Text { id, content } = change else {
+        let Change::Typeset {
+            ref id,
+            ref content,
+            ..
+        } = change
+        else {
             panic!("expected text edit");
         };
         assert_eq!(id, "capture-label");
         let expected =
             clip_diagrams::diagram::measure_drawing_text("Label", 5, 24.0, 1.25).unwrap();
         assert_eq!(content.width.as_f64().unwrap(), expected[0]);
-        assert!(model.apply(Change::Text { id, content }).unwrap().is_some());
+        assert!(model.apply(change).unwrap().is_some());
         assert_eq!(model.source(), source);
+    }
+
+    #[test]
+    fn fit_remeasures_before_committing_a_single_centered_revision() {
+        let mut submitted = draft("Send a replacement label across the connection");
+        submitted.fit = true;
+        submitted.font.size = 48.;
+        submitted.font.family = 6;
+        submitted.font.line_height = 1.35;
+        let mut editor = editor(&submitted);
+        editor.queue(Action::Text(submitted.clone()));
+        let Some(Poll::Changed(source)) = complete(&mut editor) else {
+            panic!("{:?}", editor.edit_error)
+        };
+        let model = Scene::parse(&source).unwrap();
+        let info = model.text_info("capture").unwrap().unwrap();
+        assert_eq!(info.text, submitted.value);
+        assert_eq!(info.font.family, 6);
+        assert!(info.font.size < 48.);
+        let size =
+            clip_diagrams::diagram::measure_drawing_text(&info.text, 6, info.font.size, 1.35)
+                .unwrap();
+        let bounds = model.items.iter().find(|i| i.id == info.id).unwrap().bounds;
+        assert_eq!([bounds.width, bounds.height], size);
+        assert_eq!(bounds.center(), model.items[0].bounds.center());
+        assert!(editor.text_draft.is_none());
     }
 }

@@ -58,16 +58,19 @@ impl Item {
         position: [f64; 2],
         size: [f64; 2],
     ) -> Result<(), Error> {
+        if self.label_radius(bounds, position, size) > 1. {
+            return Err(invalid(
+                "The label does not fit its container. Use Fit, enlarge the shape or shorten the label.",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn label_radius(&self, bounds: Bounds, position: [f64; 2], size: [f64; 2]) -> f64 {
         let [cx, cy] = bounds.center();
         let corner = [
             (position[0] + size[0] / 2. - cx).abs() + size[0] / 2.,
             (position[1] + size[1] / 2. - cy).abs() + size[1] / 2.,
         ];
-        if self.radius([bounds.width / 2., bounds.height / 2.], corner) > 1. {
-            return Err(invalid(
-                "The label does not fit its container. Enlarge the shape or shorten the label.",
-            ));
-        }
-        Ok(())
+        self.radius([bounds.width / 2., bounds.height / 2.], corner)
     }
 }

@@ -36,6 +36,7 @@ def open_drawing(session, root):
 
 def exercise(session, root):
     session.ocr_regions = [
+        ("strip-title-face.png", (115, 452, 194, 480)),
         ("strip-title-apply.png", (110, 339, 197, 375)),
         ("strip-title-bindings.png", (107, 242, 321, 280)),
         ("strip-title-attach.png", (108, 206, 295, 237)),
@@ -63,6 +64,7 @@ def exercise(session, root):
     session.observe("04-undone", ["Stroke", "Redo"])
     connectors(session, path)
     objects(session, path)
+    typography(session, path)
 
 
 def saved_edit(session, path, shot, panel="Stroke"):
@@ -163,6 +165,60 @@ def objects(session, path):
     moved = saved_edit(session, path, "21-order", "Properties")
     assert list(moved)[-2:] == ["capture", "capture-label"]
     assert moved["connection"] == original["connection"]
+
+
+def typography(session, path):
+    session.click(371, 748)  # close Layers
+    session.observe("21-inspector", ["Stroke", "Background"])
+    session.click(540, 345, delay=0.04)
+    session.click(540, 345)
+    session.observe("22-text", ["Apply text", "Cancel"])
+    private.run_checked(["wtype", "Ready"], env=session.env)
+    session.click(221, 395)
+    session.observe("23-fonts", ["Nunito"])
+    session.click(153, 467)
+    session.click(165, 430)
+    session.click(192, 467)
+    session.click(191, 503)
+    session.observe("24-placed", ["Ready", "Apply text"])
+    session.click(155, 357)
+    labelled = saved_edit(session, path, "25-typography")
+    text = labelled["capture-label"]
+    assert text["fontFamily"] == 6 and text["fontSize"] == 20
+    assert text["textAlign"] == "center" and text["verticalAlign"] == "middle"
+    assert abs(text["x"] + text["width"] / 2 - 90) < 0.01
+    assert abs(text["y"] + text["height"] / 2 - 95) < 0.01
+    assert text["text"] == "Ready"
+    session.click(761, 339, delay=0.04)
+    session.click(761, 339)
+    session.observe("26-arrow-input", ["Apply text"])
+    private.run_checked(["wtype", "Sync"], env=session.env)
+    session.key("Return", "ctrl")
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_text() != SOURCE, "arrow caption reaches guarded Save")
+    caption = path.read_bytes()
+    label = json.loads(caption)["elements"][-1]
+    assert label["containerId"] == "connection" and label["text"] == "Sync"
+    session.observe("27-caption", ["Drag the label"])
+    session.click(749, 570)
+    with held_drag(session, (744, 342), (763, 459)):
+        session.observe("28-caption-drag", ["Drag the label"], preserve_pointer=True)
+        assert path.read_bytes() == caption
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_bytes() != caption, "caption drag bends its arrow")
+    document = json.loads(path.read_bytes())
+    left, right, arrow = document["elements"][:3]
+    assert [left, right] == json.loads(SOURCE)["elements"][:2]
+    assert len(arrow["points"]) == 3
+    moved = document["elements"][-1]
+    assert moved["id"] == label["id"]
+    for axis, dimension, i in [("x", "width", 0), ("y", "height", 1)]:
+        midpoint = arrow[axis] + arrow["points"][1][i]
+        assert abs(moved[axis] + moved[dimension] / 2 - midpoint) < 0.01
+    session.observe("29-bent", ["Straighten"])
+    for prior in (caption, SOURCE.encode()):
+        session.key("z", "ctrl")
+        save_exact(session, path, prior, "arrow caption undoes exactly")
 
 
 def run_scenario(exercise, scope):

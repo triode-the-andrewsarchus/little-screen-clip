@@ -3,7 +3,7 @@ use super::*;
 use egui::{Stroke, vec2};
 use little_clip_core::diagram::drawing::Route;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Handle {
     Vertex(usize),
     Segment(usize),
@@ -30,6 +30,7 @@ impl RouteDrag {
             start,
             arrow: true,
             handle: Handle::Vertex(1),
+            grab: [0.; 2],
             changed: false,
         }
     }
@@ -40,6 +41,7 @@ impl RouteDrag {
         if !self.changed {
             return;
         }
+        let p = [p[0] + self.grab[0], p[1] + self.grab[1]];
         let i = self.handle.index();
         if matches!(self.handle, Handle::Segment(_)) {
             self.route.points.insert(i, p);
@@ -88,7 +90,13 @@ pub(super) struct RouteDrag {
     start: [f64; 2],
     arrow: bool,
     handle: Handle,
+    grab: [f64; 2],
     pub changed: bool,
+}
+
+fn on_caption(bounds: Bounds, point: [f64; 2]) -> bool {
+    (bounds.x..=bounds.x + bounds.width).contains(&point[0])
+        && (bounds.y..=bounds.y + bounds.height).contains(&point[1])
 }
 
 fn handles(route: &Route, scale: f64) -> impl Iterator<Item = (Handle, [f64; 2])> + '_ {
@@ -120,17 +128,49 @@ impl DrawingEditor {
         Some((item, route))
     }
 
+    fn label_handle(&self, route: &Route) -> Option<(Handle, Bounds)> {
+        let owner = self.single()?;
+        let label = self
+            .model
+            .as_ref()?
+            .items
+            .iter()
+            .find(|i| i.container.as_deref() == Some(&owner.id))?;
+        let n = route.points.len();
+        let handle = if n.is_multiple_of(2) {
+            Handle::Segment(n / 2)
+        } else {
+            Handle::Vertex(n / 2)
+        };
+        Some((
+            handle,
+            little_clip_core::diagram::drawing::caption_bounds(
+                &route.points,
+                label.bounds.width,
+                label.bounds.height,
+            )?,
+        ))
+    }
+
     pub(super) fn handle_drag(&self, point: [f64; 2]) -> Option<RouteDrag> {
         let (item, route) = self.selected_route()?;
-        let handle = handles(&route, self.camera.scale)
+        let nearest = handles(&route, self.camera.scale)
             .map(|(h, p)| (h, distance(point, p) * self.camera.scale))
             .filter(|(_, d)| *d <= 9.)
-            .min_by(|a, b| a.1.total_cmp(&b.1))?
-            .0;
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|v| v.0);
+        let (handle, grab) = match self.label_handle(&route) {
+            Some((h, b)) if on_caption(b, point) && nearest.is_none_or(|other| other == h) => {
+                let [x, y] = b.center();
+                (h, [x - point[0], y - point[1]])
+            }
+            _ => (nearest?, [0.; 2]),
+        };
         Some(RouteDrag {
             id: Some(item.id.clone()),
             arrow: item.kind == Kind::Arrow,
             handle,
+            grab,
             start: point,
             original: route.clone(),
             route,
@@ -245,7 +285,19 @@ impl DrawingEditor {
                 }
             });
         }
-        ui.weak("Drag an end to move it. Drag a midpoint to add a bend.");
+        if self.can_label()
+            && ui
+                .add(ButtonRole::Secondary.button("Add label", palette).compact())
+                .on_hover_text("Center text on this arrow")
+                .clicked()
+        {
+            self.new_text([0.; 2], Some(id));
+        }
+        if self.label_handle(&route).is_some() {
+            ui.weak("Drag the label to bend its arrow.");
+        } else {
+            ui.weak("Drag an end to move it. Drag a midpoint to add a bend.");
+        }
     }
 }
 
@@ -334,7 +386,23 @@ impl DrawingEditor {
         accent: Color32,
     ) {
         let screen = |pt| self.camera.screen(pt, rect);
+        let caption = self.label_handle(route);
+        if let Some((h, b)) = caption {
+            let area =
+                Rect::from_two_pos(screen([b.x, b.y]), screen([b.x + b.width, b.y + b.height]))
+                    .expand(2.);
+            let weight = if active == Some(h.index()) { 2. } else { 1. };
+            p.rect_stroke(
+                area,
+                4.,
+                Stroke::new(weight, accent),
+                egui::StrokeKind::Outside,
+            );
+        }
         for (h, pt) in handles(route, self.camera.scale) {
+            if caption.is_some_and(|(handle, _)| h == handle) {
+                continue;
+            }
             let at = screen(pt);
             if !p.clip_rect().expand(12.).contains(at) {
                 continue;

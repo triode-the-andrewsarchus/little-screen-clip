@@ -268,10 +268,9 @@ impl Scene {
             ];
         }
         let origin = world[0];
-        let center_delta = [
-            (world[0][0] + world[last][0] - old[0][0] - old[last][0]) / 2.0 - arrow.bounds.x,
-            (world[0][1] + world[last][1] - old[0][1] - old[last][1]) / 2.0 - arrow.bounds.y,
-        ];
+        let [x, y] = routing::midpoint(&world);
+        let [ox, oy] = routing::midpoint(&old);
+        let center_delta = [x - ox - arrow.bounds.x, y - oy - arrow.bounds.y];
         let local = world
             .into_iter()
             .map(|point| [point[0] - origin[0], point[1] - origin[1]])

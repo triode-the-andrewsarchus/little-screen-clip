@@ -282,7 +282,8 @@ impl DrawingEditor {
                         ids: self.selected.clone(),
                     });
                 }
-                if self.can_label()
+                if self.single().is_some_and(Item::is_shape)
+                    && self.can_label()
                     && ui
                         .add(clip_ui::buttons::ButtonRole::Secondary.button("Add label", palette))
                         .on_hover_text("Add a centered label to the selected shape")

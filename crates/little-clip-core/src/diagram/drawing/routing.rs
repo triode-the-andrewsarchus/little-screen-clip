@@ -14,6 +14,28 @@ pub struct Route {
     pub targets: [Option<String>; 2],
 }
 
+pub(super) fn midpoint(points: &[[f64; 2]]) -> [f64; 2] {
+    let n = points.len();
+    let [a, b] = [points[(n - 1) / 2], points[n / 2]];
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+}
+
+/// Return the current caption box. The stored coordinates can be stale
+/// on imported arrows, whose labels follow the middle segment or vertex.
+pub fn caption_bounds(points: &[[f64; 2]], width: f64, height: f64) -> Option<Bounds> {
+    if points.len() < 2 {
+        return None;
+    }
+    let [x, y] = midpoint(points);
+    Some(Bounds {
+        x: x - width / 2.,
+        y: y - height / 2.,
+        width,
+        height,
+        angle: 0.,
+    })
+}
+
 impl Route {
     fn local(&self) -> Result<MovedPath, Error> {
         if !(2..=16384).contains(&self.points.len())
@@ -39,10 +61,8 @@ impl Route {
         Ok(MovedPath { origin, points })
     }
 
-    fn midpoint(&self) -> [f64; 2] {
-        let n = self.points.len();
-        let [a, b] = [self.points[(n - 1) / 2], self.points[n / 2]];
-        [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+    pub(super) fn midpoint(&self) -> [f64; 2] {
+        midpoint(&self.points)
     }
 
     fn write_targets(&self, shape: &mut Element, old: [Option<&str>; 2]) {

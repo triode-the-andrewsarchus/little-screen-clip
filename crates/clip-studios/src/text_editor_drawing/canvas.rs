@@ -230,6 +230,12 @@ impl DrawingEditor {
             .find(|item| hit(item, point, 6.0 / self.camera.scale))
         {
             self.pick(model, item, point, shift);
+            if item.container.is_some()
+                && !shift
+                && let Some(d) = self.handle_drag(point)
+            {
+                self.gesture = Some(Gesture::Path(Box::new(d)));
+            }
         } else {
             self.reset_selection();
             if !shift {

@@ -97,7 +97,7 @@ impl DrawingEditor {
             .bounds;
         let sx = (bounds.width / old.width) as f32;
         let sy = (bounds.height / old.height) as f32;
-        let mut changes = self.movement_artwork(ctx, model, lines, plan.movement);
+        let mut changes = self.movement_artwork(ctx, model, lines, plan.movement, origin);
         changes.transforms.insert(
             group_id("element", id),
             [
@@ -118,6 +118,7 @@ impl DrawingEditor {
         model: &Arc<Scene>,
         lines: &Arc<Lines>,
         movement: little_clip_core::diagram::drawing::Movement,
+        origin: [f64; 2],
     ) -> clip_ui::vectors::svg::Changes {
         clip_ui::vectors::svg::Changes {
             translations: movement
@@ -125,7 +126,9 @@ impl DrawingEditor {
                 .into_iter()
                 .map(|(id, [x, y])| (group_id("element", &id), [x as f32, y as f32]))
                 .collect(),
-            replacements: self.connections.update(ctx, model, lines, movement.paths),
+            replacements: self
+                .connections
+                .update(ctx, model, lines, movement.paths, origin),
             ..Default::default()
         }
     }
@@ -143,6 +146,7 @@ impl DrawingEditor {
         let id = &item.id;
         let bounds = match self.gesture.as_ref().or(self.ghost.as_ref()) {
             Some(Gesture::Resize { current, .. }) => *current,
+            Some(Gesture::Move { .. }) => return,
             _ => item.bounds,
         };
         if self.tool.is_some() || !self.resize_available || model.resize(id, bounds).is_err() {

@@ -59,6 +59,21 @@ pub(super) fn compile(mask: &usvg::Mask) -> Option<ClipPaths> {
         }
         parts = next;
     }
+    painted(parts)
+}
+
+/// A replacement path can move past its original viewport. Its clip uses
+/// the entire worker-derived stroke area and the new local label position.
+pub(super) fn window(scene: &usvg::Tree, hole: egui::Rect) -> Option<ClipPaths> {
+    let bounds = scene.root().abs_stroke_bounding_box()?;
+    let cut = Rect::from_ltrb(hole.left(), hole.top(), hole.right(), hole.bottom())?;
+    let full = bounds.join(&cut)?.outset(3., 3.)?;
+    let mut parts = Vec::with_capacity(4);
+    subtract(full, cut, &mut parts);
+    painted(parts)
+}
+
+fn painted(parts: Vec<Rect>) -> Option<ClipPaths> {
     let mut path = PathBuilder::new();
     for r in parts {
         path.push_rect(r);
@@ -69,6 +84,20 @@ pub(super) fn compile(mask: &usvg::Mask) -> Option<ClipPaths> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_window_tracks_the_path_beyond_its_original_viewport() {
+        use resvg::tiny_skia::{FillRule, Mask, Transform};
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" overflow="visible"><path d="M0 10H85" stroke="black" stroke-width="2"/></svg>"#;
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap();
+        let hole = egui::Rect::from_min_max(egui::pos2(14., 7.), egui::pos2(44., 13.));
+        let paths = window(&tree, hole).unwrap();
+        let mut mask = Mask::new(90, 20).unwrap();
+        mask.fill_path(&paths[0].0, FillRule::Winding, false, Transform::identity());
+        for x in 1..85 {
+            assert_eq!(mask.data()[10 * 90 + x] > 0, !(14..44).contains(&x));
+        }
+    }
 
     #[test]
     fn overlapping_holes_do_not_punch_the_wire_back_in() {

@@ -1,5 +1,6 @@
 //! Bounded text transactions over the preserving document record APIs.
 use super::*;
+mod placement;
 
 #[derive(Clone, Debug)]
 pub struct TextCreation {
@@ -16,6 +17,8 @@ pub struct TextStyle {
     pub family: i32,
     pub size: f64,
     pub line_height: f64,
+    pub align: TextAlign,
+    pub vertical: VerticalAlign,
 }
 impl Default for TextStyle {
     fn default() -> Self {
@@ -23,6 +26,8 @@ impl Default for TextStyle {
             family: 5,
             size: 24.0,
             line_height: 1.25,
+            align: TextAlign::Left,
+            vertical: VerticalAlign::Top,
         }
     }
 }
@@ -110,11 +115,7 @@ impl Scene {
             .as_str()
             .ok_or_else(|| invalid("Invalid text container binding"))?;
         let container = self.editable_item(id)?;
-        if !container.is_shape() {
-            return Err(invalid(
-                "Choose an unrotated rectangle, ellipse or diamond to edit its label.",
-            ));
-        }
+        self.label_target(container)?;
         let reciprocal = values[container.index]
             .get("boundElements")
             .and_then(Value::as_array)
@@ -139,6 +140,8 @@ impl Scene {
         document: &mut Document,
         id: &str,
         content: TextContent,
+        font: Option<TextStyle>,
+        center: bool,
     ) -> Result<(), Error> {
         let item = self.editable_item(id)?;
         if item.kind != Kind::Text {
@@ -148,23 +151,38 @@ impl Scene {
             .text_info(id)?
             .ok_or_else(|| invalid("No editable text"))?;
         let [width, height] = validate_content(&content)?;
-        if info.text == content.original {
+        let font = font.as_ref().unwrap_or(&info.font);
+        validate_font(font)?;
+        if info.text == content.original && &info.font == font && !center {
             return Ok(());
         }
-        let position = self.replacement_position(item, [width, height])?;
+        let position =
+            self.replacement_position(item, [width, height], &info.font, font, center)?;
         edit(document, item.index, |shape| {
+            font.write(shape, Some(&info.font))?;
             shape.set_text_content(content)?;
             edits::set_position(shape, position)
         })
     }
 
-    fn replacement_position(&self, item: &Item, size: [f64; 2]) -> Result<[f64; 2], Error> {
-        let value = &elements(&self.document)?[item.index];
-        let position = aligned_position(item.bounds, size, value);
-        if let Some(container) = self.text_container(item)? {
-            container.check_label(container.bounds, position, size)?;
+    /// Deleting a caption leaves its owner and the rest of the group intact.
+    pub(super) fn remove_label(&self, document: &mut Document, id: &str) -> Result<(), Error> {
+        let text = self.editable_item(id)?;
+        if text.kind != Kind::Text {
+            return Err(invalid("Select a bound text element."));
         }
-        Ok(position)
+        let container = self
+            .text_container(text)?
+            .ok_or_else(|| invalid("Choose a label attached to an object."))?;
+        let value = &elements(&self.document)?[container.index];
+        edit(document, container.index, |shape| {
+            edits::retain_links(shape, value, |other| other != id);
+            Ok(())
+        })?;
+        edit(document, text.index, |shape| {
+            shape.set_raw("isDeleted", json!(true));
+            Ok(())
+        })
     }
 
     pub(super) fn create_text(
@@ -255,10 +273,14 @@ impl Scene {
                 .and_then(Value::as_str)
                 == Some(&container.id)
         });
-        if !container.is_shape() || reverse || forward {
-            return Err(invalid("Choose an unrotated shape without another label."));
+        if reverse || forward {
+            return Err(invalid("This object already has a label."));
         }
-        container.check_label(container.bounds, position, size)
+        self.label_target(container)?;
+        if container.is_shape() {
+            container.check_label(container.bounds, position, size)?;
+        }
+        Ok(())
     }
 }
 
@@ -274,14 +296,10 @@ impl TextCreation {
         for (key, value) in [
             (element::X, self.position[0]),
             (element::Y, self.position[1]),
-            (element::FONT_SIZE, self.font.size),
-            (element::LINE_HEIGHT, self.font.line_height),
         ] {
             shape.set(key, Number::from_f64(value)?)?;
         }
-        shape.set_raw("fontFamily", json!(self.font.family));
-        shape.set_raw("textAlign", json!("left"));
-        shape.set_raw("verticalAlign", json!("top"));
+        self.font.write(&mut shape, None)?;
         shape.set_raw("autoResize", json!(true));
         if let Some(container) = &self.container {
             shape.set_raw("containerId", json!(container));
@@ -293,6 +311,8 @@ impl TextCreation {
 
 pub(super) fn text_style(value: &Value) -> Result<TextStyle, Error> {
     let font = TextStyle {
+        align: TextAlign::from_wire(value["textAlign"].as_str().unwrap_or("left")),
+        vertical: VerticalAlign::from_wire(value["verticalAlign"].as_str().unwrap_or("top")),
         family: value
             .get("fontFamily")
             .map_or(Some(1), Value::as_i64)
@@ -311,6 +331,13 @@ pub(super) fn text_style(value: &Value) -> Result<TextStyle, Error> {
     Ok(font)
 }
 fn validate_font(font: &TextStyle) -> Result<(), Error> {
+    if matches!(font.align, TextAlign::Unknown(_))
+        || matches!(font.vertical, VerticalAlign::Unknown(_))
+    {
+        return Err(invalid(
+            "Unsupported text alignment. Edit this label in Source.",
+        ));
+    }
     if ![1, 2, 3, 5, 6, 7, 8, 9].contains(&font.family)
         || !font.size.is_finite()
         || !(1.0..=512.0).contains(&font.size)
@@ -341,15 +368,4 @@ fn validate_content(content: &TextContent) -> Result<[f64; 2], Error> {
         ));
     }
     Ok([width, height])
-}
-fn aligned_position(old: Bounds, size: [f64; 2], value: &Value) -> [f64; 2] {
-    let factor = |key, center, end| match value.get(key).and_then(Value::as_str) {
-        Some(value) if value == end => 1.0,
-        Some(value) if value == center => 0.5,
-        _ => 0.0,
-    };
-    [
-        old.x + (old.width - size[0]) * factor("textAlign", "center", "right"),
-        old.y + (old.height - size[1]) * factor("verticalAlign", "middle", "bottom"),
-    ]
 }

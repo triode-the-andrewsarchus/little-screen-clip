@@ -40,9 +40,9 @@ def painted_bounds(path, color):
             max(x for x, _ in points) + 1, max(y for _, y in points) + 1)
 
 
-def artwork(session, shot, expected=()):
+def artwork(session, shot, expected=(), *, property_name="Stroke"):
     def ready():
-        session.observe(shot, ["Stroke", *expected], timeout_seconds=45)
+        session.observe(shot, [property_name, *expected], timeout_seconds=45)
         try:
             blue = painted_bounds(session.output / f"{shot}.png", BLUE)
             green = painted_bounds(session.output / f"{shot}.png", GREEN)
@@ -114,12 +114,20 @@ def canvas_focus(session, screen):
     session.click(*screen(380, 265))
 
 
-def undo_exact(session, path, screen, expected, shot):
+def undo_exact(session, path, screen, expected, shot, *, outside_image=()):
     canvas_focus(session, screen)
     session.key("z", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_bytes() == expected, "shared Undo/Save restores exact prior bytes")
-    return artwork(session, shot)
+    if not outside_image:
+        return artwork(session, shot)
+
+    def restored():
+        session.observe(shot, ["Diagram"], expected_any=["Opacity", "Stroke"])
+        with Image.open(session.output / f"{shot}.png").convert("RGB") as restored_image:
+            return all(min(restored_image.getpixel(point)) > 240 for point in outside_image)
+    wait_for(restored, "the enlarged image retracts from both strips after undo")
+    return painted_bounds(session.output / f"{shot}.png", BLUE), painted_bounds(session.output / f"{shot}.png", GREEN)
 
 
 def replace_text(session, shot, value):
@@ -231,14 +239,14 @@ def label_binding(session, path, blue):
 
 
 @contextmanager
-def held_drag(session, start, end, shot, path, before_bytes):
+def held_drag(session, start, end, shot, path, before_bytes, *, property_name="Stroke"):
     drag = subprocess.Popen(
         [str(session.pointer), "drag-held", "1280", "800", *map(str, start), *map(str, end)],
         env=session.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True)
     try:
         assert drag.stdout.readline().strip() == "holding private drag"
-        session.observe(shot, ["Stroke"], preserve_pointer=True)
+        session.observe(shot, [property_name], preserve_pointer=True)
         assert drag.poll() is None, "artwork is inspected before pointer release"
         assert path.read_bytes() == before_bytes, "held resize cannot write the source"
         yield shot
@@ -276,7 +284,7 @@ def resize_cropped_image(session, path, blue):
     image = element(ORIGINAL, "embedded-image")
     session.click(*screen(image["x"] + image["width"] / 2,
                           image["y"] + image["height"] / 2))
-    artwork(session, "17-image-selected")
+    artwork(session, "17-image-selected", ["Drag a corner"], property_name="Opacity")
     start = screen(image["x"] + image["width"], image["y"] + image["height"])
     end = (start[0] + 24, start[1] + 18)
     top_left = screen(image["x"], image["y"])
@@ -287,7 +295,7 @@ def resize_cropped_image(session, path, blue):
               ((top_left[0] + start[0]) // 2, start[1] + 9)]
     with Image.open(session.output / "17-image-selected.png").convert("RGB") as before:
         assert all(min(before.getpixel(point)) > 240 for point in strips), strips
-    with held_drag(session, start, end, "18-image-resize-held", path, SOURCE):
+    with held_drag(session, start, end, "18-image-resize-held", path, SOURCE, property_name="Opacity"):
         with Image.open(session.output / "18-image-resize-held.png").convert("RGB") as held:
             for point in strips:
                 pixel = held.getpixel(point)
@@ -298,7 +306,7 @@ def resize_cropped_image(session, path, blue):
     changed = element(resized, "embedded-image")
     assert abs(changed["width"] / changed["height"] - image["width"] / image["height"]) < 1e-8
     assert abs((changed["width"] - image["width"]) * scale - 24) < 5
-    undo_exact(session, path, screen, SOURCE, "19-image-resize-undone")
+    undo_exact(session, path, screen, SOURCE, "19-image-resize-undone", outside_image=strips)
 
 
 def exercise(session, root):

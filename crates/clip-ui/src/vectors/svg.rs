@@ -15,6 +15,8 @@ use vg::{Color, FillRule, Paint, Path, Transform2D};
 type ClipPaths = Vec<(usvg::tiny_skia_path::Path, usvg::FillRule)>;
 
 static NEXT_SCENE: AtomicU64 = AtomicU64::new(1);
+// Authored clip keys are non-null usvg object addresses.
+const ROOT_CUTOUT: usize = 0;
 
 /// Immutable SVG and decoded images prepared on a bounded worker.
 pub struct Scene {
@@ -144,6 +146,21 @@ impl Scene {
         tree: usvg::Tree,
         images: HashMap<usize, Arc<image::RgbaImage>>,
     ) -> Result<Arc<Self>, String> {
+        Self::new_with_cutout(tree, images, None)
+    }
+
+    /// Prepare a vector scene with a rectangular opening in its local SVG
+    /// coordinates. A moving annotation can cover geometry without painting
+    /// a solid background onto the objects underneath it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid opening or unsupported scene effects.
+    pub fn new_with_cutout(
+        tree: usvg::Tree,
+        images: HashMap<usize, Arc<image::RgbaImage>>,
+        cutout: Option<egui::Rect>,
+    ) -> Result<Arc<Self>, String> {
         if images.len() > 64
             || images
                 .values()
@@ -163,6 +180,12 @@ impl Scene {
                 Ok((clip.as_ref() as *const usvg::ClipPath as usize, paths))
             })
             .collect::<Result<HashMap<_, _>, String>>()?;
+        if let Some(hole) = cutout {
+            clips.insert(
+                ROOT_CUTOUT,
+                cutouts::window(&tree, hole).ok_or("Invalid local SVG opening.")?,
+            );
+        }
         for mask in tree.masks() {
             let paths = cutouts::compile(mask)
                 .ok_or("This drawing's masks still use the raster preview.")?;
@@ -550,6 +573,9 @@ impl Cached {
         }
         if let Some([x, y]) = motion.translations.get(group.id()) {
             canvas.translate(*x, *y);
+        }
+        if std::ptr::eq(group, scene.tree.root()) && scene.clips.contains_key(&ROOT_CUTOUT) {
+            self.apply_clip(canvas, ROOT_CUTOUT, usvg::Transform::default(), scene);
         }
         if let Some(clip) = group.clip_path() {
             self.clip(canvas, clip, scene);
