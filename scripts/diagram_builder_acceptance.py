@@ -15,6 +15,23 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def mindmap(session, source):
+    drag(session, (594, 419), (325, 479))
+    branch = b"    Inspect\n      Preview\n      Compare\n"
+    moved = b"      Inspect\n        Preview\n        Compare\n"
+    return source.replace(branch, b"").replace(b"    Share", moved + b"    Share")
+
+
+def pie(session, source):
+    drag(session, (416, 699), (296, 630))
+    return source.replace(b": 32", b": 38").replace(b": 18", b": 12")
+
+
+def quadrant(session, source):
+    drag(session, (324, 543), (627, 355))
+    return source.replace(b"Export: [0.25, 0.35]", b"Export: [0.8, 0.8]")
+
+
 def schedule(session, source):
     # Move a fixed start. Two successor bars move with it. The authored
     # dependency rules and the parallel task keep their original tokens.
@@ -110,6 +127,9 @@ def rack(session, source):
 
 
 CASES = {
+    "mindmap": ("ideas.mermaid", ["New topic", "Drag a branch"], mindmap),
+    "pie": ("build-time.mermaid", ["Slice name", "Amount"], pie),
+    "quadrant": ("priorities.mermaid", ["Add at center", "Release priorities"], quadrant),
     "schedule": ("build.mermaid", ["Schedule", "Draw a task"], schedule),
     "states": ("recorder.mermaid", ["Choice", "New transition"], states),
     "chart": ("native-vega-lite.vl.json", ["Style", "latency"], chart),

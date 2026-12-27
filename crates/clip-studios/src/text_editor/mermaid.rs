@@ -329,11 +329,23 @@ impl MermaidEditor {
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(if self.parse_error.is_some() {
-                "Mermaid"
-            } else {
-                "Flowchart editor"
-            });
+            if self.parse_error.is_some() {
+                ui.strong("Mermaid");
+                ui.label("Source and preview");
+                if self.show_source
+                    && let Some(name) = self
+                        .source
+                        .as_deref()
+                        .and_then(|s| super::builder::title(Format::Mermaid, s))
+                    && ui
+                        .add(ButtonRole::Secondary.button(name, palette).compact())
+                        .clicked()
+                {
+                    self.show_source = false;
+                }
+                return;
+            }
+            ui.strong("Flowchart editor");
             if ui
                 .add(ButtonRole::Secondary.button("Fit", palette).compact())
                 .clicked()

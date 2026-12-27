@@ -1,3 +1,4 @@
+use super::super::numbers::{Extent, compact_number};
 use super::*;
 use clip_ui::icons::Icon;
 
@@ -326,39 +327,6 @@ fn literal(value: &str, kind: Kind) -> Option<String> {
     }
 }
 
-struct Extent {
-    min: f64,
-    span: f64,
-    precision: f64,
-}
-
-impl Extent {
-    fn for_bars(values: &[f64]) -> Option<Self> {
-        let min = values.iter().copied().fold(0., f64::min) * 1.25;
-        let max = values.iter().copied().fold(0., f64::max) * 1.25;
-        let span = if min == max { 1. } else { max - min };
-        let precision = if span < 1. {
-            10f64.powf(2. - span.log10().floor())
-        } else {
-            100.
-        };
-        (span.is_finite() && precision.is_finite()).then_some(Self {
-            min,
-            span,
-            precision,
-        })
-    }
-
-    fn fraction(&self, v: f64) -> f32 {
-        ((v - self.min) / self.span) as f32
-    }
-
-    fn value(&self, t: f32) -> f64 {
-        let v = self.min + f64::from(t.clamp(0., 1.)) * self.span;
-        (v * self.precision).round() / self.precision
-    }
-}
-
 impl Tools {
     fn drag_value(
         &mut self,
@@ -397,15 +365,6 @@ impl Tools {
         }
         let (i, value) = self.drag.take()?;
         (value.is_finite() && value != values[i]).then_some((i, value))
-    }
-}
-
-fn compact_number(value: f64, w: f32) -> String {
-    let text = value.to_string();
-    if text.len() as f32 * 7. > w - 2. {
-        format!("{value:.1e}")
-    } else {
-        text
     }
 }
 

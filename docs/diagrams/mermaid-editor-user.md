@@ -79,3 +79,39 @@ Click a bar to edit the name, dates, duration or status.
 - Day gestures work with ISO dates such as `2026-08-01`. When the chart
   excludes dates, use **Days** to set the working duration. Use Source for
   custom date formats, hourly time scales and calendar rules.
+
+## Mind maps
+
+Open [Ideas](../examples/diagrams/ideas.mermaid). Choose a topic on the map
+or in **Outline**, type a new topic, then choose **Add child** or **Add sibling**.
+Drag a branch onto another topic or choose a **Parent** in the inspector.
+The entire branch moves, including its descendants. **Earlier** and **Later**
+change the order among siblings. **Remove** is available on leaves.
+
+Double-click to fold a branch while you work. **Expand all** restores the
+full map. Folding affects only the editor. The rendered preview still
+shows the entire map. Use Source for rich text and custom topic identifiers.
+
+## Pie charts
+
+In [Build time](../examples/diagrams/build-time.mermaid), drag a divider
+to change the two adjacent slices while keeping the total constant. Drag
+a value bar in the inspector to change a single amount and the total.
+The bars snap to integers when the amounts are whole numbers. Hold Shift
+for finer control, or select a slice and enter an exact amount.
+
+Give each new slice a unique name. Use the bars to select zero values,
+**Earlier** and **Later** to change slice order, and **Show values** to
+include amounts in the rendered legend.
+
+## Quadrant charts
+
+Open [Release priorities](../examples/diagrams/priorities.mermaid).
+Enter a name and click to place a point. Double-click empty space to
+create a point with a generated name. Drag points to move them or enter
+exact X and Y values between 0 and 1. The origin is at the bottom left.
+Hold Shift or choose **Snap 0.05** to align points to a coarser grid.
+
+Select a point in the list to reach it when several points coincide.
+The inspector also sets the point size and color. Click a quadrant
+heading or an end of either axis to change its text.

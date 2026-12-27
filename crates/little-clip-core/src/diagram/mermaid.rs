@@ -3,7 +3,7 @@
 //! Merman owns grammar, semantic models and original-source spans. The editor
 //! changes authored byte ranges or appends ordinary Mermaid statements, then
 //! reparses and verifies the complete semantic delta before publishing text.
-//! Other Mermaid families and unproved compound removals remain source-only.
+//! Other Mermaid tools can use the same bounded capture for source spans.
 mod formatting;
 pub use formatting::Connector;
 use merman_core::{
@@ -592,7 +592,12 @@ impl Editable {
     }
 }
 
-fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> {
+/// Read the canonical meaning and complete editor spans from one source revision.
+/// Call on a background worker. Layout and SVG rendering remain separate.
+pub fn capture(
+    source: &str,
+    family: &str,
+) -> Result<(SemanticDiagramModel, EditorSemanticFacts), String> {
     if source.len() > MAX_SOURCE || source.contains('\0') {
         return Err("Mermaid editing source exceeds 256 KiB or contains NUL".into());
     }
@@ -604,22 +609,39 @@ fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> 
         return Err("Mermaid source could not be parsed for editing".into());
     };
     let (metadata, outcome, facts) = snapshot.into_parts();
-    if !matches!(metadata.diagram_type.as_str(), "flowchart-v2" | "flowchart") {
-        return Err(
-            "Graphical editing currently supports Mermaid flowcharts; edit this family in Source"
-                .into(),
-        );
+    let kind = metadata.diagram_type.as_str();
+    if family == "flowchart" {
+        if !matches!(kind, "flowchart" | "flowchart-v2") {
+            return Err(
+                "This editor needs Mermaid flowcharts. Choose the matching diagram tool or Source."
+                    .into(),
+            );
+        }
+    } else if kind != family {
+        return Err(format!("Expected a Mermaid {family} diagram."));
     }
-    let flow = match outcome {
-        SemanticParseOutcome::Parsed(SemanticDiagramModel::Flowchart(flow)) => flow,
+    let model = match outcome {
+        SemanticParseOutcome::Parsed(model) => model,
         SemanticParseOutcome::Failed(error) => return Err(error.to_string()),
-        _ => return Err("Mermaid flowchart could not be parsed for editing".into()),
+        _ => return Err("Mermaid source could not be parsed for editing".into()),
     };
     let ParsedEditorFacts::Available(facts) = facts else {
-        return Err("Flowchart source correspondence is unavailable".into());
+        return Err("Mermaid source correspondence is unavailable".into());
     };
-    if facts.completeness != EditorSemanticCompleteness::Complete
-        || flow.nodes.len() > 512
+    if facts.completeness != EditorSemanticCompleteness::Complete || facts.symbols.len() > 16384 {
+        return Err(
+            "Mermaid source correspondence is incomplete or exceeds the editing budget.".into(),
+        );
+    }
+    Ok((model, facts))
+}
+
+fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> {
+    let (model, facts) = capture(source, "flowchart")?;
+    let SemanticDiagramModel::Flowchart(flow) = model else {
+        return Err("Expected a Mermaid flowchart.".into());
+    };
+    if flow.nodes.len() > 512
         || flow.edges.len() > 1024
         || flow.nodes.iter().any(|node| {
             node.id.len() > 256 || node.label.as_ref().is_some_and(|label| label.len() > 4096)
@@ -627,7 +649,6 @@ fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> 
         || flow.edges.iter().any(|edge| {
             edge.id.len() > 512 || edge.label.as_ref().is_some_and(|label| label.len() > 4096)
         })
-        || facts.symbols.len() > 16384
     {
         return Err("Flowchart is incomplete or exceeds the graphical editing budget".into());
     }

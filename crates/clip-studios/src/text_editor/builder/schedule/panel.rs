@@ -6,7 +6,7 @@ impl Surface for Schedule {
         self.drag = None;
     }
     fn selected(&self) -> Option<Pick> {
-        self.selected.map(|i| Pick::Port(i.into()))
+        self.selected.map(Pick::from)
     }
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
         if let Some(id) = view.focus.take() {

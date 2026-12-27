@@ -25,6 +25,18 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
     };
     match f {
         Format::Mermaid => match mermaid_family(s) {
+            "mindmap" => Some(Kind {
+                title: "Mind map",
+                parse: mindmap::parse,
+            }),
+            "quadrantChart" => Some(Kind {
+                title: "Quadrants",
+                parse: quadrant::parse,
+            }),
+            "pie" => Some(Kind {
+                title: "Pie chart",
+                parse: pie::parse,
+            }),
             "gantt" => Some(Kind {
                 title: "Schedule",
                 parse: schedule::parse,
@@ -65,4 +77,30 @@ impl Inspector<'_> {
         })
         .inner
     }
+}
+
+/// Give corresponding branches, plot elements and inspector keys the same
+/// hue from the active workbench palette.
+pub(super) fn series(p: &AppPalette, index: usize) -> egui::Color32 {
+    let h = &p.harmonies;
+    let colors = [
+        &h.base,
+        &h.complementary,
+        &h.triadic_2,
+        &h.triadic_1,
+        &h.tetradic_1,
+        &h.tetradic_2,
+        &h.warm_attention,
+    ];
+    clip_ui::hex_to_c32(colors[index % colors.len()])
+}
+
+/// Return the physical source line when it contains a standalone statement.
+pub(super) fn entry_line(s: &str, span: Range<usize>) -> Option<Range<usize>> {
+    let start = s.get(..span.start)?.rfind('\n').map_or(0, |i| i + 1);
+    let end = s
+        .get(span.end..)?
+        .find('\n')
+        .map_or(s.len(), |i| span.end + i + 1);
+    s[start..span.start].trim().is_empty().then_some(start..end)
 }

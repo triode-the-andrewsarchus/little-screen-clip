@@ -101,6 +101,12 @@ pub(super) enum Pick {
     Link(usize),
 }
 
+impl From<usize> for Pick {
+    fn from(node: usize) -> Self {
+        Self::Port(node.into())
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Gesture {
     Select(Option<Pick>),
@@ -113,6 +119,7 @@ pub(super) struct View {
     pub focus: Option<String>,
     pub field_focus: Option<Port>,
     pub matrix: bool,
+    pub snap: bool,
     pub steps: i8,
     pub docked: bool,
     pub moving: bool,
@@ -121,6 +128,14 @@ pub(super) struct View {
 }
 
 impl View {
+    /// Consume the requested row after a proposal was accepted.
+    pub fn take_index(&mut self, count: usize) -> Option<usize> {
+        self.focus
+            .take()?
+            .parse::<usize>()
+            .ok()
+            .filter(|&i| i < count)
+    }
     pub fn reset(&mut self) {
         self.manual = false;
         self.camera.fitted = false;
