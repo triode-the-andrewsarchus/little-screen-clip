@@ -37,10 +37,11 @@ pub(super) struct Builder {
     view: canvas::View,
     output: canvas::View,
     chart_cursor: chart::Cursor,
+    page: Option<usize>,
 }
 
 enum Design {
-    Layout(layout::Layout),
+    Layout(layout::Book),
     Pipeline(pipeline::Pipeline),
     Ports(ports::Ports),
     Schema(schema::Schema),
@@ -105,7 +106,7 @@ impl Design {
             }
             Symbolator => ports::Ports::parse(source).map(Self::Ports),
             Pikchr => pipeline::Pipeline::parse(source).map(Self::Pipeline),
-            Umlet | Drawio | Bpmn => layout::Layout::parse(format, source).map(Self::Layout),
+            Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
             Goat | Ditaa | Svgbob => ascii::Grid::parse(source).map(Self::Grid),
             Vega | VegaLite => chart::Chart::parse(format, source).map(Self::Chart),
             Packetdiag | Rackdiag | Bytefield => {
@@ -124,12 +125,16 @@ impl Builder {
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.board.cancel(),
             Some(Ok(Design::Chart(chart))) => chart.cancel(),
+            Some(Ok(Design::Layout(plan))) => plan.cancel(),
             _ => {}
         }
     }
 
     fn sync(&mut self, ui: &mut Ui, format: Format, source: &str) {
         if self.revision.as_deref() != Some(source) || self.format != Some(format) {
+            if let Some(Ok(Design::Layout(book))) = &self.design {
+                self.page = Some(book.current());
+            }
             self.format = Some(format);
             self.suspend();
             self.design = None;
@@ -140,7 +145,14 @@ impl Builder {
         if let Some(result) = self.parsing.as_ref().and_then(Task::poll) {
             self.parsing = None;
             self.design = match result {
-                Ok(design) => Some(design),
+                Ok(mut design) => {
+                    if let Ok(Design::Layout(book)) = &mut design
+                        && let Some(page) = self.page.take()
+                    {
+                        book.choose(page);
+                    }
+                    Some(design)
+                }
                 Err(JobError::QueueFull) => None,
                 Err(error) => Some(Err(error.to_string())),
             };
@@ -166,6 +178,7 @@ impl Builder {
                 Design::Graph(graph) if !graph.sequence => {
                     Some(graph.surface(ui, source, palette, &mut self.view))
                 }
+                Design::Layout(plan) => Some(plan.show(ui, source, palette, &mut self.view)),
                 Design::Schema(schema) => Some(schema.show(ui, source, palette, &mut self.view)),
                 _ => None,
             };
@@ -194,7 +207,7 @@ impl Builder {
                     Some(Ok(Design::Schema(_))) => unreachable!(),
                     Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Pipeline(data))) => data.show(ui, source, palette),
-                    Some(Ok(Design::Layout(data))) => data.show(ui, source, palette),
+                    Some(Ok(Design::Layout(_))) => unreachable!(),
                     Some(Ok(Design::Grid(grid))) => self.tools.show(ui, grid, source),
                     Some(Ok(Design::Chart(chart))) => {
                         chart.show(ui, source, palette, &mut self.chart_cursor)
@@ -273,7 +286,7 @@ impl super::Editor {
         if let Some(edit) = changed.filter(|s| s != &self.text) {
             if matches!(
                 builder.design,
-                Some(Ok(Design::Schema(_) | Design::Chart(_)))
+                Some(Ok(Design::Schema(_) | Design::Chart(_) | Design::Layout(_)))
             ) {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
@@ -298,7 +311,10 @@ impl Builder {
             && (schema::language(format, s).is_some()
                 || matches!(
                     format,
-                    Format::Graphviz
+                    Format::Bpmn
+                        | Format::Umlet
+                        | Format::Drawio
+                        | Format::Graphviz
                         | Format::D2
                         | Format::Blockdiag
                         | Format::Actdiag
@@ -329,6 +345,7 @@ impl Builder {
         let selection = match design {
             Design::Graph(g) => g.board.selected,
             Design::Schema(d) => d.board.selected,
+            Design::Layout(plan) => plan.selected(),
             _ => return None,
         };
         let height = if self.view.docked {
@@ -346,6 +363,7 @@ impl Builder {
                     Design::Graph(g) => {
                         g.properties(ui, s, palette, &mut self.view, &mut self.reveal)
                     }
+                    Design::Layout(plan) => plan.properties(ui, s, palette, &mut self.reveal),
                     Design::Schema(d) => {
                         d.properties(ui, s, palette, &mut self.view, &mut self.reveal)
                     }

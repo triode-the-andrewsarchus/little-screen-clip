@@ -24,6 +24,7 @@ mod umlet;
 use images::Policy as ImagePolicy;
 mod blockdiag;
 mod drawio;
+pub use document_svg_drawio::source as drawio_source;
 mod lini;
 mod math;
 mod mermaid;

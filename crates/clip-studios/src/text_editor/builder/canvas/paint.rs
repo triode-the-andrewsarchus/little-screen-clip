@@ -1,7 +1,7 @@
 use super::*;
 use crate::text_editor::builder::short;
 
-pub(super) struct Scene<'a> {
+pub(in crate::text_editor::builder) struct Scene<'a> {
     pub camera: &'a Camera,
     pub paint: egui::Painter,
     pub r: Rect,
@@ -9,16 +9,16 @@ pub(super) struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    fn xy(&self, pt: Pos2) -> Pos2 {
+    pub fn xy(&self, pt: Pos2) -> Pos2 {
         self.camera.screen([pt.x.into(), pt.y.into()], self.r)
     }
-    fn rect(&self, r: Rect) -> Rect {
+    pub fn rect(&self, r: Rect) -> Rect {
         self.camera.screen_rect(r, self.r)
     }
-    fn scale(&self) -> f32 {
+    pub fn scale(&self) -> f32 {
         self.camera.scale as f32
     }
-    fn background(&self) {
+    pub fn background(&self) {
         self.paint.rect_filled(self.r, 5., self.colors.recessed);
         let step = (24. * self.scale()).clamp(16., 52.);
         let offset = self.xy(Pos2::ZERO) - self.r.min;
@@ -114,7 +114,7 @@ impl Scene<'_> {
             );
         }
     }
-    fn fitted_text(&self, center: Pos2, text: String, fg: Color32, size: f32, width: f32) {
+    pub fn fitted_text(&self, center: Pos2, text: String, fg: Color32, size: f32, width: f32) {
         let font = FontId::proportional(size * self.scale());
         let galley = self.paint.layout_no_wrap(text.clone(), font.clone(), fg);
         if galley.rect.width() <= width {
@@ -130,7 +130,7 @@ impl Scene<'_> {
             );
         }
     }
-    fn body(&self, r: Rect, shape: Shape, color: Color32, stroke: Stroke) {
+    pub fn body(&self, r: Rect, shape: Shape, color: Color32, stroke: Stroke) {
         let scale = self.scale();
         match shape {
             Shape::Diamond => {
@@ -158,7 +158,7 @@ impl Scene<'_> {
                 ));
             }
             Shape::Storage => {
-                let delta = vec2(0., 9. * scale);
+                let delta = vec2(0., (9. * scale).min(r.height() * 0.24));
                 let radius = vec2(r.width() * 0.5, delta.y);
                 let top = r.center_top() + delta;
                 let base = r.center_bottom() - delta;
@@ -268,7 +268,7 @@ impl Scene<'_> {
             );
         }
     }
-    fn line(&self, points: &[Pos2], wire: &Wire, active: bool) {
+    pub fn line(&self, points: &[Pos2], tips: [Tip; 2], dashed: bool, active: bool) {
         let ink = if active {
             self.colors.accent
         } else {
@@ -280,16 +280,26 @@ impl Scene<'_> {
             return;
         }
         let n = points.len();
-        if wire.dashed {
+        if dashed {
             self.paint
                 .extend(egui::Shape::dashed_line(&points, stroke, 6., 4.));
         } else {
             self.paint.add(egui::Shape::line(points.clone(), stroke));
         }
-        self.tip(points[0], points[1], wire.tips[0], ink);
-        self.tip(points[n - 1], points[n - 2], wire.tips[1], ink);
+        self.tip(points[0], points[1], tips[0], ink);
+        self.tip(points[n - 1], points[n - 2], tips[1], ink);
     }
 
+    pub fn line_label(&self, label: Rect, text: &str, active: bool) {
+        let r = self.rect(label);
+        let fg = if active {
+            self.colors.accent
+        } else {
+            self.colors.text_primary
+        };
+        self.paint.rect_filled(r, 4., self.colors.recessed);
+        self.fitted_text(r.center(), short(text, 17), fg, 12.5, r.width() - 3.);
+    }
     fn tip(&self, tip: Pos2, back: Pos2, style: Tip, ink: Color32) {
         let along = (back - tip).normalized() * (10. * self.scale()).clamp(4., 12.);
         let side = along.rot90() * 0.52;
@@ -385,20 +395,18 @@ impl Board {
         scene.background();
         let active = |pick| self.selected == Some(pick) || hover == Some(pick);
         for (i, wire) in self.wires.iter().enumerate() {
-            scene.line(&self.paths[i], wire, active(Pick::Link(i)));
+            scene.line(
+                &self.paths[i],
+                wire.tips,
+                wire.dashed,
+                active(Pick::Link(i)),
+            );
         }
         for (i, wire) in self.wires.iter().enumerate() {
             if let Some(label) = self.label_rect(i)
                 && scene.scale() > 0.4
             {
-                let r = scene.rect(label);
-                let fg = if active(Pick::Link(i)) {
-                    scene.colors.accent
-                } else {
-                    scene.colors.text_primary
-                };
-                scene.paint.rect_filled(r, 4., scene.colors.recessed);
-                scene.fitted_text(r.center(), short(&wire.label, 17), fg, 12.5, r.width() - 3.);
+                scene.line_label(label, &wire.label, active(Pick::Link(i)));
             }
         }
         for (i, card) in self.cards.iter().enumerate() {

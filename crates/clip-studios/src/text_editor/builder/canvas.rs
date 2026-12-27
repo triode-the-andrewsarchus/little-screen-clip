@@ -6,7 +6,9 @@ use clip_ui::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Color32, Pos2, Vec2};
 use little_clip_render::diagram::DrawingLayout;
 mod arrange;
+pub(super) use arrange::clear_segment;
 mod paint;
+pub(super) use paint::Scene;
 const HEADER: f32 = 42.;
 const ROW: f32 = 24.;
 
@@ -156,6 +158,24 @@ impl View {
             self.manual = true;
         }
     }
+    pub fn update_rect(&mut self, ui: &Ui, response: &egui::Response, bounds: Rect) {
+        let layout = DrawingLayout {
+            origin: [bounds.min.x.into(), bounds.min.y.into()],
+            size: [bounds.width().into(), bounds.height().into()],
+        };
+        self.update(ui, response, layout, 1.35);
+    }
+    pub fn scene(&self, ui: &Ui, r: Rect, p: &AppPalette) -> Scene<'_> {
+        Scene {
+            camera: &self.camera,
+            paint: ui.painter_at(r),
+            r,
+            colors: WorkbenchColors::from_palette(p),
+        }
+    }
+    pub fn world(&self, pt: Pos2, r: Rect) -> Pos2 {
+        world(&self.camera, pt, r)
+    }
     pub fn pan(&mut self, delta: Vec2) {
         self.manual = true;
         self.camera.pan(delta);
@@ -220,7 +240,7 @@ impl Board {
         for (i, path) in self.paths.iter().enumerate() {
             let d = path
                 .windows(2)
-                .map(|s| Rect::from_two_pos(s[0], s[1]).distance_to_pos(pt))
+                .map(|s| clip_ui::ui_ext::segment_hit(pt, s[0], s[1]).1.sqrt())
                 .fold(f32::INFINITY, f32::min);
             if d < closest || self.label_rect(i).is_some_and(|r| r.contains(pt)) {
                 closest = d;
@@ -230,17 +250,7 @@ impl Board {
         hit
     }
     fn label_rect(&self, index: usize) -> Option<Rect> {
-        let text = &self.wires[index].label;
-        if text.is_empty() {
-            return None;
-        }
-        let path = &self.paths[index];
-        let seg = path
-            .windows(2)
-            .max_by_key(|p| ((p[1].x - p[0].x).abs() * 1.5 + (p[1].y - p[0].y).abs()) as i32)?;
-        let width = 18. + text.chars().take(17).count() as f32 * 7.;
-        let center = seg[0].lerp(seg[1], 0.5);
-        Some(Rect::from_center_size(center, vec2(width, 24.)))
+        link_label(&self.wires[index].label, &self.paths[index])
     }
     pub fn mirror(&mut self, vertical: bool) {
         let flip = |p: Pos2| {
@@ -337,11 +347,7 @@ impl Board {
             return None;
         }
         let bounds = self.bounds();
-        let layout = DrawingLayout {
-            origin: [bounds.min.x.into(), bounds.min.y.into()],
-            size: [bounds.width().into(), bounds.height().into()],
-        };
-        view.update(ui, &response, layout, 1.35);
+        view.update_rect(ui, &response, bounds);
         self.reveal_selection(view, r);
         let navigator = Self::navigate(ui, view, r, bounds);
         let hit = |pt| self.pick(world(&view.camera, pt, r), view.camera.scale as f32);
@@ -431,4 +437,16 @@ impl Board {
             self.connect = (!selected).then_some(port);
         }
     }
+}
+
+pub(super) fn link_label(text: &str, path: &[Pos2]) -> Option<Rect> {
+    if text.is_empty() {
+        return None;
+    }
+    let seg = path
+        .windows(2)
+        .max_by_key(|p| ((p[1].x - p[0].x).abs() * 1.5 + (p[1].y - p[0].y).abs()) as i32)?;
+    let width = 18. + text.chars().take(17).count() as f32 * 7.;
+    let center = seg[0].lerp(seg[1], 0.5);
+    Some(Rect::from_center_size(center, vec2(width, 24.)))
 }

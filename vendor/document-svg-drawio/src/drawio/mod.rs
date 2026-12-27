@@ -18,6 +18,7 @@ mod edge;
 mod geometry;
 mod label;
 mod shapes;
+pub mod source;
 mod stencil;
 
 use artwork::*;
@@ -110,7 +111,7 @@ pub(crate) fn convert(
     let mut warnings = Vec::new();
     let mut library = stencil::Library::default();
     for (index, diagram) in diagrams.into_iter().enumerate() {
-        let xml = diagram.decode(options)?;
+        let xml = source::decode_page(&diagram.body, options.max_zip_entry_bytes)?;
         let model = parse_model(&xml, options.max_xml_events)?;
         load_stencils(&model, &mut library, options)?;
         let mut page = render(&model, index + 1, &diagram.name, &mut library);
@@ -137,50 +138,6 @@ struct Diagram {
     /// Raw bytes between `<diagram>` and `</diagram>`: either the nested
     /// `mxGraphModel` element or the compressed, base64-encoded body.
     body: Vec<u8>,
-}
-
-impl Diagram {
-    fn decode(&self, options: &ConvertOptions) -> Result<Vec<u8>> {
-        let trimmed = self.body.trim_ascii();
-        if trimmed.is_empty() {
-            return Err(Error::InvalidInput("drawio diagram is empty".into()));
-        }
-        if trimmed.starts_with(b"<") {
-            return Ok(trimmed.to_vec());
-        }
-        let packed = base64::engine::general_purpose::STANDARD
-            .decode(strip_whitespace(trimmed))
-            .map_err(|error| {
-                Error::InvalidInput(format!("drawio diagram is not valid base64: {error}"))
-            })?;
-        let limit = options.max_zip_entry_bytes;
-        let mut inflated = Vec::new();
-        // The editor stores the body as a raw DEFLATE stream with no zlib
-        // header, so this has to be the headerless decoder.
-        flate2::read::DeflateDecoder::new(packed.as_slice())
-            .take(limit.saturating_add(1))
-            .read_to_end(&mut inflated)
-            .map_err(|error| {
-                Error::InvalidInput(format!("drawio diagram is not deflate data: {error}"))
-            })?;
-        if inflated.len() as u64 > limit {
-            return Err(Error::LimitExceeded(format!(
-                "drawio diagram expands past {limit} bytes"
-            )));
-        }
-        let text = String::from_utf8(inflated).map_err(|error| {
-            Error::InvalidInput(format!("drawio diagram is not UTF-8: {error}"))
-        })?;
-        // The editor URI-encodes the XML before compressing it. A body that
-        // already starts with an element was written by a tool that skipped
-        // that step, so decoding it again would corrupt literal percent signs.
-        let decoded = if text.trim_start().starts_with('<') {
-            text
-        } else {
-            percent_decode(&text)?
-        };
-        Ok(decoded.into_bytes())
-    }
 }
 
 /// The diagrams in an `mxfile`, plus the name of the document's root element

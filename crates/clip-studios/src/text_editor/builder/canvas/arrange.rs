@@ -130,7 +130,7 @@ fn terminals(wires: &[Wire], boxes: &[Rect], incoming: bool) -> Vec<Pos2> {
     points
 }
 
-fn clear_segment(a: Pos2, b: Pos2, boxes: &[Rect]) -> bool {
+pub(in crate::text_editor::builder) fn clear_segment(a: Pos2, b: Pos2, boxes: &[Rect]) -> bool {
     let bounds = Rect::from_two_pos(a, b).expand(3.);
     !boxes.iter().any(|r| bounds.intersects(r.shrink(4.)))
 }

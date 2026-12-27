@@ -6,6 +6,7 @@ are in the harness's 1280 x 800 Files window with its default panel widths.
 """
 from pathlib import Path
 
+from diagram_mermaid_acceptance import replace_field
 from diagram_wireviz_wiring_acceptance import drag, save_exact
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance,
@@ -36,10 +37,26 @@ def scale(session, source):
 
 
 def plan(session, source):
-    drag(session, (339, 342), (340, 440))
+    drag(session, (386, 512), (386, 616))
     return (source.replace(b'x="130" y="90"', b'x="130" y="170"')
             .replace(b'x="130" y="130"', b'x="130" y="210"')
             .replace(b'x="250" y="130"', b'x="250" y="210"'))
+
+
+def drawio(session, source):
+    drag(session, (467, 512), (462, 607))
+    return source.replace(b'relative="1" as="geometry"/>',
+                          b'relative="1" as="geometry"><Array as="points">'
+                          b'<mxPoint x="190" y="120"/></Array></mxGeometry>')
+
+
+def umlet(session, source):
+    session.click(252, 440)
+    session.observe("class", ["Method", "Member"])
+    session.click(928, 348)
+    replace_field(session, 1041, 348, "+write(): bool")
+    session.click(1129, 348)
+    return source.replace(b"+read(): Bytes", b"+read(): Bytes\n+write(): bool")
 
 
 def box(session, source):
@@ -81,6 +98,8 @@ CASES = {
     "chart": ("native-vega-lite.vl.json", ["Style", "latency"], chart),
     "channel": ("native-vega-lite.vl.json", ["Fields", "Channels"], channel),
     "scale": ("native-vega.vega.json", ["Fields", "Channels"], scale),
+    "drawio": ("pipeline.drawio", ["Source", "Preview", "Ellipse"], drawio),
+    "umlet": ("umlet/class-relations.uxf", ["FileSource", "Preview", "Reader"], umlet),
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
     "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
     "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
@@ -97,7 +116,7 @@ def main():
     out, root = media_fixture_directory(args)
     name, visible, gesture = CASES[args.example]
     source = (EXAMPLES / name).read_bytes()
-    path = root / name
+    path = root / Path(name).name
     path.write_bytes(source)
 
     def exercise(session, _):

@@ -55,11 +55,11 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
 | Bytefield `.bytefield` | Build the header one box at a time. Set the span and append before the payload, or select a field to rename or remove it. |
 | Symbolator `.symbolator.v`, `.symbolator.vhdl` | Add scalar or bus ports and change directions on simple inline Verilog or VHDL declarations. Check the HDL implementation separately. |
-| BPMN `.bpmn` | Add tasks, gateways and sequence flows on a flat process plan. Move and resize shapes with their connected end waypoints. Use Source for bends, lanes, subprocesses and explicit incoming or outgoing references. |
-| UMLet `.uxf` | Add classes, move and resize elements and edit first-line labels. Relations have their own coordinates. |
+| BPMN `.bpmn` | Place events, tasks and gateways. Add flows, adjust bends, label activities and edit the visible layout. |
+| UMLet `.uxf` | Place classes, actors, notes and use cases. Add fields and methods, draw relations and edit their paths. |
 | WaveDrom `.wavedrom` | Paint timing cells and edit signal names. |
 | [WireViz](../examples/diagrams/harness-user.md) `.wireviz` | Use Harness Maker for parts, wiring, manufacturing information and validation. |
-| draw.io `.drawio` | Add, move, resize and connect top-level shapes on one uncompressed page. |
+| draw.io `.drawio` | Choose a plain or compressed page. Add shapes, connections and bends. Edit labels, fills, shape types and line styles. |
 
 ## Build a graph
 
@@ -110,6 +110,33 @@ edits. A small **Line** button takes you to its declaration.
 The DBML drawing includes fields inherited from shared partials. Use Source
 to change their definitions or grouped references. Tables with positional
 sample records keep their columns fixed so values stay aligned.
+
+## Lay out a diagram
+
+In BPMN, draw.io and UMLet, drag a shape from the palette onto the canvas.
+You can also click its sample and then the destination. Drag empty space
+to pan and scroll to zoom. Turn **Snap to 10** off for finer adjustments.
+
+Select a shape and drag the square at its lower right to resize. The
+inspector accepts exact positions and dimensions. Drag the round handle
+to another shape or choose **Connect** and click the destination. Press
+Esc to cancel. Select a line to edit its label. Drag a segment to insert a
+bend. Move an existing point by dragging it, or click the point and choose
+**Remove bend**. The square corners added automatically by draw.io follow
+the route. Only points stored in the file have movable handles.
+
+- In BPMN, a new sequence flow updates explicit incoming and outgoing
+  lists when the process uses them. Start events only send flows and end
+  events only receive them. Use Source for lane assignments, collaborations
+  and nested process logic. A shape with other references stays protected
+  from removal.
+- In draw.io, **Page** selects which diagram to edit. **Rendered** shows
+  the whole document. A compressed page stays compressed on save. Work on
+  top-level shapes. Use the original drawing tool for grouped transforms,
+  custom stencils and rich HTML labels.
+- In UMLet, select a class to add a field or method. A relation follows a
+  shape when its endpoint touches the shape boundary. Move unattached
+  endpoints in Source. Choose an arrow style in the connection inspector.
 
 ## Work with data
 

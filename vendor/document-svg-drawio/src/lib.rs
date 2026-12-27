@@ -11,6 +11,7 @@ mod ooxml;
 mod reverse;
 pub mod svg;
 
+pub use drawio::source;
 pub use error::{Error, Result};
 
 /// Resource budgets applied while parsing a document.

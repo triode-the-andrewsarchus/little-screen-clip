@@ -298,6 +298,22 @@ pub(super) fn shape_of(cell: &Cell) -> &'static str {
     cell.style.shape().drawn
 }
 
+pub(super) fn uses_orthogonal(style: &Style) -> bool {
+    // `segmentEdgeStyle` routes through its waypoints with square corners, the
+    // same shape of route as the orthogonal styles.
+    matches!(
+        style.get("edgestyle"),
+        Some(
+            "orthogonalEdgeStyle"
+                | "elbowEdgeStyle"
+                | "entityRelationEdgeStyle"
+                | "segmentEdgeStyle"
+        )
+    ) || style.has_bare("orthogonalEdgeStyle")
+        || style.has_bare("elbowEdgeStyle")
+        || style.has_bare("segmentEdgeStyle")
+}
+
 pub(super) fn route_edge(scene: &Scene<'_>, position: usize) -> Vec<(f64, f64)> {
     let cell = &scene.cells[position];
     let style = &cell.style;
@@ -318,19 +334,7 @@ pub(super) fn route_edge(scene: &Scene<'_>, position: usize) -> Vec<(f64, f64)> 
     let floating_target = geometry
         .target_point
         .map(|(x, y)| (x + origin.0, y + origin.1));
-    // `segmentEdgeStyle` routes through its waypoints with square corners, the
-    // same shape of route as the orthogonal styles.
-    let orthogonal = matches!(
-        style.get("edgestyle"),
-        Some(
-            "orthogonalEdgeStyle"
-                | "elbowEdgeStyle"
-                | "entityRelationEdgeStyle"
-                | "segmentEdgeStyle"
-        )
-    ) || style.has_bare("orthogonalEdgeStyle")
-        || style.has_bare("elbowEdgeStyle")
-        || style.has_bare("segmentEdgeStyle");
+    let orthogonal = uses_orthogonal(style);
     let source_cell = scene
         .index
         .get(cell.source.as_str())
@@ -439,11 +443,36 @@ pub(super) fn orthogonal_route(
     // so it is appended afterwards rather than routed. Without this the turn
     // lands on the jetty instead of halfway between the two shapes.
     let mut through = vec![start, source_jetty];
-    through.extend(waypoints.iter().copied());
+    // A single perpendicular bend between two facing ports marks a
+    // parallel run. Approaching and leaving through the same corner would
+    // create a doubled-back segment, effectively a T with no visible bend.
+    if let [hint] = waypoints
+        && sx == -tx
+        && sy == -ty
+        && let Some(run) = offset_run(source_jetty, target_jetty, *hint, source_side.horizontal())
+    {
+        through.extend(run);
+    } else {
+        through.extend(waypoints.iter().copied());
+    }
     through.push(target_jetty);
     let mut route = orthogonal_chain(&through, source_side.horizontal(), target_side.horizontal());
     route.push(end);
     Some(simplify(route))
+}
+
+fn offset_run(
+    a: (f64, f64),
+    b: (f64, f64),
+    hint: (f64, f64),
+    horizontal: bool,
+) -> Option<[(f64, f64); 2]> {
+    let orient = |(x, y)| if horizontal { (x, y) } else { (y, x) };
+    let ((u, y), (v, z), (t, h)) = (orient(a), orient(b), orient(hint));
+    if !(u.min(v)..=u.max(v)).contains(&t) || (y.min(z)..=y.max(z)).contains(&h) {
+        return None;
+    }
+    Some([orient((u, h)), orient((v, h))])
 }
 
 /// Insert the corners that make every segment axis-aligned.

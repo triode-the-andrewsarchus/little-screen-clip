@@ -21,3 +21,8 @@ The import commit precedes local adaptations so those remain reviewable.
 - Public bounded SVG report retains page metadata and compatibility warnings.
 - Public page IR and SVG writer remain available for future native editing.
 - Parsing budgets and a cumulative SVG output budget constrain preview work.
+- A data-only page codec reuses the renderer’s bounded decoder. It also
+  re-encodes edited pages with URI escaping, raw DEFLATE and Base64.
+- The local editor and renderer share orthogonal routing. A single
+  waypoint outside the run between facing ports creates a detour that
+  avoids retracing the same segment.

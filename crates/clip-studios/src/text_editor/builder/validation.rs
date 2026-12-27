@@ -5,6 +5,7 @@ use crate::diagram_preview::GraphicalUpdate;
 use std::time::Instant;
 
 type IndexTask = Task<Result<Design, String>>;
+type EditTask = Task<Result<(Design, Arc<str>), String>>;
 
 pub(super) struct Proposal {
     format: Format,
@@ -12,12 +13,34 @@ pub(super) struct Proposal {
     draft: Arc<str>,
     submitted: Instant,
     focus: Option<canvas::Port>,
-    job: Option<IndexTask>,
+    region: Option<layout::Region>,
+    job: Option<EditTask>,
 }
 impl Proposal {
     fn reindex(&mut self) {
-        self.job
-            .get_or_insert_with(|| Design::index(self.format, self.draft.clone()));
+        self.job.get_or_insert_with(|| {
+            let (original, draft, region, format) = (
+                self.original.clone(),
+                self.draft.clone(),
+                self.region.clone(),
+                self.format,
+            );
+            Task::start(
+                BackgroundJobs::global(),
+                Duration::from_secs(3),
+                move |_| {
+                    let source = match &region {
+                        Some(part) => part.install(&original, &draft)?,
+                        None => draft,
+                    };
+                    let mut model = Design::parse(format, &source)?;
+                    if let (Some(part), Design::Layout(book)) = (region, &mut model) {
+                        part.verify(book)?;
+                    }
+                    Ok((model, source))
+                },
+            )
+        });
     }
 }
 
@@ -52,6 +75,10 @@ impl Builder {
             draft: Arc::from(draft),
             submitted: Instant::now(),
             focus: self.view.field_focus.take(),
+            region: match &self.design {
+                Some(Ok(Design::Layout(book))) => book.region(),
+                _ => None,
+            },
             job: None,
         };
         self.error = None;
@@ -71,14 +98,19 @@ impl Builder {
         }
         let result = proposal.job.as_ref().and_then(Task::poll);
         let error = match result {
-            Some(Ok(Ok(model))) => {
+            Some(Ok(Ok((mut model, draft)))) => {
+                if let (Design::Layout(next), Some(Ok(Design::Layout(previous)))) =
+                    (&mut model, &self.design)
+                {
+                    next.restore(previous);
+                }
                 self.view.field_focus = proposal.focus;
-                self.revision = Some(proposal.draft.clone());
+                self.revision = Some(draft.clone());
                 self.parsing = None;
                 self.design = Some(Ok(model));
                 self.format = Some(proposal.format);
                 self.reveal = None;
-                return Some(GraphicalUpdate::Changed(proposal.draft.to_string()));
+                return Some(GraphicalUpdate::Changed(draft.to_string()));
             }
             Some(Ok(Err(error))) => error,
             _ if proposal.submitted.elapsed() > Duration::from_secs(4) => {

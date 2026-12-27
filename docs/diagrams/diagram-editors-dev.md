@@ -51,9 +51,21 @@ scale change in a single proposal. A Vega-Lite override copies inherited
 properties locally. The background check verifies JSON and reindexes the
 result. The native renderer remains responsible for chart semantics.
 
-The XML plan uses parsed source ranges for attributes and coordinates.
-Simple BPMN insertion generates a process record and the corresponding
-diagram interchange record together, using the document's namespaces.
+The XML layout index maps each shape and route to authored spans.
+BPMN insertion pairs process records with diagram interchange geometry
+and explicit activity references using the document’s namespace bindings.
+UMLet points are relative to a relation rectangle. When a move exceeds
+that rectangle the editor repositions the rectangle and all its offsets.
+
+The draw.io page codec and orthogonal router live beside the native reader
+in `document-svg-drawio`. Only these data operations are used by the
+index and canvas. The SVG renderer stays in the worker. Each page has
+its own ID scope and optional decompressed text. Editing is bounded to
+16 pages and 512 KiB expanded across pages. The indexing task packs the
+modified page into the old container, then reparses and verifies it before
+publishing the result. Undo keeps the complete original document.
+
+
 The character canvas produces a sparse set of cell changes and updates
 only affected lines. The rack grows up from unit one and the packet grid
 wraps at the declared column count.
@@ -76,5 +88,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `grid` and `rack`. Each exercises a complete
+  `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.
