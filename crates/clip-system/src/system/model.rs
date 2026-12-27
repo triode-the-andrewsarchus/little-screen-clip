@@ -75,6 +75,7 @@ pub enum Value {
         ids: Vec<u32>,
     },
     Block(Box<BlockRecord>),
+    LoadedModule(Box<LoadedModule>),
     Traffic(Box<TrafficSample>),
     NetworkAddress {
         cidr: String,
@@ -86,6 +87,17 @@ pub enum Value {
         available: Vec<String>,
     },
 }
+/// Information from a module registration, excluding load addresses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoadedModule {
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) refs: Option<u64>,
+    pub(crate) users: Vec<String>,
+    pub(crate) permanent: bool,
+    pub(crate) state: String,
+}
+
 /// A single row from the kernel block reports. Whole devices and partitions
 /// can cover the same storage. Never add the rows to produce a system total.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

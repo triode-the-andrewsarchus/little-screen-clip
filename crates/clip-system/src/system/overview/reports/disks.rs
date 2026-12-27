@@ -4,9 +4,9 @@ use super::{Document, Focus, Ui, WorkbenchColors, format_size, visual};
 use crate::system::{
     model::{BlockMetric, BlockRecord, IoSample},
     proc_reports::block,
-    strip::{draw_fields, line},
+    strip::draw_fields,
 };
-use egui::{Rect, Sense, vec2};
+use egui::{Rect, vec2};
 use std::cmp::Reverse;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -209,11 +209,19 @@ fn row_ui(
             available
         };
         match &row.metric {
-            BlockMetric::Capacity(size) => bar(ui, c, width, "Size", Some(*size), maximum, mode),
+            BlockMetric::Capacity(size) => {
+                super::bar(ui, c, width, "Size", Some(*size), maximum, |n| {
+                    mode.format(n)
+                })
+            }
             BlockMetric::Io(io) => {
                 let half = if wide { (width - 130.0) * 0.5 } else { width };
-                bar(ui, c, half, "Read", amount.map(|a| a.0), maximum, mode);
-                bar(ui, c, half, "Write", amount.map(|a| a.1), maximum, mode);
+                super::bar(ui, c, half, "Read", amount.map(|a| a.0), maximum, |n| {
+                    mode.format(n)
+                });
+                super::bar(ui, c, half, "Write", amount.map(|a| a.1), maximum, |n| {
+                    mode.format(n)
+                });
                 let pending = format!("{} in flight", io.pending);
                 if wide {
                     ui.add_sized(
@@ -233,32 +241,6 @@ fn row_ui(
     if !wide {
         ui.separator();
     }
-}
-
-fn bar(
-    ui: &mut Ui,
-    c: WorkbenchColors,
-    width: f32,
-    name: &str,
-    amount: Option<u64>,
-    maximum: u64,
-    mode: Measure,
-) {
-    let (bounds, _) = ui.allocate_exact_size(vec2(width, 23.0), Sense::hover());
-    let (label, rest) = bounds.split_left_right_at_x(bounds.left() + 43.);
-    let (track, value) = rest.split_left_right_at_x((rest.right() - 102.).max(rest.left()));
-    line(ui, label, name, 12., c.text_secondary);
-    if track.width() > 16. {
-        let fraction = amount.unwrap_or_default() as f64 / maximum.max(1) as f64;
-        super::super::proportion(ui.painter(), track.shrink2(vec2(4., 7.5)), fraction, c);
-    }
-    line(
-        ui,
-        value,
-        &amount.map_or_else(|| "—".into(), |n| mode.format(n)),
-        14.,
-        c.text_primary,
-    );
 }
 
 impl IoSample {

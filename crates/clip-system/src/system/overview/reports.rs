@@ -1,12 +1,14 @@
 //! Overview links are sourced from the same verified relationships as Related.
 mod disks;
+mod modules;
 mod processors;
 mod registrations;
 mod scheduling;
 use super::{Comparison, Document, Focus, readouts::percentage, visual};
+use crate::system::strip::line;
 use crate::system::{model::BlockMetric, proc_reports::block};
 use clip_ui::ui_appearance::WorkbenchColors;
-use egui::{RichText, Ui};
+use egui::{RichText, Sense, Ui, vec2};
 use little_clip_core::file_inventory::format_size;
 use std::path::Path;
 
@@ -34,6 +36,7 @@ pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchC
     match doc.path.to_str() {
         Some("/proc/filesystems" | "/proc/devices") => registrations::strip(ui, rect, doc, c),
         Some("/proc/cpuinfo") => processors::strip(ui, rect, doc, c),
+        Some("/proc/modules") => modules::strip(ui, rect, doc, c),
         Some("/proc/stat") => scheduling::strip(ui, rect, doc, c),
         Some(block::IO | block::PARTITIONS) => disks::strip(ui, rect, doc, c),
         _ => false,
@@ -80,6 +83,10 @@ pub(super) fn inspector(
             return true;
         }
         Some("/proc/cpuinfo") => processors::inspector(ui, doc, c, focus),
+        Some("/proc/modules") => {
+            modules::inspector(ui, doc, c, focus);
+            return true;
+        }
         Some("/proc/stat") => scheduling::inspector(ui, doc, c, focus, history),
         Some(block::IO | block::PARTITIONS) => {
             disks::inspector(ui, doc, c, focus);
@@ -105,10 +112,37 @@ pub(super) fn navigation(ui: &mut Ui, doc: &Document, focus: &mut Focus) {
             r.target != doc.path
                 && r.label != "Kernel object"
                 && !r.target.starts_with("/sys/dev/block")
+                && r.target.parent() != Some(Path::new("/sys/module"))
         }) {
             focus.link(ui, doc, &r.target, &r.label);
         }
     });
+}
+
+fn bar(
+    ui: &mut Ui,
+    c: WorkbenchColors,
+    width: f32,
+    name: &str,
+    amount: Option<u64>,
+    maximum: u64,
+    format: impl Fn(u64) -> String,
+) {
+    let (bounds, _) = ui.allocate_exact_size(vec2(width, 23.0), Sense::hover());
+    let (label, rest) = bounds.split_left_right_at_x(bounds.left() + 43.);
+    let (track, value) = rest.split_left_right_at_x((rest.right() - 102.).max(rest.left()));
+    line(ui, label, name, 12., c.text_secondary);
+    if track.width() > 16. {
+        let fraction = amount.unwrap_or_default() as f64 / maximum.max(1) as f64;
+        super::proportion(ui.painter(), track.shrink2(vec2(4., 7.5)), fraction, c);
+    }
+    line(
+        ui,
+        value,
+        &amount.map_or_else(|| "—".into(), format),
+        14.,
+        c.text_primary,
+    );
 }
 
 fn index(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {

@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 
-TABLES = ("/proc/stat", "/proc/diskstats", "/proc/partitions", "/proc/cpuinfo")
+TABLES = ("/proc/stat", "/proc/diskstats", "/proc/partitions", "/proc/cpuinfo", "/proc/modules")
 
 
 def report_reads(lines, path, expected):
@@ -61,10 +61,12 @@ def main():
         reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
         targets = {"/dev/null": [], "/proc/uptime": ["/proc/uptime"], "/proc/sys/kernel/hostname": [],
                    "/sys/class/net/lo/operstate": []}
-        for name in ("interrupts", "modules"):
+        for name in ("interrupts", "version", "cmdline"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
-        targets.update({path: [path] for path in (*reports, *TABLES, "/proc/devices", "/proc/filesystems")})
+        for path in (*reports, *TABLES, "/proc/devices", "/proc/filesystems"):
+            if Path(path).is_file():
+                targets[path] = [path]
         targets["/proc"] = reports
         if pressure:
             targets["/proc/pressure"] = pressure

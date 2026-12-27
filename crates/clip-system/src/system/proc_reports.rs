@@ -1,6 +1,7 @@
 //! Fixed procfs reports, decoded only by the disposable system helper.
 //! No process payloads, sysctls, arbitrary filenames or cross-mount projections.
 pub(super) mod block;
+pub(super) mod modules;
 pub(super) mod processors;
 pub(super) mod registrations;
 pub(super) mod scheduler;
@@ -34,6 +35,7 @@ const EXTRA: &[(&str, &str)] = &[
     (processors::PATH, "Processor information"),
     (block::IO, "Disk activity"),
     (block::PARTITIONS, "Disk and partition sizes"),
+    (modules::PATH, "Loaded kernel modules"),
     (registrations::DEVICES, "Registered device majors"),
     (registrations::FILESYSTEMS, "Filesystem types"),
     ("/proc/uptime", "System uptime"),
@@ -168,6 +170,7 @@ impl Document {
             Some("/proc/pressure") => {
                 "Time with at least one stalled task · 10-second average".into()
             }
+            Some(modules::PATH) => "Loaded modules · size, references and dependencies".into(),
             Some(registrations::DEVICES) => {
                 "Registered major numbers · character and block devices".into()
             }
@@ -206,6 +209,9 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            modules::PATH => {
+                "Reported sizes cover the modules shown here. Reference counts can include users outside the named modules. Built-in drivers are absent from this list."
+            }
             registrations::DEVICES => {
                 "A major number identifies a device group. Character and block devices have separate number spaces. Visible nodes depend on the mounted /dev."
             }
@@ -287,8 +293,10 @@ pub(super) fn collect(document: &mut Document) -> bool {
     match read_report(&document.path, document.interface_context) {
         Ok(facts) => {
             document.facts.extend(facts);
-            if matches!(path, block::IO | block::PARTITIONS) {
-                block::link(document);
+            match path {
+                block::IO | block::PARTITIONS => block::link(document),
+                modules::PATH => modules::link(document),
+                _ => {}
             }
         }
         Err(error) => document
@@ -422,7 +430,7 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
     }
     let limit = if matches!(
         path,
-        "/proc/stat" | processors::PATH | block::IO | block::PARTITIONS
+        "/proc/stat" | processors::PATH | block::IO | block::PARTITIONS | modules::PATH
     ) {
         TABLE_LIMIT
     } else {
@@ -475,6 +483,7 @@ fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
         block::IO | block::PARTITIONS => block::decode(path, text),
         "/proc/stat" => scheduler::decode(text),
         processors::PATH => processors::decode(text),
+        modules::PATH => modules::decode(text),
         registrations::DEVICES | registrations::FILESYSTEMS => registrations::decode(path, text),
         "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
@@ -790,6 +799,12 @@ mod overview_tests {
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
         for (path, text, caption, query) in [
             (
+                modules::PATH,
+                "tiny 512 9 alpha,beta, Live 0x1111\nbig 1048576 2 - Loading 0x2222\n",
+                "Inspect Largest module",
+                "big · module",
+            ),
+            (
                 registrations::DEVICES,
                 "Character devices:\n1 mem\n5 tty\n\nBlock devices:\n1 ramdisk\n8 sd\n",
                 "Major 1 · ramdisk",
@@ -858,6 +873,21 @@ mod overview_tests {
                     Default::default(),
                 );
                 h.run();
+                if path == modules::PATH {
+                    let small_first = |h: &egui_kittest::Harness<'_, overview::Focus>| {
+                        h.get_by_label("tiny").rect().top() < h.get_by_label("big").rect().top()
+                    };
+                    assert!(!small_first(&h));
+                    h.get_by_label("Most references").click();
+                    h.run();
+                    assert!(small_first(&h));
+                    if width >= 745. {
+                        h.get_by_label("Users · 2").click();
+                        h.run();
+                        h.get_by_label("Used by");
+                        h.get_by_label("beta");
+                    }
+                }
                 if path == block::IO {
                     assert!(
                         h.get_by_label("sda1 · 8:1").rect().top()
