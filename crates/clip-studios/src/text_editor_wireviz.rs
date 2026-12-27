@@ -212,6 +212,9 @@ impl WireEditor {
                 })
             },
         ));
+        // The host already polled this frame. A previous board can still
+        // be on screen, with no spinner to drive the next poll after Undo.
+        ui.ctx().request_repaint_after(Duration::from_millis(20));
     }
 
     fn start_edit(&mut self) {

@@ -298,3 +298,32 @@ fn designer_pin_drag_is_one_project_transaction() {
     assert_eq!(update.model.report.cuts.rows.len(), 2);
     assert_eq!(update.model.report.wiring.rows.len(), 4);
 }
+
+#[test]
+fn replacing_the_source_starts_a_repaint_even_if_a_stale_board_hides_the_spinner() {
+    let mut editor = WireEditor {
+        source: Some(Arc::from(SOURCE)),
+        model: Some(Arc::new(Model::parse(SOURCE).unwrap())),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let frame = |e: &mut WireEditor, src: &str| {
+        let mut output = ctx.run_ui(Default::default(), |ui| e.prepare(ui, src));
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    for _ in 0..4 {
+        frame(&mut editor, SOURCE);
+    }
+    assert!(frame(&mut editor, SOURCE) > Duration::from_millis(100));
+    let replacement = clip_harness::examples::example(0);
+    assert!(editor.poll(&ctx, &replacement).is_none());
+    assert!(editor.model_stale);
+    editor.retry = None; // The quiet period for a replacement has elapsed.
+    let delay = frame(&mut editor, &replacement);
+    assert!(editor.pending.is_some());
+    assert!(
+        delay <= Duration::from_millis(50),
+        "needs a poll after admitting the read, got {delay:?}"
+    );
+}
