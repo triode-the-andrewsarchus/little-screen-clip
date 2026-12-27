@@ -9,6 +9,7 @@ macro_rules! example {
 const STARTERS: &[(Format, &str, &str)] = &[
     (Mermaid, "Flowchart", example!("mermaid-editor.mermaid")),
     (Mermaid, "Mind map", example!("ideas.mermaid")),
+    (Mermaid, "XY chart", example!("reviews.mermaid")),
     (Mermaid, "Pie", example!("build-time.mermaid")),
     (Mermaid, "Quadrants", example!("priorities.mermaid")),
     (Mermaid, "Gantt", example!("build.mermaid")),

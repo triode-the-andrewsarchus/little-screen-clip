@@ -92,6 +92,14 @@ values together. Point drags preserve the pointer offset and invert Y
 between the display and Mermaid coordinate systems. The inspector uses
 source indices so that overlapping points remain individually selectable.
 
+The XY chart index checks each bracketed payload against the typed series.
+It keeps the numeric span separate from the span that includes an optional
+point label. This lets a drag change a single value and a column reorder
+keep labels with their values. The chart shares numeric scaling with
+the Vega and pie editors. Whole-number series accept fractional values via
+Shift or the inspector. The shared diagram title control updates a single
+matching title after the Mermaid header and leaves front matter alone.
+
 ## Verification
 
 Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
@@ -105,5 +113,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `mindmap`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
+  `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.

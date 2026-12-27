@@ -274,11 +274,6 @@ fn owned_line(s: &str, span: &Range<usize>) -> Option<Range<usize>> {
     let full = line(s, span);
     (s[full.clone()].trim() == s[span.clone()].trim()).then_some(full)
 }
-fn trimmed(s: &str, span: Range<usize>) -> Range<usize> {
-    let text = &s[span.clone()];
-    let start = span.end - text.trim_start().len();
-    start..start + text.trim().len()
-}
 fn slot(s: &str, at: usize) -> usize {
     let start = s[..at].rfind('\n').map_or(0, |i| i + 1);
     if s[start..at].trim().is_empty() {

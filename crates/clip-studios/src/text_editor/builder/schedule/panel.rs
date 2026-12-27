@@ -85,9 +85,7 @@ impl Schedule {
     fn header(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
-            if !self.title.is_empty() {
-                ui.strong(short(&self.title, 32));
-            }
+            edit = self.title.show(ui, s, p, 32);
             ui.small(format!(
                 "{} – {}",
                 self.first.format("%b %-d, %Y"),

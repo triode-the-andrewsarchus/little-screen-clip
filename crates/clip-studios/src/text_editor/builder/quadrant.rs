@@ -33,7 +33,7 @@ struct Caption {
 }
 
 struct Chart {
-    title: String,
+    title: drawing::Title,
     headings: [Caption; 8],
     points: Vec<Point>,
     selected: Option<Pick>,
@@ -55,12 +55,6 @@ const CAPTIONS: [&str; 8] = [
     "Lower left",
     "Lower right",
 ];
-
-fn trimmed(s: &str, span: Range<usize>) -> Range<usize> {
-    let raw = &s[span.clone()];
-    let at = span.end - raw.trim_start().len();
-    at..at + raw.trim().len()
-}
 
 impl Point {
     fn read(s: &str, span: Range<usize>, label: Range<usize>, name: &str) -> Result<Self, String> {
@@ -175,7 +169,7 @@ impl Chart {
             return Err("Some points have no source position.".into());
         }
         Ok(Self {
-            title: data.title.unwrap_or_default(),
+            title: drawing::Title::read(s, data.title),
             headings,
             points,
             selected: None,

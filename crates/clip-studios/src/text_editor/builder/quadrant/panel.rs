@@ -27,9 +27,7 @@ impl Surface for Chart {
         ui.add_space(6.);
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
-            if !self.title.is_empty() {
-                ui.strong(short(&self.title, 26));
-            }
+            edit = self.title.show(ui, s, p, 26);
             field(ui, &mut self.name, "Name, then click to place", 192.);
             if action(ui, p, "Add at center", plain(&self.name)) {
                 view.focus = Some(self.points.len().to_string());

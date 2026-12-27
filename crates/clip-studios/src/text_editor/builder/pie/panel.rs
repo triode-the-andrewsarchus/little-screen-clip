@@ -19,9 +19,7 @@ impl Surface for Pie {
         let mut edit = None;
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
-            if !self.title.is_empty() {
-                ui.strong(short(&self.title, 26));
-            }
+            edit = self.title.show(ui, s, p, 26);
             field(ui, &mut self.new_label, "Slice name", 139.);
             field(ui, &mut self.new_value, "Value", 71.);
             let valid = self.valid_label(&self.new_label)

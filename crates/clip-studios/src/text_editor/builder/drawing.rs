@@ -3,6 +3,8 @@
 //! and a requested focus survive successful validation of an edit.
 use super::*;
 use canvas::{Pick, View};
+mod title;
+pub(super) use title::Title;
 
 pub(super) trait Surface: Send {
     fn cancel(&mut self);
@@ -32,6 +34,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             "quadrantChart" => Some(Kind {
                 title: "Quadrants",
                 parse: quadrant::parse,
+            }),
+            "xychart" | "xychart-beta" => Some(Kind {
+                title: "XY chart",
+                parse: xy::parse,
             }),
             "pie" => Some(Kind {
                 title: "Pie chart",

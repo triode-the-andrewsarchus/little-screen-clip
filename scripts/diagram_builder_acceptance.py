@@ -27,6 +27,12 @@ def pie(session, source):
     return source.replace(b": 32", b": 38").replace(b": 18", b": 12")
 
 
+def xy(session, source):
+    # Wednesday's line point sits inside the bar. The marker wins the hit.
+    drag(session, (485, 467), (485, 388))
+    return source.replace(b"10, 14, 16", b"10, 19, 16")
+
+
 def quadrant(session, source):
     drag(session, (324, 543), (627, 355))
     return source.replace(b"Export: [0.25, 0.35]", b"Export: [0.8, 0.8]")
@@ -129,6 +135,7 @@ def rack(session, source):
 CASES = {
     "mindmap": ("ideas.mermaid", ["New topic", "Drag a branch"], mindmap),
     "pie": ("build-time.mermaid", ["Slice name", "Amount"], pie),
+    "xy": ("reviews.mermaid", ["Daily reviews", "Category"], xy),
     "quadrant": ("priorities.mermaid", ["Add at center", "Release priorities"], quadrant),
     "schedule": ("build.mermaid", ["Schedule", "Draw a task"], schedule),
     "states": ("recorder.mermaid", ["Choice", "New transition"], states),

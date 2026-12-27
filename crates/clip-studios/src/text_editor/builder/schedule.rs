@@ -34,7 +34,7 @@ struct Job {
 
 struct Schedule {
     jobs: Vec<Job>,
-    title: String,
+    title: drawing::Title,
     sections: Vec<String>,
     indent: String,
     iso: bool,
@@ -211,7 +211,7 @@ impl Schedule {
             last,
             indent,
             sections: model.sections,
-            title: model.title.unwrap_or_default(),
+            title: drawing::Title::read(s, model.title),
             iso: model.date_format == "YYYY-MM-DD",
             calendar: !model.includes.is_empty() || !model.excludes.is_empty(),
             inclusive: model.inclusive_end_dates,

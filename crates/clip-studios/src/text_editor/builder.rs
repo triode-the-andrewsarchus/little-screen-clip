@@ -27,6 +27,7 @@ mod schema;
 mod slots;
 pub(super) mod starters;
 mod validation;
+mod xy;
 
 #[derive(Default)]
 pub(super) struct Builder {
@@ -59,9 +60,9 @@ enum Design {
     Slots(slots::Slots),
 }
 
-fn mermaid_family(s: &str) -> &str {
+fn mermaid_header(s: &str) -> Option<(&str, Range<usize>)> {
     let mut front = false;
-    for line in s.lines().take(80) {
+    for (line, _, span) in statements(s).take(80) {
         let t = line.trim().trim_start_matches('\u{feff}');
         if t == "---" {
             front = !front;
@@ -70,9 +71,13 @@ fn mermaid_family(s: &str) -> &str {
         if front || t.is_empty() || t.starts_with("%%") {
             continue;
         }
-        return t.split([' ', ';', '\t']).next().unwrap_or("");
+        return Some((t.split([' ', ';', '\t']).next()?, span));
     }
-    ""
+    None
+}
+
+fn mermaid_family(s: &str) -> &str {
+    mermaid_header(s).map_or("", |(family, _)| family)
 }
 
 fn sequence(format: Format, source: &str) -> bool {
@@ -426,6 +431,12 @@ fn statements(source: &str) -> impl Iterator<Item = (&str, usize, Range<usize>)>
         *offset += raw.len();
         Some((raw.trim(), *offset - raw.trim_start().len(), first..*offset))
     })
+}
+
+fn trimmed(s: &str, span: Range<usize>) -> Range<usize> {
+    let text = &s[span.clone()];
+    let start = span.end - text.trim_start().len();
+    start..start + text.trim().len()
 }
 
 fn replace(source: &str, range: Range<usize>, text: &str) -> String {

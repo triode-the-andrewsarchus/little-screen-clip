@@ -2,6 +2,10 @@
 
 Open a `.mermaid` file in **Diagram**. Choose an example in an empty draft to try a different diagram type. **Source** shows the text beside the diagram.
 
+In pie, quadrant and XY charts and Gantt schedules, click the diagram
+title to change it or choose **+ Title** to add one. Use Source for
+titles set in front matter or embedded in a declaration.
+
 ## Flowcharts
 
 - Click a rendered node or edge to inspect it. Change **Label** and choose
@@ -115,3 +119,21 @@ Hold Shift or choose **Snap 0.05** to align points to a coarser grid.
 Select a point in the list to reach it when several points coincide.
 The inspector also sets the point size and color. Click a quadrant
 heading or an end of either axis to change its text.
+
+## XY charts
+
+Try [Daily reviews](../examples/diagrams/reviews.mermaid). Drag Wednesday’s
+orange marker through the blue bar to change the target. The completed
+count stays the same. Select a series in the legend to reach a marker
+that coincides with another. Use **Prev**, **Next** and **Set** to enter
+exact values. Whole-number series snap to integers unless you hold Shift.
+
+- Use **Horizontal** to turn the chart. Drag sideways to change a value
+  on a horizontal chart. Edit **Y limits** if the file sets a numeric range.
+- Enter a name and choose **+ Bars** or **+ Line** to add a series. It starts
+  halfway up the scale. Select a series to rename it or switch its type.
+  Keep series with individual point labels as lines.
+- **+ Category** appends a named column using the selected column’s values.
+  Numeric X axes use **+ Column** and calculate the labels. **Earlier**,
+  **Later** and **Delete** move or remove a column across all series.
+  Complete uneven series in Source before using these tools.

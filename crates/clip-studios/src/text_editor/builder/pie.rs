@@ -25,7 +25,7 @@ struct Slice {
 }
 
 struct Pie {
-    title: String,
+    title: drawing::Title,
     sections: Vec<Slice>,
     toggle: Range<usize>,
     selected: Option<usize>,
@@ -106,7 +106,7 @@ impl Pie {
             at..at
         };
         let mut chart = Self {
-            title: pie.title.unwrap_or_default(),
+            title: drawing::Title::read(s, pie.title),
             sections,
             toggle,
             selected: None,
