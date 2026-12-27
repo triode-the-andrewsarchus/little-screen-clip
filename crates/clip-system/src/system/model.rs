@@ -57,6 +57,11 @@ pub enum Value {
         verified: bool,
     },
     CpuTime(Box<CpuTime>),
+    Core {
+        package: u32,
+        core: u32,
+        ids: Vec<u32>,
+    },
     Block(Box<BlockRecord>),
     Traffic(Box<TrafficSample>),
     NetworkAddress {

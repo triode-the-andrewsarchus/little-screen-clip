@@ -1,6 +1,7 @@
 //! Fixed procfs reports, decoded only by the disposable system helper.
 //! No process payloads, sysctls, arbitrary filenames or cross-mount projections.
 pub(super) mod block;
+pub(super) mod processors;
 pub(super) mod scheduler;
 use super::{
     Document, Relation, attributes, collector,
@@ -29,6 +30,7 @@ const INDEX: &[(&str, &str)] = &[
 
 const EXTRA: &[(&str, &str)] = &[
     ("/proc/stat", "CPU activity"),
+    (processors::PATH, "Processor information"),
     (block::IO, "Disk activity"),
     (block::PARTITIONS, "Disk and partition sizes"),
     ("/proc/uptime", "System uptime"),
@@ -136,6 +138,20 @@ fn named_report(path: &Path) -> Option<(&'static str, &'static str)> {
 impl Document {
     #[cfg(any(test, feature = "ui"))]
     pub(super) fn report_summary(&self) -> String {
+        if self.path == Path::new(processors::PATH)
+            && let Some(model) = self.observed_raw("Processor model")
+        {
+            let prefix = if self
+                .facts
+                .iter()
+                .any(|f| f.outcome == super::model::Outcome::Truncated)
+            {
+                "Partial · "
+            } else {
+                ""
+            };
+            return format!("{prefix}{model}");
+        }
         if let Some(failure) = self.facts.iter().find(|f| !f.interface && f.incomplete()) {
             let status = if failure.retained {
                 "Last values"
@@ -181,6 +197,9 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            processors::PATH => {
+                "Package and core IDs come from complete records in this kernel view. The flag list can omit hardware capabilities."
+            }
             block::IO => {
                 "Rows can overlap. Throughput needs two observations of the same registered device. A dash means no comparable interval."
             }
@@ -386,7 +405,10 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
             "Report mount or identity changed",
         ));
     }
-    let limit = if matches!(path, "/proc/stat" | block::IO | block::PARTITIONS) {
+    let limit = if matches!(
+        path,
+        "/proc/stat" | processors::PATH | block::IO | block::PARTITIONS
+    ) {
         TABLE_LIMIT
     } else {
         MAX_BYTES
@@ -408,11 +430,16 @@ fn bounded_report(path: &str, file: impl Read, limit: u64) -> io::Result<Vec<Fac
                 "Report reached the 16 KiB limit",
             ));
         }
+        let delimiter: &[u8] = if path == processors::PATH {
+            b"\n\n"
+        } else {
+            b"\n"
+        };
         let end = bytes
-            .iter()
-            .rposition(|&b| b == b'\n')
+            .windows(delimiter.len())
+            .rposition(|chunk| chunk == delimiter)
             .ok_or(io::ErrorKind::UnexpectedEof)?;
-        bytes.truncate(end + 1);
+        bytes.truncate(end + delimiter.len());
     }
     let mut facts = decode(path, std::str::from_utf8(&bytes).map_err(|_| invalid())?)?;
     if capped {
@@ -432,6 +459,7 @@ fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     match path {
         block::IO | block::PARTITIONS => block::decode(path, text),
         "/proc/stat" => scheduler::decode(text),
+        processors::PATH => processors::decode(text),
         "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
         "/proc/loadavg" => load(text),
@@ -746,6 +774,12 @@ mod overview_tests {
     #[test]
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
         for (path, text, caption, query) in [
+            (
+                processors::PATH,
+                "processor: 0\nmodel name: Test 7\nphysical id: 0\ncore id: 5\nflags: aes sse4_2\n\nprocessor: 8\nphysical id: 0\ncore id: 5\nflags: aes\n\n",
+                "Core 5",
+                "Package 0 · core 5 · CPUs",
+            ),
             (
                 block::IO,
                 "8 0 sda 2 3 10 1 5 2 30 4 3 12 17\n8 1 sda1 2 3 50 1 5 2 10 4 2 12 17\n",

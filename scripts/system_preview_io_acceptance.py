@@ -13,6 +13,9 @@ import subprocess
 import tempfile
 
 
+TABLES = ("/proc/stat", "/proc/diskstats", "/proc/partitions", "/proc/cpuinfo")
+
+
 def report_reads(lines, path, expected):
     """Check exact report paths and the per-report byte limit."""
     observed = {}
@@ -23,7 +26,7 @@ def report_reads(lines, path, expected):
             observed[match[1]] = observed.get(match[1], 0) + int(match[2])
     assert set(observed) == set(expected), f"Unexpected report reads for {path}: {observed}"
     for report, count in observed.items():
-        if report in ("/proc/stat", "/proc/diskstats", "/proc/partitions"):
+        if report in TABLES:
             assert 0 < count <= 64 * 1024, observed
         else:
             assert 0 < count < 16 * 1024, observed
@@ -58,10 +61,10 @@ def main():
         reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
         targets = {"/dev/null": [], "/proc/uptime": ["/proc/uptime"], "/proc/sys/kernel/hostname": [],
                    "/sys/class/net/lo/operstate": []}
-        for name in ("cpuinfo", "modules"):
+        for name in ("interrupts", "modules"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
-        targets.update({path: [path] for path in (*reports, "/proc/stat", "/proc/diskstats", "/proc/partitions")})
+        targets.update({path: [path] for path in (*reports, *TABLES)})
         targets["/proc"] = reports
         if pressure:
             targets["/proc/pressure"] = pressure

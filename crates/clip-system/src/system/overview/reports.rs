@@ -1,5 +1,6 @@
 //! Overview links are sourced from the same verified relationships as Related.
 mod disks;
+mod processors;
 mod scheduling;
 use super::{Comparison, Document, Focus, readouts::percentage, visual};
 use crate::system::{model::BlockMetric, proc_reports::block};
@@ -30,6 +31,7 @@ impl super::Fact {
 
 pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchColors) -> bool {
     match doc.path.to_str() {
+        Some("/proc/cpuinfo") => processors::strip(ui, rect, doc, c),
         Some("/proc/stat") => scheduling::strip(ui, rect, doc, c),
         Some(block::IO | block::PARTITIONS) => disks::strip(ui, rect, doc, c),
         _ => false,
@@ -71,6 +73,7 @@ pub(super) fn inspector(
             index(ui, doc, c, focus);
             return true;
         }
+        Some("/proc/cpuinfo") => processors::inspector(ui, doc, c, focus),
         Some("/proc/stat") => scheduling::inspector(ui, doc, c, focus, history),
         Some(block::IO | block::PARTITIONS) => {
             disks::inspector(ui, doc, c, focus);
