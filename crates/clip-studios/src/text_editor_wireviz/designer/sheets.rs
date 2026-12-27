@@ -65,7 +65,9 @@ impl WireEditor {
     pub(super) fn wiring_grid(&mut self, ui: &mut Ui, m: &Model) {
         let h = m.editable.harness();
         ui.horizontal_wrapped(|ui| {
-            if let Some(e @ Endpoint::Cable { cable, conductor }) = self.selected {
+            if !self.designer.whole
+                && let Some(e @ Endpoint::Cable { cable, conductor }) = self.selected
+            {
                 egui::ComboBox::from_id_salt("terminate_pin")
                     .selected_text(
                         self.designer
@@ -300,6 +302,7 @@ impl WireEditor {
                     }
                 })
                 .min()
+                .or_else(|| h.connectors.iter().position(|c| c.used))
                 .unwrap_or(0),
         };
         ui.horizontal_wrapped(|ui| {
@@ -313,9 +316,14 @@ impl WireEditor {
         let Some(c) = h.connectors.get(choice) else {
             return;
         };
-        let item = &m.build.items[&c.name];
+        let item = m.part(choice);
         if let Some(def) = item.definition() {
-            ui.strong(def.name);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(def.name);
+                if m.suggested[choice].is_some() {
+                    self.suggestion(ui, m, choice);
+                }
+            });
             ui.columns(2, |cols| {
                 self.face(&mut cols[0], m, choice, def, ViewFace::Mating, 224.);
                 self.face(&mut cols[1], m, choice, def, ViewFace::Solder, 224.);
@@ -370,7 +378,7 @@ impl WireEditor {
         height: f32,
     ) {
         let c = &m.editable.harness().connectors[connector];
-        let item = &m.build.items[&c.name];
+        let item = m.part(connector);
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let mut opts = faces::RenderOptions {
@@ -386,7 +394,10 @@ impl WireEditor {
                     .push((idx, ui.visuals().selection.bg_fill));
             }
         }
-        let hits = faces::draw_connector(ui, rect, def, def.profile(&item.profile), &opts);
+        let profile = m.suggested[connector]
+            .is_none()
+            .then(|| def.profile(&item.profile));
+        let hits = faces::draw_connector(ui, rect, def, profile, &opts);
         if let Some(pt) = resp.hover_pos()
             && let Some(hit) = hits
                 .iter()

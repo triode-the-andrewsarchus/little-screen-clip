@@ -34,12 +34,14 @@ enum Rail {
 #[derive(Default)]
 pub(super) struct Designer {
     pub(super) active: bool,
+    pub(super) whole: bool,
     tab: Tab,
     rail: Rail,
     pub(super) camera: Camera,
     folded: HashSet<String>,
     overlay: Option<Drawing>,
-    moving: Option<(usize, Pos2)>,
+    moving: Option<board::Moving>,
+    focus: Option<board::Focus>,
     query: String,
     part: String,
     custom_pins: u16,
@@ -60,6 +62,7 @@ pub(super) struct Designer {
 impl Designer {
     pub(super) fn cancel(&mut self) {
         self.moving = None;
+        self.focus = None;
         self.overlay = None;
         self.picking = None;
         self.confirm_remove = false;
@@ -71,8 +74,18 @@ impl Designer {
     pub(super) fn reset(&mut self) {
         self.changed();
         self.probe = 0;
+        self.whole = false;
         self.folded.clear();
         self.camera.fitted = false;
+    }
+}
+
+impl Model {
+    fn part(&self, connector: usize) -> &Item {
+        let name = &self.editable.harness().connectors[connector].name;
+        self.suggested[connector]
+            .as_ref()
+            .unwrap_or(&self.build.items[name])
     }
 }
 
@@ -166,7 +179,7 @@ impl WireEditor {
         .allocate_resizable(ui, palette, "harness_maker");
         if !narrow || !right {
             StudioPanelLayout::show_region(ui, layout.center, |ui| match self.designer.tab {
-                Tab::Design => self.board(ui, m),
+                Tab::Design => self.board(ui, m, palette),
                 Tab::Faces => self.faces_view(ui, m),
                 _ => self.wiring_grid(ui, m),
             });
@@ -200,16 +213,58 @@ impl WireEditor {
         }
         self.select(Some(e));
     }
+    fn pick_part(&mut self, e: Endpoint) {
+        self.pick(e);
+        // A cable header uses the first core as its owner key but does not
+        // represent an electrical connection to that core.
+        self.designer.whole = true;
+        self.connected.clear();
+    }
+
+    pub(super) fn restore_selection(&mut self) {
+        let Some(m) = &self.model else {
+            return;
+        };
+        if let Some(Change::Place { name, .. }) = self.request.as_ref().map(|r| &r.edit)
+            && let Some(b) = m.drawing.blocks.iter().find(|b| b.name == *name)
+        {
+            self.pick_part(b.body);
+            self.designer.rail = Rail::Inspect;
+            return;
+        }
+        let selection = self.selected.filter(|e| m.report.names.contains_key(e));
+        if self.designer.whole
+            && let Some(e) = selection
+        {
+            self.pick_part(e);
+        } else {
+            self.select(selection);
+        }
+    }
+
+    fn suggestion(&mut self, ui: &mut Ui, m: &Model, index: usize) {
+        ui.weak("Example housing · unbound").on_hover_text("Matched by type and cavity IDs. Confirm the physical end and signal profile before using it for checks.");
+        if ui.button("Review housing").clicked() {
+            self.pick(Endpoint::Connector(index));
+            self.designer.rail = Rail::Build;
+            self.designer.narrow = true;
+            let name = &m.editable.harness().connectors[index].name;
+            self.designer.draft = Some((name.clone(), m.part(index).clone()));
+        }
+    }
     fn inspect(&mut self, ui: &mut Ui, palette: &AppPalette, m: &Model) {
         let h = m.editable.harness();
         if let Some(e) = self.selected {
             let name = owner(h, e);
             let item = &m.build.items[name];
             if self.designer.tab != Tab::Faces
-                && let Some(def) = item.definition()
                 && let Endpoint::Pin { connector, .. } | Endpoint::Connector(connector) = e
+                && let Some(def) = m.part(connector).definition()
             {
                 self.face(ui, m, connector, def, ViewFace::Mating, 160.);
+                if m.suggested[connector].is_some() {
+                    ui.horizontal_wrapped(|ui| self.suggestion(ui, m, connector));
+                }
             }
             if !item.mpn.is_empty() {
                 ui.label(format!("{} {}", item.make, item.mpn));
@@ -217,7 +272,9 @@ impl WireEditor {
             if !item.note.is_empty() {
                 ui.small(&item.note);
             }
-            if let Some(edit) = self.inspector(ui, palette) {
+            if self.designer.whole {
+                self.component_list(ui, m, name);
+            } else if let Some(edit) = self.inspector(ui, palette) {
                 self.queue(edit);
             }
             if ui.button("Edit part & build details").clicked() {
@@ -249,9 +306,49 @@ impl WireEditor {
                     .selectable_label(false, format!("{}   {}", block.name, block.subtitle))
                     .clicked()
                 {
-                    self.pick(block.body);
+                    self.pick_part(block.body);
+                    self.designer.focus = Some(board::Focus::Part(block.body));
                 }
             }
+        }
+    }
+    fn component_list(&mut self, ui: &mut Ui, m: &Model, name: &str) {
+        let Some(b) = m.drawing.blocks.iter().find(|b| b.name == name) else {
+            return;
+        };
+        ui.heading(&b.name);
+        ui.label(&b.subtitle);
+        ui.separator();
+        for port in &b.ports {
+            ui.horizontal(|ui| {
+                if let Some([r, g, b]) = port.bands.first() {
+                    let (rct, _) = ui.allocate_exact_size(vec2(10., 10.), egui::Sense::hover());
+                    ui.painter().circle(
+                        rct.center(),
+                        5.,
+                        Color32::from_rgb(*r, *g, *b),
+                        (1., ui.visuals().weak_text_color()),
+                    );
+                }
+                if ui
+                    .selectable_label(false, format!("{}  {}", port.id, port.label))
+                    .clicked()
+                {
+                    self.pick(port.endpoint);
+                }
+                let peers = m.report.neighbors.get(&port.endpoint);
+                let hint = peers
+                    .into_iter()
+                    .flatten()
+                    .take(2)
+                    .filter_map(|e| m.report.names.get(e).map(String::as_str))
+                    .collect::<Vec<_>>();
+                ui.small(if hint.is_empty() {
+                    "Open".into()
+                } else {
+                    hint.join(" · ")
+                });
+            });
         }
     }
     fn save_build(&mut self, update: impl FnOnce(&mut Build)) {

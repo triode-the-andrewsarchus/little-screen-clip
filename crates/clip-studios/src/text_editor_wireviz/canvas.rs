@@ -127,7 +127,14 @@ impl WireEditor {
             return None;
         };
         ui.strong(endpoint_name(harness, target));
-        ui.small(format!("{} linked terminals", self.connected.len()));
+        if self.connected.len() <= 1 {
+            ui.small("No linked terminals");
+        } else {
+            ui.small(format!(
+                "{} terminals on this circuit",
+                self.connected.len()
+            ));
+        }
         ui.separator();
         let mut edit = match target {
             Endpoint::Pin { connector, pin } => {

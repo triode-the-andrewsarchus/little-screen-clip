@@ -110,3 +110,96 @@ pub const ACCESSORIES: &[&str] = &[
     "Cavity plug",
     "Cable tie",
 ];
+
+use crate::{
+    catalog::connectors,
+    model::{ConnectorDef, GenderLabels, PinShape},
+    project::{Item, pin_text},
+    wireviz::Connector,
+};
+
+fn designation(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Suggest a drawing only for an unambiguous type and a complete, one-to-one
+/// cavity match. Never infer a current rating, signal profile or bill of
+/// materials from a wire label. The caller must explicitly apply a binding.
+pub fn suggestion(c: &Connector, stored: &Item) -> Option<Item> {
+    if stored.splice || !stored.part.is_empty() {
+        return None;
+    }
+    let mut name = designation(c.description.as_ref()?);
+    let sex = [
+        ("receptacle", Gender::Receptacle),
+        ("socket", Gender::Receptacle),
+        ("female", Gender::Receptacle),
+        ("male", Gender::Plug),
+        ("jack", Gender::Receptacle),
+        ("plug", Gender::Plug),
+    ]
+    .into_iter()
+    .find_map(|(word, g)| {
+        let stem = name.strip_suffix(word)?.to_owned();
+        name = stem;
+        Some(g)
+    });
+    let mut candidates = connectors().iter().filter(|d| {
+        (designation(d.short_name) == name || designation(d.id) == name) && complete_match(c, d)
+    });
+    let def = candidates.next()?;
+    if candidates.next().is_some() || (sex.is_some() && def.gender_labels != GenderLabels::STANDARD)
+    {
+        return None;
+    }
+    Some(Item {
+        part: def.id.into(),
+        plug: sex.unwrap_or(def.canonical_gender) == Gender::Plug,
+        ..stored.clone()
+    })
+}
+
+fn complete_match(c: &Connector, def: &ConnectorDef) -> bool {
+    let mut ids: std::collections::HashSet<_> = def
+        .pins
+        .iter()
+        .filter(|p| p.shape != PinShape::MissingKey)
+        .map(|p| p.number)
+        .collect();
+    ids.len() == c.pins.len() && c.pins.iter().all(|p| ids.remove(pin_text(&p.id).as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wireviz::{self, PinId};
+
+    #[test]
+    fn exact_types_can_preview_distinct_mating_ends_without_binding_checks() {
+        let mut h = wireviz::parse(crate::examples::EXAMPLES[0].1).unwrap();
+        let item = Item::default();
+        let hint = |c: &Connector| suggestion(c, &item);
+        let [socket, plug] = [
+            hint(&h.connectors[0]).unwrap(),
+            hint(&h.connectors[1]).unwrap(),
+        ];
+        assert_eq!(socket.part, "xlr_3");
+        assert_eq!(socket.gender(), Gender::Receptacle);
+        assert_eq!(plug.gender(), Gender::Plug);
+        assert!(socket.profile.is_empty());
+        assert!(item.definition().is_none());
+        let c = &mut h.connectors[0];
+        c.description = Some("XLR 3 Female".into());
+        assert_eq!(hint(c).unwrap().gender(), Gender::Receptacle);
+        c.pins[0].id = PinId::Text("01".into());
+        assert!(hint(c).is_none());
+        c.pins[0].id = PinId::Text("2".into());
+        assert!(hint(c).is_none());
+        let insert = wireviz::parse(crate::examples::EXAMPLES[1].1).unwrap();
+        assert_eq!(hint(&insert.connectors[0]).unwrap().part, "trs");
+    }
+}

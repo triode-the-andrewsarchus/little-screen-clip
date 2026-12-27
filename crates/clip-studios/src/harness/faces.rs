@@ -89,11 +89,11 @@ fn theme(ui: &Ui, emphasized: bool) -> CardTheme {
 
 const CONTACT_RADIUS_FRACTION: f32 = 0.34;
 
-pub fn draw_connector(
+pub fn draw_connector<'a>(
     ui: &Ui,
     rect: Rect,
     def: &ConnectorDef,
-    profile: &PinProfile,
+    profile: impl Into<Option<&'a PinProfile>>,
     opts: &RenderOptions,
 ) -> Vec<PinHit> {
     let p = ui.painter_at(rect);
@@ -108,7 +108,6 @@ pub fn draw_connector(
     );
 
     let mirrored = mirror_x(opts.gender, def.canonical_gender, opts.face);
-    let x_sign = if mirrored { -1.0_f32 } else { 1.0_f32 };
 
     card_labels(&p, rect, opts, def, mirrored, th);
     let footer_h = 20.;
@@ -120,73 +119,101 @@ pub fn draw_connector(
     if avail.width() < 24.0 || avail.height() < 24.0 {
         return Vec::new();
     }
+    opts.body(&p, avail, def, profile.into(), th)
+}
 
-    let target_aspect = def.aspect.clamp(0.45, 3.6);
-    let (body_w, body_h) = if avail.width() / avail.height() > target_aspect {
-        let h = avail.height();
-        (h * target_aspect, h)
-    } else {
-        let w = avail.width();
-        (w, w / target_aspect)
-    };
-    let shell_rect = Rect::from_center_size(avail.center(), vec2(body_w * 0.94, body_h * 0.89));
-    let socket = match def.gender_labels {
-        GenderLabels::HEADER | GenderLabels::INLINE => opts.gender == Gender::Plug,
-        _ => opts.gender == Gender::Receptacle,
-    };
-    let rear = opts.face == ViewFace::Solder;
-    let pin_area = Rect::from_center_size(
-        avail.center(),
-        vec2(shell_rect.width() * 0.84, shell_rect.height() * 0.78),
-    );
-
-    draw_shell(&p, shell_rect, def, x_sign, socket, th);
-
-    let (coords, pin_r) = contact_layout(def, pin_area, x_sign);
-    let mut labels = Vec::new();
-    let mut hits = Vec::with_capacity(def.pins.len());
-    for (idx, (&pin_geom, &pos)) in def.pins.iter().zip(&coords).enumerate() {
-        let sig = &profile.signals[idx];
-        let mut role_col = sig.role.color(th.dark);
-        let active = opts.paint_highlight(&p, idx, pos, pin_r, th);
-        let dim = opts.dim_unhighlighted && !active;
-        if dim {
-            role_col = role_col.gamma_multiply(0.35);
-        }
-
-        draw_pin_shape(
-            &p,
-            pos,
-            pin_r,
-            PinPaint {
-                shape: pin_geom.shape,
-                fill: role_col,
-                socket,
-                rear,
-                x_sign,
-                active,
-                th,
-            },
-        );
-
-        if opts.show_pin_labels {
-            labels.push((idx, active, dim));
-        }
-
-        hits.push(PinHit {
-            pin: idx,
-            center: pos,
-            hit_radius: (pin_r + 5.0).max(8.0),
-        });
+/// The same mating artwork at catalogue or schematic scale. Neutral metal
+/// contacts indicate geometry here, without assigning a signal profile.
+pub(crate) fn thumbnail(ui: &Ui, area: Rect, def: &ConnectorDef, gender: Gender) {
+    if area.width().min(area.height()) < 16. || !ui.is_rect_visible(area) {
+        return;
     }
-
-    if opts.show_pin_labels {
-        draw_numbers(&p, avail, def, th, &coords, labels, pin_r);
-    }
-    hits
+    let opts = RenderOptions {
+        gender,
+        show_pin_labels: false,
+        ..Default::default()
+    };
+    opts.body(&ui.painter_at(area), area, def, None, theme(ui, false));
 }
 
 impl RenderOptions {
+    fn body(
+        &self,
+        p: &egui::Painter,
+        avail: Rect,
+        def: &ConnectorDef,
+        profile: Option<&PinProfile>,
+        th: CardTheme,
+    ) -> Vec<PinHit> {
+        let mirrored = mirror_x(self.gender, def.canonical_gender, self.face);
+        let x_sign = if mirrored { -1.0_f32 } else { 1.0_f32 };
+        let target_aspect = def.aspect.clamp(0.45, 3.6);
+        let (body_w, body_h) = if avail.width() / avail.height() > target_aspect {
+            let h = avail.height();
+            (h * target_aspect, h)
+        } else {
+            let w = avail.width();
+            (w, w / target_aspect)
+        };
+        let shell_rect = Rect::from_center_size(avail.center(), vec2(body_w * 0.94, body_h * 0.89));
+        let socket = match def.gender_labels {
+            GenderLabels::HEADER | GenderLabels::INLINE => self.gender == Gender::Plug,
+            _ => self.gender == Gender::Receptacle,
+        };
+        let rear = self.face == ViewFace::Solder;
+        let pin_area = Rect::from_center_size(
+            avail.center(),
+            vec2(shell_rect.width() * 0.84, shell_rect.height() * 0.78),
+        );
+
+        draw_shell(p, shell_rect, def, x_sign, socket, th);
+
+        let (coords, pin_r) = contact_layout(def, pin_area, x_sign);
+        let mut labels = Vec::new();
+        let mut hits = Vec::with_capacity(def.pins.len());
+        for (idx, (&pin_geom, &pos)) in def.pins.iter().zip(&coords).enumerate() {
+            let mut role_col = profile.map_or_else(
+                || th.text.lerp_to_gamma(th.shell_stroke, 0.34),
+                |profile| profile.signals[idx].role.color(th.dark),
+            );
+            let active = self.paint_highlight(p, idx, pos, pin_r, th);
+            let dim = self.dim_unhighlighted && !active;
+            if dim {
+                role_col = role_col.gamma_multiply(0.35);
+            }
+
+            draw_pin_shape(
+                p,
+                pos,
+                pin_r,
+                PinPaint {
+                    shape: pin_geom.shape,
+                    fill: role_col,
+                    socket,
+                    rear,
+                    x_sign,
+                    active,
+                    th,
+                },
+            );
+
+            if self.show_pin_labels {
+                labels.push((idx, active, dim));
+            }
+
+            hits.push(PinHit {
+                pin: idx,
+                center: pos,
+                hit_radius: (pin_r + 5.0).max(8.0),
+            });
+        }
+
+        if self.show_pin_labels {
+            draw_numbers(p, avail, def, th, &coords, labels, pin_r);
+        }
+        hits
+    }
+
     /// A selected contact takes priority over its cable or checklist color.
     fn paint_highlight(
         &self,

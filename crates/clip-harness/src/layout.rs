@@ -17,6 +17,7 @@ pub const HEADER: f32 = 50.;
 pub const ROW: f32 = 28.;
 pub struct Port {
     pub endpoint: Endpoint,
+    pub id: String,
     pub label: String,
     pub bands: Vec<[u8; 3]>,
 }
@@ -98,10 +99,8 @@ fn blocks(h: &Harness, b: &Build, folded: &HashSet<String>) -> Vec<Block> {
             .enumerate()
             .map(|(pin, id)| Port {
                 endpoint: Endpoint::Pin { connector: i, pin },
-                label: format!(
-                    "{id}   {}",
-                    c.pins[pin].label.as_deref().unwrap_or_default()
-                ),
+                id,
+                label: c.pins[pin].label.clone().unwrap_or_default(),
                 bands: ink(c.pins[pin].color.as_deref()),
             })
             .collect();
@@ -122,11 +121,13 @@ fn blocks(h: &Harness, b: &Build, folded: &HashSet<String>) -> Vec<Block> {
             .enumerate()
             .map(|(j, w)| Port {
                 endpoint: core(i, j),
-                label: format!(
-                    "{}   {}",
-                    j + 1,
-                    w.label.as_deref().or(w.color.as_deref()).unwrap_or("Wire")
-                ),
+                id: (j + 1).to_string(),
+                label: w
+                    .label
+                    .as_deref()
+                    .or(w.color.as_deref())
+                    .unwrap_or("Wire")
+                    .into(),
                 bands: ink(w.color.as_deref()),
             })
             .collect();
@@ -136,7 +137,8 @@ fn blocks(h: &Harness, b: &Build, folded: &HashSet<String>) -> Vec<Block> {
                     cable: i,
                     conductor: Conductor::Shield,
                 },
-                label: "S   Shield".into(),
+                id: "S".into(),
+                label: "Shield".into(),
                 bands: ink(Some(shield)),
             });
         }
@@ -338,7 +340,6 @@ mod tests {
     use super::*;
     use crate::{
         examples::{EXAMPLES, example},
-        model::GenderLabels,
         wireviz::edits::Editable,
     };
     fn check_routes(d: &Drawing, label: &str) {

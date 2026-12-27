@@ -34,18 +34,26 @@ struct Model {
     build: Build,
     report: Report,
     drawing: Drawing,
+    suggested: Vec<Option<clip_harness::project::Item>>,
 }
 impl Model {
     fn parse(source: &str) -> Result<Self, String> {
         let editable = Editable::parse(source)?;
         let build = Build::read(source, &editable)?;
         let report = Report::new(editable.harness(), &build);
+        let suggested = editable
+            .harness()
+            .connectors
+            .iter()
+            .map(|c| clip_harness::parts::suggestion(c, &build.items[&c.name]))
+            .collect();
         let drawing = Drawing::new(editable.harness(), &build, &Default::default());
         Ok(Self {
             editable,
             build,
             report,
             drawing,
+            suggested,
         })
     }
 }
@@ -138,7 +146,6 @@ impl WireEditor {
             self.pending = None;
             match result {
                 Ok(Ok(update)) => {
-                    self.request = None;
                     self.source = Some(update.source.clone());
                     self.model = Some(update.model);
                     self.model_stale = false;
@@ -147,13 +154,8 @@ impl WireEditor {
                         self.edit_error = None;
                     }
                     self.designer.changed();
-                    if !self.model.as_ref().is_some_and(|m| {
-                        self.selected
-                            .is_some_and(|e| m.report.names.contains_key(&e))
-                    }) {
-                        self.selected = None;
-                    }
-                    self.select(self.selected);
+                    self.restore_selection();
+                    self.request = None;
                     ctx.request_repaint();
                     if update.publish {
                         return Some(GraphicalUpdate::Changed(update.source.to_string()));
@@ -365,6 +367,7 @@ impl WireEditor {
 
     fn select(&mut self, endpoint: Option<Endpoint>) {
         self.selected = endpoint;
+        self.designer.whole = matches!(endpoint, Some(Endpoint::Connector(_)));
         self.connected.clear();
         let Some(model) = &self.model else { return };
         let harness = model.editable.harness();

@@ -362,7 +362,10 @@ def maker_layout(session, path):
     x, y = session.word("18-original-restored", "Maker")
     session.click(x + 4, y)
     session.observe("19-maker", [], expected_any=["WireViz preview", "Materials", "Checks"])
-    session.click(267, 245)  # Align on the private 1280 x 800 layout
+    # Horizontal actions share the studio's zoom control. Address the actual
+    # button in both themes so its location can follow the toolbar.
+    x, y = session.word("19-maker", "Align")
+    session.click(x + 4, y)
     session.key("s", "ctrl")
     wait_for(lambda: path.read_bytes().startswith(b"# clip-harness-v1 "), "save graphical positions")
     header, body = path.read_bytes().split(b"\n", 1)

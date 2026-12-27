@@ -1,19 +1,134 @@
 use super::*;
 use clip_harness::layout::{Block, HEADER, ROW, Trace};
-use egui::{Align2, FontId, Painter, StrokeKind};
+use egui::{FontId, Painter, StrokeKind};
 use little_clip_render::diagram::DrawingLayout;
-use std::collections::HashMap;
+mod blocks;
+mod gestures;
+#[cfg(test)]
+mod tests;
+mod wires;
+pub(super) use gestures::Moving;
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Hit {
     header: Option<usize>,
     port: Option<Endpoint>,
     trace: Option<Endpoint>,
-    anchors: HashMap<Endpoint, Pos2>,
 }
+
+impl Hit {
+    fn test(d: &Drawing, at: Pos2, scale: f32) -> Self {
+        let reach = 6. / scale;
+        for (i, b) in d.blocks.iter().enumerate().rev() {
+            if !b.rect.expand2(vec2(reach, 0.)).contains(at) {
+                continue;
+            }
+            let y = at.y - b.rect.top() - HEADER;
+            if y < 0. || b.folded {
+                return Self {
+                    header: Some(i),
+                    ..Default::default()
+                };
+            }
+            let port = b.ports.get((y / ROW) as usize).map(|p| p.endpoint);
+            return Self {
+                port,
+                ..Default::default()
+            };
+        }
+        let mut nearest = Self::default();
+        let mut dist = reach * reach;
+        for t in &d.traces {
+            if !Rect::from_points(&t.points).expand(reach + 7.).contains(at) {
+                continue;
+            }
+            for ab in t.stroke().windows(2) {
+                let next = clip_ui::ui_ext::segment_hit(at, ab[0], ab[1]).1;
+                if next <= dist {
+                    dist = next;
+                    nearest.trace = t
+                        .endpoints
+                        .iter()
+                        .copied()
+                        .find(|p| matches!(p, Endpoint::Cable { .. }))
+                        .or(Some(t.endpoints[0]));
+                }
+            }
+        }
+        nearest
+    }
+    fn endpoint(self) -> Option<Endpoint> {
+        self.port.or(self.trace)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Focus {
+    Part(Endpoint),
+    Net,
+}
+
+fn fits(b: &Block, e: Endpoint) -> bool {
+    b.body == e || b.ports.iter().any(|p| p.endpoint == e)
+}
+
+impl Designer {
+    fn frame(&mut self, rect: Rect, m: &Model, connected: &HashSet<Endpoint>, fresh: bool) {
+        let d = self.overlay.as_ref().unwrap_or(&m.drawing);
+        let focus = self.focus.take();
+        if self.camera.fitted && focus.is_none() {
+            return;
+        }
+        let mut b = match focus {
+            None => d.bounds,
+            Some(Focus::Part(e)) => d
+                .blocks
+                .iter()
+                .find(|b| fits(b, e))
+                .map(|b| b.rect)
+                .unwrap_or(d.bounds),
+            Some(Focus::Net) => net_bounds(d, connected),
+        };
+        if !b.is_finite() {
+            b = d.bounds;
+        }
+        let b = b.expand(12.);
+        if focus.is_some() {
+            self.camera.fitted = false;
+        }
+        self.camera.fit_if_ready(
+            DrawingLayout {
+                origin: [b.min.x.into(), b.min.y.into()],
+                size: [b.width().into(), b.height().into()],
+            },
+            rect,
+            fresh,
+        );
+        self.camera.scale = self
+            .camera
+            .scale
+            .min(if focus.is_some() { 2.2 } else { 1.55 });
+    }
+}
+
+fn net_bounds(d: &Drawing, connected: &HashSet<Endpoint>) -> Rect {
+    let mut bounds = Rect::NOTHING;
+    for t in &d.traces {
+        if t.endpoints.iter().any(|e| connected.contains(e)) {
+            bounds = bounds.union(Rect::from_points(&t.points));
+        }
+    }
+    for b in &d.blocks {
+        if b.ports.iter().any(|p| connected.contains(&p.endpoint)) {
+            bounds = bounds.union(b.rect);
+        }
+    }
+    bounds
+}
+
 impl WireEditor {
-    pub(super) fn board(&mut self, ui: &mut Ui, m: &Model) {
-        self.board_tools(ui, m);
+    pub(super) fn board(&mut self, ui: &mut Ui, m: &Model, palette: &AppPalette) {
+        self.board_tools(ui, m, palette);
         let h = m.editable.harness();
         let (rect, response) = ui.allocate_exact_size(
             ui.available_size().max(vec2(1., 1.)),
@@ -22,80 +137,68 @@ impl WireEditor {
         if !self.designer.folded.is_empty() && self.designer.overlay.is_none() {
             self.designer.overlay = Some(Drawing::new(h, &m.build, &self.designer.folded));
         }
-        let layout = self.designer.overlay.as_ref().unwrap_or(&m.drawing);
-        let camera = &mut self.designer.camera;
-        let b = layout.bounds.expand(12.);
         if response.double_clicked_by(egui::PointerButton::Middle) {
-            camera.fitted = false;
+            self.designer.camera.fitted = false;
         }
-        if !camera.fitted {
-            camera.fit_if_ready(
-                DrawingLayout {
-                    origin: [b.min.x.into(), b.min.y.into()],
-                    size: [b.width().into(), b.height().into()],
-                },
-                rect,
-                !self.model_stale,
-            );
-            camera.scale = camera.scale.min(1.55);
-        }
+        self.designer
+            .frame(rect, m, &self.connected, !self.model_stale);
+        let camera = &mut self.designer.camera;
         camera.input(ui, &response, rect);
-        let pointer = ui.ctx().pointer_hover_pos().filter(|p| {
-            rect.contains(*p) && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx())
+        let pointer = ui.ctx().pointer_hover_pos().filter(|pt| {
+            rect.contains(*pt) && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx())
         });
+        let d = self.designer.overlay.as_ref().unwrap_or(&m.drawing);
+        let hit = pointer
+            .map(|pt| {
+                let [x, y] = camera.world(pt, rect);
+                Hit::test(d, pos2(x as f32, y as f32), camera.scale as f32)
+            })
+            .unwrap_or_default();
+        let hovered = hit
+            .endpoint()
+            .filter(|e| {
+                self.drag.is_none() && self.designer.moving.is_none() && !self.connected.contains(e)
+            })
+            .map(|e| m.report.trace(e))
+            .unwrap_or_default();
         let paint = Board {
             rect,
             p: ui.painter_at(rect),
             camera,
             visual: ui.visuals(),
             trace: &self.connected,
+            hovered: &hovered,
             selected: self.selected,
-            pointer,
+            hit,
+            blocked: self
+                .designer
+                .moving
+                .and_then(|v| v.conflict.map(|_| v.index)),
         };
-        let hit = paint.draw(layout);
-        self.board_gestures(ui, h, &response, &hit, pointer);
-        self.move_block(ui, rect, m, hit.header, pointer);
+        paint.draw(ui, m, d);
+        self.board_gestures(ui, m, &response, hit, pointer);
     }
-    fn board_gestures(
-        &mut self,
-        ui: &mut Ui,
-        h: &Harness,
-        response: &egui::Response,
-        hit: &Hit,
-        pointer: Option<Pos2>,
-    ) {
-        if let Some(target) = hit.port.or(hit.trace) {
-            response
-                .clone()
-                .on_hover_text_at_pointer(canvas::endpoint_name(h, target));
-        }
-        if let Some(e) = hit.trace
-            && hit.port.is_none()
-            && response.clicked()
-        {
-            self.pick(e);
-            self.designer.rail = Rail::Inspect;
-        }
-        if hit.port.is_some() && ui.input(|i| i.pointer.primary_pressed()) {
-            self.designer.rail = Rail::Inspect;
-        }
-        self.terminal_input(ui, response, hit.port);
-        if let Some(drag) = &self.drag
-            && let Some(start) = hit.anchors.get(&drag.from)
-            && let Some(pt) = pointer
-        {
-            ui.painter_at(response.rect)
-                .line_segment([*start, pt], (2.5, ui.visuals().selection.bg_fill));
-        }
-    }
-    fn board_tools(&mut self, ui: &mut Ui, m: &Model) {
+    fn board_tools(&mut self, ui: &mut Ui, m: &Model, palette: &AppPalette) {
+        use clip_ui::ui_ext::{ZoomAction, zoom_control_bar};
         let h = m.editable.harness();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Fit").clicked() {
-                self.designer.camera.fitted = false;
+            let camera = &mut self.designer.camera;
+            match zoom_control_bar(ui, camera.zoom_percent().round() as u32, palette) {
+                Some(ZoomAction::ZoomIn) => camera.scale = (camera.scale * 1.25).min(16.),
+                Some(ZoomAction::ZoomOut) => camera.scale = (camera.scale / 1.25).max(0.001),
+                Some(ZoomAction::Fit) => camera.fitted = false,
+                None => (),
+            }
+            let button = |label: &str| ButtonRole::Secondary.button(label.to_owned(), palette);
+            if ui
+                .add_enabled(self.connected.len() > 1, button("Fit net"))
+                .on_hover_text("Frame the selected circuit")
+                .clicked()
+            {
+                self.designer.focus = Some(Focus::Net);
             }
             if ui
-                .button("Auto layout")
+                .add(button("Auto layout"))
                 .on_hover_text("Clear manual positions in one undoable edit")
                 .clicked()
             {
@@ -107,22 +210,24 @@ impl WireEditor {
                 self.designer.camera.fitted = false;
             }
             if ui
-                .button("Align")
-                .on_hover_text("Snap every block to a 16-unit grid")
+                .add(button("Align"))
+                .on_hover_text("Snap all blocks to the board grid")
                 .clicked()
             {
                 self.save_build(|b| {
                     for v in &m.drawing.blocks {
-                        b.items.get_mut(&v.name).unwrap().position = Some(snap(v.rect.min));
+                        b.items.get_mut(&v.name).unwrap().position =
+                            Some(gestures::snap(v.rect.min));
                     }
                 });
             }
             if ui
-                .button(if self.designer.folded.is_empty() {
+                .add(button(if self.designer.folded.is_empty() {
                     "Bundle"
                 } else {
                     "Expand"
-                })
+                }))
+                .on_hover_text("Collapse or expand cable cores")
                 .clicked()
             {
                 if self.designer.folded.is_empty() {
@@ -135,71 +240,8 @@ impl WireEditor {
                 self.designer.overlay = None;
                 self.designer.camera.fitted = false;
             }
-            ui.weak(format!(
-                "{:.0}% · wheel to zoom · middle-drag to pan",
-                self.designer.camera.zoom_percent()
-            ));
         });
     }
-    fn move_block(
-        &mut self,
-        ui: &mut Ui,
-        rect: Rect,
-        m: &Model,
-        header: Option<usize>,
-        at: Option<Pos2>,
-    ) {
-        let pos = at.map(|p| {
-            let [x, y] = self.designer.camera.world(p, rect);
-            pos2(x as f32, y as f32)
-        });
-        if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.secondary_clicked()) {
-            self.designer.cancel();
-            return;
-        }
-        if let (Some(index), Some(p)) = (header, pos)
-            && ui.input(|i| i.pointer.primary_pressed())
-        {
-            let block = &self.designer.overlay.as_ref().unwrap_or(&m.drawing).blocks[index];
-            let e = block.body;
-            self.pick(e);
-            self.designer.moving = Some((index, p));
-        }
-        let Some((i, start)) = self.designer.moving else {
-            return;
-        };
-        if let Some(p) = pos
-            && p.distance(start) > 3.
-        {
-            let h = m.editable.harness();
-            let folded = &self.designer.folded;
-            let overlay = self
-                .designer
-                .overlay
-                .get_or_insert_with(|| Drawing::new(h, &m.build, folded));
-            let initial = m.drawing.blocks[i].rect.min;
-            let [x, y] = snap(initial + (p - start));
-            let block = &mut overlay.blocks[i];
-            block.rect = Rect::from_min_size(pos2(x as f32, y as f32), block.rect.size());
-            overlay.route(h);
-        }
-        if ui.input(|i| i.pointer.primary_released() || !i.pointer.primary_down()) {
-            self.designer.moving = None;
-            if let Some(p) = pos
-                && p.distance(start) > 3.
-            {
-                let v = &m.drawing.blocks[i];
-                self.save_build(|b| {
-                    b.items.get_mut(&v.name).unwrap().position =
-                        Some(snap(v.rect.min + (p - start)))
-                });
-            }
-            self.designer.overlay = None;
-        }
-    }
-}
-fn snap(pt: Pos2) -> [i32; 2] {
-    [pt.x, pt.y].map(|v| ((v / 16.).round() * 16.).clamp(-100000., 100000.) as i32)
 }
 
 struct Board<'a> {
@@ -208,18 +250,43 @@ struct Board<'a> {
     camera: &'a Camera,
     visual: &'a egui::Visuals,
     trace: &'a HashSet<Endpoint>,
+    hovered: &'a HashSet<Endpoint>,
     selected: Option<Endpoint>,
-    pointer: Option<Pos2>,
+    hit: Hit,
+    blocked: Option<usize>,
 }
+
+fn rgb([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
 impl Board<'_> {
     fn pos(&self, p: Pos2) -> Pos2 {
         self.camera.screen([p.x.into(), p.y.into()], self.rect)
     }
-    fn draw(&self, d: &Drawing) -> Hit {
-        let mut hit = Hit::default();
+    fn draw(&self, ui: &Ui, m: &Model, d: &Drawing) {
+        self.background();
+        for active in [false, true] {
+            for line in &d.traces {
+                if line
+                    .endpoints
+                    .iter()
+                    .any(|e| self.trace.contains(e) || self.hovered.contains(e))
+                    == active
+                {
+                    self.wire(line);
+                }
+            }
+        }
+        for (i, b) in d.blocks.iter().enumerate() {
+            self.block(ui, m, i, b);
+        }
+    }
+    fn background(&self) {
         self.p
             .rect_filled(self.rect, 5., self.visual.extreme_bg_color);
-        let pitch = (self.camera.scale as f32 * 24.).clamp(15., 64.);
+        let scale = self.camera.scale as f32;
+        let pitch = (scale * 16.) * 2f32.powf((14. / (scale * 16.)).log2().ceil().max(0.));
         let origin = self.pos(Pos2::ZERO);
         let start = self.rect.min
             + vec2(
@@ -230,217 +297,10 @@ impl Board<'_> {
             for y in 0..(self.rect.height() / pitch).ceil() as usize {
                 self.p.circle_filled(
                     start + vec2(x as f32, y as f32) * pitch,
-                    0.9,
-                    self.visual.weak_text_color().gamma_multiply(0.21),
+                    0.85,
+                    self.visual.weak_text_color().gamma_multiply(0.23),
                 );
             }
-        }
-        for active in [false, true] {
-            for line in &d.traces {
-                if line.endpoints.iter().any(|e| self.trace.contains(e)) == active {
-                    self.line(line, active, &mut hit);
-                }
-            }
-        }
-        for (i, block) in d.blocks.iter().enumerate() {
-            self.block(i, block, &mut hit);
-        }
-        hit
-    }
-    fn line(&self, t: &Trace, active: bool, hit: &mut Hit) {
-        let accent = self.visual.selection.bg_fill;
-        let color = t
-            .bands
-            .first()
-            .map(|[r, g, b]| Color32::from_rgb(*r, *g, *b))
-            .unwrap_or(if t.mating {
-                self.visual.weak_text_color()
-            } else {
-                accent
-            });
-        let points = t.points.iter().map(|&p| self.pos(p)).collect::<Vec<_>>();
-        for pair in points.windows(2) {
-            if self
-                .pointer
-                .is_some_and(|p| Rect::from_two_pos(pair[0], pair[1]).expand(5.).contains(p))
-            {
-                hit.trace = t
-                    .endpoints
-                    .iter()
-                    .copied()
-                    .find(|p| matches!(p, Endpoint::Cable { .. }))
-                    .or(Some(t.endpoints[0]));
-            }
-        }
-        if t.mating {
-            self.p
-                .extend(egui::Shape::dashed_line(&points, (1.5, color), 6., 4.));
-            return;
-        }
-        let edge = if active {
-            accent
-        } else {
-            self.visual.weak_text_color()
-        };
-        self.p.add(egui::Shape::line(
-            points.clone(),
-            (if active { 6. } else { 3.8 }, edge),
-        ));
-        self.p.add(egui::Shape::line(
-            points.clone(),
-            (if active { 3.5 } else { 2.4 }, color),
-        ));
-        if let Some([r, g, b]) = t.bands.get(1) {
-            self.p.extend(egui::Shape::dashed_line(
-                &points,
-                (1.6, Color32::from_rgb(*r, *g, *b)),
-                5.,
-                6.,
-            ));
-        }
-    }
-    fn block(&self, i: usize, b: &Block, hit: &mut Hit) {
-        let rect = self.camera.screen_rect(b.rect, self.rect);
-        if !self.rect.intersects(rect) {
-            return;
-        }
-        let s = self.camera.scale as f32;
-        let accent = self.visual.selection.bg_fill;
-        let fg = self.visual.strong_text_color();
-        let selected = self.selected == Some(b.body)
-            || b.ports.iter().any(|t| Some(t.endpoint) == self.selected);
-        let cable = matches!(b.body, Endpoint::Cable { .. });
-        let tint = if cable {
-            accent
-        } else {
-            self.visual.text_color()
-        };
-        self.p.rect(
-            rect,
-            5.,
-            self.visual.panel_fill,
-            (
-                if selected { 2. } else { 1. },
-                if selected {
-                    accent
-                } else {
-                    self.visual.widgets.noninteractive.bg_stroke.color
-                },
-            ),
-            StrokeKind::Inside,
-        );
-        let p = self.p.with_clip_rect(rect.shrink(2.));
-        let header = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER * s));
-        p.rect_filled(
-            header,
-            4.,
-            tint.gamma_multiply(if cable { 0.15 } else { 0.07 }),
-        );
-        if self.pointer.is_some_and(|pt| header.contains(pt)) {
-            hit.header = Some(i);
-            hit.trace = None;
-        }
-        let label = |at: Pos2, value: &str, size: f32, ink| {
-            p.text(
-                at,
-                Align2::LEFT_CENTER,
-                value,
-                FontId::proportional((size * s).clamp(5., 50.)),
-                ink,
-            );
-        };
-        label(header.min + vec2(10., 13.) * s, &b.name, 14., fg);
-        if s < 0.32 {
-            return;
-        }
-        label(
-            header.min + vec2(10., 31.) * s,
-            &b.subtitle,
-            11.5,
-            self.visual.weak_text_color(),
-        );
-        if b.folded {
-            label(
-                header.left_bottom() + vec2(10., 13.) * s,
-                "Bundled",
-                12.,
-                accent,
-            );
-            return;
-        }
-        self.ports(b, hit, &p, &label, tint);
-    }
-    fn ports(
-        &self,
-        b: &Block,
-        hit: &mut Hit,
-        p: &Painter,
-        label: &impl Fn(Pos2, &str, f32, Color32),
-        tint: Color32,
-    ) {
-        let s = self.camera.scale as f32;
-        let rect = self.camera.screen_rect(b.rect, self.rect);
-        let accent = self.visual.selection.bg_fill;
-        let fg = self.visual.strong_text_color();
-        let cable = matches!(b.body, Endpoint::Cable { .. });
-        for (j, port) in b.ports.iter().enumerate() {
-            let e = port.endpoint;
-            let c = self.pos(b.center(j));
-            let row = Rect::from_center_size(c, vec2(rect.width(), ROW * s));
-            if !row.intersects(self.rect) {
-                continue;
-            }
-            let hover = self
-                .pointer
-                .is_some_and(|pt| row.expand2(vec2(6., 0.)).contains(pt));
-            let active = self.trace.contains(&e);
-            let radius = (s * 3.6).clamp(1., 8.);
-            if hover {
-                hit.port = Some(e);
-                hit.trace = None;
-            }
-            if active || hover {
-                p.rect_filled(
-                    row,
-                    1.,
-                    accent.gamma_multiply(if Some(e) == self.selected { 0.32 } else { 0.16 }),
-                );
-            } else if j % 2 == 1 {
-                p.rect_filled(row, 0., self.visual.faint_bg_color);
-            }
-            let color = port
-                .bands
-                .first()
-                .map(|[r, g, b]| Color32::from_rgb(*r, *g, *b))
-                .unwrap_or(tint);
-            if cable {
-                p.rect_filled(
-                    Rect::from_center_size(
-                        row.left_center() + vec2(14. * s, 0.),
-                        vec2(5., 15.) * s,
-                    ),
-                    1.,
-                    color,
-                );
-            }
-            label(
-                row.left_center() + vec2(if cable { 23. } else { 12. } * s, 0.),
-                &port.label,
-                12.5,
-                if active { accent } else { fg },
-            );
-            for pt in [row.left_center(), row.right_center()] {
-                self.p
-                    .circle(pt, radius, if hover { accent } else { color }, (1., fg));
-            }
-            hit.anchors.insert(
-                e,
-                if self.pointer.is_some_and(|pt| pt.x < c.x) {
-                    row.left_center()
-                } else {
-                    row.right_center()
-                },
-            );
         }
     }
 }

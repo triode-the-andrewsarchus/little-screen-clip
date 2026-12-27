@@ -127,7 +127,7 @@ impl WireEditor {
     }
 }
 
-fn compatible(from: Endpoint, to: Endpoint) -> bool {
+pub(super) fn compatible(from: Endpoint, to: Endpoint) -> bool {
     matches!(
         (from, to),
         (Endpoint::Pin { .. }, Endpoint::Cable { .. })

@@ -69,9 +69,13 @@ impl Item {
                 def.gender_labels.label(self.gender())
             );
         }
-        c.description
-            .clone()
-            .unwrap_or_else(|| format!("{} contacts", c.pins.len()))
+        c.description.clone().unwrap_or_else(|| {
+            if c.pins.len() == 1 {
+                "1 contact".into()
+            } else {
+                format!("{} contacts", c.pins.len())
+            }
+        })
     }
     pub fn cut(&self) -> Option<u64> {
         (self.mm != 0).then_some(u64::from(self.mm) + u64::from(self.slack))

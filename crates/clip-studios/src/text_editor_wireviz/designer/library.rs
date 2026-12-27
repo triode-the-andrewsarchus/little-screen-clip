@@ -90,7 +90,11 @@ fn reference(ui: &mut Ui, d: &mut Item) {
 fn connector_settings(ui: &mut Ui, d: &mut Item) {
     ui.label("Match cavity IDs to the part. Changing the profile keeps authored labels.");
     if let Some(def) = d.definition() {
-        ui.strong(def.name);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(60., 45.), Sense::hover());
+            faces::thumbnail(ui, rect, def, d.gender());
+            ui.strong(def.name);
+        });
         variants(ui, def, d);
         reference(ui, d);
     }

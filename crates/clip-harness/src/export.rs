@@ -190,7 +190,7 @@ fn component(out: &mut String, b: &Block) {
         let _ = write!(
             out,
             r##"<g transform="translate(0 {y})"><circle r="3.5" fill="{fill}" stroke="#435669"/><circle cx="{w}" r="3.5" fill="{fill}" stroke="#435669"/><text x="10" y="4" xml:space="preserve">{}</text></g>"##,
-            text(&p.label, 19)
+            text(&format!("{}   {}", p.id, p.label), 19)
         );
     }
     out.push_str("</g>");
