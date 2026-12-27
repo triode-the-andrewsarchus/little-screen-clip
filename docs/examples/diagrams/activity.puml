@@ -1,0 +1,13 @@
+@startuml
+title Review a change
+start
+:Open request;
+if (Checks pass?) then (yes)
+  :Request review;
+  :Merge change;
+else (no)
+  :Return diagnostics;
+endif
+:Notify author;
+stop
+@enduml
