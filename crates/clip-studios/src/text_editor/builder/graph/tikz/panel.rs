@@ -15,7 +15,7 @@ impl Form {
     pub fn read(s: &str, item: &Item) -> Self {
         Self {
             label: item.text(s).into(),
-            points: item.points.iter().map(Point::cm).collect(),
+            points: item.points.iter().map(Point::value).collect(),
             radius: item.radius.as_ref().map_or("", |r| &s[r.clone()]).into(),
             bend: item.options.bend(s),
         }
@@ -66,7 +66,7 @@ impl Picture {
     }
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
-        let before = self.tool;
+        let before = self.input.tool;
         ui.horizontal_wrapped(|ui| {
             for (tool, label) in [
                 (Tool::Select, "Select"),
@@ -83,29 +83,29 @@ impl Picture {
                     _ => self.end.is_some() && self.mapping.is_some(),
                 };
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.selectable_value(&mut self.tool, tool, label);
+                    ui.selectable_value(&mut self.input.tool, tool, label);
                 })
                 .response
                 .on_disabled_hover_text("Placement needs one TikZ picture with ordinary axes.");
             }
         });
-        if self.tool != before {
+        if self.input.tool != before {
             self.cancel();
             self.note = None;
             self.name.clear();
         }
-        if self.tool != Tool::Select {
+        if self.input.tool != Tool::Select {
             ui.horizontal_wrapped(|ui| {
-                if matches!(self.tool, Tool::Connect | Tool::Line | Tool::Curve) {
+                if matches!(self.input.tool, Tool::Connect | Tool::Line | Tool::Curve) {
                     self.new_arrow.choose(ui, "tikz_new_arrow");
                 }
-                if self.tool == Tool::Connect {
+                if self.input.tool == Tool::Connect {
                     self.new_route.choose(ui);
                 }
-                if self.tool == Tool::Node {
+                if self.input.tool == Tool::Node {
                     self.shape.choose(ui, "tikz_node_shape");
                 }
-                if matches!(self.tool, Tool::Node | Tool::Connect) {
+                if matches!(self.input.tool, Tool::Node | Tool::Connect) {
                     field(ui, &mut self.name, "Optional label", 174.);
                 }
                 ui.small(self.help());
@@ -114,10 +114,10 @@ impl Picture {
     }
 
     fn help(&self) -> &'static str {
-        match self.tool {
+        match self.input.tool {
             Tool::Select => "Select a shape or drag it to move",
             Tool::Node => "Click to place the node",
-            Tool::Connect if self.start.is_some() => "Choose the destination",
+            Tool::Connect if self.input.start.is_some() => "Choose the destination",
             Tool::Connect => "Drag between nodes or click each in turn",
             Tool::Circle => "Drag from the center to set the radius",
             Tool::Rectangle => "Drag between opposite corners",
@@ -149,7 +149,7 @@ impl Picture {
         }
         if next.is_some() {
             self.select(s, next);
-            self.tool = Tool::Select;
+            self.input.tool = Tool::Select;
         }
         ui.separator();
         ui.small("The canvas includes macro and loop output. Edit those definitions in Source.");
@@ -214,9 +214,9 @@ impl Picture {
                     )
                     .clicked()
             {
-                self.tool = Tool::Connect;
+                self.input.tool = Tool::Connect;
                 self.name.clear();
-                self.start = Some(i);
+                self.input.start = Some(i);
             }
             if let Some(range) = item.removable(s)
                 && ui

@@ -53,7 +53,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
 | Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Move, copy and resize boxes on a character grid, connect them and edit labels. Ditaa also has shape and color controls. |
-| Pikchr `.pikchr` | Select shapes in a simple pipeline, change their type and label, move them earlier or later, and append steps. |
+| Pikchr `.pikchr` | Place and resize shapes on the native drawing, reorder automatic flows and connect shapes with editable routes. |
 | RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
 | Bytefield `.bytefield` | Build the header one box at a time. Set the span and append before the payload, or select a field to rename or remove it. |
 | Symbolator `.symbolator.v`, `.symbolator.vhdl` | Add scalar or bus ports and change directions on simple inline Verilog or VHDL declarations. Check the HDL implementation separately. |
@@ -180,6 +180,32 @@ The grid highlights cells that would be replaced. **Overwrite** permits
 replacement for the active tool. Esc cancels a gesture. Use the zoom
 buttons to work on details and **Fit to view** to return to the drawing.
 The grid supports 256 columns and 128 rows. Expand tabs in Source first.
+
+## Draw on a Pikchr figure
+
+Open [the batch example](../examples/diagrams/batch.pikchr) in **Figure**.
+Click a shape or a path on the page, or select it in **Outline**.
+Double-click a label to edit it and press Enter. The line button
+takes you to the corresponding source statement.
+
+- Choose **Shape**, pick a symbol, enter a label and click the page.
+  Drag a shape to move it. Drag its square handle to resize about the
+  center, or enter dimensions in inches. **Snap** rounds to eighths of
+  an inch. Hold Shift to invert snapping.
+- Choose **Connect** and drag between shapes or click them in turn.
+  **Auto route** can detour around other shapes. **Straight** draws
+  a direct connection. A new link gives unnamed endpoints stable names.
+  Drag a straight named connection to add a bend. Drag circular handles
+  to change path points. **Line** draws between free points.
+- In [an automatic flow](../examples/diagrams/pipeline.pikchr), use
+  **Append**, **Earlier** or **Later** to keep automatic placement.
+  **Free layout** pins each step where it is and rewrites the arrows as
+  named connections. Moving a step or adding a free object does this in
+  the same edit. Undo restores the original flow.
+
+Use **Source** for macros, nested blocks and computed positions. Editing a
+literal point preserves its unit. A referenced object stays protected from
+removal until you remove the references.
 
 ## Draw on a TikZ figure
 

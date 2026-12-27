@@ -141,7 +141,7 @@ fn each_drawing_tool_uses_the_current_insertion_point() {
         Tool::Rectangle,
         Tool::Curve,
     ] {
-        pic.tool = tool;
+        pic.input.tool = tool;
         let draft = pic
             .place(NATIVE, &mut view, vec2(-4., 1.), vec2(-2., 2.))
             .unwrap();

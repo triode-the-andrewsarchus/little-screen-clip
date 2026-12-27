@@ -1,6 +1,7 @@
 //! Native TikZ/PGF/pgfplots, with resource loading denied in the engine itself.
 mod selection;
-pub use selection::{Mark, PREFIX};
+pub use super::figure::Mark;
+pub const PREFIX: &str = "graph-0-clip-tikz-";
 /// Shared xcolor reader, with no TeX evaluation or file access.
 pub use tikra::color;
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {

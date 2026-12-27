@@ -54,6 +54,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Structurizr, "Work stages", example!("stages.structurizr")),
     (Tikz, "Pipeline", example!("native-tikz.tikz")),
     (Pikchr, "Flow", example!("pipeline.pikchr")),
+    (Pikchr, "Batch", example!("batch.pikchr")),
     (Dbml, "Tables", example!("schema.dbml")),
     (Erd, "People", example!("people.er")),
     (Nwdiag, "Service", example!("service.nwdiag")),

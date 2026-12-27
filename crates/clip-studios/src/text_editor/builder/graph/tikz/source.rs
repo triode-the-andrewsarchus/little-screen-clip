@@ -43,58 +43,17 @@ impl Command {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Dimension {
-    value: f32,
-    number: Range<usize>,
-    unit: f32,
-}
-impl Dimension {
-    fn read(s: &str, range: Range<usize>) -> Option<Self> {
-        let whole = s.get(range.clone())?;
-        let text = whole.trim();
-        let start = range.start + (whole.len() - whole.trim_start().len());
-        let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-        let unit = match &text[digits.len()..] {
-            "" | "cm" => 1.,
-            "mm" => 0.1,
-            "in" => 2.54,
-            "pt" => 2.54 / 72.27,
-            "bp" => 2.54 / 72.,
-            _ => return None,
-        };
-        let digits = digits.trim_end();
-        let value = digits.parse::<f32>().ok()? * unit;
-        (value.abs() <= 1000.).then_some(Self {
-            value,
-            number: start..start + digits.len(),
-            unit,
-        })
-    }
-}
+use drawing::measure::Dimension;
+pub(super) use drawing::measure::Point;
 
-#[derive(Clone, Debug)]
-pub(super) struct Point {
-    x: Dimension,
-    y: Dimension,
-}
-impl Point {
-    pub fn read(s: &str, range: Range<usize>) -> Option<Self> {
-        let comma = s[range.clone()].find(',')? + range.start;
-        Some(Self {
-            x: Dimension::read(s, range.start..comma)?,
-            y: Dimension::read(s, comma + 1..range.end)?,
-        })
-    }
-    pub fn cm(&self) -> Vec2 {
-        vec2(self.x.value, self.y.value)
-    }
-    pub fn changes(&self, next: Vec2, edits: &mut Vec<(Range<usize>, String)>) {
-        for (dim, cm) in [(&self.x, next.x), (&self.y, next.y)] {
-            if (dim.value - cm).abs() > 0.00001 {
-                edits.push((dim.number.clone(), edit::decimal(cm / dim.unit)));
-            }
-        }
+fn cm(suffix: &str) -> Option<f32> {
+    match suffix {
+        "" | "cm" => Some(1.),
+        "mm" => Some(0.1),
+        "in" => Some(2.54),
+        "pt" => Some(2.54 / 72.27),
+        "bp" => Some(2.54 / 72.),
+        _ => None,
     }
 }
 
@@ -141,7 +100,7 @@ impl Item {
         let [point] = self.points.as_slice() else {
             return None;
         };
-        let cm = mapping.offset + point.cm() * mapping.scale;
+        let cm = mapping.offset + point.value() * mapping.scale;
         Some((cm * BOARD_UNITS).to_pos2())
     }
     pub fn name(&self) -> Option<&str> {
@@ -230,9 +189,9 @@ impl Item {
     fn part(&mut self, s: &str, prev: &str, part: &Token) {
         match part.kind {
             b'(' => {
-                if let Some(point) = Point::read(s, part.inner()) {
+                if let Some(point) = Point::read(s, part.inner(), cm) {
                     self.points.push(point);
-                } else if prev == "circle" && Dimension::read(s, part.inner()).is_some() {
+                } else if prev == "circle" && Dimension::read(s, part.inner(), cm).is_some() {
                     self.radius = Some(part.inner());
                 } else if let Some(r) = Reference::read(s, part.inner()) {
                     self.refs.push(r);
@@ -277,9 +236,9 @@ impl Mapping {
         let value = value.trim_matches(['{', '}']);
         if key == "shift" {
             let xy = value.strip_prefix('(')?.strip_suffix(')')?;
-            return Some(Point::read(xy, 0..xy.len())?.cm());
+            return Some(Point::read(xy, 0..xy.len(), cm)?.value());
         }
-        let v = Dimension::read(value, 0..value.len())?.value;
+        let v = Dimension::read(value, 0..value.len(), cm)?.value;
         Some(if key == "xshift" {
             vec2(v, 0.)
         } else {

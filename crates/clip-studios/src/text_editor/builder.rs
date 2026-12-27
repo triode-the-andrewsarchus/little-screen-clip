@@ -20,7 +20,7 @@ mod machine;
 mod mindmap;
 mod numbers;
 mod pie;
-mod pipeline;
+mod pikchr;
 mod ports;
 mod quadrant;
 mod schedule;
@@ -34,6 +34,7 @@ mod xy;
 #[derive(Default)]
 pub(super) struct Builder {
     revision: Option<Arc<str>>,
+    checked: Option<crate::diagram_preview::Pixels>,
     format: Option<Format>,
     reveal: Option<Range<usize>>,
     proposal: Option<validation::Proposal>,
@@ -53,7 +54,7 @@ pub(super) struct Builder {
 enum Design {
     Drawing(Box<dyn drawing::Surface>),
     Layout(layout::Book),
-    Pipeline(pipeline::Pipeline),
+    Pikchr(Box<pikchr::Figure>),
     Ports(ports::Ports),
     Schema(schema::Schema),
     Grid(ascii::Grid),
@@ -101,7 +102,7 @@ pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
     }
     Some(match format {
         Umlet | Drawio | Bpmn => "Layout canvas",
-        Pikchr => "Shape strip",
+        Pikchr => "Figure",
         Symbolator => "Ports",
         Goat | Ditaa | Svgbob => "Character canvas",
         Vega | VegaLite => "Chart designer",
@@ -127,7 +128,7 @@ impl Design {
                 schema::Schema::parse(format, source).map(Self::Schema)
             }
             Symbolator => ports::Ports::parse(source).map(Self::Ports),
-            Pikchr => pipeline::Pipeline::parse(source).map(Self::Pipeline),
+            Pikchr => pikchr::Figure::parse(source).map(Self::Pikchr),
             Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
             Goat | Ditaa | Svgbob => ascii::Grid::parse(format, source).map(Self::Grid),
             Vega | VegaLite => chart::Chart::parse(format, source).map(Self::Chart),
@@ -142,9 +143,11 @@ impl Design {
 impl Builder {
     pub fn suspend(&mut self) {
         self.parsing = None;
+        self.checked = None;
         self.tools.cancel();
         match &mut self.design {
             Some(Ok(Design::Drawing(data))) => data.cancel(),
+            Some(Ok(Design::Pikchr(data))) => data.cancel(),
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.cancel(),
             Some(Ok(Design::Chart(chart))) => chart.cancel(),
@@ -205,6 +208,7 @@ impl Builder {
                     }
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
+                Design::Pikchr(data) => Some(data.show(ui, source, palette, &mut self.view, frame)),
                 Design::Graph(graph) if !graph.sequence => {
                     Some(graph.surface(ui, source, palette, &mut self.view, frame))
                 }
@@ -242,7 +246,7 @@ impl Builder {
                     }
                     Some(Ok(Design::Schema(_) | Design::Drawing(_))) => unreachable!(),
                     Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
-                    Some(Ok(Design::Pipeline(data))) => data.show(ui, source, palette),
+                    Some(Ok(Design::Pikchr(_))) => unreachable!(),
                     Some(Ok(Design::Layout(_))) => unreachable!(),
                     Some(Ok(Design::Grid(_))) => unreachable!(),
                     Some(Ok(Design::Chart(chart))) => {
@@ -287,11 +291,7 @@ impl super::Editor {
         let builder = self.builder.get_or_insert_default();
         let source = builder.source;
         let native = builder.native(format);
-        let frame = if native {
-            preview.native_frame(ui, format, &self.text)
-        } else {
-            None
-        };
+        let frame = builder.native_frame(ui, preview, format, &self.text);
         if builder.busy() {
             ui.disable();
         }
@@ -340,8 +340,29 @@ impl super::Editor {
 }
 
 impl Builder {
+    fn native_frame(
+        &mut self,
+        ui: &mut Ui,
+        preview: &mut crate::diagram_preview::Preview,
+        format: Format,
+        source: &str,
+    ) -> Option<crate::diagram_preview::NativeFrame> {
+        if let Some(pixels) = self.checked.take()
+            && self.format == Some(format)
+            && self.revision.as_deref() == Some(source)
+        {
+            preview.accepted(ui.ctx(), format, source, pixels);
+        }
+        if self.native(format) {
+            preview.native_frame(ui, format, source)
+        } else {
+            None
+        }
+    }
     fn native(&self, format: Format) -> bool {
-        !self.source && format == Format::Tikz && !self.view.schematic && !self.view.matrix
+        !self.source
+            && (format == Format::Pikchr
+                || format == Format::Tikz && !self.view.schematic && !self.view.matrix)
     }
     fn layout(
         &mut self,
@@ -362,6 +383,7 @@ impl Builder {
                         | Format::D2
                         | Format::Blockdiag
                         | Format::Actdiag
+                        | Format::Pikchr
                         | Format::Tikz
                         | Format::Structurizr
                         | Format::Lini
@@ -389,6 +411,7 @@ impl Builder {
         let design = self.design.as_mut()?.as_mut().ok()?;
         let selection = match design {
             Design::Drawing(data) => data.selected(),
+            Design::Pikchr(data) => data.selection(),
             Design::Graph(g) => g.board.selected,
             Design::Schema(d) => d.board.selected,
             Design::Layout(plan) => plan.selected(),
@@ -413,6 +436,7 @@ impl Builder {
                 };
                 match design {
                     Design::Drawing(data) => data.properties(ui, &mut panel),
+                    Design::Pikchr(data) => data.properties(ui, &mut panel),
                     Design::Graph(g) => g.properties(ui, panel),
                     Design::Schema(d) => d.properties(ui, panel),
                     Design::Layout(plan) => plan.properties(ui, s, palette, panel.reveal),

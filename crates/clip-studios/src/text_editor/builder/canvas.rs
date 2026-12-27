@@ -22,6 +22,7 @@ pub(super) enum Shape {
     Diamond,
     Ellipse,
     Storage,
+    File,
     Actor,
     Component,
     Start,
@@ -135,7 +136,8 @@ pub(super) struct View {
     pub moving: bool,
     pub schematic: bool,
     camera: Camera,
-    manual: bool,
+    /// Keep the authored origin under the pointer after a direct manipulation.
+    pub manual: bool,
 }
 
 impl View {

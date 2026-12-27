@@ -58,7 +58,7 @@ Start with the header, then follow field widths across the rows. The gap represe
 
 ## Pikchr
 
-Follow the boxes and arrows from left to right. Compare each box label with the quoted text in the source. Changing a label or the order of elements lets you see how the layout follows the description.
+Follow the boxes and arrows from left to right. Double-click a box to change its label. Drag the middle box to pin the steps and keep both arrows attached. Try [placing shapes and routing links](../diagrams/diagram-editors-user.md#draw-on-a-pikchr-figure).
 
 ![Pikchr in Files](screen:viewer-drawings)
 

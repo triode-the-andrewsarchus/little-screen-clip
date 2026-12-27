@@ -1,18 +1,7 @@
 use super::*;
 use options::Setting;
 
-pub(super) fn decimal(n: f32) -> String {
-    if n.abs() < 0.00005 {
-        return "0".into();
-    }
-    format!("{n:.4}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
-}
-pub(super) fn coord(p: Vec2) -> String {
-    format!("({},{})", decimal(p.x), decimal(p.y))
-}
+pub(super) use drawing::plane::{coord, decimal};
 
 pub(super) fn literal(text: &str) -> bool {
     // A balanced inline formula is also a usable label. Leave arbitrary
@@ -42,7 +31,7 @@ impl Item {
             if only.is_some_and(|which| which != i) {
                 continue;
             }
-            let cm = point.cm() + delta;
+            let cm = point.value() + delta;
             if cm.abs().max_elem() > 1000. {
                 return None;
             }
@@ -141,7 +130,7 @@ impl Picture {
         let fill = "fill={rgb,255:red,208;green,235;blue,255}";
         let arrow = self.new_arrow.tikz();
         let style = format!("{color},{fill}");
-        Some(match self.tool {
+        Some(match self.input.tool {
             Tool::Node if literal(self.name.trim()) => {
                 let id = &self.new_id;
                 let name = if self.name.trim().is_empty() {
@@ -172,7 +161,7 @@ impl Picture {
     }
 
     pub fn place(&self, s: &str, view: &mut View, start: Vec2, end: Vec2) -> Option<String> {
-        if self.tool != Tool::Node && (end - start).length() < 0.03 {
+        if self.input.tool != Tool::Node && (end - start).length() < 0.03 {
             return None;
         }
         self.append(s, view, &self.object(start, end)?)

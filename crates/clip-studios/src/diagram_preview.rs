@@ -21,7 +21,7 @@ struct Artwork {
     vector: Option<Arc<clip_ui::vectors::svg::Scene>>,
     geometry: Option<Arc<clip_ui::vectors::svg::Geometry>>,
 }
-struct Pixels {
+pub(crate) struct Pixels {
     image: egui::ColorImage,
     warnings: Vec<String>,
     artwork: Artwork,
@@ -36,6 +36,25 @@ fn preview_aspect(size: egui::Vec2) -> Option<f32> {
 }
 
 impl Pixels {
+    pub(crate) fn render(
+        format: Format,
+        source: &str,
+        foreground: Option<[u8; 3]>,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let rendered = if let Some(color) = foreground {
+            little_clip_render::diagram::render_math(
+                source,
+                format == Format::Math,
+                color,
+                cancelled,
+            )?
+        } else {
+            little_clip_render::diagram::render(format, source, cancelled)?
+        };
+        Pixels::from_rendered(rendered, format)
+    }
+
     // Both derived representations share one bounded preparation job. The UI
     // only receives ready pixels/geometry, never a decoder or source resolver.
     fn from_rendered(
@@ -58,6 +77,11 @@ impl Pixels {
                 geometry = match format {
                     Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
                     Format::Mermaid => Some(Geometry::from_tree(tree, "graph-0-clip-mermaid-")),
+                    Format::Pikchr => Some(Geometry::with_traces(
+                        tree,
+                        clip_diagrams::diagram::pikchr::PREFIX,
+                        "clip-pikchr-object_",
+                    )),
                     Format::Tikz => Some(Geometry::with_traces(
                         tree,
                         clip_diagrams::diagram::tikz::PREFIX,
@@ -236,36 +260,48 @@ impl Preview {
         self.stale = true;
     }
 
+    /// Use the checked result of a graphical edit without another debounce or render.
+    pub(crate) fn accepted(
+        &mut self,
+        ctx: &egui::Context,
+        format: Format,
+        source: &str,
+        pixels: Pixels,
+    ) {
+        self.update_source(format, source, None);
+        self.pending = None;
+        self.due = None;
+        self.publish(ctx, pixels);
+    }
+
+    fn publish(&mut self, ctx: &egui::Context, pixels: Pixels) {
+        let raster_size = egui::vec2(pixels.image.size[0] as f32, pixels.image.size[1] as f32);
+        let Some(raster_aspect) = preview_aspect(raster_size) else {
+            self.error = Some("Diagram preview has invalid raster dimensions.".into());
+            return;
+        };
+        self.warnings = pixels.warnings;
+        self.artwork = pixels.artwork;
+        self.prepared_at = Some(Instant::now());
+        self.aspect = Some(
+            self.artwork
+                .vector
+                .as_ref()
+                .and_then(|scene| preview_aspect(scene.size()))
+                .unwrap_or(raster_aspect),
+        );
+        self.texture =
+            Some(ctx.load_texture("native diagram", pixels.image, egui::TextureOptions::LINEAR));
+        self.error = None;
+        self.stale = false;
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(result) = self.pending.as_ref().and_then(Task::poll) {
             self.pending = None;
             ctx.request_repaint();
             match result {
-                Ok(Ok(pixels)) => {
-                    let raster_size =
-                        egui::vec2(pixels.image.size[0] as f32, pixels.image.size[1] as f32);
-                    let Some(raster_aspect) = preview_aspect(raster_size) else {
-                        self.error = Some("Diagram preview has invalid raster dimensions.".into());
-                        return;
-                    };
-                    self.warnings = pixels.warnings;
-                    self.artwork = pixels.artwork;
-                    self.prepared_at = Some(Instant::now());
-                    self.aspect = Some(
-                        self.artwork
-                            .vector
-                            .as_ref()
-                            .and_then(|scene| preview_aspect(scene.size()))
-                            .unwrap_or(raster_aspect),
-                    );
-                    self.texture = Some(ctx.load_texture(
-                        "native diagram",
-                        pixels.image,
-                        egui::TextureOptions::LINEAR,
-                    ));
-                    self.error = None;
-                    self.stale = false;
-                }
+                Ok(Ok(pixels)) => self.publish(ctx, pixels),
                 Ok(Err(error)) => self.error = Some(error),
                 Err(little_clip_core::JobError::QueueFull) => {
                     self.due = Some(Instant::now() + Duration::from_millis(250));
@@ -301,19 +337,7 @@ impl Preview {
             self.pending = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(10),
-                move |cancelled| {
-                    let rendered = if let Some(color) = foreground {
-                        little_clip_render::diagram::render_math(
-                            &source,
-                            format == Format::Math,
-                            color,
-                            cancelled,
-                        )?
-                    } else {
-                        little_clip_render::diagram::render(format, &source, cancelled)?
-                    };
-                    Pixels::from_rendered(rendered, format)
-                },
+                move |cancelled| Pixels::render(format, &source, foreground, cancelled),
             ));
         }
         if self.pending.is_some() || self.due.is_some() {
@@ -432,7 +456,7 @@ impl Preview {
         let texture = self.texture.as_ref()?;
         let layout = match format {
             Format::Excalidraw => self.artwork.drawing?,
-            Format::Wireviz | Format::Mermaid | Format::Tikz => {
+            Format::Wireviz | Format::Mermaid | Format::Tikz | Format::Pikchr => {
                 let size = self
                     .artwork
                     .geometry

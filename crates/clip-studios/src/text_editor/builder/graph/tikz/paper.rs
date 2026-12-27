@@ -2,9 +2,8 @@ use super::*;
 use egui::{PointerButton::Primary, Response};
 
 mod feedback;
-mod plane;
 mod route;
-use plane::Plane;
+use drawing::plane::{Element, Plane, Sheet};
 pub(super) use route::Route;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,72 +29,26 @@ impl Picture {
         view: &mut View,
         frame: Option<&NativeFrame>,
     ) -> Option<String> {
-        if let Some(i) = view.take_index(self.items.len()) {
-            self.select(s, Some(i));
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.cancel();
-            self.tool = Tool::Select;
-        }
-        self.ink = clip_ui::ui_ext::trace_ink(Color32::WHITE, crate::hex_to_c32(&p.harmonies.base));
         self.toolbar(ui);
         ui.add_space(4.);
-        let height = drawing::height(ui, view);
-        let (r, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
-        let paint = ui.painter_at(r);
-        paint.rect_filled(r, 4., Color32::WHITE);
-        let Some(frame) = frame else {
-            self.cancel();
-            paint.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                "Preparing figure…",
-                FontId::proportional(15.),
-                Color32::DARK_GRAY,
-            );
-            return None;
-        };
-        let Some(plane) = Plane::prepare(frame, &self.items, view, ui, &response) else {
-            self.cancel();
-            let image = frame.layout;
-            view.update(ui, &response, image, 5.);
-            let _ = frame.paint(
-                ui,
-                r,
-                view.image(image, r),
-                Default::default(),
-                Color32::WHITE,
-            );
-            crate::diagram_preview::paint_updating_badge(
-                &paint,
-                ui,
-                r,
-                !frame.fresh,
-                "Updating figure…",
-                "tikz_updating",
-                p,
-            );
-            if frame.fresh {
-                ui.small("No selectable objects found. Use Nodes or Source for this picture.");
-            }
-            return None;
-        };
-        let snap = view.snap ^ ui.input(|i| i.modifiers.shift);
-        let here = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos())
-            .filter(|pt| r.contains(*pt));
-        let hit = here.and_then(|pt| plane.pick(&self.items, pt));
+        let Sheet {
+            plane,
+            response,
+            paint,
+            focus,
+            snap,
+            pointer: here,
+        } = self.input.open(ui, view, p, &self.items, frame)?;
+        if let Some(i) = focus {
+            self.select(s, Some(i));
+        }
+        let hit = here.and_then(|pt| plane.pick(pt));
         let draft = self.interact(ui, s, view, &plane, &response, snap);
-        if self.drag == Some(Drag::Pan) {
+        if draft.is_some() && self.input.tool != Tool::Connect {
+            view.manual = true;
+        }
+        if self.input.drag == Some(Drag::Pan) {
             view.pan(response.drag_delta());
-        }
-        if view.snap || self.items.is_empty() {
-            plane.grid(&paint, r);
-        }
-        if let Some(error) = frame.paint(ui, r, plane.image, Default::default(), Color32::WHITE) {
-            self.note = Some(error);
         }
         self.highlight(&plane, &paint, hit);
         if let Some(pt) = here {
@@ -119,9 +72,9 @@ impl Picture {
             if !response.rect.contains(pt) {
                 return None;
             }
-            let i = plane.pick(&self.items, pt);
+            let i = plane.pick(pt);
             let clicked = response.clicked_by(Primary);
-            match self.tool {
+            match self.input.tool {
                 Tool::Select => self.press(s, plane, i, pt, clicked),
                 Tool::Connect => {
                     let Some(i) = i.filter(|&j| self.items[j].name().is_some()) else {
@@ -129,25 +82,25 @@ impl Picture {
                         return None;
                     };
                     self.note = None;
-                    if let Some(from) = self.start.take() {
+                    if let Some(from) = self.input.start.take() {
                         return self.connect(s, view, from, i, self.angle(s, plane, from, i)?);
                     }
-                    self.start = Some(i);
+                    self.input.start = Some(i);
                     if !clicked {
-                        self.drag = Some(Drag::Join(i));
+                        self.input.drag = Some(Drag::Join(i));
                     }
                 }
                 Tool::Node => {
                     let p = plane.cm(pt, self.mapping?, snap);
                     return self.place(s, view, p, p);
                 }
-                _ if !clicked => self.drag = Some(Drag::Draw(pt)),
+                _ if !clicked => self.input.drag = Some(Drag::Draw(pt)),
                 _ => {}
             }
         }
         if response.drag_stopped_by(Primary) {
-            let drag = self.drag.take()?;
-            self.start = None;
+            let drag = self.input.drag.take()?;
+            self.input.start = None;
             let pt = response
                 .interact_pointer_pos()
                 .filter(|p| response.rect.contains(*p))?;
@@ -164,7 +117,7 @@ impl Picture {
                 .iter()
                 .position(|p| pt.distance(*p) <= 10.)
         {
-            self.drag = Some(Drag::Move(i, pt, Some(handle)));
+            self.input.drag = Some(Drag::Move(i, pt, Some(handle)));
             return;
         }
         self.select(s, hit);
@@ -172,14 +125,14 @@ impl Picture {
             return;
         }
         let Some(i) = hit else {
-            self.drag = Some(Drag::Pan);
+            self.input.drag = Some(Drag::Pan);
             return;
         };
         let item = &self.items[i];
         if item.mapping.is_some() && !item.points.is_empty() {
-            self.drag = Some(Drag::Move(i, pt, None));
+            self.input.drag = Some(Drag::Move(i, pt, None));
         } else if item.kind == Command::Connect && item.route.is_some() {
-            self.drag = Some(Drag::Bend(i));
+            self.input.drag = Some(Drag::Bend(i));
         } else {
             self.note = Some(
                 "This placement uses a relative or computed position. Edit it in Source.".into(),
@@ -208,7 +161,7 @@ impl Picture {
                 )
             }
             Drag::Join(from) => {
-                let to = plane.pick(&self.items, pt)?;
+                let to = plane.pick(pt)?;
                 self.connect(s, view, from, to, self.angle(s, plane, from, to)?)
             }
             Drag::Move(i, start, part) => {
@@ -225,5 +178,37 @@ impl Picture {
                 Some(next)
             }
         }
+    }
+}
+
+impl Element for Item {
+    const GRID: f32 = 0.25;
+    const UNITS: f32 = 72. / 2.54;
+    fn span(&self) -> &Range<usize> {
+        &self.range
+    }
+    fn trace(&self) -> bool {
+        self.kind != Command::Node
+    }
+}
+impl Plane<'_> {
+    fn cm(&self, pos: Pos2, mapping: Mapping, snap: bool) -> Vec2 {
+        let delta = ((pos - self.origin) / self.unit - mapping.offset) / mapping.scale;
+        snap_cm(delta, snap)
+    }
+    fn screen(&self, p: Vec2, mapping: Mapping) -> Pos2 {
+        self.origin + (mapping.offset + p * mapping.scale) * self.unit
+    }
+    fn handles(&self, item: &Item) -> Vec<Pos2> {
+        let Some(mapping) = item.mapping else {
+            return Vec::new();
+        };
+        if item.points.len() < 2 {
+            return Vec::new();
+        }
+        item.points
+            .iter()
+            .map(|q| self.screen(q.value(), mapping))
+            .collect()
     }
 }

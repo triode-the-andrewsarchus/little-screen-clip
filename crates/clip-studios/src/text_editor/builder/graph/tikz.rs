@@ -15,7 +15,6 @@ mod source;
 #[cfg(test)]
 mod tests;
 use options::Options;
-use paper::Drag;
 pub(super) use source::parse;
 use source::{Command, Item, Mapping, Point};
 
@@ -37,10 +36,7 @@ pub(super) struct Picture {
     end: Option<usize>,
     mapping: Option<Mapping>,
     selected: Option<usize>,
-    tool: Tool,
-    ink: Color32,
-    drag: Option<Drag>,
-    start: Option<usize>,
+    input: drawing::plane::Interaction<Tool, paper::Drag>,
     name: String,
     form: panel::Form,
     note: Option<String>,
@@ -53,8 +49,8 @@ pub(super) struct Picture {
 
 impl Picture {
     pub(super) fn cancel(&mut self) {
-        self.start = None;
-        self.drag = None;
+        self.input.cancel();
+        self.note = None;
     }
     fn select(&mut self, s: &str, index: Option<usize>) {
         self.selected = index;
@@ -62,7 +58,7 @@ impl Picture {
         if let Some(i) = index {
             self.form = panel::Form::read(s, &self.items[i]);
         }
-        self.start = None;
+        self.input.start = None;
         self.note = None;
     }
     pub(super) fn pick(&self) -> Option<Pick> {

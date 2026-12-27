@@ -1,11 +1,17 @@
 //! Re-index edits which can invalidate a structural model before publishing
 //! the draft. The text session owns Save, Undo and cancellation on replacement.
 use super::*;
-use crate::diagram_preview::GraphicalUpdate;
+use crate::diagram_preview::{GraphicalUpdate, Pixels};
 use std::time::Instant;
 
 type IndexTask = Task<Result<Design, String>>;
-type EditTask = Task<Result<(Design, Arc<str>), String>>;
+type EditTask = Task<Result<Checked, String>>;
+
+struct Checked {
+    model: Design,
+    draft: Arc<str>,
+    pixels: Option<Pixels>,
+}
 
 pub(super) struct Proposal {
     format: Format,
@@ -29,7 +35,7 @@ impl Proposal {
             Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(3),
-                move |_| {
+                move |cancelled| {
                     let source = match &region {
                         Some(part) => part.install(&original, &draft)?,
                         None => draft,
@@ -38,7 +44,14 @@ impl Proposal {
                     if let (Some(part), Design::Layout(book)) = (region, &mut model) {
                         part.verify(book)?;
                     }
-                    Ok((model, source))
+                    let pixels = matches!(format, Format::Tikz | Format::Pikchr)
+                        .then(|| Pixels::render(format, &source, None, cancelled))
+                        .transpose()?;
+                    Ok(Checked {
+                        model,
+                        draft: source,
+                        pixels,
+                    })
                 },
             )
         });
@@ -59,7 +72,7 @@ impl Builder {
     /// Structured editors reparse a proposal off the UI thread before
     /// it can replace the current document or enter the undo history.
     pub(super) fn needs_validation(&self, format: Format) -> bool {
-        matches!(format, Format::D2 | Format::Tikz)
+        matches!(format, Format::D2 | Format::Tikz | Format::Pikchr)
             || matches!(
                 self.design,
                 Some(Ok(Design::Drawing(_)
@@ -113,7 +126,11 @@ impl Builder {
         }
         let result = proposal.job.as_ref().and_then(Task::poll);
         let error = match result {
-            Some(Ok(Ok((mut model, draft)))) => {
+            Some(Ok(Ok(Checked {
+                mut model,
+                draft,
+                pixels,
+            }))) => {
                 if let (Design::Layout(next), Some(Ok(Design::Layout(previous)))) =
                     (&mut model, &self.design)
                 {
@@ -121,6 +138,7 @@ impl Builder {
                 }
                 self.view.field_focus = proposal.focus;
                 self.view.focus = proposal.focus_id;
+                self.checked = pixels;
                 self.revision = Some(draft.clone());
                 self.parsing = None;
                 self.design = Some(Ok(model));

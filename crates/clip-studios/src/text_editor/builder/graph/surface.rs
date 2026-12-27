@@ -497,18 +497,7 @@ impl Graph {
     }
 }
 
-pub(super) fn paint_picker(
-    ui: &mut Ui,
-    label: &str,
-    current: &str,
-    colors: &[&str],
-) -> Option<String> {
-    ui.horizontal(|ui| {
-        ui.add_sized([48., 27.], egui::Label::new(label));
-        clip_ui::ui_ext::swatches(ui, current, colors)
-    })
-    .inner
-}
+pub(super) use drawing::paint_picker;
 
 impl Properties {
     pub(super) fn stroke_picker(&self, ui: &mut Ui, s: &str, label: &str) -> Option<String> {

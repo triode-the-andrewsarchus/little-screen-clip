@@ -11,8 +11,8 @@ The design view indexes one immutable revision on the bounded background
 queue. A revision change drops the task and the index together. The controls
 become available after the replacement arrives. Hiding a session cancels
 pending indexing. The preview uses its existing worker, debounce and stale
-image handling independently. Only Mermaid flowchart picks need current
-rendered geometry. A stale picture never supplies node coordinates for an
+image handling independently. Mermaid flowcharts, TikZ and Pikchr use current
+rendered geometry for picking. A stale picture never supplies node coordinates for an
 edit.
 
 For statement-oriented formats, the index records the trimmed token offset
@@ -144,6 +144,29 @@ label fallback viewports. Approximate text metrics can otherwise cut the
 edges of the bundled glyphs after outlining. Standalone SVG crops and
 explicit clip paths still apply.
 
+## Pikchr selection and placement
+
+The desktop index lexes a bounded, flat revision without expanding macros.
+It records class-token byte spans, literal operands and references. The
+disposable native renderer maps the same spans to SVG groups in layer
+order. It uses the pinned engine's per-object diagnostic boundaries and
+a final invisible origin marker. The marker and all diagnostic output
+are stripped before SVG parsing. Only numeric spans, sizes, centers, paint
+order and the view transform reach the picker. Unmatched groups, nested
+blocks and user-defined debug output retain the ordinary render path.
+
+TikZ and Pikchr use the same plane, trace picking, camera, unit-preserving
+literal edits and background validation. The proposal worker renders the
+draft and prepares its display data. The session accepts it only if the
+original revision still matches. The next matching view consumes that
+result directly. Undo or navigation can discard the prepared frame.
+
+Implicit chains remain automatic until placement. Pinning records the
+rendered centers, allocates unused names and places the links after all
+endpoints. A new indirect connection uses literal waypoints between named
+ends. Tests compare the annotated and ordinary PNGs and check the saved
+operands after moving, resizing, rerouting and reversing paths.
+
 ## TikZ selection and placement
 
 Within the builder source budget Tikra emits parts. The diagram adapter
@@ -175,5 +198,6 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
+  `pikchr`, `pikchr-link`, `pikchr-label`,
   `tikz`, `tikz-move`, `tikz-curve`, `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid`, `grid-label`, `grid-copy`, `grid-arrow`, `goat`, `ditaa` and `rack`. Each exercises a complete
   gesture in the desktop host.

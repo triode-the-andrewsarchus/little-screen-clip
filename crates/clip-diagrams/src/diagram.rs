@@ -15,6 +15,7 @@ mod ditaa;
 mod erd;
 mod excalidraw;
 pub use excalidraw::measure_text as measure_drawing_text;
+pub mod figure;
 mod fonts;
 mod goat;
 mod graphviz;
@@ -31,6 +32,7 @@ mod math;
 mod mermaid;
 pub use mermaid::source as mermaid_source;
 mod nomnoml;
+pub mod pikchr;
 mod plantuml;
 mod python;
 mod script;
@@ -220,17 +222,7 @@ fn render_inline(
         Format::Graphviz => graphviz::svg(source)?,
         Format::Lini => lini::svg(source)?,
         Format::Mermaid => mermaid::svg(source)?,
-        Format::Pikchr => (
-            pikchr_rs::pikchr(
-                source,
-                pikchr_rs::PikchrFlags {
-                    plaintext_errors: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(|error| error.to_string())?,
-            Vec::new(),
-        ),
+        Format::Pikchr => (pikchr::svg(source)?, Vec::new()),
         Format::Svgbob => {
             if source.lines().count() > 128 || source.lines().any(|line| line.chars().count() > 256)
             {

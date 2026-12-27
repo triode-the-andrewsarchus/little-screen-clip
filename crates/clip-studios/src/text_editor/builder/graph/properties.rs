@@ -198,6 +198,7 @@ fn shape(item: &Node, s: &str) -> Shape {
         "diamond" => Shape::Diamond,
         "oval" | "ellipse" | "circle" => Shape::Ellipse,
         "cylinder" | "database" => Shape::Storage,
+        "note" | "document" | "file" => Shape::File,
         "roundedbox" | "ovalbox" | "stadium" => Shape::Round,
         "person" => Shape::Actor,
         _ => Shape::Box,

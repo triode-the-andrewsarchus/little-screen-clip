@@ -3,45 +3,6 @@
 //! and accessible descriptions are never part of an editor identifier.
 use std::ops::Range;
 
-pub const PREFIX: &str = "graph-0-clip-tikz-";
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Mark {
-    Statement(Range<usize>),
-    /// TeX (0,0) relative to the raw view box, and width, in PostScript points.
-    Plane {
-        zero: [f32; 2],
-        width: f32,
-    },
-}
-
-impl Mark {
-    pub fn read(id: &str) -> Option<Self> {
-        let mut fields = id.strip_prefix(PREFIX)?.split('_');
-        // Both marks have exactly three numeric fields. The final one
-        // disambiguates multiple drawable parts of a single statement.
-        let (Some(kind), Some(a), Some(b), Some(c), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            return None;
-        };
-        match kind {
-            "plane" => Some(Self::Plane {
-                zero: [a.parse().ok()?, b.parse().ok()?],
-                width: c.parse().ok()?,
-            }),
-            "part" if c.bytes().all(|d| d.is_ascii_digit()) => {
-                Some(Self::Statement(a.parse().ok()?..b.parse().ok()?))
-            }
-            _ => None,
-        }
-    }
-}
-
 // Tikra reports one-based Unicode line and column numbers, inclusive.
 // Record both indices once per document, even for many parts on one line.
 struct Positions {

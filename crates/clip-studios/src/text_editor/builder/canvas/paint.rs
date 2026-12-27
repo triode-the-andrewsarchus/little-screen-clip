@@ -166,87 +166,7 @@ impl Scene<'_> {
         }
     }
     pub fn body(&self, r: Rect, shape: Shape, color: Color32, stroke: Stroke) {
-        let scale = self.scale();
-        match shape {
-            Shape::Diamond => {
-                self.paint.add(egui::Shape::convex_polygon(
-                    vec![
-                        r.center_top(),
-                        r.right_center(),
-                        r.center_bottom(),
-                        r.left_center(),
-                    ],
-                    color,
-                    stroke,
-                ));
-            }
-            Shape::Ellipse => {
-                self.paint.add(egui::Shape::ellipse_filled(
-                    r.center(),
-                    r.size() * 0.5,
-                    color,
-                ));
-                self.paint.add(egui::Shape::ellipse_stroke(
-                    r.center(),
-                    r.size() * 0.5,
-                    stroke,
-                ));
-            }
-            Shape::Storage => {
-                let delta = vec2(0., (9. * scale).min(r.height() * 0.24));
-                let radius = vec2(r.width() * 0.5, delta.y);
-                let top = r.center_top() + delta;
-                let base = r.center_bottom() - delta;
-                self.paint
-                    .add(egui::Shape::ellipse_filled(base, radius, color));
-                self.paint
-                    .add(egui::Shape::ellipse_stroke(base, radius, stroke));
-                self.paint.rect_filled(r.shrink2(delta), 0., color);
-                for x in [r.left(), r.right()] {
-                    self.paint
-                        .line_segment([pos2(x, top.y), pos2(x, base.y)], stroke);
-                }
-                self.paint
-                    .add(egui::Shape::ellipse_filled(top, radius, color));
-                self.paint
-                    .add(egui::Shape::ellipse_stroke(top, radius, stroke));
-            }
-            _ => {
-                let radius = if shape == Shape::Round {
-                    r.height() * 0.5
-                } else {
-                    6. * scale
-                };
-                self.paint
-                    .rect(r, radius, color, stroke, StrokeKind::Inside);
-                if shape == Shape::Component {
-                    let at = r.left_center() + vec2(19., 0.) * scale;
-                    let body = Rect::from_center_size(at, vec2(14., 19.) * scale);
-                    self.paint.rect_stroke(body, 1., stroke, StrokeKind::Inside);
-                    for y in [-4.5, 4.5] {
-                        let tab = Rect::from_center_size(
-                            body.left_center() + vec2(0., y) * scale,
-                            vec2(7., 5.) * scale,
-                        );
-                        self.paint.rect(tab, 1., color, stroke, StrokeKind::Inside);
-                    }
-                }
-                if shape == Shape::Actor {
-                    let center = r.left_center() + vec2(19., 0.) * scale;
-                    self.paint
-                        .circle_stroke(center - vec2(0., 6.) * scale, 5. * scale, stroke);
-                    self.paint.add(egui::Shape::line(
-                        vec![
-                            center + vec2(-9., 10.) * scale,
-                            center + vec2(-6., 3.) * scale,
-                            center + vec2(6., 3.) * scale,
-                            center + vec2(9., 10.) * scale,
-                        ],
-                        stroke,
-                    ));
-                }
-            }
-        }
+        shape.paint(&self.paint, r, color, stroke, self.scale());
     }
     fn table(&self, card: &Card, r: Rect, fg: Color32) {
         let scale = self.scale();
@@ -567,5 +487,95 @@ impl Board {
             Stroke::new(1.5, scene.colors.accent),
             StrokeKind::Inside,
         );
+    }
+}
+
+impl Shape {
+    pub fn paint(self, paint: &egui::Painter, r: Rect, color: Color32, stroke: Stroke, scale: f32) {
+        match self {
+            Shape::Diamond => {
+                paint.add(egui::Shape::convex_polygon(
+                    vec![
+                        r.center_top(),
+                        r.right_center(),
+                        r.center_bottom(),
+                        r.left_center(),
+                    ],
+                    color,
+                    stroke,
+                ));
+            }
+            Shape::Ellipse => {
+                paint.add(egui::Shape::ellipse_filled(
+                    r.center(),
+                    r.size() * 0.5,
+                    color,
+                ));
+                paint.add(egui::Shape::ellipse_stroke(
+                    r.center(),
+                    r.size() * 0.5,
+                    stroke,
+                ));
+            }
+            Shape::File => {
+                let corner = r.right_top();
+                let fold = r.size().min_elem() * 0.30;
+                let a = corner - vec2(fold, 0.);
+                let b = corner + vec2(0., fold);
+                paint.add(egui::Shape::convex_polygon(
+                    vec![r.left_top(), a, b, r.right_bottom(), r.left_bottom()],
+                    color,
+                    stroke,
+                ));
+                paint.add(egui::Shape::line(vec![a, pos2(a.x, b.y), b], stroke));
+            }
+            Shape::Storage => {
+                let delta = vec2(0., (9. * scale).min(r.height() * 0.24));
+                let radius = vec2(r.width() * 0.5, delta.y);
+                let top = r.center_top() + delta;
+                let base = r.center_bottom() - delta;
+                paint.add(egui::Shape::ellipse_filled(base, radius, color));
+                paint.add(egui::Shape::ellipse_stroke(base, radius, stroke));
+                paint.rect_filled(r.shrink2(delta), 0., color);
+                for x in [r.left(), r.right()] {
+                    paint.line_segment([pos2(x, top.y), pos2(x, base.y)], stroke);
+                }
+                paint.add(egui::Shape::ellipse_filled(top, radius, color));
+                paint.add(egui::Shape::ellipse_stroke(top, radius, stroke));
+            }
+            _ => {
+                let radius = if self == Shape::Round {
+                    r.height() * 0.5
+                } else {
+                    6. * scale
+                };
+                paint.rect(r, radius, color, stroke, StrokeKind::Inside);
+                if self == Shape::Component {
+                    let at = r.left_center() + vec2(19., 0.) * scale;
+                    let body = Rect::from_center_size(at, vec2(14., 19.) * scale);
+                    paint.rect_stroke(body, 1., stroke, StrokeKind::Inside);
+                    for y in [-4.5, 4.5] {
+                        let tab = Rect::from_center_size(
+                            body.left_center() + vec2(0., y) * scale,
+                            vec2(7., 5.) * scale,
+                        );
+                        paint.rect(tab, 1., color, stroke, StrokeKind::Inside);
+                    }
+                }
+                if self == Shape::Actor {
+                    let center = r.left_center() + vec2(19., 0.) * scale;
+                    paint.circle_stroke(center - vec2(0., 6.) * scale, 5. * scale, stroke);
+                    paint.add(egui::Shape::line(
+                        vec![
+                            center + vec2(-9., 10.) * scale,
+                            center + vec2(-6., 3.) * scale,
+                            center + vec2(6., 3.) * scale,
+                            center + vec2(9., 10.) * scale,
+                        ],
+                        stroke,
+                    ));
+                }
+            }
+        }
     }
 }

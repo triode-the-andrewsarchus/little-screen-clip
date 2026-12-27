@@ -15,6 +15,36 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def pinned_flow(y):
+    return (b'Step1: box "Source" at (0,0); Step2: box "Native renderer" at (1.25,' + y +
+            b'); Step3: box "Preview" at (2.5,0)\n'
+            b'arrow from Step1 to Step2 chop\narrow from Step2 to Step3 chop\n')
+
+
+def pikchr(session, _):
+    session.observe("flow", ["Free layout", "Append"])
+    session.click(402, 202)
+    drag(session, (463, 480), (463, 325))
+    return pinned_flow(b"0.75")
+
+
+def pikchr_link(session, _):
+    session.observe("flow", ["Free layout", "Append"])
+    session.click(266, 201)
+    session.observe("link", ["Link shapes", "Straight"])
+    drag(session, (206, 480), (718, 480))
+    return pinned_flow(b"0") + b"arrow from Step1 to (0,0.65) then to (2.5,0.65) then to Step3 chop\n"
+
+
+def pikchr_label(session, source):
+    session.observe("flow", ["Outline", "Queue"])
+    session.click(750, 416)
+    session.observe("report", ["Fit label", "Report box"])
+    replace_field(session, 872, 229, "Publish")
+    session.key("Return")
+    return source.replace(b'"Report"', b'"Publish"')
+
+
 def tikz(session, source):
     session.observe("figure", ["Drag to move or bend"])
     session.click(205, 239)
@@ -279,6 +309,9 @@ def rack(session, source):
 
 
 CASES = {
+    "pikchr": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr),
+    "pikchr-link": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr_link),
+    "pikchr-label": ("batch.pikchr", ["Wide canvas", "Connect"], pikchr_label),
     "tikz": ("native-tikz.tikz", ["Matrix", "Curve"], tikz),
     "tikz-move": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_move),
     "tikz-curve": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_curve),

@@ -3,6 +3,8 @@
 //! and a requested focus survive successful validation of an edit.
 use super::*;
 use canvas::{Pick, View};
+pub(super) mod measure;
+pub(super) mod plane;
 mod title;
 pub(super) use title::Title;
 
@@ -168,4 +170,17 @@ pub(super) fn move_lines(
     }
     let rest = replace(s, span, "");
     Ok(insert(&rest, at, body.trim_end_matches(['\r', '\n'])))
+}
+
+pub(super) fn paint_picker(
+    ui: &mut Ui,
+    label: &str,
+    current: &str,
+    colors: &[&str],
+) -> Option<String> {
+    ui.horizontal(|ui| {
+        ui.add_sized([48., 27.], egui::Label::new(label));
+        clip_ui::ui_ext::swatches(ui, current, colors)
+    })
+    .inner
 }
