@@ -15,6 +15,21 @@ from file_manager_acceptance import (
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
 
 
+def schedule(session, source):
+    # Move a fixed start. Two successor bars move with it. The authored
+    # dependency rules and the parallel task keep their original tokens.
+    drag(session, (352, 372), (439, 372))
+    return source.replace(b"2026-08-01", b"2026-08-03", 1)
+
+
+def states(session, source):
+    # The drag must take keyboard focus away from the event field so that
+    # Ctrl+Z reverts the transition in one step.
+    replace_field(session, 284, 242, "Cancel")
+    drag(session, (475, 648), (475, 416))
+    return source + b"    Paused --> Idle : Cancel\n"
+
+
 def chart(session, source):
     session.click(191, 206)
     session.observe("records", ["Inline data", "latency"])
@@ -95,6 +110,8 @@ def rack(session, source):
 
 
 CASES = {
+    "schedule": ("build.mermaid", ["Schedule", "Draw a task"], schedule),
+    "states": ("recorder.mermaid", ["Choice", "New transition"], states),
     "chart": ("native-vega-lite.vl.json", ["Style", "latency"], chart),
     "channel": ("native-vega-lite.vl.json", ["Fields", "Channels"], channel),
     "scale": ("native-vega.vega.json", ["Fields", "Channels"], scale),

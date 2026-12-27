@@ -12,10 +12,13 @@ mod ascii;
 mod canvas;
 mod chart;
 use egui::Vec2;
+mod drawing;
 mod graph;
 mod layout;
+mod machine;
 mod pipeline;
 mod ports;
+mod schedule;
 mod schema;
 mod slots;
 pub(super) mod starters;
@@ -41,6 +44,7 @@ pub(super) struct Builder {
 }
 
 enum Design {
+    Drawing(Box<dyn drawing::Surface>),
     Layout(layout::Book),
     Pipeline(pipeline::Pipeline),
     Ports(ports::Ports),
@@ -78,6 +82,9 @@ fn sequence(format: Format, source: &str) -> bool {
 
 pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
     use Format::*;
+    if let Some(kind) = drawing::kind(format, source) {
+        return Some(kind.title);
+    }
     if let Some(lang) = schema::language(format, source) {
         return Some(lang.title());
     }
@@ -98,6 +105,9 @@ impl Design {
     fn parse(format: Format, source: &str) -> Result<Self, String> {
         if source.len() > 256 * 1024 {
             return Err("Design view supports files up to 256 KiB.".into());
+        }
+        if let Some(kind) = drawing::kind(format, source) {
+            return (kind.parse)(format, source).map(Self::Drawing);
         }
         use Format::*;
         match format {
@@ -122,6 +132,7 @@ impl Builder {
         self.parsing = None;
         self.tools.cancel();
         match &mut self.design {
+            Some(Ok(Design::Drawing(data))) => data.cancel(),
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.board.cancel(),
             Some(Ok(Design::Chart(chart))) => chart.cancel(),
@@ -175,6 +186,7 @@ impl Builder {
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
             let draft = match design {
+                Design::Drawing(data) => Some(data.show(ui, source, palette, &mut self.view)),
                 Design::Graph(graph) if !graph.sequence => {
                     Some(graph.surface(ui, source, palette, &mut self.view))
                 }
@@ -204,7 +216,7 @@ impl Builder {
                         ui.small("Open Source to edit the full document.");
                         None
                     }
-                    Some(Ok(Design::Schema(_))) => unreachable!(),
+                    Some(Ok(Design::Schema(_) | Design::Drawing(_))) => unreachable!(),
                     Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Pipeline(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Layout(_))) => unreachable!(),
@@ -286,7 +298,10 @@ impl super::Editor {
         if let Some(edit) = changed.filter(|s| s != &self.text) {
             if matches!(
                 builder.design,
-                Some(Ok(Design::Schema(_) | Design::Chart(_) | Design::Layout(_)))
+                Some(Ok(Design::Drawing(_)
+                    | Design::Schema(_)
+                    | Design::Chart(_)
+                    | Design::Layout(_)))
             ) {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
@@ -308,7 +323,8 @@ impl Builder {
         s: &str,
     ) -> crate::shell::StudioPanelRects {
         let graph = !self.source
-            && (schema::language(format, s).is_some()
+            && (drawing::kind(format, s).is_some()
+                || schema::language(format, s).is_some()
                 || matches!(
                     format,
                     Format::Bpmn
@@ -343,6 +359,7 @@ impl Builder {
     fn inspector(&mut self, ui: &mut Ui, palette: &AppPalette, s: &str) -> Option<String> {
         let design = self.design.as_mut()?.as_mut().ok()?;
         let selection = match design {
+            Design::Drawing(data) => data.selected(),
             Design::Graph(g) => g.board.selected,
             Design::Schema(d) => d.board.selected,
             Design::Layout(plan) => plan.selected(),
@@ -360,6 +377,15 @@ impl Builder {
             .show(ui, |ui| {
                 ui.add_space(6.);
                 match design {
+                    Design::Drawing(data) => data.properties(
+                        ui,
+                        &mut drawing::Inspector {
+                            source: s,
+                            palette,
+                            view: &mut self.view,
+                            reveal: &mut self.reveal,
+                        },
+                    ),
                     Design::Graph(g) => {
                         g.properties(ui, s, palette, &mut self.view, &mut self.reveal)
                     }

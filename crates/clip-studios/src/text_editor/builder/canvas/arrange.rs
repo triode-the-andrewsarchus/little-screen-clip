@@ -14,10 +14,12 @@ fn ranks(count: usize, wires: &[Wire]) -> Vec<usize> {
         pending[wire.to.node] += 1;
     }
     for _ in 0..count {
-        // Break a cycle at the least constrained remaining node.
+        // When only cycles remain, prefer the frontier of an already
+        // placed path. A new feedback edge should not move its source above
+        // the diagram's initial state.
         let Some(node) = (0..count)
             .filter(|&i| !visited[i])
-            .min_by_key(|&i| pending[i])
+            .min_by_key(|&i| (pending[i] != 0, ranks[i] == 0, pending[i]))
         else {
             break;
         };
@@ -143,7 +145,14 @@ fn simple(a: Pos2, b: Pos2, lane: f32) -> Vec<Pos2> {
     vec![a, pos2(x, a.y), pos2(x, b.y), b]
 }
 
-fn route(start: Pos2, end: Pos2, boxes: &[Rect], lane: f32, outer: &mut [f32; 2]) -> Vec<Pos2> {
+fn route(
+    start: Pos2,
+    end: Pos2,
+    boxes: &[Rect],
+    lane: f32,
+    outer: &mut [f32; 2],
+    gap: f32,
+) -> Vec<Pos2> {
     if end.x > start.x + 24. {
         let points = simple(start, end, lane);
         if points.windows(2).all(|s| clear_segment(s[0], s[1], boxes)) {
@@ -154,7 +163,7 @@ fn route(start: Pos2, end: Pos2, boxes: &[Rect], lane: f32, outer: &mut [f32; 2]
     // remain in the gutters, including on cycles and self references.
     let above = (start.y + end.y) <= (outer[0] + outer[1]);
     let side = usize::from(!above);
-    outer[side] += if above { -32. } else { 32. };
+    outer[side] += if above { -gap } else { gap };
     let y = outer[side];
     let left = start.x + 22. + lane;
     let right = end.x - 22. + lane;
@@ -166,6 +175,42 @@ fn route(start: Pos2, end: Pos2, boxes: &[Rect], lane: f32, outer: &mut [f32; 2]
         pos2(right, end.y),
         end,
     ]
+}
+
+// Feedback wires can approach the same target from the same side. Keep
+// their bends on separate tracks through the gutter, without moving any
+// authored position or reducing clearance around an arrowhead.
+fn separate(points: &mut [Pos2], boxes: &[Rect], channels: &mut Vec<Rect>) {
+    for i in (1..points.len().saturating_sub(2)).step_by(2) {
+        let (a, b) = (points[i], points[i + 1]);
+        if (a.y - b.y).abs() < 1. {
+            continue;
+        }
+        let initial = Rect::from_two_pos(a, b);
+        let mut track = initial;
+        for delta in [0., -10., 10., -20., 20., -30., 30.] {
+            let (u, v) = (a + vec2(delta, 0.), b + vec2(delta, 0.));
+            let bounds = Rect::from_two_pos(u, v);
+            if channels.iter().any(|c| c.intersects(bounds)) {
+                continue;
+            }
+            if i == 1 && u.x - points[0].x < 11.
+                || i + 3 == points.len() && points[i + 2].x - v.x < 12.
+            {
+                continue;
+            }
+            if [points[i - 1], u, v, points[i + 2]]
+                .windows(2)
+                .all(|seg| clear_segment(seg[0], seg[1], boxes))
+            {
+                points[i] = u;
+                points[i + 1] = v;
+                track = bounds;
+                break;
+            }
+        }
+        channels.push(track.expand(7.));
+    }
 }
 
 pub(super) fn paths(
@@ -181,6 +226,7 @@ pub(super) fn paths(
         .collect();
     let bounds = oriented.iter().copied().fold(Rect::NOTHING, Rect::union);
     let mut outer = [bounds.top(), bounds.bottom()];
+    let mut channels = Vec::new();
     let starts = terminals(wires, &oriented, false);
     let ends = terminals(wires, &oriented, true);
     starts
@@ -189,13 +235,19 @@ pub(super) fn paths(
         .zip(wires)
         .map(|((a, b), wire)| {
             let lane = ((a.y - b.y) * 0.08).clamp(-12., 12.);
-            let mut points = route(a, b, &oriented, lane, &mut outer);
+            let gap = if vertical && !wire.label.is_empty() {
+                30. + wire.label.chars().take(17).count() as f32 * 7.
+            } else {
+                34.
+            };
+            let mut points = route(a, b, &oriented, lane, &mut outer, gap);
+            separate(&mut points, &oriented, &mut channels);
             let inset = |port: Port, point: Pos2| {
                 let r = oriented[port.node];
                 let d = (2. * (r.center().y - point.y).abs() / r.height()).clamp(0., 1.);
                 let inset = match cards[port.node].shape {
                     Shape::Diamond => d,
-                    Shape::Ellipse => 1. - (1. - d * d).sqrt(),
+                    Shape::Ellipse | Shape::Start | Shape::End => 1. - (1. - d * d).sqrt(),
                     _ => 0.,
                 };
                 r.width() * 0.5 * inset
@@ -204,6 +256,64 @@ pub(super) fn paths(
             points[0].x -= inset(wire.from, a);
             points.last_mut().unwrap().x += inset(wire.to, b);
             points.into_iter().map(orient).collect()
+        })
+        .collect()
+}
+
+// A label is also the edge's click target. Place it once, on the worker,
+// using the same geometry for painting and picking. Prefer clean, straight
+// runs and leave room at both ends for the arrowheads.
+pub(super) fn labels(wires: &[Wire], boxes: &[Rect], paths: &[Vec<Pos2>]) -> Vec<Option<Rect>> {
+    let mut reserved: Vec<_> = boxes.iter().map(|b| b.expand(7.)).collect();
+    let lines: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .flat_map(|(index, path)| {
+            path.windows(2)
+                .map(move |seg| (index, Rect::from_two_pos(seg[0], seg[1]).expand(2.)))
+        })
+        .collect();
+    wires
+        .iter()
+        .zip(paths)
+        .enumerate()
+        .map(|(index, (wire, path))| {
+            let default = link_label(&wire.label, path)?;
+            let mut best = (i32::MAX, default);
+            for pair in path.windows(2) {
+                let delta = pair[1] - pair[0];
+                let run = delta.length();
+                if run < 8. {
+                    continue;
+                }
+                let extent = if delta.x.abs() > delta.y.abs() {
+                    default.width()
+                } else {
+                    default.height()
+                };
+                for t in [0.5f32, 0.33, 0.67] {
+                    let rect = Rect::from_center_size(pair[0].lerp(pair[1], t), default.size());
+                    let free = run * t.min(1. - t) - extent * 0.5;
+                    let mut score = (10. - free).max(0.) as i32 * 10 - run.min(240.) as i32 / 10;
+                    if reserved.iter().any(|r| r.intersects(rect)) {
+                        score += 5000;
+                    }
+                    if score >= best.0 {
+                        continue;
+                    }
+                    if lines
+                        .iter()
+                        .any(|&(other, r)| other != index && r.intersects(rect))
+                    {
+                        score += 100;
+                    }
+                    if score < best.0 {
+                        best = (score, rect)
+                    }
+                }
+            }
+            reserved.push(best.1.expand(4.));
+            Some(best.1)
         })
         .collect()
 }
@@ -232,6 +342,53 @@ mod tests {
                     track.windows(2).all(|s| clear_segment(s[0], s[1], &boxes)),
                     "{track:?} {boxes:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn feedback_loops_keep_the_entry_path_and_separate_the_events() {
+        let mut cards: Vec<_> = (0..5).map(|i| Card::new(&i.to_string())).collect();
+        cards[0].shape = Shape::Start;
+        cards[4].shape = Shape::End;
+        let wires: Vec<_> = [
+            (0, 1, ""),
+            (1, 2, "Start"),
+            (2, 3, "Pause"),
+            (3, 2, "Resume"),
+            (2, 1, "Save"),
+            (1, 4, ""),
+            (3, 1, "Cancel"),
+        ]
+        .into_iter()
+        .map(|(i, j, s)| Wire::new(i, j, s))
+        .collect();
+        for vertical in [true, false] {
+            let boxes = layout(&cards, &wires, vertical);
+            let axis = |r: Rect| if vertical { r.center().y } else { r.center().x };
+            assert!(
+                axis(boxes[0]) < axis(boxes[1])
+                    && axis(boxes[1]) < axis(boxes[2])
+                    && axis(boxes[2]) < axis(boxes[3])
+            );
+            let paths = paths(&cards, &boxes, &wires, vertical);
+            let feedback_lane =
+                |path: &[Pos2]| Rect::from_two_pos(path[path.len() - 3], path[path.len() - 2]);
+            assert!(
+                !feedback_lane(&paths[4])
+                    .expand(7.)
+                    .intersects(feedback_lane(&paths[6])),
+                "{vertical} {paths:?}"
+            );
+            let labels = labels(&wires, &boxes, &paths);
+            for (i, label) in labels.iter().enumerate() {
+                if let Some(rect) = label {
+                    assert!(!boxes.iter().any(|r| r.intersects(*rect)));
+                    assert!(
+                        !labels[..i].iter().flatten().any(|r| r.intersects(*rect)),
+                        "{labels:?}"
+                    );
+                }
             }
         }
     }

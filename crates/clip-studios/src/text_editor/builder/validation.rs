@@ -13,6 +13,7 @@ pub(super) struct Proposal {
     draft: Arc<str>,
     submitted: Instant,
     focus: Option<canvas::Port>,
+    focus_id: Option<String>,
     region: Option<layout::Region>,
     job: Option<EditTask>,
 }
@@ -75,6 +76,7 @@ impl Builder {
             draft: Arc::from(draft),
             submitted: Instant::now(),
             focus: self.view.field_focus.take(),
+            focus_id: self.view.focus.take(),
             region: match &self.design {
                 Some(Ok(Design::Layout(book))) => book.region(),
                 _ => None,
@@ -105,6 +107,7 @@ impl Builder {
                     next.restore(previous);
                 }
                 self.view.field_focus = proposal.focus;
+                self.view.focus = proposal.focus_id;
                 self.revision = Some(draft.clone());
                 self.parsing = None;
                 self.design = Some(Ok(model));

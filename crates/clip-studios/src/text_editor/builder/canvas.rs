@@ -21,6 +21,8 @@ pub(super) enum Shape {
     Ellipse,
     Storage,
     Actor,
+    Start,
+    End,
 }
 
 #[derive(Default)]
@@ -46,6 +48,7 @@ impl Card {
         }
         let width = (self.title.chars().take(24).count() as f32 * 8.2 + 30.).clamp(112., 212.);
         match self.shape {
+            Shape::Start | Shape::End => Vec2::splat(32.),
             Shape::Diamond => vec2(width + 54., 110.),
             Shape::Ellipse => vec2(width + 16., 78.),
             Shape::Storage | Shape::Actor => vec2(width + 22., 86.),
@@ -110,6 +113,7 @@ pub(super) struct View {
     pub focus: Option<String>,
     pub field_focus: Option<Port>,
     pub matrix: bool,
+    pub steps: i8,
     pub docked: bool,
     pub moving: bool,
     camera: Camera,
@@ -122,24 +126,33 @@ impl View {
         self.camera.fitted = false;
     }
     pub fn controls(&mut self, ui: &mut Ui, p: &AppPalette) {
-        let mut button = |icon, tip: &str| {
-            ui.add(
-                ButtonRole::Secondary
-                    .button_with_icon(Some(icon), "", p)
-                    .compact(),
-            )
-            .on_hover_text(tip)
-            .clicked()
-        };
-        if button(Icon::ZoomOut, "Zoom out") {
-            self.zoom(0.8);
+        match Self::scale_controls(ui, p) {
+            Some(-1) => self.zoom(0.8),
+            Some(0) => self.reset(),
+            Some(_) => self.zoom(1.25),
+            None => {}
         }
-        if button(Icon::ZoomFit, "Fit to view") {
-            self.reset();
+    }
+    pub fn scale_controls(ui: &mut Ui, p: &AppPalette) -> Option<i8> {
+        let mut delta = None;
+        for (icon, tip, step) in [
+            (Icon::ZoomOut, "Zoom out", -1),
+            (Icon::ZoomFit, "Fit to view", 0),
+            (Icon::ZoomIn, "Zoom in", 1),
+        ] {
+            if ui
+                .add(
+                    ButtonRole::Secondary
+                        .button_with_icon(Some(icon), "", p)
+                        .compact(),
+                )
+                .on_hover_text(tip)
+                .clicked()
+            {
+                delta = Some(step);
+            }
         }
-        if button(Icon::ZoomIn, "Zoom in") {
-            self.zoom(1.25);
-        }
+        delta
     }
     fn zoom(&mut self, factor: f64) {
         if self.camera.fitted {
@@ -191,6 +204,7 @@ pub(super) struct Board {
     wires: Vec<Wire>,
     boxes: Vec<Rect>,
     paths: Vec<Vec<Pos2>>,
+    labels: Vec<Option<Rect>>,
     drag: Option<Port>,
     pub reveal: bool,
     pub moving: bool,
@@ -207,7 +221,9 @@ impl Board {
     pub fn new(cards: Vec<Card>, wires: Vec<Wire>, vertical: bool) -> Self {
         let boxes = arrange::layout(&cards, &wires, vertical);
         let paths = arrange::paths(&cards, &boxes, &wires, vertical);
+        let labels = arrange::labels(&wires, &boxes, &paths);
         Self {
+            labels,
             cards,
             wires,
             boxes,
@@ -223,6 +239,9 @@ impl Board {
         let mut bounds = self.boxes.iter().copied().fold(Rect::NOTHING, Rect::union);
         for &pt in self.paths.iter().flatten() {
             bounds.extend_with(pt);
+        }
+        for label in self.labels.iter().flatten() {
+            bounds = bounds.union(*label);
         }
         bounds.expand(20.)
     }
@@ -242,7 +261,10 @@ impl Board {
                 .windows(2)
                 .map(|s| clip_ui::ui_ext::segment_hit(pt, s[0], s[1]).1.sqrt())
                 .fold(f32::INFINITY, f32::min);
-            if d < closest || self.label_rect(i).is_some_and(|r| r.contains(pt)) {
+            if scale > 0.4 && self.label_rect(i).is_some_and(|r| r.contains(pt)) {
+                return Some(Pick::Link(i));
+            }
+            if d < closest {
                 closest = d;
                 hit = Some(Pick::Link(i));
             }
@@ -250,7 +272,7 @@ impl Board {
         hit
     }
     fn label_rect(&self, index: usize) -> Option<Rect> {
-        link_label(&self.wires[index].label, &self.paths[index])
+        self.labels[index]
     }
     pub fn mirror(&mut self, vertical: bool) {
         let flip = |p: Pos2| {
@@ -260,7 +282,11 @@ impl Board {
                 pos2(-p.x, p.y)
             }
         };
-        for b in &mut self.boxes {
+        for b in self
+            .boxes
+            .iter_mut()
+            .chain(self.labels.iter_mut().flatten())
+        {
             *b = Rect::from_two_pos(flip(b.min), flip(b.max));
         }
         for p in self.paths.iter_mut().flatten() {
@@ -356,6 +382,11 @@ impl Board {
             .or_else(|| response.hover_pos());
         let hover = pt.filter(|pt| r.contains(*pt)).and_then(hit);
         let origin = ui.input(|i| i.pointer.press_origin());
+        if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
+            // An event field can still own keyboard focus on drag-start.
+            // Undo of the completed gesture belongs to the document.
+            response.request_focus();
+        }
         if response.drag_started_by(egui::PointerButton::Primary) {
             self.drag = match origin.and_then(hit) {
                 Some(Pick::Port(port)) => Some(port),

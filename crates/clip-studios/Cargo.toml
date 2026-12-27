@@ -10,6 +10,7 @@ license.workspace = true
 test-support = ["little-clip-core/test-support"]
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 clip-harness = { path = "../clip-harness" }
 clip-inference = { path = "../clip-inference" }
 clip-diagrams = { path = "../clip-diagrams" }

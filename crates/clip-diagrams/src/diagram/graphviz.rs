@@ -128,12 +128,7 @@ mod tests {
                 .count(),
             2
         );
-        let ids: Vec<_> = document
-            .descendants()
-            .filter_map(|node| node.attribute("id"))
-            .collect();
-        let distinct: std::collections::HashSet<_> = ids.iter().copied().collect();
-        assert_eq!(ids.len(), distinct.len());
+        let ids = super::super::tests::unique_svg_ids(&document);
         assert!(ids.iter().any(|id| id.starts_with("graph-0-")));
         assert!(ids.iter().any(|id| id.starts_with("graph-1-")));
         super::super::rasterize_svg(svg, true, super::super::ImagePolicy::Block).unwrap();

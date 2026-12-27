@@ -72,6 +72,18 @@ impl Scene<'_> {
                 StrokeKind::Outside,
             );
         }
+        if matches!(card.shape, Shape::Start | Shape::End) {
+            let ink = if selected || hover { accent } else { fg };
+            let radius = rect.width() * 0.5;
+            if card.shape == Shape::End {
+                self.paint
+                    .circle_stroke(rect.center(), radius, Stroke::new(2. * scale, ink));
+                self.paint.circle_filled(rect.center(), radius * 0.63, ink);
+            } else {
+                self.paint.circle_filled(rect.center(), radius, ink);
+            }
+            return;
+        }
         self.body(rect, card.shape, color, stroke);
         if scale < 0.27 {
             return;

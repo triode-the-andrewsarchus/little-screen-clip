@@ -1,4 +1,6 @@
 //! Mermaid’s native parser/layout path with an explicit non-browser SVG contract.
+mod gantt;
+pub mod source;
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use std::time::Duration;
 
@@ -6,6 +8,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     // The SVG stage permits font references: our following raster stage resolves
     // them against owned bundled fonts. RequirePortable would reject that input
     // before font materialization (svg_fonts_not_self_contained).
+    let input = gantt::render_source(source);
     let request = SvgRequest {
         environment: merman::render::SvgEnvironment::deterministic()
             .with_resource_policy(merman::svg::RenderResourcePolicy::constrained()),
@@ -21,7 +24,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let output = Renderer::new()
         .with_runtime_policy(runtime)
         .render(RenderRequest::svg(
-            source,
+            &input,
             OperationControl::new().with_deadline(Duration::from_secs(5)),
             request,
         ))
@@ -152,12 +155,7 @@ mod tests {
             assert!(output.contains(&format!("graph-0-{id}-part-0")));
         }
         let document = roxmltree::Document::parse(&output).unwrap();
-        let ids: Vec<_> = document
-            .descendants()
-            .filter_map(|node| node.attribute("id"))
-            .collect();
-        let distinct: std::collections::HashSet<_> = ids.iter().copied().collect();
-        assert_eq!(ids.len(), distinct.len());
+        super::super::tests::unique_svg_ids(&document);
         super::super::rasterize_svg(output, true, super::super::ImagePolicy::Block).unwrap();
     }
 

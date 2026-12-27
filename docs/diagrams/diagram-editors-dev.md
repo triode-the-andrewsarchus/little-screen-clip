@@ -75,6 +75,14 @@ on its worker. Adding a linked step publishes both validated statements as
 a single undo transaction. Excalidraw arrangement computes offsets for
 each selected shape and its labels before updating connected arrows.
 
+Mermaid schedules and states use the layout-free parser exposed through
+`clip_diagrams::diagram::mermaid_source`. The state index checks endpoints
+and parent scopes before enabling local edits. Gantt uses resolved dates to
+place bars and keeps source ranges for task flags and each comma-delimited
+field. The native calendar adapter supplies a default ISO date format and
+resolves groups of forward references for both the index and the SVG worker.
+The saved text retains the authored order of dependency IDs.
+
 ## Verification
 
 Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
@@ -88,5 +96,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
+  `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.

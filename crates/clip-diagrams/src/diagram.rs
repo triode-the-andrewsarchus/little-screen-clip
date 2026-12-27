@@ -28,6 +28,7 @@ pub use document_svg_drawio::source as drawio_source;
 mod lini;
 mod math;
 mod mermaid;
+pub use mermaid::source as mermaid_source;
 mod nomnoml;
 mod plantuml;
 mod python;
@@ -470,6 +471,16 @@ pub fn render_fixture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) fn unique_svg_ids<'a>(
+        document: &'a roxmltree::Document<'_>,
+    ) -> std::collections::HashSet<&'a str> {
+        let mut ids = std::collections::HashSet::new();
+        for id in document.descendants().filter_map(|n| n.attribute("id")) {
+            assert!(ids.insert(id), "Repeated SVG identifier {id}");
+        }
+        ids
+    }
+
     #[test]
     fn composed_svg_expands_transformed_content_only_when_requested() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="10 20 200 100"><rect x="210" y="20" width="40" height="40" fill="red"/></svg>"#;

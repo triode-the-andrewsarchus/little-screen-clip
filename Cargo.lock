@@ -2061,6 +2061,7 @@ dependencies = [
 name = "clip-studios"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clip-diagrams",
  "clip-harness",
  "clip-inference",

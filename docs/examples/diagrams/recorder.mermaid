@@ -1,0 +1,7 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Recording : Start
+    Recording --> Paused : Pause
+    Paused --> Recording : Resume
+    Recording --> Idle : Save
+    Idle --> [*]

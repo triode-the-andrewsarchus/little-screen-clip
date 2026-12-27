@@ -36,7 +36,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts and sequences. Edit class members and entity relationships on cards. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, state machines and Gantt schedules. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
@@ -46,7 +46,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
 | Structurizr `.structurizr` | Add elements and relationships in a flat model block. View definitions still determine what appears. |
 | C4 with PlantUML `.puml` | Add people, systems and labeled relationships in a diagram with a bundled C4 include. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has a class editor. Use Source for complex groups. |
+| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has class and state editors. Use Source for complex groups. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |

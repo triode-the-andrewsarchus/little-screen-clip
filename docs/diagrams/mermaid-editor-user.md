@@ -1,6 +1,6 @@
 # Edit Mermaid diagrams
 
-Open a `.mermaid` file in **Diagram**. An empty draft offers **Flowchart**, **Sequence**, **Classes** and **Entities** examples. **Source** shows the text beside the diagram.
+Open a `.mermaid` file in **Diagram**. Choose an example in an empty draft to try a different diagram type. **Source** shows the text beside the diagram.
 
 ## Flowcharts
 
@@ -47,3 +47,35 @@ Use the relationship menu to choose a connection type. Drag between cards,
 then click the line to edit the relationship label or change the symbol.
 Use Source for namespaces, custom declarations and complex member syntax.
 See the [diagram editor catalog](diagram-editors-user.md) for other formats.
+
+
+## States and transitions
+
+Try the [recorder](../examples/diagrams/recorder.mermaid). Select a state,
+enter a name, and choose **Add next** to create the state and its incoming
+transition together. Use **Choice** for a decision. Enter an optional event,
+then drag from one state to another. Click an arrow to edit its event,
+reverse it or remove it. **Loop** returns to the same state.
+
+**Set initial** points the starting dot at the selected state. **To finish**
+adds a transition to the final ring. Use **Open group** to edit a composite
+state's own transitions. Renaming a state keeps its ID. Use Source for
+concurrent regions, multiple descriptions or custom arrow syntax. The same
+controls work on simple [PlantUML states](../examples/diagrams/recorder.puml).
+
+## Gantt schedules
+
+Open the [build schedule](../examples/diagrams/build.mermaid). Drag across
+**Draw a task** to set a new task’s start and length. You can type a name or
+a new section first. **Add task** places the task at the end of the schedule.
+Click a bar to edit the name, dates, duration or status.
+
+- Drag a bar to move it. Drag its right edge to change its length.
+- Drag the circle after a bar to a task that depends on it. Or select
+  the dependent task and choose **Add predecessor**. All predecessors
+  must finish before it starts.
+- **Detach** removes a dependency. Removing the last one keeps the current
+  start date. Remove dependencies before deleting a task they reference.
+- Day gestures work with ISO dates such as `2026-08-01`. When the chart
+  excludes dates, use **Days** to set the working duration. Use Source for
+  custom date formats, hourly time scales and calendar rules.
