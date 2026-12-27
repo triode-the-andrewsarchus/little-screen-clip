@@ -19,7 +19,7 @@ def exercise(session, root):
     session.observe('02-mixed-folder', ['a-adapter', 'b-client', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-adapter')
     session.click(x + 32, y + 55)
-    session.observe('03-adapter-inspector', ['Registered bus number', 'Registered device name', 'Registered bus devices'])
+    session.observe('03-adapter-inspector', ['Registered bus number', 'Registered device name', 'Registered bus devices', '7-bit registrations', 'Devices were not probed'])
     session.filter_inspector('controller parent')
     session.observe('03a-controller', ['Adapter/controller parent'])
     session.key('Escape')
@@ -27,7 +27,7 @@ def exercise(session, root):
     session.observe('04-folder-return', ['a-adapter', 'b-client'])
     x, y = session.word('04-folder-return', 'b-client')
     session.click(x + 32, y + 55)
-    session.observe('05-client-inspector', ['Registered bus number', 'Registered I', 'Registered device driver'])
+    session.observe('05-client-inspector', ['Registered bus number', 'Registered I', 'Registered device driver', 'Select a highlighted cell'])
     session.key('Escape')
     session.observe('06-final-folder', ['a-adapter', 'b-client', 'notes.txt'])
 

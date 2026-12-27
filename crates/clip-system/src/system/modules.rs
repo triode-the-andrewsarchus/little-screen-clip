@@ -2,7 +2,7 @@
 use super::{
     Document, Relation,
     buses::{self, Topology},
-    model::{Fact, Outcome},
+    model::{Fact, Outcome, Value},
 };
 use std::{
     io,
@@ -113,14 +113,14 @@ fn parameters(
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let mode = format!("{:04o}", metadata.permissions().mode() & 0o7777);
                 let mut fact = Fact::text(
                     format!("Parameter {name}"),
-                    format!(
-                        "Permissions {:04o}; value not read (driver-specific callback)",
-                        metadata.permissions().mode() & 0o7777
-                    ),
+                    format!("Permissions {mode} · value not read (driver-specific callback)"),
                     path.clone(),
                 );
+                fact.semantic = Some(Value::Text(mode));
+                fact.origin = "Module parameter permissions".into();
                 fact.outcome = Outcome::NotRequested;
                 document.facts.push(fact);
                 document

@@ -9,6 +9,7 @@ mod peripherals;
 mod platform;
 pub(in crate::system) mod readouts;
 mod registrations;
+mod registries;
 mod reports;
 pub(in crate::system) mod visual;
 pub use visual::Focus;
@@ -27,7 +28,8 @@ pub fn dashboard(
             && (catalog::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
                 || platform::inspector(ui, doc, c, focus)
-                || drives::inspector(ui, doc, c, focus))
+                || drives::inspector(ui, doc, c, focus)
+                || registries::inspector(ui, doc, c, focus))
 }
 
 impl Document {
@@ -56,6 +58,7 @@ impl Document {
     pub fn panoramic(&self) -> bool {
         self.observed_fact("Process start tick").is_some()
             || catalog::applies(self)
+            || registries::applies(self)
             || self.report_guide().is_some()
     }
 }
@@ -65,6 +68,7 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
         .or_else(|| peripherals::headline(doc))
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
+        .or_else(|| registries::headline(doc))
 }
 
 pub(super) fn strip(
@@ -78,7 +82,8 @@ pub(super) fn strip(
             || catalog::strip(ui, rect, doc, c)
             || peripherals::strip(ui, rect, doc, c)
             || platform::strip(ui, rect, doc, c)
-            || drives::strip(ui, rect, doc, c))
+            || drives::strip(ui, rect, doc, c)
+            || registries::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }
 use super::{

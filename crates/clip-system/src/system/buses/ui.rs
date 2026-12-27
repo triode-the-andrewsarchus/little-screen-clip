@@ -46,6 +46,208 @@ fn address_grid(
     grid
 }
 
+// The compact strip uses the same bins as the labeled table. A ten-bit
+// bin spans eight addresses, so activation filters the list, never guesses
+// which member of a range (or target and client pair) to inspect.
+fn stride(bits: u8) -> u16 {
+    if bits == 7 { 1 } else { 8 }
+}
+
+impl Registration {
+    pub(in crate::system) fn bin(&self) -> (u8, u16) {
+        (self.bits, self.address / stride(self.bits))
+    }
+}
+
+impl Topology {
+    pub(in crate::system) fn address_filter(
+        &self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+    ) -> Option<(u8, u16)> {
+        let registrations = self.addresses.as_ref()?;
+        let id = ui.make_persistent_id("address-filter");
+        let mut selected = ui
+            .data(|d| d.get_temp::<(u8, u16)>(id))
+            .filter(|slot| registrations.iter().any(|r| r.bin() == *slot));
+        let columns = if ui.available_width() >= 480.0 { 16 } else { 8 };
+        for bits in registration_domains(registrations) {
+            ui.horizontal_wrapped(|ui| {
+                let scale = if bits == 7 {
+                    "Address in hex"
+                } else {
+                    "First address of each range of 8"
+                };
+                ui.strong(format!("{bits}-bit registrations"));
+                ui.weak(scale);
+                if selected.is_some_and(|slot| slot.0 == bits)
+                    && ui.small_button("Show all").clicked()
+                {
+                    selected = None;
+                }
+            });
+            let (rect, _) = ui.allocate_exact_size(
+                vec2(ui.available_width(), f32::from(128 / columns) * 24.0),
+                egui::Sense::hover(),
+            );
+            AddressMap {
+                bits,
+                topology: self,
+                colors,
+                columns,
+            }
+            .draw(ui, rect, Some(&mut selected));
+        }
+        ui.data_mut(|data| {
+            if let Some(slot) = selected {
+                data.insert_temp(id, slot);
+            } else {
+                data.remove::<(u8, u16)>(id);
+            }
+        });
+        selected
+    }
+}
+
+struct AddressMap<'a> {
+    bits: u8,
+    topology: &'a Topology,
+    colors: WorkbenchColors,
+    columns: u16,
+}
+
+impl AddressMap<'_> {
+    fn draw(&self, ui: &mut Ui, rect: Rect, mut filter: Option<&mut Option<(u8, u16)>>) {
+        let Some(registrations) = &self.topology.addresses else {
+            return;
+        };
+        let width = rect.width() / f32::from(self.columns);
+        let height = rect.height() / f32::from(128 / self.columns);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        for bin in 0..128u16 {
+            let cell = Rect::from_min_size(
+                pos2(
+                    rect.left() + f32::from(bin % self.columns) * width,
+                    rect.top() + f32::from(bin / self.columns) * height,
+                ),
+                vec2((width - 1.0).max(0.0), (height - 1.0).max(0.0)),
+            );
+            let members: Vec<_> = registrations
+                .iter()
+                .filter(|entry| entry.bin() == (self.bits, bin))
+                .collect();
+            let active = !members.is_empty() && !self.topology.retained;
+            painter.rect_filled(
+                cell,
+                1.5,
+                if active {
+                    self.colors.accent
+                } else {
+                    self.colors.recessed
+                },
+            );
+            if filter.is_some() && width > 20.0 {
+                let address = bin * stride(self.bits);
+                let color = if active {
+                    self.colors.canvas
+                } else {
+                    self.colors.text_muted
+                };
+                painter.text(
+                    cell.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{address:02x}"),
+                    egui::FontId::monospace(12.0),
+                    color,
+                );
+            }
+            let selected = filter
+                .as_deref()
+                .is_some_and(|s| *s == Some((self.bits, bin)));
+            let hovered = self.interact(ui, cell, bin, &members, filter.as_deref_mut());
+            if hovered || selected || members.iter().any(|entry| entry.selected) {
+                painter.rect_stroke(
+                    cell,
+                    2.0,
+                    (1.5, self.colors.text_primary),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    }
+
+    fn interact(
+        &self,
+        ui: &mut Ui,
+        cell: Rect,
+        bin: u16,
+        members: &[&Registration],
+        filter: Option<&mut Option<(u8, u16)>>,
+    ) -> bool {
+        if clip_ui::ui_ext::popup_open(ui.ctx()) {
+            return false;
+        }
+        let bits = self.bits;
+        let start = bin * stride(bits);
+        let end = start + stride(bits) - 1;
+        let clickable = filter.is_some() && !members.is_empty() && !self.topology.retained;
+        let sense = if clickable {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let response = ui
+            .interact(
+                cell,
+                ui.scope_id().with(("registered-address", bits, bin)),
+                sense,
+            )
+            .on_hover_ui(|ui| {
+                ui.label(format!(
+                    "{bits}-bit registrations · 0x{start:02x}–0x{end:02x}"
+                ));
+                for entry in members {
+                    let role = if entry.target {
+                        " · target interface"
+                    } else {
+                        ""
+                    };
+                    ui.label(format!("{}{role}\n{}", entry.label, entry.path.display()));
+                }
+                if members.is_empty() {
+                    ui.label("No registration seen here. A physical device may still be present.");
+                }
+                ui.label(format!(
+                    "Coverage · {}{}",
+                    self.topology.coverage,
+                    if self.topology.retained {
+                        " · last observation"
+                    } else {
+                        ""
+                    }
+                ));
+            });
+        if !clickable {
+            return false;
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                ui.is_enabled(),
+                format!("Filter {bits}-bit registrations at 0x{start:02x}"),
+            )
+        });
+        if response.clicked()
+            && let Some(selected) = filter
+        {
+            let slot = (bits, bin);
+            *selected = (*selected != Some(slot)).then_some(slot);
+        }
+        response.hovered() || response.has_focus()
+    }
+}
+
 fn paint_addresses(
     ui: &mut Ui,
     rect: Rect,
@@ -54,77 +256,19 @@ fn paint_addresses(
     colors: WorkbenchColors,
 ) {
     let domains = registration_domains(registrations);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    for (lane, bits) in domains.iter().enumerate() {
-        let stride = if *bits == 7 { 1 } else { 8 };
-        let height = rect.height() / domains.len() as f32 / 4.0;
-        let width = rect.width() / 32.0;
-        for bin in 0..128u16 {
-            let start = bin * stride;
-            let end = start + stride - 1;
-            let matches = |entry: &&Registration| {
-                entry.bits == *bits && (start..=end).contains(&entry.address)
-            };
-            let observed = registrations.iter().filter(matches).collect::<Vec<_>>();
-            let cell = egui::Rect::from_min_size(
-                egui::pos2(
-                    rect.left() + f32::from(bin % 32) * width,
-                    rect.top() + (lane * 4) as f32 * height + f32::from(bin / 32) * height,
-                ),
-                egui::vec2((width - 1.0).max(0.0), (height - 1.0).max(0.0)),
-            );
-            painter.rect_filled(
-                cell,
-                0.0,
-                if observed.is_empty() || topology.retained {
-                    colors.recessed
-                } else {
-                    colors.accent
-                },
-            );
-            if observed.iter().any(|entry| entry.selected) {
-                painter.rect_stroke(
-                    cell,
-                    0.0,
-                    egui::Stroke::new(1.5_f32, colors.text_primary),
-                    egui::StrokeKind::Middle,
-                );
-            }
-            if !clip_ui::ui_ext::popup_open(ui.ctx()) {
-                ui.interact(
-                    cell,
-                    ui.scope_id().with(("registered-address", bits, bin)),
-                    egui::Sense::hover(),
-                )
-                .on_hover_ui(|ui| {
-                    ui.label(format!(
-                        "{bits}-bit registrations · 0x{start:02x}–0x{end:02x}"
-                    ));
-                    for entry in &observed {
-                        let role = if entry.target {
-                            " · target interface"
-                        } else {
-                            ""
-                        };
-                        ui.label(format!("{}{role}\n{}", entry.label, entry.path.display()));
-                    }
-                    if observed.is_empty() {
-                        ui.label(
-                            "No registration seen here. A physical device may still be present.",
-                        );
-                    }
-                    ui.label(format!(
-                        "Coverage · {}{}",
-                        topology.coverage,
-                        if topology.retained {
-                            " · last observation"
-                        } else {
-                            ""
-                        }
-                    ));
-                });
-            }
+    let height = rect.height() / domains.len() as f32;
+    for (i, bits) in domains.into_iter().enumerate() {
+        let lane = Rect::from_min_size(
+            rect.min + vec2(0.0, height * i as f32),
+            vec2(rect.width(), height),
+        );
+        AddressMap {
+            bits,
+            topology,
+            colors,
+            columns: 32,
         }
+        .draw(ui, lane, None);
     }
 }
 

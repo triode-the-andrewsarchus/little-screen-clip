@@ -74,6 +74,7 @@ pub(super) fn child_devices(document: &mut Document, root: &Path) {
         ),
         root.into(),
     );
+    fact.semantic = Some(Value::Integer(total as i128));
     fact.outcome = coverage;
     document.facts.push(fact);
 }
@@ -109,6 +110,8 @@ enum Role {
     Index,
     Plain,
     Buses,
+    Bus,
+    Members,
     Classes,
     Power,
     Mapping(bool),
@@ -192,6 +195,59 @@ const POWER: &[(&str, &str, Format)] = &[
     ("mem_sleep", "Configured suspend mode", Format::Selection),
     ("disk", "Configured hibernation method", Format::Selection),
 ];
+
+/// A deeper inventory is for a direct bus, class or device list only. In
+/// particular a member, driver or class alias still belongs to its own schema.
+fn branch(root: &Path, sysfs: &Path) -> Option<(&'static str, &'static str, Role)> {
+    use super::boot_firmware::same_object;
+    use super::identity::MountIdentity;
+    let parent = root.parent()?;
+    let (anchor, title, purpose, role) = if same_object(parent, &sysfs.join("class")) {
+        (
+            parent,
+            "Class members",
+            "Names registered in this class. Open a member to inspect its kernel object.",
+            Role::Members,
+        )
+    } else if same_object(parent, &sysfs.join("bus")) {
+        (
+            parent,
+            "Bus registrations",
+            "Explore this bus by registered device name or driver directory.",
+            Role::Bus,
+        )
+    } else {
+        let buses = parent.parent()?;
+        if !same_object(buses, &sysfs.join("bus")) {
+            return None;
+        }
+        match root.file_name()?.to_str()? {
+            "devices" => (
+                buses,
+                "Registered devices",
+                "Names registered on this bus. Several names can resolve to one object.",
+                Role::Members,
+            ),
+            "drivers" => (
+                buses,
+                "Registered drivers",
+                "Select a driver to see its module and verified device bindings.",
+                Role::Plain,
+            ),
+            _ => return None,
+        }
+    };
+    let mount = MountIdentity::directory(anchor).ok()?;
+    for path in [root, parent].into_iter().filter(|path| *path != anchor) {
+        if !std::fs::symlink_metadata(path).ok()?.is_dir()
+            || !mount.same_hierarchy_mount(MountIdentity::directory(path).ok()?)
+        {
+            return None;
+        }
+    }
+    Some((title, purpose, role))
+}
+
 pub(super) fn collect(
     document: &mut Document,
     root: &Path,
@@ -207,14 +263,21 @@ fn collect_at(
     reads: &mut Reads,
     checkpoint: &mut dyn FnMut(&Document),
 ) -> bool {
-    let Some((_, title, description, role)) = ROOTS
+    let Some((title, description, role)) = ROOTS
         .iter()
         .find(|(name, _, _, _)| super::boot_firmware::same_object(root, &sysfs.join(name)))
+        .map(|&(_, title, description, role)| (title, description, role))
+        .or_else(|| {
+            document
+                .interface_directory
+                .then(|| branch(root, sysfs))
+                .flatten()
+        })
     else {
         return false;
     };
     let requested = document.requested_attribute();
-    if requested.is_some() && *role != Role::Power {
+    if requested.is_some() && role != Role::Power {
         return false;
     }
     if requested
@@ -223,12 +286,12 @@ fn collect_at(
     {
         return false;
     }
-    document.title = (*title).into();
+    document.title = title.into();
     document
         .facts
-        .push(Fact::text("Directory purpose", *description, root.into()));
+        .push(Fact::text("Directory purpose", description, root.into()));
     checkpoint(document);
-    if *role == Role::Power {
+    if role == Role::Power {
         for (name, label, format) in POWER
             .iter()
             .filter(|(name, _, _)| requested.as_deref().is_none_or(|request| request == *name))
@@ -240,7 +303,7 @@ fn collect_at(
         }
     }
     if document.interface_directory {
-        inventory(document, root, title, *role, checkpoint);
+        inventory(document, root, title, role, checkpoint);
     }
     document
         .facts
@@ -268,12 +331,15 @@ fn inventory(
 ) {
     let mut topology = Topology::new(title, title.into());
     buses::add(&mut topology, document, root.into(), title.into(), None);
+    let mut observed = None;
     match children(root, 128) {
         Ok((mut paths, mut coverage)) => {
+            observed = Some(paths.len());
             let priority: &[&str] = match role {
                 Role::Index => &["class", "bus", "devices", "block", "fs", "module", "power"],
                 Role::Classes => &["drm", "net", "sound", "thermal", "hwmon", "power_supply"],
                 Role::Buses => &["usb", "pci", "platform", "i2c", "spi", "nvme"],
+                Role::Bus => &["devices", "drivers"],
                 _ => &[],
             };
             paths.sort_by_key(|path| {
@@ -291,34 +357,7 @@ fn inventory(
             }
             topology.coverage = coverage;
             for path in paths {
-                if role == Role::Index
-                    && let Some((_, name, _, _)) =
-                        ROOTS.iter().find(|(key, ..)| path == root.join(key))
-                {
-                    buses::add(
-                        &mut topology,
-                        document,
-                        path.clone(),
-                        (*name).into(),
-                        Some(0),
-                    );
-                } else {
-                    buses::add_descendant(&mut topology, document, path.clone(), 0);
-                }
-                match role {
-                    Role::Buses => {
-                        count(
-                            document,
-                            &path,
-                            &path.join("devices"),
-                            "Registered device names",
-                        );
-                        count(document, &path, &path.join("drivers"), "Driver directories");
-                    }
-                    Role::Classes => count(document, &path, &path, "Class member names"),
-                    Role::Mapping(block) => access_node(document, &path, block),
-                    _ => {}
-                }
+                register(document, &mut topology, role, root, path);
                 checkpoint(document);
             }
         }
@@ -338,6 +377,7 @@ fn inventory(
         ),
         root.into(),
     );
+    fact.semantic = observed.map(|n| Value::Integer(n as i128));
     fact.outcome = topology.coverage.clone();
     document.facts.push(fact);
     topology.summary = format!("{title} · {retained} entries shown");
@@ -345,6 +385,36 @@ fn inventory(
         topology.summary = buses::attribute_summary(document, root);
     }
     document.topology = Some(topology);
+}
+
+fn register(doc: &mut Document, tree: &mut Topology, role: Role, root: &Path, path: PathBuf) {
+    let caption = match role {
+        Role::Index => ROOTS
+            .iter()
+            .find(|(key, ..)| path == root.join(key))
+            .map(|(_, name, ..)| (*name).to_string()),
+        Role::Members => buses::driver(&path).map(|name| format!("Driver · {name}")),
+        _ => None,
+    };
+    if let Some(caption) = caption {
+        buses::add(tree, doc, path.clone(), caption, Some(0));
+    } else {
+        buses::add_descendant(tree, doc, path.clone(), 0);
+    }
+    match role {
+        Role::Buses => {
+            count(doc, &path, &path.join("devices"), "Registered device names");
+            count(doc, &path, &path.join("drivers"), "Driver directories");
+        }
+        Role::Bus => match path.file_name().and_then(|name| name.to_str()) {
+            Some("devices") => count(doc, root, &path, "Registered device names"),
+            Some("drivers") => count(doc, root, &path, "Driver directories"),
+            _ => {}
+        },
+        Role::Classes => count(doc, &path, &path, "Class member names"),
+        Role::Mapping(block) => access_node(doc, &path, block),
+        _ => {}
+    }
 }
 fn count(document: &mut Document, context: &Path, root: &Path, label: &str) {
     let context = context.file_name().unwrap_or_default().to_string_lossy();
@@ -568,6 +638,61 @@ mod tests {
                 && fact.semantic == Some(Value::Integer(1))
                 && fact.value.as_deref() == Some("1 observed name")
         }));
+        assert_eq!(reads.attempts().count(), 0);
+    }
+
+    #[test]
+    fn registration_drill_down_stays_with_direct_class_and_bus_directories() {
+        use std::os::unix::fs::symlink;
+        let (temp, root, mut reads, mut doc) = fixture("bus", &[]);
+        let sysfs = temp.path().join("sysfs");
+        let bus = root.join("usb");
+        let driver = bus.join("drivers/example");
+        let devices = bus.join("devices");
+        let class = sysfs.join("class/net");
+        let target = sysfs.join("devices/device0");
+        for path in [&driver, &devices, &class, &target] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        symlink(&driver, target.join("driver")).unwrap();
+        symlink(&target, devices.join("01")).unwrap();
+        symlink(&target, class.join("adapter")).unwrap();
+        symlink(&target, root.join("alias")).unwrap();
+        assert!(branch(&root.join("alias"), &sysfs).is_none());
+        assert!(branch(&driver, &sysfs).is_none());
+        assert!(branch(&class.join("adapter"), &sysfs).is_none());
+        assert!(branch(&devices, &temp.path().join("unrelated")).is_none());
+
+        for (path, title) in [
+            (bus.clone(), "Bus registrations"),
+            (devices, "Registered devices"),
+            (bus.join("drivers"), "Registered drivers"),
+            (class, "Class members"),
+        ] {
+            doc.path = path.clone();
+            doc.facts.clear();
+            doc.relations.clear();
+            doc.topology = None;
+            assert!(collect_at(&mut doc, &path, &sysfs, &mut reads, &mut |_| {}));
+            assert_eq!(doc.title, title);
+            let tree = doc.topology.as_ref().unwrap();
+            assert_eq!(tree.coverage, Outcome::Observed);
+            if matches!(title, "Class members" | "Registered devices") {
+                assert_eq!(tree.nodes[1].label, "Driver · example");
+            }
+            if path == bus {
+                let counts = doc
+                    .facts
+                    .iter()
+                    .filter(|f| f.origin == "sysfs registration count");
+                assert_eq!(
+                    counts
+                        .filter(|f| f.semantic == Some(Value::Integer(1)))
+                        .count(),
+                    2
+                );
+            }
+        }
         assert_eq!(reads.attempts().count(), 0);
     }
     #[test]
