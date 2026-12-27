@@ -3,7 +3,7 @@
 use super::*;
 use crate::{harness::faces, shell::StudioPanelLayout};
 use clip_harness::{
-    catalog::{connectors, find_connector},
+    catalog::connectors,
     model::{Gender, ViewFace},
     parts::{ACCESSORIES, product},
     project::{Item, next_name},
@@ -42,14 +42,8 @@ pub(super) struct Designer {
     overlay: Option<Drawing>,
     moving: Option<board::Moving>,
     focus: Option<board::Focus>,
-    query: String,
-    part: String,
-    custom_pins: u16,
-    template: Option<Item>,
-    cores: usize,
-    shield: bool,
-    bundle: bool,
-    designator: String,
+    library: library::Library,
+    placing: Option<library::Placement>,
     draft: Option<(String, Item)>,
     probe: usize,
     filter: String,
@@ -62,6 +56,7 @@ pub(super) struct Designer {
 impl Designer {
     pub(super) fn cancel(&mut self) {
         self.moving = None;
+        self.placing = None;
         self.focus = None;
         self.overlay = None;
         self.picking = None;
@@ -73,6 +68,7 @@ impl Designer {
     }
     pub(super) fn reset(&mut self) {
         self.changed();
+        self.library.designator.clear();
         self.probe = 0;
         self.whole = false;
         self.folded.clear();
@@ -186,23 +182,27 @@ impl WireEditor {
         }
         if right {
             StudioPanelLayout::show_region(ui, layout.right.unwrap_or(layout.center), |ui| {
+                let old = self.designer.rail;
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.designer.rail, Rail::Inspect, "Inspect");
                     ui.selectable_value(&mut self.designer.rail, Rail::Parts, "+ Parts");
                     ui.selectable_value(&mut self.designer.rail, Rail::Build, "Properties");
                 });
                 ui.separator();
-                ScrollArea::vertical()
-                    .id_salt(("maker_rail", self.designer.rail as u8))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        match self.designer.rail {
-                            Rail::Inspect => self.inspect(ui, palette, m),
-                            Rail::Parts => self.library(ui, m),
-                            Rail::Build => self.properties(ui, m),
-                        }
-                    });
+                if old != self.designer.rail {
+                    self.designer.placing = None;
+                }
+                match self.designer.rail {
+                    Rail::Inspect => {
+                        let target = self.selected.map(|e| owner(m.editable.harness(), e));
+                        ScrollArea::vertical()
+                            .id_salt(("maker_rail", target, self.designer.whole))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.inspect(ui, palette, m));
+                    }
+                    Rail::Parts => self.library(ui, m, !narrow && self.designer.tab == Tab::Design),
+                    Rail::Build => self.properties(ui, m),
+                }
             });
         }
     }
@@ -229,6 +229,7 @@ impl WireEditor {
             && let Some(b) = m.drawing.blocks.iter().find(|b| b.name == *name)
         {
             self.pick_part(b.body);
+            self.designer.library.designator.clear();
             self.designer.rail = Rail::Inspect;
             return;
         }
@@ -249,7 +250,11 @@ impl WireEditor {
             self.designer.rail = Rail::Build;
             self.designer.narrow = true;
             let name = &m.editable.harness().connectors[index].name;
-            self.designer.draft = Some((name.clone(), m.part(index).clone()));
+            let mut item = m.part(index).clone();
+            if let Some(def) = item.definition() {
+                item.profile = def.profile(&item.profile).id.into();
+            }
+            self.designer.draft = Some((name.clone(), item));
         }
     }
     fn inspect(&mut self, ui: &mut Ui, palette: &AppPalette, m: &Model) {

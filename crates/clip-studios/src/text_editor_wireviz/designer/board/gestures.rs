@@ -29,12 +29,18 @@ impl WireEditor {
             let [x, y] = self.designer.camera.world(p, rect);
             pos2(x as f32, y as f32)
         });
-        let active = self.designer.moving.is_some() || self.drag.is_some();
+        let active = self.designer.moving.is_some()
+            || self.drag.is_some()
+            || self.designer.placing.is_some();
         if (active && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)))
             || ui.input(|i| i.pointer.secondary_clicked())
         {
             self.designer.cancel();
             self.drag = None;
+            return;
+        }
+        if let Some(part) = self.designer.placing.take() {
+            self.place_part(ui, m, response, pos, part);
             return;
         }
         if self.designer.moving.is_some() {
@@ -59,6 +65,58 @@ impl WireEditor {
             response.clone().on_hover_text_at_pointer(name);
         }
     }
+    fn place_part(
+        &mut self,
+        ui: &mut Ui,
+        m: &Model,
+        response: &egui::Response,
+        pos: Option<Pos2>,
+        part: library::Placement,
+    ) {
+        let dropped = part.dragging && !ui.input(|i| i.pointer.primary_down());
+        if let Some(pt) = pos {
+            let board = response.rect;
+            let size = clip_harness::layout::block_size(part.rows());
+            let xy = snap(pt - vec2(size.x * 0.5, HEADER * 0.5));
+            let rect = Rect::from_min_size(pos2(xy[0] as f32, xy[1] as f32), size);
+            let conflict = m.drawing.conflict(rect, None);
+            let (msg, color, cursor) = match conflict {
+                Some(j) => (
+                    format!("Leave room for {}", m.drawing.blocks[j].name),
+                    ui.visuals().error_fg_color,
+                    CursorIcon::NotAllowed,
+                ),
+                None => (
+                    format!(
+                        "{} {}   ·   Esc to cancel",
+                        if part.dragging {
+                            "Release to place"
+                        } else {
+                            "Place"
+                        },
+                        part.name
+                    ),
+                    ui.visuals().selection.bg_fill,
+                    CursorIcon::Crosshair,
+                ),
+            };
+            ui.ctx().set_cursor_icon(cursor);
+            let body = self.designer.camera.screen_rect(rect, board);
+            ghost(ui, board, body, &part, color);
+            hint(ui, board, &msg, color);
+            if conflict.is_none() && (dropped || !part.dragging && response.clicked()) {
+                if !board.contains_rect(body) {
+                    self.designer.camera.fitted = false;
+                }
+                self.queue(part.change(Some(xy)));
+                return;
+            }
+        }
+        if !dropped {
+            self.designer.placing = Some(part);
+        }
+    }
+
     fn board_pointer(
         &mut self,
         ui: &Ui,
@@ -127,13 +185,7 @@ impl WireEditor {
                 .unwrap_or(moving.origin);
             // Test full part heights even while cores are collapsed.
             let full = Rect::from_min_size(min, m.drawing.blocks[index].rect.size());
-            moving.conflict = m
-                .drawing
-                .blocks
-                .iter()
-                .enumerate()
-                .find(|(j, b)| *j != index && b.rect.expand2(vec2(34., 20.)).intersects(full))
-                .map(|(j, _)| j);
+            moving.conflict = m.drawing.conflict(full, Some(index));
             let b = &mut overlay.blocks[index];
             b.rect = Rect::from_min_size(min, b.rect.size());
             overlay.route(h);
@@ -199,6 +251,48 @@ impl WireEditor {
             ),
             color,
         );
+    }
+}
+fn ghost(ui: &mut Ui, board: Rect, area: Rect, part: &library::Placement, color: Color32) {
+    let p = ui.painter_at(board);
+    let scale = area.width() / clip_harness::layout::WIDTH;
+    let header = Rect::from_min_size(area.min, vec2(area.width(), HEADER * scale));
+    p.rect(
+        area,
+        6.,
+        ui.visuals().panel_fill.gamma_multiply(0.9),
+        (2., color),
+        StrokeKind::Inside,
+    );
+    p.rect_filled(header, 6., color.gamma_multiply(0.2));
+    let mut label = header.left_center() + vec2(9. * scale, 0.);
+    if let Some(def) = part.item.definition() {
+        let icon = Rect::from_center_size(label + vec2(20. * scale, 0.), vec2(42., 40.) * scale);
+        let mut ghost_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        ghost_ui.shrink_clip_rect(board);
+        faces::thumbnail(&ghost_ui, icon, def, part.item.gender());
+        label.x += 46. * scale;
+    }
+    if header.height() >= 15. {
+        p.with_clip_rect(header.intersect(board)).text(
+            label,
+            Align2::LEFT_CENTER,
+            &part.name,
+            FontId::proportional((15. * scale).clamp(10., 20.)),
+            ui.visuals().text_color(),
+        );
+    }
+    for i in 0..part.rows() {
+        let y = header.bottom() + (i as f32 + 0.5) * ROW * scale;
+        if y > board.bottom() {
+            break;
+        }
+        p.line_segment(
+            [pos2(area.left() + 6., y), pos2(area.right() - 6., y)],
+            (1., color.gamma_multiply(0.4)),
+        );
+        p.circle_filled(pos2(area.left(), y), (3. * scale).clamp(1., 5.), color);
+        p.circle_filled(pos2(area.right(), y), (3. * scale).clamp(1., 5.), color);
     }
 }
 fn hint(ui: &Ui, rect: Rect, text: &str, ink: Color32) {

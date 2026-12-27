@@ -149,6 +149,7 @@ impl WireEditor {
         });
         let d = self.designer.overlay.as_ref().unwrap_or(&m.drawing);
         let hit = pointer
+            .filter(|_| self.designer.placing.is_none())
             .map(|pt| {
                 let [x, y] = camera.world(pt, rect);
                 Hit::test(d, pos2(x as f32, y as f32), camera.scale as f32)

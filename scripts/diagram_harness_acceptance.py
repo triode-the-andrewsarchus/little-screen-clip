@@ -9,7 +9,7 @@ from diagram_mermaid_acceptance import control, open_fixture
 from diagram_wireviz_wiring_acceptance import held_drag, save_exact
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance,
-    wait_for,
+    private, wait_for,
 )
 
 SOURCE = (Path(__file__).resolve().parents[1] / "docs/examples/diagrams/mic.wireviz").read_bytes()
@@ -73,6 +73,62 @@ def moving(session, path):
     straight_runs(session, "12-restored")
 
 
+def housing(session, path):
+    session.click(191, 471)
+    session.observe("13-unbound", ["Review housing"])
+    session.click(941, 496)
+    session.observe("14-review", ["Match cavity", "Mate ID"])
+    assert path.read_bytes() == SOURCE
+    session.click(958, 330)
+    session.observe("15-bound", ["Match cavity", "Mate ID"])
+    data, body = project(session, path)
+    assert data["items"] == {"J1": {"part": "xlr_3", "profile": "aes14"}}
+    assert body == SOURCE
+    undo(session, path, "16-unbound")
+
+
+def expect_xlr(session, path, plug):
+    data, body = project(session, path)
+    xlr = {"part": "xlr_3", "profile": "aes14", "position": [320, -176]}
+    if plug:
+        xlr["plug"] = True
+    assert data["items"] == {"J3": xlr}, data
+    block = ("  J3:\n    pins:\n      - 1\n      - 2\n      - 3\n"
+             "    pinlabels:\n      - Shield / GND\n      - Hot (+)\n"
+             "      - Cold (−)\n    type: XLR-3\n").encode()
+    assert body == SOURCE.replace(b"cables:\n", block + b"cables:\n") + b"  - - J3\n"
+
+
+def library(session, path):
+    session.click(990, 248)
+    session.observe("17-parts", ["All families", "DIN"])
+    session.click(985, 333)
+    private.run_checked(["wtype", "-d", "25", "xlr", "-s", "170"], env=session.env)
+    session.observe("18-search", ["DMX", "All families"])
+    row = (1044, 429)
+    with held_drag(session, row, (548, 302)):
+        session.observe("19-footprint", ["Placing", "Cancel"], preserve_pointer=True)
+        assert path.read_bytes() == SOURCE
+    session.observe("20-plug", ["Mating face", "Open"])
+    expect_xlr(session, path, True)
+    undo(session, path, "21-original")
+
+    # The name, as well as the thumbnail, must open the configure view.
+    session.click(990, 248)
+    session.observe("22-repeat", ["DMX", "All families"])
+    session.click(*row)
+    session.observe("23-configure", ["Auto place", "Receptacle"])
+    session.click(1067, 452)
+    session.observe("24-socket", ["Mating face", "Socket"])
+    session.click(937, 405)
+    session.observe("25-place", ["Placing", "Cancel"])
+    session.click(544, 302)
+    session.observe("26-receptacle", ["Mating face", "Open"])
+    expect_xlr(session, path, False)
+    undo(session, path, "27-restored")
+    straight_runs(session, "27-restored")
+
+
 def exercise(session, root):
     path = root / NAME
     open_fixture(session, NAME, "01")
@@ -91,6 +147,8 @@ def exercise(session, root):
     assert path.read_bytes() == SOURCE
     session.click(121, 198)
     moving(session, path)
+    housing(session, path)
+    library(session, path)
 
 
 def main():

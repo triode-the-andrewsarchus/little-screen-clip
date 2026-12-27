@@ -5,7 +5,7 @@ use crate::{
     report::core,
     wireviz::{Conductor, Endpoint, Harness, LinkKind, colors},
 };
-use emath::{Pos2, Rect, pos2, vec2};
+use emath::{Pos2, Rect, Vec2, pos2, vec2};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 mod channels;
@@ -15,6 +15,11 @@ use channels::{Channels, Path};
 pub const WIDTH: f32 = 162.;
 pub const HEADER: f32 = 50.;
 pub const ROW: f32 = 28.;
+const GUTTER: Vec2 = Vec2::new(34., 20.);
+
+pub fn block_size(rows: usize) -> Vec2 {
+    vec2(WIDTH, HEADER + rows as f32 * ROW + 6.)
+}
 pub struct Port {
     pub endpoint: Endpoint,
     pub id: String,
@@ -165,27 +170,57 @@ fn blocks(h: &Harness, b: &Build, folded: &HashSet<String>) -> Vec<Block> {
     blocks
 }
 
+/// Reserve a manually placed part's *expanded* footprint. An unrelated
+/// insertion must not re-center the connected columns or hide a terminal
+/// when the user expands a cable again.
+fn arrange(h: &Harness, b: &Build, blocks: &mut [Block]) {
+    let cols = columns(h);
+    let mut heights = vec![0.; cols.len() + 1];
+    let mut reserved = Vec::new();
+    for block in &mut *blocks {
+        let size = block_size(block.ports.len());
+        if let Some([x, y]) = b.items[&block.name].position {
+            block.rect = Rect::from_min_size(pos2(x as f32, y as f32), size);
+            reserved.push(block.rect.expand2(GUTTER));
+        } else {
+            heights[cols[index(h, block.body)]] += size.y + 42.;
+        }
+    }
+    reserved.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let max = heights.iter().copied().fold(0f32, f32::max);
+    for y in &mut heights {
+        *y = (max - *y) * 0.5;
+    }
+    for block in blocks {
+        if block.rect == Rect::NOTHING {
+            let col = cols[index(h, block.body)];
+            let min = pos2(col as f32 * (WIDTH + 104.), heights[col]);
+            let mut rect = Rect::from_min_size(min, block_size(block.ports.len()));
+            for obstacle in &reserved {
+                if obstacle.intersects(rect) {
+                    rect = rect.translate(vec2(0., obstacle.bottom() + 22. - rect.top()));
+                }
+            }
+            heights[col] = rect.bottom() + 42.;
+            block.rect = rect;
+        }
+        if block.folded {
+            block.rect = Rect::from_min_size(block.rect.min, block_size(1));
+        }
+    }
+}
+
 impl Drawing {
+    pub fn conflict(&self, rect: Rect, moving: Option<usize>) -> Option<usize> {
+        self.blocks.iter().enumerate().find_map(|(i, b)| {
+            let full = Rect::from_min_size(b.rect.min, block_size(b.ports.len()));
+            (Some(i) != moving && full.expand2(GUTTER).intersects(rect)).then_some(i)
+        })
+    }
+
     pub fn new(h: &Harness, b: &Build, folded: &HashSet<String>) -> Self {
         let mut blocks = blocks(h, b, folded);
-        let cols = columns(h);
-        let mut heights = vec![0.; cols.len() + 1];
-        for block in &mut blocks {
-            let col = cols[index(h, block.body)];
-            let rows = if block.folded { 1 } else { block.ports.len() };
-            let size = vec2(WIDTH, HEADER + rows as f32 * ROW + 6.);
-            block.rect = Rect::from_min_size(pos2(col as f32 * (WIDTH + 104.), heights[col]), size);
-            heights[col] += size.y + 42.;
-        }
-        let max = heights.iter().copied().fold(0f32, f32::max);
-        for block in &mut blocks {
-            let col = cols[index(h, block.body)];
-            if let Some([x, y]) = b.items[&block.name].position {
-                block.rect = Rect::from_min_size(pos2(x as f32, y as f32), block.rect.size());
-            } else {
-                block.rect = block.rect.translate(vec2(0., (max - heights[col]) * 0.5));
-            }
-        }
+        arrange(h, b, &mut blocks);
         order_cores(h, &mut blocks);
         let mut result = Self {
             blocks,
@@ -392,6 +427,49 @@ mod tests {
                 assert_eq!(d.traces.len(), h.links.len());
                 check_routes(&d, &b.title);
             }
+        }
+    }
+
+    #[test]
+    fn a_placed_part_does_not_move_the_other_columns_or_hide_a_folded_cable() {
+        use crate::project::{Change, Item};
+        let src = example(0);
+        let doc = Editable::parse(&src).unwrap();
+        let build = Build::read(&src, &doc).unwrap();
+        let first = Drawing::new(doc.harness(), &build, &HashSet::new());
+        let src = Change::Place {
+            name: "Extra".into(),
+            item: Item {
+                position: Some([272, 230]),
+                pins: 5,
+                ..Default::default()
+            },
+            cores: 0,
+            shield: false,
+            bundle: false,
+        }
+        .apply(&doc, &src, &build)
+        .unwrap();
+        let doc = Editable::parse(&src).unwrap();
+        let mut build = Build::read(&src, &doc).unwrap();
+        let folded = HashSet::from(["W1".to_owned()]);
+        let d = Drawing::new(doc.harness(), &build, &folded);
+        for previous in first.blocks {
+            let b = d.blocks.iter().find(|b| b.name == previous.name).unwrap();
+            assert_eq!(b.rect.min, previous.rect.min);
+        }
+        let cable = d.blocks.iter().position(|b| b.name == "W1").unwrap();
+        let at = Rect::from_min_size(pos2(272., 120.), block_size(5));
+        let extra = d.blocks.iter().position(|b| b.name == "Extra").unwrap();
+        assert_eq!(d.conflict(at, Some(extra)), Some(cable));
+        build.items.get_mut("Extra").unwrap().position = Some([272, 120]);
+        let d = Drawing::new(doc.harness(), &build, &HashSet::new());
+        assert_eq!(
+            d.blocks.iter().find(|b| b.name == "Extra").unwrap().rect,
+            at
+        );
+        for (i, b) in d.blocks.iter().enumerate() {
+            assert_eq!(d.conflict(b.rect, Some(i)), None);
         }
     }
 

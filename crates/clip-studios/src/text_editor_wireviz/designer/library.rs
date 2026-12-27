@@ -13,47 +13,7 @@ fn number<T: egui::emath::Numeric>(ui: &mut Ui, title: &str, value: &mut T, max:
         ui.add(egui::DragValue::new(value).range(T::from_f64(0.)..=max));
     });
 }
-fn choose(ui: &mut Ui, part: &mut String, query: &mut String) -> bool {
-    let old = part.clone();
-    ui.add(
-        egui::TextEdit::singleline(query)
-            .hint_text("Family, signal or part number")
-            .desired_width(f32::INFINITY),
-    );
-    let filter = query.to_lowercase();
-    ScrollArea::vertical()
-        .id_salt("part_picker")
-        .max_height(139.)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let mut count = 0;
-            for c in connectors() {
-                if !filter.is_empty()
-                    && !format!("{} {} {}", c.name, c.keywords, c.id)
-                        .to_lowercase()
-                        .contains(&filter)
-                    && !product(c.id, Gender::Plug).is_some_and(|p| {
-                        [p.housing, p.mate, p.contact, p.make]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&filter))
-                    })
-                    && !c
-                        .profiles
-                        .iter()
-                        .any(|p| p.name.to_lowercase().contains(&filter))
-                {
-                    continue;
-                }
-                count += 1;
-                ui.selectable_value(part, c.id.to_owned(), c.name)
-                    .on_hover_text(c.description);
-            }
-            if count == 0 {
-                ui.weak("No matching parts");
-            }
-        });
-    *part != old
-}
+mod catalog;
 fn variants(ui: &mut Ui, def: &ConnectorDef, d: &mut Item) {
     let old = d.gender();
     ui.horizontal_wrapped(|ui| {
@@ -133,10 +93,66 @@ fn cable_settings(ui: &mut Ui, d: &mut Item) {
     ui.checkbox(&mut d.pair, "Keep as twisted pair");
     ui.checkbox(&mut d.drain, "Terminate shield at both ends");
 }
-impl WireEditor {
-    pub(super) fn library(&mut self, ui: &mut Ui, m: &Model) {
-        let s = &mut self.designer;
-        let mut add = None;
+pub(super) struct Placement {
+    pub(super) name: String,
+    pub(super) item: Item,
+    pub(super) cores: usize,
+    pub(super) shield: bool,
+    bundle: bool,
+    pub(super) dragging: bool,
+}
+
+fn contacts(def: &ConnectorDef) -> usize {
+    def.pins
+        .iter()
+        .filter(|p| p.shape != clip_harness::model::PinShape::MissingKey)
+        .count()
+}
+
+impl Placement {
+    pub(super) fn rows(&self) -> usize {
+        if self.cores > 0 {
+            self.cores + usize::from(self.shield)
+        } else if let Some(c) = self.item.definition() {
+            contacts(c)
+        } else {
+            self.item.pins.max(1) as usize
+        }
+    }
+
+    pub(super) fn change(mut self, position: Option<[i32; 2]>) -> Change {
+        self.item.position = position;
+        Change::Place {
+            name: self.name,
+            item: self.item,
+            cores: self.cores,
+            shield: self.shield,
+            bundle: self.bundle,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Library {
+    catalog: catalog::Catalog,
+    part: String,
+    custom_pins: u16,
+    template: Item,
+    cores: usize,
+    shield: bool,
+    bundle: bool,
+    pub(super) designator: String,
+}
+
+impl Library {
+    fn choose(&mut self, id: &str, item: Item) {
+        self.part = id.into();
+        self.designator.clear();
+        self.custom_pins = item.pins.max(1);
+        self.template = item;
+    }
+
+    fn categories(&mut self, ui: &mut Ui, build: &Build) {
         ui.horizontal_wrapped(|ui| {
             for (title, id) in [
                 ("Connector", ""),
@@ -144,82 +160,65 @@ impl WireEditor {
                 ("Splice", "@splice"),
                 ("Custom", "@custom"),
             ] {
-                if ui
-                    .selectable_label(
-                        if id.is_empty() {
-                            !s.part.starts_with('@')
-                        } else {
-                            s.part == id
-                        },
-                        title,
-                    )
-                    .clicked()
-                {
-                    s.part = id.into();
-                    s.template = None;
-                    s.designator.clear();
+                let selected = self.part == id || id.is_empty() && !self.part.starts_with('@');
+                if ui.selectable_label(selected, title).clicked() {
+                    self.choose(id, Item::default());
                 }
             }
         });
-        if !m.build.favorites.is_empty() {
+        if !build.favorites.is_empty() {
             egui::ComboBox::from_id_salt("library_favorites")
                 .selected_text("Project favorites")
                 .show_ui(ui, |ui| {
-                    for (key, item) in &m.build.favorites {
+                    for (key, item) in &build.favorites {
                         if ui.selectable_label(false, key).clicked() {
-                            s.part = if item.part.is_empty() {
-                                "@custom".into()
-                            } else {
-                                item.part.clone()
-                            };
-                            s.custom_pins = item.pins;
-                            s.designator.clear();
-                            s.template = Some(item.clone());
+                            self.choose(
+                                if item.part.is_empty() {
+                                    "@custom"
+                                } else {
+                                    &item.part
+                                },
+                                item.clone(),
+                            );
                         }
                     }
                 });
         }
-        let mut item = s.template.clone().unwrap_or_default();
-        let prefix = match s.part.as_str() {
+    }
+
+    fn detail(&mut self, ui: &mut Ui) {
+        let item = &mut self.template;
+        match self.part.as_str() {
             "@cable" => {
-                s.cores = s.cores.max(1);
                 ui.horizontal(|ui| {
                     ui.label("Conductors");
-                    ui.add(egui::DragValue::new(&mut s.cores).range(1..=128));
+                    ui.add(egui::DragValue::new(&mut self.cores).range(1..=128));
                 });
-                ui.checkbox(&mut s.shield, "Separate shield");
-                ui.checkbox(&mut s.bundle, "Bundle individual wires");
-                cable_settings(ui, &mut item);
-                "W"
+                ui.checkbox(&mut self.shield, "Separate shield");
+                ui.checkbox(&mut self.bundle, "Bundle individual wires");
+                cable_settings(ui, item);
             }
             "@splice" => {
                 item.splice = true;
                 ui.label("One common junction. Connect each branch conductor here.");
-                "S"
             }
             "@custom" => {
-                s.custom_pins = s.custom_pins.max(1);
                 ui.horizontal(|ui| {
                     ui.label("Pins");
-                    ui.add(egui::DragValue::new(&mut s.custom_pins).range(1..=512));
+                    ui.add(egui::DragValue::new(&mut self.custom_pins).range(1..=512));
                 });
-                item.pins = s.custom_pins;
+                item.pins = self.custom_pins;
                 field(ui, "Manufacturer", &mut item.make);
                 field(ui, "Part no.", &mut item.mpn);
                 field(ui, "Contact", &mut item.contact);
-                "J"
             }
             _ => {
-                if choose(ui, &mut s.part, &mut s.query) {
-                    let def = find_connector(&s.part).unwrap();
-                    item = Item::physical(def, def.canonical_gender, def.profiles[0].id);
-                }
-                let Some(def) = find_connector(&s.part) else {
+                let Some(def) = item.definition() else {
                     return;
                 };
-                variants(ui, def, &mut item);
+                variants(ui, def, item);
                 let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 155.), Sense::hover());
+                    ui.allocate_exact_size(vec2(ui.available_width(), 139.), Sense::hover());
                 faces::draw_connector(
                     ui,
                     rect,
@@ -230,33 +229,133 @@ impl WireEditor {
                         ..Default::default()
                     },
                 );
-                reference(ui, &mut item);
+                reference(ui, item);
                 if !item.mpn.is_empty() {
                     ui.small(format!("Selected {}", item.mpn));
                 }
-                "J"
             }
-        };
-        if s.designator.is_empty() {
-            s.designator = next_name(m.editable.harness(), prefix);
         }
-        field(ui, "ID", &mut s.designator);
-        if ui.button("Place on canvas").clicked() {
-            let cable = s.part == "@cable";
-            add = Some(Change::Place {
-                name: std::mem::take(&mut s.designator),
-                item: item.clone(),
-                cores: if cable { s.cores } else { 0 },
-                shield: s.shield,
-                bundle: s.bundle,
+    }
+
+    fn placement(&self, dragging: bool) -> Placement {
+        let cable = self.part == "@cable";
+        Placement {
+            name: self.designator.trim().into(),
+            item: self.template.clone(),
+            dragging,
+            cores: if cable { self.cores.max(1) } else { 0 },
+            shield: cable && self.shield,
+            bundle: cable && self.bundle,
+        }
+    }
+
+    fn configure(&mut self, ui: &mut Ui, m: &Model) -> Option<bool> {
+        if let Some(def) = self.template.definition() {
+            let mut back = false;
+            ui.horizontal_wrapped(|ui| {
+                back = ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "‹ Library"))
+                    .clicked();
+                ui.strong(def.name);
             });
-            s.camera.fitted = false;
-            s.tab = Tab::Design;
-            s.narrow = false;
+            if back {
+                self.choose("", Item::default());
+                return None;
+            }
         }
-        s.template = Some(item);
-        if let Some(action) = add {
-            self.queue(action);
+        let h = m.editable.harness();
+        if self.designator.is_empty() && !ui.memory(|m| m.has_focus(ui.scope_id().with("part_id")))
+        {
+            let prefix = match self.part.as_str() {
+                "@cable" => "W",
+                "@splice" => "S",
+                _ => "J",
+            };
+            self.designator = next_name(h, prefix);
+        }
+        let id = ui.scope_id().with("part_id");
+        ui.horizontal(|ui| {
+            ui.label("ID");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.designator)
+                    .id(id)
+                    .desired_width(ui.available_width()),
+            );
+        });
+        let name = self.designator.trim();
+        let taken =
+            h.connectors.iter().any(|c| c.name == name) || h.cables.iter().any(|c| c.name == name);
+        let mut auto = None;
+        ui.add_enabled_ui(!name.is_empty() && !taken, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(ButtonRole::Primary.for_ui(ui, "Place on canvas"))
+                    .on_hover_text("Click the board to set the position")
+                    .clicked()
+                {
+                    auto = Some(false);
+                }
+                if ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "Auto place"))
+                    .on_hover_text("Insert into an open space and fit the board")
+                    .clicked()
+                {
+                    auto = Some(true);
+                }
+            });
+        });
+        if taken {
+            ui.colored_label(ui.visuals().error_fg_color, "This ID is in use.");
+        }
+        ui.separator();
+        self.cores = self.cores.max(1);
+        ScrollArea::vertical()
+            .id_salt(("part_details", self.part.clone()))
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.detail(ui));
+        auto
+    }
+}
+
+impl WireEditor {
+    pub(super) fn library(&mut self, ui: &mut Ui, m: &Model, drag: bool) {
+        if let Some(p) = &self.designer.placing {
+            ui.strong(format!("Placing {}", p.name));
+            ui.label("Choose a clear spot on the board. Press Escape to cancel.");
+            if ui.add(ButtonRole::Secondary.for_ui(ui, "Cancel")).clicked() {
+                self.designer.placing = None;
+            }
+            return;
+        }
+        let lib = &mut self.designer.library;
+        lib.categories(ui, &m.build);
+        if lib.part.is_empty() {
+            if let Some((item, dragging)) = lib.catalog.browse(ui, drag) {
+                if dragging {
+                    self.designer.placing = Some(Placement {
+                        name: next_name(m.editable.harness(), "J"),
+                        item,
+                        cores: 0,
+                        shield: false,
+                        bundle: false,
+                        dragging,
+                    });
+                } else {
+                    lib.choose(item.definition().unwrap().id, item);
+                }
+            }
+            return;
+        }
+        if let Some(auto) = lib.configure(ui, m) {
+            let part = lib.placement(false);
+            self.designer.tab = Tab::Design;
+            self.designer.narrow = false;
+            if auto {
+                self.designer.camera.fitted = false;
+                self.queue(part.change(None));
+            } else {
+                self.designer.placing = Some(part);
+            }
         }
     }
     pub(super) fn properties(&mut self, ui: &mut Ui, m: &Model) {
@@ -267,31 +366,56 @@ impl WireEditor {
         let h = m.editable.harness();
         let name = owner(h, e);
         let cable = matches!(e, Endpoint::Cable { .. });
-        let d = self
+        let draft = self
             .designer
             .draft
             .get_or_insert_with(|| (name.to_owned(), m.build.items[name].clone()));
-        if d.0 != name {
-            *d = (name.to_owned(), m.build.items[name].clone());
+        if draft.0 != name {
+            *draft = (name.into(), m.build.items[name].clone());
         }
-        let d = &mut d.1;
+        let d = &mut draft.1;
         ui.heading(name);
-        if cable {
-            cable_settings(ui, d);
-        } else {
-            if let Endpoint::Pin { connector, pin } = e {
-                pin_role(
-                    ui,
-                    d,
-                    &h.connectors[connector].pins[pin].id,
-                    &m.report.names[&e],
-                );
+        let mut save = false;
+        let changed = *d != m.build.items[name];
+        ui.horizontal_wrapped(|ui| {
+            save = ui
+                .add_enabled(changed, ButtonRole::Primary.for_ui(ui, "Apply properties"))
+                .clicked();
+            if ui
+                .add_enabled(changed, ButtonRole::Secondary.for_ui(ui, "Reset"))
+                .clicked()
+            {
+                *d = m.build.items[name].clone();
             }
-            connector_settings(ui, d);
+        });
+        ui.separator();
+        let mut favorite = false;
+        let mut remove = false;
+        let confirm = &mut self.designer.confirm_remove;
+        ScrollArea::vertical()
+            .id_salt(("part_properties", name))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                favorite = part_fields(ui, m, e, d);
+                ui.separator();
+                if *confirm {
+                    ui.label("Remove the entire isolated component?");
+                    remove = ui.button(format!("Remove {name}")).clicked();
+                    if ui.button("Keep").clicked() {
+                        *confirm = false;
+                    }
+                } else if ui.button("Remove part…").clicked() {
+                    *confirm = true;
+                }
+            });
+        if remove {
+            self.select(None);
+            self.queue(Change::Remove {
+                name: name.into(),
+                cable,
+            });
+            return;
         }
-        order_details(ui, d);
-        let save = ui.button("Apply properties").clicked();
-        let favorite = !cable && ui.button("Save to project favorites").clicked();
         if save || favorite {
             let mut value = d.clone();
             self.save_build(|b| {
@@ -311,25 +435,28 @@ impl WireEditor {
                     b.items.insert(name.into(), value);
                 }
             });
-            return;
-        }
-        ui.separator();
-        if self.designer.confirm_remove {
-            ui.label("Remove the entire isolated component?");
-            if ui.button(format!("Remove {name}")).clicked() {
-                self.select(None);
-                self.queue(Change::Remove {
-                    name: name.into(),
-                    cable,
-                });
-            }
-            if ui.button("Keep").clicked() {
-                self.designer.confirm_remove = false;
-            }
-        } else if ui.button("Remove part…").clicked() {
-            self.designer.confirm_remove = true;
         }
     }
+}
+
+/// Returns a request to remember the displayed settings as a reusable part.
+/// Only connectors can become project favorites.
+fn part_fields(ui: &mut Ui, m: &Model, e: Endpoint, d: &mut Item) -> bool {
+    let cable = matches!(e, Endpoint::Cable { .. });
+    if cable {
+        cable_settings(ui, d);
+    } else {
+        if let Endpoint::Pin { connector, pin } = e {
+            let id = &m.editable.harness().connectors[connector].pins[pin].id;
+            pin_role(ui, d, id, &m.report.names[&e]);
+        }
+        connector_settings(ui, d);
+    }
+    order_details(ui, d);
+    !cable
+        && ui
+            .add(ButtonRole::Secondary.for_ui(ui, "Save to project favorites"))
+            .clicked()
 }
 
 fn order_details(ui: &mut Ui, d: &mut Item) {
