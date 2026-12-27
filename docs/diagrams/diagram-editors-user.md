@@ -40,7 +40,9 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
-| GraphViz `.gv`, D2 `.d2`, Lini `.lini` | Drag links between nodes. Change shapes, fills and layout direction in GraphViz and D2. DOT supports directed and undirected graphs. |
+| GraphViz `.gv` | Connect nodes, edit fills, borders and link styles, or change layout direction. DOT supports directed and undirected graphs. |
+| D2 `.d2` | Build nested diagrams, style elements, connect table columns and edit individual arrows in a chain. |
+| Lini `.lini` | Drag links between nodes. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
 | TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
@@ -66,9 +68,21 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 Type a name and choose **Add node**. Select an existing node first to
 use **Add after**, which adds the new node and the connection in one step.
 Drag between two nodes to connect them or use **Connect** in the inspector.
-Select a node, a wire or its label to see available edits. **Line** takes
-you to the declaration in **Source**. A link in a chain shares its statement
-with other links. Edit that line as a group.
+Select a node, a wire or its label to see available edits. Choose the
+line number to see its declaration in **Source**. On a DOT or D2 chain,
+label and line style changes affect all the links in that statement.
+In D2, changing the arrow direction affects just the selected segment.
+
+Try [the D2 file manager](../examples/diagrams/portal.d2). Select the
+**File manager** heading, enter a name and choose **Add inside**. Use
+**New link** to choose the arrow, optional caption and dash style before
+dragging. Select a node to change **Shape**, **Fill** or **Border**.
+
+In [the D2 database](../examples/diagrams/tables.d2), drag from one column
+to another to connect them. Select a row to change its type. Select the
+heading to add a field. You can also turn a new node into a **Table** or
+**Class** using **Shape**. Use **Source** to change keys, constraints,
+imports, layers and styles that use patterns.
 
 Drag blank space to pan, scroll over a point to zoom, or use the fit button
 to see the whole graph. When zoomed in, click or drag in the overview to

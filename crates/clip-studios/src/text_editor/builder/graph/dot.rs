@@ -40,8 +40,8 @@ impl Grammar {
             match c[1].to_ascii_lowercase().as_str() {
                 "label" => props.label = Some(range),
                 "shape" => props.shape = Some(range),
-                "color" if format != Format::Graphviz => props.fill = Some(range),
-                "fillcolor" => props.fill = Some(range),
+                "color" if format == Format::Graphviz => props.stroke = Some(range),
+                "color" | "fillcolor" => props.fill = Some(range),
                 "style" => props.style = Some(range),
                 _ => {}
             }
@@ -262,6 +262,14 @@ mod tests {
         assert_eq!(graph.nodes.len(), 2);
         assert_eq!(graph.links.len(), 1);
         assert_eq!(graph.nodes[0].name, "a; → }");
+        assert_eq!(
+            graph.border(s, 0, "#990066"),
+            s.replace("#111222", "#990066")
+        );
+        assert_eq!(
+            graph.links[0].props.set_stroke(s, "#123456").unwrap(),
+            s.replace("keep\"]", "keep\", color=\"#123456\"]")
+        );
         let next = graph.label(s, 0, "مرحبا").unwrap();
         assert_eq!(next, s.replace("a; → }", "مرحبا"));
         assert_eq!(
@@ -323,6 +331,16 @@ mod tests {
             graph.fill(s, 1, "#123456").unwrap(),
             s.replace("two;", "two [fillcolor=\"#123456\"];")
         );
+        let chain = graph.links[1].props.set_stroke(s, "#ff7755").unwrap();
+        assert_eq!(
+            chain,
+            s.replace("two -> three;", "two -> three [color=\"#ff7755\"];")
+        );
+        let edited = Graph::parse(Format::Graphviz, &chain).unwrap();
+        for link in edited.links {
+            assert!(link.line.is_none());
+            assert_eq!(Properties::text(&chain, &link.props.stroke), "#ff7755");
+        }
         let next = graph.fill(s, 2, "#111222").unwrap();
         assert_eq!(
             next,

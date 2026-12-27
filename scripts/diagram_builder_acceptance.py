@@ -156,6 +156,25 @@ def box(session, source):
                      b"       +-----------+\n")
 
 
+def columns(session, source):
+    drag(session, (260, 504), (621, 526))
+    return source + b"posts.post_id -> users.name\n"
+
+
+def chain(session, source):
+    session.click(589, 481)
+    session.observe("chain", ["Label and style", "Dashed"])
+    session.click(1004, 320)
+    return source.replace(b"-> preview;", b'-> preview [color="#c94651"];')
+
+
+def d2(session, source):
+    replace_field(session, 336, 238, "Lookup")
+    session.click(460, 239)
+    drag(session, (463, 455), (723, 504))
+    return source + b'desktop.browser -> store: "Lookup" { style.stroke-dash: 4 }\n'
+
+
 def graph(session, source):
     drag(session, (206, 457), (728, 457))
     return source.replace(b"}\n", b"  source -> preview;\n}\n")
@@ -204,6 +223,9 @@ CASES = {
     "umlet": ("umlet/class-relations.uxf", ["FileSource", "Preview", "Reader"], umlet),
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
     "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
+    "columns": ("tables.d2", ["Posts", "Users"], columns),
+    "chain": ("pipeline.gv", ["Matrix", "Native renderer"], chain),
+    "d2": ("portal.d2", ["New link", "Matrix"], d2),
     "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
     "schema": ("schema.dbml", ["posts", "users", "Connections"], schema),
     "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),

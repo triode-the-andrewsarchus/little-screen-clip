@@ -224,12 +224,56 @@ fn separate(points: &mut [Pos2], boxes: &[Rect], channels: &mut Vec<Rect>) {
     }
 }
 
+// Two fields can exchange places across a gutter. Diagonal middles keep
+// their paths distinct, with a horizontal landing for each arrow and label.
+fn field_path(
+    a: Pos2,
+    b: Pos2,
+    other: Rect,
+    caption: &str,
+    boxes: &[Rect],
+    channels: &mut Vec<Rect>,
+) -> Option<Vec<Pos2>> {
+    if b.x - a.x > 48. && clear_segment(a, b, boxes) {
+        if (a.y - b.y).abs() < 0.1 {
+            return Some(vec![a, b]);
+        }
+        let x = a.x + (b.x - a.x) * 0.65;
+        let d = ((a.y - b.y).abs() * 0.5)
+            .clamp(9., 21.)
+            .min((b.x - a.x) * 0.2);
+        return Some(vec![a, pos2(x - d, a.y), pos2(x + d, b.y), b]);
+    }
+    // A vertical stack still has side ports. Use the nearest unoccupied
+    // track along the right edge, preserving the original row coordinates.
+    if a.x < other.left() || a.x > other.right() + 6. || (a.y - b.y).abs() < 5. {
+        return None;
+    }
+    let end = pos2(other.right(), b.y);
+    let room = link_label(caption, &[a, b]).map_or(0., |r| r.width() * 0.5 + 5.);
+    for step in 0..16 {
+        let x = a.x.max(end.x) + room + 24. + step as f32 * 13.;
+        let points = vec![a, pos2(x, a.y), pos2(x, b.y), end];
+        let lane = Rect::from_two_pos(points[1], points[2]).expand2(vec2(room, 0.));
+        if !channels.iter().any(|r| r.intersects(lane))
+            && points
+                .windows(2)
+                .all(|pair| clear_segment(pair[0], pair[1], boxes))
+        {
+            channels.push(lane.expand(7.));
+            return Some(points);
+        }
+    }
+    None
+}
+
 pub(super) fn paths(
     cards: &[Card],
     boxes: &[Rect],
     wires: &[Wire],
     vertical: bool,
 ) -> Vec<Vec<Pos2>> {
+    let vertical = vertical && !wires.iter().any(Wire::field_link);
     let orient = |v: Pos2| if vertical { pos2(v.y, v.x) } else { v };
     let oriented: Vec<_> = boxes
         .iter()
@@ -245,6 +289,18 @@ pub(super) fn paths(
         .zip(ends)
         .zip(wires)
         .map(|((a, b), wire)| {
+            if wire.field_link()
+                && let Some(path) = field_path(
+                    a,
+                    b,
+                    oriented[wire.to.node],
+                    &wire.label,
+                    &oriented,
+                    &mut channels,
+                )
+            {
+                return path;
+            }
             let lane = ((a.y - b.y) * 0.08).clamp(-12., 12.);
             let gap = if vertical && !wire.label.is_empty() {
                 30. + wire.label.chars().take(17).count() as f32 * 7.
@@ -332,6 +388,54 @@ pub(super) fn labels(wires: &[Wire], boxes: &[Rect], paths: &[Vec<Pos2>]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn swapped_columns_cross_once_and_keep_their_row_anchors_in_every_direction() {
+        let cards = vec![
+            Card {
+                rows: vec![("id".into(), "int".into()); 12],
+                ..Card::new("Data")
+            };
+            2
+        ];
+        let wires: Vec<_> = [(10, 11, "Author"), (11, 10, "")]
+            .into_iter()
+            .map(|(from, to, label)| {
+                let mut w = Wire::new(0, 1, label);
+                w.from.row = Some(from);
+                w.to.row = Some(to);
+                w
+            })
+            .collect();
+        for vertical in [false, true] {
+            let mut board = Board::new(cards.clone(), wires.clone(), vertical);
+            for _ in 0..2 {
+                for (w, path) in wires.iter().zip(&board.paths) {
+                    let row = |p: Port| {
+                        board.boxes[p.node].top() + HEADER + (p.row.unwrap() as f32 + 0.5) * ROW
+                    };
+                    assert_eq!(path[0].y, row(w.from));
+                    assert_eq!(path.last().unwrap().y, row(w.to));
+                    assert!(path.windows(2).all(|pair| clear_segment(
+                        pair[0],
+                        pair[1],
+                        &board.boxes
+                    )));
+                }
+                let middle = |i: usize| &board.paths[i][1..3];
+                if vertical {
+                    let label = board.labels[0].unwrap();
+                    assert!(!label.intersects(Rect::from_two_pos(middle(1)[0], middle(1)[1])));
+                } else {
+                    for i in 0..2 {
+                        assert!((middle(i)[0].x - middle(i)[1].x).abs() > 10.);
+                    }
+                    assert!(!board.labels[0].unwrap().contains(middle(1)[0]));
+                }
+                board.mirror(vertical);
+            }
+        }
+    }
+
     #[test]
     fn cycles_and_long_hops_route_around_intervening_cards() {
         let cards: Vec<_> = (0..4).map(|i| Card::new(&i.to_string())).collect();

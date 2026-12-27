@@ -30,7 +30,18 @@ identify a node and an optional row. Picks and gestures go back to the
 format adapter. Reordering a sequence moves complete message statements
 and retains their line endings. The DOT index tracks attribute ranges,
 including read-only inherited style defaults scoped by braces. Local
-overrides never write into a default declaration.
+overrides never write into a default declaration. Cards and wires keep
+authored colors. The working canvas uses the shared contrast adjustment
+for strokes on each background.
+
+The D2 adapter reads original UTF-8 ranges through
+`clip_diagrams::diagram::d2_source`. Only parsing runs during indexing.
+It skips imports, wildcard rules, indexed styles and separate boards.
+Key paths resolve relative to the owning map. Quoted dotted keys are
+single components. A second pass turns children of classes and SQL tables
+into rows and remaps both ends of existing links. Arrow operators have
+separate ranges on a chain. Captions and styles have statement scope.
+The inspector only offers removal for independent statements.
 
 Architecture diagrams reuse the graph canvas and its adjacency matrix.
 The canvas lays out siblings recursively and projects edges onto the

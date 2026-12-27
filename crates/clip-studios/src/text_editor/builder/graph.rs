@@ -1,14 +1,20 @@
 use super::*;
+mod d2;
 mod dot;
 mod properties;
 mod sequence;
 mod surface;
 mod syntax;
-use canvas::{Board, Card, Gesture, Pick, Shape, Wire};
+use canvas::{Board, Card, Gesture, Pick, Port, Shape, Wire};
 use properties::{Direction, Properties};
 
 #[derive(Default)]
 struct Node {
+    parent: Option<usize>,
+    members: Vec<Node>,
+    constraint: String,
+    key: String,
+    fixed_label: bool,
     inherited: Properties,
     line: Option<Range<usize>>,
     props: Properties,
@@ -22,6 +28,7 @@ struct Node {
 struct Link {
     operator: Option<Range<usize>>,
     activation: Option<char>,
+    rows: [Option<usize>; 2],
     range: Range<usize>,
     props: Properties,
     from: usize,
@@ -34,6 +41,7 @@ struct Link {
 
 pub(super) struct Graph {
     format: Format,
+    d2: d2::Tools,
     pub(super) sequence: bool,
     lanes: sequence::Lanes,
     pub(super) board: Board,
@@ -54,11 +62,11 @@ pub(super) struct Graph {
 }
 
 impl Graph {
-    pub fn parse(format: Format, source: &str) -> Result<Self, String> {
-        let syntax = syntax::Syntax::new(format, source)?;
-        let mut graph = Self {
+    fn blank(format: Format, sequence: bool, end: usize) -> Self {
+        Self {
             format,
-            sequence: syntax.sequence,
+            sequence,
+            d2: Default::default(),
             lanes: Default::default(),
             board: Default::default(),
             flow: Direction::Right,
@@ -66,16 +74,24 @@ impl Graph {
             directed: true,
             selected_node: None,
             note: None,
-            end: syntax.end,
+            end,
             nodes: vec![],
             links: vec![],
             name: String::new(),
-            message: if syntax.sequence { "Message" } else { "Uses" }.into(),
+            message: if sequence { "Message" } else { "" }.into(),
             reply: false,
             start: None,
             selected: None,
             rename: String::new(),
-        };
+        }
+    }
+
+    pub fn parse(format: Format, source: &str) -> Result<Self, String> {
+        if format == Format::D2 {
+            return d2::parse(source);
+        }
+        let syntax = syntax::Syntax::new(format, source)?;
+        let mut graph = Self::blank(format, syntax.sequence, syntax.end);
         if matches!(
             format,
             Format::Graphviz | Format::Blockdiag | Format::Actdiag
@@ -93,7 +109,7 @@ impl Graph {
         if graph.sequence {
             graph.lanes = sequence::Lanes::read(&graph, source);
         } else {
-            graph.decorate(source);
+            graph.decorate(source)?;
         }
         if graph.sequence
             && format == Format::Plantuml
@@ -157,11 +173,6 @@ impl Graph {
             } else {
                 (1, 2)
             };
-            if self.format == Format::D2
-                && matches!(&captures[id], "direction" | "vars" | "classes" | "style")
-            {
-                continue;
-            }
             let i = self.index(&captures[id]);
             self.nodes[i].line = Some(range.clone());
             if let Some(m) = captures.get(label) {
@@ -186,6 +197,7 @@ impl Graph {
             let to = self.index(b);
             let label = c.get(if self.sequence { 4 } else { 3 });
             self.links.push(Link {
+                rows: [None; 2],
                 operator: self.sequence.then(|| span(c.get(2).unwrap())),
                 activation: if self.sequence {
                     c[2].chars()
@@ -253,6 +265,11 @@ fn identifier(s: &str) -> bool {
 }
 
 impl Graph {
+    fn endpoint(&self, port: Port) -> &Node {
+        let node = &self.nodes[port.node];
+        port.row.map_or(node, |i| &node.members[i])
+    }
+
     fn select(&mut self, i: usize) {
         self.rename = self.links[i].label.clone();
         self.selected = Some(i);

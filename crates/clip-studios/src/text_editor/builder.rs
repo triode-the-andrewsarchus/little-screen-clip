@@ -312,13 +312,15 @@ impl super::Editor {
             preview.suspend();
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
-            if matches!(
-                builder.design,
-                Some(Ok(Design::Drawing(_)
-                    | Design::Schema(_)
-                    | Design::Chart(_)
-                    | Design::Layout(_)))
-            ) {
+            if format == Format::D2
+                || matches!(
+                    builder.design,
+                    Some(Ok(Design::Drawing(_)
+                        | Design::Schema(_)
+                        | Design::Chart(_)
+                        | Design::Layout(_)))
+                )
+            {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
                 self.apply_graphical_edit(ui.ctx(), id, edit);
@@ -392,23 +394,17 @@ impl Builder {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.);
+                let mut panel = drawing::Inspector {
+                    source: s,
+                    palette,
+                    view: &mut self.view,
+                    reveal: &mut self.reveal,
+                };
                 match design {
-                    Design::Drawing(data) => data.properties(
-                        ui,
-                        &mut drawing::Inspector {
-                            source: s,
-                            palette,
-                            view: &mut self.view,
-                            reveal: &mut self.reveal,
-                        },
-                    ),
-                    Design::Graph(g) => {
-                        g.properties(ui, s, palette, &mut self.view, &mut self.reveal)
-                    }
-                    Design::Layout(plan) => plan.properties(ui, s, palette, &mut self.reveal),
-                    Design::Schema(d) => {
-                        d.properties(ui, s, palette, &mut self.view, &mut self.reveal)
-                    }
+                    Design::Drawing(data) => data.properties(ui, &mut panel),
+                    Design::Graph(g) => g.properties(ui, panel),
+                    Design::Schema(d) => d.properties(ui, panel),
+                    Design::Layout(plan) => plan.properties(ui, s, palette, panel.reveal),
                     _ => None,
                 }
             })

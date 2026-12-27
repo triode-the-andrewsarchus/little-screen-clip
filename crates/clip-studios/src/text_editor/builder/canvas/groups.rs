@@ -37,6 +37,7 @@ struct Hierarchy<'a> {
     cards: &'a [Card],
     wires: &'a [Wire],
     parents: &'a [Option<usize>],
+    top_down: bool,
 }
 
 impl Hierarchy<'_> {
@@ -73,7 +74,7 @@ impl Hierarchy<'_> {
             })
             .unzip();
         let sizes: Vec<_> = children.iter().map(|r| r.size).collect();
-        let (boxes, bounds) = pack(&sizes, &wires, owner.is_some(), || {
+        let (boxes, bounds) = pack(&sizes, &wires, owner.is_some(), self.top_down, || {
             for i in ids {
                 vertical[i] = true;
             }
@@ -91,14 +92,25 @@ impl Hierarchy<'_> {
 
 // Fold long chains down inside a group to use the available height.
 // Only edges between siblings follow the local axis.
-fn pack(sizes: &[Vec2], wires: &[Wire], nested: bool, mark: impl FnOnce()) -> (Vec<Rect>, Rect) {
+fn pack(
+    sizes: &[Vec2],
+    wires: &[Wire],
+    nested: bool,
+    top_down: bool,
+    mark: impl FnOnce(),
+) -> (Vec<Rect>, Rect) {
     let measure = |vertical| {
         let boxes = arrange::pack(sizes, wires, vertical);
         let bounds = boxes.iter().copied().fold(Rect::NOTHING, Rect::union);
         (boxes, bounds)
     };
+    if top_down && !nested {
+        mark();
+        return measure(true);
+    }
     let horizontal = measure(false);
     if nested
+        && !top_down
         && !wires.is_empty()
         && wires.len() + 1 >= sizes.len()
         && horizontal.1.width() > 1.8 * horizontal.1.height()
@@ -136,18 +148,20 @@ impl Board {
         cards: Vec<Card>,
         wires: Vec<Wire>,
         parents: &[Option<usize>],
+        top_down: bool,
     ) -> Result<Self, String> {
         if cards.len() != parents.len() || cards.len() > 64 {
             return Err("The canvas supports up to 64 elements.".into());
         }
         if parents.iter().all(Option::is_none) {
-            return Ok(Self::new(cards, wires, false));
+            return Ok(Self::new(cards, wires, top_down));
         }
         let mut vertical = vec![false; wires.len()];
         let region = Hierarchy {
             cards: &cards,
             wires: &wires,
             parents,
+            top_down,
         }
         .region(None, &mut vertical);
         if region.heads.len() != cards.len() {
@@ -176,7 +190,7 @@ mod tests {
             Wire::new(3, 4, "writes"),
         ];
         let owners = [None, Some(0), Some(1), Some(1), None, None];
-        let board = Board::nested(cards.into(), wires, &owners).unwrap();
+        let board = Board::nested(cards.into(), wires, &owners, false).unwrap();
         assert!(board.boxes[5].right() < board.boxes[0].left());
         assert!(board.boxes[0].right() < board.boxes[4].left());
         for (i, r) in board.boxes.iter().enumerate() {

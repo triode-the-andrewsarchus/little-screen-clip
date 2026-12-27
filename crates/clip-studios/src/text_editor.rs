@@ -26,6 +26,11 @@ mod builder;
 const FILLS: &[&str] = &[
     "#d0ebff", "#b2f2bb", "#ffec99", "#ffc9c9", "#e5dbff", "#dee2e6", "#ffffff",
 ];
+const PAINTS: &[&str] = &[
+    "#295f98", "#158672", "#da9b42", "#c94651", "#7956aa", "#087fa4", "#404659", "#b2f2bb",
+    "#d0ebff", "#ffffff",
+];
+
 mod mermaid;
 
 /// Owns a guarded UTF-8 source editor and its live previews.

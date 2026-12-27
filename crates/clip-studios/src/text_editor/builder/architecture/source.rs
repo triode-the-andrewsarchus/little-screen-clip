@@ -235,7 +235,7 @@ impl Diagram {
         let cards = elements.iter().map(|n| n.card(s)).collect();
         let wires = links.iter().map(|e| e.wire(s)).collect();
         let parents: Vec<_> = elements.iter().map(|n| n.parent).collect();
-        let board = Board::nested(cards, wires, &parents)?;
+        let board = Board::nested(cards, wires, &parents, false)?;
         let palette = language.palette(s);
         let kind = match language {
             Workspace if elements.iter().any(|n| n.kind == "element") => "element",

@@ -40,7 +40,6 @@ fn node_pattern(f: Format) -> Result<&'static str, String> {
         Graphviz | Blockdiag | Actdiag | Seqdiag => {
             r#"^(\w+)\s*\[\s*label\s*=\s*"([^"]*)"[^\]]*\]\s*;?$"#
         }
-        D2 => r#"^([\w-]+):\s*"?([^"{}]+?)"?\s*(?:\{.*\})?$"#,
         Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
@@ -58,7 +57,6 @@ fn message_pattern(f: Format) -> &'static str {
 }
 fn link_pattern(f: Format) -> &'static str {
     match f {
-        D2 => r#"^([\w-]+?)\s*->\s*([\w-]+)(?:\s*:\s*"?([^"{}]+?)"?)?$"#,
         Tikz => r"^\\draw\[->[^\]]*\]\s*\(([\w-]+)\)\s*--\s*\(([\w-]+)\);$",
         _ => r"^([\w-]+?)\s*->\s*([\w-]+);?$",
     }
@@ -92,9 +90,9 @@ impl Graph {
         }
     }
 
-    pub(super) fn connect(&self, s: &str, i: usize, j: usize) -> String {
-        let a = &self.nodes[i].id;
-        let b = &self.nodes[j].id;
+    pub(super) fn connect(&self, s: &str, i: impl Into<Port>, j: impl Into<Port>) -> String {
+        let a = &self.endpoint(i.into()).id;
+        let b = &self.endpoint(j.into()).id;
         let text = self.relation(a, b);
         insert(s, self.end, &text)
     }
@@ -108,6 +106,7 @@ impl Graph {
             Mermaid => format!("    {a}{dash}>>{b}: {label}"),
             Plantuml => format!("{a} {dash}> {b}: {label}"),
             Tikz => format!("  \\draw[->] ({a}) -- ({b});"),
+            D2 => self.d2.relation(a, b, label),
             _ => format!("{a} -> {b}"),
         }
     }

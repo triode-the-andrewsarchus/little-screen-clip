@@ -8,6 +8,7 @@ use std::{
 mod bpmn;
 mod bytefield;
 mod d2;
+pub mod d2_source;
 mod dbml;
 pub use dbml::source as dbml_source;
 mod ditaa;

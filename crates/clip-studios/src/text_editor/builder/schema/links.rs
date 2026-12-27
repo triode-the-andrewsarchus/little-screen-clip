@@ -99,6 +99,7 @@ impl Link {
             label: self.label.clone(),
             dashed: token.contains("..") || (l == Nomnoml && token.contains("--")),
             tips,
+            stroke: None,
         }
     }
 }

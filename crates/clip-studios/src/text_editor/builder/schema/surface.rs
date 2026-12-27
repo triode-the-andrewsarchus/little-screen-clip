@@ -9,12 +9,8 @@ impl Schema {
         p: &AppPalette,
         view: &mut View,
     ) -> Option<String> {
-        if let Some(port) = view.field_focus.take()
-            && let Some(g) = self.document.groups.get(port.node)
-            && port.row.is_none_or(|i| i < g.fields.len())
-        {
-            self.select(Some(Pick::Port(port)));
-            self.board.reveal = true;
+        if let Some(pick) = self.board.take_field_focus(view) {
+            self.select(Some(pick));
         }
         ui.add_space(6.);
         let previous = self.board.selected;
@@ -110,14 +106,13 @@ impl Schema {
         }
     }
 
-    pub fn properties(
-        &mut self,
-        ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
-        view: &mut View,
-        reveal: &mut Option<Range<usize>>,
-    ) -> Option<String> {
+    pub fn properties(&mut self, ui: &mut Ui, panel: drawing::Inspector<'_>) -> Option<String> {
+        let drawing::Inspector {
+            source: s,
+            palette: p,
+            view,
+            reveal,
+        } = panel;
         let key = self.board.selected;
         match key {
             Some(Pick::Link(i)) => self.relationship(ui, s, p, reveal, i),

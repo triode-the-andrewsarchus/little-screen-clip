@@ -1,5 +1,6 @@
 use super::*;
 use crate::text_editor::builder::short;
+use clip_ui::ui_ext::trace_ink;
 
 pub(in crate::text_editor::builder) struct Scene<'a> {
     pub camera: &'a Camera,
@@ -35,27 +36,27 @@ impl Scene<'_> {
     }
     fn heading(&self, card: &Card, r: Rect, active: bool) {
         let scale = self.scale();
-        let ink = if active {
+        let bg = card.color.unwrap_or(self.colors.raised);
+        let ink = trace_ink(bg, self.colors.text_primary);
+        let border = if active {
             self.colors.accent
         } else {
-            self.colors.text_primary
-        };
-        let bg = if active {
-            self.colors.accent.gamma_multiply(0.2)
-        } else {
-            self.colors.raised
+            card.stroke.map_or(ink.gamma_multiply(0.42), |color| {
+                trace_ink(self.colors.recessed, color)
+            })
         };
         self.paint.rect(
             r,
             5.,
             bg,
-            Stroke::new(
-                if active { 2. } else { 1. },
-                ink.gamma_multiply(if active { 1. } else { 0.42 }),
-            ),
+            Stroke::new(if active { 2. } else { 1. }, border),
             StrokeKind::Inside,
         );
-        let caption = format!("{}     ·     {}", short(&card.title, 30), card.detail);
+        let mut caption = short(&card.title, 30);
+        if !card.detail.is_empty() {
+            caption.push_str("     ·     ");
+            caption.push_str(&short(&card.detail, 24));
+        }
         self.fitted_text(r.center(), caption, ink, 14., r.width() - 18. * scale);
     }
 
@@ -65,18 +66,14 @@ impl Scene<'_> {
         }
         let accent = self.colors.accent;
         let scale = self.scale();
-        let border = if selected || hover {
-            accent
-        } else {
-            self.colors.text_muted
+        let border = match card.stroke {
+            Some(stroke) => trace_ink(self.colors.recessed, stroke),
+            None if selected || hover => accent,
+            None => self.colors.text_muted,
         };
         let color = card.color.unwrap_or(self.colors.raised);
         let fg = if card.color.is_some() {
-            if color.intensity() > 0.58 {
-                Color32::from_gray(24)
-            } else {
-                Color32::WHITE
-            }
+            trace_ink(color, self.colors.text_primary)
         } else {
             self.colors.text_primary
         };
@@ -318,11 +315,18 @@ impl Scene<'_> {
             );
         }
     }
-    pub fn line(&self, points: &[Pos2], tips: [Tip; 2], dashed: bool, active: bool) {
-        let ink = if active {
-            self.colors.accent
-        } else {
-            self.colors.text_secondary
+    pub fn line(
+        &self,
+        points: &[Pos2],
+        tips: [Tip; 2],
+        dashed: bool,
+        active: bool,
+        color: Option<Color32>,
+    ) {
+        let ink = match color {
+            Some(ink) => trace_ink(self.colors.recessed, ink),
+            None if active => self.colors.accent,
+            None => self.colors.text_secondary,
         };
         let stroke = Stroke::new(if active { 2.6 } else { 1.6 }, ink);
         let points: Vec<_> = points.iter().map(|pt| self.xy(*pt)).collect();
@@ -440,13 +444,15 @@ impl Board {
             let ink = if active(Pick::from(i)) {
                 scene.colors.accent
             } else {
-                scene.colors.text_muted
+                self.cards[i].stroke.map_or(scene.colors.text_muted, |c| {
+                    trace_ink(scene.colors.recessed, c)
+                })
             };
             let rect = scene.rect(frame);
             scene.paint.rect(
                 rect,
                 7.,
-                ink.gamma_multiply(0.065),
+                self.cards[i].color.unwrap_or(ink).gamma_multiply(0.09),
                 Stroke::new(1., ink.gamma_multiply(0.6)),
                 StrokeKind::Inside,
             );
@@ -457,6 +463,7 @@ impl Board {
                 wire.tips,
                 wire.dashed,
                 active(Pick::Link(i)),
+                wire.stroke,
             );
         }
         for (i, wire) in self.wires.iter().enumerate() {

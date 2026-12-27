@@ -42,6 +42,7 @@ pub(super) struct Properties {
     pub label: Option<Range<usize>>,
     pub shape: Option<Range<usize>>,
     pub fill: Option<Range<usize>>,
+    pub stroke: Option<Range<usize>>,
     pub style: Option<Range<usize>>,
     pub brackets: bool,
     pub append: Option<usize>,
@@ -96,14 +97,19 @@ impl Properties {
         self.label = self.label.or_else(|| base.label.clone());
         self.shape = self.shape.or_else(|| base.shape.clone());
         self.fill = self.fill.or_else(|| base.fill.clone());
+        self.stroke = self.stroke.or_else(|| base.stroke.clone());
         self.style = self.style.or_else(|| base.style.clone());
         self
     }
-    fn text<'a>(s: &'a str, span: &Option<Range<usize>>) -> &'a str {
-        span.as_ref().map_or("", |r| s[r.clone()].trim_matches('"'))
+    pub(super) fn text<'a>(s: &'a str, span: &Option<Range<usize>>) -> &'a str {
+        span.as_ref()
+            .map_or("", |r| s[r.clone()].trim_matches(['"', '\'']))
     }
     pub fn dashed(&self, s: &str) -> bool {
         Self::text(s, &self.style).contains("dashed")
+    }
+    pub fn set_stroke(&self, s: &str, color: &str) -> Option<String> {
+        self.set(s, &self.stroke, "color", color)
     }
     pub fn set_label(&self, s: &str, value: &str) -> Option<String> {
         self.set(s, &self.label, "label", value)
@@ -140,80 +146,56 @@ impl Node {
     fn card(&self, s: &str) -> Card {
         let mut card = Card::new(&self.name);
         card.shape = shape(self, s);
-        card.color = Color32::from_hex(Properties::text(s, &self.effective().fill)).ok();
+        let style = self.effective();
+        card.color = Color32::from_hex(Properties::text(s, &style.fill)).ok();
+        card.stroke = Color32::from_hex(Properties::text(s, &style.stroke)).ok();
         card.detail = if !self.id.eq_ignore_ascii_case(&self.name) {
             self.id.clone()
         } else {
             String::new()
         };
+        card.rows = self.members.iter().map(Node::row).collect();
         card.position = self.position.as_ref().map(|(_, point)| *point);
         card
     }
 }
 
 impl Graph {
-    pub(super) fn decorate(&mut self, s: &str) {
-        if self.format == D2 {
-            self.d2(s);
-        }
+    pub(super) fn decorate(&mut self, s: &str) -> Result<(), String> {
         if self.format == Tikz {
             self.tikz(s);
         }
-        self.compose(s);
-    }
-    fn compose(&mut self, s: &str) {
+
         let cards = self.nodes.iter().map(|n| n.card(s)).collect();
         let wires = self
             .links
             .iter()
-            .map(|link| {
+            .enumerate()
+            .map(|(i, link)| {
                 let mut wire = Wire::new(link.from, link.to, &link.label);
+                [wire.from, wire.to] = link.ports();
                 if !self.directed {
-                    wire.tips[1] = canvas::Tip::Line;
+                    wire.tips[1] = canvas::Tip::Line
                 }
                 wire.dashed = link.props.dashed(s);
+                wire.stroke = Color32::from_hex(Properties::text(s, &link.props.stroke)).ok();
+                if self.format == D2 {
+                    self.d2.wire(s, i, &mut wire);
+                }
                 wire
             })
             .collect();
         let vertical = matches!(self.flow, Direction::Down | Direction::Up);
-        self.board = Board::new(cards, wires, vertical);
+        self.board = if self.nodes.iter().any(|n| n.parent.is_some()) {
+            let parents: Vec<_> = self.nodes.iter().map(|n| n.parent).collect();
+            Board::nested(cards, wires, &parents, vertical)?
+        } else {
+            Board::new(cards, wires, vertical)
+        };
         if matches!(self.flow, Direction::Left | Direction::Up) {
             self.board.mirror(vertical);
         }
-    }
-    fn d2(&mut self, s: &str) {
-        let direction = Regex::new(r"(?m)^\s*direction:\s*(right|left|down|up)\b").unwrap();
-        self.direction = direction.captures(s).map(|c| c.get(1).unwrap().range());
-        self.flow = self
-            .direction
-            .as_ref()
-            .map_or(Direction::Down, |r| Direction::parse(&s[r.clone()]));
-        let inline = Regex::new(r#"\b(shape|fill):\s*("[^"]+"|[\w-]+)"#).unwrap();
-        let separate =
-            Regex::new(r#"(?m)^\s*([\w-]+)\.(shape|style.fill):\s*("[^"]+"|[\w-]+)"#).unwrap();
-        for n in &mut self.nodes {
-            if let Some(span) = n.line.clone() {
-                for c in inline.captures_iter(&s[span.clone()]) {
-                    let value = c.get(2).unwrap();
-                    let range = span.start + value.start()..span.start + value.end();
-                    if &c[1] == "shape" {
-                        n.props.shape = Some(range);
-                    } else {
-                        n.props.fill = Some(range);
-                    }
-                }
-            }
-        }
-        for c in separate.captures_iter(s) {
-            if let Some(n) = self.nodes.iter_mut().find(|n| n.id == c[1]) {
-                let range = c.get(3).unwrap().range();
-                if &c[2] == "shape" {
-                    n.props.shape = Some(range);
-                } else {
-                    n.props.fill = Some(range);
-                }
-            }
-        }
+        Ok(())
     }
     fn tikz(&mut self, s: &str) {
         let xy = Regex::new(r"\bat\s*\(([-+\d.]+)\s*,\s*([-+\d.]+)\)").unwrap();
@@ -250,13 +232,15 @@ impl Graph {
         if n.props.append.is_some() {
             return n.props.set_label(s, name);
         }
+        if self.format == D2 {
+            return n.d2_label(s, name);
+        }
         if let Some(span) = &n.span {
             return Some(replace(s, span.clone(), name));
         }
         let id = &n.id;
         let statement = match self.format {
             Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
-            D2 => format!("{id}: \"{name}\""),
             _ => return None,
         };
         Some(insert(s, self.end, &statement))
@@ -275,6 +259,8 @@ impl Graph {
                 ("Decision", "diamond"),
                 ("Storage", "cylinder"),
                 ("Person", "person"),
+                ("Table", "sql_table"),
+                ("Class", "class"),
             ],
             Blockdiag | Actdiag => &[
                 ("Box", "box"),
@@ -325,19 +311,22 @@ impl Graph {
 }
 
 impl Graph {
+    pub(super) fn border(&self, s: &str, i: usize, color: &str) -> String {
+        let node = &self.nodes[i];
+        if self.format == D2 {
+            return node.d2_color(s, "stroke", &node.props.stroke, color);
+        }
+        node.props
+            .set_stroke(s, color)
+            .unwrap_or_else(|| insert(s, self.end, &format!("  {} [color=\"{color}\"];", node.id)))
+    }
     pub(super) fn fill(&self, s: &str, i: usize, color: &str) -> Option<String> {
         let node = &self.nodes[i];
         let props = &node.props;
         let id = &node.id;
         let key = match self.format {
             Graphviz => "fillcolor",
-            D2 => {
-                return Some(if let Some(r) = &props.fill {
-                    replace(s, r.clone(), &format!("\"{color}\""))
-                } else {
-                    insert(s, self.end, &format!("{id}.style.fill: \"{color}\""))
-                });
-            }
+            D2 => return Some(node.d2_color(s, "fill", &props.fill, color)),
             _ => "color",
         };
         let style = Properties::text(s, &node.effective().style);

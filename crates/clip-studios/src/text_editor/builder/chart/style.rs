@@ -1,10 +1,7 @@
 use super::*;
 use clip_ui::ui_ext::swatches;
 
-const PAINTS: &[&str] = &[
-    "#295f98", "#158672", "#da9b42", "#c94651", "#7956aa", "#087fa4", "#404659", "#b2f2bb",
-    "#d0ebff", "#ffffff",
-];
+use crate::text_editor::PAINTS;
 
 impl Sheet<'_> {
     pub(super) fn style(

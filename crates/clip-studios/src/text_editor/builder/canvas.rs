@@ -28,12 +28,13 @@ pub(super) enum Shape {
     End,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Card {
     pub title: String,
     pub detail: String,
     pub rows: Vec<(String, String)>,
     pub color: Option<Color32>,
+    pub stroke: Option<Color32>,
     pub shape: Shape,
     pub position: Option<Pos2>,
 }
@@ -85,15 +86,20 @@ pub(super) struct Wire {
     pub to: Port,
     pub label: String,
     pub dashed: bool,
+    pub stroke: Option<Color32>,
     pub tips: [Tip; 2],
 }
 impl Wire {
+    fn field_link(&self) -> bool {
+        self.from.row.is_some() || self.to.row.is_some()
+    }
     pub fn new(from: usize, to: usize, label: &str) -> Self {
         Self {
             from: from.into(),
             to: to.into(),
             label: label.into(),
             dashed: false,
+            stroke: None,
             tips: [Tip::Line, Tip::Arrow],
         }
     }
@@ -254,6 +260,17 @@ impl Board {
             ..Default::default()
         }
     }
+    /// Only restore targets that are still present in the new revision.
+    pub fn take_field_focus(&mut self, view: &mut View) -> Option<Pick> {
+        let port = view.field_focus.take()?;
+        let card = self.cards.get(port.node)?;
+        if port.row.is_some_and(|row| row >= card.rows.len()) {
+            return None;
+        }
+        self.reveal = true;
+        Some(Pick::Port(port))
+    }
+
     pub fn cancel(&mut self) {
         self.drag = None;
         self.connect = None;
@@ -318,6 +335,11 @@ impl Board {
         }
         for p in self.paths.iter_mut().flatten() {
             *p = flip(*p);
+        }
+        // Reversing the table order doesn't reverse its members.
+        if vertical && self.wires.iter().any(Wire::field_link) {
+            self.paths = arrange::paths(&self.cards, &self.boxes, &self.wires, true);
+            self.labels = arrange::labels(&self.wires, &self.boxes, &self.paths);
         }
     }
 

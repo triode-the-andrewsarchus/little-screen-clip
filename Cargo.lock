@@ -1737,6 +1737,8 @@ dependencies = [
  "bpmnkit-render",
  "bpmnkit-spec",
  "clip-diagram-protocol",
+ "d2-rs-core",
+ "d2-rs-language",
  "d2-rs-raster",
  "d2-rs-render",
  "d2-rs-scenebuild",

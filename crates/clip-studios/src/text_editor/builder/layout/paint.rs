@@ -395,7 +395,7 @@ impl Layout {
             }
         }
         let path = link.project(&self.shapes, self.tools.moving(), via.clone());
-        sc.line(&path, link.tips, link.dashed, hot);
+        sc.line(&path, link.tips, link.dashed, hot, None);
         if let Some(label) = self.label_rect(link, &path)
             && sc.scale() > 0.32
         {
@@ -447,6 +447,7 @@ impl Layout {
                     [Tip::Line, Tip::Arrow],
                     true,
                     true,
+                    None,
                 );
             } else {
                 sc.line(
@@ -454,6 +455,7 @@ impl Layout {
                     [Tip::Line, Tip::Arrow],
                     true,
                     true,
+                    None,
                 );
             }
         }
