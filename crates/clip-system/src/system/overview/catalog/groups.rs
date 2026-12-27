@@ -248,11 +248,6 @@ impl View<'_> {
             .doc
             .observed_attribute(&node.path, "status")
             .map_or("Unavailable", |fact| fact.display_value());
-        let color = match state {
-            "connected" => self.c.accent,
-            "disconnected" => self.c.text_secondary,
-            _ => self.c.warning,
-        };
         egui::Frame::NONE
             .fill(self.c.recessed)
             .corner_radius(4.0)
@@ -261,18 +256,7 @@ impl View<'_> {
                 ui.set_min_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     let (icon, _) = ui.allocate_exact_size(vec2(46.0, 33.0), egui::Sense::hover());
-                    let screen = icon.split_top_bottom_at_fraction(0.77).0;
-                    let p = ui.painter();
-                    if state == "connected" {
-                        p.rect_filled(screen.shrink(3.0), 2.0, color.gamma_multiply(0.28));
-                    }
-                    p.rect_stroke(screen, 3.0, (1.5, color), egui::StrokeKind::Inside);
-                    p.vline(
-                        icon.center().x,
-                        screen.bottom()..=icon.bottom(),
-                        (1.5, color),
-                    );
-                    p.hline(icon.x_range().shrink(12.0), icon.bottom(), (1.5, color));
+                    let color = super::super::display::screen(ui, icon, self.c, state, None);
                     focus.link(ui, self.doc, &node.path, &leaf(node));
                     ui.colored_label(color, state);
                 });

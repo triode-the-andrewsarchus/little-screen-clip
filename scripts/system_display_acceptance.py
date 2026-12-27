@@ -15,18 +15,29 @@ def fixtures(root, binary):
         document = json.loads(observation.read_bytes())
         if not any(fact['label'] == 'Monitor name' for fact in document['facts']):
             continue
+        if not any(fact['label'].endswith('Connection status') and fact['value'] == 'connected'
+                   for fact in document['facts']):
+            continue
         card = Path('/sys/class/drm') / connector.name.split('-', 1)[0]
         gpu = (card / 'device').resolve()
         (root / 'a-pci').symlink_to(gpu, target_is_directory=True)
         (root / 'b-display').symlink_to(connector, target_is_directory=True)
         (root / 'c-card').symlink_to(card, target_is_directory=True)
+        for relation in document['relations']:
+            if relation['label'] != 'Related DRM interface':
+                continue
+            sibling = Path(relation['target'])
+            if (sibling.parent == gpu / 'drm' and sibling.name.startswith('renderD')
+                    and sibling.name.removeprefix('renderD').isdigit()):
+                (root / 'd-render').symlink_to(sibling, target_is_directory=True)
+                break
         (root / 'notes.txt').write_text('Ordinary file beside read-only hardware observations.\n')
         return
     raise RuntimeError('No local connector with an observed monitor name; use synthetic EDID tests on headless systems')
 
 
 def exercise(session, root):
-    session.observe('01-display-strips', ['a-pci', 'b-display'])
+    session.observe('01-display-strips', ['a-pci', 'b-display', 'Encoder'])
     session.hide_shelf()
     session.observe('02-mixed-folder', ['a-pci', 'b-display', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-pci')
@@ -39,7 +50,18 @@ def exercise(session, root):
     session.observe('04-folder-return', ['a-pci', 'b-display'])
     x, y = session.word('04-folder-return', 'b-display')
     session.click(x + 32, y + 55)
-    session.observe('05-connector-inspector', ['Connection status', 'Encoder association'])
+    document = json.loads((root / '.display-observation.json').read_bytes())
+    raw = next((f['value'] for f in document['facts'] if f['label'].endswith('Advertised mode names')), None)
+    modes = [line.strip() for line in (raw or '').splitlines() if line.strip()]
+    expected = ['Connection status', 'Encoder association', 'EDID details']
+    if modes:
+        expected.extend(['Advertised mode names', 'View raw list', f'{len(set(modes))} distinct'])
+    session.observe('05-connector-inspector', expected)
+    if modes:
+        session.click(*session.word('05-connector-inspector', 'raw', minimum_y=250))
+        session.observe('05a-raw-modes', ['Advertised mode names', modes[0]])
+        session.key('Escape')
+        session.observe('05b-monitor-return', expected)
     session.filter_inspector('edid')
     session.observe('06-monitor-metadata', ['EDID', 'Monitor name'])
     session.key('Escape')
@@ -48,12 +70,27 @@ def exercise(session, root):
     session.scroll_to_visible('08-card-row', ['c-card'], step=150, attempts=5)
     x, y = session.word('08-card-row', 'c-card')
     session.click(x + 32, y + 55)
-    session.observe('09-card-inspector', ['DRM primary access node'])
+    session.observe('09-card-inspector', [
+        'DRM primary access node', 'Display connections', 'Encoder',
+    ], expected_any=('ports observed', 'port observed'))
     session.filter_inspector('sibling inventory')
     session.observe('10-card-sibling-inventory', ['DRM sibling inventory', 'observed sibling', '32 retained'])
     session.key('Escape')
     session.key('Escape')
     session.observe('11-card-folder-return', ['a-pci', 'b-display', 'c-card'])
+    if (root / 'd-render').is_symlink():
+        session.scroll_to_visible('12-render-row', ['d-render', 'GPU rendering', 'Primary card'], step=150, attempts=5)
+        x, y = session.word('12-render-row', 'd-render')
+        session.click(x + 32, y + 55)
+        session.observe('13-render-inspector', [
+            'DRM render access node', 'without display control', 'Primary card', 'Display connections',
+        ])
+        session.click(*session.word('13-render-inspector', 'Primary', tree=True, minimum_y=260))
+        session.observe('13a-primary-link', ['DRM primary access node', 'Display connections'])
+        session.click(*session.word('13a-primary-link', 'Back', minimum_y=90))
+        session.observe('13b-render-back', ['DRM render access node', 'without display control'])
+        session.key('Escape')
+        session.observe('14-render-return', ['d-render', 'notes.txt'])
 
 
 def main():

@@ -2,14 +2,15 @@
 mod activity;
 mod catalog;
 mod comparison;
+mod display;
 mod drives;
 mod endpoints;
+mod expansion;
+mod handles;
 mod history;
 mod instruments;
 mod network;
 pub use history::local_time;
-mod expansion;
-mod handles;
 mod peripherals;
 mod platform;
 pub(in crate::system) mod readouts;
@@ -36,6 +37,7 @@ pub fn dashboard(
             && (catalog::inspector(ui, doc, c, focus)
                 || endpoints::inspector(ui, doc, c, focus)
                 || network::inspector(ui, doc, c, focus)
+                || display::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
                 || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus)
@@ -55,6 +57,7 @@ impl Document {
                         || matches!(
                             tree.heading.as_str(),
                             "ALSA sound card"
+                                | "Display connectors"
                                 | "Media access interfaces"
                                 | "Input access interfaces"
                                 | "Firmware/platform relationships"
@@ -80,6 +83,7 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
         .or_else(|| resources::headline(doc))
         .or_else(|| catalog::headline(doc))
         .or_else(|| endpoints::headline(doc))
+        .or_else(|| display::headline(doc))
         .or_else(|| peripherals::headline(doc))
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
@@ -100,6 +104,7 @@ pub(super) fn strip(
             && (reports::strip(ui, rect, doc, c)
                 || catalog::strip(ui, rect, doc, c)
                 || endpoints::strip(ui, rect, doc, c)
+                || display::strip(ui, rect, doc, c)
                 || peripherals::strip(ui, rect, doc, c)
                 || platform::strip(ui, rect, doc, c)
                 || drives::strip(ui, rect, doc, c)

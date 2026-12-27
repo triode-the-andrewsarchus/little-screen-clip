@@ -45,6 +45,18 @@ pub(super) fn inspector(
         }
         _ => return false,
     };
+    device_scope(ui, doc, t, c, |ui| draw(ui, doc, t, c, focus));
+    true
+}
+
+/// A new observation must never inherit a focused link from a reused device name.
+pub(super) fn device_scope(
+    ui: &mut Ui,
+    doc: &Document,
+    t: &Topology,
+    c: WorkbenchColors,
+    draw: impl FnOnce(&mut Ui),
+) {
     let ns = &doc.namespace;
     ui.push_id(
         (
@@ -61,10 +73,9 @@ pub(super) fn inspector(
             if t.coverage != Outcome::Observed {
                 ui.colored_label(c.warning, format!("Partial inventory · {}", t.coverage));
             }
-            draw(ui, doc, t, c, focus);
+            draw(ui);
         },
     );
-    true
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
