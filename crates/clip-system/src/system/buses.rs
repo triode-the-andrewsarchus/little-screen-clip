@@ -1,4 +1,5 @@
 //! Shared passive interface topology and USB identity; no access-node payloads.
+pub(super) mod usb;
 use super::{
     Document, Relation,
     attributes::Context,
@@ -37,6 +38,10 @@ pub struct Topology {
     pub retained: bool,
     #[serde(default)]
     pub addresses: Option<Vec<Registration>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) directory: Option<super::device_directories::Directory>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hid_reports: Vec<super::input::Report>,
 }
 impl Topology {
     pub fn new(heading: &str, summary: String) -> Self {
@@ -47,6 +52,8 @@ impl Topology {
             coverage: Outcome::Observed,
             retained: false,
             addresses: None,
+            directory: None,
+            hid_reports: Vec::new(),
         }
     }
     pub(super) fn inventory_failure(
@@ -575,7 +582,8 @@ fn interfaces(
     let (paths, coverage) = select_children(
         entries,
         |entry| {
-            subsystem(&entry.path()).as_deref() == Some("usb")
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && subsystem(&entry.path()).as_deref() == Some("usb")
                 && entry.path().join("bInterfaceNumber").is_file()
         },
         8,
@@ -585,6 +593,7 @@ fn interfaces(
     {
         topology.coverage = coverage;
     }
+    let mut hub = false;
     for path in paths {
         interface_details(document, &path, reads, topology);
         let class = reads
@@ -592,7 +601,19 @@ fn interfaces(
             .ok()
             .map(|value| interface_class(&value))
             .unwrap_or_else(|| "class unavailable".into());
-        let bound = driver(&path).unwrap_or_else(|| "binding unavailable".into());
+        hub |= class == "Hub";
+        let bound = driver(&path);
+        if let Some(driver) = &bound {
+            document.facts.push(Fact::text(
+                format!(
+                    "{} · Interface driver",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                driver,
+                path.join("driver"),
+            ));
+        }
+        let bound = bound.as_deref().unwrap_or("binding unavailable");
         let label = format!(
             "{} · {class} · {bound}",
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -600,6 +621,9 @@ fn interfaces(
         let interface = add(topology, document, path.clone(), label, parent);
         access_nodes(document, &path);
         endpoints(topology, document, &path, reads, interface);
+    }
+    if hub {
+        usb::hub(topology, document, device, reads, parent);
     }
 }
 fn access_nodes(document: &mut Document, interface: &Path) {
@@ -655,7 +679,7 @@ fn endpoints(
         if !name.to_string_lossy().starts_with("ep_") {
             continue;
         }
-        match std::fs::metadata(entry.path()) {
+        match entry.file_type() {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => continue,
             Err(error) => {
@@ -717,7 +741,7 @@ fn endpoint_details(
         }
     }
 }
-fn interface_class(raw: &str) -> String {
+pub(super) fn interface_class(raw: &str) -> String {
     match u8::from_str_radix(raw.trim_start_matches("0x"), 16) {
         Ok(1) => "Audio".into(),
         Ok(2) => "Communications".into(),

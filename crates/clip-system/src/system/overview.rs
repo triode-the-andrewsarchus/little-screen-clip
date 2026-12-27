@@ -1,9 +1,11 @@
 //! Presentation of accepted snapshots. Never resolve paths or query a device here.
 mod activity;
+mod catalog;
 mod comparison;
 mod drives;
 mod history;
 pub use history::local_time;
+mod peripherals;
 pub(in crate::system) mod readouts;
 mod registrations;
 mod reports;
@@ -20,18 +22,37 @@ pub fn dashboard(
 ) -> bool {
     activity::inspector(ui, doc, c, focus, comparison)
         || reports::inspector(ui, doc, c, focus, comparison)
-        || doc.selected_fact().is_none() && drives::inspector(ui, doc, c, focus)
+        || doc.selected_fact().is_none()
+            && (catalog::inspector(ui, doc, c, focus)
+                || peripherals::inspector(ui, doc, c, focus)
+                || drives::inspector(ui, doc, c, focus))
 }
 
 impl Document {
+    /// The primary diagram already labels each of these registered endpoints.
+    pub fn summarizes_topology(&self) -> bool {
+        self.selected_fact().is_none()
+            && self.topology.as_ref().is_some_and(|tree| {
+                !tree.retained
+                    && matches!(
+                        tree.heading.as_str(),
+                        "ALSA sound card" | "Media access interfaces" | "Input access interfaces"
+                    )
+            })
+    }
+
     /// Returns whether the overview itself presents the related objects.
     pub fn panoramic(&self) -> bool {
-        self.observed_fact("Process start tick").is_some() || self.report_guide().is_some()
+        self.observed_fact("Process start tick").is_some()
+            || catalog::applies(self)
+            || self.report_guide().is_some()
     }
 }
 
 pub(super) fn headline(doc: &Document) -> Option<String> {
-    drives::headline(doc)
+    catalog::headline(doc)
+        .or_else(|| peripherals::headline(doc))
+        .or_else(|| drives::headline(doc))
 }
 
 pub(super) fn strip(
@@ -40,7 +61,10 @@ pub(super) fn strip(
     doc: &Document,
     c: clip_ui::ui_appearance::WorkbenchColors,
 ) -> bool {
-    doc.selected_fact().is_none() && drives::strip(ui, rect, doc, c)
+    doc.selected_fact().is_none()
+        && (catalog::strip(ui, rect, doc, c)
+            || peripherals::strip(ui, rect, doc, c)
+            || drives::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }
 use super::{

@@ -19,12 +19,13 @@ def fixtures(root, binary):
 
 
 def exercise(session, root):
-    session.observe('01-input-strips', ['a-event', 'b-hid', 'Event interface'])
+    session.observe('01-input-strips', ['a-event', 'b-hid', 'Event interface', 'Event types'])
     session.hide_shelf()
     session.observe('02-mixed-folder', ['a-event', 'b-hid', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-event')
     session.click(x + 32, y + 55)
-    session.observe('03-event-inspector', ['Event interface', 'Input name', 'Input event categories'])
+    session.observe('03-event-inspector', ['Event interface', 'Input name', 'Input event categories',
+                                          'advertised capabilities'])
     session.filter_inspector('Key capabilities')
     session.observe('03a-keys', ['Key capabilities'], expected_any=['code', 'None advertised'])
     session.key('Escape')
@@ -32,7 +33,7 @@ def exercise(session, root):
     session.observe('04-folder-return', ['a-event', 'b-hid'])
     x, y = session.word('04-folder-return', 'b-hid')
     session.click(x + 32, y + 55)
-    session.observe('05-hid-inspector', ['Raw HID interface', 'HID name'])
+    session.observe('05-hid-inspector', ['Raw HID interface', 'HID name', 'HID declared reports'])
     session.filter_inspector('declared reports')
     session.observe('06-report-metadata', ['HID declared reports'])
     session.key('Escape')

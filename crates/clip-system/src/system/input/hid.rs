@@ -1,5 +1,23 @@
 //! Bounded report-length summary; never reads actual HID reports.
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::system) struct Report {
+    pub(in crate::system) id: u8,
+    pub(in crate::system) kind: String,
+    pub(in crate::system) bits: u32,
+}
+
+impl Report {
+    pub(in crate::system) fn caption(&self) -> String {
+        if self.id == 0 {
+            self.kind.clone()
+        } else {
+            format!("{} ID {}", self.kind, self.id)
+        }
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct Globals {
     size: u32,
@@ -95,7 +113,7 @@ fn main(item: &Item, globals: Globals, reports: &mut BTreeMap<(u8, u8), u32>) ->
     reports.insert((globals.id, kind), total);
     Ok(())
 }
-pub(super) fn summarize(bytes: &[u8]) -> io::Result<String> {
+pub(super) fn reports(bytes: &[u8]) -> io::Result<Vec<Report>> {
     if bytes.is_empty() || bytes.len() > 16 * 1024 {
         return Err(invalid("Invalid HID descriptor size"));
     }
@@ -123,26 +141,33 @@ pub(super) fn summarize(bytes: &[u8]) -> io::Result<String> {
     if !stack.is_empty() {
         return Err(invalid("Unbalanced HID global stack"));
     }
-    if reports.is_empty() {
-        return Ok("No input/output/feature report items declared".into());
-    }
     Ok(reports
+        .into_iter()
+        .map(|((id, kind), bits)| Report {
+            id,
+            kind: ["Input", "Output", "Feature"][kind as usize].into(),
+            bits,
+        })
+        .collect())
+}
+
+pub(super) fn summary(reports: &[Report]) -> String {
+    if reports.is_empty() {
+        return "No input/output/feature report items declared".into();
+    }
+    reports
         .iter()
-        .map(|(&(id, kind), &bits)| {
+        .map(|r| {
             format!(
-                "{}{}: {bits} bits ({} bytes{})",
-                ["Input", "Output", "Feature"][kind as usize],
-                if id == 0 {
-                    String::new()
-                } else {
-                    format!(" ID {id}")
-                },
-                bits.div_ceil(8),
-                if id == 0 { "" } else { " + ID byte" },
+                "{}: {} bits ({} bytes{})",
+                r.caption(),
+                r.bits,
+                r.bits.div_ceil(8),
+                if r.id == 0 { "" } else { " + ID byte" },
             )
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 #[cfg(test)]
 mod tests {
@@ -153,7 +178,12 @@ mod tests {
             0x75, 8, 0x95, 3, 0x81, 2, 0x75, 1, 0x95, 5, 0x81, 1, 0xa4, 0x85, 2, 0x75, 8, 0x95, 4,
             0xb1, 2, 0xb4, 0x91, 2,
         ];
-        let summary = summarize(&descriptor).unwrap();
+        let parsed = reports(&descriptor).unwrap();
+        assert_eq!(
+            parsed.iter().map(|r| (r.id, r.bits)).collect::<Vec<_>>(),
+            [(0, 29), (0, 5), (2, 32)]
+        );
+        let summary = summary(&parsed);
         assert!(summary.contains("Input: 29 bits (4 bytes)"));
         assert!(summary.contains("Output: 5 bits (1 bytes)"));
         assert!(summary.contains("Feature ID 2: 32 bits (4 bytes + ID byte)"));
@@ -168,13 +198,13 @@ mod tests {
             vec![0x85, 0xff, 0xff],
             vec![0x77, 0xff, 0xff, 0xff, 0xff, 0x95, 2, 0x81, 2],
         ] {
-            assert!(summarize(&descriptor).is_err());
+            assert!(reports(&descriptor).is_err());
         }
         assert_eq!(
-            summarize(&[0xfe, 0, 0]).unwrap_err().kind(),
+            reports(&[0xfe, 0, 0]).unwrap_err().kind(),
             io::ErrorKind::Unsupported
         );
-        assert!(summarize(&[0xa4; 9]).is_err());
-        assert!(summarize(&vec![0x05; 16 * 1024 + 1]).is_err());
+        assert!(reports(&[0xa4; 9]).is_err());
+        assert!(reports(&vec![0x05; 16 * 1024 + 1]).is_err());
     }
 }

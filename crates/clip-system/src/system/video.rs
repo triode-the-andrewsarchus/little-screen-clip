@@ -68,7 +68,28 @@ fn name(document: &mut Document, path: &Path, reads: &mut Reads) -> String {
                 .into_owned()
         })
 }
-fn cached_capabilities(document: &mut Document, sys: &Path) -> Option<String> {
+fn media_interface(
+    document: &mut Document,
+    sys: &Path,
+    role: &str,
+    selected: bool,
+) -> Option<String> {
+    let scoped = |label: &str| {
+        if selected {
+            label.to_string()
+        } else {
+            format!(
+                "{label} · {}",
+                sys.file_name().unwrap_or_default().to_string_lossy()
+            )
+        }
+    };
+    let mut interface = Fact::text(scoped("Media interface"), role, sys.into());
+    interface.origin = "Registered media interface class".into();
+    document.facts.push(interface);
+    if role == "Media controller" {
+        return None;
+    }
     let device = udev::Device::from_syspath(sys).ok()?;
     let raw = device.property_value("ID_V4L_CAPABILITIES")?.to_str()?;
     let capabilities = raw
@@ -80,7 +101,7 @@ fn cached_capabilities(document: &mut Document, sys: &Path) -> Option<String> {
         return None;
     }
     let mut fact = Fact::text(
-        "Cached V4L2 capabilities",
+        scoped("Cached V4L2 capabilities"),
         capabilities.chars().take(256).collect::<String>(),
         sys.into(),
     );
@@ -117,7 +138,7 @@ pub(super) fn collect(
             .push(Fact::text("Media driver", driver, source.clone()));
     }
     let driver = binding.as_ref().map(|(_, driver)| driver.as_str());
-    let capabilities = cached_capabilities(document, sys);
+    let capabilities = media_interface(document, sys, selected_role, true);
     let mut summary = format!(
         "{selected_name} · {}",
         driver.unwrap_or("driver unavailable")
@@ -208,6 +229,7 @@ fn related(
             }
             continue;
         };
+        media_interface(document, &path, peer_role, false);
         let label = format!(
             "{} · {peer_role} · {}",
             path.file_name().unwrap_or_default().to_string_lossy(),
@@ -288,6 +310,21 @@ mod tests {
         let topology = document.topology.as_ref().unwrap();
         assert_eq!(topology.nodes[0].path, fixture.physical);
         assert_eq!(document.title, "V4L2 video interface");
+        assert_eq!(
+            document.observed_raw("Media interface"),
+            Some("V4L2 video interface")
+        );
+        assert_eq!(
+            document.observed_raw("Media interface · media0"),
+            Some("Media controller")
+        );
+        assert_eq!(
+            document
+                .observed_fact("Media interface · video1")
+                .unwrap()
+                .source,
+            fixture.peer
+        );
         assert!(topology.nodes.iter().any(|node| node.path == fixture.peer));
         assert!(topology.nodes.iter().any(|node| node.path == fixture.media));
         assert!(reads.attempts().all(|path| matches!(

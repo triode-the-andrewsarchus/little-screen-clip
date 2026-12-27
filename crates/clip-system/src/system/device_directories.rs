@@ -1,5 +1,7 @@
 //! Bounded device-namespace inventories; access nodes are pinned only for metadata.
 mod registered;
+#[cfg(test)]
+mod ui_tests;
 use super::{
     Document, Relation,
     buses::{self, Topology},
@@ -7,24 +9,103 @@ use super::{
     model::{Fact, Outcome, Value},
 };
 use little_clip_core::kernel_interface::{Filesystem, Kind};
+use little_clip_core::{natural_sort::natural_cmp, path_address::display_path};
+pub(super) use registered::Family;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
 
-const ENTRY_LIMIT: usize = 128;
+pub(super) const ENTRY_LIMIT: usize = 128;
 
-#[derive(Clone, Copy)]
-enum Role {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Role {
+    Root,
     Terminals,
     Aliases(usize),
-    Registered(registered::Family),
+    Registered(Family),
+}
+
+/// Indices reference the same captured nodes as the relationship tree. A
+/// registration's sysfs descendants are distinct from its access interfaces.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Directory {
+    pub role: Role,
+    pub scan: Outcome,
+    pub groups: BTreeMap<usize, Group>,
+    pub global: Vec<Member>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Group {
+    pub name: String,
+    pub members: Vec<Member>,
+    pub related: std::ops::Range<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Member {
+    pub node: usize,
+    pub role: String,
+    pub number: Option<(u32, u32)>,
+}
+
+impl Topology {
+    fn directory(heading: &str, role: Role, scan: Outcome) -> Self {
+        let mut topology = Self::new(heading, String::new());
+        topology.coverage = scan.clone();
+        topology.directory = Some(Directory {
+            role,
+            scan,
+            groups: BTreeMap::new(),
+            global: vec![],
+        });
+        topology
+    }
+
+    fn record_group(&mut self, node: usize, name: String) {
+        if let Some(directory) = &mut self.directory {
+            directory.groups.insert(
+                node,
+                Group {
+                    name,
+                    members: vec![],
+                    related: node + 1..self.nodes.len(),
+                },
+            );
+        }
+    }
+
+    fn add_member(
+        &mut self,
+        document: &mut Document,
+        relation: Relation,
+        parent: Option<usize>,
+        role: String,
+    ) {
+        let number = relation.context.and_then(|context| match context.kind {
+            Kind::Character { major, minor } | Kind::Block { major, minor } => Some((major, minor)),
+            _ => None,
+        });
+        let node = buses::add_relation(self, document, relation, parent);
+        if let Some(directory) = &mut self.directory {
+            let entries = match parent.and_then(|id| directory.groups.get_mut(&id)) {
+                Some(group) => &mut group.members,
+                None => &mut directory.global,
+            };
+            entries.push(Member { node, role, number });
+        }
+    }
 }
 
 fn role(document: &Document) -> Option<Role> {
     if !document.interface_directory {
         return None;
+    }
+    if document.path == Path::new("/dev") {
+        return Some(Role::Root);
     }
     if document.kind
         == (Kind::Kernel {
@@ -34,13 +115,13 @@ fn role(document: &Document) -> Option<Role> {
         return Some(Role::Terminals);
     }
     for (path, family) in [
-        ("/dev/dri", registered::Family::Display),
-        ("/dev/snd", registered::Family::Sound),
-        ("/dev/input", registered::Family::Input),
-        ("/dev/cpu", registered::Family::Cpu),
-        ("/dev/bus/usb", registered::Family::Usb),
-        ("/dev/vfio", registered::Family::Vfio),
-        ("/dev/mapper", registered::Family::Mapper),
+        ("/dev/dri", Family::Display),
+        ("/dev/snd", Family::Sound),
+        ("/dev/input", Family::Input),
+        ("/dev/cpu", Family::Cpu),
+        ("/dev/bus/usb", Family::Usb),
+        ("/dev/vfio", Family::Vfio),
+        ("/dev/mapper", Family::Mapper),
     ] {
         if super::boot_firmware::same_object(&document.path, Path::new(path)) {
             return Some(Role::Registered(family));
@@ -57,6 +138,7 @@ fn role(document: &Document) -> Option<Role> {
             "by-path",
             "by-partuuid",
             "by-partlabel",
+            "by-diskseq",
         ] {
             if super::boot_firmware::same_object(&document.path, &Path::new(root).join(name)) {
                 return Some(Role::Aliases(0));
@@ -67,17 +149,13 @@ fn role(document: &Document) -> Option<Role> {
 }
 
 pub(super) fn collect(document: &mut Document) {
-    if document.path == Path::new("/dev") && document.interface_directory {
-        device_groups(document);
-        return;
-    }
     let Some(role) = role(document) else { return };
     collect_role(document, role);
 }
 
 fn device_groups(document: &mut Document) {
     document.title = "Device access interfaces".into();
-    let mut topology = Topology::new("Explore by function", String::new());
+    let mut topology = Topology::directory("Explore by function", Role::Root, Outcome::Observed);
     for (name, purpose) in [
         ("disk", "Storage aliases"),
         ("dri", "Graphics and displays"),
@@ -99,13 +177,13 @@ fn device_groups(document: &mut Document) {
                 })
             )
         {
-            buses::add_relation(&mut topology, document, group, None);
+            topology.add_member(document, group, None, purpose.into());
         }
     }
     if let Some(inventory) = document
         .facts
         .iter()
-        .find(|f| f.label == "Device interface inventory")
+        .find(|f| f.label == "Immediate directory entries")
     {
         topology.summary = inventory
             .value
@@ -164,39 +242,42 @@ fn inventory(document: &mut Document, depth: usize) -> (Vec<PathBuf>, Outcome) {
             }
         }
     }
-    paths.sort();
+    paths.sort_by(|a, b| {
+        natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()).then_with(|| a.cmp(b))
+    });
     (paths, coverage)
 }
 
 fn collect_role(document: &mut Document, role: Role) {
-    if let Role::Registered(family) = role {
-        registered::collect(document, family);
-        return;
-    }
     let (heading, depth) = match role {
         Role::Terminals => ("Allocated pseudo-terminals", 0),
         Role::Aliases(depth) => ("Stable device aliases", depth),
-        Role::Registered(_) => unreachable!(),
+        Role::Root => return device_groups(document),
+        Role::Registered(family) => return registered::collect(document, family),
     };
     let (paths, coverage) = inventory(document, depth);
-    let mut topology = Topology::new(heading, String::new());
-    topology.coverage = coverage;
+    let mut topology = Topology::directory(heading, role, coverage);
     let mut groups = BTreeMap::new();
     for path in paths {
-        match role {
-            Role::Terminals => terminal(document, &mut topology, path),
-            Role::Aliases(_) => alias(document, &mut topology, &mut groups, path),
-            Role::Registered(_) => unreachable!(),
+        if role == Role::Terminals {
+            terminal(document, &mut topology, path);
+        } else {
+            alias(document, &mut topology, &mut groups, path);
         }
     }
-    topology.summary = match role {
-        Role::Terminals => format!("{} observed allocated PTYs", topology.nodes.len()),
-        Role::Aliases(_) => format!(
-            "{} observed aliases · {} distinct resolved device targets",
+    topology.summary = if role == Role::Terminals {
+        format!("{} observed allocated PTYs", topology.nodes.len())
+    } else {
+        let scope = if depth > 0 {
+            "including subdirectories"
+        } else {
+            "here"
+        };
+        format!(
+            "{} observed aliases {scope} · {} distinct resolved device targets",
             topology.nodes.len().saturating_sub(groups.len()),
             groups.len()
-        ),
-        Role::Registered(_) => unreachable!(),
+        )
     };
     let count = matches!(role, Role::Terminals).then_some(topology.nodes.len());
     finish(document, topology, heading, count);
@@ -222,8 +303,7 @@ fn terminal(document: &mut Document, topology: &mut Topology, path: PathBuf) {
     let Some(number) = path
         .file_name()
         .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|name| name.parse::<u32>().ok())
+        .and_then(buses::parse_number)
     else {
         return;
     };
@@ -247,11 +327,13 @@ fn terminal(document: &mut Document, topology: &mut Topology, path: PathBuf) {
             }
         )
     {
-        buses::add_relation(
-            topology,
+        let owner = child.observed_raw("Owner").unwrap_or("—");
+        let mode = child.observed_raw("Permissions").unwrap_or("—");
+        topology.add_member(
             document,
             Relation::observed_interface(format!("PTY {number}"), path, &child),
             None,
+            format!("{owner} · {mode}"),
         );
     } else {
         unavailable(
@@ -325,29 +407,28 @@ fn alias(
         return;
     };
     let parent = *groups.entry(context).or_insert_with(|| {
-        buses::add_relation(
+        let index = buses::add_relation(
             topology,
             document,
-            Relation::observed_interface(
-                little_clip_core::path_address::display_path(&child.path),
-                child.path.clone(),
-                &child,
-            ),
+            Relation::observed_interface(display_path(&child.path), child.path.clone(), &child),
             None,
-        )
+        );
+        topology.record_group(index, display_path(&child.path));
+        index
     });
-    let label = format!(
-        "{} → {}",
-        little_clip_core::path_address::display_path(
-            path.strip_prefix(&document.path).unwrap_or(&path)
-        ),
-        little_clip_core::path_address::display_path(&child.path)
-    );
-    buses::add_relation(
-        topology,
+    let relative = path.strip_prefix(&document.path).unwrap_or(&path);
+    let namespace = relative
+        .parent()
+        .and_then(Path::file_name)
+        .or_else(|| document.path.file_name())
+        .map(|name| display_path(Path::new(name)))
+        .unwrap_or_default();
+    let label = format!("{} → {}", display_path(relative), display_path(&child.path));
+    topology.add_member(
         document,
         Relation::observed_interface(label, path, &child),
         Some(parent),
+        namespace,
     );
 }
 

@@ -8,14 +8,14 @@ use super::{
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Interface {
-    card: Option<u32>,
-    device: Option<u32>,
-    role: &'static str,
-    pcm: Option<char>,
+pub(super) struct Interface {
+    pub(super) card: Option<u32>,
+    pub(super) device: Option<u32>,
+    pub(super) role: &'static str,
+    pub(super) pcm: Option<char>,
 }
 use super::buses::parse_number as number;
-fn interface(name: &str) -> Option<Interface> {
+pub(super) fn interface(name: &str) -> Option<Interface> {
     let (card, device, role, pcm) = if let Some(n) = name.strip_prefix("card") {
         (Some(number(n)?), None, "Sound card", None)
     } else if let Some(n) = name.strip_prefix("controlC") {
@@ -110,7 +110,7 @@ pub(super) fn proc_metadata(path: &Path) -> bool {
     };
     card.is_some() && matches!(direction, 'p' | 'c') && number(&pcm[..pcm.len() - 1]).is_some()
 }
-fn card_description(raw: &str, card: u32, id: &str) -> Option<String> {
+pub(super) fn card_description(raw: &str, card: u32, id: &str) -> Option<String> {
     for line in raw.lines() {
         let Some((prefix, description)) = line.split_once("]: ") else {
             continue;
@@ -124,24 +124,90 @@ fn card_description(raw: &str, card: u32, id: &str) -> Option<String> {
     }
     None
 }
-fn proc_fact(
-    document: &mut Document,
-    reads: &mut Reads,
-    source: PathBuf,
-    label: &str,
-) -> Option<String> {
-    let fact = match reads.asound(&source) {
-        Ok(raw) => {
-            let mut fact = Fact::text(label, &raw, source);
-            fact.raw = Some(raw);
-            fact.origin = "documented ALSA proc metadata".into();
-            fact
+impl Interface {
+    fn pcm_info(&self) -> Option<PathBuf> {
+        Some(
+            format!(
+                "/proc/asound/card{}/pcm{}{}/info",
+                self.card?, self.device?, self.pcm?
+            )
+            .into(),
+        )
+    }
+
+    fn pcm_name<'a>(&self, raw: &'a str) -> Option<&'a str> {
+        let field = |key| {
+            let mut values = raw
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .filter_map(|(k, v)| (k.trim() == key).then_some(v.trim()));
+            let first = values.next().filter(|s| !s.is_empty())?;
+            values.next().is_none().then_some(first)
+        };
+        let direction = if self.pcm? == 'p' {
+            "PLAYBACK"
+        } else {
+            "CAPTURE"
+        };
+        if number(field("card")?)? != self.card?
+            || number(field("device")?)? != self.device?
+            || field("stream")? != direction
+        {
+            return None;
         }
-        Err(error) => Fact::failure(label, source, error),
+        field("name")
+    }
+}
+
+// Selected PCM comes first. Only look up siblings if the proc listing also
+// matched the card's sysfs ID, and keep the inventory within the read budget.
+fn pcm_names(document: &mut Document, card: &Path, sys: &Path, reads: &mut Reads) {
+    let verified = document.observed_fact("Sound card name").is_some();
+    let Some(topology) = &document.topology else {
+        return;
     };
-    let value = fact.raw.clone();
-    document.facts.push(fact);
-    value
+    let streams = topology
+        .nodes
+        .iter()
+        .filter(|n| n.path.parent() == Some(card) && (verified || n.path == sys))
+        .filter_map(|node| {
+            let name = node.path.file_name()?.to_str()?;
+            let kind = interface(name)?;
+            Some((name, kind.pcm_info()?, kind, node.path == sys))
+        });
+    for (name, path, kind, selected) in streams.take(12) {
+        let label = format!("PCM name · {name}");
+        let raw = match reads.asound(&path) {
+            Ok(raw) => raw,
+            Err(error) => {
+                let label = if selected {
+                    "PCM stream information"
+                } else {
+                    &label
+                };
+                document.facts.push(Fact::failure(label, path, error));
+                continue;
+            }
+        };
+        if selected {
+            let mut info = Fact::text("PCM stream information", &raw, path.clone());
+            info.origin = "documented ALSA proc metadata".into();
+            document.facts.push(info);
+        }
+        let mut fact = match kind.pcm_name(&raw) {
+            Some(value) => Fact::text(label, value, path),
+            None => Fact::failure(
+                label,
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "PCM identity or name missing, ambiguous or mismatched",
+                ),
+            ),
+        };
+        fact.origin = "ALSA PCM info matched by card, device and direction".into();
+        document.facts.push(fact);
+    }
 }
 pub(super) fn collect(
     document: &mut Document,
@@ -263,12 +329,7 @@ pub(super) fn collect(
     inventory(&mut topology, document, card, root, sys);
     document.topology = Some(topology);
     checkpoint(document);
-    if let (Some(device), Some(direction)) = (selected.device, selected.pcm) {
-        let path = PathBuf::from(format!(
-            "/proc/asound/card{card_number}/pcm{device}{direction}/info"
-        ));
-        proc_fact(document, reads, path, "PCM stream information");
-    }
+    pcm_names(document, card, sys, reads);
     document.facts.push(Fact::text("Audio inspection policy", "Passive metadata only; no stream opened, no capture, no live meters. PCM information is an observation, not a complete capability query.", sys.into()));
     checkpoint(document);
 }
@@ -390,6 +451,20 @@ mod tests {
         assert!(card_description(raw, 2, "OldDevice").is_none());
     }
     #[test]
+    fn pcm_names_require_an_unambiguous_match_including_direction() {
+        let pcm = interface("pcmC2D3p").unwrap();
+        let info = "card: 2\ndevice: 3\nstream: PLAYBACK\nname: HDMI 0";
+        assert_eq!(pcm.pcm_name(info), Some("HDMI 0"));
+        for malformed in [
+            info.replace("PLAYBACK", "CAPTURE"),
+            info.replace("card: 2", "card: 4"),
+            info.replace("device: 3", "device: 1"),
+            format!("{info}\nname: another"),
+        ] {
+            assert_eq!(pcm.pcm_name(&malformed), None);
+        }
+    }
+    #[test]
     fn missing_card_parent_preserves_interface_number_without_borrowing_another_card() {
         use std::{collections::BTreeMap, os::unix::fs::symlink};
         let tmp = tempfile::tempdir().unwrap();
@@ -458,6 +533,11 @@ mod tests {
         ]));
         collect(&mut document, &pcm, &mut reads, &mut |_| {});
         assert_eq!(document.title, "ALSA pcm playback");
+        assert_eq!(
+            document.observed_raw("PCM name · pcmC2D0p"),
+            Some("USB Audio")
+        );
+        assert_eq!(document.observed_raw("PCM name · pcmC2D0c"), None);
         let topology = document.topology.as_ref().unwrap();
         assert!(topology.summary.contains("Test Interface"));
         assert!(

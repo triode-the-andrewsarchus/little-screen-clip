@@ -1,9 +1,13 @@
 //! Directory grouping uses registered subsystem identities, never access-node names alone.
 use super::{
-    Document, Filesystem, Kind, ObjectContext, Relation, Topology, buses, finish, inventory,
+    Document, Filesystem, Kind, ObjectContext, Relation, Role, Topology, buses, finish, inventory,
     unavailable,
 };
-use crate::system::{collector::Reads, cpu, drm, input, sound, storage, vfio};
+use crate::system::{
+    attributes, collector::Reads, cpu, drm, input, model::Fact, sound, storage, vfio,
+};
+use little_clip_core::path_address::display_path;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io,
@@ -11,8 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Family {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::system) enum Family {
     Display,
     Sound,
     Input,
@@ -33,7 +37,7 @@ impl Family {
             Self::Mapper => "Device-mapper interfaces",
         }
     }
-    fn objects(self) -> &'static str {
+    pub(in crate::system) fn objects(self) -> &'static str {
         match self {
             Self::Display => "GPUs/display controllers",
             Self::Sound => "sound cards",
@@ -60,8 +64,7 @@ impl Family {
 pub(super) fn collect(document: &mut Document, family: Family) {
     let depth = usize::from(matches!(family, Family::Cpu | Family::Usb | Family::Vfio));
     let (paths, coverage) = inventory(document, depth);
-    let mut topology = Topology::new(family.heading(), String::new());
-    topology.coverage = coverage;
+    let mut topology = Topology::directory(family.heading(), Role::Registered(family), coverage);
     let mut groups = BTreeMap::new();
     let mut reads = Reads::new();
     let mut interfaces = 0;
@@ -230,27 +233,26 @@ fn add_registration(
                 "Matching subsystem registration unavailable",
             ),
         );
-        (None, "Interface; registration unavailable".into())
+        (None, "Interface · registration unavailable".into())
     });
     if usb_identity && let Some(sys) = child.shared_object() {
-        role.push_str(&format!(
-            " · {}",
-            buses::directory_identity(document, sys, reads, topology)
-        ));
+        let ids = buses::directory_identity(document, sys, reads, topology);
+        role.push_str(&format!(" · {ids}"));
+        if let Some(model) = model(document, sys) {
+            role.push_str(&format!(" · {model}"));
+        }
     }
     let parent =
         group.and_then(|group| group_node(document, topology, groups, family, group, reads));
     let label = format!(
         "{role} · {}",
-        little_clip_core::path_address::display_path(
-            path.file_name().map(Path::new).unwrap_or(path)
-        )
+        display_path(path.file_name().map(Path::new).unwrap_or(path))
     );
-    buses::add_relation(
-        topology,
+    topology.add_member(
         document,
         Relation::observed_interface(label, path.into(), child),
         parent,
+        role,
     );
 }
 
@@ -262,11 +264,7 @@ fn group_node(
     group: PathBuf,
     reads: &mut Reads,
 ) -> Option<usize> {
-    let label = format!(
-        "{} · {}",
-        family.objects(),
-        group.file_name().unwrap_or_default().to_string_lossy()
-    );
+    let leaf = display_path(group.file_name().map(Path::new).unwrap_or(&group));
     let observed_context = match little_clip_core::kernel_interface::pin(&group, true)
         .and_then(|file| ObjectContext::pinned(&file))
     {
@@ -276,7 +274,7 @@ fn group_node(
             return None;
         }
     };
-    let relation = Relation::new(label, group.clone());
+    let mut relation = Relation::new(&leaf, group.clone());
     let context = match relation
         .context
         .filter(|context| relation.directory && *context == observed_context)
@@ -298,6 +296,14 @@ fn group_node(
     if let Some(index) = groups.get(&context) {
         return Some(*index);
     }
+    let name = match family {
+        Family::Input | Family::Sound => registered_name(document, &group, family, reads),
+        Family::Display => model(document, &group).or_else(|| buses::driver(&group)),
+        _ => None,
+    };
+    if let Some(name) = &name {
+        relation.label = format!("{name} · {leaf}");
+    }
     let parent = buses::add_relation(topology, document, relation, None);
     groups.insert(context, parent);
     match family {
@@ -309,7 +315,60 @@ fn group_node(
         Family::Mapper => storage::directory_dependencies(document, &group, topology, parent),
         _ => {}
     }
+    topology.record_group(parent, name.unwrap_or(leaf));
     Some(parent)
+}
+
+fn model(document: &mut Document, sys: &Path) -> Option<String> {
+    let device = udev::Device::from_syspath(sys).ok()?;
+    let mut fact = ["ID_MODEL_FROM_DATABASE", "ID_MODEL"]
+        .into_iter()
+        .find_map(|property| buses::database_fact(&device, sys, property, "Model"))?;
+    fact.label = format!("{} · Model", sys.file_name()?.to_string_lossy());
+    let name = fact.value.as_ref()?.replace('_', " ");
+    document.facts.push(fact);
+    Some(name)
+}
+
+// Only registered objects are eligible. The same attribute rules and read
+// budget apply as for individual devices, without collecting capabilities.
+fn registered_name(
+    document: &mut Document,
+    group: &Path,
+    family: Family,
+    reads: &mut Reads,
+) -> Option<String> {
+    let context = attributes::Context::discover(group);
+    if !context.direct {
+        return None;
+    }
+    let key = match (family, context.family) {
+        (Family::Input, attributes::Family::Input) => "name",
+        (Family::Input, attributes::Family::Usb) => "product",
+        (Family::Sound, attributes::Family::Sound) => "id",
+        _ => return None,
+    };
+    let rule = attributes::rule(&context, key)?;
+    let mut fact = reads.fact(group, &rule);
+    fact.label = format!("{} · {}", context.leaf, fact.label);
+    let value = fact.value.clone();
+    document.facts.push(fact);
+    let value = value.filter(|s| !s.is_empty())?;
+    if let Some(card) = buses::parse_numbered(&context.leaf, "card")
+        && family == Family::Sound
+        && let Ok(listing) = reads.asound(Path::new("/proc/asound/cards"))
+        && let Some(name) = sound::card_description(&listing, card, &value)
+    {
+        let mut fact = Fact::text(
+            format!("{} · Sound card name", context.leaf),
+            &name,
+            "/proc/asound/cards".into(),
+        );
+        fact.origin = "ALSA card listing matched by index and ID".into();
+        document.facts.push(fact);
+        return Some(name);
+    }
+    Some(value)
 }
 
 #[cfg(test)]
@@ -318,6 +377,40 @@ mod tests {
     use super::*;
     use crate::system::{collector::registered_fixture, worker};
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn names_require_the_registered_family_and_read_only_its_identity() {
+        for (subsystem, node, key) in [("input", "input7", "name"), ("usb", "5-1", "product")] {
+            let (_temp, group, mut reads, mut doc) =
+                registered_fixture(subsystem, node, &[(key, "Sample keyboard")]);
+            assert_eq!(
+                registered_name(&mut doc, &group, Family::Sound, &mut reads),
+                None
+            );
+            assert_eq!(
+                registered_name(&mut doc, &group, Family::Input, &mut reads).as_deref(),
+                Some("Sample keyboard")
+            );
+            assert_eq!(reads.attempts().collect::<Vec<_>>(), [group.join(key)]);
+        }
+    }
+
+    #[test]
+    fn card_names_must_match_both_the_index_and_id() {
+        let (_temp, card, _, mut doc) = registered_fixture("sound", "card2", &[]);
+        for (id, expected) in [("DAC", "USB-Audio - Studio"), ("Other", "Other")] {
+            let mut reads = Reads::fixture(BTreeMap::from([
+                (card.join("id"), id.as_bytes().to_vec()),
+                (
+                    PathBuf::from("/proc/asound/cards"),
+                    b"1 [Other ]: Unrelated\n2 [DAC ]: USB-Audio - Studio".to_vec(),
+                ),
+            ]));
+            let name = registered_name(&mut doc, &card, Family::Sound, &mut reads);
+            assert_eq!(name.as_deref(), Some(expected));
+            assert_eq!(reads.attempts().count(), 2);
+        }
+    }
 
     #[test]
     fn nested_vfio_cdev_paths_remain_visible_without_inventing_registration() {

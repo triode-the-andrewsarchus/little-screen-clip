@@ -9,6 +9,7 @@ use super::{
     model::{Fact, Outcome},
 };
 pub(super) use bitmap::Capability;
+pub(super) use hid::Report;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -211,9 +212,15 @@ fn descriptor(document: &mut Document, root: &Path, reads: &mut Reads) {
     let source = root.join("report_descriptor");
     let mut fact = match reads
         .hid_descriptor(&source)
-        .and_then(|bytes| hid::summarize(&bytes))
+        .and_then(|bytes| hid::reports(&bytes))
     {
-        Ok(value) => Fact::text("HID declared reports", value, source),
+        Ok(reports) => {
+            let summary = hid::summary(&reports);
+            if let Some(topology) = document.topology.as_mut() {
+                topology.hid_reports = reports;
+            }
+            Fact::text("HID declared reports", summary, source)
+        }
         Err(error) => Fact::failure("HID declared reports", source, error),
     };
     fact.origin = "decoded sysfs HID report descriptor; declared lengths, not live reports".into();
@@ -503,6 +510,10 @@ mod tests {
         let mut reads = Reads::fixture(values.clone());
         collect(&mut document, &event, &mut reads, &mut |_| {});
         assert_eq!(document.title, "Event interface");
+        let reports = &document.topology.as_ref().unwrap().hid_reports;
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].bits, 24);
+        assert_eq!(reports[0].caption(), "Input");
         assert!(
             document
                 .topology

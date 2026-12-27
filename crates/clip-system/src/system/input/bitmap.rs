@@ -15,13 +15,115 @@ pub(in crate::system) enum Capability {
 /// holes unnamed so that newly assigned codes are still visible by number.
 type Names = &'static [(usize, &'static [&'static str])];
 const KEYS: Names = &[
-    (1, &["Esc"]),
-    (14, &["Backspace", "Tab"]),
-    (28, &["Enter", "Left Ctrl"]),
-    (42, &["Left Shift"]),
-    (54, &["Right Shift"]),
+    (
+        1,
+        &[
+            "Esc",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "0",
+            "−",
+            "=",
+            "Backspace",
+            "Tab",
+        ],
+    ),
+    (
+        16,
+        &[
+            "Q",
+            "W",
+            "E",
+            "R",
+            "T",
+            "Y",
+            "U",
+            "I",
+            "O",
+            "P",
+            "[",
+            "]",
+            "Enter",
+            "Left Ctrl",
+        ],
+    ),
+    (
+        30,
+        &[
+            "A",
+            "S",
+            "D",
+            "F",
+            "G",
+            "H",
+            "J",
+            "K",
+            "L",
+            ";",
+            "'",
+            "`",
+            "Left Shift",
+            "\\",
+        ],
+    ),
+    (44, &["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"]),
+    (54, &["Right Shift", "Num *"]),
     (56, &["Left Alt", "Space", "Caps Lock"]),
+    (
+        59,
+        &[
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "F8",
+            "F9",
+            "F10",
+            "Num Lock",
+            "Scroll Lock",
+        ],
+    ),
+    (
+        71,
+        &[
+            "Num 7", "Num 8", "Num 9", "Num −", "Num 4", "Num 5", "Num 6", "Num +", "Num 1",
+            "Num 2", "Num 3", "Num 0", "Num .",
+        ],
+    ),
+    (87, &["F11", "F12"]),
+    (
+        96,
+        &["Num Enter", "Right Ctrl", "Num /", "SysRq", "Right Alt"],
+    ),
+    (
+        102,
+        &[
+            "Home",
+            "Up",
+            "Page up",
+            "Left",
+            "Right",
+            "End",
+            "Down",
+            "Page down",
+            "Insert",
+            "Delete",
+            "Macro",
+        ],
+    ),
     (113, &["Mute", "Volume down", "Volume up", "Power"]),
+    (119, &["Pause"]),
+    (125, &["Left Meta", "Right Meta", "Compose"]),
     (142, &["Sleep", "Wake"]),
     (
         163,
@@ -71,6 +173,10 @@ const KEYS: Names = &[
         ],
     ),
     (0x149, &["Stylus 3", "Touch", "Stylus", "Stylus 2"]),
+    (
+        0x220,
+        &["D-pad up", "D-pad down", "D-pad left", "D-pad right"],
+    ),
 ];
 const RELATIVE: Names = &[
     (
@@ -216,8 +322,8 @@ const PROPERTIES: Names = &[(
 )];
 
 impl Capability {
-    pub(in crate::system) fn describe(self, raw: &str) -> io::Result<String> {
-        let (limit, names) = match self {
+    fn table(self) -> (usize, Names) {
+        match self {
             Self::Keys => (768, KEYS),
             Self::Relative => (16, RELATIVE),
             Self::Absolute => (64, ABSOLUTE),
@@ -225,8 +331,22 @@ impl Capability {
             Self::Lights => (16, LIGHTS),
             Self::Feedback => (128, FEEDBACK),
             Self::Properties => (32, PROPERTIES),
-        };
-        let mut bits = set_bits(raw, limit)?;
+        }
+    }
+
+    pub(in crate::system) fn codes(self, raw: &str) -> io::Result<Vec<usize>> {
+        set_bits(raw, self.table().0)
+    }
+
+    pub(in crate::system) fn name(self, bit: usize) -> Option<&'static str> {
+        self.table()
+            .1
+            .iter()
+            .find_map(|(start, group)| group.get(bit.checked_sub(*start)?).copied())
+    }
+
+    pub(in crate::system) fn describe(self, raw: &str) -> io::Result<String> {
+        let mut bits = self.codes(raw)?;
         if bits.is_empty() {
             return Ok("None advertised".into());
         }
@@ -237,11 +357,8 @@ impl Capability {
         }
         let mut other = Vec::new();
         for bit in bits {
-            let name = names
-                .iter()
-                .find_map(|(start, group)| group.get(bit.checked_sub(*start)?));
-            if let Some(name) = name {
-                labels.push((*name).into());
+            if let Some(name) = self.name(bit) {
+                labels.push(name.into());
             } else {
                 other.push(format!("0x{bit:02x}"));
             }

@@ -476,6 +476,62 @@ impl Inspector {
             ui.label(self.view.empty_message());
         }
     }
+    fn topology_ui(
+        &self,
+        ui: &mut egui::Ui,
+        topology: &super::buses::Topology,
+        palette: &AppPalette,
+        presented: &mut std::collections::BTreeSet<usize>,
+    ) -> Option<RelationAction> {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        let links: std::collections::BTreeMap<_, _> = self
+            .document
+            .relations
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, r)| ((&r.label, &r.target), i))
+            .collect();
+        let mut action = None;
+        let mut draw = |ui: &mut egui::Ui| {
+            super::buses::inspector(ui, topology, colors, |ui, node| {
+                if let Some(&index) = links.get(&(&node.label, &node.path)) {
+                    presented.insert(index);
+                    if let Some(next) =
+                        relation_row(ui, &self.document.relations[index], false, palette)
+                    {
+                        action = Some(next);
+                    }
+                } else {
+                    ui.add(egui::Label::new(&node.label).wrap())
+                        .on_hover_text(super::super::display_path(&node.path));
+                }
+            });
+        };
+        if self.view.overview() && self.document.summarizes_topology() {
+            let tree =
+                egui::CollapsingHeader::new(format!("Device tree · {}", topology.nodes.len()))
+                    .id_salt((&self.document.path, "endpoints"))
+                    .show(ui, draw);
+            // Other links stay on screen. Nodes in the folded tree are already
+            // accessible from the primary diagram and the Related tab.
+            if tree.body_returned.is_none() {
+                presented.extend(
+                    topology
+                        .nodes
+                        .iter()
+                        .filter_map(|n| links.get(&(&n.label, &n.path))),
+                );
+            }
+        } else {
+            if !self.view.overview() {
+                ui.label(&topology.summary);
+            }
+            draw(ui);
+        }
+        action
+    }
+
     fn relations_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<RelationAction> {
         if self.view.overview() && self.document.panoramic() {
             return None;
@@ -485,27 +541,7 @@ impl Inspector {
         if self.view.show_topology()
             && let Some(topology) = &self.document.topology
         {
-            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-            if !self.view.overview() {
-                ui.label(&topology.summary);
-            }
-            super::buses::inspector(ui, topology, colors, |ui, node| {
-                let relation = self
-                    .document
-                    .relations
-                    .iter()
-                    .enumerate()
-                    .find(|(_, r)| r.label == node.label && r.target == node.path);
-                if let Some((index, relation)) = relation {
-                    presented.insert(index);
-                    if let Some(next) = relation_row(ui, relation, false, palette) {
-                        action = Some(next);
-                    }
-                } else {
-                    ui.add(egui::Label::new(&node.label).wrap())
-                        .on_hover_text(super::super::display_path(&node.path));
-                }
-            });
+            action = self.topology_ui(ui, topology, palette, &mut presented);
         }
         let mut remaining = self
             .document

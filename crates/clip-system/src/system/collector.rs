@@ -835,7 +835,7 @@ pub(super) fn device_directory(document: &mut Document) {
             String::new()
         }
     );
-    let mut fact = Fact::text("Device interface inventory", summary, document.path.clone());
+    let mut fact = Fact::text("Immediate directory entries", summary, document.path.clone());
     if count > 512 {
         fact.outcome = Outcome::Truncated;
     }

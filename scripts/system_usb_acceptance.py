@@ -23,12 +23,13 @@ def fixtures(root, binary):
 
 
 def exercise(session, root):
-    session.observe('01-usb-strip', ['a-usb', 'USB device'])
+    session.observe('01-usb-strip', ['a-usb', 'USB device', 'USB port path', 'Functions'])
     session.hide_shelf()
     session.observe('02-usb-mixed', ['a-usb', 'notes.txt'])
     x, y = session.word('02-usb-mixed', 'a-usb')
     session.click(x + 32, y + 55)
-    session.observe('03-usb-inspector', ['USB vendor ID', 'USB product ID', 'Negotiated USB speed'])
+    session.observe('03-usb-inspector', ['USB vendor ID', 'USB product ID', 'Negotiated USB speed',
+                                         'USB port path', 'USB functions', 'bus current'])
     (session.output / 'files-owned-binary').unlink()
     session.click(*session.word('03-usb-inspector', 'Refresh'))
     session.observe('03b-refresh-unlinked-executable', ['USB vendor ID', 'Negotiated USB speed'])

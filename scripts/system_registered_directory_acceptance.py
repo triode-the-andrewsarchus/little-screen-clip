@@ -9,14 +9,14 @@ def exercise(session, root):
     session.hide_shelf()
     session.observe('02-mixed-folder', ['a-gpus', 'b-sound', 'c-input'])
     previous = '02-mixed-folder'
-    for label, name, heading, quantity in [
-        ('gpu', 'a-gpus', 'GPU access interfaces', 'observed connected outputs'),
-        ('sound', 'b-sound', 'Sound-card interfaces', 'observed sound cards'),
-        ('input', 'c-input', 'Input-device interfaces', 'observed input-device groups'),
+    for label, name, heading, quantity, detail in [
+        ('gpu', 'a-gpus', 'GPU access interfaces', 'connected outputs', 'Display connections'),
+        ('sound', 'b-sound', 'Sound-card interfaces', 'sound cards', 'PCM playback'),
+        ('input', 'c-input', 'Input-device interfaces', 'input-device groups', 'Event interface'),
     ]:
         x, y = session.word(previous, name)
         session.click(x + 32, y + 55)
-        session.observe('inspector-' + label, [heading, quantity, 'observed interfaces'])
+        session.observe('inspector-' + label, [heading, quantity, 'access nodes', detail])
         session.key('Escape')
         previous = 'return-' + label
         session.observe(previous, ['a-gpus', 'b-sound', 'c-input'])

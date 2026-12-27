@@ -18,17 +18,19 @@ def fixtures(root, binary):
 
 
 def exercise(session, root):
-    session.observe('01-media-strips', ['a-video', 'b-media', 'V4L2'])
+    session.observe('01-media-strips', ['a-video', 'b-media', 'V4L2', 'Media controller', 'selected'])
     session.hide_shelf()
     session.observe('02-mixed-folder', ['a-video', 'b-media', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-video')
     session.click(x + 32, y + 55)
-    session.observe('03-video-inspector', ['V4L2 video interface', 'Video device name', 'Media driver'])
+    session.observe('03-video-inspector', ['V4L2 video interface', 'Video device name', 'Media driver',
+                                           'Registered interfaces', 'Media controller', 'Selected'])
     session.key('Escape')
     session.observe('04-folder-return', ['a-video', 'b-media'])
     x, y = session.word('04-folder-return', 'b-media')
     session.click(x + 32, y + 55)
-    session.observe('05-media-inspector', ['Media controller', 'Media controller model', 'Media driver'])
+    session.observe('05-media-inspector', ['Media controller', 'Media controller model', 'Media driver',
+                                           'Registered interfaces', 'V4L2 video interface'])
     session.key('Escape')
     session.observe('06-final-folder', ['a-video', 'b-media', 'notes.txt'])
 

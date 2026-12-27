@@ -19,7 +19,7 @@ def exercise(session, root):
     session.observe('02-mixed-folder', ['a-group', 'b-member', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-group')
     session.click(x + 32, y + 55)
-    session.observe('03-group-inspector', ['IOMMU membership', 'IOMMU group number', 'Driver binding'])
+    session.observe('03-group-inspector', ['IOMMU group membership', 'IOMMU group number', 'Driver binding', 'VM assignment'])
     session.key('Escape')
     session.observe('04-folder-return', ['a-group', 'b-member'])
     x, y = session.word('04-folder-return', 'b-member')
