@@ -54,8 +54,9 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
 | Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Move, copy and resize boxes on a character grid, connect them and edit labels. Ditaa also has shape and color controls. |
 | Pikchr `.pikchr` | Place and resize shapes on the native drawing, reorder automatic flows and connect shapes with editable routes. |
-| RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
-| Bytefield `.bytefield` | Build the header one box at a time. Set the span and append before the payload, or select a field to rename or remove it. |
+| RackDiag `.rackdiag` | Fit equipment into one or more racks. Drag devices between them and check free units, current and weight. |
+| PacketDiag `.packetdiag` | Place fields on a bit ruler, drag boundaries or split a field into two. |
+| Bytefield `.bytefield` | Rearrange boxes, edit runs of bytes in hex and mark gaps in the stream. |
 | Symbolator `.symbolator.v`, `.symbolator.vhdl` | Pick a pin, bus, parameter or section on a Verilog or VHDL symbol. Reorder pins, change direction and edit widths. |
 | BPMN `.bpmn` | Place events, tasks and gateways. Add flows, adjust bends, label activities and edit the visible layout. |
 | UMLet `.uxf` | Place classes, actors, notes and use cases. Add fields and methods, draw relations and edit their paths. |
@@ -293,6 +294,39 @@ The canvas shows the renderer’s actual macro and loop output. For instance,
 the four dots under the curve come from one loop. Change its definition in
 **Source**. Computed coordinates and rotated scopes also need Source for
 placement. The editor never expands a macro into a set of independent edits.
+
+## Arrange racks and packet headers
+
+Open a [rack or packet example](../examples/diagrams/blockdiag-family-user.md).
+Drag across unused units or bits, enter a name and choose **Add**. Select an
+item to move it, change its fill or set its exact range. To swap positions,
+drop one item on another. Check the highlighted ranges before releasing.
+The editor rejects overlaps and leaves both items in place. Use **Outline**
+to find a device or field in a large drawing.
+
+- In **Rack layout**, drag equipment to a free position in the same rack
+  or another rack. Drag a handle to change its height. Choose **Add rack**
+  for an empty rack, then set its description, height and numbering in
+  **Rack settings**. Totals include only the current and weight values
+  recorded in the file.
+- In **Bit layout**, drag a shared edge to give bits to the neighboring
+  field. **Split** divides one field without changing the following offsets.
+  Set the first width, name the second field and choose **Split field**.
+  Choose **Layout** to change row width or count bits from the right.
+
+## Edit a byte stream
+
+Open the [message header](../examples/diagrams/bytefield-user.md) in
+**Byte layout**. The boxes follow source order. Changing a span shifts
+the following boxes. Drag a shared edge to keep their offsets fixed or
+drop a box on another to swap them. Each individual box must fit on a row.
+
+Choose **+ Box** and pick an insertion point. **Bytes** appends a run of
+four bytes. Click a byte to edit its hex value or drag it onto another byte
+in the run to exchange them. **Gap** marks a break in the stream. Offsets
+after a break start again at `+00`. In **Layout**, set the row width and
+choose whether to draw column headers. Use **Source** for computed values
+and custom drawing functions.
 
 ## Edit a Symbolator interface
 

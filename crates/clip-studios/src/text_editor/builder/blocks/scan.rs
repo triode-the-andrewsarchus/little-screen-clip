@@ -34,12 +34,19 @@ fn continuation(t: &str) -> bool {
 }
 
 impl Entry {
-    fn complete(&self, s: &str, next: &str) -> bool {
+    fn complete(&self, s: &str, next: &str, at: usize, ranges: bool) -> bool {
         let Some(last) = self.terms.last() else {
             return false;
         };
         if self.append.is_some() {
             return true;
+        }
+        if ranges
+            && !s[last.end..at].contains(['\n', '\r'])
+            && (matches!(self.term(s, 0), Some("*" | "-"))
+                || self.terms.iter().take(4).any(|r| &s[r.clone()] == ":"))
+        {
+            return false;
         }
         if continuation(&s[last.clone()]) || continuation(next) {
             return false;
@@ -141,7 +148,14 @@ impl Parser {
             "[" | "]" => return Err("Check the option list.".into()),
             _ => {}
         }
-        if self.item.complete(s, t) {
+        let ranges = matches!(
+            self.doc
+                .sections
+                .first()
+                .and_then(|group| group.heading.term(s, 0)),
+            Some("packetdiag" | "rackdiag")
+        );
+        if self.item.complete(s, t, r.start, ranges) {
             self.flush()?;
         }
         if self.item.terms.is_empty() {

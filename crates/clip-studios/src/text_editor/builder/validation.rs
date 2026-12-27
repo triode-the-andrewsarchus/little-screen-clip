@@ -76,7 +76,10 @@ impl Design {
     fn validate_render(&self, format: Format) -> bool {
         matches!(
             format,
-            Format::Symbolator
+            Format::Rackdiag
+                | Format::Packetdiag
+                | Format::Bytefield
+                | Format::Symbolator
                 | Format::Lini
                 | Format::Tikz
                 | Format::Pikchr

@@ -67,6 +67,14 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             "stateDiagram" | "stateDiagram-v2" => Some(states),
             _ => None,
         },
+        Format::Rackdiag | Format::Packetdiag | Format::Bytefield => Some(Kind {
+            title: match f {
+                Format::Rackdiag => "Rack layout",
+                Format::Packetdiag => "Bit layout",
+                _ => "Byte layout",
+            },
+            parse: slots::parse,
+        }),
         Format::Plantuml if machine::is_state(s) => Some(states),
         Format::Plantuml | Format::Structurizr => architecture::kind(f, s),
         _ => None,

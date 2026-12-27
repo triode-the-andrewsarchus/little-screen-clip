@@ -436,11 +436,71 @@ def schema(session, source):
 
 
 def rack(session, source):
-    # The one-unit switch starts at the bottom. Move it up to U2.
-    session.click(350, 566)
-    session.observe("selected", ["Switch", "Storage"])
-    session.click(350, 539)
+    # Click-to-move and drag both use the same rack coordinates.
+    session.click(360, 661)
+    session.observe("selected", ["Start U", "Current"])
+    session.click(360, 632)
     return source.replace(b"1: Switch", b"2: Switch")
+
+
+def rack_height(session, source):
+    session.click(466, 591)
+    session.observe("resize", ["Height", "Weight"])
+    drag(session, (474, 557), (474, 539))
+    return source.replace(b"Render [2U", b"Render [3U")
+
+
+def rack_move(session, source):
+    drag(session, (250, 609), (650, 529))
+    item = b'Edge switch [2U, 0.8A, 2kg];\n'
+    return source.replace(b'    2: ' + item, b'').replace(
+        b'  }\n}\n', b'    5: ' + item + b'  }\n}\n')
+
+
+def packet(session, source):
+    session.click(209, 434)
+    session.observe("select", ["Start bit", "Duplicate"])
+    drag(session, (249, 434), (277, 434))
+    return source.replace(b"0-3: Version", b"0-5: Version").replace(b"4-7: Flags", b"6-7: Flags")
+
+
+def packet_field(session, source):
+    drag(session, (184, 556), (315, 556))
+    session.observe("range", ["New field", "Start bit"])
+    replace_field(session, 942, 241, "CRC")
+    session.click(854, 348)
+    return source.replace(b"\n}", b"\n  64-71: CRC;\n}")
+
+
+def packet_split(session, source):
+    session.click(406, 434)
+    session.click(1000, 346)
+    session.observe("partition", ["First width", "Split Length"])
+    replace_field(session, 929, 297, "Check")
+    session.click(865, 334)
+    return source.replace(
+        b"8-15: Length", b'8-11: Length [color = "#d9f0df"];\n  12-15: Check')
+
+
+def bytefield(session, source):
+    session.click(239, 373)
+    session.observe("select", ["Span", "Duplicate"])
+    drag(session, (324, 373), (398, 373))
+    return source.replace(b'"Type" [:header {:span 2}', b'"Type" [:header {:span 3}').replace(
+        b'"Flags" [:header {:span 2}', b'"Flags" [:header {:span 1}')
+
+
+def byte_swap(session, source):
+    drag(session, (508, 435), (583, 435))
+    return source.replace(b"0x41 0x42", b"0x42 0x41")
+
+
+def byte_hex(session, source):
+    session.click(510, 438)
+    session.observe("byte", ["Append byte", "Remove run"])
+    replace_field(session, 931, 241, "7e")
+    session.click(861, 310)
+    return source.replace(b"0x41", b"0x7e")
 
 
 CASES = {
@@ -499,6 +559,14 @@ CASES = {
     "schema": ("schema.dbml", ["posts", "users", "Connections"], schema),
     "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),
     "rack": ("server.rackdiag", ["Switch", "Storage"], rack),
+    "rack-height": ("server.rackdiag", ["Switch", "Storage"], rack_height),
+    "rack-move": ("lab.rackdiag", ["Build", "Storage"], rack_move),
+    "packet": ("header.packetdiag", ["Bit offset", "Payload"], packet),
+    "packet-field": ("header.packetdiag", ["Bit offset", "Payload"], packet_field),
+    "packet-split": ("header.packetdiag", ["Bit offset", "Payload"], packet_split),
+    "bytefield": ("packet.bytefield", ["Flags", "Payload"], bytefield),
+    "byte-swap": ("packet.bytefield", ["Flags", "Payload"], byte_swap),
+    "byte-hex": ("packet.bytefield", ["Flags", "Payload"], byte_hex),
 }
 
 

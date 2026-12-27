@@ -101,3 +101,44 @@ rackdiag {
   }
 }
 ```
+
+## lab.rackdiag
+
+```rackdiag
+rackdiag {
+  rack {
+    12U;
+    description = "Build";
+    1: "Gateway" [color = "#d9e8fb", 0.5A, 1.8kg];
+    2: Edge switch [2U, 0.8A, 2kg];
+    6: NAS [3U, color = "#d9f0df"];
+  }
+  rack {
+    12U;
+    description = "Storage";
+    1: Storage [4U];
+    8: Sensor [color = "#ffc9c9"];
+  }
+}
+```
+
+## ipv4.packetdiag
+
+```packetdiag
+packetdiag {
+  colwidth = 32;
+  0-3: Version [color = "#d9e8fb"];
+  4-7: IHL;
+  8-13: DSCP;
+  14-15: ECN;
+  16-31: Total length;
+  32-47: Identification;
+  48-50: Flags;
+  51-63: Fragment offset;
+  64-71: TTL;
+  72-79: Protocol;
+  80-95: Header checksum;
+  96-127: Source;
+  128-159: Destination;
+}
+```

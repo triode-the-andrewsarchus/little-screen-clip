@@ -57,6 +57,8 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Erd, "People", example!("people.er")),
     (Nwdiag, "Service", example!("service.nwdiag")),
     (Packetdiag, "Header", example!("header.packetdiag")),
+    (Packetdiag, "IPv4", example!("ipv4.packetdiag")),
+    (Rackdiag, "Two racks", example!("lab.rackdiag")),
     (Rackdiag, "Server", example!("server.rackdiag")),
     (Bytefield, "Packet", example!("packet.bytefield")),
     (Symbolator, "Verilog", example!("module.symbolator.v")),

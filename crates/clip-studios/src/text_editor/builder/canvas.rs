@@ -215,6 +215,19 @@ impl View {
             colors: WorkbenchColors::from_palette(p),
         }
     }
+    /// Bring outline selections back into view without disturbing an
+    /// already readable placement.
+    pub fn reveal(&mut self, bounds: Rect, r: Rect) {
+        if self.camera.scale < 0.66
+            || !r
+                .shrink(10.)
+                .contains_rect(self.camera.screen_rect(bounds, r))
+        {
+            self.camera.scale = self.camera.scale.max(1.);
+            self.pan(r.center() - self.camera.screen_rect(bounds, r).center());
+        }
+    }
+
     pub fn world(&self, pt: Pos2, r: Rect) -> Pos2 {
         world(&self.camera, pt, r)
     }
@@ -358,14 +371,7 @@ impl Board {
                 .unwrap_or_else(|| Rect::from_points(&self.paths[i])),
             None => return,
         };
-        if view.camera.scale < 0.66
-            || !r
-                .shrink(10.)
-                .contains_rect(view.camera.screen_rect(bounds, r))
-        {
-            view.camera.scale = view.camera.scale.max(1.);
-            view.pan(r.center() - view.camera.screen_rect(bounds, r).center());
-        }
+        view.reveal(bounds, r);
     }
 
     fn navigate(

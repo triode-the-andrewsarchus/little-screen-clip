@@ -225,6 +225,23 @@ curves against visible boxes and existing links between the same pair.
 The render helper also supplies the existing Mathra fallback faces for
 non-ASCII labels. See [the renderer adaptations](../../vendor/tikra/ADAPTATIONS.md).
 
+## Rack, bit and byte layout
+
+The `slots` surface shares cell geometry for picking, rulers and drag
+feedback. A gesture proposes an insertion, new extent, shared boundary
+or swap. The inspector and the canvas check the proposal against the same
+occupancy and row rules. A completed gesture patches the source once.
+Rendering must accept that revision before it enters history.
+
+- RackDiag and PacketDiag resolve declared and automatic ranges from
+  `blocks::Document`. A move that would shift a following automatic entry
+  gives that entry its old address. Rack indices are one-based in source.
+  Numbering direction changes the cell transform, never the addresses.
+- Bytefield resolves literal calls and styles without evaluating the
+  program. Reflow walks the sequence, including vector runs and label space
+  around a gap. Numeric inputs keep their original radix. Edits override
+  inherited attributes locally. Unknown drawing calls stay in Source.
+
 ## Symbolator pin selection
 
 The Symbolator worker tags the rendered pages, section rectangles and pin
@@ -259,3 +276,6 @@ and Undo on owned fixture copies.
   with `--example`. For Symbolator use `symbolator`, `symbolator-swap`,
   `symbolator-split` and `symbolator-section` to check both kinds of drag,
   one pin of a shared declaration and a section fill.
+- Use the same builder script with `rack`, `rack-height`, `rack-move`,
+  `packet`, `packet-field`, `packet-split`, `bytefield`, `byte-swap`
+  and `byte-hex` for cell, group and boundary edits.

@@ -1,0 +1,15 @@
+rackdiag {
+  rack {
+    12U;
+    description = "Build";
+    1: "Gateway" [color = "#d9e8fb", 0.5A, 1.8kg];
+    2: Edge switch [2U, 0.8A, 2kg];
+    6: NAS [3U, color = "#d9f0df"];
+  }
+  rack {
+    12U;
+    description = "Storage";
+    1: Storage [4U];
+    8: Sensor [color = "#ffc9c9"];
+  }
+}

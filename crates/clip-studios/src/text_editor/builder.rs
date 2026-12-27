@@ -61,7 +61,6 @@ enum Design {
     Grid(ascii::Grid),
     Chart(chart::Chart),
     Graph(graph::Graph),
-    Slots(slots::Slots),
 }
 
 fn mermaid_header(s: &str) -> Option<(&str, Range<usize>)> {
@@ -107,7 +106,6 @@ pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
         Symbolator => "Ports",
         Goat | Ditaa | Svgbob => "Character canvas",
         Vega | VegaLite => "Chart designer",
-        Packetdiag | Bytefield | Rackdiag => "Layout",
         _ if sequence(format, source) => "Sequence editor",
         Tikz => "Figure",
         D2 | Graphviz | Blockdiag | Actdiag | Lini | Plantuml | Structurizr => "Graph",
@@ -133,9 +131,6 @@ impl Design {
             Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
             Goat | Ditaa | Svgbob => ascii::Grid::parse(format, source).map(Self::Grid),
             Vega | VegaLite => chart::Chart::parse(format, source).map(Self::Chart),
-            Packetdiag | Rackdiag | Bytefield => {
-                slots::Slots::parse(format, source).map(Self::Slots)
-            }
             _ => graph::Graph::parse(format, source).map(Self::Graph),
         }
     }
@@ -265,7 +260,6 @@ impl Builder {
                         chart.show(ui, source, palette, &mut self.chart_cursor)
                     }
                     Some(Ok(Design::Graph(_))) => unreachable!(),
-                    Some(Ok(Design::Slots(slots))) => slots.show(ui, source, palette),
                 };
             });
         edit.filter(|s| s != source)
