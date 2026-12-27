@@ -1,5 +1,6 @@
 //! Shared geometry for the editor and fabrication drawing, in view units.
 use crate::{
+    model::GenderLabels,
     project::{Build, labels},
     report::core,
     wireviz::{Conductor, Endpoint, Harness, LinkKind, colors},
@@ -7,9 +8,13 @@ use crate::{
 use emath::{Pos2, Rect, pos2, vec2};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+mod channels;
+mod tracks;
+use channels::{Channels, Path};
+
 pub const WIDTH: f32 = 162.;
-pub const HEADER: f32 = 44.;
-pub const ROW: f32 = 26.;
+pub const HEADER: f32 = 50.;
+pub const ROW: f32 = 28.;
 pub struct Port {
     pub endpoint: Endpoint,
     pub label: String,
@@ -78,7 +83,16 @@ fn blocks(h: &Harness, b: &Build, folded: &HashSet<String>) -> Vec<Block> {
     let mut blocks = vec![];
     for (i, c) in h.connectors.iter().enumerate().filter(|(_, c)| c.used) {
         let d = &b.items[&c.name];
-        let subtitle = d.description(c);
+        let subtitle = match d.definition() {
+            Some(def) if def.gender_labels == GenderLabels::STANDARD && !d.splice => {
+                format!(
+                    "{} · {}",
+                    def.short_name,
+                    if d.plug { "Plug" } else { "Socket" }
+                )
+            }
+            _ => d.description(c),
+        };
         let ports = labels(c)
             .into_iter()
             .enumerate()
@@ -158,8 +172,8 @@ impl Drawing {
             let col = cols[index(h, block.body)];
             let rows = if block.folded { 1 } else { block.ports.len() };
             let size = vec2(WIDTH, HEADER + rows as f32 * ROW + 6.);
-            block.rect = Rect::from_min_size(pos2(col as f32 * 288., heights[col]), size);
-            heights[col] += size.y + 32.;
+            block.rect = Rect::from_min_size(pos2(col as f32 * (WIDTH + 104.), heights[col]), size);
+            heights[col] += size.y + 42.;
         }
         let max = heights.iter().copied().fold(0f32, f32::max);
         for block in &mut blocks {
@@ -170,6 +184,7 @@ impl Drawing {
                 block.rect = block.rect.translate(vec2(0., (max - heights[col]) * 0.5));
             }
         }
+        order_cores(h, &mut blocks);
         let mut result = Self {
             blocks,
             traces: vec![],
@@ -207,8 +222,7 @@ impl Drawing {
                 zc
             };
             let path = Path::new(from, to);
-            channels.reserve(&path);
-            channels.paths.push(path);
+            channels.reserve(path);
             self.traces.push(Trace {
                 endpoints: [a, z],
                 points: vec![],
@@ -219,13 +233,7 @@ impl Drawing {
                 ),
             });
         }
-        let top = self.bounds.top();
-        for (path, trace) in std::mem::take(&mut channels.paths)
-            .into_iter()
-            .zip(&mut self.traces)
-        {
-            trace.points = channels.draw(path, top);
-        }
+        channels.route(&self.blocks, &mut self.traces, self.bounds);
         for t in &self.traces {
             for &p in &t.points {
                 self.bounds.extend_with(p);
@@ -247,113 +255,80 @@ impl Block {
     }
 }
 
-// Normalize every connection to left-to-right before reserving tracks.
-// Shared terminals fan out and incoming legs avoid occupied outgoing rows.
-struct Path {
-    left: Pos2,
-    right: Pos2,
-    same: bool,
-    reverse: bool,
-}
-impl Path {
-    fn new(a: Pos2, z: Pos2) -> Self {
-        let reverse = a.x > z.x;
-        let (mut left, mut right) = if reverse { (z, a) } else { (a, z) };
-        let same = right.x - left.x < WIDTH + 20.;
-        left.x += WIDTH / 2.;
-        right.x += if same { WIDTH / 2. } else { -WIDTH / 2. };
-        Self {
-            left,
-            right,
-            same,
-            reverse,
+/// Permute the drawn rows of a cable, never pin order or wire identity.
+/// Rank the links at each end independently. If two contacts want opposite
+/// orders, the original conductor order breaks the tie. This keeps a wide
+/// branch or a distant splice from dominating a nearby connector.
+fn order_cores(h: &Harness, blocks: &mut [Block]) {
+    let mut pins = HashMap::new();
+    for b in blocks
+        .iter()
+        .filter(|b| matches!(b.body, Endpoint::Connector(_)))
+    {
+        for (i, port) in b.ports.iter().enumerate() {
+            pins.insert(port.endpoint, b.center(i).y);
         }
     }
-    fn long(&self) -> bool {
-        !self.same && self.right.x - self.left.x > WIDTH + 80.
-    }
-    fn gap(&self) -> (i32, i32) {
-        (self.left.x.round() as i32, self.right.x.round() as i32)
-    }
-}
-#[derive(Default)]
-struct Slots {
-    count: usize,
-    next: usize,
-}
-impl Slots {
-    fn take(&mut self, step: f32, extent: f32) -> f32 {
-        let n = self.count.saturating_sub(1) as f32;
-        let offset = (self.next as f32 - n / 2.) * step.min(extent / n.max(1.));
-        self.next += 1;
-        offset
-    }
-}
-fn point(p: Pos2) -> (i32, i32) {
-    (p.x.round() as i32, p.y.round() as i32)
-}
-#[derive(Default)]
-struct Channels {
-    paths: Vec<Path>,
-    gaps: HashMap<(i32, i32), Slots>,
-    starts: HashMap<(i32, i32), Slots>,
-    ends: HashMap<(i32, i32), Slots>,
-    vertical: HashMap<i32, Slots>,
-    bypass: usize,
-}
-impl Channels {
-    fn reserve(&mut self, path: &Path) {
-        self.starts.entry(point(path.left)).or_default().count += 1;
-        self.ends.entry(point(path.right)).or_default().count += 1;
-        let (a, z) = path.gap();
-        if path.long() {
-            for x in [a, z] {
-                self.vertical.entry(x).or_default().count += 1;
+    let mut ranks = HashMap::<Endpoint, [Vec<f32>; 2]>::new();
+    for link in &h.links {
+        let [a, z] = link.endpoints;
+        for (side, (pin, wire)) in [(a, z), (z, a)].into_iter().enumerate() {
+            if let Some(y) = pins.get(&pin) {
+                ranks.entry(wire).or_default()[side].push(*y);
             }
-        } else {
-            self.gaps.entry((a, z)).or_default().count += 1;
         }
     }
-    fn draw(&mut self, path: Path, top: f32) -> Vec<Pos2> {
-        let (a, z) = path.gap();
-        let (mut l, mut r) = (path.left, path.right);
-        l.y += self.starts.get_mut(&point(l)).unwrap().take(10., 18.);
-        r.y += self.ends.get_mut(&point(r)).unwrap().take(10., 18.);
-        let mut points = if path.long() {
-            let x = l.x + 20. + self.vertical.get_mut(&a).unwrap().take(10., 20.);
-            let w = r.x - 20. - self.vertical.get_mut(&z).unwrap().take(10., 20.);
-            let y = top - 18. - self.bypass as f32 * 11.;
-            self.bypass += 1;
-            vec![l, pos2(x, l.y), pos2(x, y), pos2(w, y), pos2(w, r.y), r]
-        } else {
-            let gap = self.gaps.get_mut(&(a, z)).unwrap();
-            let space = (r.x - l.x - 68.).max(4.);
-            let x = if path.same {
-                r.x + 19. + gap.next as f32 * 10.
-            } else {
-                (l.x + r.x) * 0.5 + gap.take(18., space)
-            };
-            if path.same {
-                gap.next += 1;
+    for block in blocks
+        .iter_mut()
+        .filter(|b| matches!(b.body, Endpoint::Cable { .. }))
+    {
+        let mut score = HashMap::<Endpoint, usize>::new();
+        for side in [0, 1] {
+            let mut order = block
+                .ports
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let y = ranks
+                        .get(&p.endpoint)
+                        .map(|s| &s[side])
+                        .filter(|ys| !ys.is_empty())
+                        .map_or_else(
+                            || block.center(i).y,
+                            |ys| ys.iter().sum::<f32>() / ys.len() as f32,
+                        );
+                    (p.endpoint, y)
+                })
+                .collect::<Vec<_>>();
+            order.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (i, (port, _)) in order.into_iter().enumerate() {
+                *score.entry(port).or_default() += i;
             }
-            if !path.same && (l.y - r.y).abs() > 1. && self.starts.contains_key(&(a, point(r).1)) {
-                let y = r.y + 9.;
-                vec![
-                    l,
-                    pos2(x, l.y),
-                    pos2(x, y),
-                    pos2(r.x - 8., y),
-                    pos2(r.x - 8., r.y),
-                    r,
-                ]
-            } else {
-                vec![l, pos2(x, l.y), pos2(x, r.y), r]
-            }
-        };
-        if path.reverse {
-            points.reverse();
         }
-        points.dedup();
+        block.ports.sort_by_cached_key(|p| score[&p.endpoint]);
+    }
+}
+
+impl Trace {
+    /// Ease each elbow inside half of its shorter arm. Retain the orthogonal
+    /// skeleton for routing, picking and measurement. The board and exported
+    /// sheet share the same visible curve.
+    pub fn stroke(&self) -> Vec<Pos2> {
+        if self.points.len() < 3 {
+            return self.points.clone();
+        }
+        let mut points = vec![self.points[0]];
+        for turn in self.points.windows(3) {
+            let (a, b, c) = (turn[0], turn[1], turn[2]);
+            let radius = 7f32.min(0.45 * b.distance(a)).min(0.45 * b.distance(c));
+            let from = b + (a - b).normalized() * radius;
+            let to = b + (c - b).normalized() * radius;
+            for n in 0..=4 {
+                let t = n as f32 / 4.;
+                points.push(from.lerp(b, t).lerp(b.lerp(to, t), t));
+            }
+        }
+        points.push(*self.points.last().unwrap());
         points
     }
 }
@@ -363,8 +338,44 @@ mod tests {
     use super::*;
     use crate::{
         examples::{EXAMPLES, example},
+        model::GenderLabels,
         wireviz::edits::Editable,
     };
+    fn check_routes(d: &Drawing, label: &str) {
+        let mut tracks = Vec::new();
+        for trace in &d.traces {
+            let segments = trace
+                .points
+                .windows(2)
+                .map(|w| Rect::from_two_pos(w[0], w[1]))
+                .collect::<Vec<_>>();
+            let stroke = trace.stroke();
+            assert_eq!(stroke.first(), trace.points.first());
+            assert_eq!(stroke.last(), trace.points.last());
+            assert!(
+                stroke
+                    .iter()
+                    .all(|pt| pt.is_finite() && d.bounds.contains(*pt))
+            );
+            for &line in &segments {
+                assert!(line.width() == 0. || line.height() == 0.);
+                assert!(
+                    d.blocks
+                        .iter()
+                        .all(|block| !block.rect.shrink(1.).intersects(line)),
+                    "{label} routes {line:?} through a component"
+                );
+                for &track in &tracks {
+                    let overlap = line.intersect(track);
+                    assert!(
+                        overlap.is_negative() || overlap.size().length() < 0.01,
+                        "{label} overlaps {line:?} and {track:?}"
+                    );
+                }
+            }
+            tracks.extend(segments);
+        }
+    }
     #[test]
     fn example_routes_have_distinct_tracks_and_clear_other_parts() {
         for i in 0..EXAMPLES.len() {
@@ -372,35 +383,81 @@ mod tests {
             let editor = Editable::parse(&source).unwrap();
             let b = Build::read(&source, &editor).unwrap();
             let h = editor.harness();
-            let d = Drawing::new(h, &b, &HashSet::new());
-            assert_eq!(d.traces.len(), h.links.len());
-            let mut tracks = Vec::new();
-            for trace in &d.traces {
-                let segments = trace
-                    .points
-                    .windows(2)
-                    .map(|w| Rect::from_two_pos(w[0], w[1]))
-                    .collect::<Vec<_>>();
-                for &line in &segments {
-                    assert!(line.width() == 0. || line.height() == 0.);
-                    assert!(
-                        d.blocks
-                            .iter()
-                            .all(|block| !block.rect.shrink(1.).intersects(line)),
-                        "{} routes {line:?} through a component",
-                        b.title
-                    );
-                    for &track in &tracks {
-                        let overlap = line.intersect(track);
-                        assert!(
-                            overlap.is_negative() || overlap.size().length() < 0.01,
-                            "{} overlaps {line:?} and {track:?}",
-                            b.title
-                        );
-                    }
-                }
-                tracks.extend(segments);
+            for folded in [
+                HashSet::new(),
+                h.cables.iter().map(|c| c.name.clone()).collect(),
+            ] {
+                let d = Drawing::new(h, &b, &folded);
+                assert_eq!(d.traces.len(), h.links.len());
+                check_routes(&d, &b.title);
             }
+        }
+    }
+
+    #[test]
+    fn aligning_the_shield_leaves_all_conductor_ids_and_source_order_intact() {
+        let src = example(0);
+        let doc = Editable::parse(&src).unwrap();
+        let build = Build::read(&src, &doc).unwrap();
+        let h = doc.harness();
+        let d = Drawing::new(h, &build, &HashSet::new());
+        let cable = &d.blocks.iter().find(|b| b.name == "W1").unwrap();
+        let labels = cable.ports.iter().map(|p| p.endpoint).collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                Endpoint::Cable {
+                    cable: 0,
+                    conductor: Conductor::Shield
+                },
+                core(0, 0),
+                core(0, 1)
+            ]
+        );
+        for (trace, link) in d.traces.iter().zip(&h.links) {
+            assert_eq!(trace.endpoints, link.endpoints);
+            assert_eq!(trace.points.len(), 2);
+            assert_eq!(trace.points[0].y, trace.points[1].y);
+        }
+    }
+
+    #[test]
+    fn a_shared_sleeve_does_not_graze_the_send_wire() {
+        let src = example(1);
+        let doc = Editable::parse(&src).unwrap();
+        let b = Build::read(&src, &doc).unwrap();
+        let d = Drawing::new(doc.harness(), &b, &HashSet::new());
+        let [send, sleeve] = [&d.traces[0], &d.traces[1]];
+        for a in send.points.windows(2) {
+            for z in sleeve.points.windows(2) {
+                assert!(
+                    !Rect::from_two_pos(a[0], a[1])
+                        .expand(9.)
+                        .intersects(Rect::from_two_pos(z[0], z[1]))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_a_loom_block_around_splices_routes_around_their_bodies() {
+        let src = example(2);
+        let doc = Editable::parse(&src).unwrap();
+        let b = Build::read(&src, &doc).unwrap();
+        let h = doc.harness();
+        let mut d = Drawing::new(h, &b, &HashSet::new());
+        let trunk = d.blocks.iter().position(|p| p.name == "TRUNK").unwrap();
+        for xy in [
+            [336., -112.],
+            [528., -208.],
+            [80., 320.],
+            [752., 408.],
+            [-90000., -50000.],
+        ] {
+            let rect = &mut d.blocks[trunk].rect;
+            *rect = Rect::from_min_size(xy.into(), rect.size());
+            d.route(h);
+            check_routes(&d, "dragged trunk");
         }
     }
 }

@@ -35,6 +35,8 @@ Try the XLR microphone, TRS insert, sensor loom or peripheral power under **New 
 3. Drag between a pin and a conductor to terminate it. Drag between pins to add a one-core jumper. Click a row or wire to trace its network. **Inspect** edits labels and colors and disconnects individual links. Disconnect all leads before removing a part in **Properties**.
 4. Drag a heading to move a block. Zoom with the wheel and pan with the middle button. **Fit** frames the drawing, **Align** snaps positions to a grid and **Auto layout** clears manual positions. **Bundle** folds the cable rows for an overview. Workbench supports **Undo** and **Redo** across source and design changes.
 
+Follow the printed wire numbers and **S** for the shield. The board arranges rows to shorten the paths to the pins. Wire IDs, the source and the termination list keep their original order. A break at a crossover means one wire passes over another. Use a splice to make a shared connection explicit.
+
 ### Review and build
 
 **Wiring** lists the terminations. Select a conductor, choose the starting pin and set **Count** to terminate consecutive cores in a single edit. **Connectors** shows the mating face and rear for a bound part. For imported connectors, select **Properties** and **Bind a different housing**. Select a pin and use **Properties** to override its electrical role, including on custom parts. Check cavity IDs, particularly when an imported ID has leading zeros.

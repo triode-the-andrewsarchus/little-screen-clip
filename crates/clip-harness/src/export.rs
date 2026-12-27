@@ -1,5 +1,10 @@
 //! Exports use a single frozen revision. Only locally generated SVG is converted.
-use crate::{layout::Drawing, project::Build, report::Report, wireviz::edits::Editable};
+use crate::{
+    layout::{Block, Drawing, Trace},
+    project::Build,
+    report::Report,
+    wireviz::edits::Editable,
+};
 use std::fmt::Write;
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
@@ -126,75 +131,144 @@ fn stickers(r: &Report) -> Result<String, String> {
     }
     Ok(out + "</svg>")
 }
+fn conductor(out: &mut String, t: &Trace) {
+    let points = t
+        .stroke()
+        .iter()
+        .map(|p| format!("{:.2},{:.2}", p.x, p.y))
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Knock out the strand underneath a crossover. A junction is always
+    // explicit, through a terminal. The neutral border keeps white cores visible.
+    let _ = write!(
+        out,
+        r##"<g fill="none" stroke-linejoin="round"><polyline points="{points}" stroke="#fff" stroke-width="9"/>"##
+    );
+    if t.mating {
+        let _ = write!(
+            out,
+            r##"<polyline points="{points}" stroke="#56687b" stroke-width="2" stroke-dasharray="6 4"/>"##
+        );
+    } else {
+        let [r, g, b] = t.bands.first().copied().unwrap_or([74, 106, 128]);
+        let _ = write!(
+            out,
+            r##"<polyline points="{points}" stroke="#586777" stroke-width="5"/><polyline points="{points}" stroke="rgb({r},{g},{b})" stroke-width="3"/>"##
+        );
+        for (n, [r, g, b]) in t.bands.iter().enumerate().skip(1) {
+            let _ = write!(
+                out,
+                r#"<polyline points="{points}" stroke="rgb({r},{g},{b})" stroke-width="3" stroke-dasharray="6 {}" stroke-dashoffset="-{}"/>"#,
+                6 * (t.bands.len() - 1),
+                6 * n
+            );
+        }
+    }
+    out.push_str("</g>");
+}
+
+fn component(out: &mut String, b: &Block) {
+    let rect = b.rect;
+    let w = rect.width();
+    let _ = write!(
+        out,
+        r##"<g transform="translate({} {})" fill="#172838"><rect width="{w}" height="{}" rx="5" fill="#fbfcfe" stroke="#42566b"/><rect width="{w}" height="{}" rx="5" fill="#e5edf4" stroke="#42566b"/><text x="9" y="19" font-size="15">{}</text><text x="9" y="37" font-size="11">{}</text>"##,
+        rect.left(),
+        rect.top(),
+        rect.height(),
+        crate::layout::HEADER,
+        text(&b.name, 15),
+        text(&b.subtitle, 21)
+    );
+    for (i, p) in b.ports.iter().enumerate() {
+        let y = b.center(i).y - rect.top();
+        let fill = p
+            .bands
+            .first()
+            .map(|[r, g, b]| format!("rgb({r},{g},{b})"))
+            .unwrap_or("#536375".into());
+        let _ = write!(
+            out,
+            r##"<g transform="translate(0 {y})"><circle r="3.5" fill="{fill}" stroke="#435669"/><circle cx="{w}" r="3.5" fill="{fill}" stroke="#435669"/><text x="10" y="4" xml:space="preserve">{}</text></g>"##,
+            text(&p.label, 19)
+        );
+    }
+    out.push_str("</g>");
+}
+
 fn drawing(layout: &Drawing, b: &Build, r: &Report) -> Result<String, String> {
     let bounds = layout.bounds.expand(30.);
     let mut out = sheet(
         bounds.width().max(800.),
-        bounds.height() + 90. + r.cuts.rows.len() as f32 * 20.,
+        bounds.height() + 125. + r.cuts.rows.len() as f32 * 24.,
     )?;
     let _ = write!(
         out,
         r#"<text x="24" y="30" font-size="18">{}</text><text x="24" y="52">Assembly schematic · runs in mm · not to scale · {} findings</text><g transform="translate({} {})">"#,
-        text(&b.title, 60),
+        text(
+            if b.title.trim().is_empty() {
+                "Wiring harness"
+            } else {
+                &b.title
+            },
+            60
+        ),
         r.issues.rows.len(),
         -bounds.left(),
         65. - bounds.top()
     );
     for t in &layout.traces {
-        let [a, g, z] = t.bands.first().copied().unwrap_or([73, 92, 107]);
-        let points = t
-            .points
-            .iter()
-            .map(|p| format!("{},{}", p.x, p.y))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let dash = if t.mating { "5 4" } else { "none" };
-        let _ = write!(
-            out,
-            r##"<g fill="none" stroke-dasharray="{dash}"><polyline points="{points}" stroke="#536375" stroke-width="4"/><polyline points="{points}" stroke="rgb({a},{g},{z})" stroke-width="2"/></g>"##
-        );
+        conductor(&mut out, t);
     }
     for block in &layout.blocks {
-        let _ = write!(
-            out,
-            r##"<g transform="translate({} {})"><rect width="{}" height="{}" rx="5" fill="#eef4f8" stroke="#42566b"/><text x="8" y="18" font-size="14">{}</text><text x="8" y="36">{}</text>"##,
-            block.rect.left(),
-            block.rect.top(),
-            block.rect.width(),
-            block.rect.height(),
-            text(&block.name, 16),
-            text(&block.subtitle, 20)
-        );
-        for (i, p) in block.ports.iter().enumerate() {
-            let _ = write!(
-                out,
-                r#"<text x="8" y="{}">{}</text>"#,
-                block.center(i).y - block.rect.top() + 4.,
-                text(&p.label, 20)
-            );
-        }
-        out.push_str("</g>");
+        component(&mut out, block);
     }
     out.push_str("</g>");
-    for (i, row) in r.cuts.rows.iter().enumerate() {
-        let _ = write!(
-            out,
-            r#"<text x="24" y="{}">{}    {}    Run {} + {} extra    Cut {} mm × {}</text>"#,
-            bounds.height() + 70. + i as f32 * 20.,
-            text(&row.cells[0], 14),
-            text(&row.cells[1], 24),
-            row.cells[2],
-            row.cells[3],
-            row.cells[4],
-            row.cells[5]
-        );
+    if !r.cuts.rows.is_empty() {
+        cut_list(&mut out, r, bounds.height() + 65.);
     }
     Ok(out + "</svg>")
+}
+
+fn cut_list(out: &mut String, r: &Report, top: f32) {
+    const CELLS: [(usize, usize); 6] = [
+        (24, 15),
+        (150, 24),
+        (370, 13),
+        (474, 12),
+        (576, 13),
+        (696, 10),
+    ];
+    let _ = write!(
+        out,
+        r##"<g transform="translate(0 {top})" fill="#172838"><rect x="14" width="772" height="25" rx="4" fill="#e5edf4"/>"##
+    );
+    for ((x, _), title) in CELLS.iter().zip(r.cuts.columns) {
+        let _ = write!(out, r#"<text x="{x}" y="17">{title}</text>"#);
+    }
+    for (i, row) in r.cuts.rows.iter().enumerate() {
+        let y = 43 + i * 24;
+        for (j, (&(x, max), s)) in CELLS.iter().zip(&row.cells).enumerate() {
+            let value = if j == 4 && s == "—" { "Unset" } else { s };
+            let _ = write!(out, r#"<text x="{x}" y="{y}">{}</text>"#, text(value, max));
+        }
+    }
+    out.push_str("</g>");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assembly_keeps_the_conductor_bands_and_crossing_gaps() {
+        let src = include_str!("../../../docs/examples/diagrams/harness-wiring.wireviz");
+        let svg = String::from_utf8(Output::Drawing.bytes(src).unwrap()).unwrap();
+        assert!(svg.contains(">Unset<") && svg.contains(">Wiring harness<"));
+        assert!(svg.contains("stroke-dashoffset=\"-6\""));
+        let links = Editable::parse(src).unwrap().harness().links.len();
+        assert_eq!(svg.matches("stroke-width=\"9\"").count(), links);
+        assert!(Output::Pdf.bytes(src).unwrap().starts_with(b"%PDF"));
+    }
     #[test]
     fn workshop_exports_are_regenerated_from_each_circuit() {
         for i in 0..4 {
