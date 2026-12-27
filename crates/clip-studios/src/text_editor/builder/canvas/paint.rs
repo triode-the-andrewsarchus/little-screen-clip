@@ -204,13 +204,33 @@ impl Scene<'_> {
     fn table(&self, card: &Card, r: Rect, fg: Color32) {
         let scale = self.scale();
         let y = r.top() + HEADER * scale;
+        let header = Rect::from_min_max(r.min, pos2(r.right(), y)).shrink(1.5);
+        self.paint
+            .rect_filled(header, 4., self.colors.accent.gamma_multiply(0.1));
         self.fitted_text(
-            pos2(r.center().x, (r.top() + y) * 0.5),
-            short(&card.title, 24),
+            header.center()
+                - vec2(
+                    0.,
+                    if card.detail.is_empty() {
+                        0.
+                    } else {
+                        7. * scale
+                    },
+                ),
+            short(&card.title, 28),
             fg,
             15.,
             r.width() - 12. * scale,
         );
+        if !card.detail.is_empty() && scale >= 0.48 {
+            self.fitted_text(
+                header.center() + vec2(0., 9. * scale),
+                short(&card.detail, 34),
+                self.colors.text_secondary,
+                10.5,
+                r.width() - 10. * scale,
+            );
+        }
         self.paint.line_segment(
             [pos2(r.left(), y), pos2(r.right(), y)],
             Stroke::new(1., self.colors.border),
@@ -223,8 +243,15 @@ impl Scene<'_> {
             if y < self.r.top() - 20. || y > self.r.bottom() + 20. {
                 continue;
             }
+            if i % 2 == 1 {
+                let row = Rect::from_center_size(
+                    pos2(r.center().x, y),
+                    vec2((r.width() - 4.).max(1.), ROW * scale),
+                );
+                self.paint.rect_filled(row, 0., fg.gamma_multiply(0.032));
+            }
             let font = FontId::monospace(12. * scale);
-            let n = if kind.is_empty() { 25 } else { 15 };
+            let n = if kind.is_empty() { 28 } else { 16 };
             self.paint.text(
                 pos2(r.left() + 11. * scale, y),
                 Align2::LEFT_CENTER,
@@ -235,7 +262,7 @@ impl Scene<'_> {
             self.paint.text(
                 pos2(r.right() - 11. * scale, y),
                 Align2::RIGHT_CENTER,
-                short(kind, 9),
+                short(kind, 11),
                 font,
                 fg.gamma_multiply(0.78),
             );
@@ -253,25 +280,61 @@ impl Scene<'_> {
             return;
         }
         let n = points.len();
-        let dir = (points[n - 1] - points[n - 2]).normalized();
         if wire.dashed {
             self.paint
                 .extend(egui::Shape::dashed_line(&points, stroke, 6., 4.));
         } else {
             self.paint.add(egui::Shape::line(points.clone(), stroke));
         }
-        if wire.directed {
-            let tip = points[n - 1];
-            let delta = dir * (10. * self.scale()).clamp(4., 12.);
-            self.paint.add(egui::Shape::convex_polygon(
+        self.tip(points[0], points[1], wire.tips[0], ink);
+        self.tip(points[n - 1], points[n - 2], wire.tips[1], ink);
+    }
+
+    fn tip(&self, tip: Pos2, back: Pos2, style: Tip, ink: Color32) {
+        let along = (back - tip).normalized() * (10. * self.scale()).clamp(4., 12.);
+        let side = along.rot90() * 0.52;
+        let stroke = Stroke::new(1.5, ink);
+        let polygon = |points, filled: bool| {
+            let fill = if filled { ink } else { self.colors.recessed };
+            self.paint
+                .add(egui::Shape::convex_polygon(points, fill, stroke));
+        };
+        let line = |a, b| {
+            self.paint.line_segment([a, b], stroke);
+        };
+        match style {
+            Tip::Line => {}
+            Tip::Arrow | Tip::Inheritance => {
+                polygon(
+                    vec![tip, tip + along + side, tip + along - side],
+                    style == Tip::Arrow,
+                );
+            }
+            Tip::Diamond(filled) => polygon(
                 vec![
                     tip,
-                    tip - delta + delta.rot90() * 0.5,
-                    tip - delta - delta.rot90() * 0.5,
+                    tip + along * 0.75 + side,
+                    tip + along * 1.5,
+                    tip + along * 0.75 - side,
                 ],
-                ink,
-                Stroke::NONE,
-            ));
+                filled,
+            ),
+            Tip::Cardinality { many, optional } => {
+                let start = if many { along } else { along * 0.5 };
+                if many {
+                    line(tip + side, tip + start);
+                    line(tip - side, tip + start);
+                } else {
+                    line(tip + start + side, tip + start - side);
+                }
+                let at = tip + along * 1.45;
+                if optional {
+                    self.paint
+                        .circle(at, side.length() * 0.68, self.colors.recessed, stroke);
+                } else {
+                    line(at + side, at - side);
+                }
+            }
         }
     }
 }
@@ -292,9 +355,18 @@ impl Board {
             }
             Pick::Link(i) => {
                 let wire = &self.wires[i];
+                let name = |p: Port| {
+                    let card = &self.cards[p.node];
+                    p.row.map_or_else(
+                        || card.title.clone(),
+                        |i| format!("{}.{}", card.title, card.rows[i].0),
+                    )
+                };
                 format!(
-                    "{} → {}   {}",
-                    self.cards[wire.from.node].title, self.cards[wire.to.node].title, wire.label
+                    "{}   ·   {}   {}",
+                    name(wire.from),
+                    name(wire.to),
+                    wire.label
                 )
             }
         };

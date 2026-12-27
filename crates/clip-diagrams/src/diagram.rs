@@ -9,6 +9,7 @@ mod bpmn;
 mod bytefield;
 mod d2;
 mod dbml;
+pub use dbml::source as dbml_source;
 mod ditaa;
 mod erd;
 mod excalidraw;

@@ -103,19 +103,28 @@ fn terminals(wires: &[Wire], boxes: &[Rect], incoming: bool) -> Vec<Pos2> {
         } else {
             (wire.from, wire.to)
         };
-        groups[near.node].push((i, near.row, boxes[far.node].center().y));
+        let other = boxes[far.node];
+        let y = far.row.map_or(other.center().y, |row| {
+            other.top() + HEADER + (row as f32 + 0.5) * ROW
+        });
+        groups[near.node].push((i, near.row, y));
     }
     let mut points = vec![Pos2::ZERO; wires.len()];
     for (r, mut ends) in boxes.iter().zip(groups) {
-        ends.sort_by(|a, b| a.2.total_cmp(&b.2));
-        let spacing = 16f32.min((r.height() - 16.) / ends.len().max(1) as f32);
-        let mid = (ends.len() as f32 - 1.) * 0.5;
-        for (j, (i, row, _)) in ends.into_iter().enumerate() {
-            let y = match row {
-                Some(index) => r.top() + HEADER + (index as f32 + 0.5) * ROW,
-                None => r.center().y + (j as f32 - mid) * spacing,
+        ends.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
+        for entries in ends.chunk_by(|a, b| a.1 == b.1) {
+            let (height, y) = match entries[0].1 {
+                Some(index) => (ROW - 3., r.top() + HEADER + (index as f32 + 0.5) * ROW),
+                None => (r.height() - 16., r.center().y),
             };
-            points[i] = pos2(if incoming { r.left() } else { r.right() }, y);
+            let spacing = 16f32.min(height / entries.len() as f32);
+            let mid = (entries.len() as f32 - 1.) * 0.5;
+            for (j, &(i, _, _)) in entries.iter().enumerate() {
+                points[i] = pos2(
+                    if incoming { r.left() } else { r.right() },
+                    y + (j as f32 - mid) * spacing,
+                );
+            }
         }
     }
     points

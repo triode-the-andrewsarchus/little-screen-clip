@@ -32,6 +32,16 @@ and retains their line endings. The DOT index tracks attribute ranges,
 including read-only inherited style defaults scoped by braces. Local
 overrides never write into a default declaration.
 
+DBML parsing and column resolution live in `clip_diagrams::diagram::dbml_source`.
+The DOT emitter and design index use the same ordered pairs, including inline
+references, aliases and composite keys. Only the disposable renderer invokes
+the drawing engine. The editor uses the existing Erd parser for token spans.
+A card edit is checked on the background queue against its source revision.
+The shared text session holds Save and Undo until the proposal succeeds.
+Failed checks retain the last valid drawing and discard deferred actions for
+the rejected change. Navigating away can cancel indexing, while an accepted
+proposal remains owned by the session.
+
 The chart index borrows JSON values and stores their byte ranges. Editing a
 data point leaves other numbers, formatting and expressions untouched.
 The XML plan uses parsed source ranges for attributes and coordinates.
@@ -59,5 +69,5 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
 - `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `chart`, `graph`, `matrix`, `plan`, `grid` and `rack`. Each exercises a complete
+  `chart`, `graph`, `matrix`, `schema`, `plan`, `grid` and `rack`. Each exercises a complete
   gesture in the desktop host.

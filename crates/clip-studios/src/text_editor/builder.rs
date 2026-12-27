@@ -19,12 +19,15 @@ mod ports;
 mod schema;
 mod slots;
 pub(super) mod starters;
+mod validation;
 
 #[derive(Default)]
 pub(super) struct Builder {
     revision: Option<Arc<str>>,
     format: Option<Format>,
     reveal: Option<Range<usize>>,
+    proposal: Option<validation::Proposal>,
+    pub error: Option<String>,
     notices: bool,
     parsing: Option<Task<Result<Design, String>>>,
     design: Option<Result<Design, String>>,
@@ -47,32 +50,45 @@ enum Design {
     Slots(slots::Slots),
 }
 
+fn mermaid_family(s: &str) -> &str {
+    let mut front = false;
+    for line in s.lines().take(80) {
+        let t = line.trim().trim_start_matches('\u{feff}');
+        if t == "---" {
+            front = !front;
+            continue;
+        }
+        if front || t.is_empty() || t.starts_with("%%") {
+            continue;
+        }
+        return t.split([' ', ';', '\t']).next().unwrap_or("");
+    }
+    ""
+}
+
 fn sequence(format: Format, source: &str) -> bool {
     match format {
         Format::Seqdiag => true,
         Format::Plantuml => !source.contains("<C4/"),
-        Format::Mermaid => source
-            .lines()
-            .take(32)
-            .any(|l| l.trim().trim_start_matches('\u{feff}') == "sequenceDiagram"),
+        Format::Mermaid => mermaid_family(source) == "sequenceDiagram",
         _ => false,
     }
 }
 
 pub(super) fn title(format: Format, source: &str) -> Option<&'static str> {
     use Format::*;
+    if let Some(lang) = schema::language(format, source) {
+        return Some(lang.title());
+    }
     Some(match format {
         Umlet | Drawio | Bpmn => "Layout canvas",
         Pikchr => "Shape strip",
         Symbolator => "Ports",
-        Dbml | Erd | Nwdiag => "Structure",
         Goat | Ditaa | Svgbob => "Character canvas",
         Vega | VegaLite => "Chart designer",
         Packetdiag | Bytefield | Rackdiag => "Layout",
         _ if sequence(format, source) => "Sequence editor",
-        D2 | Graphviz | Blockdiag | Actdiag | Lini | Nomnoml | Plantuml | Structurizr | Tikz => {
-            "Graph"
-        }
+        D2 | Graphviz | Blockdiag | Actdiag | Lini | Plantuml | Structurizr | Tikz => "Graph",
         _ => return None,
     })
 }
@@ -84,7 +100,9 @@ impl Design {
         }
         use Format::*;
         match format {
-            Dbml | Erd | Nwdiag => schema::Schema::parse(format, source).map(Self::Schema),
+            _ if schema::language(format, source).is_some() => {
+                schema::Schema::parse(format, source).map(Self::Schema)
+            }
             Symbolator => ports::Ports::parse(source).map(Self::Ports),
             Pikchr => pipeline::Pipeline::parse(source).map(Self::Pipeline),
             Umlet | Drawio | Bpmn => layout::Layout::parse(format, source).map(Self::Layout),
@@ -102,8 +120,10 @@ impl Builder {
     pub fn suspend(&mut self) {
         self.parsing = None;
         self.tools.cancel();
-        if let Some(Ok(Design::Graph(graph))) = &mut self.design {
-            graph.board.cancel();
+        match &mut self.design {
+            Some(Ok(Design::Schema(data))) => data.board.cancel(),
+            Some(Ok(Design::Graph(graph))) => graph.board.cancel(),
+            _ => {}
         }
     }
 
@@ -113,6 +133,7 @@ impl Builder {
             self.suspend();
             self.design = None;
             self.reveal = None;
+            self.error = None;
             self.revision = Some(Arc::from(source));
         }
         if let Some(result) = self.parsing.as_ref().and_then(Task::poll) {
@@ -124,14 +145,8 @@ impl Builder {
             };
         }
         if self.design.is_none() {
-            self.parsing.get_or_insert_with(|| {
-                let captured = self.revision.clone().unwrap();
-                Task::start(
-                    BackgroundJobs::global(),
-                    Duration::from_secs(3),
-                    move |_| Design::parse(format, &captured),
-                )
-            });
+            self.parsing
+                .get_or_insert_with(|| Design::index(format, self.revision.clone().unwrap()));
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
     }
@@ -145,12 +160,20 @@ impl Builder {
     ) -> Option<String> {
         self.sync(ui, format, source);
         let mut edit = None;
-        if let Some(Ok(Design::Graph(graph))) = self.design.as_mut()
-            && !graph.sequence
-        {
-            return graph
-                .surface(ui, source, palette, &mut self.view, &mut self.reveal)
-                .filter(|s| s != source);
+        if let Some(Ok(design)) = self.design.as_mut() {
+            let draft = match design {
+                Design::Graph(graph) if !graph.sequence => {
+                    Some(graph.surface(ui, source, palette, &mut self.view))
+                }
+                Design::Schema(schema) => Some(schema.show(ui, source, palette, &mut self.view)),
+                _ => None,
+            };
+            if let Some(mut changed) = draft {
+                if !self.view.docked {
+                    changed = self.inspector(ui, palette, source).or(changed);
+                }
+                return changed.filter(|s| s != source);
+            }
         }
         egui::ScrollArea::vertical()
             .id_salt("design_scroll")
@@ -167,7 +190,7 @@ impl Builder {
                         ui.small("Open Source to edit the full document.");
                         None
                     }
-                    Some(Ok(Design::Schema(data))) => data.show(ui, source, palette),
+                    Some(Ok(Design::Schema(_))) => unreachable!(),
                     Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Pipeline(data))) => data.show(ui, source, palette),
                     Some(Ok(Design::Layout(data))) => data.show(ui, source, palette),
@@ -208,35 +231,10 @@ impl super::Editor {
         });
         let builder = self.builder.get_or_insert_default();
         let source = builder.source;
-        let graph = !source
-            && matches!(
-                format,
-                Format::Graphviz
-                    | Format::D2
-                    | Format::Nomnoml
-                    | Format::Blockdiag
-                    | Format::Actdiag
-                    | Format::Tikz
-                    | Format::Structurizr
-                    | Format::Lini
-                    | Format::Plantuml
-            )
-            && !sequence(format, &self.text);
-        let layout = StudioPanelLayout {
-            right: !builder.full,
-            right_width: ui.available_width() * if graph { 0.32 } else { 0.42 },
-            ..Default::default()
+        if builder.busy() {
+            ui.disable();
         }
-        .allocate_resizable(
-            ui,
-            palette,
-            if graph {
-                "diagram_graph"
-            } else {
-                "diagram_builder"
-            },
-        );
-        builder.view.docked = graph && layout.right.is_some();
+        let layout = builder.layout(ui, palette, format, &self.text);
         let mut changed = None;
         StudioPanelLayout::show_region(ui, layout.center, |ui| {
             if source {
@@ -258,21 +256,9 @@ impl super::Editor {
         if let Some(right) = layout.right {
             StudioPanelLayout::show_region(ui, right, |ui| {
                 if builder.view.docked
-                    && let Some(Ok(Design::Graph(graph))) = builder.design.as_mut()
+                    && let Some(next) = builder.inspector(ui, palette, &self.text)
                 {
-                    let height = (ui.available_height() * 0.49).max(90.);
-                    let edit = graph.properties(
-                        ui,
-                        &self.text,
-                        palette,
-                        &mut builder.view,
-                        &mut builder.reveal,
-                        height,
-                    );
-                    if edit.is_some() {
-                        changed = edit;
-                    }
-                    ui.separator();
+                    changed = Some(next);
                 }
                 builder.rendered(ui, format, &self.text, preview, palette);
             });
@@ -280,12 +266,100 @@ impl super::Editor {
             preview.suspend();
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
-            self.apply_graphical_edit(ui.ctx(), id, edit);
+            if matches!(builder.design, Some(Ok(Design::Schema(_)))) {
+                builder.propose(ui.ctx(), format, &self.text, edit);
+            } else {
+                self.apply_graphical_edit(ui.ctx(), id, edit);
+            }
         } else if builder.reveal.is_some() {
             builder.source = true;
             ui.ctx().request_repaint();
         }
     }
+}
+
+impl Builder {
+    fn layout(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        format: Format,
+        s: &str,
+    ) -> crate::shell::StudioPanelRects {
+        let graph = !self.source
+            && (schema::language(format, s).is_some()
+                || matches!(
+                    format,
+                    Format::Graphviz
+                        | Format::D2
+                        | Format::Blockdiag
+                        | Format::Actdiag
+                        | Format::Tikz
+                        | Format::Structurizr
+                        | Format::Lini
+                        | Format::Plantuml
+                ) && !sequence(format, s));
+        let layout = StudioPanelLayout {
+            right: !self.full,
+            right_width: ui.available_width() * if graph { 0.32 } else { 0.42 },
+            ..Default::default()
+        }
+        .allocate_resizable(
+            ui,
+            palette,
+            if graph {
+                "diagram_graph"
+            } else {
+                "diagram_builder"
+            },
+        );
+        self.view.docked = graph && layout.right.is_some();
+        layout
+    }
+    fn inspector(&mut self, ui: &mut Ui, palette: &AppPalette, s: &str) -> Option<String> {
+        let design = self.design.as_mut()?.as_mut().ok()?;
+        let selection = match design {
+            Design::Graph(g) => g.board.selected,
+            Design::Schema(d) => d.board.selected,
+            _ => return None,
+        };
+        let height = if self.view.docked {
+            (ui.available_height() * 0.49).max(90.)
+        } else {
+            ui.available_height()
+        };
+        let edit = egui::ScrollArea::vertical()
+            .id_salt(("diagram_inspector", selection))
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.);
+                match design {
+                    Design::Graph(g) => {
+                        g.properties(ui, s, palette, &mut self.view, &mut self.reveal)
+                    }
+                    Design::Schema(d) => {
+                        d.properties(ui, s, palette, &mut self.view, &mut self.reveal)
+                    }
+                    _ => None,
+                }
+            })
+            .inner;
+        if self.view.docked {
+            ui.separator();
+        }
+        edit
+    }
+}
+
+fn units(count: usize, name: &str) -> String {
+    format!("{count} {name}{}", if count == 1 { "" } else { "s" })
+}
+fn outline_heading(ui: &mut Ui, noun: &str, n: usize, links: usize) {
+    ui.horizontal(|ui| {
+        ui.strong("Outline");
+        ui.small(format!("{}   ·   {}", units(n, noun), units(links, "link")));
+    });
 }
 
 // Keep both trimmed text offsets and complete statement ranges. Removing
@@ -451,5 +525,26 @@ impl Builder {
         response
             .on_hover_cursor(egui::CursorIcon::Grab)
             .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit");
+    }
+}
+
+fn show_source(
+    ui: &mut Ui,
+    p: &AppPalette,
+    s: &str,
+    r: Range<usize>,
+    reveal: &mut Option<Range<usize>>,
+) {
+    let line = 1 + s[..r.start].bytes().filter(|&b| b == b'\n').count();
+    if ui
+        .add(
+            ButtonRole::Secondary
+                .button(format!("Line {line}"), p)
+                .compact(),
+        )
+        .on_hover_text("Select this statement in Source")
+        .clicked()
+    {
+        *reveal = Some(r);
     }
 }

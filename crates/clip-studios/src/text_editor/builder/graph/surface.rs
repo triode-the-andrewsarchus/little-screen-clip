@@ -12,7 +12,6 @@ impl Graph {
         s: &str,
         p: &AppPalette,
         view: &mut View,
-        reveal: &mut Option<Range<usize>>,
     ) -> Option<String> {
         if let Some(id) = view.focus.take() {
             self.board.reveal = true;
@@ -47,11 +46,7 @@ impl Graph {
         } else if !view.matrix {
             ui.small("Drag between nodes to connect · Drag blank space to pan · Scroll to zoom");
         }
-        if view.docked {
-            return edit;
-        }
-        self.properties(ui, s, p, view, reveal, ui.available_height())
-            .or(edit)
+        edit
     }
     pub(in crate::text_editor::builder) fn properties(
         &mut self,
@@ -60,35 +55,20 @@ impl Graph {
         p: &AppPalette,
         view: &mut View,
         reveal: &mut Option<Range<usize>>,
-        height: f32,
     ) -> Option<String> {
         let mut next = None;
-        egui::ScrollArea::vertical()
-            .id_salt("graph_inspector")
-            .max_height(height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(5.);
-                if let Some(i) = self.selected {
-                    ui.strong("Connection");
-                    next = self.link_edit(ui, p, s, i, reveal);
-                } else if let Some(i) = self.selected_node {
-                    next = self.node_edit(ui, p, s, i, reveal);
-                    if view.docked {
-                        self.neighbors(ui, i);
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.strong("Outline");
-                        ui.small(format!(
-                            "{} nodes   ·   {} links",
-                            self.nodes.len(),
-                            self.links.len()
-                        ));
-                    });
-                    self.outline(ui);
-                }
-            });
+        if let Some(i) = self.selected {
+            ui.strong("Connection");
+            next = self.link_edit(ui, p, s, i, reveal);
+        } else if let Some(i) = self.selected_node {
+            next = self.node_edit(ui, p, s, i, reveal);
+            if view.docked {
+                self.neighbors(ui, i);
+            }
+        } else {
+            outline_heading(ui, "node", self.nodes.len(), self.links.len());
+            self.outline(ui);
+        }
         if next.is_some() {
             view.focus = self.selected_node.map(|i| self.nodes[i].id.clone());
         }
@@ -196,9 +176,7 @@ impl Graph {
         view: &mut View,
     ) -> Option<String> {
         field(ui, &mut self.name, "New node", 132.);
-        let valid = self.nodes.len() < 64
-            && plain(&self.name)
-            && (self.format != Nomnoml || !self.nodes.iter().any(|n| n.id == self.name.trim()));
+        let valid = self.nodes.len() < 64 && plain(&self.name);
         let alone = action(ui, p, "Add node", valid);
         let after = ui
             .add_enabled(
@@ -222,11 +200,7 @@ impl Graph {
     }
     fn add(&self, s: &str, after: Option<usize>) -> (String, String) {
         let name = self.name.trim();
-        let id = if self.format == Nomnoml {
-            name.to_string()
-        } else {
-            self.next_id(s)
-        };
+        let id = self.next_id(s);
         let mut text = self.declare(&id, name);
         if let Some(i) = after {
             text.push_str(newline(s));
@@ -299,20 +273,7 @@ impl Graph {
                     edit = self.label(s, i, &self.rename);
                 }
             }
-            let selected = self.board.connect.is_some();
-            if ui
-                .selectable_label(
-                    selected,
-                    if selected {
-                        "Choose target…"
-                    } else {
-                        "Connect…"
-                    },
-                )
-                .clicked()
-            {
-                self.board.connect = (!selected).then_some(i.into());
-            }
+            self.board.connect_button(ui, i.into());
             let span = n.line.clone().or_else(|| {
                 self.links
                     .iter()
@@ -359,7 +320,7 @@ impl Graph {
     fn removable(&self, s: &str, i: usize, r: &Range<usize>) -> bool {
         if !matches!(
             self.format,
-            Graphviz | Blockdiag | Actdiag | D2 | Lini | Nomnoml | Tikz
+            Graphviz | Blockdiag | Actdiag | D2 | Lini | Tikz
         ) {
             return false;
         }
@@ -433,25 +394,4 @@ fn commit_label(ui: &mut Ui, p: &AppPalette, value: &mut String, current: &str) 
     let valid = plain(value) && value != current;
     action(ui, p, "Apply", valid)
         || valid && response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-}
-
-fn show_source(
-    ui: &mut Ui,
-    p: &AppPalette,
-    s: &str,
-    r: Range<usize>,
-    reveal: &mut Option<Range<usize>>,
-) {
-    let line = 1 + s[..r.start].bytes().filter(|&b| b == b'\n').count();
-    if ui
-        .add(
-            ButtonRole::Secondary
-                .button(format!("Line {line}"), p)
-                .compact(),
-        )
-        .on_hover_text("Select this statement in Source")
-        .clicked()
-    {
-        *reveal = Some(r);
-    }
 }

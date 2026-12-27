@@ -167,9 +167,7 @@ impl Graph {
                 continue;
             }
             let i = self.index(&captures[id]);
-            if self.format != Format::Nomnoml || self.nodes[i].line.is_none() {
-                self.nodes[i].line = Some(range.clone());
-            }
+            self.nodes[i].line = Some(range.clone());
             if let Some(m) = captures.get(label) {
                 self.nodes[i].name = m.as_str().into();
                 self.nodes[i].span = Some(span(m));
@@ -419,7 +417,6 @@ mod tests {
             (Graphviz, example!("pipeline.gv"), 3),
             (D2, example!("pipeline.d2"), 4),
             (Lini, example!("pipeline.lini"), 3),
-            (Nomnoml, example!("pipeline.nomnoml"), 3),
             (Blockdiag, example!("pipeline.blockdiag"), 4),
             (Actdiag, example!("review.actdiag"), 3),
             (Seqdiag, example!("request.seqdiag"), 3),

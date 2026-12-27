@@ -275,6 +275,7 @@ impl TextSession {
             && !self.busy()
             && self.editor.as_ref().is_some_and(|editor| {
                 editor.error.is_some()
+                    || editor.builder.as_ref().is_some_and(|b| b.error.is_some())
                     || editor
                         .drawing
                         .as_ref()
@@ -628,6 +629,7 @@ impl Editor {
     }
     fn poll(&mut self, ctx: &egui::Context) -> Option<TextPreviewState> {
         let updates = [
+            self.builder.as_mut().and_then(|b| b.poll(ctx, &self.text)),
             self.drawing
                 .as_mut()
                 .and_then(|drawing| drawing.poll(ctx, &self.text)),
@@ -730,7 +732,8 @@ impl Editor {
     }
 
     fn graphic_busy(&self) -> bool {
-        self.drawing.as_ref().is_some_and(|drawing| drawing.busy())
+        self.builder.as_ref().is_some_and(|b| b.busy())
+            || self.drawing.as_ref().is_some_and(|drawing| drawing.busy())
             || self.harness.as_ref().is_some_and(|harness| harness.busy())
             || self.mermaid.as_ref().is_some_and(|mermaid| mermaid.busy())
     }
@@ -1014,6 +1017,9 @@ impl Editor {
         let save_shortcut =
             ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
         if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        if let Some(error) = self.builder.as_ref().and_then(|b| b.error.as_ref()) {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error()) {

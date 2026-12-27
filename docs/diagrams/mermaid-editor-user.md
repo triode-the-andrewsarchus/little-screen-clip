@@ -1,7 +1,6 @@
 # Edit Mermaid diagrams
 
-Open a `.mermaid` file in **Diagram**. An empty draft offers **Flowchart**
-and **Sequence** examples. **Source** shows the text beside the diagram.
+Open a `.mermaid` file in **Diagram**. An empty draft offers **Flowchart**, **Sequence**, **Classes** and **Entities** examples. **Source** shows the text beside the diagram.
 
 ## Flowcharts
 
@@ -37,5 +36,14 @@ remove it. Drag a message up or down to reorder it within a block.
 Activation changes, comments and grouping statements stop a move. Inspect
 the rendered preview for notes, loops and the rest of the document.
 
-Other Mermaid families use the highlighted source editor and live preview.
+## Classes and entities
+
+In `classDiagram`, select a class to add a typed property or a method.
+Click a simple member to rename it without changing parameters or visibility.
+In `erDiagram`, select an entity to add a typed field or mark a new primary
+key. Entities introduced by a relationship can acquire fields later.
+
+Use the relationship menu to choose a connection type. Drag between cards,
+then click the line to edit the relationship label or change the symbol.
+Use Source for namespaces, custom declarations and complex member syntax.
 See the [diagram editor catalog](diagram-editors-user.md) for other formats.

@@ -1,0 +1,174 @@
+//! Re-index edits which can invalidate a structural model before publishing
+//! the draft. The text session owns Save, Undo and cancellation on replacement.
+use super::*;
+use crate::diagram_preview::GraphicalUpdate;
+use std::time::Instant;
+
+type IndexTask = Task<Result<Design, String>>;
+
+pub(super) struct Proposal {
+    format: Format,
+    original: Arc<str>,
+    draft: Arc<str>,
+    submitted: Instant,
+    focus: Option<canvas::Port>,
+    job: Option<IndexTask>,
+}
+impl Proposal {
+    fn reindex(&mut self) {
+        self.job
+            .get_or_insert_with(|| Design::index(self.format, self.draft.clone()));
+    }
+}
+
+impl Design {
+    pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {
+        Task::start(
+            BackgroundJobs::global(),
+            Duration::from_secs(3),
+            move |_| Self::parse(format, &source),
+        )
+    }
+}
+
+impl Builder {
+    pub fn busy(&self) -> bool {
+        self.proposal.is_some()
+    }
+
+    pub(super) fn propose(
+        &mut self,
+        ctx: &egui::Context,
+        format: Format,
+        original: &str,
+        draft: String,
+    ) {
+        if self.busy() {
+            return;
+        }
+        let mut proposal = Proposal {
+            format,
+            original: Arc::from(original),
+            draft: Arc::from(draft),
+            submitted: Instant::now(),
+            focus: self.view.field_focus.take(),
+            job: None,
+        };
+        self.error = None;
+        proposal.reindex();
+        self.proposal = Some(proposal);
+        ctx.request_repaint();
+    }
+    pub fn poll(&mut self, ctx: &egui::Context, source: &str) -> Option<GraphicalUpdate> {
+        let mut proposal = self.proposal.take()?;
+        if source != proposal.original.as_ref() {
+            self.error = Some(
+                "The diagram changed before the edit was checked. The newer source was kept."
+                    .into(),
+            );
+            self.view.field_focus = None;
+            return Some(GraphicalUpdate::Replaced);
+        }
+        let result = proposal.job.as_ref().and_then(Task::poll);
+        let error = match result {
+            Some(Ok(Ok(model))) => {
+                self.view.field_focus = proposal.focus;
+                self.revision = Some(proposal.draft.clone());
+                self.parsing = None;
+                self.design = Some(Ok(model));
+                self.format = Some(proposal.format);
+                self.reveal = None;
+                return Some(GraphicalUpdate::Changed(proposal.draft.to_string()));
+            }
+            Some(Ok(Err(error))) => error,
+            _ if proposal.submitted.elapsed() > Duration::from_secs(4) => {
+                "Validation timed out.".into()
+            }
+            None | Some(Err(JobError::QueueFull)) => {
+                if result.is_some() {
+                    proposal.job = None;
+                }
+                proposal.reindex();
+                self.proposal = Some(proposal);
+                ctx.request_repaint_after(Duration::from_millis(25));
+                return None;
+            }
+            Some(Err(error)) => error.to_string(),
+        };
+        self.view.field_focus = None;
+        self.error = Some(format!("Edit skipped. {}", reason(&error)));
+        ctx.request_repaint();
+        Some(GraphicalUpdate::Failed)
+    }
+}
+
+fn reason(error: &str) -> String {
+    if error.contains("Mismatched foreign key type") {
+        return "The two columns need matching types, including size and array dimensions.".into();
+    }
+    let line = error
+        .lines()
+        .rev()
+        .find(|t| !t.trim().is_empty())
+        .unwrap_or(error);
+    short(line.trim().trim_start_matches("= "), 160)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text_editor::{AfterGesture, TextSession};
+
+    #[test]
+    fn schema_checks_survive_hiding_save_only_valid_changes_and_discard_stale_edits() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let original = include_str!("../../../../../docs/examples/diagrams/schema.dbml");
+        for kind in ["valid", "invalid", "stale"] {
+            let path = dir.path().join(format!("{kind}.dbml"));
+            std::fs::write(&path, original).unwrap();
+            let mut session = TextSession::load(&path, &Default::default()).unwrap();
+            let proposal = if kind == "invalid" {
+                "Ref: posts.title > users.name\n"
+            } else {
+                "Ref: posts.id > users.id\n"
+            };
+            let proposed = format!("{original}{proposal}");
+            let editor = session.editor.as_mut().unwrap();
+            editor.builder.get_or_insert_default().propose(
+                &ctx,
+                Format::Dbml,
+                original,
+                proposed.clone(),
+            );
+            editor.suspend_graphics();
+            assert!(editor.graphic_busy());
+            editor.request_save();
+            editor.after_gesture.push(AfterGesture::Undo);
+            if kind == "stale" {
+                editor.text.push_str("// newer\n");
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while editor.graphic_busy() || editor.pending.is_some() {
+                editor.poll(&ctx);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let saved = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(saved, if kind == "valid" { &proposed } else { original });
+            assert_eq!(
+                editor.builder.as_ref().unwrap().error.is_some(),
+                kind != "valid"
+            );
+            assert_eq!(
+                editor.text,
+                if kind == "stale" {
+                    format!("{original}// newer\n")
+                } else {
+                    original.to_owned()
+                }
+            );
+            assert!(editor.after_gesture.is_empty());
+        }
+    }
+}

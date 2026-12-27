@@ -36,20 +36,20 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Select and link rendered flowchart nodes, or compose a conversation on the sequence timeline. Other families use Source. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts and sequences. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
 | Vega `.vega.json` | Drag values in the first inline dataset, edit rows, choose mark types, fields, scale domains and solid paints. |
 | Vega-Lite `.vl.json` | Edit individual observations, then choose a mark, fields, types and aggregations on existing channels. |
 | GraphViz `.gv`, D2 `.d2`, Lini `.lini` | Drag links between nodes. Change shapes, fills and layout direction in GraphViz and D2. DOT supports directed and undirected graphs. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Build connections between steps. Use Source for groups, lanes and style rules. |
-| Nomnoml `.nomnoml` | Add named boxes and link them. Use single identifiers for new boxes. |
+| Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
 | TikZ `.tikz` | Connect named nodes. Choose **Move** and drag nodes with numeric coordinates. Use Source for custom paths. |
 | Structurizr `.structurizr` | Add elements and relationships in a flat model block. View definitions still determine what appears. |
 | C4 with PlantUML `.puml` | Add people, systems and labeled relationships in a diagram with a bundled C4 include. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants and send messages in a simple sequence diagram. Use Source for activation and control blocks. |
-| DBML `.dbml` | Add tables and typed fields. Click a foreign key and then the column it references. |
-| Erd `.er` | Add entities and fields. Choose two table headings for a many-to-one link. |
-| NwDiag `.nwdiag` | Add networks and hosts. Choose a host and click another network to share it. |
+| SeqDiag `.seqdiag`, PlantUML `.puml` | Add participants, send replies and reorder messages. PlantUML also has a class editor. Use Source for complex groups. |
+| DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
+| Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
+| NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
 | Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Drag boxes, lines, arrows and eraser rectangles. Choose **Label**, type text and stamp it onto the character grid. |
 | Pikchr `.pikchr` | Select shapes in a simple pipeline, change their type and label, move them earlier or later, and append steps. |
 | RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
@@ -85,6 +85,31 @@ drag between participant headings or click them in order. Select a message
 to edit, reply or remove it. Drag it vertically to reorder it within a
 continuous run of messages. **Earlier** and **Later** swap adjacent lines.
 Moves stop at activation changes, comments and control statements.
+
+## Classes, tables and networks
+
+Choose an item in **Outline** to locate it on a large drawing. Click a
+card heading to add a row. Selecting an existing row shows its available
+edits. A small **Line** button takes you to its declaration.
+
+- In a class diagram, choose a type and visibility, then tick **Method**
+  for an operation. Drag between classes to add a relationship. Choose
+  the relationship in the toolbar before drawing or select the connection
+  afterward. The native preview shows custom class styling and compartments.
+- In DBML, drag a foreign key to the compatible column it references. For
+  example, dragging from `posts.author_id` to `users.id` with **Many to one**
+  writes `Ref: posts.author_id > users.id`. The editor checks types and keys
+  before applying it. Select an existing relationship to inspect the two
+  endpoints or change the operator.
+- In Erd or Mermaid ER, the relationship joins entities. Select the two
+  cards with **Connect** or drag between them. A fork indicates many,
+  a bar indicates one and a circle marks an optional endpoint.
+- In NwDiag, drag a host onto another network. Each network can assign the
+  shared host a different address. **Detach** removes a local membership.
+
+The DBML drawing includes fields inherited from shared partials. Use Source
+to change their definitions or grouped references. Tables with positional
+sample records keep their columns fixed so values stay aligned.
 
 ## Work with data
 

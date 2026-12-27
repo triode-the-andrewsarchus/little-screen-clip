@@ -46,6 +46,13 @@ def link(session, source):
     return source.replace(b"}\n", b"  source -> preview;\n}\n")
 
 
+def schema(session, source):
+    # The left table starts with an integer primary key. A link between
+    # these two matching fields has its own standalone reference.
+    drag(session, (235, 474), (588, 488))
+    return source + b"Ref: posts.id > users.id\n"
+
+
 def rack(session, source):
     # The one-unit switch starts at the bottom. Move it up to U2.
     session.click(350, 566)
@@ -59,6 +66,7 @@ CASES = {
     "plan": ("order.bpmn", ["Review order", "Approved"], plan),
     "grid": ("pipeline.svgbob", ["Drag on the grid"], box),
     "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
+    "schema": ("schema.dbml", ["posts", "users", "Connections"], schema),
     "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),
     "rack": ("server.rackdiag", ["Switch", "Storage"], rack),
 }

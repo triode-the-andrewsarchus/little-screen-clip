@@ -1,267 +1,298 @@
-//! Table and network cards. Each insertion uses an explicit block boundary.
+//! An editable drawing of declarations and their relationships. The source
+//! model keeps independent spans for each affordance. A derived column can
+//! be selected as an endpoint even when editing its definition is unsafe.
 use super::*;
+use Language::*;
+use canvas::{Board, Card, Gesture, Pick, Port, Tip, View, Wire};
 use regex::Regex;
 
+mod classes;
+mod data;
+mod edits;
+mod links;
+mod surface;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Language {
+    Db,
+    Entities,
+    Network,
+    Er,
+    Classes,
+    Plant,
+    Nomnoml,
+}
+
+pub(super) fn language(f: Format, s: &str) -> Option<Language> {
+    match f {
+        Format::Dbml => Some(Db),
+        Format::Erd => Some(Entities),
+        Format::Nwdiag => Some(Network),
+        Format::Nomnoml => Some(Nomnoml),
+        Format::Mermaid => match super::mermaid_family(s) {
+            "erDiagram" => Some(Er),
+            "classDiagram" | "classDiagram-v2" => Some(Classes),
+            _ => None,
+        },
+        Format::Plantuml if !s.contains("<C4/") && s.lines().take(96).any(classes::declaration) => {
+            Some(Plant)
+        }
+        _ => None,
+    }
+}
+
+impl Language {
+    pub fn title(self) -> &'static str {
+        match self {
+            Classes | Plant | Nomnoml => "Class editor",
+            Db | Entities | Er => "Relationships",
+            Network => "Networks",
+        }
+    }
+    fn class(self) -> bool {
+        matches!(self, Classes | Plant | Nomnoml)
+    }
+    fn noun(self) -> &'static str {
+        match self {
+            Db => "table",
+            Entities | Er => "entity",
+            Network => "network",
+            _ => "class",
+        }
+    }
+    fn field(self) -> &'static str {
+        match self {
+            Network => "Host",
+            Classes | Plant | Nomnoml => "Member",
+            _ => "Field",
+        }
+    }
+    fn help(self) -> &'static str {
+        match self {
+            Db => "Drag from a foreign key to its referenced field · Click a field to inspect",
+            Network => "Drag a host to another network to share it · Click to edit an address",
+            Entities | Er => {
+                "Drag between entities to connect · Select a relationship to set cardinality"
+            }
+            _ => "Drag between classes to relate them · Select a class to add a property or method",
+        }
+    }
+}
+
+#[derive(Default)]
+struct Member {
+    name: String,
+    kind: String,
+    badges: String,
+    source: Range<usize>,
+    typed: Option<Range<usize>>,
+    identifier: Option<Range<usize>>,
+    // A removal owns the full declaration and never includes a comment.
+    remove: Option<Range<usize>>,
+    inherited: bool,
+}
+#[derive(Default)]
 struct Group {
     name: String,
-    fields: Vec<String>,
-    at: usize,
+    key: String,
+    header: Range<usize>,
+    description: String,
+    address: Option<Range<usize>>,
+    fields: Vec<Member>,
+    insertion: Insertion,
 }
-pub(super) struct Schema {
-    format: Format,
+
+#[derive(Default)]
+enum Insertion {
+    #[default]
+    Locked,
+    Implicit,
+    Block(usize),
+    Body(usize),
+    Bracket(usize),
+}
+
+impl Group {
+    fn new(name: &str, header: Range<usize>) -> Self {
+        Self {
+            name: name.into(),
+            key: name.into(),
+            header,
+            ..Default::default()
+        }
+    }
+    fn card(&self) -> Card {
+        let mut card = Card::new(&self.name);
+        card.detail = self.description.clone();
+        card.rows = self
+            .fields
+            .iter()
+            .map(|field| {
+                let mut name = field.name.clone();
+                if !field.badges.is_empty() {
+                    name = format!("{}  {name}", field.badges)
+                }
+                (name, field.kind.clone())
+            })
+            .collect();
+        card
+    }
+}
+
+#[derive(Default)]
+struct Document {
     groups: Vec<Group>,
-    at: usize,
+    links: Vec<Link>,
+    end: usize,
+    warning: Option<String>,
+}
+impl Document {
+    fn index(&self, key: &str) -> Option<usize> {
+        self.groups.iter().position(|g| g.key == key)
+    }
+    fn board(&self, language: Language) -> Result<Board, String> {
+        if self.groups.len() > 64
+            || self.links.len() > 256
+            || self.groups.iter().any(|g| g.fields.len() > 128)
+        {
+            return Err("Design view fits 64 cards, 128 rows per card and 256 connections.".into());
+        }
+        let cards = self.groups.iter().map(Group::card).collect();
+        let wires = self.links.iter().map(|e| e.wire(language)).collect();
+        Ok(Board::new(cards, wires, false))
+    }
+}
+
+struct Link {
+    from: Port,
+    to: Port,
+    source: Range<usize>,
+    style: String,
+    token: Option<Range<usize>>,
+    label: String,
+    caption: Option<Range<usize>>,
+    remove: Option<Range<usize>>,
+}
+impl Link {
+    fn new(
+        from: impl Into<Port>,
+        to: impl Into<Port>,
+        s: &str,
+        span: Range<usize>,
+        op: Range<usize>,
+    ) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+            source: span,
+            style: s[op.clone()].to_owned(),
+            token: Some(op),
+            label: String::new(),
+            caption: None,
+            remove: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Draft {
     name: String,
     member: String,
-    kind: &'static str,
-    from: Option<(usize, usize)>,
+    rename: String,
+    kind: String,
+    method: bool,
+    primary: bool,
+    required: bool,
+    visibility: &'static str,
+    address: String,
+    host_address: String,
+    label: String,
+    style: &'static str,
+    group_kind: &'static str,
 }
+pub(super) struct Schema {
+    language: Language,
+    document: Document,
+    pub(super) board: Board,
+    draft: Draft,
+    notice: Option<String>,
+}
+
 impl Schema {
     pub fn parse(format: Format, s: &str) -> Result<Self, String> {
-        let groups = Self::read_groups(format, s)?;
-        if groups.len() > 64 || groups.iter().any(|g| g.fields.len() > 128) {
-            return Err("Schema exceeds the card limit.".into());
-        }
-
-        let network = format == Format::Nwdiag;
-        let at = if network {
-            s.rfind('}').ok_or("Missing network block")?
-        } else {
-            s.len()
+        let language = language(format, s).ok_or("Unsupported structure")?;
+        let document = match language {
+            Db => data::database(s)?,
+            Entities => data::entities(s)?,
+            Network => data::network(s)?,
+            _ => classes::read(language, s)?,
+        };
+        let board = document.board(language)?;
+        let draft = Draft {
+            style: language.relations()[0].1,
+            kind: language.types()[0].into(),
+            group_kind: "class",
+            visibility: "+",
+            ..Default::default()
         };
         Ok(Self {
-            format,
-            groups,
-            at,
-            name: String::new(),
-            member: String::new(),
-            kind: "int",
-            from: None,
+            language,
+            board,
+            document,
+            draft,
+            notice: None,
         })
     }
-    fn read_groups(format: Format, s: &str) -> Result<Vec<Group>, String> {
-        let mut groups: Vec<Group> = vec![];
-        let erd = format == Format::Erd;
+    fn member(&self, port: Port) -> Option<&Member> {
+        self.document.groups.get(port.node)?.fields.get(port.row?)
+    }
+    fn linked(&self, port: Port) -> bool {
+        self.document
+            .links
+            .iter()
+            .any(|e| e.from == port || e.to == port)
+    }
+    fn endpoint(&self, p: Port) -> String {
+        let group = &self.document.groups[p.node];
+        match self.member(p) {
+            Some(field) => format!("{}.{}", group.key, field.name),
+            None => group.key.clone(),
+        }
+    }
+}
 
-        let (header, field) = match format {
-            Format::Dbml => (r"(?i)^table\s+(\w+)\s*\{$", r"^(\w+)\s+\w+"),
-            Format::Nwdiag => (r"^network\s+(\w+)\s*\{$", r"^(\w+)\s*(?:\[.*\])?;$"),
-            _ => (r"^\[(\w+)\]", r"^[*+]?([\w]+)(?:\s*\{.*\})?$"),
-        };
-        let open = Regex::new(header).unwrap();
-        let column = Regex::new(field).unwrap();
-        let mut current: Option<Group> = None;
-        for (line, _, range) in statements(s) {
-            let (start, offset) = (range.start, range.end);
-            if !erd && current.is_some() && line.ends_with('{') {
-                return Err("Nested blocks need Source editing.".into());
-            }
-            if let Some(capture) = open.captures(line) {
-                if let Some(group) = current.take() {
-                    groups.push(group);
-                }
-                current = Some(Group {
-                    name: capture[1].into(),
-                    fields: vec![],
-                    at: offset,
-                });
-            } else if let Some(g) = current.as_mut() {
-                if !erd && line == "}" {
-                    g.at = start;
-                    groups.push(current.take().unwrap());
-                } else if let Some(capture) = column.captures(line) {
-                    g.at = offset;
-                    g.fields.push(capture[1].into());
-                }
-            }
-        }
-        if let Some(g) = current {
-            if !erd {
-                return Err("Unclosed block".into());
-            }
-            groups.push(g);
-        }
-        Ok(groups)
+// Spans returned by the native parsers can end at a token rather than its
+// surrounding statement. Claim the whole line only when it contains no peers.
+fn line(s: &str, span: &Range<usize>) -> Range<usize> {
+    let start = s[..span.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = s[span.end..]
+        .find('\n')
+        .map_or(s.len(), |i| span.end + i + 1);
+    start..end
+}
+fn owned_line(s: &str, span: &Range<usize>) -> Option<Range<usize>> {
+    let full = line(s, span);
+    (s[full.clone()].trim() == s[span.clone()].trim()).then_some(full)
+}
+fn trimmed(s: &str, span: Range<usize>) -> Range<usize> {
+    let text = &s[span.clone()];
+    let start = span.end - text.trim_start().len();
+    start..start + text.trim().len()
+}
+fn slot(s: &str, at: usize) -> usize {
+    let start = s[..at].rfind('\n').map_or(0, |i| i + 1);
+    if s[start..at].trim().is_empty() {
+        start
+    } else {
+        at
     }
-    fn add(&self, s: &str) -> String {
-        let name = &self.name;
-        let nl = newline(s);
-        let group = match self.format {
-            Format::Dbml => format!("Table {name} {{{nl}  id int [pk]{nl}}}"),
-            Format::Nwdiag => format!("  network {name} {{{nl}    {name}_gateway;{nl}  }}"),
-            _ => format!("[{name}]{nl}*id"),
-        };
-        insert(s, self.at, &group)
-    }
-    fn add_member(&self, s: &str, i: usize, name: &str) -> String {
-        let kind = self.kind;
-        let field = match self.format {
-            Format::Dbml => format!("  {name} {kind}"),
-            Format::Nwdiag => format!("    {name};"),
-            _ => format!("{name} {{label: \"{kind}\"}}"),
-        };
-        insert(s, self.groups[i].at, &field)
-    }
-    fn connect(&self, s: &str, (a, b): (usize, usize), (i, j): (usize, usize)) -> String {
-        let source = &self.groups[a];
-        let dest = &self.groups[i];
-        let relation = match self.format {
-            Format::Dbml => format!(
-                "Ref: {}.{} > {}.{}",
-                source.name, source.fields[b], dest.name, dest.fields[j]
-            ),
-            Format::Erd => format!("{} *--1 {}", source.name, dest.name),
-            _ => return self.add_member(s, i, &source.fields[b]),
-        };
-        insert(s, self.at, &relation)
-    }
-    pub fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette) -> Option<String> {
-        let mut edit = None;
-        let network = self.format == Format::Nwdiag;
-        ui.horizontal_wrapped(|ui| {
-            field(
-                ui,
-                &mut self.name,
-                if network {
-                    "Network name"
-                } else {
-                    "Table name"
-                },
-                160.,
-            );
-            if action(
-                ui,
-                p,
-                if network { "Add network" } else { "Add table" },
-                self.groups.len() < 64
-                    && simple_identifier(&self.name)
-                    && !self.groups.iter().any(|g| g.name == self.name),
-            ) {
-                edit = Some(self.add(s));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            field(
-                ui,
-                &mut self.member,
-                if network { "Host name" } else { "Field name" },
-                160.,
-            );
-            if !network {
-                for k in ["int", "varchar", "boolean", "timestamp"] {
-                    ui.selectable_value(&mut self.kind, k, k);
-                }
-            }
-        });
-        ui.separator();
-        ui.small(match self.format {
-            Format::Dbml => "Select a foreign key, then the field it references.",
-            Format::Nwdiag => "Select a host, then another network to share the host.",
-            _ => "Select two table names to create a many-to-one relationship.",
-        });
-        self.cards(ui, s, p).or(edit)
-    }
-    fn cards(&mut self, ui: &mut Ui, s: &str, p: &AppPalette) -> Option<String> {
-        let network = self.format == Format::Nwdiag;
-        let mut edit = None;
-        let mut click = None;
-        ui.horizontal_wrapped(|ui| {
-            for (i, g) in self.groups.iter().enumerate() {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(158.);
-                        if let Some(row) = self.group_rows(ui, i, g) {
-                            click = Some((i, row));
-                        }
-                        if action(
-                            ui,
-                            p,
-                            if network { "+ Host" } else { "+ Field" },
-                            g.fields.len() < 128
-                                && simple_identifier(&self.member)
-                                && !g.fields.contains(&self.member),
-                        ) {
-                            edit = Some(self.add_member(s, i, &self.member));
-                        }
-                    });
-                });
-            }
-        });
-        click.and_then(|to| self.pick(s, to)).or(edit)
-    }
-    fn group_rows(&self, ui: &mut Ui, i: usize, g: &Group) -> Option<usize> {
-        let active = self.from.is_some_and(|(a, _)| a == i);
-        let title = egui::RichText::new(&g.name).strong();
-        let header_target =
-            self.format == Format::Erd || (self.format == Format::Nwdiag && self.from.is_some());
-        let mut selected = if header_target {
-            ui.selectable_label(active, title).clicked().then_some(0)
-        } else {
-            ui.label(title);
-            None
-        };
-        ui.separator();
-        for (j, field) in g.fields.iter().enumerate() {
-            if ui
-                .selectable_label(self.from == Some((i, j)), field)
-                .clicked()
-            {
-                selected = Some(j);
-            }
-        }
-        selected
-    }
-    fn pick(&mut self, s: &str, to: (usize, usize)) -> Option<String> {
-        let Some(from) = self.from.take() else {
-            self.from = Some(to);
-            return None;
-        };
-        if from.0 == to.0 {
-            return None;
-        }
-        if self.format == Format::Nwdiag
-            && self.groups[to.0]
-                .fields
-                .contains(&self.groups[from.0].fields[from.1])
-        {
-            return None;
-        }
-        Some(self.connect(s, from, to))
+}
+fn row(node: usize, index: usize) -> Port {
+    Port {
+        node,
+        row: Some(index),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn nested_table_never_steals_the_parent_insertion_point() {
-        assert!(Schema::parse(Format::Dbml, "Table one {\n  Table two {\n  }\n}").is_err());
-    }
-    #[test]
-    fn cards_insert_inside_the_right_scope() {
-        for (f, s) in [
-            (
-                Format::Dbml,
-                include_str!("../../../../../docs/examples/diagrams/schema.dbml"),
-            ),
-            (
-                Format::Erd,
-                include_str!("../../../../../docs/examples/diagrams/people.er"),
-            ),
-            (
-                Format::Nwdiag,
-                include_str!("../../../../../docs/examples/diagrams/service.nwdiag"),
-            ),
-        ] {
-            let mut cards = Schema::parse(f, s).unwrap();
-            assert_eq!(cards.groups.len(), 2);
-            cards.name = "Extra".into();
-            let added = cards.add(s);
-            let cards = Schema::parse(f, &added).unwrap();
-            let added = cards.add_member(&added, 2, "owner");
-            let cards = Schema::parse(f, &added).unwrap();
-            assert_eq!(cards.groups[2].fields[1], "owner");
-            super::super::tests::render(f, &cards.connect(&added, (2, 1), (0, 0)));
-        }
-    }
-}
+mod tests;

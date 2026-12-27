@@ -45,7 +45,6 @@ fn node_pattern(f: Format, sequence: bool) -> Result<&'static str, String> {
         }
         D2 => r#"^([\w-]+):\s*"?([^"{}]+?)"?\s*(?:\{.*\})?$"#,
         Lini => r#"^\|\w+#([\w-]+)\|\s*"([^"]*)""#,
-        Nomnoml => r"\[([\w .-]+)(?:\|[^\]]*)?\]",
         Plantuml if !sequence => r#"^(?:Person|System|Container|Component)\(\s*(\w+),\s*"([^"]*)""#,
         Plantuml => r#"^(?:participant|actor)\s+"([^"]+)"\s+as\s+(\w+)$"#,
         Mermaid => r"^(?:participant|actor)\s+(\w+)\s+as\s+(.+)$",
@@ -68,7 +67,6 @@ fn link_pattern(f: Format) -> &'static str {
     match f {
         Plantuml => r#"^Rel\((\w+),\s*(\w+),\s*"([^"]*)"\)$"#,
         D2 => r#"^([\w-]+?)\s*->\s*([\w-]+)(?:\s*:\s*"?([^"{}]+?)"?)?$"#,
-        Nomnoml => r"^\[([\w .-]+)\]\s*->\s*\[([\w .-]+)\]$",
         Tikz => r"^\\draw\[->[^\]]*\]\s*\(([\w-]+)\)\s*--\s*\(([\w-]+)\);$",
         Structurizr => r#"^(\w+)\s*->\s*(\w+)\s*"([^"]*)"(?:\s+"[^"]*")?$"#,
         _ => r"^([\w-]+?)\s*->\s*([\w-]+);?$",
@@ -92,7 +90,6 @@ impl Graph {
             Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
             Lini => format!("|box#{id}| \"{name}\""),
             D2 => format!("{id}: \"{name}\""),
-            Nomnoml => format!("[{name}]"),
             Structurizr => format!("        {id} = element \"{name}\" \"Stage\""),
             Tikz => format!(
                 "  \\node[draw,rounded corners] ({id}) at ({},0) {{{name}}};",
@@ -123,7 +120,6 @@ impl Graph {
             Plantuml if self.sequence => format!("{a} {dash}> {b}: {label}"),
             Plantuml => format!("Rel({a}, {b}, \"{label}\")"),
             Structurizr => format!("        {a} -> {b} \"{label}\""),
-            Nomnoml => format!("[{a}] -> [{b}]"),
             Tikz => format!("  \\draw[->] ({a}) -- ({b});"),
             _ => format!("{a} -> {b}"),
         }

@@ -40,7 +40,7 @@ impl Card {
     }
     fn size(&self) -> Vec2 {
         if !self.rows.is_empty() {
-            return vec2(206., HEADER + ROW * self.rows.len() as f32 + 6.);
+            return vec2(236., HEADER + ROW * self.rows.len() as f32 + 6.);
         }
         let width = (self.title.chars().take(24).count() as f32 * 8.2 + 30.).clamp(112., 212.);
         match self.shape {
@@ -52,7 +52,7 @@ impl Card {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(super) struct Port {
     pub node: usize,
     pub row: Option<usize>,
@@ -63,12 +63,20 @@ impl From<usize> for Port {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Tip {
+    Line,
+    Arrow,
+    Inheritance,
+    Diamond(bool),
+    Cardinality { many: bool, optional: bool },
+}
 pub(super) struct Wire {
     pub from: Port,
     pub to: Port,
     pub label: String,
     pub dashed: bool,
-    pub directed: bool,
+    pub tips: [Tip; 2],
 }
 impl Wire {
     pub fn new(from: usize, to: usize, label: &str) -> Self {
@@ -77,12 +85,12 @@ impl Wire {
             to: to.into(),
             label: label.into(),
             dashed: false,
-            directed: true,
+            tips: [Tip::Line, Tip::Arrow],
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(super) enum Pick {
     Port(Port),
     Link(usize),
@@ -98,6 +106,7 @@ pub(super) enum Gesture {
 #[derive(Default)]
 pub(super) struct View {
     pub focus: Option<String>,
+    pub field_focus: Option<Port>,
     pub matrix: bool,
     pub docked: bool,
     pub moving: bool,
@@ -402,5 +411,24 @@ impl Board {
             return Some(Gesture::Select(hover));
         }
         None
+    }
+}
+
+impl Board {
+    pub fn connect_button(&mut self, ui: &mut Ui, port: Port) {
+        let selected = self.connect.is_some();
+        if ui
+            .selectable_label(
+                selected,
+                if selected {
+                    "Choose target…"
+                } else {
+                    "Connect…"
+                },
+            )
+            .clicked()
+        {
+            self.connect = (!selected).then_some(port);
+        }
     }
 }

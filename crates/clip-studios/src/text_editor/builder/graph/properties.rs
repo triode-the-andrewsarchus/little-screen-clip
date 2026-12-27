@@ -237,7 +237,9 @@ impl Graph {
             .iter()
             .map(|link| {
                 let mut wire = Wire::new(link.from, link.to, &link.label);
-                wire.directed = self.directed;
+                if !self.directed {
+                    wire.tips[1] = canvas::Tip::Line;
+                }
                 wire.dashed = link.props.dashed(s);
                 wire
             })

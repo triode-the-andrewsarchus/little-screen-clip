@@ -1,6 +1,7 @@
 //! Native DBML parsing and field-port layout without database or SQL execution.
 use super::graphviz::label;
 use dbml_rs::ast::*;
+pub mod source;
 use std::{collections::HashMap, fmt::Write};
 
 struct Tables<'a> {
@@ -125,45 +126,8 @@ fn dot(ast: &SchemaBlock<'_>, tables: &Tables<'_>) -> Result<String, String> {
         }
         dot.push_str("</TABLE>>];\n");
     }
-    let mut count = 0;
-    for relation in ast.refs() {
-        links(
-            &mut dot,
-            tables,
-            &relation.lhs,
-            &relation.rhs,
-            &relation.rel,
-            (relation.lhs_optional, relation.rhs_optional),
-            &mut count,
-        )?;
-    }
-    for table in &tables.nodes {
-        for field in &table.cols {
-            if let Some(settings) = &field.settings {
-                let lhs = RefIdent {
-                    // An inline source is the concrete table, never an alias
-                    // with the same spelling in another schema.
-                    schema: Some(Ident {
-                        to_string: schema(&table.ident.schema).into(),
-                        ..Default::default()
-                    }),
-                    table: table.ident.name.clone(),
-                    compositions: vec![field.name.clone()],
-                    ..Default::default()
-                };
-                for reference in &settings.refs {
-                    links(
-                        &mut dot,
-                        tables,
-                        &lhs,
-                        &reference.rhs,
-                        &reference.rel,
-                        (reference.lhs_optional, reference.rhs_optional),
-                        &mut count,
-                    )?;
-                }
-            }
-        }
+    for (i, pair) in tables.pairs(ast)?.iter().enumerate() {
+        link(&mut dot, pair, i + 1)?;
     }
     dot.push_str("}\n");
     if dot.len() > 1024 * 1024 {
@@ -288,20 +252,14 @@ fn note(dot: &mut String, text: &str) {
         .unwrap();
     }
 }
-fn links(
-    dot: &mut String,
-    tables: &Tables<'_>,
-    left: &RefIdent,
-    right: &RefIdent,
-    relation: &Relation,
-    optional: (bool, bool),
-    count: &mut usize,
-) -> Result<(), String> {
-    let left = tables.endpoint(left)?;
-    let right = tables.endpoint(right)?;
-    if left.len() != right.len() || left.is_empty() {
-        return Err("DBML relationship has unequal or empty composite endpoints".into());
-    }
+fn link(dot: &mut String, pair: &source::Pair, count: usize) -> Result<(), String> {
+    let source::Pair {
+        from: (a, ac),
+        to: (b, bc),
+        optional,
+        relation,
+        ..
+    } = pair;
     let (tail, head) = match relation {
         Relation::One2One => ("tee", "tee"),
         Relation::One2Many => ("tee", "crow"),
@@ -321,14 +279,7 @@ fn links(
     };
     // Ports on opposite outer cells keep edges outside the type/flags text;
     // a port on the name cell alone would draw through the rest of the row.
-    let composite = left.len() > 1;
-    for ((a, ac), (b, bc)) in left.into_iter().zip(right) {
-        *count += 1;
-        if *count > 2048 {
-            return Err("DBML exceeds the relationship budget".into());
-        }
-        writeln!(dot, "t{a}:r{ac}:e -> t{b}:c{bc}:w [id=\"dbml-ref-{count}\", dir=both, arrowtail={tail}, arrowhead={head}, label=\"{}\"] ;", if composite { "composite" } else { "" }).unwrap();
-    }
+    writeln!(dot, "t{a}:r{ac}:e -> t{b}:c{bc}:w [id=\"dbml-ref-{count}\", dir=both, arrowtail={tail}, arrowhead={head}, label=\"{}\"] ;", if pair.composite { "composite" } else { "" }).unwrap();
     Ok(())
 }
 

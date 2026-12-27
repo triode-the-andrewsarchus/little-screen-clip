@@ -693,10 +693,36 @@ fn composited_rgb(fill: Color32, surface: Color32) -> (u8, u8, u8) {
     (result.r(), result.g(), result.b())
 }
 
+// Resolve label and icon colors at layout time. add_enabled can replace
+// the accent surface with a neutral one after construction.
+struct ButtonContent<'a> {
+    image: Option<egui::Image<'a>>,
+    text: Option<RichText>,
+}
+impl<'a> ButtonContent<'a> {
+    fn label(icon: Option<Icon>, text: RichText) -> Self {
+        Self {
+            image: icon.map(|i| i.image(CONTROL_ICON_SIZE)),
+            text: Some(text),
+        }
+    }
+    fn button(self, fg: Color32) -> egui::Button<'a> {
+        let text = self.text.map(|t| t.color(fg));
+        match (self.image, text) {
+            (Some(image), Some(text)) => egui::Button::image_and_text(image.tint(fg), text),
+            (Some(image), None) => egui::Button::image(image.tint(fg)),
+            (None, text) => egui::Button::new(text.unwrap_or_default()),
+        }
+    }
+}
+
 /// A native egui button with a shared clean flat surface. Native layout, input,
 /// accessibility, and disabled-state fading stay with egui.
 pub struct StyledButton<'a> {
-    button: egui::Button<'a>,
+    content: ButtonContent<'a>,
+    foreground: Color32,
+    size: Vec2,
+    small: bool,
     fill: Color32,
     hover_fill: Color32,
     shade: Color32,
@@ -745,7 +771,7 @@ fn tint_preserving_contrast(
 
 impl<'a> StyledButton<'a> {
     fn new(
-        button: egui::Button<'a>,
+        content: ButtonContent<'a>,
         fill: Color32,
         foreground: Color32,
         border: Color32,
@@ -767,7 +793,10 @@ impl<'a> StyledButton<'a> {
             foreground,
         );
         Self {
-            button,
+            content,
+            foreground,
+            size: Vec2::ZERO,
+            small: false,
             fill,
             hover_fill,
             shade,
@@ -779,7 +808,7 @@ impl<'a> StyledButton<'a> {
     }
 
     pub fn min_size(mut self, size: Vec2) -> Self {
-        self.button = self.button.min_size(size);
+        self.size = size;
         self
     }
 
@@ -788,7 +817,8 @@ impl<'a> StyledButton<'a> {
     /// Retains native horizontal padding and the shared surface. Use this for
     /// compact toolbars and footers whose existing height must stay unchanged.
     pub fn small(mut self) -> Self {
-        self.button = self.button.small().min_size(Vec2::ZERO);
+        self.small = true;
+        self.size = Vec2::ZERO;
         self
     }
 
@@ -812,8 +842,18 @@ impl<'a> StyledButton<'a> {
 impl egui::Widget for StyledButton<'_> {
     fn ui(self, ui: &mut egui::Ui) -> Response {
         let background = ui.painter().add(egui::Shape::Noop);
+        let fg = if ui.is_enabled() {
+            self.foreground
+        } else {
+            ui.visuals().text_color()
+        };
+        let mut button = self.content.button(fg);
+        if self.small {
+            button = button.small();
+        }
         let response = ui.add(
-            self.button
+            button
+                .min_size(self.size)
                 .frame(true)
                 .fill(Color32::TRANSPARENT)
                 .stroke(Stroke::NONE),
@@ -930,7 +970,7 @@ pub fn themed_button<'a>(
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, preferred_fg, palette);
     StyledButton::new(
-        egui::Button::new(RichText::new(text.into()).color(fg)),
+        ButtonContent::label(None, RichText::new(text.into())),
         fill,
         fg,
         colors.border_subtle,
@@ -968,13 +1008,7 @@ pub fn mode_tab_button_icon<'a>(
         colors.border_subtle
     };
     let hover_border = if is_active { fg } else { colors.accent };
-    let text = RichText::new(label.into()).strong().color(fg);
-
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
 
     StyledButton::new(btn, bg, fg, border_fg, hover_border, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
@@ -998,12 +1032,7 @@ pub fn action_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
-    let text = RichText::new(label.into()).strong().color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
     StyledButton::new(btn, fill, fg, fill, colors.accent, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
@@ -1026,12 +1055,7 @@ pub fn secondary_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_secondary), palette);
-    let text = RichText::new(label.into()).color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()));
     StyledButton::new(
         btn,
         fill,
@@ -1061,12 +1085,7 @@ pub fn danger_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
-    let text = RichText::new(label.into()).strong().color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
     StyledButton::new(btn, fill, fg, colors.danger, colors.danger, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
@@ -1082,7 +1101,10 @@ pub fn icon_button<'a>(
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, preferred_fg.or(Some(colors.text_primary)), palette);
     StyledButton::new(
-        egui::Button::image(icon.image_tinted(size, fg)),
+        ButtonContent {
+            image: Some(icon.image(size)),
+            text: None,
+        },
         fill,
         fg,
         colors.border_subtle,

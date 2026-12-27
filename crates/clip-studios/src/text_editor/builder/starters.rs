@@ -13,6 +13,21 @@ const STARTERS: &[(Format, &str, &str)] = &[
         "Sequence",
         "sequenceDiagram\n    participant User\n    participant Service\n    User->>Service: Request\n",
     ),
+    (
+        Mermaid,
+        "Classes",
+        "classDiagram\n    class Customer {\n        +String name\n        +placeOrder() Order\n    }\n    class Order {\n        +int total\n    }\n    Customer --> Order : places\n",
+    ),
+    (
+        Mermaid,
+        "Entities",
+        "erDiagram\n    CUSTOMER {\n        string id PK\n        string name\n    }\n    ORDER {\n        string id PK\n        string customer_id FK\n    }\n    CUSTOMER ||--o{ ORDER : places\n",
+    ),
+    (
+        Plantuml,
+        "Classes",
+        "@startuml\nclass Person {\n  +name: String\n}\nclass Address\nPerson --> Address : lives at\n@enduml\n",
+    ),
     (Graphviz, "Pipeline", example!("pipeline.gv")),
     (D2, "Pipeline", example!("pipeline.d2")),
     (Lini, "Pipeline", example!("pipeline.lini")),

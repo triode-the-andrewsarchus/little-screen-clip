@@ -161,6 +161,35 @@ mod tests {
     }
 
     #[test]
+    fn disabled_actions_use_label_ink_for_the_neutral_surface() {
+        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
+            let palette = AppPalette::for_appearance(appearance);
+            let ctx = egui::Context::default();
+            configure_workbench_style(&ctx);
+            crate::ui_appearance::apply_visuals(&ctx, &palette);
+            let mut expected = egui::Color32::TRANSPARENT;
+            let output = crate::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        expected = ui.visuals().text_color();
+                        ui.add_enabled(
+                            false,
+                            ButtonRole::Primary.button("Add field", &palette).compact(),
+                        );
+                    })
+                });
+            });
+            let actual = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Add field" => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            assert_eq!(actual, Some(expected), "{appearance:?}");
+        }
+    }
+
+    #[test]
     fn semantic_buttons_keep_native_keyboard_activation_and_disabled_behavior() {
         for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
             for role in [
