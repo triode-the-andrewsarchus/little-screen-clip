@@ -260,6 +260,30 @@ pub(crate) struct Sheet<'a> {
     pub snap: bool,
 }
 
+pub(in crate::text_editor::builder) fn sheet_area<'a>(
+    ui: &mut Ui,
+    view: &View,
+    frame: Option<&'a NativeFrame>,
+) -> Option<(Response, Painter, &'a NativeFrame)> {
+    let height = height(ui, view);
+    let (r, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+    let paint = ui.painter_at(r);
+    paint.rect_filled(r, 4., Color32::WHITE);
+    let Some(frame) = frame else {
+        paint.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            "Preparing figure…",
+            FontId::proportional(15.),
+            Color32::DARK_GRAY,
+        );
+        return None;
+    };
+
+    Some((response, paint, frame))
+}
+
 impl<'a> Sheet<'a> {
     pub fn render(&self, ui: &mut Ui, changes: clip_ui::vectors::svg::Changes) {
         if let Some(error) = self.frame.paint(
@@ -280,21 +304,8 @@ impl<'a> Sheet<'a> {
         items: &[E],
         frame: Option<&'a NativeFrame>,
     ) -> Option<Self> {
-        let height = height(ui, view);
-        let (r, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
-        let paint = ui.painter_at(r);
-        paint.rect_filled(r, 4., Color32::WHITE);
-        let Some(frame) = frame else {
-            paint.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                "Preparing figure…",
-                FontId::proportional(15.),
-                Color32::DARK_GRAY,
-            );
-            return None;
-        };
+        let (response, paint, frame) = sheet_area(ui, view, frame)?;
+        let r = response.rect;
         let Some(plane) = Plane::prepare(frame, items, view, ui, &response) else {
             let image = frame.layout;
             view.update(ui, &response, image, 5.);

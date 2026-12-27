@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 use egui::{PointerButton::Primary, Response};
 
 #[derive(Clone, Copy)]
@@ -356,7 +357,7 @@ impl Figure {
             Some(Drag::Line(begin)) => {
                 let at = plane.to_screen(plane.inches(begin, snap));
                 if self.add.arrow {
-                    paint.arrow(at, mark - at, stroke);
+                    drag_arrow(paint, at, mark, stroke);
                 } else {
                     paint.line_segment([at, mark], stroke);
                 }

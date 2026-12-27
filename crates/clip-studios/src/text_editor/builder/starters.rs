@@ -61,6 +61,11 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Bytefield, "Packet", example!("packet.bytefield")),
     (Symbolator, "Verilog", example!("module.symbolator.v")),
     (Symbolator, "VHDL", example!("entity.symbolator.vhdl")),
+    (
+        Symbolator,
+        "VHDL component",
+        example!("component.symbolator.vhdl"),
+    ),
     (Vega, "Throughput", example!("native-vega.vega.json")),
     (VegaLite, "Latency", example!("native-vega-lite.vl.json")),
     (Goat, "Pipeline", example!("pipeline.goat")),

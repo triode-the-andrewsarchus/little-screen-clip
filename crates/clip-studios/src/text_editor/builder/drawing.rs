@@ -8,6 +8,17 @@ pub(super) mod plane;
 mod title;
 pub(super) use title::Title;
 
+/// egui sizes arrowheads relative to the line. Keep the drag destination
+/// readable even if a connection spans the full width of the sheet.
+pub(super) fn drag_arrow(paint: &egui::Painter, from: egui::Pos2, to: egui::Pos2, stroke: Stroke) {
+    let delta = to - from;
+    let head = to - delta.normalized() * delta.length().min(42.);
+    if from.distance(head) > 0.5 {
+        paint.line_segment([from, head], stroke);
+    }
+    paint.arrow(head, to - head, stroke);
+}
+
 pub(super) trait Surface: Send {
     fn cancel(&mut self);
     fn selected(&self) -> Option<Pick>;

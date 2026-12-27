@@ -36,6 +36,10 @@ fn preview_aspect(size: egui::Vec2) -> Option<f32> {
 }
 
 impl Pixels {
+    pub(crate) fn geometry(&self) -> Option<&clip_ui::vectors::svg::Geometry> {
+        self.artwork.geometry.as_deref()
+    }
+
     pub(crate) fn render(
         format: Format,
         source: &str,
@@ -75,6 +79,7 @@ impl Pixels {
                 use clip_ui::vectors::svg::Geometry;
                 let tree = &prepared.tree;
                 geometry = match format {
+                    Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
                     Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
                     Format::Mermaid => Some(Geometry::from_tree(tree, "graph-0-clip-mermaid-")),
                     Format::Lini => Some(Geometry::with_traces(
@@ -461,7 +466,12 @@ impl Preview {
         let texture = self.texture.as_ref()?;
         let layout = match format {
             Format::Excalidraw => self.artwork.drawing?,
-            Format::Wireviz | Format::Mermaid | Format::Tikz | Format::Pikchr | Format::Lini => {
+            Format::Symbolator
+            | Format::Wireviz
+            | Format::Mermaid
+            | Format::Tikz
+            | Format::Pikchr
+            | Format::Lini => {
                 let size = self
                     .artwork
                     .geometry

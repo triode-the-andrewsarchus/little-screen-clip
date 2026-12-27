@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 
 impl Sheet {
     pub(super) fn paint(
@@ -286,7 +287,7 @@ impl Sheet {
         let (r, tip) = match drag {
             Drag::Link(i) => {
                 let a = self.rows[i].pin;
-                p.arrow(a, pt - a, stroke);
+                drag_arrow(&p, a, pt, stroke);
                 if let Some(target) = self.row(pt) {
                     p.rect_stroke(
                         self.rows[target].bar.expand(3.),

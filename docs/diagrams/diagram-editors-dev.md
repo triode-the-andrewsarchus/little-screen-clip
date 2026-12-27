@@ -225,6 +225,24 @@ curves against visible boxes and existing links between the same pair.
 The render helper also supplies the existing Mathra fallback faces for
 non-ASCII labels. See [the renderer adaptations](../../vendor/tikra/ADAPTATIONS.md).
 
+## Symbolator pin selection
+
+The Symbolator worker tags the rendered pages, section rectangles and pin
+groups in NuCanvas. A pin key includes the compositor page number, role,
+direction and hex-encoded name. The inspector uses an independent index of
+declaration spans in the current revision. Both indexes must agree on the
+pin and parameter sets before a new drawing can receive gestures or a
+proposed edit can enter history. The camera uses the active page bounds
+and hit tests map the complete SVG into the same coordinate space.
+
+The index masks strings and comments without moving offsets. It recognizes
+ANSI module headers, entities and component declarations. Edits split shared
+declarations only when necessary and preserve surrounding text. Matching a
+name outside its declaration locks rename and removal. This guard is
+conservative across the file. Keep the extraction notice visible because
+neither index resolves the implementation. See the
+[engine notes](symbolator-research-dev.md) for parser limitations.
+
 ## Verification
 
 Run `cargo test -p clip-studios --lib text_editor` for fixture edits and
@@ -237,7 +255,7 @@ and Undo on owned fixture copies.
 - `scripts/diagram_mermaid_acceptance.py` exercises flowchart labels,
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
-- `scripts/diagram_builder_acceptance.py` accepts one `--example` from
-  `pikchr`, `pikchr-link`, `pikchr-label`,
-  `tikz`, `tikz-move`, `tikz-curve`, `kanban`, `journey`, `timeline`, `mindmap`, `xy`, `pie`, `quadrant`, `states`, `schedule`, `chart`, `channel`, `scale`, `graph`, `matrix`, `schema`, `plan`, `drawio`, `umlet`, `grid`, `grid-label`, `grid-copy`, `grid-arrow`, `goat`, `ditaa` and `rack`. Each exercises a complete
-  gesture in the desktop host.
+- `scripts/diagram_builder_acceptance.py --help` lists the cases available
+  with `--example`. For Symbolator use `symbolator`, `symbolator-swap`,
+  `symbolator-split` and `symbolator-section` to check both kinds of drag,
+  one pin of a shared declaration and a section fill.

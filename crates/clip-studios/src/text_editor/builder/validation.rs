@@ -44,10 +44,7 @@ impl Proposal {
                     if let (Some(part), Design::Layout(book)) = (region, &mut model) {
                         part.verify(book)?;
                     }
-                    let pixels = model
-                        .validate_render(format)
-                        .then(|| Pixels::render(format, &source, None, cancelled))
-                        .transpose()?;
+                    let pixels = model.checked_image(format, &source, cancelled)?;
                     Ok(Checked {
                         model,
                         draft: source,
@@ -60,10 +57,31 @@ impl Proposal {
 }
 
 impl Design {
+    fn checked_image(
+        &self,
+        format: Format,
+        source: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Option<Pixels>, String> {
+        if !self.validate_render(format) {
+            return Ok(None);
+        }
+        let pixels = Pixels::render(format, source, None, cancelled)?;
+        if let Self::Ports(ports) = self {
+            ports.verify(pixels.geometry())?;
+        }
+        Ok(Some(pixels))
+    }
+
     fn validate_render(&self, format: Format) -> bool {
         matches!(
             format,
-            Format::Lini | Format::Tikz | Format::Pikchr | Format::Actdiag | Format::Blockdiag
+            Format::Symbolator
+                | Format::Lini
+                | Format::Tikz
+                | Format::Pikchr
+                | Format::Actdiag
+                | Format::Blockdiag
         ) || matches!(self,Self::Graph(g) if g.sequence)
     }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {

@@ -56,7 +56,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Pikchr `.pikchr` | Place and resize shapes on the native drawing, reorder automatic flows and connect shapes with editable routes. |
 | RackDiag `.rackdiag`, PacketDiag `.packetdiag` | Enter a name and span, then click the first free unit or bit. Select an occupied region to move, rename or remove it. |
 | Bytefield `.bytefield` | Build the header one box at a time. Set the span and append before the payload, or select a field to rename or remove it. |
-| Symbolator `.symbolator.v`, `.symbolator.vhdl` | Add scalar or bus ports and change directions on simple inline Verilog or VHDL declarations. Check the HDL implementation separately. |
+| Symbolator `.symbolator.v`, `.symbolator.vhdl` | Pick a pin, bus, parameter or section on a Verilog or VHDL symbol. Reorder pins, change direction and edit widths. |
 | BPMN `.bpmn` | Place events, tasks and gateways. Add flows, adjust bends, label activities and edit the visible layout. |
 | UMLet `.uxf` | Place classes, actors, notes and use cases. Add fields and methods, draw relations and edit their paths. |
 | WaveDrom `.wavedrom` | Paint timing cells and edit signal names. |
@@ -293,6 +293,31 @@ The canvas shows the renderer’s actual macro and loop output. For instance,
 the four dots under the curve come from one loop. Change its definition in
 **Source**. Computed coordinates and rotated scopes also need Source for
 placement. The editor never expands a macro into a set of independent edits.
+
+## Edit a Symbolator interface
+
+Open a [module, entity or component](../examples/diagrams/symbolator-user.md)
+and choose **Ports**. If the file has several interfaces, pick the one you
+want from the list above the symbol. **Outline** lists the pins and their
+widths. Larger interfaces include a name filter.
+
+- Select a pin on the drawing or in the outline. Change its name, direction
+  or width and choose **Apply pin**. Pick a fixed width or a parameter.
+  Editing one pin of a shared declaration keeps its siblings' types.
+- Drop a pin on another pin on the same side to swap them. Drag across
+  the symbol to change direction. The label shows the proposed edit.
+- Choose **+ Port** to insert a pin after the selected declaration or
+  at the end of a selected section. You can change the position before
+  choosing **Add port**.
+- Select the first pin of a declaration and choose **Start section** to
+  group it with the pins below. Select a heading to rename or recolor it.
+  **Remove heading** keeps the pins.
+- Select a parameter or generic to change a decimal default. Constraints
+  such as `WIDTH-1` stay symbolic on the drawing.
+
+Symbolator extracts declarations. Check the implementation and connections
+in your HDL tools. Use **Source** for custom bounds, referenced names, changes
+to register types and other edits that require updating the surrounding HDL.
 
 ## Lay out a diagram
 

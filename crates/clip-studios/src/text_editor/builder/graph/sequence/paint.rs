@@ -1,6 +1,7 @@
 //! Sticky lifelines and independent hit targets for structure, messages
 //! and participant headings. Screen and pointer positions share this grid.
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 use clip_ui::{ui_appearance::WorkbenchColors, ui_ext::trace_ink};
 use egui::Painter;
 
@@ -447,7 +448,7 @@ impl Stage<'_> {
             }
             Some(Drag::Participant(i)) => {
                 let a = g.header(i).center();
-                self.paint.arrow(a, pt - a, stroke);
+                drag_arrow(&self.paint, a, pt, stroke);
             }
             Some(Drag::Message(_)) => {
                 self.paint.hline(g.rect.x_range(), pt.y, stroke);

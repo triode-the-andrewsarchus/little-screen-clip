@@ -97,6 +97,10 @@ mod tests {
             );
             let (svg, _) = self::svg(source).unwrap();
             assert!(svg.contains("<path"));
+            assert!(svg.contains("graph-0-clip-hdl-page"));
+            assert!(svg.contains("graph-0-clip-hdl-port-section-0"));
+            assert!(svg.contains("graph-0-clip-hdl-port-l-636c6b"));
+            assert!(svg.contains("graph-0-clip-hdl-generic-l-5749445448"));
             assert!(!svg.contains("<text"));
             super::super::rasterize_svg(svg, true, super::super::ImagePolicy::Block).unwrap();
         }

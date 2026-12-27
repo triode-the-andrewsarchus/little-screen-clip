@@ -32,11 +32,10 @@ source-to-symbol tool, not a source-preserving graphical circuit editor. No
 reusable canonical graphical editor was identified. General circuit editors such
 as [Logisim Evolution](https://github.com/logisim-evolution/logisim-evolution)
 manage their own circuit model and would not preserve Symbolator HDL or
-metacomment sections. The practical native editor is highlighted HDL source with
-live symbol output and errors. A future port/property editor should edit HDL
-through source locations rather than convert the interface to another circuit
-format. Ordinary `.v`/`.vhdl` source files should remain ordinary source unless
-opened explicitly as Symbolator; dedicated `.symbolator` files/fences are explicit.
+metacomment sections. The [native Ports editor](diagram-editors-dev.md#symbolator-pin-selection)
+binds the extracted SVG to HDL source spans. Ordinary `.v` and `.vhdl` files
+remain source files unless opened explicitly as Symbolator. Dedicated
+`.symbolator` files and fences opt into the diagram renderer.
 
 ## Import and adaptations
 

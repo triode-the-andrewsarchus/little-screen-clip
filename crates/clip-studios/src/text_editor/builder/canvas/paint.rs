@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 use crate::text_editor::builder::short;
 use clip_ui::ui_ext::trace_ink;
 
@@ -465,9 +466,7 @@ impl Board {
         if let Some(pt) = pt
             && pt.distance(center) > 6.
         {
-            scene
-                .paint
-                .arrow(center, pt - center, Stroke::new(2., accent));
+            drag_arrow(&scene.paint, center, pt, Stroke::new(2., accent));
         }
     }
     pub(super) fn minimap(&self, scene: &Scene, map: egui::emath::RectTransform) {

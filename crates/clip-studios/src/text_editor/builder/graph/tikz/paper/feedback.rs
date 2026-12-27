@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 use egui::Painter;
 use egui::epaint::CubicBezierShape;
 
@@ -36,7 +37,7 @@ impl Picture {
                 paint.add(route::curve(rect.center(), end.center(), angle, stroke));
                 paint.rect_stroke(end.expand(4.), 4., stroke, StrokeKind::Outside);
             } else {
-                paint.arrow(rect.center(), p - rect.center(), stroke);
+                drag_arrow(paint, rect.center(), p, stroke);
             }
             return;
         }

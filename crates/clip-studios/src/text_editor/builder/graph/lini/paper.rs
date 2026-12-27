@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_editor::builder::drawing::drag_arrow;
 use edit::Props;
 use egui::{CursorIcon, PointerButton::Primary};
 
@@ -227,7 +228,7 @@ impl Editor {
         if let Some(i) = self.input.start
             && let Some(rect) = plane.item_rect(i)
         {
-            paint.arrow(rect.center(), pt - rect.center(), stroke);
+            drag_arrow(paint, rect.center(), pt, stroke);
         }
         if let Some(change) = preview {
             let r = change.bounds;

@@ -45,6 +45,36 @@ def pikchr_label(session, source):
     return source.replace(b'"Report"', b'"Publish"')
 
 
+def symbolator(session, source):
+    drag(session, (400, 525), (688, 525))
+    return source.replace(b"input wire enable", b"output wire enable")
+
+
+def symbolator_swap(session, source):
+    drag(session, (392, 496), (400, 525))
+    return source.replace(b"reset_n,\n  input wire enable",
+                          b"enable,\n  input wire reset_n")
+
+
+def symbolator_section(session, source):
+    session.click(458, 478)
+    session.observe("section", ["Remove heading", "Port section"])
+    session.click(902, 288)
+    return source.replace(b"control|Control", b"#d0ebff|Control")
+
+
+def symbolator_split(session, source):
+    session.click(421, 534)
+    session.observe("pin", ["Bus width", "Remove port"])
+    session.click(920, 296)
+    session.click(951, 361)
+    session.click(866, 476)
+    return source.replace(
+        b"left_in, right_in : in std_logic_vector(WIDTH-1 downto 0)",
+        b"left_in : in std_logic_vector(WIDTH-1 downto 0);\n"
+        b"      right_in : out std_logic_vector(7 downto 0)")
+
+
 def lini(session, source):
     session.click(190, 203)
     session.observe("connect", ["Forward", "Browse"])
@@ -417,6 +447,10 @@ CASES = {
     "pikchr": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr),
     "pikchr-link": ("pipeline.pikchr", ["Wide canvas", "Connect"], pikchr_link),
     "pikchr-label": ("batch.pikchr", ["Wide canvas", "Connect"], pikchr_label),
+    "symbolator": ("module.symbolator.v", ["Verilog", "Drag across"], symbolator),
+    "symbolator-swap": ("module.symbolator.v", ["Verilog", "Drag across"], symbolator_swap),
+    "symbolator-section": ("module.symbolator.v", ["Verilog", "Drag across"], symbolator_section),
+    "symbolator-split": ("component.symbolator.vhdl", ["mixer", "Drag across"], symbolator_split),
     "lini": ("workbench.lini", ["Matrix", "Browse"], lini),
     "lini-label": ("workbench.lini", ["Matrix", "Browse"], lini_label),
     "lini-add": ("workbench.lini", ["Matrix", "Browse"], lini_add),

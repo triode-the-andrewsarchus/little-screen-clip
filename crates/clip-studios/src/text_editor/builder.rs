@@ -148,6 +148,7 @@ impl Builder {
         self.tools.cancel();
         match &mut self.design {
             Some(Ok(Design::Drawing(data))) => data.cancel(),
+            Some(Ok(Design::Ports(data))) => data.cancel(),
             Some(Ok(Design::Pikchr(data))) => data.cancel(),
             Some(Ok(Design::Schema(data))) => data.board.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.cancel(),
@@ -159,9 +160,11 @@ impl Builder {
 
     fn sync(&mut self, ui: &mut Ui, format: Format, source: &str) {
         if self.revision.as_deref() != Some(source) || self.format != Some(format) {
-            if let Some(Ok(Design::Layout(book))) = &self.design {
-                self.page = Some(book.current());
-            }
+            self.page = match &self.design {
+                Some(Ok(Design::Layout(book))) => Some(book.current()),
+                Some(Ok(Design::Ports(pages))) => Some(pages.current()),
+                _ => self.page,
+            };
             self.format = Some(format);
             self.suspend();
             self.design = None;
@@ -173,10 +176,12 @@ impl Builder {
             self.parsing = None;
             self.design = match result {
                 Ok(mut design) => {
-                    if let Ok(Design::Layout(book)) = &mut design
-                        && let Some(page) = self.page.take()
-                    {
-                        book.choose(page);
+                    if let Some(page) = self.page.take() {
+                        match &mut design {
+                            Ok(Design::Layout(book)) => book.choose(page),
+                            Ok(Design::Ports(ports)) => ports.choose(page),
+                            _ => {}
+                        }
                     }
                     Some(design)
                 }
@@ -215,6 +220,7 @@ impl Builder {
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
                 Design::Pikchr(data) => Some(data.show(ui, &mut self.view, page)),
+                Design::Ports(data) => Some(data.show(ui, &mut self.view, page)),
                 Design::Graph(graph) if graph.sequence => {
                     Some(graph.sequence_surface(ui, source, palette, &mut self.view))
                 }
@@ -252,8 +258,7 @@ impl Builder {
                         None
                     }
                     Some(Ok(Design::Schema(_) | Design::Drawing(_))) => unreachable!(),
-                    Some(Ok(Design::Ports(data))) => data.show(ui, source, palette),
-                    Some(Ok(Design::Pikchr(_))) => unreachable!(),
+                    Some(Ok(Design::Ports(_) | Design::Pikchr(_))) => unreachable!(),
                     Some(Ok(Design::Layout(_))) => unreachable!(),
                     Some(Ok(Design::Grid(_))) => unreachable!(),
                     Some(Ok(Design::Chart(chart))) => {
@@ -278,21 +283,9 @@ impl super::Editor {
     ) {
         let id = self.id;
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format.name());
-            ui.separator();
-            let builder = self.builder.get_or_insert_default();
-            ui.selectable_value(&mut builder.source, false, title);
-            ui.selectable_value(&mut builder.source, true, "Source");
-            let native = builder.native(format);
-            ui.checkbox(
-                &mut builder.full,
-                if native {
-                    "Wide canvas"
-                } else {
-                    "Hide preview"
-                },
-            );
-            ui.separator();
+            self.builder
+                .get_or_insert_default()
+                .toolbar(ui, format, title, preview);
             self.history_ui(ui, id, palette);
         });
         let builder = self.builder.get_or_insert_default();
@@ -330,7 +323,7 @@ impl super::Editor {
         } else if !native {
             preview.suspend();
         }
-        if native && preview.has_status() {
+        if native && builder.notes_open(preview, format != Format::Symbolator) {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| preview.status_ui(ui));
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
@@ -347,6 +340,36 @@ impl super::Editor {
 }
 
 impl Builder {
+    fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        format: Format,
+        title: &str,
+        preview: &crate::diagram_preview::Preview,
+    ) {
+        ui.strong(format.name());
+        ui.separator();
+        ui.selectable_value(&mut self.source, false, title);
+        ui.selectable_value(&mut self.source, true, "Source");
+        let native = self.native(format);
+        if native && format == Format::Symbolator {
+            status_button(ui, preview, &mut self.notices);
+        }
+        ui.checkbox(
+            &mut self.full,
+            if native {
+                "Wide canvas"
+            } else {
+                "Hide preview"
+            },
+        );
+        ui.separator();
+    }
+
+    fn notes_open(&self, preview: &crate::diagram_preview::Preview, expanded: bool) -> bool {
+        preview.failed() || preview.has_status() && (expanded || self.notices)
+    }
+
     fn native_frame(
         &mut self,
         ui: &mut Ui,
@@ -368,7 +391,7 @@ impl Builder {
     }
     fn native(&self, format: Format) -> bool {
         !self.source
-            && (format == Format::Pikchr
+            && (matches!(format, Format::Pikchr | Format::Symbolator)
                 || matches!(format, Format::Lini | Format::Tikz)
                     && !self.view.schematic
                     && !self.view.matrix)
@@ -393,6 +416,7 @@ impl Builder {
                         | Format::Blockdiag
                         | Format::Actdiag
                         | Format::Pikchr
+                        | Format::Symbolator
                         | Format::Tikz
                         | Format::Structurizr
                         | Format::Lini
@@ -423,6 +447,7 @@ impl Builder {
         let selection = match design {
             Design::Drawing(data) => data.selected(),
             Design::Pikchr(data) => data.selection(),
+            Design::Ports(data) => data.selected(),
             Design::Graph(g) => g.board.selected,
             Design::Schema(d) => d.board.selected,
             Design::Layout(plan) => plan.selected(),
@@ -448,6 +473,7 @@ impl Builder {
                 match design {
                     Design::Drawing(data) => data.properties(ui, &mut panel),
                     Design::Pikchr(data) => data.properties(ui, &mut panel),
+                    Design::Ports(data) => data.properties(ui, &mut panel),
                     Design::Graph(g) if g.sequence => g.sequence_inspector(ui, panel),
                     Design::Graph(g) => g.properties(ui, panel),
                     Design::Schema(d) => d.properties(ui, panel),
@@ -580,6 +606,18 @@ mod tests {
     }
 }
 
+fn status_button(ui: &mut Ui, preview: &crate::diagram_preview::Preview, notices: &mut bool) {
+    if preview.has_status() {
+        let label = if preview.failed() { "Error" } else { "Notes" };
+        let color = if preview.failed() {
+            ui.visuals().error_fg_color
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        ui.toggle_value(notices, egui::RichText::new(label).color(color));
+    }
+}
+
 impl Builder {
     fn sidebar(
         &mut self,
@@ -619,17 +657,9 @@ impl Builder {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Rendered");
             self.output.controls(ui, p);
-            if preview.has_status() {
-                let label = if preview.failed() { "Error" } else { "Notes" };
-                let color = if preview.failed() {
-                    ui.visuals().error_fg_color
-                } else {
-                    ui.visuals().warn_fg_color
-                };
-                ui.toggle_value(&mut self.notices, egui::RichText::new(label).color(color));
-            }
+            status_button(ui, preview, &mut self.notices);
         });
-        if preview.failed() || self.notices && preview.has_status() {
+        if self.notes_open(preview, false) {
             egui::ScrollArea::vertical()
                 .id_salt("render_notices")
                 .max_height(ui.available_height() * 0.30)
