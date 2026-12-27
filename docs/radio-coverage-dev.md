@@ -1,0 +1,25 @@
+# Terrain radio coverage
+
+See the [Radio guide](Workbench/radio-user.md) for controls and an interactive ridge example. The planner is a single-transmitter, outdoor screening tool. A coverage fraction describes the area meeting a link budget over known terrain. It is neither a packet delivery probability nor a reliability guarantee.
+
+## Choosing a model
+
+[Meshtastic Site Planner](https://github.com/meshtastic/meshtastic-site-planner/blob/main/ARCHITECTURE.md) uses SPLAT and Longley–Rice in a WebAssembly worker. Its LoRa settings describe the radios. The underlying [NTIA Irregular Terrain Model](https://github.com/NTIA/itm) covers 20 MHz to 20 GHz and includes variability and propagation beyond the radio horizon. ITM remains a useful reference for irregular terrain. Frequency support alone would be a poor reason to replace it.
+
+For statistical coverage with clutter and environmental data, [ITU-R P.1812](https://www.itu.int/rec/R-REC-P.1812) is a strong alternative for terrestrial services between 30 MHz and 6 GHz. It accounts for propagation mechanisms including troposcatter and anomalous propagation, and can estimate levels for percentages of time and locations. Its extra inputs and local validation matter. A height field alone also lacks the walls, material properties and vegetation needed for detailed multipath ray tracing.
+
+This implementation prioritizes interactive sweeps and inspectable terrain profiles. It uses free-space spreading and the actual-profile Bullington component of [ITU-R P.526](https://www.itu.int/rec/r-rec-p.526/en), following [P.526-14 §4.5.1, equations 50–57](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-14-201801-I%21%21PDF-E.pdf#page=30). It omits the smooth-surface correction of complete delta-Bullington. It does not implement ITM or P.1812. No accuracy advantage over those models has been established. Use caution on long, low, over-water or heavily obstructed paths. For quantitative validation, compare co-located predictions with calibrated received power, keeping frequency, antenna patterns, cable losses and terrain sources fixed.
+
+## Calculation
+
+* `clip-geography::radio` samples great-circle radials. Each endpoint is a potential receiver. Fine mode traces 2,048 bearings and up to 2,000 steps per bearing. At 15 km the outer samples are about 46 m apart across bearings. Quick mode uses 512 bearings. The along-path spacing is at most 30 or 90 m respectively.
+* A point-to-point target has its own cancellable task. It samples a single great-circle profile at intervals up to 30 m, always ending at the given coordinates. The CPU computes one linear pass, avoiding GPU startup and readback for one scalar. This also avoids retaining the entire sweep height grid in memory. The user can move the transmitter without moving the receiver. A new site, height, frequency or asset snapshot retires the old path. Budget edits reuse the path loss.
+* The snapshot comes from core's blocking elevation sampler. Local HGT takes precedence over GEBCO. GEBCO depths are clamped to sea level to avoid placing antennas on the seabed. This approximation also flattens below-sea-level land in that fallback grid. Missing elevations truncate a ray. Smooth Earth explicitly substitutes zero ground everywhere.
+* Heights are metres above local ground. Each interior height includes a bulge of `x (d − x) / (2 R)` for path length `d` and effective radius `R = 4/3 × 6371 km`. Clear paths use the most obstructed Fresnel clearance. Blocked paths use the intersection of the two limiting horizon slopes. The resulting diffraction loss adds to free-space loss over the slant range.
+* Received dBm equals conducted dBm plus both antenna gains in dBi minus path loss, pattern attenuation and user losses in dB. The horizontal pattern uses `min(30, 12 (offset / beamwidth)²)` dB attenuation, with zero attenuation for 360°. Margin subtracts sensitivity and fade reserve. Each sector is weighted by its annular area, excluding incomplete paths.
+
+## Ownership and verification
+
+Files and Workbench share the geography viewer in `clip-studios`. Each host owns its GL context. A bounded background job reads terrain, submits a compute pass through `clip-kernels` and builds a polar texture. The WGSL kernel assigns one invocation per receiver and scans the preceding profile on that radial. The CPU reference runs when hardware compute is unavailable. Changing only the link budget reuses path losses. Changing site, terrain assets, frequency, sampling or antenna heights invalidates the sweep. The viewer discards obsolete jobs and draws the projected disk on the globe and flat map. Tilted terrain requires returning to the overhead view with **Fit site**.
+
+Run `cargo test -p clip-geography --lib radio::` for free-space, ridge, horizon, source, antenna and cancellation checks. Add `-- --include-ignored --nocapture` on a compute-capable host to compare GPU output against the CPU reference within 0.05 dB. Run `cargo test -p clip-studios --lib geography::viewer::coverage` for geometry and job lifecycle tests. These checks establish numerical and functional consistency only.

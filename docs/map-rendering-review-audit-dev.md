@@ -62,7 +62,7 @@ Reproducible ordinary checks:
 
 ```sh
 cargo test -p little-clip-core --lib geography -- --test-threads=1
-cargo test -p clip-file-manager --lib file_manager::geography -- --test-threads=1
+cargo test -p clip-studios --lib geography -- --test-threads=1
 cargo test -p clip-file-manager --lib native_renderer_reuses_tiles_on_camera_changes_and_retires_resources -- --ignored --test-threads=1
 python3 scripts/geography_gpu_acceptance.py --output /tmp/geography-gpu-acceptance
 LIBGL_ALWAYS_SOFTWARE=1 __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \

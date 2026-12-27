@@ -7,7 +7,7 @@ license.workspace = true
 default-run = "clip-workbench"
 
 [features]
-docs = ["dep:clip-docs"]
+docs = ["dep:clip-docs", "clip-studios/docs"]
 ui-inspection = ["eframe/inspection"]
 optics-screenshots = ["egui_kittest/wgpu"]
 optics-cuda = ["clip-optics/cuda-fft"]
@@ -76,7 +76,7 @@ rustix.workspace = true
 zstd.workspace = true
 tiny-skia.workspace = true
 clip-studios = { path = "../clip-studios" }
-clip-kernels = { path = "../clip-kernels" }
+clip-kernels = { path = "../clip-kernels", features = ["compute"] }
 clip-optics = { path = "../clip-optics", features = ["image-plates"] }
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core", features = ["office-preview"] }

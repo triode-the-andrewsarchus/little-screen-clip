@@ -231,6 +231,12 @@ def screen_inputs(root, paths, keys):
     photos, sounds = root / 'Coast', root / 'Samples'
     photo_collection(photos)
     sample_collection(sounds)
+    # Synthetic east-west path with a north-south ridge just east of the site.
+    terrain = root / 'Radio'
+    terrain.mkdir()
+    row = b''.join(struct.pack('>h', round(120 + 500 * math.exp(-((x-652)/9)**2)))
+                   for x in range(1201))
+    (terrain / 'N20E000.hgt').write_bytes(row * 1201)
     folders = {'masonry': photos, 'similarity': photos, 'globe': photos,
                'constellation': sounds, 'rack': sounds}
     for view in ('list', 'columns', 'shelf', 'search', 'index', 'rename', 'trash', 'drive-jobs'):
@@ -239,7 +245,9 @@ def screen_inputs(root, paths, keys):
     result = {}
     for key in keys:
         _, host, name = key.split('-', 2)
-        if host == 'tool':
+        if key == 'screen-tool-antenna-coverage':
+            result[key] = terrain
+        elif host == 'tool':
             result[key] = paths['audio'] if name == 'quick-palette' else root
         elif host == 'files':
             result[key] = folders[name]

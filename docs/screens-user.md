@@ -18,6 +18,8 @@ Start with [the two hands and the physical display](Workbench/clipboard-user.md)
 | F11 | [Science and engineering](Workbench/science-user.md) |
 | F12 | [Data tables and plots](Workbench/data-user.md) |
 | F13 | [Hardware tools](Workbench/hardware-user.md) |
+| F14 | [Maps](Workbench/maps-user.md) |
+| F15 | [Radio](Workbench/radio-user.md) |
 
 ## Files
 

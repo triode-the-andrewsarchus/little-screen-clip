@@ -1589,7 +1589,7 @@ fn identify_special_file(
         return Ok(Some(Loaded::Handwritten));
     }
     if let Some(trajectory) =
-        super::geography::solar::trajectory::Trajectory::read_if_identified(path, cancelled)?
+        little_clip_core::geography::trajectory::Trajectory::read_if_identified(path, cancelled)?
     {
         return super::geography::Viewer::from_trajectory(trajectory)
             .map(|viewer| Some(Loaded::Geography(Box::new(viewer))));

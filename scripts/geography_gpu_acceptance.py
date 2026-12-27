@@ -1997,7 +1997,7 @@ def main():
     parser.add_argument("--nucleus-obj", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    root = Path(__file__).resolve().parents[1] / "crates/clip-file-manager/src/file_manager/geography"
+    root = Path(__file__).resolve().parents[1] / "crates/clip-studios/src/geography"
     width, height = 512, 384
     display, surface, ctx = context(width, height)
     try:

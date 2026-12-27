@@ -14,6 +14,16 @@ pub fn popup_open(ctx: &egui::Context) -> bool {
         || ctx.any_popup_open()
 }
 
+/// Restricts passive preview hover to the enabled, visible portion of its row.
+pub fn preview_hovered(ui: &egui::Ui, rect: egui::Rect) -> bool {
+    ui.is_enabled()
+        && !popup_open(ui.ctx())
+        && ui
+            .ctx()
+            .pointer_hover_pos()
+            .is_some_and(|point| rect.intersect(ui.clip_rect()).contains(point))
+}
+
 /// Linear mapping between data values and screen coordinates.
 ///
 /// Screen endpoints may be reversed for upward-positive axes. Callers choose

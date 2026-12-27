@@ -33,6 +33,8 @@ def screen_command(target, key, path):
     if os.getenv('CLIP_DOC_TRACE'):
         command.extend(['--setenv', 'CLIP_DOC_TRACE', '1'])
     args = ['/app', '--internal-doc-screen', name.removeprefix('tool-')]
+    if name == 'tool-antenna-coverage':
+        command.extend(['--ro-bind', path, '/tmp/demo/.local/share/little-screen-clip/geography/terrain'])
     if name == 'tool-quick-palette':
         command.extend(['--ro-bind', path, '/snapshot.wav',
                         '--setenv', 'LITTLE_CLIP_DOC_SNAPSHOT', '/snapshot.wav'])

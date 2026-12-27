@@ -8,7 +8,7 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 
 | Area | Tool and acceptance criteria | Implementation | Check | UI |
 |---|---|---|---|---|
-| Navigation | F1–F13, keyboard and pointer navigation, compact layout | Implemented | Passed | Reviewed |
+| Navigation | F1–F15, keyboard and pointer navigation, compact layout | Implemented | Passed | Reviewed |
 | Navigation | Ctrl+K tool finder and clipboard suggestions | Implemented | Passed | Reviewed |
 | Calculators | [Electronics](workbench-instruments-user.md#electronics), part markings, formula wheel, LED curves and references | Implemented | Passed | Reviewed |
 | Calculators | [Uncertainty](workbench-instruments-user.md#uncertainty-and-expression-entry), distributions and syntax guide | Implemented | Passed | Reviewed |
@@ -83,7 +83,9 @@ Each row tracks implementation, checks, and visual review separately. “Passed�
 | Data | Curve fitting | Implemented | Passed | Reviewed |
 | Hardware | Physical keyboard layout and simultaneous key testing | Implemented | Synthetic | Reviewed |
 | Hardware | Webcam discovery, preview and still capture | Implemented | Real enumeration, synthetic pictures | Reviewed |
-| Hardware | HackRF RX, click tuning, spectrum, waterfall and six demodulators | Implemented | Live RF and synthetic IQ | Reviewed |
+| Maps | [Globe and solar system](Workbench/maps-user.md) without a file | Implemented | Private desktop and GL tests | Reviewed |
+| Radio | [Antenna coverage and point-to-point links](Workbench/radio-user.md) | Implemented | Synthetic terrain and CPU/GPU comparison | Reviewed |
+| Radio | HackRF RX, click tuning, spectrum, waterfall and six demodulators | Implemented | Live RF and synthetic IQ | Reviewed |
 | Distribution | Prosodic and GPL compatibility review | Documented | Reviewed | — |
 | Distribution | External tools, optional models and offline setup | Documented | Reviewed | — |
 

@@ -41,7 +41,7 @@ fn dispatch(flag: &str, args: &[std::ffi::OsString]) -> Result<(), String> {
             let (source, directory, writable) = fuse_binwalk_arguments(args)?;
             crate::file_manager::fuse_binwalk::run_fuse_binwalk_daemon(source, directory, writable)
         }
-        "--download-nasadem" => crate::file_manager::geography_downloader::nasadem::cli(args),
+        "--download-nasadem" => clip_studios::geography::download_nasadem(args),
         "--internal-file-search-reader" => crate::file_manager::search::run_reader(),
         "--internal-file-extraction-plan" => crate::file_manager::search::run_extraction(),
         "--internal-system-console-snapshot" => args[0]

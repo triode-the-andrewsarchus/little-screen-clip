@@ -1,6 +1,7 @@
 use super::super::Channel;
 use super::*;
 use gpu::BufferUsages as Use;
+use std::time::{Duration, Instant};
 
 type RasterResult = (Vec<f32>, Vec<f32>, f32);
 const UNION: u32 = 1;

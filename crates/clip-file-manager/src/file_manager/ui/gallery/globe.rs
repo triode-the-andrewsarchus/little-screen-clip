@@ -75,7 +75,7 @@ impl View {
     ) {
         let viewer = self
             .viewer
-            .get_or_insert_with(|| Box::new(Viewer::for_photos(self.config.clone())));
+            .get_or_insert_with(|| Box::new(Viewer::explorer(self.config.clone())));
         let same_folder = self.locations.is_folder(&directory.path);
         if self.locations.sync(directory, visible, context) {
             self.expanded = None;
@@ -113,8 +113,8 @@ pub(in crate::file_manager) struct PhotoLayer<'a> {
     background: Option<egui::Response>,
 }
 
-impl PhotoLayer<'_> {
-    pub fn status(&self, ui: &mut Ui) {
+impl clip_studios::geography::PhotoLayer for PhotoLayer<'_> {
+    fn status(&self, ui: &mut Ui) {
         let count = self.locations.photos.len();
         let scanning = self.locations.scanning();
         let scanning_visible = clip_ui::ui_ext::debounced_busy(
@@ -143,19 +143,19 @@ impl PhotoLayer<'_> {
         });
     }
 
-    pub fn pointer_in_row(&self, ui: &Ui, rect: Rect) -> bool {
+    fn pointer_in_row(&self, ui: &Ui, rect: Rect) -> bool {
         self.expanded.is_some() && ui.rect_contains_pointer(row_rect(rect))
     }
 
-    pub fn close_stack(&mut self) {
+    fn close_stack(&mut self) {
         *self.expanded = None;
     }
 
-    pub fn paint(
+    fn paint(
         &mut self,
         ui: &mut Ui,
         background: &egui::Response,
-        project: impl Fn(f64, f64) -> Option<[f32; 2]>,
+        project: &dyn Fn(f64, f64) -> Option<[f32; 2]>,
     ) -> bool {
         let rect = background.rect;
         self.background = Some(background.clone());

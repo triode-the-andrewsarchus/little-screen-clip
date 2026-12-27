@@ -214,6 +214,12 @@ pub(crate) fn example(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
         id == "auto-actions",
     );
     app.example = true;
+    app.config.geography.prompt_on_open = false;
+    if id == "antenna-coverage" {
+        app.tools.globe = Some(Box::new(clip_studios::geography::Viewer::radio_example(
+            app.config.clone(),
+        )));
+    }
     app.state_loaded = true;
     if id != "quick-palette" {
         app.rolling_audio_strip = None;
@@ -243,11 +249,19 @@ pub(crate) fn example(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
     }
     ui_appearance::apply_visuals(&ctx, &app.ui_palette);
     let mut frame = eframe::Frame::_new_kittest();
-    clip_docs::serve(&ctx, clip_docs::Viewport::Screen, |ui| {
+    let paint = |ui: &mut egui::Ui| {
+        if let Some(globe) = &mut app.tools.globe {
+            globe.poll_background(&ctx);
+        }
         app.poll_palette_ops(&ctx);
         app.tick_viewer(&ctx);
         eframe::App::ui(&mut app, ui, &mut frame);
-    })
+    };
+    if matches!(id.as_str(), "globe-and-solar-system" | "antenna-coverage") {
+        clip_studios::geography::serve(&ctx, paint, |_| (), |(), _| {})
+    } else {
+        clip_docs::serve(&ctx, clip_docs::Viewport::Screen, paint)
+    }
 }
 
 pub(super) fn viewport(title: &str, id: &str) -> egui::ViewportBuilder {
@@ -416,5 +430,18 @@ mod tests {
         assert_eq!(v.decorations, Some(true));
         assert!(v.max_inner_size.is_none());
         assert!(v.window_level.is_none());
+    }
+
+    #[test]
+    fn map_and_radio_launch_ids_are_independent_of_hardware_order() {
+        for (id, section, index) in [
+            ("globe-and-solar-system", Category::Maps, 0),
+            ("antenna-coverage", Category::Radio, 0),
+            ("hackrf", Category::Radio, 1),
+            ("webcam", Category::Hardware, 1),
+        ] {
+            let entry = lookup(id).unwrap();
+            assert_eq!((entry.category, entry.index), (section, index));
+        }
     }
 }

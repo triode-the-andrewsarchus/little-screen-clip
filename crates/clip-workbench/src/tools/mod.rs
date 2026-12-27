@@ -74,6 +74,8 @@ pub(super) enum Category {
     Science,
     Data,
     Hardware,
+    Maps,
+    Radio,
 }
 
 #[derive(Default)]
@@ -87,6 +89,9 @@ pub(super) struct Tools {
     drops: file_input::Drops,
     data: data::State,
     hardware: hardware::State,
+    receiver: hardware::Receiver,
+    globe: Option<Box<clip_studios::geography::Viewer>>,
+    globe_gpu: Option<clip_studios::geography::Runtime>,
     selected: HashMap<Category, usize>,
     audio: live_audio::State,
     midi: midi_monitor::State,
@@ -123,6 +128,10 @@ fn tool_tabs(ui: &mut Ui, palette: &AppPalette, id: &str, selected: &mut usize, 
 impl Tools {
     pub(super) fn suspend(&mut self) {
         self.hardware.suspend();
+        self.receiver.stop();
+        if let Some(globe) = &mut self.globe {
+            globe.suspend();
+        }
         self.developer.suspend();
         self.sampler.suspend();
         self.midi.suspend();
@@ -147,6 +156,10 @@ impl Tools {
         let pending = [
             self.uses_timers() && self.time.saving(ctx),
             self.hardware.poll_saves(ctx),
+            self.globe.as_mut().is_some_and(|globe| {
+                globe.poll_background(ctx);
+                globe.writes_pending()
+            }),
             self.network.wake.poll_save(ctx),
             self.midi.modes.poll(ctx),
             self.audio.poll_settings(ctx),
@@ -213,6 +226,8 @@ impl Tools {
             Category::Developer => developer::TABS.to_vec(),
             Category::Data => data::TABS.to_vec(),
             Category::Hardware => hardware::TABS.to_vec(),
+            Category::Maps => vec!["Globe and solar system"],
+            Category::Radio => vec!["Antenna coverage", "HackRF"],
             Category::Time => time_tools::TABS.to_vec(),
             Category::Science => science::TABS.to_vec(),
             Category::Audio => [live_audio::TABS, &["MIDI", "Multisampler"]].concat(),
@@ -273,6 +288,19 @@ impl Tools {
             Category::Developer => self.developer.show(ui, i, view::hand_text(slots)),
             Category::Data => self.data.show(ui, i, slots),
             Category::Hardware => self.hardware.show(ui, i),
+            Category::Radio if i == 1 => {
+                if let Some(globe) = &mut self.globe {
+                    globe.suspend();
+                }
+                self.receiver.show(ui);
+            }
+            Category::Maps | Category::Radio => {
+                self.receiver.stop();
+                let globe = self.globe.get_or_insert_with(|| {
+                    Box::new(clip_studios::geography::Viewer::explorer(config.clone()))
+                });
+                globe.explore(ui, palette, category == Category::Radio);
+            }
             Category::Time => self.time.show(ui, i),
             Category::Science => self.science.show(ui, i, slots, config, palette),
             Category::Audio => self.audio_page(ui, i, &config.workbench),

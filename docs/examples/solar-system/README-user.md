@@ -57,7 +57,7 @@ Use **Find** to select a moon, then download its map from the toolbar. **Assets 
 | Pluto | 5 | 1 | A partial New Horizons mosaic for Charon. |
 | Haumea, Eris and Makemake | 4 | 0 | The four moons use the orbits bundled with the catalog. |
 
-For the other 434 unmapped moons the downloader offers orbital samples. Deimos, Amalthea, Hyperion, Phoebe, Epimetheus and Proteus retain their orbital samples alongside their first maps. The [imagery manifest](../../../crates/clip-file-manager/src/file_manager/geography/solar/images.json) records each source, credit, transfer size and image dimensions.
+For the other 434 unmapped moons the downloader offers orbital samples. Deimos, Amalthea, Hyperion, Phoebe, Epimetheus and Proteus retain their orbital samples alongside their first maps. The [imagery manifest](../../../crates/clip-studios/src/geography/solar/images.json) records each source, credit, transfer size and image dimensions.
 
 All 438 moons without mosaics have procedural surfaces in both projections. A downloaded map takes precedence. Hover over **Modeled surface** to see the basis for the rendering and whether the size is illustrative. The shader uses [measured B−R colors](https://arxiv.org/abs/1803.01907) for 40 moons and [NEOWISE thermal albedo estimates](https://arxiv.org/abs/1505.07820) for 13, with some overlap. It compresses brightness for display. Other moons use population estimates, including the [color trend across Saturn’s inner satellites](https://www.usgs.gov/publications/cassini-spectra-and-photometry-025-51-mm-small-inner-satellites-saturn).
 

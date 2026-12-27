@@ -52,7 +52,7 @@ IMAGE_TOOL_KEYS = {
     "film-look": "l",
 }
 IMAGE_ACTION_KEYS = {"enter": "Return"}
-WORKBENCH_KEYS = {f"f{n}": ["-k", f"F{n}"] for n in range(1, 14)}
+WORKBENCH_KEYS = {f"f{n}": ["-k", f"F{n}"] for n in range(1, 16)}
 KEY_ACTIONS = {
     **{str(number): ["-k", str(number)] for number in range(10)},
     "c": ["-k", "c"],

@@ -5,7 +5,12 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+compute = ["dep:wgpu", "dep:pollster"]
+
 [dependencies]
+wgpu = { version = "30.0", optional = true }
+pollster = { version = "1.0", optional = true }
 serde.workspace = true
 rustchord = "0.6.0"
 realfft = "3.5.1"

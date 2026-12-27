@@ -216,26 +216,52 @@ impl HgtSampler<'_> {
     }
 }
 
-pub(super) struct ElevationSampler<'a> {
+/// Source of a terrain sample. GEBCO can include underwater bathymetry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElevationSource {
+    Hgt1,
+    Hgt3,
+    Gebco,
+}
+
+/// Worker-local sampler retaining the last degree tile across nearby reads.
+pub struct ElevationSampler<'a> {
     assets: &'a BasemapAssets,
     target: f64,
     hgt: Option<HgtSampler<'a>>,
 }
 impl ElevationSampler<'_> {
-    pub(super) fn sample(&mut self, lat: f64, lon: f64) -> Option<f32> {
-        if let Some(height) = self.hgt.as_mut().and_then(|hgt| hgt.sample(lat, lon)) {
-            return Some(height);
+    /// Read the best available elevation. May perform blocking I/O.
+    pub fn sample(&mut self, lat: f64, lon: f64) -> Option<f32> {
+        self.sample_with_source(lat, lon).map(|(height, _)| height)
+    }
+
+    /// Returns the elevation in metres and the grid used for this point.
+    pub fn sample_with_source(&mut self, lat: f64, lon: f64) -> Option<(f32, ElevationSource)> {
+        if let Some(hgt) = &mut self.hgt
+            && let Some(height) = hgt.sample(lat, lon)
+        {
+            let detailed = matches!(&hgt.last, Some((_, Some((3601, _)))));
+            return Some((
+                height,
+                if detailed {
+                    ElevationSource::Hgt1
+                } else {
+                    ElevationSource::Hgt3
+                },
+            ));
         }
         if (self.target > 5400.0 || self.assets.global_dem.is_none())
             && let Some(cog) = &self.assets.cog_dem
             && let Some(height) = cog.sample_at(lat, lon, self.target)
         {
-            return Some(height);
+            return Some((height, ElevationSource::Gebco));
         }
         self.assets
             .global_dem
             .as_ref()
             .and_then(|grid| grid.sample(lat, lon))
+            .map(|h| (h, ElevationSource::Gebco))
     }
 }
 
@@ -461,7 +487,7 @@ impl BasemapAssets {
         self.cog_dem = find_dem_file(&dir.join("gebco")).and_then(|p| CogDemPyramid::open(&p));
     }
 
-    pub(super) fn has_elevation(&self) -> bool {
+    pub fn has_elevation(&self) -> bool {
         self.global_dem.is_some() || self.cog_dem.is_some() || !self.terrain_tiles.is_empty()
     }
 
@@ -471,7 +497,7 @@ impl BasemapAssets {
         self.elevation_sampler(target_global_width).sample(lat, lon)
     }
 
-    pub(super) fn elevation_sampler(&self, target_global_width: f64) -> ElevationSampler<'_> {
+    pub fn elevation_sampler(&self, target_global_width: f64) -> ElevationSampler<'_> {
         // Decide resolution once per source tile, not once per pixel.
         let global_width = self
             .cog_dem
