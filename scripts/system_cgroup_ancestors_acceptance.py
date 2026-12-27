@@ -10,6 +10,7 @@ def exercise(session, root):
     x, y = session.word('01-cgroup-row', 'a-group')
     session.click(x + 32, y + 55)
     session.observe('02-cgroup-inspector', ['Cgroup resource inspector', 'Hierarchy position'])
+    session.scroll_to_visible('02a-limits', ['Local and shared limits', 'Ancestor 1', 'user.slice'], position=(566, 580))
     for name, query, evidence in [
         ('02b-depth', 'descendant depth', 'Configured descendant depth limit'),
         ('03-ancestor-settings', 'ancestor 1', 'Local CPU bandwidth limit'),

@@ -160,7 +160,12 @@ fn parse(parser: Parser, name: &str, raw: &str) -> io::Result<(Value, String)> {
         Legacy(parser) => legacy::parse(parser, name, raw),
     }
 }
-fn cpu_limit(raw: &str) -> io::Result<(Value, String)> {
+/// A finite quota may cover more than one CPU per period.
+pub(super) struct Bandwidth {
+    pub quota: Option<u64>,
+    pub period: u64,
+}
+pub(super) fn bandwidth(raw: &str) -> io::Result<Bandwidth> {
     let fields: Vec<_> = raw.split_whitespace().collect();
     if fields.len() != 2 {
         return Err(invalid());
@@ -169,17 +174,27 @@ fn cpu_limit(raw: &str) -> io::Result<(Value, String)> {
     if period == 0 {
         return Err(invalid());
     }
-    let display = if fields[0] == "max" {
-        format!("No local bandwidth limit · period {period} µs (ancestor constraints may apply)")
+    let quota = if fields[0] == "max" {
+        None
     } else {
         let quota = unsigned(fields[0])?;
         if quota == 0 {
             return Err(invalid());
         }
-        format!(
+        Some(quota)
+    };
+    Ok(Bandwidth { quota, period })
+}
+fn cpu_limit(raw: &str) -> io::Result<(Value, String)> {
+    let Bandwidth { quota, period } = bandwidth(raw)?;
+    let display = match quota {
+        None => format!(
+            "No local bandwidth limit · period {period} µs (ancestor constraints may apply)"
+        ),
+        Some(quota) => format!(
             "{quota} µs per {period} µs · {:.2} CPU equivalents (local fair-class bandwidth)",
             quota as f64 / period as f64
-        )
+        ),
     };
     Ok((Value::Text(raw.into()), display))
 }
@@ -224,23 +239,29 @@ const CPU_COUNTERS: &[(&str, &str, &str)] = &[
     ("throttled_usec", "Local bandwidth throttling time", " µs"),
     ("burst_usec", "Local burst time", " µs"),
 ];
-fn cpu_stats(raw: &str, definitions: &[(&str, &str, &str)]) -> io::Result<(Value, String)> {
+pub(super) fn cpu_counters(raw: &str) -> io::Result<Vec<(&str, u64)>> {
     if raw.is_empty() {
         return Err(invalid());
     }
     let mut seen = BTreeSet::new();
-    let mut display = Vec::new();
+    let mut counters = Vec::new();
     for line in raw.lines().take(65) {
         let fields: Vec<_> = line.split_whitespace().collect();
         if fields.len() != 2 || !seen.insert(fields[0]) || seen.len() > 64 {
             return Err(invalid());
         }
-        let value = unsigned(fields[1])?;
+        counters.push((fields[0], unsigned(fields[1])?));
+    }
+    Ok(counters)
+}
+fn cpu_stats(raw: &str, definitions: &[(&str, &str, &str)]) -> io::Result<(Value, String)> {
+    let mut display = Vec::new();
+    for (field, value) in cpu_counters(raw)? {
         let (label, unit) = definitions
             .iter()
-            .find(|(key, _, _)| *key == fields[0])
+            .find(|(key, _, _)| *key == field)
             .map(|(_, label, unit)| (*label, *unit))
-            .unwrap_or((fields[0], ""));
+            .unwrap_or((field, ""));
         display.push(format!("{label}: {value}{unit}"));
     }
     Ok((Value::Text(raw.into()), display.join(" · ")))

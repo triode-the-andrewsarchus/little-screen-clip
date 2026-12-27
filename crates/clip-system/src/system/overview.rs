@@ -14,6 +14,7 @@ pub(in crate::system) mod readouts;
 mod registrations;
 mod registries;
 mod reports;
+mod resources;
 pub(in crate::system) mod visual;
 pub use visual::Focus;
 
@@ -28,6 +29,7 @@ pub fn dashboard(
     activity::inspector(ui, doc, c, focus, comparison)
         || reports::inspector(ui, doc, c, focus, comparison)
         || instruments::inspector(ui, doc, c, focus)
+        || resources::inspector(ui, doc, c, focus)
         || doc.selected_fact().is_none()
             && (catalog::inspector(ui, doc, c, focus)
                 || endpoints::inspector(ui, doc, c, focus)
@@ -71,6 +73,7 @@ impl Document {
 
 pub(super) fn headline(doc: &Document) -> Option<String> {
     instruments::headline(doc)
+        .or_else(|| resources::headline(doc))
         .or_else(|| catalog::headline(doc))
         .or_else(|| endpoints::headline(doc))
         .or_else(|| peripherals::headline(doc))
@@ -87,6 +90,7 @@ pub(super) fn strip(
     c: clip_ui::ui_appearance::WorkbenchColors,
 ) -> bool {
     instruments::strip(ui, rect, doc, c)
+        || resources::strip(ui, rect, doc, c)
         || doc.selected_fact().is_none()
             && (reports::strip(ui, rect, doc, c)
                 || catalog::strip(ui, rect, doc, c)

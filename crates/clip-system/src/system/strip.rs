@@ -30,7 +30,7 @@ pub fn paint(
     {
         storage::paint(ui, body, data, palette);
     } else if let Some(data) = &doc.cpu {
-        cpu::paint(ui, body, data, colors, palette);
+        cpu::paint(ui, body, data, colors, palette, doc);
     } else if let Some(data) = &doc.telemetry
         && !data.series.is_empty()
     {

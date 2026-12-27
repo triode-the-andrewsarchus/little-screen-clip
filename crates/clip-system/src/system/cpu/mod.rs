@@ -182,7 +182,16 @@ pub(super) fn collect(
             Some(id) => logical_cpu(document, reads, root, id, &mut members, checkpoint),
             None => {
                 inventory(document, sys);
-                "CPU membership".into()
+                if group == Group::FrequencyRoot {
+                    let count = document
+                        .relations
+                        .iter()
+                        .filter(|r| r.label == "Frequency policy")
+                        .count();
+                    format!("{count} observed frequency policies · system CPU membership")
+                } else {
+                    "CPU membership".into()
+                }
             }
         },
     };
@@ -207,6 +216,21 @@ pub(super) fn collect(
             members.len() - 1
         }
     });
+    let focus = requested_focus.or_else(|| (members.len() > 6).then_some(members.len() - 1));
+    // The topology and frequency pass already collected these masks. Retain
+    // their separate meanings without replacing the selected attribute.
+    for label in ["Package CPUs", "Policy CPUs", "Affected CPUs"] {
+        if !members.iter().any(|member| member.label == label)
+            && let Some(Value::CpuList(ranges)) = document
+                .observed_fact(label)
+                .and_then(|f| f.semantic.as_ref())
+        {
+            members.push(Member {
+                label: label.into(),
+                ranges: Some(ranges.clone()),
+            });
+        }
+    }
     // Include every observed mask, including reserved/offline IDs beyond the
     // possible set and useful sets whose other domain attributes were denied.
     let domain = attributes::merge_cpu_ranges(
@@ -217,7 +241,6 @@ pub(super) fn collect(
             .collect(),
     );
     let bins = maps::bins(&domain, &members, logical);
-    let focus = requested_focus.or_else(|| (members.len() > 6).then_some(members.len() - 1));
     let coverage = document
         .facts
         .iter()
@@ -279,7 +302,8 @@ fn role(group: Group) -> &'static str {
         Group::Cache(_) => "CPU cache",
         Group::Policy => "CPU frequency policy",
         Group::Logical(_) | Group::Topology(_) | Group::CacheRoot(_) => "Logical CPU topology",
-        Group::Root | Group::FrequencyRoot => "CPU topology",
+        Group::Root => "CPU topology",
+        Group::FrequencyRoot => "CPU frequency policies",
     }
 }
 fn value<'a>(document: &'a Document, label: &str) -> &'a str {
@@ -401,24 +425,15 @@ fn caches(
         document
             .relations
             .push(Relation::new("CPU cache", path.clone()));
-        let mut parts = Vec::new();
+        // Preserve units, source and observation provenance for each index.
+        let index = path.file_name().unwrap_or_default().to_string_lossy();
         for rule in attributes::cpu_rules(&path, root) {
-            let fact = reads.fact(&path, &rule);
-            if let Some(value) = &fact.value {
-                parts.push(format!("{}: {value}", fact.label));
-            }
-            if !matches!(fact.outcome, Outcome::Observed | Outcome::Missing) {
+            let mut fact = reads.fact(&path, &rule);
+            if fact.outcome != Outcome::Missing {
+                fact.label = format!("{index} · {}", fact.label);
                 document.facts.push(fact);
             }
         }
-        document.facts.push(Fact::text(
-            path.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            parts.join(" · "),
-            path,
-        ));
         checkpoint(document);
     }
 }
@@ -503,6 +518,7 @@ mod tests {
         let cpu = root.path().join("cpu/cpu3");
         std::fs::create_dir_all(cpu.join("topology")).unwrap();
         std::fs::create_dir_all(cpu.join("cpufreq")).unwrap();
+        std::fs::create_dir_all(cpu.join("cache/index0")).unwrap();
         let subsystem = root.path().join("bus/cpu");
         std::fs::create_dir_all(&subsystem).unwrap();
         std::os::unix::fs::symlink(&subsystem, cpu.join("subsystem")).unwrap();
@@ -529,6 +545,10 @@ mod tests {
             ("cpu3/cpufreq/scaling_governor", "schedutil"),
             ("cpu3/cpufreq/related_cpus", "3 9"),
             ("cpu3/cpufreq/affected_cpus", "3"),
+            ("cpu3/cache/index0/level", "1"),
+            ("cpu3/cache/index0/type", "Data"),
+            ("cpu3/cache/index0/size", "48K"),
+            ("cpu3/cache/index0/shared_cpu_list", "3,9"),
         ] {
             values.insert(
                 root.path().join("cpu").join(name),
@@ -549,6 +569,16 @@ mod tests {
             &mut |_| {},
         );
         assert_eq!(document.title, "Logical CPU topology");
+        let cache = path.join("cache/index0");
+        let size = document.observed_attribute(&cache, "size").unwrap();
+        assert_eq!(size.label, "index0 · Cache size");
+        assert_eq!(
+            size.semantic,
+            Some(Value::Measurement {
+                value: 49152.0,
+                unit: "bytes".into()
+            })
+        );
         let data = document.cpu.unwrap();
         assert!(
             data.summary
@@ -558,6 +588,12 @@ mod tests {
         assert!(data.bins[0].selected);
         assert_eq!(data.count(0), Some(1));
         assert_eq!(data.count(6), Some(2));
+        assert_eq!(data.focus, Some(6));
+        assert_eq!(
+            &data.memberships[7..],
+            ["Package CPUs", "Policy CPUs", "Affected CPUs"]
+        );
+        assert_eq!(data.count(9), Some(1));
         assert!(
             reads
                 .attempts()

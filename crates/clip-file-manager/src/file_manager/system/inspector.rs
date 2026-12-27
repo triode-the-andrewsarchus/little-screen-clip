@@ -439,6 +439,11 @@ impl Inspector {
                 {
                     return true;
                 }
+                if let Some(cpu) = &doc.cpu
+                    && super::cpu::inspector(ui, cpu, colors, palette, doc, focus)
+                {
+                    return true;
+                }
                 if let Some(guide) = doc.report_guide() {
                     ui.colored_label(colors.text_secondary, guide);
                 } else if let Some(topic) = doc.proc_topic() {
@@ -462,9 +467,6 @@ impl Inspector {
                 }
                 super::overview::inspector(ui, doc, colors, &mut focus.query);
 
-                if let Some(cpu) = &doc.cpu {
-                    super::cpu::inspector(ui, cpu, colors, palette);
-                }
                 if let Some(storage) = &doc.storage {
                     super::storage::inspector(ui, storage, palette, doc, focus);
                     return true;
