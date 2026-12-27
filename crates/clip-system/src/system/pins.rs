@@ -4,7 +4,7 @@ use super::{
     attributes::{Format, Rule},
     buses::{self, Topology},
     collector::Reads,
-    model::{Fact, Outcome},
+    model::{Fact, Outcome, Value},
 };
 use std::{io, path::Path};
 
@@ -307,9 +307,25 @@ fn gpio_controller(
                 .unsigned(&path.join("ngpio"))
                 .map(|count| (base, count))
         });
-        match range.and_then(|(base, count)| line_offset(base, count, line)) {
-            Ok(Some(offset)) => {
+        match range.and_then(|(base, count)| {
+            line_offset(base, count, line).map(|offset| offset.map(|n| (base, count, n)))
+        }) {
+            Ok(Some((base, count, offset))) => {
                 let path = path.canonicalize().unwrap_or(path);
+                for (label, field, value) in [
+                    ("Legacy GPIO base", "base", base),
+                    ("GPIO line count", "ngpio", count),
+                    ("GPIO line offset", "", offset),
+                ] {
+                    let source = if field.is_empty() {
+                        sys.into()
+                    } else {
+                        path.join(field)
+                    };
+                    let mut fact = Fact::text(label, value.to_string(), source);
+                    fact.semantic = Some(Value::Integer(i128::from(value)));
+                    document.facts.push(fact);
+                }
                 buses::add(
                     topology,
                     document,
@@ -334,7 +350,7 @@ fn gpio_controller(
     ));
 }
 
-fn line_offset(base: u64, count: u64, line: u32) -> io::Result<Option<u64>> {
+pub(super) fn line_range(base: u64, count: u64) -> io::Result<std::ops::Range<u64>> {
     let end = base
         .checked_add(count)
         .filter(|end| count > 0 && *end <= i32::MAX as u64 + 1)
@@ -344,7 +360,14 @@ fn line_offset(base: u64, count: u64, line: u32) -> io::Result<Option<u64>> {
                 "Invalid legacy GPIO numbering range",
             )
         })?;
-    Ok((base <= u64::from(line) && u64::from(line) < end).then(|| u64::from(line) - base))
+    Ok(base..end)
+}
+
+fn line_offset(base: u64, count: u64, line: u32) -> io::Result<Option<u64>> {
+    let line = u64::from(line);
+    Ok(line_range(base, count)?
+        .contains(&line)
+        .then(|| line - base))
 }
 
 #[cfg(test)]
@@ -374,6 +397,16 @@ mod tests {
         let mut doc = super::super::worker::interface(Path::new("/proc/uptime")).unwrap();
         collect(&mut doc, &line, &mut reads, &mut |_| {});
         assert_eq!(doc.title, "Exported GPIO line");
+        for (label, value) in [
+            ("Legacy GPIO base", 512),
+            ("GPIO line count", 16),
+            ("GPIO line offset", 3),
+        ] {
+            assert_eq!(
+                doc.observed_fact(label).unwrap().semantic,
+                Some(Value::Integer(value))
+            );
+        }
         assert!(doc.facts.iter().any(|fact| fact.label
             == "GPIO logical value (active-low applies)"
             && fact.value.as_deref() == Some("1")));

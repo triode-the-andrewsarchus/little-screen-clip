@@ -7,6 +7,7 @@ mod endpoints;
 mod history;
 mod instruments;
 pub use history::local_time;
+mod expansion;
 mod peripherals;
 mod platform;
 pub(in crate::system) mod readouts;
@@ -33,6 +34,7 @@ pub fn dashboard(
                 || peripherals::inspector(ui, doc, c, focus)
                 || platform::inspector(ui, doc, c, focus)
                 || drives::inspector(ui, doc, c, focus)
+                || expansion::inspector(ui, doc, c, focus)
                 || registries::inspector(ui, doc, c, focus))
 }
 
@@ -74,6 +76,7 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
         .or_else(|| peripherals::headline(doc))
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
+        .or_else(|| expansion::headline(doc))
         .or_else(|| registries::headline(doc))
 }
 
@@ -91,6 +94,7 @@ pub(super) fn strip(
                 || peripherals::strip(ui, rect, doc, c)
                 || platform::strip(ui, rect, doc, c)
                 || drives::strip(ui, rect, doc, c)
+                || expansion::strip(ui, rect, doc, c)
                 || registries::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }

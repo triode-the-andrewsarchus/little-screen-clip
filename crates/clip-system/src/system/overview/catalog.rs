@@ -185,6 +185,16 @@ pub(super) fn inspector(
                 if tree.coverage != Outcome::Observed {
                     ui.colored_label(c.warning, format!("Partial membership · {}", tree.coverage));
                 }
+                if let Some(access) = doc
+                    .relations
+                    .iter()
+                    .find(|r| r.label == "VFIO group access")
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("VFIO group access");
+                        focus.link(ui, doc, &access.target, &display_path_cow(&access.target));
+                    });
+                }
                 view.iommu(ui, &tree.nodes[1..], focus);
             }
         });

@@ -5,7 +5,7 @@ use clip_ui::ui_appearance::palette_for_ui;
 use egui::vec2;
 use egui_kittest::{Harness, kittest::Queryable};
 
-fn fixture(path: &Path, title: &str, heading: &str) -> Document {
+pub(in crate::system::overview) fn fixture(path: &Path, title: &str, heading: &str) -> Document {
     let mut doc = crate::system::retained_provenance_fixture();
     doc.path = path.into();
     doc.title = title.into();
@@ -25,7 +25,7 @@ fn fixture(path: &Path, title: &str, heading: &str) -> Document {
     doc
 }
 
-fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
+pub(in crate::system::overview) fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
     Harness::builder()
         .allow_missing_glyphs()
         .with_size(vec2(width, 1420.0))
@@ -33,7 +33,13 @@ fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
         .build_ui_state(
             move |ui, focus| {
                 let colors = WorkbenchColors::from_palette(palette_for_ui(ui));
-                assert!(inspector(ui, doc, colors, focus));
+                assert!(crate::system::overview::dashboard(
+                    ui,
+                    doc,
+                    colors,
+                    focus,
+                    &Default::default()
+                ));
                 assert!(
                     ui.min_rect().width() <= width + 1.0,
                     "Panel {:?} at {width}",
