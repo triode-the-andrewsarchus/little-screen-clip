@@ -1,0 +1,19 @@
+---
+config:
+  block:
+    padding: 12
+---
+block-beta
+  columns 3
+  push["Push"]  check{"Pass?"}  alerts(["Alert"])
+  block:worker:3
+    columns 3
+    cache[("Cache")]  space  pack[["Package"]]
+  end
+  push --> check
+  check -- "no" --> alerts
+  check -- "yes" --> cache
+  cache --> pack
+  classDef good fill:#d6f5e3,stroke:#388862
+  class push,pack good
+  style alerts fill:#fde3d1,stroke:#ae6222
