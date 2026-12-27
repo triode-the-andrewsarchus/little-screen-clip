@@ -302,7 +302,10 @@ impl View {
                         } else {
                             fact_row(ui, fact, selected, fold, palette, colors, now);
                         }
-                        if self.show_sources(fact) {
+                        let detail = rows.len() == 1
+                            && !self.needle.is_empty()
+                            && fact.focused_detail(ui, colors);
+                        if detail || self.show_sources(fact) {
                             sources(ui, fact, palette, colors, now);
                         } else if group == Section::BusDevices || counts[&fact.label] > 1 {
                             path_label(ui, &display_path(&fact.source), true);

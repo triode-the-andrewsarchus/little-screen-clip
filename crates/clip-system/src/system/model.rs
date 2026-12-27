@@ -47,11 +47,22 @@ pub enum Value {
         unit: String,
     },
     CpuList(Vec<(u32, u32)>),
+    CpuTime(Box<CpuTime>),
     Selection {
         selected: Option<String>,
         available: Vec<String>,
     },
 }
+/// The first eight CPU columns in procfs order, before any rounding.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CpuTime {
+    pub(crate) number: Option<u32>,
+    pub(crate) ticks: [u64; 8],
+    // Computed only by the cache when it accepts a matching previous reading.
+    #[serde(skip)]
+    pub(crate) interval: Option<[u64; 8]>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Fact {
     #[serde(default)]

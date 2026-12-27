@@ -185,7 +185,7 @@ fn fields(ui: &mut Ui, rect: Rect, doc: &Document, colors: WorkbenchColors) {
     draw_fields(ui, rect, &cells, colors);
 }
 
-fn draw_fields(
+pub(super) fn draw_fields(
     ui: &mut Ui,
     rect: Rect,
     cells: &[(&str, String, Color32)],

@@ -1,5 +1,6 @@
 //! Fixed procfs reports, decoded only by the disposable system helper.
 //! No process payloads, sysctls, arbitrary filenames or cross-mount projections.
+pub(super) mod scheduler;
 use super::{
     Document, Relation, attributes, collector,
     identity::ObjectContext,
@@ -15,14 +16,22 @@ const PROC: Kind = Kind::Kernel {
     filesystem: Filesystem::Proc,
 };
 const MAX_BYTES: u64 = 16 * 1024;
-const REPORTS: &[(&str, &str)] = &[
-    ("/proc/uptime", "System uptime"),
+// Opening the index reads just these five small reports. Additional views are
+// linked by identity and loaded individually only when requested.
+const INDEX: &[(&str, &str)] = &[
     ("/proc/meminfo", "Memory and swap"),
     ("/proc/loadavg", "System load"),
     ("/proc/pressure/cpu", "CPU pressure"),
     ("/proc/pressure/memory", "Memory pressure"),
     ("/proc/pressure/io", "I/O pressure"),
 ];
+
+const EXTRA: &[(&str, &str)] = &[
+    ("/proc/stat", "CPU activity"),
+    ("/proc/uptime", "System uptime"),
+];
+
+const TABLE_LIMIT: u64 = 64 * 1024;
 
 // Discovery links only. Looking up the destination's identity grants no read
 // access to either payload. Only an explicit click requests another inspection.
@@ -114,8 +123,9 @@ fn report(doc: &Document) -> Option<(&'static str, &'static str)> {
 }
 
 fn named_report(path: &Path) -> Option<(&'static str, &'static str)> {
-    REPORTS
+    INDEX
         .iter()
+        .chain(EXTRA)
         .copied()
         .find(|(name, _)| path == Path::new(name))
 }
@@ -137,6 +147,14 @@ impl Document {
                 "Time with at least one stalled task · 10-second average".into()
             }
             Some("/proc/uptime") => "Time since boot · includes time asleep".into(),
+            Some("/proc/stat") => format!(
+                "CPU activity · {}",
+                if self.observed_fact("CPU busy").is_some() {
+                    "last interval"
+                } else {
+                    "since boot"
+                }
+            ),
             Some("/proc/meminfo") => "Memory available for new applications · free swap".into(),
             Some("/proc/loadavg") => {
                 "Load averages · running, runnable and uninterruptible tasks".into()
@@ -158,6 +176,9 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            "/proc/stat" => {
+                "Busy includes user, kernel and interrupt time. I/O wait is approximate. Reset counters leave a gap."
+            }
             "/proc/uptime" => {
                 "Time since boot includes suspend. Idle time adds up across all CPUs and can exceed uptime."
             }
@@ -188,6 +209,17 @@ pub(super) fn interval(doc: &mut Document, old: &Document) {
         || !super::identity::same_observation(doc, old)
         || !super::identity::same_interface(doc, old)
     {
+        return;
+    }
+    if doc.path == Path::new("/proc/stat") && old.path == doc.path {
+        if doc
+            .observed_ms
+            .checked_sub(old.observed_ms)
+            .is_some_and(|dt| (100..=15000).contains(&dt))
+        {
+            scheduler::interval(doc, old);
+            doc.stamp_fact_generations();
+        }
         return;
     }
     if let Some(start) = doc.observed_raw("Process start tick")
@@ -232,8 +264,8 @@ fn directory(document: &mut Document) -> bool {
         "Processes and kernel reports"
     }
     .into();
-    for &(path, label) in REPORTS {
-        if path == "/proc/uptime" || (pressure && !path.starts_with("/proc/pressure/")) {
+    for &(path, label) in INDEX.iter().chain(EXTRA) {
+        if pressure && !path.starts_with("/proc/pressure/") {
             continue;
         }
         let link = Relation::new(label, path.into());
@@ -243,6 +275,12 @@ fn directory(document: &mut Document) -> bool {
                 .is_some_and(|(target, root)| {
                     target.kind == PROC && target.object.same_hierarchy_mount(root.object)
                 });
+        if EXTRA.iter().any(|(p, _)| *p == path) {
+            if same_mount && !link.directory {
+                document.relations.push(link);
+            }
+            continue;
+        }
         if !same_mount || link.directory {
             let mut missing = Fact::failure(label, path.into(), io::ErrorKind::NotFound.into());
             missing.error = Some("Report not exposed in this procfs mount".into());
@@ -336,21 +374,51 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
             "Report mount or identity changed",
         ));
     }
-    let mut text = String::new();
-    let count = collector::open_kernel_attribute(&pin, Filesystem::Proc)?
-        .take(MAX_BYTES)
-        .read_to_string(&mut text)?;
-    if count as u64 == MAX_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "Report reached the 16 KiB limit",
+    let limit = if matches!(path, "/proc/stat") {
+        TABLE_LIMIT
+    } else {
+        MAX_BYTES
+    };
+    let file = collector::open_kernel_attribute(&pin, Filesystem::Proc)?;
+    bounded_report(path, file, limit)
+}
+
+/// Discard the last record if the bound cuts a table mid-line. Small reports
+/// require an exact, complete response, and are never decoded from a prefix.
+fn bounded_report(path: &str, file: impl Read, limit: u64) -> io::Result<Vec<Fact>> {
+    let mut bytes = Vec::new();
+    let count = file.take(limit).read_to_end(&mut bytes)?;
+    let capped = count as u64 == limit;
+    if capped {
+        if limit == MAX_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Report reached the 16 KiB limit",
+            ));
+        }
+        let end = bytes
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .ok_or(io::ErrorKind::UnexpectedEof)?;
+        bytes.truncate(end + 1);
+    }
+    let mut facts = decode(path, std::str::from_utf8(&bytes).map_err(|_| invalid())?)?;
+    if capped {
+        facts.push(Fact::failure(
+            "Report coverage",
+            path.into(),
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Only complete records from the first 64 KiB are shown",
+            ),
         ));
     }
-    decode(path, &text)
+    Ok(facts)
 }
 
 fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     match path {
+        "/proc/stat" => scheduler::decode(text),
         "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
         "/proc/loadavg" => load(text),
@@ -517,6 +585,22 @@ mod tests {
         ] {
             assert!(decode("/proc/uptime", invalid).is_err());
         }
+    }
+
+    #[test]
+    fn bounded_tables_keep_only_complete_rows_and_small_reports_reject_prefixes() {
+        let bytes = "cpu 100 0 0 900 0 0 0 0\ncpu12 10 0 0 90 0 0 0 0\ncpu13 42 12".as_bytes();
+        let rows = bounded_report("/proc/stat", bytes, bytes.len() as u64).unwrap();
+        assert_eq!(rows[0].display_value(), "1");
+        assert_eq!(rows.last().unwrap().outcome, Outcome::Truncated);
+        let overflow = vec![b'0'; MAX_BYTES as usize];
+        assert_eq!(
+            bounded_report("/proc/loadavg", overflow.as_slice(), MAX_BYTES)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert!(rows.iter().all(|r| !r.label.contains("13")));
     }
 
     #[test]

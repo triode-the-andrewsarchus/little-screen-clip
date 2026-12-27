@@ -1,9 +1,28 @@
 //! Overview links are sourced from the same verified relationships as Related.
+mod scheduling;
 use super::{Comparison, Document, Focus, readouts::percentage, visual};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{RichText, Ui};
 use little_clip_core::file_inventory::format_size;
 use std::path::Path;
+
+impl super::Fact {
+    /// Draws additional typed evidence when a filter has isolated one record.
+    pub fn focused_detail(&self, ui: &mut Ui, c: WorkbenchColors) -> bool {
+        if self.retained || self.outcome != super::Outcome::Observed {
+            return false;
+        }
+        match &self.semantic {
+            Some(super::Value::CpuTime(cpu)) => cpu.detail(ui, c),
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchColors) -> bool {
+    doc.path == Path::new("/proc/stat") && scheduling::strip(ui, rect, doc, c)
+}
 
 pub(super) fn inspector(
     ui: &mut Ui,
@@ -15,11 +34,32 @@ pub(super) fn inspector(
     let Some(guide) = doc.report_guide() else {
         return false;
     };
+    if let Some(failure) = doc.facts.iter().find(|f| {
+        !f.interface
+            && !f.retained
+            && matches!(
+                f.outcome,
+                super::Outcome::Truncated
+                    | super::Outcome::TimedOut
+                    | super::Outcome::PermissionDenied
+            )
+    }) {
+        ui.colored_label(
+            c.warning,
+            format!(
+                "{} · {} · {}",
+                failure.label,
+                failure.outcome,
+                failure.error.as_deref().unwrap_or_default()
+            ),
+        );
+    }
     match doc.path.to_str() {
         Some("/proc" | "/proc/pressure") => {
             index(ui, doc, c, focus);
             return true;
         }
+        Some("/proc/stat") => scheduling::inspector(ui, doc, c, focus, history),
         Some("/proc/meminfo") => memory(ui, doc, c, focus, history),
         Some("/proc/loadavg") => load(ui, doc, c, focus, history),
         Some("/proc/pressure/cpu" | "/proc/pressure/memory" | "/proc/pressure/io") => {

@@ -22,7 +22,11 @@ def report_reads(lines, path, expected):
         if match and not re.fullmatch(r"/proc/\d+/maps", match[1]):
             observed[match[1]] = observed.get(match[1], 0) + int(match[2])
     assert set(observed) == set(expected), f"Unexpected report reads for {path}: {observed}"
-    assert all(0 < count < 16 * 1024 for count in observed.values()), observed
+    for report, count in observed.items():
+        if report in ("/proc/stat",):
+            assert 0 < count <= 64 * 1024, observed
+        else:
+            assert 0 < count < 16 * 1024, observed
     return observed
 
 
@@ -57,7 +61,7 @@ def main():
         for name in ("cpuinfo", "diskstats", "modules"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
-        targets.update({path: [path] for path in reports})
+        targets.update({path: [path] for path in (*reports, "/proc/stat")})
         targets["/proc"] = reports
         if pressure:
             targets["/proc/pressure"] = pressure

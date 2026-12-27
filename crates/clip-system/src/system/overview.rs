@@ -62,7 +62,8 @@ pub(super) fn strip(
     c: clip_ui::ui_appearance::WorkbenchColors,
 ) -> bool {
     doc.selected_fact().is_none()
-        && (catalog::strip(ui, rect, doc, c)
+        && (reports::strip(ui, rect, doc, c)
+            || catalog::strip(ui, rect, doc, c)
             || peripherals::strip(ui, rect, doc, c)
             || drives::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
