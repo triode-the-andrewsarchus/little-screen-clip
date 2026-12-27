@@ -96,6 +96,11 @@ class Session:
         private.run_checked([str(self.pointer), "click", *map(str, self.logical_size), str(x), str(y)], env=self.env)
         time.sleep(delay)
 
+    def open_preview_strip(self, observation, name):
+        """Open the strip under a filename in an observed list row."""
+        x, y = self.word(observation, name)
+        self.click(x + 32, y + 55)
+
     def hide_shelf(self):
         """Make room for the mixed listing in a fresh, private Files session."""
         shot = self.observations[-1]["name"]

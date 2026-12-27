@@ -7,16 +7,11 @@ from file_manager_acceptance import (
 )
 
 
-def inspect(session, observation, name):
-    x, y = session.word(observation, name)
-    session.click(x + 32, y + 55)
-
-
 def exercise(session, root):
     session.observe("01-strips", ["a-processors", "Logical CPUs shown"])
     session.hide_shelf()
     session.observe("02-mixed", ["a-processors", "notes.txt"])
-    inspect(session, "02-mixed", "a-processors")
+    session.open_preview_strip("02-mixed", "a-processors")
     text = session.observe("03-processors", ["Processor information", "Logical CPUs shown",
                                              "Explore CPU topology"])
     if "Common flags" in text:
@@ -28,13 +23,32 @@ def exercise(session, root):
         session.key("Escape")
         session.observe("03b-cores", ["Processor information", "Logical CPUs shown"])
     session.key("Escape")
-    session.observe("04-return", ["a-processors", "notes.txt"])
+    session.observe("04-return", ["a-processors", "b-devices", "c-filesystems"])
+    session.open_preview_strip("04-return", "b-devices")
+    session.observe("05-majors", ["Registered device majors", "Character devices",
+                                  "Block devices", "Sort by name", "Look up device numbers"])
+    x, y = session.word("05-majors", "Block", minimum_y=225)
+    session.click(x + 5, y)
+    session.observe("05a-block", ["Block devices", "Look up device numbers"])
+    session.key("Escape")
+    session.observe("06-return", ["b-devices", "c-filesystems"])
+    session.open_preview_strip("06-return", "c-filesystems")
+    session.observe("07-filesystems", ["Filesystem types", "No block device", "Device-backed",
+                                       "Explore filesystem interfaces", "sysfs"])
+    session.filter_inspector("sysfs")
+    session.observe("07a-sysfs", ["sysfs", "no block device required", "Clear"])
+    session.key("Escape")
+    session.observe("07b-reset", ["No block device", "Device-backed"])
+    session.key("Escape")
+    session.observe("08-return", ["a-processors", "c-filesystems", "notes.txt"])
 
 
 def main():
     args = application_arguments(__doc__, Path("target/release/clip-file-manager"))
     output, root = media_fixture_directory(args)
     (root / "a-processors").symlink_to("/proc/cpuinfo")
+    (root / "b-devices").symlink_to("/proc/devices")
+    (root / "c-filesystems").symlink_to("/proc/filesystems")
     (root / "notes.txt").write_text("Ordinary file beside fixed kernel reports.\n")
     return run_application_acceptance(args, output, root, exercise, "kernel inventories")
 

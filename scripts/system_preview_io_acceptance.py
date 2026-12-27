@@ -64,7 +64,7 @@ def main():
         for name in ("interrupts", "modules"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
-        targets.update({path: [path] for path in (*reports, *TABLES)})
+        targets.update({path: [path] for path in (*reports, *TABLES, "/proc/devices", "/proc/filesystems")})
         targets["/proc"] = reports
         if pressure:
             targets["/proc/pressure"] = pressure

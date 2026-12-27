@@ -2,6 +2,7 @@
 //! No process payloads, sysctls, arbitrary filenames or cross-mount projections.
 pub(super) mod block;
 pub(super) mod processors;
+pub(super) mod registrations;
 pub(super) mod scheduler;
 use super::{
     Document, Relation, attributes, collector,
@@ -33,6 +34,8 @@ const EXTRA: &[(&str, &str)] = &[
     (processors::PATH, "Processor information"),
     (block::IO, "Disk activity"),
     (block::PARTITIONS, "Disk and partition sizes"),
+    (registrations::DEVICES, "Registered device majors"),
+    (registrations::FILESYSTEMS, "Filesystem types"),
     ("/proc/uptime", "System uptime"),
 ];
 
@@ -165,6 +168,12 @@ impl Document {
             Some("/proc/pressure") => {
                 "Time with at least one stalled task · 10-second average".into()
             }
+            Some(registrations::DEVICES) => {
+                "Registered major numbers · character and block devices".into()
+            }
+            Some(registrations::FILESYSTEMS) => {
+                "Filesystem types registered with this kernel".into()
+            }
             Some(block::IO) => "Disk reads and writes · devices and partitions overlap".into(),
             Some(block::PARTITIONS) => "Disk and partition sizes · capacity, not free space".into(),
             Some("/proc/uptime") => "Time since boot · includes time asleep".into(),
@@ -197,6 +206,12 @@ impl Document {
         }
         let (path, _) = report(self)?;
         Some(match path {
+            registrations::DEVICES => {
+                "A major number identifies a device group. Character and block devices have separate number spaces. Visible nodes depend on the mounted /dev."
+            }
+            registrations::FILESYSTEMS => {
+                "nodev here means a filesystem type can work without a block device. This list describes kernel support, independent of active mounts."
+            }
             processors::PATH => {
                 "Package and core IDs come from complete records in this kernel view. The flag list can omit hardware capabilities."
             }
@@ -460,6 +475,7 @@ fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
         block::IO | block::PARTITIONS => block::decode(path, text),
         "/proc/stat" => scheduler::decode(text),
         processors::PATH => processors::decode(text),
+        registrations::DEVICES | registrations::FILESYSTEMS => registrations::decode(path, text),
         "/proc/uptime" => uptime(text),
         "/proc/meminfo" => Ok(memory(text)),
         "/proc/loadavg" => load(text),
@@ -773,6 +789,18 @@ mod overview_tests {
     #[test]
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
         for (path, text, caption, query) in [
+            (
+                registrations::DEVICES,
+                "Character devices:\n1 mem\n5 tty\n\nBlock devices:\n1 ramdisk\n8 sd\n",
+                "Major 1 · ramdisk",
+                "Major 1 · ramdisk",
+            ),
+            (
+                registrations::FILESYSTEMS,
+                "nodev\tsysfs\n\text4\n",
+                "Filesystem · sysfs",
+                "Filesystem · sysfs",
+            ),
             (
                 processors::PATH,
                 "processor: 0\nmodel name: Test 7\nphysical id: 0\ncore id: 5\nflags: aes sse4_2\n\nprocessor: 8\nphysical id: 0\ncore id: 5\nflags: aes\n\n",

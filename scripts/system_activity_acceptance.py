@@ -7,16 +7,11 @@ from file_manager_acceptance import (
 )
 
 
-def inspect(session, observation, name):
-    x, y = session.word(observation, name)
-    session.click(x + 32, y + 55)
-
-
 def exercise(session, root):
     session.observe("01-strips", ["a-stat", "CPU busy", "Runnable tasks"])
     session.hide_shelf()
     session.observe("02-mixed", ["a-stat", "notes.txt", "CPU activity"])
-    inspect(session, "02-mixed", "a-stat")
+    session.open_preview_strip("02-mixed", "a-stat")
     session.observe("03-scheduler", ["CPU busy", "Logical CPUs", "Runnable tasks", "Waiting for"])
     session.observe("04-interval", ["Last interval", "Logical CPUs", "Tasks created"])
     session.filter_inspector("CPU 0")
@@ -25,7 +20,7 @@ def exercise(session, root):
     session.observe("06-reset", ["Logical CPUs", "CPU busy"])
     session.key("Escape")
     session.observe("07-back", ["a-stat", "b-disks", "c-sizes", "notes.txt"])
-    inspect(session, "07-back", "b-disks")
+    session.open_preview_strip("07-back", "b-disks")
     session.observe("08-disk-activity", ["Disk activity", "Throughput", "Counter totals",
                                           "device rows", "Busiest first", "in flight"])
     session.observe("09-rates", ["Read and write rates", "last interval", "Explore block devices",
@@ -38,7 +33,7 @@ def exercise(session, root):
     session.observe("12-unfiltered", ["Busiest first", "Throughput"])
     session.key("Escape")
     session.observe("13-devices", ["b-disks", "c-sizes"])
-    inspect(session, "13-devices", "c-sizes")
+    session.open_preview_strip("13-devices", "c-sizes")
     session.observe("14-sizes", ["Reported capacity", "Largest first", "Largest row", "Explore block devices"])
     session.key("Escape")
     session.observe("15-final", ["a-stat", "b-disks", "c-sizes", "notes.txt"])

@@ -32,23 +32,18 @@ def fixtures(root, binary):
     assert json.loads(output.read_bytes())['telemetry']['series']
 
 
-def inspect(session, observation, name):
-    x, y = session.word(observation, name)
-    session.click(x + 32, y + 55)
-
-
 def exercise(session, root):
     session.observe('01-sensor-strips', ['a-sensors', 'b-board'])
     session.hide_shelf()
     session.observe('02-mixed-folder', ['a-sensors', 'b-board', 'c-cooling', 'd-reading'])
-    inspect(session, '02-mixed-folder', 'a-sensors')
+    session.open_preview_strip('02-mixed-folder', 'a-sensors')
     session.observe('03-sensor-inspector', ['Measurements and limits', 'Input', 'Display span'])
     x, y = session.word('03-sensor-inspector', 'Refresh')
     session.click(x + 20, y)
     session.observe('03b-sensor-history', ['Measurements and limits', 'Input', 'Recent readings'])
     session.key('Escape')
     session.observe('04-browser-return', ['a-sensors', 'c-cooling'])
-    inspect(session, '04-browser-return', 'c-cooling')
+    session.open_preview_strip('04-browser-return', 'c-cooling')
     session.observe('05-cooling-inspector', ['Thermal cooling device', 'Current state', 'Maximum state', 'Ordinal cooling state'])
     session.key('Escape')
     session.observe('06-browser-return', ['b-board', 'd-reading'])

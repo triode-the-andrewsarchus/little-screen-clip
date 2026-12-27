@@ -22,25 +22,20 @@ def fixtures(root, binary):
     assert observation['cpu']['bins']
 
 
-def inspect(session, observation, name):
-    x, y = session.word(observation, name)
-    session.click(x + 32, y + 55)
-
-
 def exercise(session, root):
     session.observe('01-cpu-strips', ['a-cpu', 'b-cache'])
     session.hide_shelf()
     session.observe('02-cpu-mixed', ['a-cpu', 'b-cache', 'c-policy', 'd-online'])
-    inspect(session, '02-cpu-mixed', 'a-cpu')
+    session.open_preview_strip('02-cpu-mixed', 'a-cpu')
     session.observe('03-cpu-inspector', ['CPU membership', 'Package', 'Core', 'Online CPUs', 'Policy CPUs', 'Affected CPUs'])
     session.scroll_to_visible('03b-cpu-identification', ['CPU vendor', 'CPU model', 'CPUID base capabilities'], position=(566, 580))
     session.key('Escape')
     session.observe('04-browser-return', ['a-cpu', 'b-cache', 'c-policy'])
-    inspect(session, '04-browser-return', 'b-cache')
+    session.open_preview_strip('04-browser-return', 'b-cache')
     session.observe('05-cache-inspector', ['CPU cache', 'Shared CPUs', 'Unified', 'Cache geometry', 'Line size', 'Associativity'])
     session.key('Escape')
     session.observe('06-browser-return', ['c-policy', 'd-online'])
-    inspect(session, '06-browser-return', 'c-policy')
+    session.open_preview_strip('06-browser-return', 'c-policy')
     session.observe('07-policy-inspector', ['CPU frequency policy', 'Online CPUs', 'GHz', 'Governor', 'Policy reading', 'Scaling driver'])
     session.click(*session.word('07-policy-inspector', 'Online', tree=True, minimum_y=270))
     session.observe('07a-online-membership', ['Policy CPUs', 'Highlighted set', 'Governor'])

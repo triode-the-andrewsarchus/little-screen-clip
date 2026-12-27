@@ -37,8 +37,20 @@ impl fmt::Display for Outcome {
         )
     }
 }
+/// Registration classes use distinct number spaces in Linux.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Registration {
+    Character(u32),
+    Block(u32),
+    Filesystem { nodev: bool },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
+    Registration {
+        kind: Registration,
+        name: String,
+    },
     Text(String),
     Boolean(bool),
     Integer(i128),
