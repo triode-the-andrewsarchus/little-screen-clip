@@ -51,5 +51,29 @@ choose **Middle** to line up centers in a row or **Center** to line them up
 in a column. **Space X** and **Space Y** distribute
 three or more items with equal gaps between edges. Leave enough room for
 the shapes first. Bound labels and ordinary arrow endpoints follow the
-shapes. Leave connectors out of the selection. Groups, rotated shapes,
+shapes. Arrows can be inside the selection. Groups, rotated shapes,
 frames and locked items can prevent the operation.
+
+## Manage overlapping objects
+
+Choose **Layers** below the canvas. The top row is the frontmost object.
+Search for a label, type or ID to find a shape hidden behind another one.
+Click its row to select it or double-click to center it. Drag the row above
+or below another row to change the drawing order. Choose **Properties** to
+return to styling.
+
+The selection actions appear below the drawing. In smaller windows use
+**Actions**. These shortcuts work while the canvas has focus.
+
+| Action | Keys |
+| --- | --- |
+| Select all available objects | Ctrl+A |
+| Move by one unit or by ten units | Arrow key or Shift+arrow key |
+| Duplicate the selection and select the copy | Ctrl+D |
+| Group the selection | Ctrl+G |
+| Ungroup the outermost group | Ctrl+Shift+G |
+| Bring to front or send to back | Ctrl+] or Ctrl+[ |
+
+To reuse a connected pair of shapes, draw a selection box around **both
+shapes and the arrow**, then choose **Duplicate**. The copy has its own
+labels and connections. If you copy just an arrow, its ends are free.

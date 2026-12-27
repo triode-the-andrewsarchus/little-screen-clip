@@ -119,6 +119,7 @@ impl DrawingEditor {
     }
 
     pub(super) fn new_text(&mut self, at: [f64; 2], container: Option<String>) {
+        self.layers_open = false;
         let id = uuid::Uuid::new_v4().to_string();
         self.text_selection = Some(id.clone());
         self.text_focus = true;

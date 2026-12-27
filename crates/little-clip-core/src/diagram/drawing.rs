@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod edits;
+mod layers;
+pub use layers::LayerAction;
 mod outline;
 mod routing;
 pub use routing::Route;
@@ -88,10 +90,25 @@ pub struct Item {
     pub points: Vec<[f64; 2]>,
     pub text: Option<String>,
     pub container: Option<String>,
+    /// Outermost group. A layer command always acts on its whole composition.
+    pub group: Option<String>,
+    pub in_frame: bool,
+    /// Attachment targets in start-to-end order, even on noneditable routes.
+    pub attachments: [Option<String>; 2],
     pub style: Style,
     index: usize,
 }
 impl Item {
+    pub fn can_align(&self) -> bool {
+        self.can_stack()
+            && self.container.is_none()
+            && self.group.is_none()
+            && self.bounds.angle == 0.
+            && matches!(
+                self.kind,
+                Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Text | Kind::Image
+            )
+    }
     fn read(index: usize, value: &Value) -> Option<Self> {
         let invalid_points = value.get("points").is_some_and(|points| {
             points
@@ -117,6 +134,10 @@ impl Item {
                 .unwrap_or_default(),
             text: value.get("text").and_then(Value::as_str).map(str::to_owned),
             style: Style::read(value),
+            group: groups(value).last().map(str::to_owned),
+            in_frame: value["frameId"].is_string(),
+            attachments: ["startBinding", "endBinding"]
+                .map(|key| edits::binding(value, key).map(str::to_owned)),
             container: value
                 .get("containerId")
                 .and_then(Value::as_str)
@@ -334,6 +355,10 @@ pub enum Change {
         ids: Vec<String>,
         paint: Paint,
     },
+    Layers {
+        ids: Vec<String>,
+        action: LayerAction,
+    },
     Delete {
         ids: Vec<String>,
     },
@@ -419,6 +444,7 @@ impl Scene {
             }
             Change::Move { ids, by } => self.move_items(&mut next, &ids, by),
             Change::Paint { ids, paint } => self.paint_items(&mut next, &ids, &paint),
+            Change::Layers { ids, action } => self.layers(&mut next, &ids, action),
             Change::Delete { ids } => self.delete_items(&mut next, &ids),
             Change::Create {
                 id,
@@ -578,19 +604,28 @@ fn edit(
         let before = shape.clone();
         change(shape)?;
         if *shape != before {
-            let version = before
-                .as_object()
-                .get("version")
-                .map_or(Some(0), Value::as_u64)
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| invalid("Invalid element revision"))?;
-            shape.set_raw("version", json!(version));
-            shape.set_raw("versionNonce", json!(uuid::Uuid::new_v4().as_u128() as u32));
-            shape.set_raw("updated", json!(timestamp()));
+            advance_version(shape)?;
         }
         Ok(())
     })
 }
+
+fn advance_version(shape: &mut Element) -> Result<(), Error> {
+    let version = shape
+        .as_object()
+        .get("version")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| v.checked_add(1))
+        .ok_or_else(|| invalid("Invalid element revision"))?;
+    shape.set_raw("version", json!(version));
+    stamp(shape);
+    Ok(())
+}
+fn stamp(shape: &mut Element) {
+    shape.set_raw("versionNonce", json!(uuid::Uuid::new_v4().as_u128() as u32));
+    shape.set_raw("updated", json!(timestamp()));
+}
+
 fn timestamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

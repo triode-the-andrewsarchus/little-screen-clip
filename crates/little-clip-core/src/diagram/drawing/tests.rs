@@ -1,4 +1,5 @@
 use super::*;
+mod layers;
 
 fn fixture() -> Value {
     let mut value: Value = serde_json::from_str(include_str!(

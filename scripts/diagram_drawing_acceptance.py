@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from diagram_wireviz_wiring_acceptance import held_drag, save_exact
+from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
 from file_manager_acceptance import (
     application_arguments,
     media_fixture_directory,
@@ -62,18 +62,19 @@ def exercise(session, root):
     wait_for(lambda: path.read_text() == SOURCE, "canvas undo restores and saves exact source bytes")
     session.observe("04-undone", ["Stroke", "Redo"])
     connectors(session, path)
+    objects(session, path)
 
 
-def saved_edit(session, path, shot):
+def saved_edit(session, path, shot, panel="Stroke"):
     session.key("s", "ctrl")
     wait_for(lambda: path.read_text() != SOURCE, f"{shot} reaches guarded Save")
     saved = json.loads(path.read_bytes())
     original = json.loads(SOURCE)
     assert saved["files"] == original["files"]
-    session.observe(shot, ["Stroke", "Undo"])
+    session.observe(shot, [panel, "Undo"])
     session.key("z", "ctrl")
     save_exact(session, path, SOURCE.encode(), f"{shot} undoes to the exact original")
-    session.observe(shot + "-undone", ["Stroke", "Redo"])
+    session.observe(shot + "-undone", [panel, "Redo"])
     return {item["id"]: item for item in saved["elements"]}
 
 
@@ -112,6 +113,56 @@ def connectors(session, path):
         assert arrow[key]["elementId"] == name
         assert added[name]["boundElements"] == [
             *original[name]["boundElements"], {"id": new_id, "type": "arrow"}]
+
+
+def objects(session, path):
+    original = {item["id"]: item for item in json.loads(SOURCE)["elements"]}
+    session.click(540, 345)
+    session.key("Right", "shift")
+    nudged = saved_edit(session, path, "14-nudge")
+    assert nudged["capture"]["x"] == original["capture"]["x"] + 10
+    assert nudged["capture-label"]["x"] == original["capture-label"]["x"] + 10
+    assert nudged["explore"] == original["explore"]
+    drag(session, (365, 216), (1160, 448))
+    session.observe("15-marquee", ["3 selected", "Group"])
+    session.key("g", "ctrl")
+    session.observe("16-group", ["Ungroup", "Undo"])
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_text() != SOURCE, "group reaches guarded Save")
+    grouped = path.read_bytes()
+    members = json.loads(grouped)["elements"][:5]
+    group, = members[0]["groupIds"]
+    assert all(item["groupIds"] == [group] for item in members)
+    session.key("d", "ctrl")
+    session.key("s", "ctrl")
+    wait_for(lambda: len(json.loads(path.read_bytes())["elements"]) == len(original) + 5,
+             "duplicated group includes both labels and arrow")
+    copy = path.read_bytes()
+    left, right, arrow, label, _ = json.loads(copy)["elements"][-5:]
+    assert left["groupIds"] == right["groupIds"] != [group]
+    assert label["containerId"] == left["id"]
+    assert arrow["startBinding"]["elementId"] == left["id"]
+    assert arrow["endBinding"]["elementId"] == right["id"]
+    session.observe("17-copy", ["3 selected", "Ungroup"])
+    private.run_checked(["wtype", "-M", "ctrl", "-M", "shift", "-k", "g",
+                         "-m", "shift", "-m", "ctrl"], env=session.env)
+    session.observe("18-split", ["3 selected", "Arrange"])
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_bytes() != copy, "split selection reaches guarded Save")
+    split = json.loads(path.read_bytes())["elements"]
+    assert split[:len(original)] == json.loads(grouped)["elements"]
+    assert all(not item["groupIds"] for item in split[-5:])
+    for prior in (copy, grouped, SOURCE.encode()):
+        session.key("z", "ctrl")
+        save_exact(session, path, prior, "object command undoes exactly")
+    session.click(371, 748)
+    session.observe("19-layers", ["Properties", "Drag to reorder"])
+    with held_drag(session, (203, 539), (203, 342)):
+        session.observe("20-insertion", ["Properties"], preserve_pointer=True)
+        assert path.read_text() == SOURCE
+    moved = saved_edit(session, path, "21-order", "Properties")
+    assert list(moved)[-2:] == ["capture", "capture-label"]
+    assert moved["connection"] == original["connection"]
 
 
 def run_scenario(exercise, scope):

@@ -5,6 +5,12 @@ use clip_ui::{icons::Icon, ui_appearance::WorkbenchColors};
 
 impl DrawingEditor {
     pub(super) fn choose_tool(&mut self, tool: Option<Kind>, pan: bool, ctx: &egui::Context) {
+        if tool.is_some() {
+            self.layers_open = false;
+        }
+        if tool == Some(Kind::Arrow) && self.style.heads == [None, None] {
+            self.style.heads = Style::default().heads;
+        }
         self.tool = tool;
         self.panning = pan;
         self.gesture = None;
@@ -128,9 +134,7 @@ impl DrawingEditor {
             {
                 self.camera.scale = 1.;
             }
-            if !self.selected.is_empty() {
-                ui.weak(format!("{} selected", self.selected.len()));
-            }
+            self.layer_controls(ui, palette);
             preview.status_button(ui, &mut self.notices);
         });
     }
@@ -144,6 +148,18 @@ impl DrawingEditor {
                 .cloned();
             let arrow = kind == Some(Kind::Arrow);
             let text = kind == Some(Kind::Text);
+            if kind == Some(Kind::Image) {
+                crate::ui_ext::section_header(ui, "Image", palette);
+                ui.weak("Drag a corner to resize the image.");
+                self.opacity(ui);
+                self.selection_actions(ui, palette);
+                return;
+            }
+            let count = self.arrangeable_count();
+            if count >= 2 && !self.panning {
+                self.arrangement(ui, palette, count);
+                ui.add_space(6.);
+            }
             self.path_controls(ui, palette);
             if arrow {
                 let mut attach = !self.free_arrow;
@@ -194,29 +210,32 @@ impl DrawingEditor {
                     }
                 });
             }
-            ui.add_space(8.0);
-            ui.label("Opacity");
-            let response = ui
-                .add(egui::Slider::new(&mut self.style.opacity, 0..=100).suffix("%"))
-                .on_hover_text("Shape opacity (double-click to reset)");
-            // One accepted transaction per completed drag, never a write for
-            // each pointer frame. Keyboard changes still apply immediately.
-            if clip_ui::sliders::slider_double_clicked(ui, &response) {
-                self.style.opacity = 100;
-                self.paint_control(Paint::Opacity(100));
-            } else if response.drag_stopped() || response.changed() && !response.dragged() {
-                self.paint_control(Paint::Opacity(self.style.opacity));
-            }
+            self.opacity(ui);
             self.selection_actions(ui, palette);
         });
     }
-    fn arrangement(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    fn opacity(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        ui.label("Opacity");
+        let response = ui
+            .add(egui::Slider::new(&mut self.style.opacity, 0..=100).suffix("%"))
+            .on_hover_text("Shape opacity (double-click to reset)");
+        // One accepted transaction per completed drag, never a write for
+        // each pointer frame. Keyboard changes still apply immediately.
+        if clip_ui::sliders::slider_double_clicked(ui, &response) {
+            self.style.opacity = 100;
+            self.paint_control(Paint::Opacity(100));
+        } else if response.drag_stopped() || response.changed() && !response.dragged() {
+            self.paint_control(Paint::Opacity(self.style.opacity));
+        }
+    }
+    fn arrangement(&mut self, ui: &mut egui::Ui, palette: &AppPalette, count: usize) {
         use little_clip_core::diagram::drawing::Arrangement::*;
         crate::ui_ext::section_header(ui, "Arrange", palette);
         let mut button = |ui: &mut egui::Ui, label: &str, vertical, operation| {
             if ui
                 .add_enabled(
-                    !matches!(operation, Space) || self.selected.len() > 2,
+                    !matches!(operation, Space) || count > 2,
                     clip_ui::buttons::ButtonRole::Secondary
                         .button(label, palette)
                         .compact(),
@@ -248,9 +267,6 @@ impl DrawingEditor {
     fn selection_actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.tool.is_none() && !self.panning && !self.selected.is_empty() {
             ui.add_space(8.0);
-            if self.selected.len() >= 2 {
-                self.arrangement(ui, palette);
-            }
             crate::ui_ext::section_header(ui, "Actions", palette);
             ui.horizontal(|ui| {
                 if ui

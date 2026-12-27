@@ -154,6 +154,7 @@ impl DrawingEditor {
                 self.text_draft = None;
                 self.text_selection = None;
             }
+            self.layer_keys(ui, response);
             self.tool_keys(ui);
             let delete = ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
@@ -364,55 +365,7 @@ impl DrawingEditor {
 
     pub(super) fn paint_feedback(&self, painter: &egui::Painter, rect: Rect, palette: &AppPalette) {
         let accent = crate::hex_to_c32(&palette.harmonies.base);
-        if let Some(model) = &self.model {
-            let by = match self.gesture.as_ref().or(self.ghost.as_ref()) {
-                Some(Gesture::Move { start, current, .. }) => {
-                    [current[0] - start[0], current[1] - start[1]]
-                }
-                _ => [0.0; 2],
-            };
-            for item in &model.items {
-                if !self.selected.contains(&item.id) {
-                    continue;
-                }
-                if item.is_connector() {
-                    if matches!(self.gesture, Some(Gesture::Path(_))) {
-                        continue;
-                    }
-                    let points = item
-                        .points
-                        .iter()
-                        .map(|q| {
-                            let [x, y] = item.bounds.to_world(*q);
-                            self.camera.screen([x + by[0], y + by[1]], rect)
-                        })
-                        .collect();
-                    painter.add(egui::Shape::line(points, egui::Stroke::new(1.25, accent)));
-                    continue;
-                }
-                let b = match self.gesture.as_ref().or(self.ghost.as_ref()) {
-                    Some(Gesture::Resize { id, current, .. }) if id == &item.id => *current,
-                    _ => item.bounds,
-                };
-                let corners = [
-                    [0.0, 0.0],
-                    [b.width, 0.0],
-                    [b.width, b.height],
-                    [0.0, b.height],
-                    [0.0, 0.0],
-                ];
-                let points = corners
-                    .map(|p| {
-                        let p = b.to_world(p);
-                        self.camera.screen([p[0] + by[0], p[1] + by[1]], rect)
-                    })
-                    .to_vec();
-                painter.add(egui::Shape::line(
-                    points,
-                    egui::Stroke::new(1.5_f32, accent),
-                ));
-            }
-        }
+        self.selection_feedback(painter, rect, accent);
         self.paint_resize_handles(painter, rect, accent);
         self.path_feedback(painter, rect, accent);
         match self.gesture.as_ref().or(self.ghost.as_ref()) {

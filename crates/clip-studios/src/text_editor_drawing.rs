@@ -5,7 +5,7 @@ use little_clip_core::{
     BackgroundJobs, JobError,
     diagram::{
         Format,
-        drawing::{Bounds, Change, Item, Kind, Paint, Scene, Style},
+        drawing::{Bounds, Change, Item, Kind, LayerAction, Paint, Scene, Style},
     },
     jobs::task::Task,
     palette::AppPalette,
@@ -18,6 +18,7 @@ use std::{
 mod canvas;
 mod connections;
 mod controls;
+mod layers;
 mod path;
 mod resize;
 mod samples;
@@ -59,6 +60,8 @@ pub(crate) struct DrawingEditor {
     tool: Option<Kind>,
     panning: bool,
     selected: Vec<String>,
+    layers_open: bool,
+    layer_filter: String,
     bend: Option<usize>,
     free_arrow: bool,
     notices: bool,
@@ -137,7 +140,7 @@ impl DrawingEditor {
             match result {
                 Ok(Ok(update)) => {
                     if let Some(edit) = self.queued.take() {
-                        self.accept_text(edit.change);
+                        self.accept_edit(edit.change, &update.scene);
                     }
                     self.selected =
                         selection::roots(&update.scene, &self.selected).unwrap_or_default();
@@ -263,6 +266,10 @@ impl DrawingEditor {
                     .corner_radius(8.0)
                     .inner_margin(12.0)
                     .show(ui, |ui| {
+                        if self.layers_open {
+                            self.layers_panel(ui, palette, layout.center);
+                            return;
+                        }
                         egui::ScrollArea::vertical()
                             .id_salt("drawing_properties")
                             .min_scrolled_height(0.0)

@@ -1,5 +1,22 @@
 use super::*;
 
+impl Paint {
+    /// Mixed selections keep properties that have no visible effect on an
+    /// element, including image strokes and text fill styles.
+    fn applies_to(&self, value: &Value) -> bool {
+        let kind = value["type"].as_str();
+        match self {
+            Self::Opacity(_) => true,
+            Self::Stroke(_) => kind != Some("image"),
+            Self::Head { .. } => matches!(kind, Some("arrow" | "line")),
+            Self::Fill(_) | Self::Shading(_) => matches!(
+                kind,
+                Some("rectangle" | "ellipse" | "diamond" | "line" | "freedraw")
+            ),
+            _ => !value["containerId"].is_string() && !matches!(kind, Some("image" | "text")),
+        }
+    }
+}
 impl Scene {
     pub(super) fn create(
         &self,
@@ -47,16 +64,7 @@ impl Scene {
         let values = elements(&self.document)?;
         for index in self.selection(ids)? {
             let value = &values[index];
-            // Labels follow the outline color and opacity, but their own
-            // shape properties should survive a fill or stroke-width change.
-            if matches!(paint, Paint::Head { .. })
-                && !matches!(value["type"].as_str(), Some("arrow" | "line"))
-            {
-                continue;
-            }
-            if value["containerId"].is_string()
-                && !matches!(paint, Paint::Stroke(_) | Paint::Opacity(_))
-            {
+            if !paint.applies_to(value) {
                 continue;
             }
             edit(document, index, |shape| paint.apply(shape))?;
@@ -136,11 +144,9 @@ impl Scene {
         let boxes = self.arrangeable(&selected, values, vertical)?;
         let mut movement = operation.position(boxes, vertical)?;
         for item in self.items.iter().filter(|i| selected.contains(&i.index)) {
-            if let Some(id) = values[item.index]["containerId"].as_str() {
-                let offset = *movement
-                    .offsets
-                    .get(id)
-                    .ok_or_else(|| invalid("Select labels with their shapes"))?;
+            if let Some(id) = item.container.as_ref()
+                && let Some(offset) = movement.offsets.get(id).copied()
+            {
                 movement.offsets.insert(item.id.clone(), offset);
             }
         }
@@ -165,16 +171,11 @@ impl Scene {
                     "Arrange ungrouped, unrotated shapes outside frames",
                 ));
             }
-            if record["containerId"].is_string() {
+            if record["containerId"].is_string() || item.kind == Kind::Arrow {
                 continue;
             }
-            if !matches!(
-                item.kind,
-                Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Text
-            ) {
-                return Err(invalid(
-                    "Select shapes or text without selecting their connectors",
-                ));
+            if !item.can_align() {
+                return Err(invalid("Select shapes, images, or text to arrange."));
             }
             let b = item.bounds;
             boxes.push(if vertical {
@@ -205,7 +206,7 @@ impl Scene {
         by: [f64; 2],
     ) -> Result<(), Error> {
         let value = &elements(&self.document)?[arrow.index];
-        let bindings = [binding(value, "startBinding"), binding(value, "endBinding")];
+        let bindings = arrow.attachments.each_ref().map(Option::as_deref);
         let base = if moving { by } else { [0.; 2] };
         let endpoint_delta = bindings.map(|id| {
             id.map_or(base, |id| {
@@ -332,30 +333,31 @@ impl Scene {
                 continue;
             }
             edit(document, index, |shape| {
-                for key in ["startBinding", "endBinding"] {
-                    if binding(value, key).is_some_and(|id| deleted.contains(id)) {
-                        shape.set_raw(key, Value::Null);
-                    }
-                }
-                if let Some(bound) = value.get("boundElements").and_then(Value::as_array) {
-                    let kept: Vec<_> = bound
-                        .iter()
-                        .filter(|entry| {
-                            !entry
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| deleted.contains(id))
-                        })
-                        .cloned()
-                        .collect();
-                    if kept.len() != bound.len() {
-                        shape.set_raw("boundElements", Value::Array(kept));
-                    }
-                }
+                retain_links(shape, value, |id| !deleted.contains(id));
                 Ok(())
             })?;
         }
         Ok(())
+    }
+}
+
+/// A copy keeps links only within its selection. On deletion, surviving
+/// records keep links only to objects outside the selection.
+pub(super) fn retain_links(shape: &mut Element, value: &Value, keep: impl Fn(&str) -> bool) {
+    for key in ["startBinding", "endBinding"] {
+        if binding(value, key).is_some_and(|id| !keep(id)) {
+            shape.set_raw(key, Value::Null);
+        }
+    }
+    if let Some(bound) = value.get("boundElements").and_then(Value::as_array) {
+        let kept: Vec<_> = bound
+            .iter()
+            .filter(|entry| entry.get("id").and_then(Value::as_str).is_none_or(&keep))
+            .cloned()
+            .collect();
+        if kept.len() != bound.len() {
+            shape.set_raw("boundElements", Value::Array(kept));
+        }
     }
 }
 
