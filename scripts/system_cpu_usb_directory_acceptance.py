@@ -6,11 +6,14 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-directory-strips', ['a-cpu', 'b-usb', 'CPU access interfaces'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-cpu', 'b-usb', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-cpu')
     session.click(x + 32, y + 55)
-    session.observe('03-cpu-directory', ['CPU access interfaces', 'observed logical CPUs', 'CPUID nodes', 'MSR nodes', 'not opened'])
+    session.observe('03-cpu-directory', ['CPU access interfaces', 'observed logical CPUs'])
+    session.filter_inspector('CPUID nodes')
+    session.observe('03b-cpu-counts', ['CPUID nodes', 'MSR nodes', 'not opened'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-browser-return', ['a-cpu', 'b-usb'])
     x, y = session.word('04-browser-return', 'b-usb')

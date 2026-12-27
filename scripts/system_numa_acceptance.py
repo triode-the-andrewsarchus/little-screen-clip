@@ -15,7 +15,7 @@ def fixtures(root):
 
 def exercise(session,root):
     session.observe('01-numa-strips',['a-node','b-topology','NUMA'])
-    session.click(848,201)
+    session.hide_shelf()
     session.observe('02-mixed-folder',['a-node','b-topology','c-distance','notes.txt'])
     x,y=session.word('02-mixed-folder','a-node')
     session.click(x+32,y+55)

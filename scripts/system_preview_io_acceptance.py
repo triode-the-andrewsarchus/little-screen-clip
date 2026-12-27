@@ -13,6 +13,33 @@ import subprocess
 import tempfile
 
 
+def report_reads(lines, path, expected):
+    """Check exact report paths and the per-report byte limit."""
+    observed = {}
+    for line in lines:
+        match = re.search(r"read\(\d+<(/proc/[^>]+)>.* = (\d+)$", line)
+        # The runtime may inspect the helper's own memory mappings on startup.
+        if match and not re.fullmatch(r"/proc/\d+/maps", match[1]):
+            observed[match[1]] = observed.get(match[1], 0) + int(match[2])
+    assert set(observed) == set(expected), f"Unexpected report reads for {path}: {observed}"
+    assert all(0 < count < 16 * 1024 for count in observed.values()), observed
+    return observed
+
+
+def check_trace(trace, path, expected):
+    lines = trace.read_text().splitlines()
+    canonical = str(Path(path).resolve())
+    reads = [line for line in lines if re.search(r"read\(\d+<" + re.escape(canonical) + r"(?:<[^>]+>)?>", line)]
+    opens = [line for line in lines if "openat(" in line and canonical in line and "O_PATH" not in line]
+    observed = report_reads(lines, path, expected)
+    if path in expected or path.startswith("/sys/"):
+        assert reads, f"Allowed collector did not observe {path}"
+    elif path not in ("/proc", "/proc/pressure"):
+        assert not opens and not reads, f"Forbidden content access to {path}: {opens + reads}"
+    return {"path": path, "content_reads": len(reads), "content_opens": len(opens),
+            "report_bytes": observed, "trace": str(trace)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=REPO_ROOT / "target/release/clip-file-manager")
@@ -22,22 +49,25 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     records = []
     with tempfile.TemporaryDirectory(prefix="system-io-") as root:
-        for index, path in enumerate(["/dev/null", "/proc/uptime", "/sys/class/net/lo/operstate"]):
+        pressure = [f"/proc/pressure/{name}" for name in ("cpu", "memory", "io")
+                    if Path(f"/proc/pressure/{name}").is_file()]
+        reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
+        targets = {"/dev/null": [], "/proc/uptime": [], "/sys/class/net/lo/operstate": []}
+        for name in ("cpuinfo", "diskstats", "modules"):
+            if Path(f"/proc/{name}").is_file():
+                targets[f"/proc/{name}"] = []
+        targets.update({path: [path] for path in reports})
+        targets["/proc"] = reports
+        if pressure:
+            targets["/proc/pressure"] = pressure
+        for index, (path, expected) in enumerate(targets.items()):
             trace = output / f"{index}.trace"
             document = Path(root) / f"{index}.json"
             subprocess.run([
                 "strace", "-f", "-yy", "-e", "trace=openat,read", "-o", str(trace),
                 str(args.binary.resolve()), "--internal-system-inspector", path, str(document),
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=3)
-            lines = trace.read_text().splitlines()
-            canonical = str(Path(path).resolve())
-            reads = [line for line in lines if re.search(r"read\(\d+<" + re.escape(canonical) + r"(?:<[^>]+>)?>", line)]
-            opens = [line for line in lines if "openat(" in line and canonical in line and "O_PATH" not in line]
-            if path == "/sys/class/net/lo/operstate":
-                assert reads, "Documented attribute was not observed by the allowed collector"
-            else:
-                assert not opens and not reads, f"Forbidden content access to {path}: {opens + reads}"
-            records.append({"path": path, "content_reads": len(reads), "content_opens": len(opens), "trace": str(trace)})
+            records.append(check_trace(trace, path, expected))
     report = {"status": "passed", "observations": records}
     (output / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report))

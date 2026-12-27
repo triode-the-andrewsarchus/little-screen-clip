@@ -4,7 +4,7 @@ use super::{
     attributes::{Format, Rule},
     buses::{self, Topology},
     collector::Reads,
-    model::{Fact, Outcome},
+    model::{Fact, Outcome, Value},
 };
 use little_clip_core::kernel_interface::{self, Kind};
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ pub(super) fn child_devices(document: &mut Document, root: &Path) {
     let mut fact = Fact::text(
         "Child device inventory",
         format!(
-            "{total} directly registered children{} · {coverage} coverage; at most 128 immediate entries scanned, {retained} links retained; non-atomic registration snapshot, not a physical-device count",
+            "{total} directly registered children{}\n{retained} links · up to 128 entries checked. This non-atomic registration snapshot can include virtual devices.",
             if types.is_empty() {
                 String::new()
             } else {
@@ -106,6 +106,7 @@ fn child_registration(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
+    Index,
     Plain,
     Buses,
     Classes,
@@ -113,6 +114,12 @@ enum Role {
     Mapping(bool),
 }
 const ROOTS: &[(&str, &str, &str, Role)] = &[
+    (
+        "",
+        "Kernel objects and subsystems",
+        "Start with class to find devices by function, bus to see driver registrations, or devices to trace the hardware hierarchy. Several paths can refer to the same object.",
+        Role::Index,
+    ),
     (
         "devices",
         "Device hierarchy",
@@ -264,6 +271,7 @@ fn inventory(
     match children(root, 128) {
         Ok((mut paths, mut coverage)) => {
             let priority: &[&str] = match role {
+                Role::Index => &["class", "bus", "devices", "block", "fs", "module", "power"],
                 Role::Classes => &["drm", "net", "sound", "thermal", "hwmon", "power_supply"],
                 Role::Buses => &["usb", "pci", "platform", "i2c", "spi", "nvme"],
                 _ => &[],
@@ -283,7 +291,20 @@ fn inventory(
             }
             topology.coverage = coverage;
             for path in paths {
-                buses::add_descendant(&mut topology, document, path.clone(), 0);
+                if role == Role::Index
+                    && let Some((_, name, _, _)) =
+                        ROOTS.iter().find(|(key, ..)| path == root.join(key))
+                {
+                    buses::add(
+                        &mut topology,
+                        document,
+                        path.clone(),
+                        (*name).into(),
+                        Some(0),
+                    );
+                } else {
+                    buses::add_descendant(&mut topology, document, path.clone(), 0);
+                }
                 match role {
                     Role::Buses => {
                         count(
@@ -319,7 +340,7 @@ fn inventory(
     );
     fact.outcome = topology.coverage.clone();
     document.facts.push(fact);
-    topology.summary = format!("{title} · {retained} retained · {}", topology.coverage);
+    topology.summary = format!("{title} · {retained} entries shown");
     if role == Role::Power {
         topology.summary = buses::attribute_summary(document, root);
     }
@@ -328,22 +349,18 @@ fn inventory(
 fn count(document: &mut Document, context: &Path, root: &Path, label: &str) {
     let context = context.file_name().unwrap_or_default().to_string_lossy();
     let label = format!("{context} · {label}");
-    let fact = match children(root, 128) {
+    let mut fact = match children(root, 128) {
         Ok((paths, coverage)) => {
-            let mut fact = Fact::text(
-                label,
-                format!(
-                    "{} observed names · {} coverage · maximum 128 entries scanned; not an atomic snapshot",
-                    paths.len(),
-                    coverage
-                ),
-                root.into(),
-            );
+            let count = paths.len();
+            let unit = if count == 1 { "name" } else { "names" };
+            let mut fact = Fact::text(label, format!("{count} observed {unit}"), root.into());
+            fact.semantic = Some(Value::Integer(count as i128));
             fact.outcome = coverage;
             fact
         }
         Err(error) => Fact::failure(label, root.into(), error),
     };
+    fact.origin = "sysfs registration count".into();
     document.facts.push(fact);
 }
 fn access_node(document: &mut Document, path: &Path, block: bool) {
@@ -548,11 +565,8 @@ mod tests {
         );
         assert!(document.facts.iter().any(|fact| {
             fact.label == "usb · Registered device names"
-                && fact
-                    .value
-                    .as_deref()
-                    .unwrap()
-                    .starts_with("1 observed names")
+                && fact.semantic == Some(Value::Integer(1))
+                && fact.value.as_deref() == Some("1 observed name")
         }));
         assert_eq!(reads.attempts().count(), 0);
     }

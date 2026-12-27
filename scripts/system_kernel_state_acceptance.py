@@ -13,7 +13,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-security-strips', ['a-security', 'd-tracing', 'Security subsystem state'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-directories', ['a-security', 'd-tracing', 'e-debug'])
     x, y = session.word('02-mixed-directories', 'a-security')
     session.click(x + 32, y + 55)

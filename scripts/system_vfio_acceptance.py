@@ -15,7 +15,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-membership-strips', ['a-group', 'b-member', 'IOMMU'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-group', 'b-member', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-group')
     session.click(x + 32, y + 55)

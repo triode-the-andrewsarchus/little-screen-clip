@@ -67,8 +67,56 @@ fn role(document: &Document) -> Option<Role> {
 }
 
 pub(super) fn collect(document: &mut Document) {
+    if document.path == Path::new("/dev") && document.interface_directory {
+        device_groups(document);
+        return;
+    }
     let Some(role) = role(document) else { return };
     collect_role(document, role);
+}
+
+fn device_groups(document: &mut Document) {
+    document.title = "Device access interfaces".into();
+    let mut topology = Topology::new("Explore by function", String::new());
+    for (name, purpose) in [
+        ("disk", "Storage aliases"),
+        ("dri", "Graphics and displays"),
+        ("snd", "Audio and MIDI"),
+        ("input", "Input interfaces"),
+        ("bus/usb", "USB devices"),
+        ("pts", "Pseudo-terminals"),
+        ("serial", "Serial aliases"),
+        ("mapper", "Mapped devices"),
+        ("cpu", "CPU access"),
+        ("vfio", "VFIO interfaces"),
+    ] {
+        let group = Relation::new(purpose, document.path.join(name));
+        if group.directory
+            && matches!(
+                group.context.map(|c| c.kind),
+                Some(Kind::Kernel {
+                    filesystem: Filesystem::DeviceNodes | Filesystem::Devpts
+                })
+            )
+        {
+            buses::add_relation(&mut topology, document, group, None);
+        }
+    }
+    if let Some(inventory) = document
+        .facts
+        .iter()
+        .find(|f| f.label == "Device interface inventory")
+    {
+        topology.summary = inventory
+            .value
+            .clone()
+            .unwrap_or_else(|| inventory.outcome.to_string());
+        topology.coverage = inventory.outcome.clone();
+    }
+    document.facts.push(Fact::text("Directory purpose",
+        "Character and block nodes are access points. Aliases can lead to the same node. The inventory scans up to 512 entries and counts aliases alongside their targets. No device streams were opened.",
+        document.path.clone()));
+    document.topology = Some(topology);
 }
 
 /// Never follows directory symlinks; the total entry budget spans all levels.

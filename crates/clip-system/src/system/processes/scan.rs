@@ -143,6 +143,8 @@ mod tests {
             pid,
             start,
             name: "fixture".into(),
+            state: 'S',
+            threads: Some(1),
             parent: 1,
             group: 42,
             session: 42,

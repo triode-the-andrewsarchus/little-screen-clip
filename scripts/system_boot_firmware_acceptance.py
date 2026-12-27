@@ -14,7 +14,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-firmware-strips', ['a-dmi', 'b-efi'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-dmi', 'b-efi', 'c-firmware', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-dmi')
     session.click(x + 32, y + 55)

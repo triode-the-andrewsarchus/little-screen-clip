@@ -8,14 +8,16 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-terminal-folder', ['a-current-vt', 'b-specific-vt'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-terminal-folder', 'a-current-vt')
     session.click(x + 32, y + 55)
     session.observe('02-current-vt', ['Virtual-console activity', 'Current-console alias'])
     expected = json.loads((session.output / 'active-process-fixture.json').read_text())
     if expected['pid'] is not None:
-        session.scroll_to_visible('02b-active-process', ['Observed terminal relationships', f"PID {expected['pid']}"])
-    session.scroll_to_visible('03-allocation-observed', ['Virtual-console allocation', 'allocated console'])
+        session.filter_inspector(f"PID {expected['pid']}")
+        session.observe('02b-active-process', ['Observed terminal relationships', f"PID {expected['pid']}"])
+        session.key('Escape')
+    session.scroll_to_visible('03-allocation-observed', ['Virtual-console allocation', 'allocated console'], position=(565, 580))
     session.key('Escape')
     session.observe('04-folder-return', ['a-current-vt', 'b-specific-vt'])
     x, y = session.word('04-folder-return', 'b-specific-vt')

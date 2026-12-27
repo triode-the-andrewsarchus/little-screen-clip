@@ -1,4 +1,4 @@
-//! One shared kernel-object collector and presentation for /dev and /sys.
+//! Shared kernel-object collection and presentation for /dev, /sys and /proc.
 mod attributes;
 mod boot_firmware;
 mod btrfs;
@@ -27,18 +27,23 @@ pub mod model;
 mod modules;
 mod network;
 pub mod numa;
+#[cfg(any(test, feature = "ui"))]
+pub mod overview;
 use little_clip_core::path_serde;
 mod pci;
 mod peripheral_bus;
 mod pins;
 mod power_controls;
 mod precision_clock;
+mod proc_reports;
 mod processes;
 mod pseudo;
 mod remote;
 mod sound;
 pub mod storage;
 mod storage_bus;
+#[cfg(any(test, feature = "ui"))]
+pub mod strip;
 pub mod telemetry;
 mod terminal;
 mod vfio;
@@ -270,21 +275,29 @@ impl Document {
             .find(|relation| relation.label == "Kernel object")
             .map(|relation| relation.target.as_path())
     }
-    pub fn summary(&self) -> String {
+    fn visual_summary(&self) -> Option<String> {
         if let Some(data) = &self.numa {
-            return data.summary.clone();
+            return Some(data.summary.clone());
         }
         if let Some(storage) = &self.storage {
-            return storage.summary();
-        }
-        if let Some(topology) = &self.topology {
-            return topology.summary.clone();
+            return Some(storage.summary());
         }
         if let Some(cpu) = &self.cpu {
-            return cpu.summary.clone();
+            return Some(cpu.summary.clone());
         }
-        if let Some(telemetry) = &self.telemetry {
-            return telemetry.summary.clone();
+        if let Some(telemetry) = &self.telemetry
+            && !telemetry.series.is_empty()
+        {
+            return Some(telemetry.summary.clone());
+        }
+        self.topology
+            .as_ref()
+            .map(|data| data.summary.clone())
+            .or_else(|| self.telemetry.as_ref().map(|data| data.summary.clone()))
+    }
+    pub fn summary(&self) -> String {
+        if let Some(summary) = self.visual_summary() {
+            return summary;
         }
         self.facts
             .iter()

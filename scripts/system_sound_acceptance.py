@@ -15,7 +15,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-sound-strips', ['a-card', 'b-playback', 'ALSA'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-card', 'b-playback', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-card')
     session.click(x + 32, y + 55)

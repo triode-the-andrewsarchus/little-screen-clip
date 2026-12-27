@@ -78,6 +78,17 @@ pub(super) fn series(
         alarm,
     }
 }
+fn sensor_label(document: &Document, root: &Path, channel: &str) -> String {
+    if let Some(label) = text(document, root, &format!("{channel}_label")) {
+        return label.to_owned();
+    }
+    named(document, root, &format!("{channel}_input"))
+        .and_then(|fact| fact.label.split(" · ").next())
+        .unwrap_or(channel)
+        .trim_end_matches("_input")
+        .to_owned()
+}
+
 pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
     let driver = named(document, root, "name")
         .and_then(|fact| fact.value.as_deref())
@@ -101,31 +112,16 @@ pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Se
         let Some(mut current) = current.or_else(|| alarm_point(document, root, &channel)) else {
             continue;
         };
-        let label = text(document, root, &format!("{channel}_label"))
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                named(document, root, &format!("{channel}_input"))
-                    .map(|fact| {
-                        fact.label
-                            .split(" · ")
-                            .next()
-                            .unwrap_or(&channel)
-                            .trim_end_matches("_input")
-                            .to_string()
-                    })
-                    .unwrap_or(channel.clone())
-            });
+        let label = sensor_label(document, root, &channel);
         let mut notes = Vec::new();
-        let mut alarm = false;
         if current.value.is_none() {
             notes.push(
                 "Unit/measurement unavailable or unverified; no normalized value is inferred"
                     .into(),
             );
         }
-        let (flags, reported_alarm) = channel_flags(document, root, &channel);
+        let (flags, alarm) = channel_flags(document, root, &channel);
         notes.extend(flags);
-        alarm |= reported_alarm;
         let mut markers = ["min", "max", "lcrit", "crit", "emergency"]
             .iter()
             .filter_map(|field| point(document, root, &format!("{channel}_{field}"), field))
@@ -156,7 +152,11 @@ pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Se
         }
         rows.push(row);
     }
-    let summary = format!("{driver} · {} observed channels", rows.len());
+    let summary = format!(
+        "{driver} · {} observed channel{}",
+        rows.len(),
+        if rows.len() == 1 { "" } else { "s" }
+    );
     ("Hardware sensors".into(), summary, rows)
 }
 fn nvme_limits(markers: &mut [Point], notes: &mut Vec<String>) {
@@ -504,15 +504,19 @@ fn brightness_range(
     }
 }
 
-pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let name = text(document, root, "name")
-        .map(str::to_string)
+fn device_name(document: &Document, root: &Path) -> String {
+    text(document, root, "name")
+        .map(str::to_owned)
         .unwrap_or_else(|| {
             root.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned()
-        });
+        })
+}
+
+pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
+    let name = device_name(document, root);
     let mut rows = Vec::new();
     for (field, label, max) in [
         (
@@ -647,14 +651,7 @@ pub(super) fn regulator(document: &Document, root: &Path) -> (String, String, Ve
 }
 
 pub(super) fn devfreq(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let name = text(document, root, "name")
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            root.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
+    let name = device_name(document, root);
     let governor = text(document, root, "governor").unwrap_or("governor unavailable");
     let summary = format!("{name} · {governor}");
     let mut rows = Vec::new();

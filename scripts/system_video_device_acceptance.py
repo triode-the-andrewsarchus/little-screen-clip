@@ -19,7 +19,7 @@ def fixtures(root, binary):
 
 def exercise(session, root):
     session.observe('01-media-strips', ['a-video', 'b-media', 'V4L2'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-video', 'b-media', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-video')
     session.click(x + 32, y + 55)

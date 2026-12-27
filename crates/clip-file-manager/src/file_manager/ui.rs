@@ -924,9 +924,13 @@ impl FileManager {
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_max_width(max_width);
+                        // The anchored area remembers its last height. Allow the scroll
+                        // viewport to grow when a report opens, then shrink to the content.
+                        let height =
+                            (ctx.content_rect().height() + bottom_offset - 32.0).clamp(0.0, 160.0);
                         egui::ScrollArea::vertical()
-                            .min_scrolled_height(0.0)
-                            .max_height(160.0)
+                            .min_scrolled_height(height)
+                            .max_height(height)
                             .show(ui, |ui| {
                                 self.pending_status_ui(
                                     ui,

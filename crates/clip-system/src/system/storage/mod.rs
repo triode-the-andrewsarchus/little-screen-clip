@@ -78,8 +78,13 @@ impl Storage {
             .as_ref()
             .map(|path| format!(" · {}", path.display()))
             .unwrap_or_default();
+        let partitions = match self.partitions.len() {
+            0 => String::new(),
+            1 => " · 1 observed partition".into(),
+            count => format!(" · {count} observed partitions"),
+        };
         format!(
-            "{} · {capacity}{backing}{}",
+            "{} · {capacity}{partitions}{backing}{}",
             self.class,
             if mounted.is_empty() {
                 String::new()

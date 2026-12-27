@@ -1,7 +1,7 @@
 use super::{
     Document, Relation,
     cache::{self, RefreshPolicy},
-    jobs,
+    details, jobs,
 };
 use crate::file_manager::preview_job::Task;
 use clip_ui::buttons::ButtonRole;
@@ -14,7 +14,9 @@ use std::{
 
 pub(in crate::file_manager) struct Inspector {
     pub document: Document,
-    history: Vec<(Document, Option<String>)>,
+    history: Vec<(Document, Option<String>, details::View)>,
+    view: details::View,
+    automatic: bool,
     pending: Option<Task<Result<Document, String>>>,
     browsing: Option<Task<Result<BrowserTarget, String>>>,
     browser_target: Option<BrowserTarget>,
@@ -83,8 +85,10 @@ impl Inspector {
     pub fn new(document: Document) -> Self {
         let error = document.last_error.clone();
         Self {
+            view: details::View::new(&document),
             document,
             history: Vec::new(),
+            automatic: false,
             pending: None,
             browsing: None,
             browser_target: None,
@@ -108,6 +112,7 @@ impl Inspector {
             self.console = Default::default();
         }
         self.browsing = None;
+        self.automatic = policy == RefreshPolicy::Inspector;
         let namespace = self.document.namespace.clone();
         self.pending = Some(
             Task::start(jobs(), Duration::from_secs(3), move |token| {
@@ -174,11 +179,17 @@ impl Inspector {
                 Ok(mut document) => {
                     document.inherit_retained_provenance(&self.document);
                     if document.path != self.document.path {
-                        self.history
-                            .push((self.document.clone(), self.error.clone()));
+                        self.view.comparison.interrupt();
+                        self.history.push((
+                            self.document.clone(),
+                            self.error.clone(),
+                            std::mem::replace(&mut self.view, details::View::new(&document)),
+                        ));
                         if self.history.len() > 64 {
                             self.history.remove(0);
                         }
+                    } else {
+                        self.view.comparison.refresh(&self.document, &document);
                     }
                     if !super::identity::same_interface(&self.document, &document)
                         || self.document.namespace != document.namespace
@@ -194,6 +205,7 @@ impl Inspector {
                     };
                 }
                 Err(error) => {
+                    self.view.comparison.interrupt();
                     self.error = Some(error);
                     self.next_delay = (self.next_delay * 2).min(Duration::from_secs(30));
                 }
@@ -207,7 +219,8 @@ impl Inspector {
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
-        if self.pending.is_none()
+        if !self.view.paused
+            && self.pending.is_none()
             && self.browsing.is_none()
             && self.browser_target.is_none()
             && self.refreshed.elapsed() >= self.next_delay
@@ -216,46 +229,112 @@ impl Inspector {
         }
         ctx.request_repaint_after(Duration::from_secs(1));
     }
-    fn header(&self, ui: &mut egui::Ui) {
-        let age = super::model::now_ms().saturating_sub(self.document.observed_ms) / 1000;
-        if let Some(status) = self
-            .document
-            .observation_status(Duration::from_secs(age), Duration::from_secs(2))
-        {
-            ui.label(format!("{status}; values may be stale."));
-        }
-        ui.label(super::super::display_path(&self.document.path));
-        ui.label(format!(
-            "Observed {} · {}s ago · read-only inspection",
-            chrono::DateTime::from_timestamp_millis(self.document.observed_ms as i64)
-                .map(|t| t
-                    .with_timezone(&chrono::Local)
-                    .format("%H:%M:%S")
-                    .to_string())
-                .unwrap_or_else(|| "at unknown time".into()),
-            age
-        ));
-        ui.label(format!(
-            "Namespace view: mount {}, PID {}, network {}, cgroup {} · object generation {} · {}",
-            fmt_ns_id(self.document.namespace.mount),
-            fmt_ns_id(self.document.namespace.pid),
-            fmt_ns_id(self.document.namespace.network),
-            fmt_ns_id(self.document.namespace.cgroup),
-            self.document.generation,
-            if super::events::available() {
-                "udev monitoring plus visible revalidation"
-            } else {
-                "udev unavailable; visible revalidation"
+    fn header(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let doc = &self.document;
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        let age = Duration::from_millis(super::model::now_ms().saturating_sub(doc.observed_ms));
+        let time = details::local_time(doc.observed_ms);
+        ui.horizontal_wrapped(|ui| {
+            let path = super::super::display_path(&doc.path);
+            if let Some(exact) = doc.path.to_str() {
+                details::copy(ui, exact, "Copy path", palette);
             }
-        ));
+            let space = ui.available_width();
+            let width = if space > 720.0 {
+                space - 425.0
+            } else {
+                (space - ui.spacing().item_spacing.x).max(1.0)
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 22.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    details::path_label(ui, &path, false);
+                },
+            );
+            if self.view.paused {
+                ui.colored_label(colors.warning, "Paused");
+            }
+            if let Some(status) = doc.observation_status(age, Duration::from_secs(2)) {
+                ui.colored_label(colors.warning, status);
+            } else if doc.has_retained_values() {
+                ui.colored_label(colors.warning, "Includes last values");
+            }
+            ui.colored_label(
+                colors.text_secondary,
+                format!("Read-only · {time} · {}s ago", age.as_secs()),
+            );
+            clip_ui::buttons::toggle(ui, &mut self.view.namespace, "Namespace view")
+                .on_hover_text("Mount, process, network and cgroup namespace IDs");
+        });
+        if self.view.namespace {
+            ui.label(format!(
+                "Mount {} · PID {} · network {} · cgroup {} · object generation {} · {}",
+                fmt_ns_id(doc.namespace.mount),
+                fmt_ns_id(doc.namespace.pid),
+                fmt_ns_id(doc.namespace.network),
+                fmt_ns_id(doc.namespace.cgroup),
+                doc.generation,
+                if super::events::available() {
+                    "udev monitoring plus visible revalidation"
+                } else {
+                    "udev unavailable, visible revalidation"
+                }
+            ));
+        }
     }
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        close: &mut bool,
-        palette: &little_clip_core::palette::AppPalette,
-    ) {
-        *close |= ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+
+    fn actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let narrow = ui.available_width() < 540.0;
+        if !self.history.is_empty()
+            && ui
+                .add(
+                    ButtonRole::Secondary
+                        .button(if narrow { "Back" } else { "Back in inspector" }, palette),
+                )
+                .clicked()
+        {
+            self.pending = None;
+            self.browsing = None;
+            self.console = Default::default();
+            (self.document, self.error, self.view) = self.history.pop().unwrap();
+            self.refreshed = std::time::Instant::now();
+            self.next_delay = Duration::from_secs(1);
+        }
+        if ui
+            .add(ButtonRole::Secondary.button("Refresh", palette))
+            .clicked()
+        {
+            self.request(self.document.path.clone(), RefreshPolicy::Manual);
+        }
+        let label = if self.view.paused { "Resume" } else { "Pause" };
+        if ui
+            .add(ButtonRole::Secondary.button(label, palette))
+            .on_hover_text("Pause or resume automatic refresh for this object")
+            .clicked()
+        {
+            self.view.paused = !self.view.paused;
+            if self.view.paused {
+                self.view.comparison.interrupt();
+            }
+            if self.view.paused && self.automatic {
+                self.pending = None;
+            }
+        }
+        let busy = self.pending.is_some() || self.browsing.is_some();
+        if busy {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("system-inspector-busy"),
+            busy,
+            "Refreshing system snapshot…",
+        );
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
         crate::shell::StudioShell::new(
             self.document.title.clone(),
             crate::icons::Icon::Info,
@@ -263,105 +342,56 @@ impl Inspector {
             close,
         )
         .with_session_title()
-        .render_header(ui, |ui| {
-            if ui
-                .add_enabled(
-                    !self.history.is_empty(),
-                    ButtonRole::Secondary.button("Back in inspector", palette),
-                )
-                .clicked()
-            {
-                self.pending = None;
-                self.browsing = None;
-                self.console = Default::default();
-                (self.document, self.error) = self.history.pop().unwrap();
-                self.refreshed = std::time::Instant::now();
-                self.next_delay = Duration::from_secs(1);
+        .render_header(ui, |ui| self.actions(ui, palette));
+        self.header(ui, palette);
+        let reset = self.view.controls(ui, &self.document, close);
+        super::trend::panel(ui, &mut self.view.comparison, palette);
+        ui.separator();
+        let split = self.view.overview()
+            && ui.available_width() >= 890.0
+            && !self.document.relations.is_empty();
+        let scroll = |name: &str| {
+            let area = egui::ScrollArea::vertical()
+                .id_salt((
+                    name,
+                    &self.document.path,
+                    self.document.identity.get(..3),
+                    self.view.scope,
+                ))
+                .auto_shrink([false, false]);
+            if reset {
+                area.vertical_scroll_offset(0.0)
+            } else {
+                area
             }
-            if ui
-                .add(ButtonRole::Secondary.button("Refresh", palette))
-                .clicked()
-            {
-                self.request(self.document.path.clone(), RefreshPolicy::Manual);
-            }
-            let busy = self.pending.is_some() || self.browsing.is_some();
-            if busy {
-                ui.ctx().request_repaint_after(Duration::from_millis(40));
-            }
-            clip_ui::ui_ext::loading_icon_slot(
-                ui,
-                ui.scope_id().with("system-inspector-busy"),
-                busy,
-                "Refreshing system snapshot…",
-            );
-        });
-        self.header(ui);
-        let action = egui::ScrollArea::vertical()
-            .id_salt((
-                "system-inspector-document",
-                &self.document.path,
-                self.document.generation,
-            ))
-            .show(ui, |ui| {
-                if let Some(error) = &self.error {
-                    let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-                    ui.horizontal_wrapped(|ui| {
-                        crate::icons::Icon::Alert.ui(
-                            ui,
-                            clip_ui::ui_ext::CONTROL_ICON_SIZE,
-                            colors.warning,
-                        );
-                        ui.colored_label(
-                            colors.warning,
-                            format!("Observation incomplete; available values retained: {error}"),
-                        );
-                    });
-                }
-                if let Some(data) = &self.document.telemetry {
-                    super::telemetry::inspector(
-                        ui,
-                        data,
-                        crate::ui_appearance::WorkbenchColors::from_palette(palette),
-                        palette,
-                    );
-                }
-                if let Some(cpu) = &self.document.cpu {
-                    super::cpu::inspector(
-                        ui,
-                        cpu,
-                        crate::ui_appearance::WorkbenchColors::from_palette(palette),
-                        palette,
-                    );
-                }
-                if let Some(storage) = &self.document.storage {
-                    super::storage::inspector(ui, storage, palette);
-                }
-                if let Some(data) = &self.document.numa {
-                    super::numa::inspector(
-                        ui,
-                        data,
-                        crate::ui_appearance::WorkbenchColors::from_palette(palette),
-                        palette,
-                    );
-                }
-                self.console.show(ui, &self.document, palette);
-                self.facts_ui(ui, palette);
-                if let Some(topology) = &self.document.topology {
-                    ui.heading(&topology.heading);
-                    ui.label(&topology.summary);
-                    ui.label(format!("Coverage: {}", topology.coverage));
-                    for node in &topology.nodes {
-                        let parent = node
-                            .parent
-                            .and_then(|index| topology.nodes.get(index))
-                            .map(|node| node.label.as_str())
-                            .unwrap_or("Root");
-                        ui.label(format!("{parent} → {}", node.label));
-                    }
-                }
+        };
+        let main = scroll("system-inspector-document");
+        let links = scroll("system-inspector-links");
+        let action = if split {
+            let size = ui.available_size();
+            let right = (size.x * 0.36).clamp(330.0, 470.0);
+            let left = size.x - right - 2.0 * ui.spacing().item_spacing.x - 2.0;
+            let column = egui::Layout::top_down(egui::Align::Min);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(egui::vec2(left, size.y), column, |ui| {
+                    ui.set_width(left);
+                    main.show(ui, |ui| self.contents(ui, palette));
+                });
+                ui.separator();
+                ui.allocate_ui_with_layout(egui::vec2(right, size.y), column, |ui| {
+                    ui.set_width(right);
+                    links.show(ui, |ui| self.relations_ui(ui, palette)).inner
+                })
+                .inner
+            })
+            .inner
+        } else {
+            main.show(ui, |ui| {
+                self.contents(ui, palette);
                 self.relations_ui(ui, palette)
             })
-            .inner;
+            .inner
+        };
         match action {
             Some(RelationAction::Inspect(relation)) => self.request_relation(
                 relation.target.clone(),
@@ -372,119 +402,218 @@ impl Inspector {
             None => {}
         }
     }
-    fn facts_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) {
-        egui::Grid::new("system-facts")
-            .min_col_width(0.0)
-            .max_col_width(
-                ((ui.available_width()
-                    - clip_ui::ui_ext::equal_button_width(ui, &["Copy value"], false)
-                    - 2. * ui.spacing().item_spacing.x)
-                    * 0.5)
-                    .max(24.),
-            )
-            .striped(true)
-            .show(ui, |ui| {
-                for fact in &self.document.facts {
-                    if fact.value.is_none() && fact.outcome == super::model::Outcome::Missing {
-                        continue;
-                    }
-                    ui.add(egui::Label::new(&fact.label).wrap());
-                    let display = match &fact.value {
-                        Some(value) if fact.retained => {
-                            format!("{value} · {} (last observation)", fact.outcome)
-                        }
-                        Some(value) => value.clone(),
-                        None => fact.outcome.to_string(),
-                    };
-                    ui.add(egui::Label::new(display).wrap())
-                        .on_hover_text(format!(
-                            "{}\n{} · {}\nObserved {}ms ago · generation {}{}",
-                            fact.source.display(),
-                            fact.origin,
-                            fact.outcome,
-                            super::model::now_ms().saturating_sub(fact.observed_ms),
-                            fact.observed_generation.map_or_else(
-                                || "unknown".into(),
-                                |generation| generation.to_string()
-                            ),
-                            fact.error
-                                .as_ref()
-                                .map_or(String::new(), |e| format!("\n{e}"))
-                        ));
-                    if let Some(value) = &fact.value {
-                        if ui
-                            .add(ButtonRole::Secondary.button("Copy value", palette).small())
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(value.clone());
-                        }
-                    } else {
-                        ui.label("");
-                    }
-                    ui.end_row();
+
+    fn contents(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        if let Some(error) = &self.error {
+            ui.colored_label(colors.warning, format!("Observation incomplete · {error}"));
+        }
+        let doc = &self.document;
+        let mut filter = String::new();
+        let count = self.view.facts(ui, doc, palette, |ui| {
+            ui.push_id(&doc.path, |ui| {
+                if let Some(guide) = doc.report_guide() {
+                    ui.colored_label(colors.text_secondary, guide);
+                } else if let Some(topic) = doc.proc_topic() {
+                    ui.heading(topic);
+                    ui.colored_label(
+                        colors.text_secondary,
+                        "Metadata only · contents were not read",
+                    );
                 }
+                if let Some(topology) = &doc.topology {
+                    if topology.retained {
+                        ui.colored_label(colors.warning, "Last observed topology");
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&topology.summary).strong().size(16.0),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&topology.summary);
+                }
+                super::overview::inspector(ui, doc, colors, &mut filter);
+                if let Some(data) = &doc.telemetry {
+                    super::telemetry::inspector(ui, data, colors, palette);
+                }
+                if let Some(cpu) = &doc.cpu {
+                    super::cpu::inspector(ui, cpu, colors, palette);
+                }
+                if let Some(storage) = &doc.storage {
+                    super::storage::inspector(ui, storage, palette);
+                }
+                if let Some(data) = &doc.numa {
+                    super::numa::inspector(ui, data, colors, palette);
+                }
+                self.console.show(ui, doc, palette);
             });
+        });
+        if !filter.is_empty() {
+            self.view.query = filter;
+        }
+        let related = self
+            .document
+            .relations
+            .iter()
+            .any(|r| self.view.relation(r));
+        let topology = self.view.show_topology() && doc.topology.is_some();
+        if count == 0 && !related && !topology {
+            ui.label(self.view.empty_message());
+        }
     }
     fn relations_ui(&self, ui: &mut egui::Ui, palette: &AppPalette) -> Option<RelationAction> {
-        if self.document.relations.is_empty() {
-            return None;
-        }
-        clip_ui::ui_ext::section_header(ui, "Related kernel objects", palette);
-        let plain = ui.input(|input| {
-            !input.modifiers.ctrl && !input.modifiers.shift && !input.modifiers.command
-        });
         let mut action = None;
-        for relation in &self.document.relations {
-            ui.horizontal(|ui| {
-                let response = ui
-                    .add_enabled_ui(relation.identity.is_some(), |ui| {
-                        ui.link(format!(
-                            "{} → {}",
-                            relation.label,
-                            super::super::display_path(&relation.target)
-                        ))
-                        .interact(egui::Sense::click_and_drag())
-                    })
-                    .inner;
-                if response.drag_started() {
-                    response.dnd_set_drag_payload(crate::file_manager::transfers::FileDrag {
-                        paths: vec![relation.target.clone()],
-                        copy_only: true,
-                        context: Default::default(),
-                    });
-                }
-                if response.clicked() && plain {
-                    action = Some(if relation.system {
-                        RelationAction::Inspect(relation.clone())
-                    } else {
-                        RelationAction::Browse(relation.clone())
-                    });
-                }
-                if relation.identity.is_none() {
-                    response
-                        .on_hover_text("Target identity is unavailable; refresh before navigating");
-                }
-                let label = if relation.directory {
-                    "Browse folder"
+        let mut presented = std::collections::BTreeSet::new();
+        if self.view.show_topology()
+            && let Some(topology) = &self.document.topology
+        {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            if !self.view.overview() {
+                ui.label(&topology.summary);
+            }
+            super::buses::inspector(ui, topology, colors, |ui, node| {
+                let relation = self
+                    .document
+                    .relations
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| r.label == node.label && r.target == node.path);
+                if let Some((index, relation)) = relation {
+                    presented.insert(index);
+                    if let Some(next) = relation_row(ui, relation, false, palette) {
+                        action = Some(next);
+                    }
                 } else {
-                    "Reveal in folder"
-                };
-                if ui
-                    .add_enabled(
-                        relation.identity.is_some() && relation.process_start.is_none(),
-                        ButtonRole::Secondary.button(label, palette),
-                    )
-                    .clicked()
-                    && plain
-                {
-                    action = Some(RelationAction::Browse(relation.clone()));
+                    ui.add(egui::Label::new(&node.label).wrap())
+                        .on_hover_text(super::super::display_path(&node.path));
                 }
             });
+        }
+        let mut remaining = self
+            .document
+            .relations
+            .iter()
+            .enumerate()
+            .filter(|(index, r)| !presented.contains(index) && self.view.relation(r))
+            .peekable();
+        if remaining.peek().is_some() {
+            clip_ui::ui_ext::section_header(ui, "Related kernel objects", palette);
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for (_, relation) in remaining.clone() {
+            *counts.entry(&relation.label).or_insert(0) += 1;
+        }
+        for (index, relation) in remaining {
+            let row = ui.push_id(("relation", index, &relation.target), |ui| {
+                relation_row(ui, relation, counts[&relation.label] > 1, palette)
+            });
+            if row.inner.is_some() {
+                action = row.inner;
+            }
         }
         action
     }
 }
 
+fn relation_link(
+    ui: &mut egui::Ui,
+    relation: &Relation,
+    repeated: bool,
+    button: f32,
+) -> egui::Response {
+    let width = ui.available_width();
+    let link_width = if width >= 315.0 && relation.process_start.is_none() {
+        width - button - 18.0
+    } else {
+        width
+    };
+    ui.allocate_ui_with_layout(
+        egui::vec2(link_width, 24.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(link_width);
+            let path = super::super::display_path(&relation.target);
+            let compact = width < 530.0;
+            let title = if !compact {
+                format!("{} → {path}", relation.label)
+            } else if repeated && let Some(name) = relation.target.file_name() {
+                format!(
+                    "{} · {}",
+                    relation.label,
+                    super::super::display_path(name.as_ref())
+                )
+            } else {
+                relation.label.clone()
+            };
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.style_mut().interaction.selectable_labels = false;
+            let link = ui
+                .add_enabled(relation.identity.is_some(), egui::Link::new(title))
+                .interact(egui::Sense::click_and_drag());
+            if compact {
+                details::path_label(ui, &path, true);
+            }
+            link
+        },
+    )
+    .inner
+}
+
+fn relation_row(
+    ui: &mut egui::Ui,
+    relation: &Relation,
+    repeated: bool,
+    palette: &AppPalette,
+) -> Option<RelationAction> {
+    let plain = ui.input(|i| !i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.command);
+    let label = if relation.directory {
+        "Browse folder"
+    } else {
+        "Reveal in folder"
+    };
+    let button =
+        clip_ui::ui_ext::equal_button_width(ui, &["Reveal in folder", "Browse folder"], false);
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        let response = relation_link(ui, relation, repeated, button);
+        if response.drag_started() && relation.identity.is_some() {
+            response.dnd_set_drag_payload(crate::file_manager::transfers::FileDrag {
+                paths: vec![relation.target.clone()],
+                copy_only: true,
+                context: Default::default(),
+            });
+        }
+        if response.clicked() && plain && relation.identity.is_some() {
+            action = Some(if relation.system {
+                RelationAction::Inspect(relation.clone())
+            } else {
+                RelationAction::Browse(relation.clone())
+            });
+        }
+        if relation.identity.is_none() {
+            response.on_disabled_hover_text(
+                "Target identity is unavailable. Refresh before navigating.",
+            );
+        }
+        // A process link rechecks the start tick. A plain folder navigation
+        // cannot provide this guarantee, so it is not offered here.
+        if relation.process_start.is_some() {
+            return;
+        }
+        let browse = ui.add_enabled(
+            relation.identity.is_some(),
+            ButtonRole::Secondary
+                .button(label, palette)
+                .small()
+                .min_size(egui::vec2(button, 24.0)),
+        );
+        if browse.clicked() && plain {
+            action = Some(RelationAction::Browse(relation.clone()));
+        }
+    });
+    action
+}
 fn fmt_ns_id(id: Option<u64>) -> String {
     id.map_or_else(|| "—".into(), |value| value.to_string())
 }
@@ -497,6 +626,24 @@ enum RelationAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use egui_kittest::{Harness, kittest::Queryable};
+    use little_clip_core::config::WorkbenchAppearance;
+
+    fn inspector_ui(
+        inspector: Inspector,
+        width: f32,
+        theme: WorkbenchAppearance,
+    ) -> Harness<'static, (Inspector, bool)> {
+        let palette = crate::ui_appearance::palette(theme);
+        Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(egui::vec2(width, 860.0))
+            .build_ui_state(
+                move |ui, (viewer, close)| viewer.ui(ui, close, &palette),
+                (inspector, false),
+            )
+    }
 
     #[test]
     fn failed_browser_handoff_keeps_the_console_capture_visible() {
@@ -522,19 +669,14 @@ mod tests {
         }
         assert!(inspector.error.is_some());
         assert!(inspector.take_browser_target().is_none());
-        let output = clip_ui::test_support::run_frame(&context, Default::default(), |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    inspector
-                        .console
-                        .show(ui, &inspector.document, &AppPalette::default());
-                })
-            });
-        });
-        assert!(output.shapes.iter().any(|shape| matches!(
-            &shape.shape,
-            egui::Shape::Text(text) if text.galley.text() == capture
-        )));
+        let mut harness = inspector_ui(inspector, 1024.0, WorkbenchAppearance::Dark);
+        harness.run();
+        harness.get_by_label(capture);
+        harness.get_by_label("Clear snapshot").click();
+        harness.run();
+        assert!(harness.query_by_label(capture).is_none());
+        assert!(harness.query_by_label("Clear snapshot").is_none());
+        harness.get_by_label("Capture console snapshot");
     }
 
     #[test]
@@ -570,63 +712,39 @@ mod tests {
         let mut document = super::super::test_interface(&path).unwrap();
         document.relations = vec![Relation::new("Drag reference", path.clone())];
         let inspector = Inspector::new(document);
-        let context = egui::Context::default();
-        let mut action = None;
-        let mut frame = |events| {
-            clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    events,
-                    ..Default::default()
+        let mut harness = Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(egui::vec2(680.0, 400.0))
+            .build_ui_state(
+                move |ui, action| {
+                    if let Some(next) = inspector.relations_ui(ui, &AppPalette::default()) {
+                        *action = Some(next);
+                    }
                 },
-                |ctx| {
-                    ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            action = inspector.relations_ui(ui, &AppPalette::default());
-                        })
-                    });
-                },
-            )
-        };
-        let first = frame(vec![]);
-        let position = first
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::epaint::Shape::Text(text)
-                    if text.galley.text().starts_with("Drag reference") =>
-                {
-                    Some(text.pos + text.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .expect("relationship link");
-        frame(vec![
-            egui::Event::PointerMoved(position),
-            egui::Event::PointerButton {
-                pos: position,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ]);
+                None,
+            );
+        harness.run();
+        let position = harness
+            .get_by_label_contains("Drag reference")
+            .rect()
+            .center();
+        harness.hover_at(position);
+        harness.drag_at(position);
+        harness.step();
         let dragged = position + egui::vec2(40.0, 0.0);
-        frame(vec![egui::Event::PointerMoved(dragged)]);
+        harness.hover_at(dragged);
+        harness.step();
         let payload =
-            egui::DragAndDrop::payload::<crate::file_manager::transfers::FileDrag>(&context)
+            egui::DragAndDrop::payload::<crate::file_manager::transfers::FileDrag>(&harness.ctx)
                 .expect("dragged relationship reference");
         assert_eq!(payload.paths, vec![path]);
         assert!(
             payload.copy_only,
             "inspector references must never advertise a move"
         );
-        frame(vec![egui::Event::PointerButton {
-            pos: dragged,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }]);
-        assert!(action.is_none(), "drag release must not navigate");
+        harness.drop_at(dragged);
+        harness.run();
+        assert!(harness.state().is_none(), "drag release must not navigate");
     }
 
     #[test]
@@ -680,55 +798,19 @@ mod tests {
             current.last_error = Some("Different object's error".into());
             let mut inspector = Inspector::new(current);
             inspector.next_delay = Duration::from_secs(30);
+            let mut view = details::View::default();
+            view.paused = true;
+            view.scope = details::Scope::Gaps;
             inspector
                 .history
-                .push((previous.clone(), previous_error.clone()));
-            let context = egui::Context::default();
-            let palette =
-                crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
-            let mut close = false;
-            let first =
-                clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |ctx| {
-                    ctx.root_ui(|ui| {
-                        egui::CentralPanel::default()
-                            .show(ui, |ui| inspector.ui(ui, &mut close, &palette))
-                    });
-                });
-            let position = first
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Text(text)
-                        if text.galley.text() == "Back in inspector" =>
-                    {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
-                .expect("rendered inspector Back button");
-            for pressed in [true, false] {
-                let _ = clip_ui::test_support::run_frame(
-                    &context,
-                    egui::RawInput {
-                        events: vec![
-                            egui::Event::PointerMoved(position),
-                            egui::Event::PointerButton {
-                                pos: position,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: egui::Modifiers::NONE,
-                            },
-                        ],
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        ctx.root_ui(|ui| {
-                            egui::CentralPanel::default()
-                                .show(ui, |ui| inspector.ui(ui, &mut close, &palette))
-                        });
-                    },
-                );
-            }
+                .push((previous.clone(), previous_error.clone(), view));
+            let mut harness = inspector_ui(inspector, 1120.0, WorkbenchAppearance::Dark);
+            harness.run();
+            harness.get_by_label("Back in inspector").click();
+            harness.run();
+            let (inspector, close) = harness.state_mut();
+            assert!(inspector.view.paused);
+            assert_eq!(inspector.view.scope, details::Scope::Gaps);
             assert_eq!(inspector.document.path, previous.path);
             assert_eq!(inspector.error, previous_error);
             assert_eq!(inspector.document.generation, 41);
@@ -739,7 +821,167 @@ mod tests {
             assert_eq!(inspector.next_delay, Duration::from_secs(1));
             assert!(inspector.pending.is_none());
             assert!(inspector.take_browser_target().is_none());
-            assert!(!close);
+            assert!(!*close);
         }
+    }
+
+    #[test]
+    fn narrow_inspector_search_reveals_raw_matches_and_escape_first_clears_the_filter() {
+        let mut doc = super::super::retained_provenance_fixture();
+        let mut field =
+            super::super::model::Fact::text("Polarity", "Active low", "/fixture/polarity".into());
+        field.raw = Some("ACTIVE_LOW".into());
+        doc.facts.push(field);
+        doc.relations.clear();
+        let mut harness = inspector_ui(Inspector::new(doc), 430.0, WorkbenchAppearance::Light);
+        harness.run();
+        let pause = harness.get_by_label("Pause");
+        assert!(pause.rect().right() <= 430.0);
+        pause.click();
+        harness.run();
+        assert!(harness.state().0.view.paused);
+        harness.get_by_label("Terminal");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        harness.step();
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::Text("active_low".into()));
+        harness.run();
+        harness.get_by_label("Polarity");
+        harness.get_by_label_contains("Raw  ACTIVE_LOW");
+        assert!(harness.query_by_label("Terminal").is_none());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().1);
+        harness.get_by_label("Terminal");
+        harness.get_by_label("Resume");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.state().1);
+    }
+
+    #[test]
+    fn repeated_links_distinguish_their_targets_and_inventories_expand_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.relations = ["sensor-one", "sensor-two"]
+            .map(|name| {
+                let path = root.path().join(name);
+                std::fs::create_dir(&path).unwrap();
+                Relation::new("Child device", path)
+            })
+            .to_vec();
+        doc.facts = vec![super::super::model::Fact::text(
+            "Features",
+            "first\nsecond\nthird\nfourth",
+            doc.path.clone(),
+        )];
+        doc.interface_directory = true;
+        let mut harness = inspector_ui(Inspector::new(doc), 1050.0, WorkbenchAppearance::Dark);
+        harness.run();
+        for name in ["sensor-one", "sensor-two"] {
+            harness.get_by_label(&format!("Child device · {name}"));
+        }
+        harness.get_by_label("Show all").click();
+        harness.run();
+        harness.get_by_label("Show less").click();
+        harness.run();
+        harness.get_by_label("Show all");
+    }
+
+    #[test]
+    fn selecting_a_reading_opens_its_fields_and_escape_returns_to_the_overview() {
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.path = "/proc/42".into();
+        doc.interface_directory = true;
+        for (key, value) in [("Process state", "Sleeping (S)"), ("Threads", "4")] {
+            doc.facts.push(super::super::model::Fact::text(
+                key,
+                value,
+                doc.path.join("stat"),
+            ));
+        }
+        doc.relations.clear();
+        let mut harness = inspector_ui(Inspector::new(doc), 630.0, WorkbenchAppearance::Dark);
+        harness.run();
+        harness.get_by_label("Inspect State · Sleeping (S)").click();
+        harness.run();
+        assert_eq!(harness.state().0.view.query, "Process state");
+        assert!(harness.query_by_label("Terminal").is_none());
+        harness.get_by_label("Process state");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        harness.get_by_label("Terminal");
+        assert!(!harness.state().1);
+    }
+
+    #[test]
+    fn changes_show_the_reference_and_latest_values_until_the_reference_is_reset() {
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.facts[0].observed_generation = Some(doc.generation);
+        let mut inspector = Inspector::new(doc.clone());
+        inspector.document.facts[0].value = Some("PID 51".into());
+        inspector.view.comparison.refresh(&doc, &inspector.document);
+        inspector.view.paused = true;
+        let mut harness = inspector_ui(inspector, 470.0, WorkbenchAppearance::Light);
+        harness.run();
+        harness.get_by_label("Changes 1").click();
+        harness.run();
+        harness.get_by_label("Earlier");
+        harness.get_by_label("PID 42");
+        harness.get_by_label("Now");
+        harness.get_by_label("PID 51");
+        harness.get_by_label("Compare from now").click();
+        harness.run();
+        harness.get_by_label("Changes 0");
+        assert!(harness.query_by_label("PID 42").is_none());
+        harness.get_by_label("Resume");
+    }
+
+    #[test]
+    fn folding_an_inventory_preserves_the_complete_copy_and_gap_status() {
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.facts[0].retained = true;
+        let all = "first\nsecond\nthird\nfourth\nlast";
+        doc.facts.push(super::super::model::Fact::text(
+            "Ranges",
+            all,
+            "/fixture/ranges".into(),
+        ));
+        doc.facts.push(super::super::model::Fact::failure(
+            "Optional",
+            "/fixture/optional".into(),
+            std::io::ErrorKind::NotFound.into(),
+        ));
+        doc.relations.clear();
+        let mut harness = inspector_ui(Inspector::new(doc), 1050.0, WorkbenchAppearance::Dark);
+        harness.run();
+        harness.get_by_label("Show all").click();
+        harness.run();
+        harness.get_by_label("Show less").click();
+        harness.run();
+        harness.get_by_label("Show all");
+        harness
+            .get_all_by_label("Copy value")
+            .find(|button| {
+                let row = harness.get_by_label("Ranges");
+                (button.rect().center().y - row.rect().center().y).abs() < 10.0
+            })
+            .expect("copy on folded row")
+            .click();
+        let mut copied = String::new();
+        for _ in 0..4 {
+            harness.step();
+            copied.push_str(clip_ui::test_support::copied_text(
+                &harness.output().platform_output,
+            ));
+        }
+        assert_eq!(copied, all);
+        harness.get_by_label("Gaps 2").click();
+        harness.run();
+        harness.get_by_label("Optional");
+        harness.get_by_label("Terminal");
+        assert!(harness.query_by_label("Ranges").is_none());
     }
 }

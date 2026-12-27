@@ -39,7 +39,7 @@ def inspect(session, observation, name):
 
 def exercise(session, root):
     session.observe('01-sensor-strips', ['a-sensors', 'b-board'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-sensors', 'b-board', 'c-cooling', 'd-reading'])
     inspect(session, '02-mixed-folder', 'a-sensors')
     session.observe('03-sensor-inspector', ['Measurements and limits', 'Input', 'Display span'])

@@ -15,11 +15,14 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-registration-maps', ['a-adapter', 'b-client', 'kernel registrations'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-adapter', 'b-client', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-adapter')
     session.click(x + 32, y + 55)
-    session.observe('03-adapter-inspector', ['Registered bus number', 'Registered device name', 'Adapter/controller parent'])
+    session.observe('03-adapter-inspector', ['Registered bus number', 'Registered device name', 'Registered bus devices'])
+    session.filter_inspector('controller parent')
+    session.observe('03a-controller', ['Adapter/controller parent'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-folder-return', ['a-adapter', 'b-client'])
     x, y = session.word('04-folder-return', 'b-client')

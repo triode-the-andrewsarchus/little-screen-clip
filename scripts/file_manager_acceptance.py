@@ -96,6 +96,17 @@ class Session:
         private.run_checked([str(self.pointer), "click", *map(str, self.logical_size), str(x), str(y)], env=self.env)
         time.sleep(delay)
 
+    def hide_shelf(self):
+        """Make room for the mixed listing in a fresh, private Files session."""
+        shot = self.observations[-1]["name"]
+        # The highlighted toolbar text can be absent from sparse OCR.
+        self.click(*(self.word(shot, "Shelf", required=False) or (642, 144)))
+
+    def filter_inspector(self, query):
+        self.key("f", "ctrl")
+        self.key("a", "ctrl")
+        private.run_checked(["wtype", query], env=self.env)
+
     def scroll(self, x, y, amount, *, horizontal=False):
         private.run_checked([str(self.pointer), "hscroll" if horizontal else "scroll", *map(str, self.logical_size), str(x), str(y), str(amount)], env=self.env)
         time.sleep(0.2)

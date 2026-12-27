@@ -7,7 +7,7 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-namespace-strip', ['a-namespace.png', 'Namespace handle'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-namespace-strip', 'a-namespace.png')
     session.click(x + 32, y + 55)
     session.observe('02-namespace-inspector', ['Namespace handle', 'Namespace descriptor', 'Namespace inode'])

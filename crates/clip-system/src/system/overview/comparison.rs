@@ -1,0 +1,336 @@
+//! A single, in-memory reference point for an open inspector. Partial refreshes
+//! can contribute good fields, but never turn missing observations into changes.
+use super::{Document, Fact, Outcome, Section, Value};
+use crate::system::identity;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+};
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct Field {
+    pub source: PathBuf,
+    origin: String,
+    pub label: String,
+}
+
+impl From<&Fact> for Field {
+    fn from(fact: &Fact) -> Self {
+        Self {
+            source: fact.source.clone(),
+            origin: fact.origin.clone(),
+            label: fact.label.clone(),
+        }
+    }
+}
+
+/// Retain just one chosen series, never a history of whole observations.
+pub struct Trend {
+    pub field: Field,
+    pub samples: VecDeque<Sample>,
+    pub unavailable: bool,
+    unit: Option<String>,
+    interrupted: bool,
+}
+
+pub struct Sample {
+    pub time: u64,
+    pub value: f64,
+    pub display: String,
+    pub gap_before: bool,
+}
+
+/// Preserve the distinction between integral counters and scaled measurements.
+/// Integers outside the consecutive range of f64 would lose small changes.
+fn numeric(fact: &Fact) -> Option<(f64, Option<&str>)> {
+    match fact.semantic.as_ref()? {
+        Value::Integer(n) if n.unsigned_abs() <= 1 << 53 => Some((*n as f64, None)),
+        Value::Measurement { value, unit } if value.is_finite() => Some((*value, Some(unit))),
+        _ => None,
+    }
+}
+
+impl Trend {
+    fn observe(&mut self, next: Option<&Fact>) {
+        let point = next.and_then(|fact| {
+            let (value, unit) = numeric(fact)?;
+            (unit == self.unit.as_deref()).then_some((fact, value))
+        });
+        let Some((fact, value)) = point else {
+            self.unavailable = true;
+            self.interrupted = true;
+            return;
+        };
+        if let Some(last) = self.samples.back() {
+            if fact.observed_ms == last.time {
+                return;
+            }
+            if fact.observed_ms < last.time {
+                // A wall-clock adjustment invalidates the horizontal scale.
+                self.samples.clear();
+            }
+        }
+        if self.samples.len() == 60 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(Sample {
+            time: fact.observed_ms,
+            value,
+            display: fact.display_value().to_owned(),
+            gap_before: std::mem::take(&mut self.interrupted),
+        });
+        self.unavailable = false;
+    }
+}
+
+#[derive(Default)]
+pub struct Comparison {
+    baseline: BTreeMap<Field, String>,
+    pub since_ms: Option<u64>,
+    pub compared: usize,
+    /// Earlier display values keyed by their row in the *current* document.
+    pub earlier: BTreeMap<usize, String>,
+    /// Only unambiguous numeric readings in the current document are eligible.
+    pub numeric_rows: Vec<usize>,
+    pub trend: Option<Trend>,
+}
+
+fn readings(doc: &Document) -> BTreeMap<Field, (usize, &str)> {
+    let mut fields = BTreeMap::new();
+    for (index, fact) in doc.facts.iter().enumerate() {
+        if fact.retained
+            || fact.outcome != Outcome::Observed
+            || fact.observed_generation != Some(doc.generation)
+            || matches!(fact.section(), Section::Notes | Section::Processes)
+        {
+            continue;
+        }
+        if let Some(value) = fact.value.as_deref() {
+            let key = Field::from(fact);
+            // Two observations of the same field cannot be paired reliably.
+            fields
+                .entry(key)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some((index, value)));
+        }
+    }
+    fields
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
+}
+
+impl Comparison {
+    pub fn start(doc: &Document) -> Self {
+        if doc.generation == 0 || !doc.namespace.known() || doc.observation_context().is_none() {
+            return Self::default();
+        }
+        let fields = readings(doc);
+        let numeric_rows = numeric_rows(doc, &fields);
+        let baseline = fields
+            .into_iter()
+            .map(|(key, (_, value))| (key, value.to_owned()))
+            .collect();
+        Self {
+            baseline,
+            numeric_rows,
+            since_ms: Some(doc.observed_ms),
+            ..Self::default()
+        }
+    }
+
+    pub fn reset_reference(&mut self, doc: &Document) {
+        let trend = self.trend.take();
+        *self = Self::start(doc);
+        self.trend = trend;
+    }
+
+    pub fn track(&mut self, doc: &Document, index: usize) {
+        if !self.numeric_rows.contains(&index) {
+            return;
+        }
+        let Some(fact) = doc.facts.get(index) else {
+            return;
+        };
+        let Some((_, unit)) = numeric(fact) else {
+            return;
+        };
+        let mut trend = Trend {
+            field: Field::from(fact),
+            samples: VecDeque::new(),
+            unit: unit.map(str::to_owned),
+            unavailable: false,
+            interrupted: false,
+        };
+        trend.observe(Some(fact));
+        self.trend = Some(trend);
+    }
+
+    /// A pause or navigation is a break, even if the next value is unchanged.
+    pub fn interrupt(&mut self) {
+        if let Some(trend) = &mut self.trend {
+            trend.interrupted = true;
+        }
+    }
+
+    pub fn refresh(&mut self, previous: &Document, current: &Document) {
+        if self.baseline.is_empty()
+            || previous.path != current.path
+            || previous.generation != current.generation
+            || !identity::same_interface(previous, current)
+            || !identity::same_observation(previous, current)
+            || previous.observed_raw("Process start tick")
+                != current.observed_raw("Process start tick")
+        {
+            *self = Self::start(current);
+            return;
+        }
+        self.earlier.clear();
+        self.compared = 0;
+        let fields = readings(current);
+        self.numeric_rows = numeric_rows(current, &fields);
+        if let Some(trend) = &mut self.trend {
+            let next = fields
+                .get(&trend.field)
+                .map(|(index, _)| &current.facts[*index]);
+            trend.observe(next);
+        }
+        for (key, (index, value)) in fields {
+            if let Some(old) = self.baseline.get(&key) {
+                self.compared += 1;
+                if old != value {
+                    self.earlier.insert(index, old.clone());
+                }
+            }
+        }
+    }
+}
+
+fn numeric_rows(doc: &Document, fields: &BTreeMap<Field, (usize, &str)>) -> Vec<usize> {
+    let mut rows: Vec<_> = fields
+        .values()
+        .map(|(i, _)| *i)
+        .filter(|&i| numeric(&doc.facts[i]).is_some())
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::{model::Fact, retained_provenance_fixture};
+
+    #[test]
+    fn compares_by_source_and_label_across_reordering_and_excludes_gaps_and_duplicates() {
+        let mut doc = retained_provenance_fixture();
+        doc.facts = ["Available RAM", "Free RAM", "Total RAM", "Dirty pages"]
+            .map(|label| Fact::text(label, "2 KiB", "/proc/meminfo".into()))
+            .to_vec();
+        doc.stamp_fact_generations();
+        let mut comparison = Comparison::start(&doc);
+        let mut next = doc.clone();
+        next.facts.reverse();
+        for fact in &mut next.facts {
+            fact.value = Some("1 KiB".into());
+        }
+        next.facts[0].retained = true;
+        next.facts[1].outcome = Outcome::PermissionDenied;
+        next.facts.push(next.facts[2].clone());
+        comparison.refresh(&doc, &next);
+        assert_eq!(comparison.compared, 1);
+        assert_eq!(comparison.earlier, BTreeMap::from([(3, "2 KiB".into())]));
+        comparison.refresh(&next, &doc);
+        assert!(comparison.earlier.is_empty());
+        assert_eq!(comparison.compared, 4);
+    }
+
+    #[test]
+    fn tracking_is_bounded_and_interruptions_do_not_join_unrelated_samples() {
+        let mut doc = retained_provenance_fixture();
+        let mut sensor = Fact::text("Sensor", "12 °C", "/sys/example/temp".into());
+        sensor.semantic = Some(Value::Measurement {
+            value: 12.0,
+            unit: "°C".into(),
+        });
+        sensor.observed_ms = 1_000;
+        doc.facts = vec![
+            sensor,
+            Fact::text("Label", "12", "/sys/example/name".into()),
+        ];
+        doc.stamp_fact_generations();
+        let mut reference = Comparison::start(&doc);
+        assert_eq!(reference.numeric_rows, [0]);
+        reference.track(&doc, 0);
+        let mut next = doc.clone();
+        next.facts.swap(0, 1);
+        // Replayed cached values must not add points.
+        reference.refresh(&doc, &next);
+        assert_eq!(reference.trend.as_ref().unwrap().samples.len(), 1);
+        next.facts[1].retained = true;
+        next.facts[1].observed_ms = 2_000;
+        reference.refresh(&doc, &next);
+        assert!(reference.trend.as_ref().unwrap().unavailable);
+        next.facts[1].retained = false;
+        next.facts[1].semantic = Some(Value::Measurement {
+            value: 11.0,
+            unit: "V".into(),
+        });
+        reference.refresh(&doc, &next);
+        assert!(reference.trend.as_ref().unwrap().unavailable);
+        next.facts[1].semantic = Some(Value::Measurement {
+            value: 11.0,
+            unit: "°C".into(),
+        });
+        reference.refresh(&doc, &next);
+        reference.reset_reference(&next);
+        assert!(reference.trend.as_ref().unwrap().samples[1].gap_before);
+        for i in 3..=62 {
+            next.facts[1].observed_ms = i * 1_000;
+            reference.refresh(&doc, &next);
+        }
+        let samples = &reference.trend.as_ref().unwrap().samples;
+        assert_eq!(samples.len(), 60);
+        assert_eq!(samples[0].time, 3_000);
+        assert!(!samples[1].gap_before);
+        reference.interrupt();
+        next.facts[1].observed_ms += 9_000;
+        reference.refresh(&doc, &next);
+        assert!(
+            reference
+                .trend
+                .as_ref()
+                .unwrap()
+                .samples
+                .back()
+                .unwrap()
+                .gap_before
+        );
+        next.generation += 1;
+        reference.refresh(&doc, &next);
+        assert!(reference.trend.is_none());
+    }
+
+    #[test]
+    fn a_changed_lifetime_or_unknown_namespace_restarts_the_comparison() {
+        let mut doc = retained_provenance_fixture();
+        doc.facts = vec![Fact::text(
+            "Process start tick",
+            "90",
+            "/proc/42/stat".into(),
+        )];
+        doc.stamp_fact_generations();
+        let mut next = doc.clone();
+        let mut comparison = Comparison::start(&doc);
+        next.facts[0].raw = Some("91".into());
+        next.facts[0].value = Some("91".into());
+        next.observed_ms += 50;
+        comparison.refresh(&doc, &next);
+        assert_eq!(comparison.since_ms, Some(next.observed_ms));
+        assert_eq!(comparison.compared, 0);
+        next.namespace.pid = None;
+        comparison.refresh(&doc, &next);
+        assert!(comparison.since_ms.is_none());
+        assert!(comparison.earlier.is_empty());
+    }
+}

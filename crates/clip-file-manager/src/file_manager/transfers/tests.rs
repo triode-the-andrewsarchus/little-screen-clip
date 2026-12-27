@@ -878,3 +878,43 @@ fn cancellation_after_copy_effects_preserves_delayed_mutation_completion() {
         b"copied before cancellation"
     );
 }
+
+#[test]
+fn a_refused_system_reference_is_readable_below_the_report_heading() {
+    use crate::ui_appearance::WorkbenchColors;
+    use egui_kittest::{Harness, kittest::Queryable};
+    use little_clip_core::palette::AppPalette;
+    let mut transfers = Transfers::default();
+    transfers.reports.push_front(Report {
+        title: "Copy".into(),
+        completed: vec!["ordinary".into()],
+        ..Report::default()
+    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(370.0, 310.0))
+        .build_ui_state(
+            |ui, transfers| {
+                let palette = AppPalette::default();
+                transfers.status(ui, WorkbenchColors::from_palette(&palette), &palette);
+            },
+            transfers,
+        );
+    harness.run();
+    harness.state_mut().reports.push_front(Report {
+        title: "Copy".into(),
+        failed: vec![(
+            "Safety admission".into(),
+            format!("{} is inspection-only", "/sys/devices/".repeat(6)),
+        )],
+        ..Report::default()
+    });
+    harness.run();
+    let heading = harness.get_by_label_contains("1 failed").rect();
+    let message = harness.get_by_label_contains("inspection-only").rect();
+    assert!(message.top() >= heading.bottom(), "{heading:?} {message:?}");
+    assert!(
+        message.left() >= 0.0 && message.right() <= 370.0,
+        "{message:?}"
+    );
+}

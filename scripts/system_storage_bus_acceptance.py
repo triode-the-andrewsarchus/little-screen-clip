@@ -16,7 +16,7 @@ def fixtures(root):
 
 def exercise(session,root):
     session.observe('01-storage-bus-strips',['a-host','b-port','SCSI','ATA'])
-    session.click(848,201)
+    session.hide_shelf()
     session.observe('02-mixed-folder',['a-host','b-port','c-link','notes.txt'])
     x,y=session.word('02-mixed-folder','a-host')
     session.click(x+32,y+55)

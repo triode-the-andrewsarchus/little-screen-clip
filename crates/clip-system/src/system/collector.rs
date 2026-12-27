@@ -336,7 +336,10 @@ impl Reads {
 }
 pub(super) fn kernel_file(path: &Path, filesystem: Filesystem) -> io::Result<File> {
     let pinned = kernel_interface::pin(path, true)?;
-    if kernel_interface::classify_handle(&pinned)? != (Kind::Kernel { filesystem })
+    open_kernel_attribute(&pinned, filesystem)
+}
+pub(super) fn open_kernel_attribute(pinned: &File, filesystem: Filesystem) -> io::Result<File> {
+    if kernel_interface::classify_handle(pinned)? != (Kind::Kernel { filesystem })
         || !pinned.metadata()?.is_file()
     {
         return Err(io::Error::new(
@@ -360,18 +363,36 @@ fn scoped_collect(
     {
         return false;
     }
-    type ScopedCollector = fn(&mut Document, &Path, &mut Reads, &mut dyn FnMut(&Document)) -> bool;
-    let scoped: [ScopedCollector; 2] = [super::directories::collect, super::btrfs::collect];
-    scoped
-        .into_iter()
-        .any(|collect| collect(document, sys, reads, checkpoint))
+    super::directories::collect(document, sys, reads, checkpoint)
+        || super::btrfs::collect(document, sys, reads, checkpoint)
 }
+fn unknown_attribute(document: &mut Document) {
+    let mut fact = Fact::text(
+        "Attribute policy",
+        "Unknown attribute; content not read",
+        document.path.clone(),
+    );
+    fact.outcome = Outcome::NotRequested;
+    document.facts.insert(0, fact);
+}
+
 pub(super) fn attributes(
     document: &mut Document,
     sys: &Path,
     checkpoint: &mut dyn FnMut(&Document),
     previous: Option<&Document>,
 ) {
+    if document.kind
+        == (Kind::Kernel {
+            filesystem: Filesystem::Proc,
+        })
+    {
+        if !super::proc_reports::collect(document) && !document.interface_directory {
+            unknown_attribute(document);
+        }
+        checkpoint(document);
+        return;
+    }
     let context = Context::discover(sys);
     let mut reads = Reads::new();
     reads.seed_stable(previous, sys, &context);
@@ -415,33 +436,7 @@ pub(super) fn attributes(
         return;
     }
     if let Some(name) = requested {
-        if let Some(mut rule) = attributes::rule(&context, &name) {
-            super::telemetry::seed(document, sys, &context);
-            checkpoint(document);
-            sensor_metadata(&context, sys, &mut rule, &mut reads);
-            let fact = reads.fact(sys, &rule);
-            let cpu_mask = context.family == Family::Cpu
-                && matches!(fact.semantic, Some(super::model::Value::CpuList(_)));
-            document.facts.insert(0, fact);
-            if cpu_mask {
-                super::cpu::collect(
-                    document,
-                    sys,
-                    Path::new(super::cpu::ROOT),
-                    &mut reads,
-                    checkpoint,
-                );
-            }
-            collect_shared_context(document, sys, &context, &mut reads, checkpoint);
-        } else {
-            let mut fact = Fact::text(
-                "Attribute policy",
-                "Unknown attribute; content not read",
-                document.path.clone(),
-            );
-            fact.outcome = Outcome::NotRequested;
-            document.facts.insert(0, fact);
-        }
+        single_attribute(document, sys, &context, &name, &mut reads, checkpoint);
     } else {
         super::telemetry::seed(document, sys, &context);
         collect_directory(document, sys, &context, &mut reads, checkpoint);
@@ -484,6 +479,37 @@ pub(super) fn attributes(
     }
     checkpoint(document);
 }
+fn single_attribute(
+    document: &mut Document,
+    sys: &Path,
+    context: &Context,
+    name: &str,
+    reads: &mut Reads,
+    checkpoint: &mut dyn FnMut(&Document),
+) {
+    if let Some(mut rule) = attributes::rule(context, name) {
+        super::telemetry::seed(document, sys, context);
+        checkpoint(document);
+        sensor_metadata(context, sys, &mut rule, reads);
+        let fact = reads.fact(sys, &rule);
+        let cpu_mask = context.family == Family::Cpu
+            && matches!(fact.semantic, Some(super::model::Value::CpuList(_)));
+        document.facts.insert(0, fact);
+        if cpu_mask {
+            super::cpu::collect(
+                document,
+                sys,
+                Path::new(super::cpu::ROOT),
+                reads,
+                checkpoint,
+            );
+        }
+        collect_shared_context(document, sys, context, reads, checkpoint);
+    } else {
+        unknown_attribute(document);
+    }
+}
+
 // Directory and explicitly allowed attribute previews share the same semantic context.
 fn collect_shared_context(
     document: &mut Document,

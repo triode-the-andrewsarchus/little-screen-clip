@@ -450,10 +450,14 @@ fn describe_interface(
     stat: &std::fs::Metadata,
     context_error: Option<std::io::Error>,
 ) {
+    let access = match document.kind {
+        Kind::Character { .. } | Kind::Block { .. } => "Unverified; no device opened",
+        _ => "Mode bits alone do not establish effective access",
+    };
     for (label, value) in [
         ("Permissions", format!("{:04o}", stat.mode() & 0o7777)),
         ("Owner", format!("{}:{}", stat.uid(), stat.gid())),
-        ("Access", "Unverified; no device opened".into()),
+        ("Access", access.into()),
     ] {
         let mut fact = Fact::text(label, value, document.path.clone());
         fact.interface = true;
@@ -608,6 +612,23 @@ fn discover_relationships(document: &mut Document, sys: &Path) {
         document
             .relations
             .push(Relation::new("Kernel object", sys.clone()));
+        // A procfs directory named "driver" is a report index, never a device binding.
+        if matches!(
+            document.kind,
+            Kind::Kernel {
+                filesystem: kernel_interface::Filesystem::Proc
+            }
+        ) {
+            if document.interface_directory
+                && sys != Path::new("/proc")
+                && let Some(parent) = sys.parent()
+            {
+                document
+                    .relations
+                    .push(Relation::new("Containing directory", parent.into()));
+            }
+            return;
+        }
         for name in ["driver", "subsystem", "device"] {
             if let Ok(target) = sys.join(name).canonicalize() {
                 document.relations.push(Relation::new(name, target));
@@ -852,6 +873,9 @@ mod tests {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let source = Path::new("/proc/uptime");
+        // Keep this procfs inode alive while the synthetic helper stalls. A
+        // recreated inode can have a different ctime even with the same number.
+        let _source_pin = kernel_interface::pin(source, false).unwrap();
         let baseline = interface(source).unwrap();
         let mut owned = OwnedChildren(Budget::Passive, Vec::new());
         let started = Instant::now();

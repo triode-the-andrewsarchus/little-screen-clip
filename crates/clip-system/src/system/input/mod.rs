@@ -8,6 +8,7 @@ use super::{
     collector::Reads,
     model::{Fact, Outcome},
 };
+pub(super) use bitmap::Capability;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,

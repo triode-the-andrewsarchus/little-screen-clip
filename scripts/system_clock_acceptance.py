@@ -14,7 +14,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-clock-strips', ['a-clock', 'b-access', 'RTC'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-clock', 'b-access', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-clock')
     session.click(x + 32, y + 55)

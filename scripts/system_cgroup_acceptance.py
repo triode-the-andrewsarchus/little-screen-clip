@@ -16,14 +16,22 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-cgroup-strips', ['a-service', 'b-bandwidth', 'Cgroup'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-service', 'b-bandwidth', 'c-reclaim', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-service')
     session.click(x + 32, y + 55)
     session.observe('03-resource-inspector', ['Cgroup resource inspector', 'Hierarchy position', 'Available controllers', 'Local CPU bandwidth limit'])
-    session.scroll_to_visible('03a-memory-limits', ['Memory usage including descendants', 'Local hard memory limit', 'Current task count including descendants'])
-    session.scroll_to_visible('03b-accounting-membership', ['Accumulated CPU accounting', 'Observed process membership', 'Observed thread membership'])
-    session.scroll_to_visible('03c-hierarchy-links', ['Parent cgroup', '/sys/fs/cgroup', 'Child cgroup'])
+    session.observe('03a-hierarchy-links', ['Parent cgroup', '/sys/fs/cgroup', 'Child cgroup'])
+    for field, query, evidence in [
+        ('memory-limits', 'memory', ['Memory usage including descendants', 'Local hard memory limit']),
+        ('task-count', 'task', ['Current task count including descendants']),
+        ('accounting', 'accounting', ['Accumulated CPU accounting']),
+        ('membership', 'membership', ['Observed process membership', 'Observed thread membership']),
+    ]:
+        session.filter_inspector(query)
+        session.observe(f'03-{field}', evidence)
+    session.key('Escape')
+    session.observe('03b-reset', ['Cgroup hierarchy', 'Hierarchy position'])
     session.key('Escape')
     session.observe('04-browser-return', ['a-service', 'b-bandwidth', 'c-reclaim'])
     x, y = session.word('04-browser-return', 'b-bandwidth')
@@ -33,6 +41,8 @@ def exercise(session, root):
     session.observe('06-browser-return', ['a-service', 'b-bandwidth', 'c-reclaim'])
     x, y = session.word('06-browser-return', 'c-reclaim')
     session.click(x + 32, y + 55)
+    # Read both wrapped lines together, without interleaving the adjacent hierarchy.
+    session.ocr_regions = [('reclaim-policy.png', (326, 250, 724, 330))]
     session.observe('07-reclaim-exclusion', ['Cgroup resource inspector', 'Unknown cgroup interface', 'payload not read'])
     session.key('Escape')
     session.observe('08-folder-return', ['a-service', 'b-bandwidth', 'notes.txt'])

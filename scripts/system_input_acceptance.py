@@ -3,8 +3,6 @@
 from pathlib import Path
 import json
 import subprocess
-import time
-import ui_acceptance_capture as private
 from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
@@ -22,23 +20,22 @@ def fixtures(root, binary):
 
 def exercise(session, root):
     session.observe('01-input-strips', ['a-event', 'b-hid', 'Event interface'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-event', 'b-hid', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-event')
     session.click(x + 32, y + 55)
     session.observe('03-event-inspector', ['Event interface', 'Input name', 'Input event categories'])
+    session.filter_inspector('Key capabilities')
+    session.observe('03a-keys', ['Key capabilities'], expected_any=['code', 'None advertised'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-folder-return', ['a-event', 'b-hid'])
     x, y = session.word('04-folder-return', 'b-hid')
     session.click(x + 32, y + 55)
     session.observe('05-hid-inspector', ['Raw HID interface', 'HID name'])
-    for _ in range(16):
-        private.run_checked([str(session.pointer), 'scroll', '1280', '800', '700', '600', '160'], env=session.env)
-        time.sleep(0.15)
-        text = session.capture_text('06-report-metadata', session.output / '06-report-metadata.png', ['HID declared reports'])
-        if 'hiddeclaredreports' in ''.join(text.lower().split()):
-            break
+    session.filter_inspector('declared reports')
     session.observe('06-report-metadata', ['HID declared reports'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('07-final-folder', ['a-event', 'b-hid', 'notes.txt'])
 

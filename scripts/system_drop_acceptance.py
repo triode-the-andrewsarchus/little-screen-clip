@@ -14,7 +14,7 @@ import ui_acceptance_capture as private
 
 def exercise(session, root):
     session.observe('01-shared-memory', ['DROPBOX', 'a-note.txt', 'b-kernel'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-ready', ['DROPBOX', 'a-note.txt', 'b-kernel', 'c-device'])
     x, y = session.word('02-ready', 'a-note.txt')
     session.click(x + 20, y)
@@ -38,16 +38,14 @@ def exercise(session, root):
         session.click(x + 20, y)
     finally:
         modifier.wait(timeout=3)
-    session.observe('06-mixed-selection', ['2 selected', 'a-note.txt', 'b-kernel'])
+    session.observe('06-mixed-selection', ['Selection: 2 files', 'a-note.txt', 'b-kernel'])
     source = session.word('06-mixed-selection', 'a-note.txt')
     destination = session.word('06-mixed-selection', 'DROPBOX')
     # Preserve both selected references: the ordinary drag helper starts a new selection.
     private.run_checked([str(session.pointer), 'drag', '1280', '800', *map(str, (*source, *destination))], env=session.env)
     session.observe('07-drop-result', ['0 completed', '1 failed'])
-    x, y = session.word('07-drop-result', 'Move:', tree=True, minimum_y=450)
-    session.click(x + 20, y)
     session.observe('07-mixed-rejected', ['0 completed', '1 failed', 'Safety admission', 'inspection-only'])
-    x, y = session.word('07-mixed-rejected', 'Move:', tree=True, minimum_y=450)
+    x, y = session.word('07-mixed-rejected', 'Copy:', minimum_y=450)
     session.click(x + 20, y)
     assert sorted(path.name for path in (root / 'DROPBOX').iterdir()) == ['a-note.txt']
     assert (root / 'a-note.txt').read_bytes() == copied.read_bytes()
@@ -59,6 +57,11 @@ def exercise(session, root):
     x, y = session.word('08-reference-source', 'b-kernel')
     session.click(x + 20, y)
     session.key('c', 'ctrl')
+    # The preceding Niri screenshot owns the clipboard until Files publishes
+    # its reference. Wait for the actual offer even under syscall tracing.
+    wait_for(lambda: 'text/uri-list' in subprocess.run(
+        ['wl-paste', '--list-types'], env=session.env, text=True, capture_output=True,
+        timeout=3, check=False).stdout.splitlines(), 'protected reference offer')
     payload = private.run_checked(['wl-paste', '--no-newline', '--type', 'text/uri-list'], env=session.env)
     assert (root / 'b-kernel').as_uri() in payload, payload
     (session.output / 'reference-uri.txt').write_text(payload)

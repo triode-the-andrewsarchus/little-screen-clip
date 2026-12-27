@@ -6,7 +6,7 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-directory-strips', ['a-gpus', 'b-sound', 'GPU access interfaces'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-gpus', 'b-sound', 'c-input'])
     previous = '02-mixed-folder'
     for label, name, heading, quantity in [

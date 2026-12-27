@@ -14,7 +14,7 @@ def source():
 
 def exercise(session, root):
     session.observe('01-fuse-connection', ['a-fuse', 'Outstanding userspace requests'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-fuse-connection', 'a-fuse')
     session.click(x + 32, y + 55)
     session.observe('02-fuse-inspector', ['FUSE control connections', 'Connection identifier', 'Background request limit'])

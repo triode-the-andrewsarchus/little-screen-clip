@@ -8,9 +8,11 @@ from file_manager_acceptance import compile_preload, application_arguments, medi
 
 def exercise(session, root):
     session.observe('01-mixed-folder', ['a-network', 'notes.txt'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-mixed-folder', 'a-network')
     session.click(x + 32, y + 55)
+    session.observe('01a-inspector', ['Network interface', 'Namespace view'])
+    session.click(*session.word('01a-inspector', 'Namespace'))
     session.observe('02-initial-unavailable', ['Network interface', 'udev unavailable', 'Carrier'])
     session.observe('03-subscribed', ['Network interface', 'udev monitoring plus visible revalidation'])
     session.observe('04-overflow-gap', ['Network interface', 'udev unavailable', 'Carrier'])

@@ -7,7 +7,6 @@ Rust fixtures cover the cases without corresponding local hardware.
 from pathlib import Path
 import json
 import subprocess
-import ui_acceptance_capture as private
 from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
@@ -33,13 +32,12 @@ def disk_fixture(root, binary):
 def exercise(session, root):
     observation = json.loads((root / '.storage-observation.json').read_bytes())
     session.observe('01-storage-rows', ['a-disk', 'b-partition', observation['storage']['class']])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-storage-painted', ['a-disk', 'b-partition', 'notes.txt'])
     x, y = session.word('02-storage-painted', 'a-disk')
     session.click(x + 32, y + 55)
     session.observe('03-storage-inspector', ['Storage topology', 'Partition inventory', 'Capacity'])
-    for _ in range(3):
-        private.run_checked([str(session.pointer), 'scroll', '1280', '800', '700', '600', '900'], env=session.env)
+    session.click(*session.word('03-storage-inspector', 'Related', tree=True))
     session.observe('04-storage-relationships', ['Related kernel objects', 'Partition'])
     # Escape returns to the same folder without navigating into the sysfs disk.
     session.key('Escape')

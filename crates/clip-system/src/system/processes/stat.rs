@@ -1,4 +1,4 @@
-//! Only the documented process identity/session fields; never argv or memory.
+//! Bounded process identity, scheduling and session fields. Never argv or memory.
 use serde::{Deserialize, Serialize};
 use std::{io, io::Read, path::Path};
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -11,6 +11,11 @@ pub(super) struct Stat {
     pub session: i32,
     pub tty: u32,
     pub foreground: i32,
+    // Local display fields only. Keep the shared descriptor scan wire format small.
+    #[serde(skip)]
+    pub state: char,
+    #[serde(skip)]
+    pub threads: Option<u32>,
 }
 pub(super) fn read(path: &Path) -> io::Result<Stat> {
     let mut bytes = Vec::new();
@@ -49,6 +54,8 @@ pub(super) fn parse(bytes: &[u8]) -> io::Result<Stat> {
     let number = |i: usize| fields[i].parse::<i32>().map_err(|_| malformed());
     Ok(Stat {
         pid,
+        state: char::from(fields[0].as_bytes()[0]),
+        threads: fields[17].parse().ok(),
         start: fields[19].parse().map_err(|_| malformed())?,
         name: String::from_utf8_lossy(&bytes[open + 1..close])
             .chars()
@@ -81,6 +88,8 @@ mod tests {
     fn parentheses_and_newlines_in_comm_do_not_shift_identity_fields() {
         let value = parse(&fixture(42, "a ) (b\nname", 12345)).unwrap();
         assert_eq!(value.pid, 42);
+        assert_eq!(value.state, 'S');
+        assert_eq!(value.threads, Some(0));
         assert_eq!(value.start, 12345);
         assert_eq!(value.group, 10);
         assert_eq!(value.tty, 34817);

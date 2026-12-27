@@ -403,7 +403,7 @@ fn append_coverage(
     let mut fact = Fact::text(
         "Process scan coverage",
         format!(
-            "{label} · {matched} associated or candidate accessible processes; {} PIDs / {} FDs visited; {} permission gaps, {} vanished, {} malformed, {} other errors, {rejected} inaccessible process targets; {} ms. FD presence does not establish active use or exclusive ownership.",
+            "{label} · {matched} matches or candidates\n{} PIDs · {} FDs visited · {} permission gaps · {} vanished · {} malformed · {} other errors · {rejected} inaccessible targets · {} ms. FD presence does not establish active use or exclusive ownership.",
             coverage.pids,
             coverage.fds,
             coverage.denied,
@@ -453,7 +453,7 @@ fn terminal_facts(
     for process in processes.iter().rev() {
         let stat = &process.stat;
         let mut value = format!(
-            "PID {} ({}) · start identity {} · session {} · group {} · foreground group {}{}{}",
+            "PID {} ({}) · start identity {}\nSession {} · group {} · foreground group {}{}{}",
             stat.pid,
             stat.name,
             stat.start,
@@ -472,7 +472,7 @@ fn terminal_facts(
             }
         );
         if !verified {
-            value.push_str(" · Candidate only: devpts instance unverified; device number alone does not identify this terminal");
+            value.push_str("\nCandidate only · devpts instance unverified. A device number alone cannot identify this terminal.");
         }
         let label = if verified {
             "Observed terminal relationships"
@@ -506,18 +506,43 @@ fn terminal_facts(
 }
 pub(super) fn describe(document: &mut Document) {
     let path = &document.path;
-    if path.parent() != Some(Path::new("/proc"))
-        || path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.parse::<u32>().ok())
-            .is_none()
+    use little_clip_core::kernel_interface::{Filesystem, Kind};
+    if !document.interface_directory
+        || document.kind
+            != (Kind::Kernel {
+                filesystem: Filesystem::Proc,
+            })
+        || path.parent() != Some(Path::new("/proc"))
     {
         return;
     }
-    match stat::read(path) {
+    let Some(pid) = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<u32>().ok())
+    else {
+        return;
+    };
+    match stat::read(path).and_then(|stat| {
+        (stat.pid == pid)
+            .then_some(stat)
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }) {
         Ok(stat) => {
+            if let Some(parent) = parent_relation(document, &stat) {
+                document.relations.push(parent);
+            }
             document.title = format!("Process {} · {}", stat.pid, stat.name);
+            let source = path.join("stat");
+            let mut state = Fact::text("Process state", state_label(stat.state), source.clone());
+            state.raw = Some(stat.state.to_string());
+            state.origin = "procfs stat · state".into();
+            document.facts.push(state);
+            if let Some(threads) = stat.threads {
+                let mut fact = Fact::text("Threads", threads.to_string(), source.clone());
+                fact.origin = "procfs stat · num_threads".into();
+                document.facts.push(fact);
+            }
             for (label, value) in [
                 (
                     "Process identity",
@@ -533,9 +558,16 @@ pub(super) fn describe(document: &mut Document) {
                 ("Controlling terminal number", stat.tty.to_string()),
                 ("Foreground group", stat.foreground.to_string()),
             ] {
-                document
-                    .facts
-                    .push(Fact::text(label, value, path.join("stat")));
+                let mut fact = Fact::text(label, &value, source.clone());
+                match (label, value.as_str()) {
+                    ("Controlling terminal number", "0") => {
+                        fact.value = Some("No controlling terminal".into())
+                    }
+                    ("Foreground group", "-1") => fact.value = Some("None reported".into()),
+                    _ => {}
+                }
+                fact.origin = "procfs stat".into();
+                document.facts.push(fact);
             }
         }
         Err(error) => {
@@ -544,6 +576,51 @@ pub(super) fn describe(document: &mut Document) {
                 .push(Fact::failure("Process identity", path.join("stat"), error))
         }
     }
+}
+
+/// A parent can exit and the child can be reparented between reads. Keep the
+/// numeric field but offer a link only for a verified, same-mount association.
+fn parent_relation(doc: &Document, child: &stat::Stat) -> Option<Relation> {
+    let pid = u32::try_from(child.parent).ok()?;
+    if pid == 0 || pid == child.pid {
+        return None;
+    }
+    let mut link = Relation::new("Parent process", doc.path.with_file_name(pid.to_string()));
+    let context = link.context?;
+    if !link.directory
+        || context.kind != doc.kind
+        || !context
+            .object
+            .same_hierarchy_mount(doc.interface_context?.object)
+    {
+        return None;
+    }
+    let parent = stat::read(&link.target).ok()?;
+    let check = stat::read(&doc.path).ok()?;
+    if parent.pid != pid
+        || (child.pid, child.start, child.parent) != (check.pid, check.start, check.parent)
+    {
+        return None;
+    }
+    link.verify_metadata().ok()?;
+    link.label = format!("Parent process · {} (PID {pid})", parent.name);
+    link.process_start = Some(parent.start);
+    Some(link)
+}
+
+fn state_label(state: char) -> String {
+    let label = match state {
+        'R' => "Running or runnable",
+        'S' => "Sleeping",
+        'D' => "Uninterruptible sleep",
+        'T' => "Stopped",
+        't' => "Tracing stop",
+        'Z' => "Zombie",
+        'X' | 'x' => "Dead",
+        'I' => "Idle",
+        _ => "Unknown",
+    };
+    format!("{label} ({state})")
 }
 pub(super) fn shutdown() {
     CACHE
@@ -555,6 +632,27 @@ pub(super) fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parent_link_is_bound_to_both_process_lifetimes() {
+        let path = Path::new("/proc").join(std::process::id().to_string());
+        let doc = super::super::worker::interface(&path).unwrap();
+        let mut child = stat::read(&path).unwrap();
+        if child.parent > 0 {
+            let link = parent_relation(&doc, &child).unwrap();
+            assert_eq!(link.target, path.with_file_name(child.parent.to_string()));
+            assert_eq!(
+                link.process_start,
+                Some(stat::read(&link.target).unwrap().start)
+            );
+            assert!(link.system && link.directory);
+            child.start = child.start.wrapping_add(1);
+            assert!(parent_relation(&doc, &child).is_none());
+        }
+        child.parent = 0;
+        assert!(parent_relation(&doc, &child).is_none());
+    }
+
     #[test]
     fn event_invalidation_retires_cached_and_pending_process_scans_without_bypassing_throttle() {
         use std::sync::{atomic::Ordering, mpsc};
@@ -745,6 +843,8 @@ mod tests {
                 pid: 42,
                 start: 100,
                 name: "fixture".into(),
+                state: 'S',
+                threads: Some(1),
                 parent: 1,
                 group: 42,
                 session: 42,
@@ -981,6 +1081,8 @@ mod tests {
             pid: 42,
             start: 100,
             name: "fixture".into(),
+            state: 'S',
+            threads: Some(1),
             parent: 1,
             group: 42,
             session: 42,

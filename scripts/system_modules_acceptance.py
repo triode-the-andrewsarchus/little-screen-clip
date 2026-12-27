@@ -16,7 +16,7 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-module-driver-strips', ['a-module', 'b-driver', 'observed'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-module', 'b-driver', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-module')
     session.click(x + 32, y + 55)

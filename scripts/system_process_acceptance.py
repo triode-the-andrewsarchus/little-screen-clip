@@ -11,8 +11,6 @@ import pty
 import subprocess
 import sys
 import termios
-import time
-import ui_acceptance_capture as private
 from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
@@ -31,30 +29,27 @@ def terminal(root, name, close_terminal=False):
 
 def exercise(session, root):
     session.observe('01-terminal-rows', ['a-terminal', 'b-terminal'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-terminal', 'b-terminal', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-terminal')
     session.click(x + 32, y + 55)
-    session.observe('03-terminal-inspector', ['Possible terminal relationships', 'foreground group', 'Candidate only', 'leader'])
-    for _ in range(16):
-        private.run_checked([str(session.pointer), 'scroll', '1280', '800', '700', '600', '220'], env=session.env)
-        time.sleep(0.2)
-        text = session.capture_text('04-process-relationships', session.output / '04-process-relationships.png', ['observed open descriptor'])
-        if 'observedopendescriptor' in ''.join(text.lower().split()):
-            break
-    session.observe('04-process-relationships', ['observed open descriptor'])
-    # The provenance tooltip can obscure the link's trailing words. Its leading
-    # fixture process name remains visible in the inspector's left column.
-    x, y = session.word('04-process-relationships', 'python3', last=True, tree=True)
+    session.observe('03-terminal-inspector', ['Possible terminal', 'relationships', 'foreground group', 'Candidate only', 'leader'])
+    session.observe('04-process-relationships', ['observed open', 'descriptor'])
+    x, y = session.word('04-process-relationships', 'python3', last=True)
     session.click(x, y)
-    session.observe('05-process-inspector', ['Process identity', 'Process start tick', 'Parent PID'])
-    session.click(166, 172)
-    session.observe('06-inspector-back', ['Possible terminal relationships', 'Candidate only', 'leader'])
+    session.observe('05-process-inspector', ['Process identity', 'Process start tick', 'Parent PID', 'Process state', 'Threads', 'Parent process'])
+    x, y = session.word('05-process-inspector', 'Parent', minimum_y=260)
+    session.click(x + 8, y)
+    session.observe('05a-parent', [f'Process {os.getpid()}', 'Process state', 'Threads'])
+    session.click(*session.word('05a-parent', 'Back', minimum_y=90))
+    session.observe('05b-child', ['Parent process', f'PID {os.getpid()}', 'Process identity'])
+    session.click(*session.word('05b-child', 'Back', minimum_y=90))
+    session.observe('06-inspector-back', ['Possible terminal', 'relationships', 'Candidate only', 'leader'])
     session.key('Escape')
     session.observe('07-browser-return', ['a-terminal', 'b-terminal', 'notes.txt'])
     x, y = session.word('07-browser-return', 'c-closed-terminal')
     session.click(x + 32, y + 55)
-    session.observe('08-closed-terminal-candidate', ['Possible terminal relationships', 'devpts instance unverified'])
+    session.observe('08-closed-terminal-candidate', ['Possible terminal', 'relationships', 'devpts instance unverified'])
     session.key('Escape')
     session.observe('09-final-browser', ['a-terminal', 'b-terminal', 'c-closed-terminal'])
 

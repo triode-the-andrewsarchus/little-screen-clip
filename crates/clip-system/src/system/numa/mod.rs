@@ -109,35 +109,10 @@ fn distances(raw: &str, columns: &[u32]) -> io::Result<Vec<u16>> {
     Ok(values)
 }
 fn memory(raw: &str, id: u32, key: &str) -> io::Result<u64> {
-    let prefix = format!("Node {id} {key}:");
-    let mut matching = raw.lines().filter_map(|line| line.strip_prefix(&prefix));
-    let line = matching
-        .next()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Memory field not exposed"))?;
-    if matching.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Duplicate node memory field",
-        ));
-    }
-    let fields = line.split_whitespace().collect::<Vec<_>>();
-    if fields.len() != 2 || fields[1] != "kB" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Unexpected NUMA memory unit",
-        ));
-    }
-    fields[0]
-        .parse::<u64>()
-        .ok()
-        .and_then(|v| v.checked_mul(1024))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Node memory byte count overflow or malformed",
-            )
-        })
+    super::attributes::memory_field(raw, &format!("Node {id} {key}"))
+        .and_then(super::attributes::memory_bytes)
 }
+
 pub(super) fn collect(
     document: &mut Document,
     sys: &Path,

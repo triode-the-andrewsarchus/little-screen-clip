@@ -196,10 +196,14 @@ fn system_document() -> clip_system::Document {
         event_revision: 0,
         last_error: None,
         kind: Kind::Character { major: 1, minor: 3 },
-        title: "Null device".into(),
+        title: "Null device · character 1:3".into(),
         observed_ms: clip_system::model::now_ms(),
         facts: vec![
-            Fact::text("Character device", "1:3", path.clone()),
+            Fact::text(
+                "Interface semantics",
+                "Discard sink / EOF source",
+                path.clone(),
+            ),
             Fact::text("Reads", "End of file", path.clone()),
             Fact::text("Writes", "Discarded", path),
         ],

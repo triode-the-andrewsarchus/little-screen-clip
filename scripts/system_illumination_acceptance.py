@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """LED strips and attributes on private Weston/Niri without changing outputs."""
 from pathlib import Path
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, private
+from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
 def fixtures(root):
@@ -15,13 +15,16 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-led-strips', ['a-led', 'b-level', 'LED'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-led', 'b-level', 'c-trigger', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-led')
     session.click(x + 32, y + 55)
     session.observe('03-led-inspector', ['Measurements and limits', 'Reported LED brightness', 'Maximum brightness', 'Trigger/choices'])
-    private.run_checked([str(session.pointer), 'scroll', '1280', '800', '1050', '600', '700'], env=session.env)
-    session.observe('03-led-trigger-details', ['LED trigger and choices', 'observation policy'])
+    session.filter_inspector('trigger')
+    session.observe('03-led-trigger-details', ['LED trigger and choices'])
+    session.filter_inspector('observation policy')
+    session.observe('03-led-policy', ['observation policy', 'read-only observations'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-browser-return', ['a-led', 'b-level', 'c-trigger'])
     x, y = session.word('04-browser-return', 'b-level')

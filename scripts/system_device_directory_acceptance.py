@@ -8,12 +8,14 @@ from system_process_acceptance import terminal
 
 def exercise(session, root):
     session.observe('01-directory-strips', ['a-terminals', 'b-disk-aliases', 'Allocated pseudo-terminals'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-terminals', 'b-disk-aliases', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-terminals')
     session.click(x + 32, y + 55)
     session.observe('03-terminal-directory', ['Allocated pseudo-terminals', 'observed allocated PTYs'])
-    session.scroll_to_visible('04-directory-process-scan', ['Process scan coverage', 'FD presence does not establish active use'])
+    session.filter_inspector('process scan coverage')
+    session.observe('04-directory-process-scan', ['Process scan coverage', 'FD presence does not establish active use'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('05-browser-return', ['a-terminals', 'b-disk-aliases'])
     x, y = session.word('05-browser-return', 'b-disk-aliases')

@@ -1,0 +1,590 @@
+//! Search and display the observations already present in this inspector.
+use super::{
+    Document, Relation,
+    model::{Fact, Outcome, Value},
+    overview::{Comparison, Section},
+};
+use crate::{file_manager::display_path, icons::Icon, ui_appearance::WorkbenchColors};
+use clip_ui::{buttons, ui_ext};
+use egui::{Key, Modifiers, RichText, Ui, vec2};
+use little_clip_core::palette::AppPalette;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Scope {
+    #[default]
+    All,
+    Fields,
+    Related,
+    Gaps,
+    Changes,
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    pub scope: Scope,
+    pub paused: bool,
+    pub namespace: bool,
+    pub(super) query: String,
+    pub comparison: Comparison,
+    needle: String,
+    sources: bool,
+}
+
+impl View {
+    pub fn new(doc: &Document) -> Self {
+        Self {
+            comparison: Comparison::start(doc),
+            ..Self::default()
+        }
+    }
+
+    pub fn overview(&self) -> bool {
+        self.scope == Scope::All && self.needle.is_empty()
+    }
+
+    pub fn show_topology(&self) -> bool {
+        matches!(self.scope, Scope::All | Scope::Related) && self.needle.is_empty()
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, doc: &Document, close: &mut bool) -> bool {
+        let focus = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
+        let escape = !ui_ext::popup_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let search = ui.make_persistent_id("system-filter");
+        if escape {
+            if !self.query.is_empty() || ui.memory(|m| m.has_focus(search)) {
+                self.query.clear();
+                ui.memory_mut(|m| m.surrender_focus(search));
+            } else {
+                *close = true;
+            }
+        }
+        let gaps = doc.facts.iter().filter(|f| gap(f)).count();
+        let fields = doc
+            .facts
+            .iter()
+            .filter(|f| f.section() != Section::Missing)
+            .count();
+        ui.horizontal_wrapped(|ui| {
+            for (scope, label) in [
+                (Scope::All, "All".into()),
+                (Scope::Fields, format!("Fields {fields}")),
+                (Scope::Related, format!("Related {}", doc.relations.len())),
+                (Scope::Gaps, format!("Gaps {gaps}")),
+                (
+                    Scope::Changes,
+                    format!("Changes {}", self.comparison.earlier.len()),
+                ),
+            ] {
+                let choice = buttons::choice(ui, &mut self.scope, scope, label);
+                if scope == Scope::Gaps {
+                    choice.on_hover_text(
+                        "Retained values, failed reads and fields the kernel did not expose",
+                    );
+                } else if scope == Scope::Changes {
+                    choice.on_hover_text(
+                        "Compare displayed values with the first reading of this object",
+                    );
+                }
+            }
+            buttons::toggle(ui, &mut self.sources, "Sources")
+                .on_hover_text("Show source paths, raw values and observation times");
+            super::trend::selector(ui, doc, &mut self.comparison);
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .id(search)
+                    .hint_text("Filter · Ctrl+F")
+                    .desired_width(195.0),
+            );
+            if focus {
+                response.request_focus();
+            }
+            if !self.query.is_empty() && ui.small_button("Clear").clicked() {
+                self.query.clear();
+                response.request_focus();
+            }
+        });
+        if self.scope == Scope::Changes {
+            self.compare_controls(ui, doc);
+        }
+        let next = self.query.trim().to_lowercase();
+        let changed = self.needle != next;
+        self.needle = next;
+        changed
+    }
+
+    fn compare_controls(&mut self, ui: &mut Ui, doc: &Document) {
+        let Some(since) = self.comparison.since_ms else {
+            ui.label("Comparison needs a verified object and namespace.");
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Since {} · {} fields compared", local_time(since), self.comparison.compared))
+                .on_hover_text("Only values observed at both times are compared. Gaps and scan diagnostics are excluded.");
+            if ui.small_button("Compare from now").clicked() {
+                self.comparison.reset_reference(doc);
+            }
+        });
+    }
+
+    pub fn empty_message(&self) -> &'static str {
+        match self.scope {
+            _ if !self.needle.is_empty() => "No matches in this view.",
+            Scope::Changes if self.comparison.compared == 0 => {
+                "Waiting for two comparable readings."
+            }
+            Scope::Changes => "No displayed values have changed since the reference reading.",
+            Scope::Gaps => "No gaps in this observation.",
+            Scope::Related => "No related objects were reported.",
+            _ => "No fields were reported.",
+        }
+    }
+
+    fn contains(&self, text: &str) -> bool {
+        text.to_lowercase().contains(&self.needle)
+    }
+
+    pub fn relation(&self, relation: &Relation) -> bool {
+        matches!(self.scope, Scope::All | Scope::Related)
+            && (self.needle.is_empty()
+                || self.contains(&relation.label)
+                || self.contains(&display_path(&relation.target)))
+    }
+
+    fn matches(&self, fact: &Fact) -> bool {
+        if self.scope == Scope::Gaps && !gap(fact) {
+            return false;
+        }
+        if self.scope == Scope::Fields && fact.section() == Section::Missing {
+            return false;
+        }
+        if self.needle.is_empty() {
+            return self.scope == Scope::Gaps || fact.section() != Section::Missing;
+        }
+        [
+            Some(fact.label.as_str()),
+            fact.value.as_deref(),
+            fact.raw.as_deref(),
+            fact.error.as_deref(),
+            Some(&fact.origin),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|s| self.contains(s))
+            || self.contains(&display_path(&fact.source))
+            || self.contains(&fact.outcome.to_string())
+    }
+
+    fn rows<'a>(&self, doc: &'a Document) -> Vec<(usize, &'a Fact, Section)> {
+        let focus = doc.selected_fact();
+        let mut rows = Vec::new();
+        for (index, fact) in doc.facts.iter().enumerate() {
+            let selected = focus.is_some_and(|f| std::ptr::eq(f, fact));
+            let earlier = self.comparison.earlier.get(&index);
+            if self.scope == Scope::Changes && earlier.is_none() {
+                continue;
+            }
+            let old_match =
+                self.scope == Scope::Changes && earlier.is_some_and(|text| self.contains(text));
+            if self.matches(fact) || old_match || (selected && self.overview()) {
+                rows.push((
+                    index,
+                    fact,
+                    if selected {
+                        Section::Selected
+                    } else {
+                        doc.section_for(fact)
+                    },
+                ));
+            }
+        }
+        rows
+    }
+
+    fn show_sources(&self, fact: &Fact) -> bool {
+        self.sources
+            || (!self.needle.is_empty()
+                && !self.contains(&fact.label)
+                && !self.contains(fact.display_value()))
+    }
+
+    pub fn facts(
+        &self,
+        ui: &mut Ui,
+        doc: &Document,
+        palette: &AppPalette,
+        mut overview: impl FnMut(&mut Ui),
+    ) -> usize {
+        if self.scope == Scope::Related {
+            return 0;
+        }
+        let rows = self.rows(doc);
+        let colors = WorkbenchColors::from_palette(palette);
+        let compact = self.overview() && !self.sources;
+        if self.scope == Scope::Gaps {
+            ui.colored_label(colors.text_secondary,
+                "Optional fields can be absent. Last observations are marked when a refresh failed.");
+        }
+        for (group, heading) in [
+            (Section::Selected, "Selected attribute"),
+            (Section::Registrations, "Registration counts"),
+            (Section::Properties, "Properties"),
+            (Section::Ancestors, "Parent devices"),
+            (Section::BusDevices, "Other devices on this bus"),
+            (Section::Processes, "Process associations"),
+            (Section::Interface, "Interface access"),
+            (Section::Notes, "Scope and interpretation"),
+            (Section::Missing, "Not exposed"),
+        ] {
+            if group == Section::Registrations
+                && compact
+                && super::overview::inventory(ui, doc, colors)
+            {
+                continue;
+            }
+            if group == Section::Properties && self.overview() {
+                overview(ui);
+            }
+            self.section(ui, &rows, group, heading, palette);
+        }
+        rows.len()
+    }
+
+    fn section(
+        &self,
+        ui: &mut Ui,
+        rows: &[(usize, &Fact, Section)],
+        group: Section,
+        heading: &str,
+        palette: &AppPalette,
+    ) {
+        let colors = WorkbenchColors::from_palette(palette);
+        let now = super::model::now_ms();
+        let mut group_rows = rows.iter().filter(|(_, _, g)| *g == group).peekable();
+        if group_rows.peek().is_none() {
+            return;
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for (_, fact, _) in group_rows.clone() {
+            *counts.entry(&fact.label).or_insert(0) += 1;
+        }
+        ui_ext::section_header(ui, heading, palette);
+        let fold = self.overview()
+            && !self.sources
+            && matches!(group, Section::Properties | Section::Ancestors);
+        for (row, (index, fact, _)) in group_rows.enumerate() {
+            let selected = group == Section::Selected;
+            let fill = if selected || row % 2 == 0 {
+                colors.panel
+            } else {
+                colors.canvas
+            };
+            ui.push_id(("fact", index, &fact.source, &fact.label), |ui| {
+                egui::Frame::NONE
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(7, 3))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        if self.scope == Scope::Changes
+                            && let Some(old) = self.comparison.earlier.get(index)
+                        {
+                            change_row(ui, fact, old, palette, colors);
+                        } else {
+                            fact_row(ui, fact, selected, fold, palette, colors, now);
+                        }
+                        if self.show_sources(fact) {
+                            sources(ui, fact, palette, colors, now);
+                        } else if group == Section::BusDevices || counts[&fact.label] > 1 {
+                            path_label(ui, &display_path(&fact.source), true);
+                        }
+                    });
+            });
+        }
+    }
+}
+
+pub(super) fn local_time(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| "unknown time".into())
+}
+
+fn change_row(ui: &mut Ui, fact: &Fact, old: &str, palette: &AppPalette, colors: WorkbenchColors) {
+    ui.horizontal_top(|ui| {
+        if let Some(value) = &fact.value {
+            copy(ui, value, "Copy current value", palette);
+        }
+        ui.add(egui::Label::new(RichText::new(&fact.label).strong()).wrap());
+    });
+    let pair = |ui: &mut Ui, label: &str, value: &str, color| {
+        ui.colored_label(colors.text_secondary, label);
+        ui.add(
+            egui::Label::new(RichText::new(value).color(color))
+                .wrap()
+                .selectable(true),
+        );
+    };
+    if ui.available_width() >= 420.0 {
+        ui.columns(2, |columns| {
+            pair(&mut columns[0], "Earlier", old, colors.text_secondary);
+            pair(&mut columns[1], "Now", fact.display_value(), colors.accent);
+        });
+    } else {
+        pair(ui, "Earlier", old, colors.text_secondary);
+        pair(ui, "Now", fact.display_value(), colors.accent);
+    }
+}
+
+fn gap(fact: &Fact) -> bool {
+    fact.incomplete() || fact.outcome == Outcome::Missing
+}
+
+pub(super) fn copy(ui: &mut Ui, value: &str, label: &str, palette: &AppPalette) {
+    let colors = WorkbenchColors::from_palette(palette);
+    let button = ui_ext::icon_button(
+        Icon::Copy,
+        14.0,
+        colors.panel,
+        Some(colors.text_secondary),
+        palette,
+    )
+    .small()
+    .min_size(vec2(24.0, 22.0));
+    let response = ui.add(button).on_hover_text(label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    if response.clicked() {
+        ui.ctx().copy_text(value.to_owned());
+    }
+}
+
+fn provenance(fact: &Fact, now: u64) -> String {
+    let generation = fact
+        .observed_generation
+        .map_or_else(|| "unknown".into(), |g| g.to_string());
+    format!(
+        "{}\n{} · {} · {} ms ago · generation {}",
+        display_path(&fact.source),
+        fact.origin,
+        fact.outcome,
+        now.saturating_sub(fact.observed_ms),
+        generation
+    )
+}
+
+fn outcome(ui: &mut Ui, fact: &Fact, colors: WorkbenchColors) {
+    let mut detail = fact.error.as_deref();
+    if fact.outcome != Outcome::Observed || fact.retained {
+        let status = fact.outcome.to_string();
+        let message = if fact.retained {
+            format!("Last observation · {status}")
+        } else if let Some(error) = detail
+            && error.starts_with(&status)
+        {
+            detail = None;
+            error.to_owned()
+        } else {
+            status
+        };
+        let color = if fact.incomplete() {
+            colors.warning
+        } else {
+            colors.text_secondary
+        };
+        ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
+    }
+    if let Some(error) = detail {
+        ui.add(egui::Label::new(RichText::new(error).small().color(colors.text_secondary)).wrap());
+    }
+}
+
+fn fact_row(
+    ui: &mut Ui,
+    fact: &Fact,
+    selected: bool,
+    fold: bool,
+    palette: &AppPalette,
+    colors: WorkbenchColors,
+    now: u64,
+) {
+    let width = ui.available_width();
+    let stacked = width < 440.0;
+    let label = if fact.label == "Owner" {
+        "Owner · UID:GID"
+    } else {
+        &fact.label
+    };
+    let key = RichText::new(label).color(colors.text_secondary);
+    if stacked {
+        ui.add(egui::Label::new(key.clone()).wrap());
+    }
+    ui.horizontal_top(|ui| {
+        if !stacked {
+            let label_width = (width * 0.34).clamp(124.0, 300.0);
+            ui.allocate_ui_with_layout(
+                vec2(label_width, 20.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(label_width);
+                    ui.add(egui::Label::new(key).wrap());
+                },
+            );
+        }
+        let value_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(32.0);
+        ui.allocate_ui_with_layout(
+            vec2(value_width, 20.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(value_width);
+                if let Some(value) = &fact.value {
+                    let fold = fold && !fact.incomplete();
+                    reading(ui, fact, value, selected, fold, colors)
+                        .on_hover_text(provenance(fact, now));
+                }
+                outcome(ui, fact, colors);
+                if selected && let Some(note) = fact.explanation() {
+                    ui.add(
+                        egui::Label::new(RichText::new(note).color(colors.text_secondary)).wrap(),
+                    );
+                }
+            },
+        );
+        if let Some(value) = &fact.value {
+            copy(ui, value, "Copy value", palette);
+        }
+    });
+}
+
+fn reading(
+    ui: &mut Ui,
+    fact: &Fact,
+    value: &str,
+    selected: bool,
+    fold: bool,
+    colors: WorkbenchColors,
+) -> egui::Response {
+    if (fact.label == "Child device inventory" || fact.section() == Section::Processes)
+        && let Some((summary, detail)) = value.split_once('\n')
+    {
+        let response = value_label(ui, RichText::new(summary).color(colors.text_primary), false);
+        value_label(
+            ui,
+            RichText::new(detail).small().color(colors.text_secondary),
+            false,
+        );
+        return response;
+    }
+    let mut text = if let Some(bits) = fact.mode_bits() {
+        RichText::new(format!("{value}   {bits}")).monospace()
+    } else {
+        RichText::new(fact.current_value())
+    }
+    .color(colors.text_primary);
+    if selected && fact.current_value().len() <= 96 {
+        text = text.size(21.0).strong();
+    }
+    if let Some(Value::Selection { available, .. }) = &fact.semantic {
+        let response = value_label(ui, text.strong(), false);
+        if !available.is_empty() {
+            let choices = format!(
+                "{} available · {}",
+                available.len(),
+                available.join("  ·  ")
+            );
+            let choices = RichText::new(choices).small().color(colors.text_secondary);
+            value_label(ui, choices, fold);
+        }
+        return response;
+    }
+    let inventory = value.len() > 100 || value.lines().count() > 3;
+    value_label(ui, text, fold && inventory)
+}
+
+/// Keep long inventories from burying the rest of the object. Filtering,
+/// source inspection and Copy always operate on the complete value.
+fn value_label(ui: &mut Ui, text: RichText, fold: bool) -> egui::Response {
+    if !fold {
+        return ui.add(egui::Label::new(text).wrap().selectable(true));
+    }
+    let id = ui.make_persistent_id("expanded");
+    let expanded = ui.data(|data| data.get_temp::<bool>(id).unwrap_or_default());
+    let mut job = std::sync::Arc::unwrap_or_clone(egui::WidgetText::from(text).into_layout_job(
+        ui.style(),
+        egui::FontSelection::Default,
+        ui.text_valign(),
+    ));
+    job.wrap.max_width = ui.available_width();
+    if !expanded {
+        job.wrap.max_rows = 3;
+    }
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let elided = galley.elided;
+    let response = ui.add(
+        egui::Label::new(galley)
+            .selectable(true)
+            .show_tooltip_when_elided(false),
+    );
+    if (expanded || elided)
+        && ui
+            .small_button(if expanded { "Show less" } else { "Show all" })
+            .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(id, !expanded));
+    }
+    response
+}
+
+/// Keep the distinguishing end of long sysfs paths visible. Only the display
+/// string is shortened, never the path used for actions or verification.
+pub(super) fn path_label(ui: &mut Ui, path: &str, small: bool) {
+    let mut font = egui::TextStyle::Monospace.resolve(ui.style());
+    if small {
+        font.size = egui::TextStyle::Small.resolve(ui.style()).size;
+    }
+    let width = ui.available_width();
+    let suffix = ui.fonts_mut(|fonts| {
+        let mut remaining = width;
+        let mut start = path.len();
+        let ellipsis = fonts.glyph_width(&font, '…') + 1.0;
+        for (offset, ch) in path.char_indices().rev() {
+            remaining -= fonts.glyph_width(&font, ch);
+            if remaining >= ellipsis {
+                start = offset;
+            } else if remaining < 0.0 {
+                return format!("…{}", &path[start..]);
+            }
+        }
+        path.to_owned()
+    });
+    ui.add(egui::Label::new(RichText::new(suffix).font(font)).truncate())
+        .on_hover_text(path);
+}
+
+fn sources(ui: &mut Ui, fact: &Fact, palette: &AppPalette, colors: WorkbenchColors, now: u64) {
+    if let Some(raw) = fact
+        .raw
+        .as_ref()
+        .filter(|raw| Some(*raw) != fact.value.as_ref())
+    {
+        ui.horizontal_top(|ui| {
+            copy(ui, raw, "Copy raw value", palette);
+            ui.add(
+                egui::Label::new(RichText::new(format!("Raw  {raw}")).monospace())
+                    .wrap()
+                    .selectable(true),
+            );
+        });
+    }
+    ui.add(
+        egui::Label::new(
+            RichText::new(provenance(fact, now))
+                .small()
+                .color(colors.text_secondary),
+        )
+        .wrap()
+        .selectable(true),
+    );
+}

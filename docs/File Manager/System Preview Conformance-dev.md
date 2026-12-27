@@ -1,5 +1,19 @@
 # System preview conformance
 
+## Reading a system observation in Files
+
+The current implementation lives in `crates/clip-system/src/system`. Files owns the inspector session, navigation and refresh controls in `crates/clip-file-manager/src/file_manager/system`. The original audit below describes the initial rollout.
+
+- `strip` renders a headline and a single visualization. `overview` selects fields by identity, directory role and source scope. A selected attribute takes precedence over its parent. Failed or retained observations never participate in a live ratio. Registration bars compare the visible counts with the largest shown count.
+- `proc_reports` permits only `/proc/meminfo`, `/proc/loadavg` and the `cpu`, `memory` and `io` files directly under `/proc/pressure`. The helper rechecks the pinned procfs object and mount and rejects reports reaching 16 KiB. The two directory overviews use the same reads in sequence. Other report names can have explanatory text without granting a content read.
+- Available RAM follows [MemAvailable](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html). [Load averages](https://man7.org/linux/man-pages/man5/proc_loadavg.5.html) count runnable and uninterruptible tasks. The [pressure windows](https://docs.kernel.org/accounting/psi.html) distinguish some and full stalls and omit the undefined system-wide full CPU figure. Attribute guidance distinguishes [network operational states](https://docs.kernel.org/networking/operstates.html) and [system sleep selections](https://docs.kernel.org/admin-guide/pm/sleep-states.html).
+- Process summaries use the existing bounded PID stat reader. A parent link requires the same procfs mount and a second check of the child PID, start time and parent. Opening a process link checks the target start time again.
+- The [input event code](https://docs.kernel.org/input/event-codes.html) labels describe advertised capabilities. The [sysfs bitmap writer](https://github.com/torvalds/linux/blob/master/drivers/input/input.c) prints the most significant word first. [Compatibility readers](https://github.com/torvalds/linux/blob/master/drivers/input/input-compat.c) receive split words. Files preserves the raw mask and labels unrecognized codes numerically. No input stream is sampled.
+- The Changes view pairs observed fields by source, origin and label within the same object generation and namespace. It excludes duplicate keys, scan diagnostics, unavailable fields and retained values. Track uses the same eligibility checks, verifies the unit and stores up to 60 readings of one field in the inspector. Pausing, navigating or missing a reading breaks the line. Resetting the comparison leaves the graph intact.
+- Selected top-level procfs reports can link to a matching sysfs inspector. These fixed destinations require sysfs directory identity on the expected mount. They do not extend the report read list. Console snapshots are one-shot and session-local. Cell highlighting requires a valid cursor, known screen geometry and a captured glyph at that position.
+
+For regression coverage run the `clip-system` tests with and without `--features ui`, the Files inspector tests, and `scripts/system_preview_io_acceptance.py` with a local Files binary. The desktop acceptance scripts use owned fixture folders in the private Weston/Niri harness.
+
 ## Scope and status
 
 This is the current reconciliation of `dev_and_sys_file_manager_spec-dev.md`. The chronological [requirement audit](System%20Preview%20Requirement%20Audit-dev.md) retains discoveries, failed attempts and their later corrections; its early Partial entries are not the current task list. The implementation tracker retains the development history.
@@ -10,7 +24,7 @@ The spec's injectable-fixture/read-only-hardware strategy applies throughout. Op
 
 ## Required family coverage
 
-Paths below are relative to `crates/clip-file-manager/src/file_manager/system/`. Detailed field, interpretation and discriminating-test mappings are in the corresponding current reconciliation sections of the requirement audit.
+Collector paths below are relative to `crates/clip-system/src/system/`. Detailed field, interpretation and discriminating-test mappings are in the corresponding current reconciliation sections of the requirement audit.
 
 | Spec sections | Current implementation and evidence |
 |---|---|

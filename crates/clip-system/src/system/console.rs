@@ -171,7 +171,7 @@ fn decode(bytes: &[u8], format: Format) -> Result<Snapshot, String> {
     };
     let characters = match format {
         Format::Glyphs => {
-            snapshot.description = "Glyph codes shown as an ASCII approximation; loaded console-font mapping is unavailable. Screen geometry is not exposed by this interface.".into();
+            snapshot.description = "Glyphs use an ASCII approximation. This interface reports neither the loaded font mapping nor the screen dimensions.".into();
             bytes.iter().copied().map(glyph).collect::<Vec<_>>()
         }
         Format::Unicode => {
@@ -179,7 +179,8 @@ fn decode(bytes: &[u8], format: Format) -> Result<Snapshot, String> {
                 return Err("Incomplete native-endian Unicode console cell".into());
             }
             snapshot.description =
-                "Unicode cells; screen geometry is not exposed by this interface.".into();
+                "Unicode cells wrap to fit. This interface does not report screen dimensions."
+                    .into();
             bytes
                 .as_chunks::<4>()
                 .0
@@ -228,7 +229,7 @@ fn attribute_cells(bytes: &[u8], snapshot: &mut Snapshot) -> Result<Vec<char>, S
     if rows == 0 || columns == 0 {
         return Err("Invalid zero-sized console header".into());
     }
-    snapshot.description = "Native-endian glyph/attribute cells; glyphs use an ASCII approximation, not the loaded console font or palette.".into();
+    snapshot.description = "Glyphs use an ASCII approximation and the Files palette. The highlight marks the cursor when its cell was captured.".into();
     if rows < 255 && columns < 255 {
         snapshot.dimensions = Some((rows, columns));
         if bytes[2] < columns && bytes[3] < rows {
@@ -337,6 +338,84 @@ pub struct Capture {
     snapshot: Option<Snapshot>,
     error: Option<String>,
 }
+
+#[cfg(any(test, feature = "ui"))]
+impl Snapshot {
+    /// Row separators are display characters. Resolve the cell index before
+    /// slicing UTF-8, since a replacement glyph occupies more than one byte.
+    fn cursor_span(&self) -> Option<std::ops::Range<usize>> {
+        let (_, columns) = self.dimensions?;
+        let (x, y) = self.cursor?;
+        let index = usize::from(y) * (usize::from(columns) + 1) + usize::from(x);
+        let (start, glyph) = self.text.char_indices().nth(index)?;
+        Some(start..start + glyph.len_utf8())
+    }
+
+    fn show(&self, ui: &mut egui::Ui, palette: &little_clip_core::palette::AppPalette) {
+        use clip_ui::ui_appearance::WorkbenchColors;
+        let colors = WorkbenchColors::from_palette(palette);
+        let age = super::model::now_ms().saturating_sub(self.captured_ms) / 1000;
+        let cursor = self.cursor_span();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Session snapshot · {age}s ago"));
+            if let Some((rows, columns)) = self.dimensions {
+                ui.label(format!("{columns} columns × {rows} rows"));
+                if let Some((x, y)) = self.cursor {
+                    ui.label(format!("Cursor column {x}, row {y} (zero-based)"));
+                }
+            }
+        });
+        if self.truncated {
+            ui.colored_label(
+                colors.warning,
+                "Partial snapshot · up to 16,384 cells retained",
+            );
+        }
+        let base = egui::TextFormat {
+            font_id: egui::TextStyle::Monospace.resolve(ui.style()),
+            color: colors.text_primary,
+            ..Default::default()
+        };
+        let mut job = egui::text::LayoutJob::default();
+        if let Some(span) = cursor {
+            let highlighted = egui::TextFormat {
+                background: colors.accent,
+                color: clip_ui::ui_ext::contrast_text_c32_on(
+                    colors.accent,
+                    colors.recessed,
+                    Some(colors.text_primary),
+                    palette,
+                ),
+                ..base.clone()
+            };
+            job.append(&self.text[..span.start], 0.0, base.clone());
+            job.append(&self.text[span.clone()], 0.0, highlighted);
+            job.append(&self.text[span.end..], 0.0, base);
+        } else {
+            job.append(&self.text, 0.0, base);
+        }
+        let wrap = if self.dimensions.is_some() {
+            egui::TextWrapMode::Extend
+        } else {
+            egui::TextWrapMode::Wrap
+        };
+        egui::Frame::NONE
+            .fill(colors.recessed)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt(("console-cells", self.captured_ms))
+                    .auto_shrink([false, true])
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(job).wrap_mode(wrap));
+                    });
+            });
+        ui.small("Current screen only. The screen may have changed during capture.");
+        ui.small(&self.description);
+    }
+}
+
 #[cfg(any(test, feature = "ui"))]
 impl Capture {
     #[cfg(any(test, feature = "test-support"))]
@@ -372,7 +451,7 @@ impl Capture {
                 Err(error) => self.error = Some(format!("Console capture unavailable: {error}")),
             }
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     self.pending.is_none(),
@@ -384,6 +463,7 @@ impl Capture {
                 let request = Request::from(document);
                 let worker = request.clone();
                 self.error = None;
+                self.snapshot = None;
                 self.pending = Some((
                     request,
                     Task::start(&JOBS, Duration::from_secs(3), move |token| {
@@ -401,33 +481,15 @@ impl Capture {
             if self.pending.is_some() {
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             }
+            if self.snapshot.is_some() && ui.small_button("Clear snapshot").clicked() {
+                self.snapshot = None;
+            }
         });
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(snapshot) = &self.snapshot {
-            ui.label(format!("Session snapshot · captured {} ms ago · current viewed screen, not scrollback · read may span updates", super::model::now_ms().saturating_sub(snapshot.captured_ms)));
-            ui.label(&snapshot.description);
-            if let Some((rows, columns)) = snapshot.dimensions {
-                ui.label(format!("{columns} columns × {rows} rows"));
-                if let Some((x, y)) = snapshot.cursor {
-                    ui.label(format!("Cursor column {x}, row {y} (zero-based)"));
-                }
-            }
-            if snapshot.truncated {
-                ui.label("Partial snapshot: at most 16,384 cells retained");
-            }
-            egui::ScrollArea::both().max_height(280.0).show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&snapshot.text).monospace()).wrap_mode(
-                        if snapshot.dimensions.is_none() {
-                            egui::TextWrapMode::Wrap
-                        } else {
-                            egui::TextWrapMode::Extend
-                        },
-                    ),
-                );
-            });
+            snapshot.show(ui, palette);
         }
     }
 }
@@ -485,6 +547,21 @@ mod tests {
         assert_eq!(snapshot.attributes, vec![31; 6]);
         assert!(!snapshot.truncated);
     }
+    #[test]
+    fn cursor_highlight_respects_multibyte_glyphs_and_missing_cells() {
+        let mut bytes = vec![2, 2, 1, 1];
+        for byte in [255_u16, 65, 66] {
+            bytes.extend_from_slice(&byte.to_ne_bytes());
+        }
+        let partial = decode(&bytes, Format::Attributes).unwrap();
+        assert!(partial.truncated);
+        assert!(partial.cursor_span().is_none());
+        bytes.extend_from_slice(&0_u16.to_ne_bytes());
+        let full = decode(&bytes, Format::Attributes).unwrap();
+        assert_eq!(full.text, "�A\nB�");
+        assert_eq!(&full.text[full.cursor_span().unwrap()], "�");
+    }
+
     #[test]
     fn malformed_or_clamped_geometry_does_not_invent_a_grid() {
         for bytes in [

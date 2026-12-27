@@ -182,6 +182,24 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 
+### Exploring Linux system entries
+
+Click the **eye** or the preview strip to inspect an object. The strip shows a sample of the available information. Hover over shortened readings to see more.
+
+- **Which device is this?** Start in `/dev`. Several names can point to the same disk. Open an alias group to see how the names resolve. A terminal may show both an observed open descriptor and a possible controlling terminal. A descriptor alone does not tell you who is actively using the device.
+- **What is connected or configured?** Start in `/sys/class` for devices by function or `/sys/bus` for drivers and registrations. Follow the related objects to trace a parent, connector or interface. A count of registered names can include virtual devices. When you inspect an attribute, its selected value appears first, with alternatives when the kernel lists them.
+- **What is the system waiting for?** Open `/proc` to compare available memory, load and resource pressure. Open `/proc/pressure` to compare CPU, memory and I/O stalls over the same interval. The individual reports also show longer averages. Numbered folders show process state, thread count, parent and session information when available.
+
+Select a summary reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
+
+Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
+
+Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. You can start a new comparison from the current reading without clearing the graph. Both last only in the inspector.
+
+Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings. **Metadata only** means that the payload was left unread.
+
+On a virtual console screen, **Capture console snapshot** requests the currently visible screen once. It can contain private text. Use **Clear snapshot** to dismiss it. The inspector highlights the cursor when it knows the grid and captured that cell. The snapshot never refreshes automatically.
+
 ## Text and source code
 
 ### Reading a text minimap

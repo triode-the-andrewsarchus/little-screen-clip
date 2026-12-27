@@ -6,9 +6,10 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-device-strip', ['a-kmsg', 'notes.txt', 'Kernel message interface'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-device-strip', 'a-kmsg')
     session.click(x + 32, y + 55)
+    session.ocr_regions = [('log-policy.png', (330, 424, 724, 625))]
     session.observe('02-pseudo-inspector', ['Kernel log inspection', 'Readability is unverified', 'No log content was read'])
     session.scroll_to_visible('03-log-locations', ['Related kernel objects', 'System journal directory'])
     # These links are metadata-only here; do not browse or preview the host journal.

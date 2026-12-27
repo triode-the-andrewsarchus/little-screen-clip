@@ -118,6 +118,7 @@ impl Family {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Format {
     Text,
+    Input(super::input::Capability),
     Integer,
     Unsigned,
     Bytes,
@@ -560,6 +561,40 @@ fn thermal_rule(context: &Context, name: &str) -> Option<Rule> {
         Format::Integer,
     ))
 }
+pub(super) fn memory_field<'a>(raw: &'a str, key: &str) -> io::Result<&'a str> {
+    let prefix = format!("{key}:");
+    let mut matching = raw.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let line = matching
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Memory field not exposed"))?;
+    if matching.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Duplicate memory field",
+        ));
+    }
+    Ok(line.trim())
+}
+
+pub(super) fn memory_bytes(line: &str) -> io::Result<u64> {
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    if fields.len() != 2 || fields[1] != "kB" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Unexpected memory unit",
+        ));
+    }
+    fields[0]
+        .parse::<u64>()
+        .ok()
+        .and_then(|v| v.checked_mul(1024))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Memory byte count overflow or malformed",
+            )
+        })
+}
 pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
     let raw = raw.trim();
     let invalid = || {
@@ -570,6 +605,7 @@ pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
     };
     let result = match rule.format {
         Format::Text => (Value::Text(raw.into()), raw.into()),
+        Format::Input(kind) => (Value::Text(raw.into()), kind.describe(raw)?),
         Format::Unsigned | Format::Bytes => {
             let value = raw.parse::<u64>().map_err(|_| invalid())?;
             (
@@ -706,7 +742,11 @@ pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
                 .sum::<u64>();
             (
                 Value::CpuList(ranges),
-                format!("{count} logical CPUs · {raw}"),
+                if count == 0 {
+                    "0 logical CPUs".into()
+                } else {
+                    format!("{count} logical CPUs · {raw}")
+                },
             )
         }
         Format::Selection => selection(raw)?,
@@ -749,7 +789,7 @@ fn selection(raw: &str) -> io::Result<(Value, String)> {
     ))
 }
 
-fn decimal(value: f64) -> String {
+pub(super) fn decimal(value: f64) -> String {
     format!("{value:.6}")
         .trim_end_matches('0')
         .trim_end_matches('.')
@@ -1029,6 +1069,7 @@ const POWER: &[Spec] = &[
     ("manufacturer", "Manufacturer", T),
     ("model_name", "Model", T),
 ];
+use super::input::Capability;
 const INPUT: &[Spec] = &[
     ("name", "Input name", T),
     ("phys", "Physical path", T),
@@ -1036,15 +1077,43 @@ const INPUT: &[Spec] = &[
     ("id/product", "Input product ID", T),
     ("id/bustype", "Input bus ID", T),
     ("capabilities/ev", "Event capabilities", T),
-    ("capabilities/key", "Key capabilities", T),
-    ("capabilities/rel", "Relative axes", T),
-    ("capabilities/abs", "Absolute axes", T),
-    ("capabilities/sw", "Switch capabilities", T),
-    ("capabilities/led", "LED capabilities", T),
-    ("capabilities/ff", "Force feedback capabilities", T),
+    (
+        "capabilities/key",
+        "Key capabilities",
+        Format::Input(Capability::Keys),
+    ),
+    (
+        "capabilities/rel",
+        "Relative axes",
+        Format::Input(Capability::Relative),
+    ),
+    (
+        "capabilities/abs",
+        "Absolute axes",
+        Format::Input(Capability::Absolute),
+    ),
+    (
+        "capabilities/sw",
+        "Switch capabilities",
+        Format::Input(Capability::Switches),
+    ),
+    (
+        "capabilities/led",
+        "LED capabilities",
+        Format::Input(Capability::Lights),
+    ),
+    (
+        "capabilities/ff",
+        "Force feedback capabilities",
+        Format::Input(Capability::Feedback),
+    ),
     ("id/version", "Input device version", T),
     ("uniq", "Input unique ID", T),
-    ("properties", "Input properties", T),
+    (
+        "properties",
+        "Input properties",
+        Format::Input(Capability::Properties),
+    ),
 ];
 const HID: &[Spec] = &[("uevent", "HID kernel metadata", T)];
 const VIDEO: &[Spec] = &[
