@@ -376,6 +376,19 @@ pub(super) fn write_output(output: &Path, value: &impl serde::Serialize) -> Resu
     file.write_all(&bytes).map_err(|error| error.to_string())
 }
 
+pub(super) fn interface_title(kind: Kind, directory: bool) -> String {
+    match kind {
+        Kind::Character { major, minor } => format!("Character device {major}:{minor}"),
+        Kind::Block { major, minor } => format!("Block device {major}:{minor}"),
+        Kind::Kernel { filesystem } => format!(
+            "{filesystem} {}",
+            if directory { "object" } else { "attribute" }
+        ),
+        Kind::Content => "File loop associations".into(),
+        _ => unreachable!(),
+    }
+}
+
 pub fn interface(path: &Path) -> Result<Document, String> {
     let pinned = kernel_interface::pin(path, true).map_err(|e| e.to_string())?;
     let kind = kernel_interface::classify_handle(&pinned).map_err(|e| e.to_string())?;
@@ -398,16 +411,7 @@ pub fn interface(path: &Path) -> Result<Document, String> {
     } else {
         descriptor_name.clone()
     };
-    let title = match kind {
-        Kind::Character { major, minor } => format!("Character device {major}:{minor}"),
-        Kind::Block { major, minor } => format!("Block device {major}:{minor}"),
-        Kind::Kernel { filesystem } => format!(
-            "{filesystem} {}",
-            if stat.is_dir() { "object" } else { "attribute" }
-        ),
-        Kind::Content => "File loop associations".into(),
-        _ => unreachable!(),
-    };
+    let title = interface_title(kind, stat.is_dir());
     let mut document = Document {
         path: canonical,
         interface_directory: stat.is_dir(),

@@ -1,7 +1,41 @@
-use super::{Point, Series, Telemetry};
+mod controls;
+mod levels;
+mod scale;
+
+use super::{Document, Kind, Point, Series, Telemetry};
+use crate::system::overview::{Comparison, Focus, visual};
+use crate::system::{
+    model::Outcome,
+    strip::{line, map_panel},
+};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{Rect, Sense, Ui, pos2, vec2};
+use levels::Levels;
 use little_clip_core::palette::AppPalette;
+use scale::Scale;
+
+impl Telemetry {
+    // Match native units so a derived percentage never receives a raw PWM trace.
+    pub(in crate::system) fn sensor_fields<'a>(
+        &'a self,
+        doc: &'a Document,
+        indices: &'a [usize],
+    ) -> impl Iterator<Item = &'a super::Fact> {
+        indices.iter().map(|&i| &doc.facts[i]).filter(|fact| {
+            if !matches!(self.kind, Kind::Hwmon | Kind::Thermal) {
+                return false;
+            }
+            let Some(super::Value::Measurement { value, unit }) = &fact.semantic else {
+                return false;
+            };
+            self.series.iter().any(|row| {
+                let point = &row.current;
+                fact.source == point.source && point.unit == *unit && point.value == Some(*value)
+            })
+        })
+    }
+}
+
 fn tooltip(row: &Series) -> String {
     let mut text = row.label.clone();
     for point in std::iter::once(&row.current).chain(&row.markers) {
@@ -24,12 +58,7 @@ fn tooltip(row: &Series) -> String {
     }
     text
 }
-fn position(point: &Point, range: (f64, f64), rect: Rect) -> Option<f32> {
-    point.value.filter(|value| value.is_finite()).map(|value| {
-        rect.left()
-            + (((value - range.0) / (range.1 - range.0)).clamp(0.0, 1.0) as f32) * rect.width()
-    })
-}
+
 fn caption(point: &Point, series: &str) -> String {
     let status = if point.retained { "Last · " } else { "" };
     if point.label == series || point.label == "Full/design estimate" {
@@ -39,82 +68,52 @@ fn caption(point: &Point, series: &str) -> String {
     }
 }
 
-fn scale(ui: &Ui, rect: Rect, row: &Series, colors: WorkbenchColors) {
-    let Some(range) = row
-        .range
-        .filter(|(min, max)| min.is_finite() && max.is_finite() && min < max)
-    else {
-        return;
-    };
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let bar = rect.shrink2(vec2(4.0, 4.0));
-    if !bar.is_positive() {
-        return;
-    }
-    painter.rect_filled(bar, 2.0, colors.recessed);
-    for marker in row
-        .markers
-        .iter()
-        .filter(|marker| marker.unit == row.current.unit)
-    {
-        if let Some(x) = position(marker, range, bar) {
-            let color = if marker.retained {
-                colors.text_muted
-            } else {
-                colors.text_secondary
-            };
-            painter.vline(x, bar.y_range().expand(2.0), (1.5, color));
-        }
-    }
-    if let Some(x) = position(&row.current, range, bar) {
-        let color = if row.alarm {
-            colors.danger
-        } else {
-            colors.accent
-        };
-        let color = if row.current.retained {
-            color.gamma_multiply(0.5)
-        } else {
-            color
-        };
-        let point = pos2(x, bar.center().y);
-        painter.circle_filled(point, 4.0, color);
-        painter.circle_stroke(point, 4.0, (1.0, colors.text_primary));
-    }
-}
-
-fn cell(ui: &mut Ui, rect: Rect, row: &Series, index: usize, colors: WorkbenchColors) {
-    use super::super::strip::line;
-    ui.painter().rect_filled(rect, 3.0, colors.panel);
-    let body = rect.shrink2(vec2(6.0, 0.0));
-    let (name, rest) = body.split_top_bottom_at_fraction(0.32);
-    let (value, plot) = rest.split_top_bottom_at_fraction(0.51);
+fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c: WorkbenchColors) {
+    map_panel(ui, rect, c, None);
+    let body = rect.shrink2(vec2(7.0, 0.0));
     let color = if row.alarm {
-        colors.danger
+        c.danger
     } else {
-        colors.text_secondary
+        c.text_secondary
     };
     let label = if row.alarm {
         format!("Alarm · {}", row.label)
     } else {
         row.label.clone()
     };
-    line(ui, name, &label, 11.0, color);
     let display = caption(&row.current, &row.label);
-    if row.current.value.is_none() && !row.markers.is_empty() {
-        line(ui, value, &display, 12.0, colors.text_primary);
-        let states = row
-            .markers
-            .iter()
-            .map(|point| caption(point, &row.label))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        line(ui, plot, &states, 11.0, colors.text_secondary);
-    } else if row.range.is_some() {
-        line(ui, value, &display, 12.0, colors.text_primary);
-        scale(ui, plot, row, colors);
+    let scale = Scale::for_row(data, row);
+    if rect.width() >= 380.0
+        && let Some(scale) = scale
+    {
+        let (reading, diagram) = body.split_left_right_at_fraction(0.32);
+        let (name, value) = reading.split_top_bottom_at_fraction(0.42);
+        line(ui, name, &label, 11.5, color);
+        line(ui, value, &display, 15.5, c.text_primary);
+        let (legend, plot) = diagram.split_top_bottom_at_fraction(0.46);
+        let markers = if row.markers.is_empty() {
+            scale.caption(&row.current.unit)
+        } else {
+            marker_text(row)
+        };
+        line(ui, legend, &markers, 12.0, c.text_secondary);
+        scale.draw(ui, plot, row, c);
+    } else if row.current.value.is_none() && !row.markers.is_empty() {
+        let (name, rest) = body.split_top_bottom_at_fraction(0.32);
+        let (value, plot) = rest.split_top_bottom_at_fraction(0.51);
+        line(ui, name, &label, 11.0, color);
+        line(ui, value, &display, 12.0, c.text_primary);
+        line(ui, plot, &marker_text(row), 11.0, c.text_secondary);
     } else {
-        line(ui, rest, &display, 14.0, colors.text_primary);
+        let (name, rest) = body.split_top_bottom_at_fraction(0.37);
+        line(ui, name, &label, 11.5, color);
+        if let Some(scale) = scale {
+            let (value, plot) = rest.split_top_bottom_at_fraction(0.55);
+            line(ui, value, &display, 13.0, c.text_primary);
+            scale.draw(ui, plot, row, c);
+        } else {
+            line(ui, rest, &display, 15.0, c.text_primary);
+        }
     }
     if !clip_ui::ui_ext::popup_open(ui.ctx()) {
         ui.interact(
@@ -125,8 +124,19 @@ fn cell(ui: &mut Ui, rect: Rect, row: &Series, index: usize, colors: WorkbenchCo
         )
         .on_hover_ui(|ui| {
             ui.label(tooltip(row));
+            if let Some(scale) = scale {
+                ui.weak(scale.caption(&row.current.unit));
+            }
         });
     }
+}
+
+fn marker_text(row: &Series) -> String {
+    row.markers
+        .iter()
+        .map(|point| caption(point, &row.label))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub fn paint(
@@ -135,13 +145,21 @@ pub fn paint(
     data: &Telemetry,
     colors: WorkbenchColors,
     _palette: &AppPalette,
+    doc: &Document,
 ) {
+    if let Some(levels) = Levels::read(doc, data) {
+        levels.strip(ui, rect, colors);
+        return;
+    }
+    if controls::strip(ui, rect, doc, data, colors) {
+        return;
+    }
     let count = data
         .series
         .len()
         .min(((rect.width() / 165.0) as usize).clamp(1, 4));
     if count == 0 {
-        super::super::strip::line(
+        line(
             ui,
             rect,
             "No measurement available",
@@ -154,81 +172,216 @@ pub fn paint(
     let alarms = data.series.iter().filter(|row| row.alarm);
     let others = data.series.iter().filter(|row| !row.alarm);
     for (index, row) in alarms.chain(others).take(count).enumerate() {
-        cell(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.left() + index as f32 * width, rect.top()),
-                vec2(width - 4.0, rect.height()),
-            ),
-            row,
-            index,
-            colors,
+        let cell_rect = Rect::from_min_size(
+            pos2(rect.left() + index as f32 * width, rect.top()),
+            vec2(width - 4.0, rect.height()),
         );
+        cell(ui, cell_rect, data, row, index, colors);
     }
 }
 
-pub fn inspector(ui: &mut Ui, data: &Telemetry, colors: WorkbenchColors, _palette: &AppPalette) {
-    ui.heading("Measurements and limits");
-    ui.label(&data.summary);
+pub fn inspector(
+    ui: &mut Ui,
+    data: &Telemetry,
+    c: WorkbenchColors,
+    _palette: &AppPalette,
+    doc: &Document,
+    focus: &mut Focus,
+    comparison: &Comparison,
+) -> bool {
     ui.horizontal_wrapped(|ui| {
-        ui.small(format!("{} series · {}", data.series.len(), data.coverage));
-        if data.series.iter().any(|s| s.range.is_some()) {
-            clip_ui::ui_ext::legend_item(ui, colors.accent, "Reading");
-            clip_ui::ui_ext::legend_item(
-                ui,
-                colors.text_secondary,
-                "Reference values · individual scales",
-            );
+        ui.heading("Measurements and limits");
+        if data.coverage != Outcome::Observed {
+            ui.colored_label(c.warning, format!("Partial · {}", data.coverage));
         }
     });
+    if let Some(levels) = Levels::read(doc, data) {
+        visual::panel(ui, c, |ui| levels.inspector(ui, c, focus));
+        return true;
+    }
+    if !controls::inspector(ui, doc, data, c, focus) {
+        if data.series.is_empty() {
+            ui.weak(&data.summary);
+            return false;
+        }
+        if matches!(data.kind, Kind::Hwmon | Kind::Power) && doc.selected_fact().is_none() {
+            ui.label(&data.summary);
+        }
+    }
     for (index, row) in data.series.iter().enumerate() {
         ui.push_id((&row.current.source, index), |ui| {
-            egui::Frame::NONE
-                .fill(colors.panel)
-                .inner_margin(7)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        if row.alarm {
-                            ui.colored_label(colors.danger, "Reported alarm");
-                        }
-                        ui.strong(&row.label).on_hover_ui(|ui| {
-                            ui.label(tooltip(row));
-                        });
-                        let color = if row.current.retained {
-                            colors.warning
-                        } else {
-                            colors.text_primary
-                        };
-                        ui.label(
-                            egui::RichText::new(caption(&row.current, &row.label))
-                                .size(16.0)
-                                .color(color),
-                        );
-                    });
-                    if let Some((min, max)) = row.range {
-                        let (rect, response) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-                        scale(ui, rect, row, colors);
-                        response.on_hover_ui(|ui| {
-                            ui.label(tooltip(row));
-                        });
-                        let min = super::super::attributes::decimal(min);
-                        let max = super::super::attributes::decimal(max);
-                        ui.small(format!("Display span  {min} – {max} {}", row.current.unit));
+            visual::panel(ui, c, |ui| {
+                let selected = doc
+                    .selected_fact()
+                    .is_some_and(|fact| fact.source == row.current.source);
+                if !selected || row.markers.is_empty() {
+                    reading(ui, row, c, focus);
+                } else if row.alarm {
+                    ui.colored_label(c.danger, "Reported alarm");
+                }
+                if !power_plot(ui, row, c) {
+                    reference_plot(ui, data, row, c);
+                }
+                for note in &row.notes {
+                    if note.starts_with("Trigger/choices") || note.starts_with("Source attribute") {
+                        continue;
                     }
-                    if !row.markers.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for marker in &row.markers {
-                                ui.label(caption(marker, &row.label))
-                                    .on_hover_text(marker.source.display().to_string());
-                            }
-                        });
-                    }
-                    for note in &row.notes {
-                        ui.colored_label(colors.text_secondary, note);
-                    }
-                });
+                    ui.colored_label(c.text_secondary, note);
+                }
+                history(ui, row, c, comparison);
+            });
         });
     }
+    true
+}
+
+fn reading(ui: &mut Ui, row: &Series, c: WorkbenchColors, focus: &mut Focus) {
+    let point = &row.current;
+    ui.horizontal_wrapped(|ui| {
+        if row.alarm {
+            ui.colored_label(c.danger, "Reported alarm");
+        }
+        ui.strong(&row.label).on_hover_ui(|ui| {
+            ui.label(tooltip(row));
+        });
+        let color = if point.retained || point.outcome != Outcome::Observed {
+            c.warning
+        } else {
+            c.text_primary
+        };
+        ui.label(
+            egui::RichText::new(caption(point, &row.label))
+                .size(22.0)
+                .color(color),
+        );
+        if let Some(name) = point.source.file_name().and_then(|n| n.to_str())
+            && ui
+                .small_button("Show field")
+                .on_hover_text(point.source.to_string_lossy())
+                .clicked()
+        {
+            focus.query = name.into();
+        }
+    });
+}
+
+fn reference_plot(ui: &mut Ui, data: &Telemetry, row: &Series, c: WorkbenchColors) {
+    if let Some(scale) = Scale::for_row(data, row) {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        scale.draw(ui, rect, row, c);
+        response.on_hover_ui(|ui| {
+            ui.label(tooltip(row));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.small(scale.caption(&row.current.unit));
+            clip_ui::ui_ext::legend_item(ui, c.accent, "Reading");
+            if !row.markers.is_empty() {
+                clip_ui::ui_ext::legend_item(ui, c.text_secondary, "Reference");
+            }
+        });
+    }
+    if row.markers.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        for marker in &row.markers {
+            if matches!(data.kind, Kind::Powercap)
+                && marker.source.ends_with("max_energy_range_uj")
+                && !marker.retained
+                && marker.outcome == Outcome::Observed
+            {
+                continue;
+            }
+            let display = caption(marker, &row.label);
+            if let Some(distance) = scale::distance(&row.current, marker) {
+                ui.vertical(|ui| {
+                    ui.strong(display)
+                        .on_hover_text(marker.source.to_string_lossy());
+                    ui.small(distance);
+                });
+            } else {
+                ui.label(display)
+                    .on_hover_text(marker.source.to_string_lossy());
+            }
+        }
+    });
+}
+
+fn power_plot(ui: &mut Ui, row: &Series, c: WorkbenchColors) -> bool {
+    if row.label == "Capacity"
+        && row.current.unit == "%"
+        && !row.current.retained
+        && let Some(value) = row.current.value.filter(|v| (0.0..=100.0).contains(v))
+    {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        let bar = rect.shrink2(vec2(4.0, 3.0));
+        if bar.width() > 9.0 {
+            ui.painter()
+                .rect_stroke(bar, 4.0, (1.5, c.text_secondary), egui::StrokeKind::Inside);
+            let inner = bar.shrink(3.0);
+            let fill = inner.split_left_right_at_fraction(value as f32 / 100.0).0;
+            if fill.is_positive() {
+                ui.painter().rect_filled(fill, 2.0, c.accent);
+            }
+            ui.painter().vline(
+                bar.right() + 2.0,
+                bar.y_range().shrink(7.0),
+                (3.0, c.text_secondary),
+            );
+        }
+        return true;
+    }
+    if !matches!(row.current.unit.as_str(), "Wh" | "Ah") || row.markers.is_empty() {
+        return false;
+    }
+    let points = std::iter::once(&row.current).chain(&row.markers);
+    let readings: Option<Vec<_>> = points
+        .map(|point| {
+            if point.retained || point.unit != row.current.unit {
+                return None;
+            }
+            let value = point.value.filter(|v| *v >= 0.0)?;
+            Some((point.label.as_str(), value, point.display.as_str()))
+        })
+        .collect();
+    let Some(values) = readings else {
+        return false;
+    };
+    let max = values.iter().map(|v| v.1).fold(0.0, f64::max);
+    visual::measures(ui, c, &values, max);
+    true
+}
+
+fn history(ui: &mut Ui, row: &Series, c: WorkbenchColors, comparison: &Comparison) {
+    let Some(trend) = comparison
+        .recent
+        .iter()
+        .find(|t| t.field.source == row.current.source)
+    else {
+        return;
+    };
+    if trend.samples.len() < 2 {
+        return;
+    }
+    let min = trend
+        .samples
+        .iter()
+        .min_by(|a, b| a.value.total_cmp(&b.value))
+        .unwrap();
+    let max = trend
+        .samples
+        .iter()
+        .max_by(|a, b| a.value.total_cmp(&b.value))
+        .unwrap();
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Recent readings");
+        ui.weak(format!("Low {}   ·   High {}", min.display, max.display));
+        if trend.unavailable {
+            ui.colored_label(c.warning, "Last observation");
+        }
+    });
+    trend.chart(ui, c, min.value, max.value);
 }

@@ -423,6 +423,20 @@ impl Inspector {
         let count = self.view.facts(ui, doc, palette, |ui| {
             ui.push_id(&doc.path, |ui| {
                 if super::overview::dashboard(ui, doc, colors, focus, &self.view.comparison) {
+                    self.console.show(ui, doc, palette);
+                    return true;
+                }
+                if let Some(data) = &doc.telemetry
+                    && super::telemetry::inspector(
+                        ui,
+                        data,
+                        colors,
+                        palette,
+                        doc,
+                        focus,
+                        &self.view.comparison,
+                    )
+                {
                     return true;
                 }
                 if let Some(guide) = doc.report_guide() {
@@ -447,9 +461,7 @@ impl Inspector {
                     .on_hover_text(&topology.summary);
                 }
                 super::overview::inspector(ui, doc, colors, &mut focus.query);
-                if let Some(data) = &doc.telemetry {
-                    super::telemetry::inspector(ui, data, colors, palette);
-                }
+
                 if let Some(cpu) = &doc.cpu {
                     super::cpu::inspector(ui, cpu, colors, palette);
                 }
@@ -509,6 +521,9 @@ impl Inspector {
             });
         };
         if self.view.overview() && self.document.summarizes_topology() {
+            if topology.nodes.len() <= 1 {
+                return None;
+            }
             let tree =
                 egui::CollapsingHeader::new(format!("Device tree · {}", topology.nodes.len()))
                     .id_salt((&self.document.path, "endpoints"))

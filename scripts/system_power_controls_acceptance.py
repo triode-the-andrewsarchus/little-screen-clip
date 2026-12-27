@@ -20,6 +20,8 @@ def exercise(session,root):
     x,y=session.word('02-mixed-folder','a-power')
     session.click(x+32,y+55)
     session.observe('03-energy-inspector',['Measurements and limits','Energy domain','Energy counter','Energy counter range'])
+    session.click(*session.word('03-energy-inspector','Fields',tree=True))
+    session.observe('03b-energy-fields',['Energy domain','Energy counter','Energy counter range'])
     session.key('Escape')
     session.observe('04-browser-return',['a-power','b-regulator'])
     x,y=session.word('04-browser-return','b-regulator')

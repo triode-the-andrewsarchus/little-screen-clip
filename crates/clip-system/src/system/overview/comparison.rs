@@ -107,7 +107,7 @@ pub struct Comparison {
     pub numeric_rows: Vec<usize>,
     pub trend: Option<Trend>,
     /// Up to two short overview traces, independent of the user's chosen series.
-    pub(super) recent: Vec<Trend>,
+    pub(in crate::system) recent: Vec<Trend>,
 }
 
 fn readings(doc: &Document) -> BTreeMap<Field, (usize, &str)> {
@@ -157,6 +157,19 @@ impl Comparison {
     }
 
     fn start_traces(&mut self, doc: &Document) {
+        if let Some(data) = &doc.telemetry {
+            for fact in data.sensor_fields(doc, &self.numeric_rows) {
+                if self.recent.len() >= 2 {
+                    break;
+                }
+                if !self.recent.iter().any(|t| t.field.source == fact.source)
+                    && let Some(trace) = Trend::start(fact)
+                {
+                    self.recent.push(trace);
+                }
+            }
+            return;
+        }
         let labels: &[&str] = if doc.observed_fact("Process start tick").is_some() {
             &["CPU usage", "Resident memory"]
         } else {

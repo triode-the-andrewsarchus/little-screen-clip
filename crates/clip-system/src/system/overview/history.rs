@@ -15,7 +15,13 @@ pub fn local_time(ms: u64) -> String {
 }
 
 impl Comparison {
-    pub(super) fn trace(&self, ui: &mut Ui, key: &str, c: WorkbenchColors, minimum_peak: f64) {
+    pub(in crate::system) fn trace(
+        &self,
+        ui: &mut Ui,
+        key: &str,
+        c: WorkbenchColors,
+        minimum_peak: f64,
+    ) {
         let Some(trend) = self.recent.iter().find(|t| t.field.label == key) else {
             ui.allocate_ui(vec2(ui.available_width(), 76.0), |ui| {
                 ui.centered_and_justified(|ui| ui.weak("Waiting for a comparable reading"));

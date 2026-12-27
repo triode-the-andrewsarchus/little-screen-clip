@@ -34,7 +34,7 @@ pub fn paint(
     } else if let Some(data) = &doc.telemetry
         && !data.series.is_empty()
     {
-        telemetry::paint(ui, body, data, colors, palette);
+        telemetry::paint(ui, body, data, colors, palette, doc);
     } else if !super::overview::strip(ui, body, doc, colors) {
         match &doc.topology {
             Some(data) if data.addresses.is_some() || !data.nodes.is_empty() => {

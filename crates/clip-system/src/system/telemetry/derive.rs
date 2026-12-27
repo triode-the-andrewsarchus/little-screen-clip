@@ -530,7 +530,8 @@ pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec
             let markers = point(document, root, max, "Exposed range")
                 .into_iter()
                 .collect();
-            let mut row=series(label.into(),current,markers,vec!["Energy is a wrapping/resettable counter snapshot, not interval consumption; no power is inferred from a single counter observation".into()],false);
+            let note = "The energy counter can wrap or reset. Measuring consumption or average power requires readings over time.";
+            let mut row = series(label.into(), current, markers, vec![note.into()], false);
             row.range = row
                 .current
                 .value
@@ -644,7 +645,15 @@ pub(super) fn regulator(document: &Document, root: &Path) -> (String, String, Ve
                 .filter(|name| !name.trim().is_empty())
                 .filter_map(|name| point(document, root, name, name))
                 .collect();
-            rows.push(series(label.into(),current,markers,vec!["Configured settings/requested load, not a physical voltage/current measurement; undefined constraints do not establish a numeric plot bound".into()],text(document,root,"status")==Some("error")));
+            let note = "Settings and requests describe the intended output. Measuring the actual voltage or current requires a sensor.";
+            let alarm = text(document, root, "status") == Some("error");
+            rows.push(series(
+                label.into(),
+                current,
+                markers,
+                vec![note.into()],
+                alarm,
+            ));
         }
     }
     ("Regulator settings and constraints".into(), summary, rows)
@@ -1017,6 +1026,7 @@ mod tests {
                                 &data,
                                 clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette),
                                 &palette,
+                                &document,
                             );
                         })
                     });
@@ -1299,5 +1309,39 @@ mod tests {
         assert!((row.current.value.unwrap() - 50.1960784).abs() < 1e-6);
         assert_eq!(row.current.unit, "%");
         assert_eq!(row.range, Some((0.0, 100.0)));
+    }
+
+    #[test]
+    fn sensor_history_keeps_distinct_units_negative_values_and_missing_intervals() {
+        use crate::system::{
+            overview::Comparison,
+            telemetry::{Kind, assemble},
+        };
+        let mut doc = fixture(
+            Family::Hwmon,
+            &[
+                ("name", "fixture"),
+                ("temp1_input", "-4200"),
+                ("temp1_max", "50000"),
+                ("fan1_input", "1100"),
+                ("pwm1", "163"),
+            ],
+        );
+        doc.generation = 26;
+        doc.stamp_fact_generations();
+        doc.telemetry = assemble(&doc, Kind::Hwmon, &doc.path);
+        let mut comparison = Comparison::start(&doc);
+        assert_eq!(comparison.recent.len(), 2);
+        assert!(comparison.recent[0].field.source.ends_with("temp1_input"));
+        assert_eq!(comparison.recent[0].samples[0].value, -4.2);
+        assert!(comparison.recent[1].field.source.ends_with("fan1_input"));
+        let mut next = doc.clone();
+        next.facts[1].retained = true;
+        comparison.refresh(&doc, &next);
+        assert!(comparison.recent[0].unavailable);
+        next.facts[1].retained = false;
+        next.facts[1].observed_ms += 100;
+        comparison.refresh(&doc, &next);
+        assert!(comparison.recent[0].samples[1].gap_before);
     }
 }

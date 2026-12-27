@@ -57,8 +57,22 @@ fn request_key(path: &Path) -> Result<(Key, Document), String> {
     let key = Key::for_document(&interface);
     Ok((key, interface))
 }
+/// A rich object title applies across aliases. Preserve access-specific
+/// names (for example CPUID) and never borrow a generic node's name or number.
+fn shares_title(interface: &Document, observation: &Document) -> bool {
+    use super::worker::interface_title;
+    let Some(object) = interface.shared_object() else {
+        return false;
+    };
+    observation.shared_object() == Some(object)
+        && interface.kernel_context == observation.kernel_context
+        && observation.topology.as_ref().is_some_and(|t| !t.retained)
+        && interface.title == interface_title(interface.kind, interface.interface_directory)
+        && observation.title != interface_title(observation.kind, observation.interface_directory)
+}
+
 fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
-    if interface.path == observation.path {
+    if interface.path == observation.path || shares_title(&interface, observation) {
         interface.title = observation.title.clone();
     }
     interface.facts.extend(
@@ -651,6 +665,41 @@ mod tests {
                 .unwrap_err()
                 .contains("Object changed after request admission")
         );
+    }
+
+    #[test]
+    fn shared_clock_role_replaces_only_the_generic_title_on_matching_aliases() {
+        use super::super::{buses::Topology, worker::interface_title};
+        let mut node = interface(
+            "/dev/fixture",
+            Kind::Character {
+                major: 244,
+                minor: 1,
+            },
+            false,
+        );
+        node.title = interface_title(node.kind, false);
+        let mut clock = interface(
+            "/sys/devices/fixture",
+            Kind::Kernel {
+                filesystem: Filesystem::Sysfs,
+            },
+            true,
+        );
+        clock.title = "RTC clock metadata".into();
+        clock.topology = Some(Topology::new("Clock/watchdog relationships", "rtc1".into()));
+        assert_eq!(compose(node.clone(), &clock).title, "RTC clock metadata");
+        clock.topology.as_mut().unwrap().retained = true;
+        assert_eq!(
+            compose(node.clone(), &clock).title,
+            "Character device 244:1"
+        );
+        clock.topology.as_mut().unwrap().retained = false;
+        clock.kernel_context.as_mut().unwrap().object.mount += 1;
+        assert!(!shares_title(&node, &clock));
+        clock.kernel_context = node.kernel_context;
+        node.title = "Dedicated access role".into();
+        assert_eq!(compose(node, &clock).title, "Dedicated access role");
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod catalog;
 mod comparison;
 mod drives;
 mod history;
+mod instruments;
 pub use history::local_time;
 mod peripherals;
 mod platform;
@@ -24,6 +25,7 @@ pub fn dashboard(
 ) -> bool {
     activity::inspector(ui, doc, c, focus, comparison)
         || reports::inspector(ui, doc, c, focus, comparison)
+        || instruments::inspector(ui, doc, c, focus)
         || doc.selected_fact().is_none()
             && (catalog::inspector(ui, doc, c, focus)
                 || peripherals::inspector(ui, doc, c, focus)
@@ -64,7 +66,8 @@ impl Document {
 }
 
 pub(super) fn headline(doc: &Document) -> Option<String> {
-    catalog::headline(doc)
+    instruments::headline(doc)
+        .or_else(|| catalog::headline(doc))
         .or_else(|| peripherals::headline(doc))
         .or_else(|| platform::headline(doc))
         .or_else(|| drives::headline(doc))
@@ -77,13 +80,14 @@ pub(super) fn strip(
     doc: &Document,
     c: clip_ui::ui_appearance::WorkbenchColors,
 ) -> bool {
-    doc.selected_fact().is_none()
-        && (reports::strip(ui, rect, doc, c)
-            || catalog::strip(ui, rect, doc, c)
-            || peripherals::strip(ui, rect, doc, c)
-            || platform::strip(ui, rect, doc, c)
-            || drives::strip(ui, rect, doc, c)
-            || registries::strip(ui, rect, doc, c))
+    instruments::strip(ui, rect, doc, c)
+        || doc.selected_fact().is_none()
+            && (reports::strip(ui, rect, doc, c)
+                || catalog::strip(ui, rect, doc, c)
+                || peripherals::strip(ui, rect, doc, c)
+                || platform::strip(ui, rect, doc, c)
+                || drives::strip(ui, rect, doc, c)
+                || registries::strip(ui, rect, doc, c))
         || readouts::strip(ui, rect, doc, c)
 }
 use super::{
