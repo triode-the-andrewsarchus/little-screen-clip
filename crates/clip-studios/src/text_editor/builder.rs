@@ -8,6 +8,7 @@ use little_clip_core::{
 };
 use std::{ops::Range, sync::Arc, time::Duration};
 
+mod activity;
 mod architecture;
 mod ascii;
 mod blocks;
@@ -16,6 +17,7 @@ mod chart;
 use egui::Vec2;
 mod drawing;
 mod graph;
+mod history;
 mod layout;
 mod machine;
 mod mindmap;
@@ -30,6 +32,7 @@ mod slots;
 pub(super) mod starters;
 mod storyboard;
 mod validation;
+mod wave;
 mod xy;
 
 #[derive(Default)]
@@ -64,19 +67,7 @@ enum Design {
 }
 
 fn mermaid_header(s: &str) -> Option<(&str, Range<usize>)> {
-    let mut front = false;
-    for (line, _, span) in statements(s).take(80) {
-        let t = line.trim().trim_start_matches('\u{feff}');
-        if t == "---" {
-            front = !front;
-            continue;
-        }
-        if front || t.is_empty() || t.starts_with("%%") {
-            continue;
-        }
-        return Some((t.split([' ', ';', '\t']).next()?, span));
-    }
-    None
+    little_clip_core::diagram::mermaid::header(s, 80).map(|h| (h.family, h.line))
 }
 
 fn mermaid_family(s: &str) -> &str {
@@ -140,6 +131,10 @@ impl Builder {
     pub fn suspend(&mut self) {
         self.parsing = None;
         self.checked = None;
+        self.cancel_gesture();
+    }
+
+    fn cancel_gesture(&mut self) {
         self.tools.cancel();
         match &mut self.design {
             Some(Ok(Design::Drawing(data))) => data.cancel(),
@@ -200,6 +195,17 @@ impl Builder {
         frame: Option<&crate::diagram_preview::NativeFrame>,
     ) -> Option<String> {
         self.sync(ui, format, source);
+        // The host uses any remaining Escape to close the entire studio.
+        // Cancel a held gesture first, including Escape on the release frame.
+        if ui.is_enabled()
+            && ui.input_mut(|i| {
+                (i.pointer.primary_down() || i.pointer.primary_released())
+                    && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+            })
+        {
+            self.cancel_gesture();
+            ui.ctx().request_repaint();
+        }
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
             let page = drawing::plane::Page {
@@ -591,15 +597,6 @@ fn action(ui: &mut Ui, palette: &AppPalette, label: &str, valid: bool) -> bool {
         .clicked()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    pub(super) fn render(format: Format, source: &str) {
-        clip_diagrams::diagram::render_fixture(format, source, None)
-            .unwrap_or_else(|e| panic!("{format:?}: {source}\n{e}"));
-    }
-}
-
 impl Builder {
     fn sidebar(
         &mut self,
@@ -706,5 +703,55 @@ fn show_source(
         .clicked()
     {
         *reveal = Some(r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub(super) fn render(format: Format, source: &str) {
+        clip_diagrams::diagram::render_fixture(format, source, None)
+            .unwrap_or_else(|e| panic!("{format:?}: {source}\n{e}"));
+    }
+
+    #[test]
+    fn only_a_held_canvas_gesture_owns_escape() {
+        use egui::{Event, Key, Modifiers, PointerButton};
+        let source = include_str!("../../../../docs/examples/diagrams/changes.mermaid");
+        let format = Format::Mermaid;
+        let palette =
+            AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
+        for pressed in [true, false] {
+            let ctx = egui::Context::default();
+            let mut builder = Builder {
+                revision: Some(Arc::from(source)),
+                format: Some(format),
+                design: Some(Ok(Design::parse(format, source).unwrap())),
+                ..Default::default()
+            };
+            let mut input = egui::RawInput::default();
+            if pressed {
+                input.events.push(Event::PointerButton {
+                    pos: pos2(155., 162.),
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            input.events.push(Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            ctx.run_ui(input, |ui| {
+                let draft = builder.show(ui, format, source, &palette, None);
+                assert!(draft.is_none());
+                assert_eq!(ui.input(|i| i.key_pressed(Key::Escape)), !pressed);
+            })
+            .textures_delta
+            .clear();
+        }
     }
 }

@@ -40,6 +40,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
     };
     match f {
         Format::Mermaid => match mermaid_family(s) {
+            "gitGraph" | "gitGraph:" => Some(Kind {
+                title: "Git history",
+                parse: history::parse,
+            }),
             "kanban" | "timeline" | "journey" => Some(Kind {
                 title: storyboard::title(s),
                 parse: storyboard::parse,
@@ -67,6 +71,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             "stateDiagram" | "stateDiagram-v2" => Some(states),
             _ => None,
         },
+        Format::Wavedrom => Some(Kind {
+            title: "Wave editor",
+            parse: wave::parse,
+        }),
         Format::Rackdiag | Format::Packetdiag | Format::Bytefield => Some(Kind {
             title: match f {
                 Format::Rackdiag => "Rack layout",
@@ -74,6 +82,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
                 _ => "Byte layout",
             },
             parse: slots::parse,
+        }),
+        Format::Plantuml if activity::matches(s) => Some(Kind {
+            title: "Activity diagram",
+            parse: activity::parse,
         }),
         Format::Plantuml if machine::is_state(s) => Some(states),
         Format::Plantuml | Format::Structurizr => architecture::kind(f, s),

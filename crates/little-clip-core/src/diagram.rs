@@ -912,30 +912,15 @@ fn mermaid_signature(source: &str) -> bool {
     }
     let prefix = &source[..end];
     let metadata = crate::markdown_metadata::parse(prefix);
-    let mut body = &prefix[metadata.as_ref().map_or(0, |metadata| metadata.body_start)..];
-    body = body.trim_start_matches('\u{feff}');
-    loop {
-        body = body.trim_start();
-        if body.starts_with("%%{") {
-            let Some(end) = body.find("}%%") else {
-                return false;
-            };
-            body = &body[end + 3..];
-        } else if body.starts_with("%%") {
-            let Some((_, remaining)) = body.split_once('\n') else {
-                return false;
-            };
-            body = remaining;
-        } else {
-            break;
-        }
-    }
-    let line = body.lines().next().unwrap_or_default();
-    let word = line
-        .split(|value: char| value.is_whitespace() || value == ';')
-        .next()
-        .unwrap_or_default();
-    let rest = line[word.len()..].trim();
+    let body = &prefix[metadata.as_ref().map_or(0, |m| m.body_start)..];
+    let Some(mermaid::Header {
+        family: word,
+        arguments: rest,
+        ..
+    }) = mermaid::header(body, usize::MAX)
+    else {
+        return false;
+    };
     match word {
         "graph" | "flowchart" => rest
             .split(|value: char| value.is_whitespace() || value == ';')
@@ -946,8 +931,8 @@ fn mermaid_signature(source: &str) -> bool {
         | "requirementDiagram" | "quadrantChart" | "C4Context" | "C4Container" | "C4Component"
         | "C4Dynamic" | "C4Deployment" | "gitGraph" => true,
         "gantt" | "timeline" | "journey" | "mindmap" | "kanban" | "xychart" | "xychart-beta"
-        | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta"
-        | "sankey-beta" | "radar-beta" | "treemap-beta" | "zenuml" => {
+        | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta" | "gitGraph:"
+        | "sankey" | "sankey-beta" | "radar-beta" | "treemap-beta" | "zenuml" => {
             rest.is_empty() || rest.starts_with(';')
         }
         _ => false,
@@ -1552,8 +1537,22 @@ mod tests {
         assert_eq!(Format::from_extension("graphviz"), Some(Format::Graphviz));
     }
     #[test]
+    fn diagram_header_skips_complete_directives_and_preserves_original_coordinates() {
+        let intro = "\u{feff}---\r\ntitle: graph\r\n---\r\n%% comment\r\n%%{init: {\r\n 'theme': 'dark'\r\n}}%%\r\n";
+        let line = "   gitGraph LR:\r\n";
+        let s = format!("{intro}{line}  commit");
+        let h = mermaid::header(&s, 80).unwrap();
+        assert_eq!(h.family, "gitGraph");
+        assert_eq!(h.arguments, "LR:");
+        assert_eq!(h.line, intro.len()..intro.len() + line.len());
+        assert!(mermaid::header(&s, 5).is_none());
+    }
+
+    #[test]
     fn mmd_files_need_diagram_headers_instead_of_extension_only_detection() {
         for source in [
+            "gitGraph:\n  commit",
+            "sankey\nFarms,Market,4",
             "flowchart LR; A-->B",
             "sequenceDiagram\nAlice->>Bob: Hi",
             "---\ntitle: Example\n---\n%% comment\nflowchart TD\nA-->B",
@@ -1567,6 +1566,8 @@ mod tests {
         for source in [
             "# Ordinary Markdown\n\nC4Container is a diagram type.",
             "pie recipes\n========",
+            "sankey diagrams in Markdown\n========",
+            "%%{init: {\nflowchart LR\n",
             "graph theory introduction",
             "```mermaid\nflowchart LR\nA-->B\n```",
         ] {

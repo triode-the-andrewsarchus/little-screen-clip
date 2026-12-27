@@ -14,28 +14,19 @@ use super::source::{
 use std::{borrow::Cow, collections::HashMap};
 
 pub(super) fn defaults(s: &str) -> Cow<'_, str> {
-    let mut header = None;
-    let mut front = false;
-    let mut offset = 0;
-    for line in s.split_inclusive('\n') {
-        let t = line.trim().trim_start_matches('\u{feff}');
-        offset += line.len();
-        if header.is_some() {
-            if t.split_whitespace().next() == Some("dateFormat") {
-                return Cow::Borrowed(s);
-            }
-        } else if t == "---" {
-            front = !front
-        } else if !front && !t.is_empty() && !t.starts_with("%%") {
-            if t != "gantt" {
-                return Cow::Borrowed(s);
-            }
-            header = Some(offset);
-        }
-    }
-    let Some(at) = header.filter(|&at| at < s.len()) else {
+    let Some(header) = little_clip_core::diagram::mermaid::header(s, usize::MAX)
+        .filter(|h| h.family == "gantt" && h.arguments.is_empty())
+    else {
         return Cow::Borrowed(s);
     };
+    let at = header.line.end;
+    if at == s.len()
+        || s[at..]
+            .lines()
+            .any(|l| l.split_whitespace().next() == Some("dateFormat"))
+    {
+        return Cow::Borrowed(s);
+    }
     let mut copy = s.to_string();
     copy.insert_str(at, "    dateFormat YYYY-MM-DD\n");
     Cow::Owned(copy)
@@ -146,10 +137,8 @@ pub(super) fn ordered(s: &str, model: &Model) -> Option<String> {
 pub(super) fn render_source(s: &str) -> Cow<'_, str> {
     let input = defaults(s);
     if (input.contains("after ") || input.contains("until "))
-        && input
-            .lines()
-            .take(80)
-            .any(|line| line.trim().trim_start_matches('\u{feff}') == "gantt")
+        && little_clip_core::diagram::mermaid::header(&input, 80)
+            .is_some_and(|h| h.family == "gantt")
         && let Ok(model) = super::source::read(&input)
         && let Some(ordered) = ordered(&input, &model)
     {

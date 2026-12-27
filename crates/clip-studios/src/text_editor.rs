@@ -76,7 +76,6 @@ struct Editor {
     id: egui::Id,
     text: String,
     builder: Option<Box<builder::Builder>>,
-    timing: Option<Box<crate::text_editor_wave::WaveEditor>>,
     drawing: Option<Box<crate::text_editor_drawing::DrawingEditor>>,
     harness: Option<Box<crate::text_editor_wireviz::WireEditor>>,
     mermaid: Option<Box<mermaid::MermaidEditor>>,
@@ -489,7 +488,6 @@ impl Editor {
         Self {
             id: egui::Id::unique(uuid::Uuid::new_v4()),
             builder: None,
-            timing: None,
             drawing: None,
             harness: None,
             mermaid: None,
@@ -722,9 +720,6 @@ impl Editor {
         if let Some(builder) = &mut self.builder {
             builder.suspend();
         }
-        if let Some(timing) = &mut self.timing {
-            timing.suspend();
-        }
         if let Some(drawing) = &mut self.drawing {
             drawing.suspend();
         }
@@ -935,16 +930,6 @@ impl Editor {
             egui::ScrollArea::vertical()
                 .id_salt("diagram_live_preview")
                 .show(&mut columns[1], |ui| {
-                    if format == little_clip_core::diagram::Format::Wavedrom {
-                        if let Some(text) = self
-                            .timing
-                            .get_or_insert_default()
-                            .show(ui, &self.text, palette)
-                        {
-                            self.apply_graphical_edit(ui.ctx(), source_id, text);
-                        }
-                        ui.separator();
-                    }
                     preview.show(ui, format, &self.text, palette);
                 });
         });

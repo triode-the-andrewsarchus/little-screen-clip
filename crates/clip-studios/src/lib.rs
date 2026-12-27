@@ -38,7 +38,6 @@ pub mod spreadsheet_view;
 pub mod subtitle_view;
 pub mod text_editor;
 mod text_editor_drawing;
-mod text_editor_wave;
 mod text_editor_wireviz;
 pub mod text_preview;
 pub mod ui_ext;

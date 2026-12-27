@@ -19,6 +19,52 @@ use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
 const MAX_SOURCE: usize = 256 * 1024;
 
+/// The declaration on the first content line. Its range includes indentation
+/// and the line ending, so a structural edit can preserve the original text.
+pub struct Header<'a> {
+    pub family: &'a str,
+    pub arguments: &'a str,
+    pub line: Range<usize>,
+}
+
+/// Skip document metadata, comments and multi-line Mermaid directives without
+/// interpreting their contents. Callers on the UI thread bound the line scan.
+pub fn header(source: &str, max_lines: usize) -> Option<Header<'_>> {
+    let mut front = false;
+    let mut directive = false;
+    let mut offset = 0;
+    for raw in source.split_inclusive('\n').take(max_lines) {
+        let start = offset;
+        offset += raw.len();
+        let mut text = raw.trim().trim_start_matches('\u{feff}').trim_start();
+        if !directive && text == "---" {
+            front = !front;
+            continue;
+        }
+        if front {
+            continue;
+        }
+        while directive || text.starts_with("%%{") {
+            let Some((_, rest)) = text.split_once("}%%") else {
+                directive = true;
+                break;
+            };
+            text = rest.trim_start();
+            directive = false;
+        }
+        if directive || text.is_empty() || text.starts_with("%%") {
+            continue;
+        }
+        let family = text.split(|c: char| c.is_whitespace() || c == ';').next()?;
+        return Some(Header {
+            family,
+            arguments: text[family.len()..].trim(),
+            line: start..offset,
+        });
+    }
+    None
+}
+
 /// One source-authored flowchart node, excluding synthetic subgraph anchors.
 #[derive(Clone, Debug)]
 pub struct Node {

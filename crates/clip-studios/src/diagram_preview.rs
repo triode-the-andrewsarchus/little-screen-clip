@@ -7,6 +7,10 @@ use std::{
 mod camera;
 pub(crate) use camera::Camera;
 
+/// Rendered proposals and ordinary previews use the same native workers.
+/// The outer job must allow time for the worker's own bounded process.
+pub(crate) const RENDER_BUDGET: Duration = Duration::from_secs(10);
+
 /// Delivery from a graphical source transaction to the session's undo owner.
 pub(crate) enum GraphicalUpdate {
     Changed(String),
@@ -346,7 +350,7 @@ impl Preview {
             self.stale = true;
             self.pending = Some(Task::start(
                 BackgroundJobs::global(),
-                Duration::from_secs(10),
+                RENDER_BUDGET,
                 move |cancelled| Pixels::render(format, &source, foreground, cancelled),
             ));
         }

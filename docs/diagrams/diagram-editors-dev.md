@@ -15,6 +15,15 @@ image handling independently. Mermaid flowcharts, Lini, TikZ and Pikchr use curr
 rendered geometry for picking. A stale picture never supplies node coordinates for an
 edit.
 
+The [Git history](mermaid-history-dev.md), [PlantUML activity](plantuml-activity-dev.md)
+and [WaveDrom](wavedrom-editing-dev.md) tools validate a proposed revision
+through the native renderer. The background validation task uses the
+same ten-second budget as a preview. A full queue can retry admission for
+four seconds. The outer timeout covers the entire proposal, including
+admission, and a late result cannot publish over a newer draft. The session
+reuses the checked image when the edit succeeds. Escape cancels a held
+canvas gesture before the host can close the file.
+
 For statement-oriented formats, the index records the trimmed token offset
 and the original line range separately. Label replacement keeps the line
 ending. Whole-line operations target recognized standalone statements.
@@ -272,6 +281,14 @@ and Undo on owned fixture copies.
 - `scripts/diagram_mermaid_acceptance.py` exercises flowchart labels,
   node creation, connections by click and drag, and sequence editing across
   source and timeline views.
+- `scripts/diagram_history_acceptance.py` checks branch gestures, merge parents
+  and the jump to the original statement.
+- `scripts/diagram_activity_acceptance.py` checks nested paths, decisions,
+  swimlanes and reordering with the pointer and keyboard.
+- `scripts/diagram_timing_acceptance.py` checks timing gestures, register maps
+  and logic connections.
+- `scripts/diagram_harness_acceptance.py` checks conductor selection, clear
+  routes, blocked moves and project metadata.
 - `scripts/diagram_builder_acceptance.py --help` lists the cases available
   with `--example`. For Symbolator use `symbolator`, `symbolator-swap`,
   `symbolator-split` and `symbolator-section` to check both kinds of drag,

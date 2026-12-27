@@ -86,6 +86,11 @@ Incomplete or failed inferred renders stay readable text on the little screen.
 Use Copy source to publish edits, or Save As to create a new file in an existing
 directory. Original clipboard bytes are retained until explicitly edited.
 
+## Branch history
+
+Use [Release branches](changes.mermaid) to try a merge or a cherry-pick
+in the [Mermaid Git history editor](../../diagrams/mermaid-history-user.md).
+
 ## Digital timing
 
 ```wavedrom
@@ -97,11 +102,11 @@ files need a distinctive WaveJSON structure; ordinary JSON stays text. Explicit
 `.wavejson` and `.wavedrom` files select the renderer even while source is invalid.
 Register (`reg`) and logic (`assign`) figures also render.
 
-Timing files also have a direct signal-cell painter. Choose a state and click or
-drag a lane; use Undo/Redo or Ctrl+Z/Ctrl+Shift+Z while the canvas is focused.
-The source and rendered timing stay linked, including comments and unrelated
-properties. Gaps/subcycles, adding lanes and editing bus labels/arcs still use
-the highlighted source editor.
+Use the [Wave editor](../../diagrams/wavedrom-editing-user.md) to drag signal
+transitions, change bus labels and link events. Try a grouped
+[bus transfer](bus-handshake.wavejson), a [control register](control-register.wavejson)
+or a [logic circuit](read-enable.wavejson). Each edit updates the same source
+and has one Undo step.
 
 ## UML compartments
 
@@ -154,6 +159,9 @@ also opens this language; Eclipse ERMaster XML with that suffix remains XML.
 These previews use the original bracket/entity syntax, not Rusterd's separate DSL.
 
 ### PlantUML and C4
+
+Open [Review a change](activity.puml) and use the [activity editor](../../diagrams/plantuml-activity-user.md)
+to insert a decision, move a step to another branch or add a swimlane.
 
 `sequence.puml` shows native sequence messages and activation; `architecture.puml`
 uses the bundled C4 library, including its person sprite. `plantuml-user.md` embeds

@@ -6,6 +6,13 @@ In charts, Gantt schedules, journeys and timelines, click the diagram
 title to change it or choose **+ Title** to add one. Use Source for
 titles set in front matter or embedded in a declaration.
 
+## Branches and commits
+
+Open [Release branches](../examples/diagrams/changes.mermaid) or choose
+**Git history** in a blank draft. Drag a branch name to another lane to
+merge, or select a commit to branch from that point. The [Git history
+guide](mermaid-history-user.md) also covers cherry-picks, ordering and tags.
+
 ## Flowcharts
 
 - Click a rendered node or edge to inspect it. Change **Label** and choose

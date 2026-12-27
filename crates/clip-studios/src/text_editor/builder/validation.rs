@@ -1,7 +1,7 @@
 //! Re-index edits which can invalidate a structural model before publishing
 //! the draft. The text session owns Save, Undo and cancellation on replacement.
 use super::*;
-use crate::diagram_preview::{GraphicalUpdate, Pixels};
+use crate::diagram_preview::{GraphicalUpdate, Pixels, RENDER_BUDGET};
 use std::time::Instant;
 
 type IndexTask = Task<Result<Design, String>>;
@@ -32,26 +32,22 @@ impl Proposal {
                 self.region.clone(),
                 self.format,
             );
-            Task::start(
-                BackgroundJobs::global(),
-                Duration::from_secs(3),
-                move |cancelled| {
-                    let source = match &region {
-                        Some(part) => part.install(&original, &draft)?,
-                        None => draft,
-                    };
-                    let mut model = Design::parse(format, &source)?;
-                    if let (Some(part), Design::Layout(book)) = (region, &mut model) {
-                        part.verify(book)?;
-                    }
-                    let pixels = model.checked_image(format, &source, cancelled)?;
-                    Ok(Checked {
-                        model,
-                        draft: source,
-                        pixels,
-                    })
-                },
-            )
+            Task::start(BackgroundJobs::global(), RENDER_BUDGET, move |cancelled| {
+                let source = match &region {
+                    Some(part) => part.install(&original, &draft)?,
+                    None => draft,
+                };
+                let mut model = Design::parse(format, &source)?;
+                if let (Some(part), Design::Layout(book)) = (region, &mut model) {
+                    part.verify(book)?;
+                }
+                let pixels = model.checked_image(format, &source, cancelled)?;
+                Ok(Checked {
+                    model,
+                    draft: source,
+                    pixels,
+                })
+            })
         });
     }
 }
@@ -63,7 +59,7 @@ impl Design {
         source: &str,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<Option<Pixels>, String> {
-        if !self.validate_render(format) {
+        if !self.validate_render(format, source) {
             return Ok(None);
         }
         let pixels = Pixels::render(format, source, None, cancelled)?;
@@ -73,10 +69,11 @@ impl Design {
         Ok(Some(pixels))
     }
 
-    fn validate_render(&self, format: Format) -> bool {
+    fn validate_render(&self, format: Format, source: &str) -> bool {
         matches!(
             format,
-            Format::Rackdiag
+            Format::Wavedrom
+                | Format::Rackdiag
                 | Format::Packetdiag
                 | Format::Bytefield
                 | Format::Symbolator
@@ -86,6 +83,9 @@ impl Design {
                 | Format::Actdiag
                 | Format::Blockdiag
         ) || matches!(self,Self::Graph(g) if g.sequence)
+            || (format == Format::Plantuml && activity::matches(source))
+            || (format == Format::Mermaid
+                && matches!(mermaid_family(source), "gitGraph" | "gitGraph:"))
     }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {
         Task::start(
@@ -103,7 +103,7 @@ impl Builder {
         let Some(Ok(design)) = &self.design else {
             return false;
         };
-        design.validate_render(format)
+        design.validate_render(format, self.revision.as_deref().unwrap_or_default())
             || format == Format::D2
             || matches!(
                 design,
@@ -176,7 +176,12 @@ impl Builder {
                 return Some(GraphicalUpdate::Changed(draft.to_string()));
             }
             Some(Ok(Err(error))) => error,
-            _ if proposal.submitted.elapsed() > Duration::from_secs(4) => {
+            Some(Err(JobError::QueueFull))
+                if proposal.submitted.elapsed() > Duration::from_secs(4) =>
+            {
+                "The validation queue is full.".into()
+            }
+            _ if proposal.submitted.elapsed() > RENDER_BUDGET + Duration::from_secs(1) => {
                 "Validation timed out.".into()
             }
             None | Some(Err(JobError::QueueFull)) => {

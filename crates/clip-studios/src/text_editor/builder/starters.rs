@@ -15,8 +15,10 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Mermaid, "Kanban", example!("sprint.mermaid")),
     (Mermaid, "Journey", example!("review.mermaid")),
     (Mermaid, "Timeline", example!("release.mermaid")),
+    (Mermaid, "Git history", example!("changes.mermaid")),
     (Mermaid, "Gantt", example!("build.mermaid")),
     (Mermaid, "States", example!("recorder.mermaid")),
+    (Plantuml, "Activity", example!("activity.puml")),
     (Plantuml, "States", example!("recorder.puml")),
     (Mermaid, "Sequence", example!("dispatch.mermaid")),
     (
@@ -78,6 +80,12 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Umlet, "Classes", example!("umlet/class-relations.uxf")),
     (Excalidraw, "Whiteboard", example!("drawing.excalidraw")),
     (Wavedrom, "Serial transfer", example!("spi.json5")),
+    (
+        Wavedrom,
+        "Control register",
+        example!("control-register.wavejson"),
+    ),
+    (Wavedrom, "Logic gates", example!("read-enable.wavejson")),
     (Wireviz, "Microphone", example!("mic.wireviz")),
 ];
 
@@ -103,7 +111,7 @@ mod tests {
             if title(f, s).is_some() {
                 Design::parse(f, s).unwrap_or_else(|err| panic!("{}: {err}", f.name()));
             } else {
-                assert!(matches!(f, Mermaid | Wavedrom | Wireviz | Excalidraw));
+                assert!(matches!(f, Mermaid | Wireviz | Excalidraw));
             }
         }
     }

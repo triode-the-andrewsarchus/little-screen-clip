@@ -616,7 +616,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.blockdiag`, `.seqdiag`, `.actdiag`, `.nwdiag`, `.packetdiag`, `.rackdiag`, recognized `.diag` — canonical local family previews/source editing; diagnostic logs remain text
   - [ ] Hardware, electrical, and packet layout diagrams
     - [x] `.bytefield`, recognized `.edn` / `.bf` — canonical Bytefield-SVG packet layouts; ordinary Brainfuck `.bf` sources retain code presentation
-    - [x] `.json`/`.json5` with distinctive WaveJSON content, `.wavejson`, `.wavedrom` — WaveDrom timing/register/logic diagrams (source editor and basic signal-cell painter; advanced operations stay in source)
+    - [x] `.json`/`.json5` with distinctive WaveJSON content, `.wavejson`, `.wavedrom` — [WaveDrom timing, register and logic editors](diagrams/wavedrom-editing-user.md) with linked source and native preview
     - [x] `.wireviz`, `.wire.yaml`, `.wire.yml` — native harness source/live/graphical editor with rendered strips and hover
       - [x] Initial native pin/wire/shield/loop/mating previews, Markdown fences, conservative generic YAML/clipboard inference, source/live-preview editor and rendered list strips
       - [x] Seven automatic color-code palettes and common visibility/background/bundle presentation

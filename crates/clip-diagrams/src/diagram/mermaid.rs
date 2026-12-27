@@ -4,6 +4,23 @@ pub mod source;
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use std::time::Duration;
 
+fn resources(source: &str) -> Result<merman::svg::RenderResourcePolicy, String> {
+    use merman::svg::{RenderResourcePolicy, ResourceLimitId};
+    let policy = RenderResourcePolicy::constrained();
+    // Architecture's iterative group and port layout already spends the
+    // constrained work budget on a seven-service chain. Give this family
+    // bounded headroom without changing the deadline or other ceilings.
+    if little_clip_core::diagram::mermaid::header(source, usize::MAX)
+        .is_some_and(|h| h.family == "architecture-beta" && h.arguments.is_empty())
+    {
+        policy
+            .with_limit(ResourceLimitId::MaxLayoutWorkUnits, 1_000_000)
+            .map_err(|e| e.to_string())
+    } else {
+        Ok(policy)
+    }
+}
+
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     // The SVG stage permits font references: our following raster stage resolves
     // them against owned bundled fonts. RequirePortable would reject that input
@@ -11,7 +28,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let input = gantt::render_source(source);
     let request = SvgRequest {
         environment: merman::render::SvgEnvironment::deterministic()
-            .with_resource_policy(merman::svg::RenderResourcePolicy::constrained()),
+            .with_resource_policy(resources(&input)?),
         pipeline: Some(merman::svg::SvgPipeline::resvg_safe()),
         ..Default::default()
     };
@@ -159,6 +176,33 @@ fn group_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_architecture_uses_the_group_layout_allowance() {
+        use merman::svg::{RenderResourcePolicy, ResourceLimitId};
+        let normal = RenderResourcePolicy::constrained();
+        let other =
+            "---\ntitle: architecture-beta\n---\n%% architecture-beta\nflowchart LR\nA-->B\n";
+        assert_eq!(resources(other).unwrap(), normal);
+        let src = "\u{feff}---\r\ntitle: Workshop\r\n---\r\n%% local\r\narchitecture-beta\r\n";
+        let policy = resources(src).unwrap();
+        assert_eq!(
+            policy,
+            normal
+                .with_limit(ResourceLimitId::MaxLayoutWorkUnits, 1_000_000)
+                .unwrap()
+        );
+        let mut chain = String::from("architecture-beta\n");
+        for i in 0..7 {
+            chain.push_str(&format!("    service s{i}(server)[Node {i}]\n"));
+            if i != 0 {
+                chain.push_str(&format!("    s{}:R --> L:s{i}\n", i - 1));
+            }
+        }
+        let (output, _) = svg(&chain).unwrap();
+        assert!(output.contains("<path"));
+        super::super::retained::prepare(&output).unwrap();
+    }
+
     #[test]
     fn common_mermaid_families_produce_native_outlined_svg() {
         for source in [

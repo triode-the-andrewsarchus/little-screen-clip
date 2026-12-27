@@ -16,7 +16,7 @@ Select a shape and try different stroke widths, backgrounds, opacity and sloppin
 
 ## Timing diagrams
 
-Choose **High** or **Low** in **Signal painter** and drag across the cells of a lane. Watch the timing drawing update below. **Hold** continues the last value. **Unknown** marks an unspecified value and **Hi-Z** marks a high-impedance state. Try **Undo** after a change.
+Open **Wave editor** and drag the rising edge on **ready** to change when the pulse begins. Double-click a bus label to change its text. Choose **Link** and drag between two signals to connect their events. The [WaveDrom guide](../diagrams/wavedrom-editing-user.md) also covers register fields and logic gates.
 
 ![Timing diagrams in Files](screen:viewer-timing)
 

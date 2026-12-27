@@ -277,6 +277,14 @@ impl Board {
             ..Default::default()
         }
     }
+    /// Update probe feedback in place. Neither the secondary caption nor
+    /// the outline participates in card sizing or connection routing.
+    pub fn node_feedback(&mut self, node: usize, detail: String, stroke: Option<Color32>) {
+        if let Some(card) = self.cards.get_mut(node) {
+            card.detail = detail;
+            card.stroke = stroke;
+        }
+    }
     /// Only restore targets that are still present in the new revision.
     pub fn take_field_focus(&mut self, view: &mut View) -> Option<Pick> {
         let port = view.field_focus.take()?;

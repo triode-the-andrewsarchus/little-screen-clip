@@ -36,7 +36,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
@@ -48,7 +48,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
 | Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
 | C4 with PlantUML `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has class, state, component and use-case editors. |
+| SeqDiag `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has [activity](plantuml-activity-user.md), class, state, component and use-case editors. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
@@ -60,7 +60,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Symbolator `.symbolator.v`, `.symbolator.vhdl` | Pick a pin, bus, parameter or section on a Verilog or VHDL symbol. Reorder pins, change direction and edit widths. |
 | BPMN `.bpmn` | Place events, tasks and gateways. Add flows, adjust bends, label activities and edit the visible layout. |
 | UMLet `.uxf` | Place classes, actors, notes and use cases. Add fields and methods, draw relations and edit their paths. |
-| WaveDrom `.wavedrom` | Paint timing cells and edit signal names. |
+| [WaveDrom](wavedrom-editing-user.md) `.wavedrom` | Paint and retime signals, edit buses and connect events. Split or resize register fields, wire logic gates and probe a one-bit circuit. |
 | [WireViz](../examples/diagrams/harness-user.md) `.wireviz` | Use Harness Maker for parts, wiring, manufacturing information and validation. |
 | draw.io `.drawio` | Choose a plain or compressed page. Add shapes, connections and bends. Edit labels, fills, shape types and line styles. |
 
