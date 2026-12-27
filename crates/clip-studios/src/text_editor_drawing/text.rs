@@ -9,7 +9,7 @@ pub(super) enum TextTarget {
         id: String,
         at: [f64; 2],
         container: Option<String>,
-        style: Style,
+        style: Box<Style>,
     },
 }
 impl TextTarget {
@@ -26,19 +26,19 @@ pub(super) struct TextDraft {
 }
 #[derive(Clone)]
 pub(super) enum Action {
-    Change(Change),
+    Change(Box<Change>),
     Text(TextDraft),
 }
 impl From<Change> for Action {
     fn from(change: Change) -> Self {
-        Self::Change(change)
+        Self::Change(Box::new(change))
     }
 }
 
 impl Action {
     pub(super) fn resolve(self, model: &Scene) -> Result<Change, String> {
         match self {
-            Self::Change(change) => Ok(change),
+            Self::Change(change) => Ok(*change),
             Self::Text(draft) => {
                 let font = match &draft.target {
                     TextTarget::Existing(id) => {
@@ -86,7 +86,7 @@ impl Action {
                             position: at,
                             content,
                             font,
-                            style,
+                            style: *style,
                             container,
                         }))
                     }
@@ -104,6 +104,7 @@ impl DrawingEditor {
         if let Action::Text(draft) = action
             && self.text_draft.as_ref() == Some(&draft)
         {
+            self.selected = vec![draft.target.id().to_owned()];
             self.text_draft = None;
         }
     }
@@ -126,7 +127,7 @@ impl DrawingEditor {
                 id,
                 at,
                 container,
-                style: self.style.clone(),
+                style: Box::new(self.style.clone()),
             },
             value: "Text".into(),
         });
@@ -135,7 +136,7 @@ impl DrawingEditor {
     pub(super) fn text_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         self.text_notice = None;
         if self.tool.is_none()
-            && self.selected.is_empty()
+            && self.selected.len() != 1
             && self
                 .text_draft
                 .as_ref()
@@ -147,6 +148,7 @@ impl DrawingEditor {
         if self.tool.is_none()
             && !self.busy()
             && self.text_draft.is_none()
+            && self.selected.len() == 1
             && let (Some(model), Some(id)) = (&self.model, self.selected.first())
         {
             match model.text_info(id) {
@@ -172,13 +174,19 @@ impl DrawingEditor {
         let mut apply = false;
         let mut cancel = false;
         ui.add_enabled_ui(!self.busy(), |ui| {
-            let output = egui::TextEdit::multiline(&mut draft.value)
+            let mut output = egui::TextEdit::multiline(&mut draft.value)
                 .desired_width(f32::INFINITY)
                 .desired_rows(4)
                 .show(ui);
             if self.text_focus {
+                use egui::text::{CCursor, CCursorRange};
                 output.response.request_focus();
-                output.response.scroll_to_me(Some(egui::Align::Min));
+                output.state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(0),
+                    CCursor::new(draft.value.chars().count()),
+                )));
+                output.state.store(ui.ctx(), output.response.id);
+                output.response.scroll_to_me(None);
                 self.text_focus = false;
             }
             let valid = draft.value.chars().count() <= 4096;
@@ -205,8 +213,6 @@ impl DrawingEditor {
                 .on_hover_text("Wrapped or unsupported bindings can be edited in Source.");
         });
         if apply {
-            let id = draft.target.id().to_owned();
-            self.selected = vec![id];
             self.queue(Action::Text(draft.clone()));
             self.tool = None;
             self.text_draft = Some(draft);
@@ -214,6 +220,7 @@ impl DrawingEditor {
             self.text_draft = Some(draft);
         } else {
             self.tool = None;
+            self.edit_error = None;
         }
     }
 }

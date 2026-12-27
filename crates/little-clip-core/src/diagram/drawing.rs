@@ -5,9 +5,12 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod edits;
+mod outline;
+mod routing;
+pub use routing::Route;
 mod resize;
 mod text;
-pub use excalidraw_document::{Number, TextContent};
+pub use excalidraw_document::{Arrowhead, FillStyle, Number, StrokeStyle, TextContent};
 pub use resize::ResizePlan;
 pub use text::{TextCreation, TextInfo, TextStyle};
 
@@ -84,6 +87,7 @@ pub struct Item {
     pub locked: bool,
     pub points: Vec<[f64; 2]>,
     pub text: Option<String>,
+    pub container: Option<String>,
     pub style: Style,
     index: usize,
 }
@@ -113,6 +117,10 @@ impl Item {
                 .unwrap_or_default(),
             text: value.get("text").and_then(Value::as_str).map(str::to_owned),
             style: Style::read(value),
+            container: value
+                .get("containerId")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             index,
         })
     }
@@ -151,6 +159,9 @@ pub struct Style {
     pub width: f64,
     pub roughness: f64,
     pub opacity: u8,
+    pub stroke_style: StrokeStyle,
+    pub fill_style: FillStyle,
+    pub heads: [Option<Arrowhead>; 2],
 }
 impl Default for Style {
     fn default() -> Self {
@@ -160,13 +171,28 @@ impl Default for Style {
             width: 2.0,
             roughness: 1.0,
             opacity: 100,
+            stroke_style: StrokeStyle::Solid,
+            fill_style: FillStyle::Solid,
+            heads: [None, Some(Arrowhead::Arrow)],
         }
     }
 }
 impl Style {
     fn read(value: &Value) -> Self {
         let defaults = Self::default();
+        let heads = if value["type"] == "arrow" || value["type"] == "line" {
+            ["startArrowhead", "endArrowhead"].map(|k| value[k].as_str().map(Arrowhead::from_wire))
+        } else {
+            defaults.heads
+        };
         Self {
+            stroke_style: value["strokeStyle"]
+                .as_str()
+                .map_or(defaults.stroke_style, StrokeStyle::from_wire),
+            fill_style: value["fillStyle"]
+                .as_str()
+                .map_or(defaults.fill_style, FillStyle::from_wire),
+            heads,
             stroke: value
                 .get("strokeColor")
                 .and_then(Value::as_str)
@@ -203,8 +229,19 @@ impl Style {
             Paint::Width(self.width),
             Paint::Roughness(self.roughness),
             Paint::Opacity(self.opacity),
+            Paint::Pattern(self.stroke_style.clone()),
+            Paint::Shading(self.fill_style.clone()),
         ] {
             paint.apply(shape)?;
+        }
+        if shape.as_object().get("type").and_then(Value::as_str) == Some("arrow") {
+            for (start, marker) in [true, false].into_iter().zip(&self.heads) {
+                Paint::Head {
+                    start,
+                    marker: marker.clone(),
+                }
+                .apply(shape)?;
+            }
         }
         Ok(())
     }
@@ -218,10 +255,26 @@ pub enum Paint {
     Width(f64),
     Roughness(f64),
     Opacity(u8),
+    Pattern(StrokeStyle),
+    Shading(FillStyle),
+    Head {
+        start: bool,
+        marker: Option<Arrowhead>,
+    },
 }
 impl Paint {
     fn apply(&self, shape: &mut Element) -> Result<(), Error> {
         let (key, value) = match self {
+            Self::Pattern(style) => ("strokeStyle", json!(style)),
+            Self::Shading(style) => ("fillStyle", json!(style)),
+            Self::Head { start, marker } => (
+                if *start {
+                    "startArrowhead"
+                } else {
+                    "endArrowhead"
+                },
+                json!(marker),
+            ),
             Self::Stroke(value) => ("strokeColor", json!(value)),
             Self::Fill(value) => ("backgroundColor", json!(value)),
             Self::Width(value) if value.is_finite() && (0.1..=32.0).contains(value) => {
@@ -255,6 +308,15 @@ pub enum Change {
         content: TextContent,
     },
     CreateText(TextCreation),
+    Connect {
+        id: String,
+        style: Style,
+        route: Route,
+    },
+    Reroute {
+        id: String,
+        route: Route,
+    },
     Resize {
         id: String,
         bounds: Bounds,
@@ -344,24 +406,20 @@ impl Scene {
     pub fn apply(&self, change: Change) -> Result<Option<String>, Error> {
         let mut next = self.document.clone();
         match change {
-            Change::Text { id, content } => self.replace_text(&mut next, &id, content)?,
-            Change::CreateText(creation) => self.create_text(&mut next, creation)?,
-            Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds)?,
+            Change::Text { id, content } => self.replace_text(&mut next, &id, content),
+            Change::CreateText(creation) => self.create_text(&mut next, creation),
+            Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds),
             Change::Arrange {
                 ids,
                 vertical,
                 operation,
             } => {
                 let movement = self.arrangement(&ids, vertical, operation)?;
-                self.apply_movement(&mut next, &movement)?;
+                self.apply_movement(&mut next, &movement)
             }
-            Change::Move { ids, by } => self.move_items(&mut next, &ids, by)?,
-            Change::Paint { ids, paint } => {
-                for index in self.selection(&ids)? {
-                    edit(&mut next, index, |shape| paint.apply(shape))?;
-                }
-            }
-            Change::Delete { ids } => self.delete_items(&mut next, &ids)?,
+            Change::Move { ids, by } => self.move_items(&mut next, &ids, by),
+            Change::Paint { ids, paint } => self.paint_items(&mut next, &ids, &paint),
+            Change::Delete { ids } => self.delete_items(&mut next, &ids),
             Change::Create {
                 id,
                 kind,
@@ -369,9 +427,12 @@ impl Scene {
                 points,
                 style,
             } => {
-                self.create(&mut next, id, kind, bounds, points, style)?;
+                let shape = self.create(&id, kind, bounds, points, style)?;
+                append(&mut next, shape)
             }
-        }
+            Change::Connect { id, style, route } => self.connect(&mut next, &id, style, &route),
+            Change::Reroute { id, route } => self.reroute(&mut next, &id, &route),
+        }?;
         self.serialize_revision(next)
     }
 
@@ -464,6 +525,12 @@ fn expand_composition(values: &[Value], selected: &mut BTreeSet<usize>) {
             break;
         }
     }
+}
+
+fn append(document: &mut Document, shape: Element) -> Result<(), Error> {
+    let mut next = elements(document)?.to_vec();
+    next.push(Value::Object(shape.into_object()));
+    document.set_root("elements", Value::Array(next))
 }
 
 fn elements(document: &Document) -> Result<&[Value], Error> {

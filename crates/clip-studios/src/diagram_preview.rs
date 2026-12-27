@@ -576,6 +576,18 @@ impl Preview {
         self.error.is_some() || !self.warnings.is_empty()
     }
 
+    pub(crate) fn status_button(&self, ui: &mut egui::Ui, notices: &mut bool) {
+        if self.has_status() {
+            let label = if self.failed() { "Error" } else { "Notes" };
+            let color = if self.failed() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().warn_fg_color
+            };
+            ui.toggle_value(notices, egui::RichText::new(label).color(color));
+        }
+    }
+
     pub(crate) fn status_ui(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);

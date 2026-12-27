@@ -1,29 +1,47 @@
-# Native drawing text and resizing
+# Draw and connect shapes in Excalidraw
 
-The Text tool creates standalone text at the clicked canvas position. The
-docked Text section edits existing standalone text and reciprocal rectangular
-labels; Add label creates both binding directions on a selected empty rectangle.
+Choose **Diagram** in a `.excalidraw` file. Press **V** to select, **H**
+to pan, or use the middle mouse button to pan without changing tools.
+Scroll to zoom. The controls below the drawing include **Fit** and **1:1**.
+Open **Notes** to check compatibility warnings.
 
-Corner handles resize admitted unrotated shapes, images, standalone text and
-unbound nondegenerate paths/freehand. Live previews transform actual retained
-artwork; image crop/flip/assets and path pressures remain intact. Rectangular
-labels retain alignment, and simple bound arrows use the existing endpoint and
-label updater. Export-origin offsets are accounted for in the live affine.
+## Place and label a shape
 
-Rotated/group/frame, elbow/fixed-segment, wrapped-label and unsupported binding
-cases refuse with source-edit guidance. Labels must fit; full text reflow and
-perfect editor parity are not claimed. Effect fallback hides resize handles
-rather than pretending to transform unsupported raster artwork.
+Drag to draw a rectangle (**R**), diamond (**D**) or ellipse (**O**).
+Press **P** to draw freehand. The sidebar shows the stroke, fill, texture,
+width, line pattern, finish and opacity controls for the current tool or
+selection.
 
-The tools occupy one centered icon row with keyboard shortcuts: H pans, V
-selects, R/D/O draw shapes, A/L draw connections, P draws freehand and T creates
-text. Stroke/background swatches, line widths, sloppiness and opacity live in a
-fixed left sidebar. Text drafts use that same sidebar, retaining the existing
-Apply/rejection/undo semantics; no detached inspector window is created.
+- Double-click a shape to add or edit its label. **T** creates standalone
+  text at the next click. Enter the text in the sidebar and choose **Apply
+  text**. If a label does not fit, shorten the draft and try again.
+- Select a shape and drag a corner to resize it. Standalone text and images
+  keep their proportions. A label belongs to its shape. Clicking either one
+  selects the shape, and moving the shape carries the label with it.
 
-Zoom, actual size and Fit controls sit below the canvas. The host keeps its
-existing Save and Undo/Redo owners. Properties scroll inside their own bounds
-when the host is short; the artwork never moves behind the sidebar.
+## Connect two shapes
+
+Press **A** and drag from one shape to another. Highlighted shapes accept
+the arrow. Its ends stop at their outlines and follow them when they move.
+A second arrow between the same shapes can take a separate path. Hold
+**Alt** or clear **Attach to shapes** to draw a free arrow. Use **L** for
+a plain line.
+
+Select a connection and use the handles on its path.
+
+- Drag an end to a shape to attach it, or onto empty space to release it.
+  A filled handle marks an attachment. **Detach start** and **Detach end**
+  release the indicated end without moving it.
+- Drag a small **+** between two points to insert a bend. Drag a bend to
+  reposition it. Choose **Remove bend** or press **Delete** while that bend
+  is selected. **Straighten** removes all bends.
+- Pick the **Start** and **End** symbols independently. The first sample
+  in each row removes the tip.
+
+Use **Source** for fixed or elbowed routes, custom bindings, rotated
+containers and wrapped labels. Some effects use a raster preview and
+disable corner resizing. Changes share the editor's **Undo** and **Redo**.
+**Save** writes the updated drawing.
 
 ## Arrange a selection
 

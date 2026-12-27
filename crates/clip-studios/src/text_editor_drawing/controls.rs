@@ -8,7 +8,7 @@ impl DrawingEditor {
         self.tool = tool;
         self.panning = pan;
         self.gesture = None;
-        self.text_draft = None;
+        self.reset_selection();
         self.text_focus = false;
         self.text_selection = None;
         if self.tool.is_some() {
@@ -99,7 +99,12 @@ impl DrawingEditor {
         ui.add_space(6.0);
     }
 
-    pub(super) fn navigation(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+    pub(super) fn navigation(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        preview: &Preview,
+    ) {
         use clip_ui::ui_ext::ZoomAction;
         ui.horizontal_wrapped(|ui| {
             match clip_ui::ui_ext::zoom_control_bar(
@@ -126,11 +131,28 @@ impl DrawingEditor {
             if !self.selected.is_empty() {
                 ui.weak(format!("{} selected", self.selected.len()));
             }
+            preview.status_button(ui, &mut self.notices);
         });
     }
 
     pub(super) fn properties(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         ui.add_enabled_ui(!self.busy(), |ui| {
+            let kind = self
+                .tool
+                .as_ref()
+                .or_else(|| self.single().map(|i| &i.kind))
+                .cloned();
+            let arrow = kind == Some(Kind::Arrow);
+            let text = kind == Some(Kind::Text);
+            self.path_controls(ui, palette);
+            if arrow {
+                let mut attach = !self.free_arrow;
+                ui.checkbox(&mut attach, "Attach to shapes")
+                    .on_hover_text("Hold Alt to draw a free arrow");
+                self.free_arrow = !attach;
+                self.marker_options(ui, palette);
+                ui.add_space(6.);
+            }
             ui.label("Stroke");
             let stroke = self.style.stroke.clone();
             if let Some(color) = swatches(
@@ -140,64 +162,38 @@ impl DrawingEditor {
             ) {
                 self.paint_control(Paint::Stroke(color));
             }
-            ui.add_space(8.0);
-            ui.label("Background");
-            let fill = self.style.fill.clone();
-            if let Some(color) = swatches(
-                ui,
-                &fill,
-                &["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99"],
-            ) {
-                self.paint_control(Paint::Fill(color));
+            if !arrow && !text {
+                ui.add_space(8.0);
+                ui.label("Background");
+                let fill = self.style.fill.clone();
+                if let Some(color) = swatches(
+                    ui,
+                    &fill,
+                    &["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99"],
+                ) {
+                    self.paint_control(Paint::Fill(color));
+                }
+
+                if self.style.fill != "transparent" {
+                    self.fill_options(ui, palette);
+                }
             }
-            ui.add_space(8.0);
-            ui.label("Stroke width");
-            ui.horizontal(|ui| {
-                for (width, label) in [(1.0, "Thin"), (2.0, "Medium"), (4.0, "Thick")] {
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::new(42.0, 30.0), egui::Sense::click());
-                    let active = self.style.width == width;
-                    ui.painter().rect_filled(
-                        rect,
-                        5.0,
-                        if active {
-                            ui.visuals().selection.bg_fill
-                        } else {
-                            ui.visuals().widgets.inactive.bg_fill
-                        },
-                    );
-                    ui.painter().line_segment(
-                        [
-                            rect.center() - egui::vec2(10.0, 0.0),
-                            rect.center() + egui::vec2(10.0, 0.0),
-                        ],
-                        egui::Stroke::new(width as f32, ui.visuals().text_color()),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::Button,
-                            response.enabled(),
-                            active,
-                            label,
-                        )
-                    });
-                    if response.on_hover_text(label).clicked() {
-                        self.paint_control(Paint::Width(width));
+            if !text {
+                ui.add_space(6.);
+                self.stroke_options(ui, palette);
+                ui.add_space(6.);
+                ui.label("Stroke finish");
+                ui.horizontal(|ui| {
+                    for (roughness, label) in [(0.0, "Clean"), (1.0, "Sketch"), (2.0, "Rough")] {
+                        if ui
+                            .selectable_label(self.style.roughness == roughness, label)
+                            .clicked()
+                        {
+                            self.paint_control(Paint::Roughness(roughness));
+                        }
                     }
-                }
-            });
-            ui.add_space(8.0);
-            ui.label("Sloppiness");
-            ui.horizontal(|ui| {
-                for (roughness, label) in [(0.0, "Clean"), (1.0, "Sketch"), (2.0, "Rough")] {
-                    if ui
-                        .selectable_label(self.style.roughness == roughness, label)
-                        .clicked()
-                    {
-                        self.paint_control(Paint::Roughness(roughness));
-                    }
-                }
-            });
+                });
+            }
             ui.add_space(8.0);
             ui.label("Opacity");
             let response = ui
@@ -270,10 +266,10 @@ impl DrawingEditor {
                         ids: self.selected.clone(),
                     });
                 }
-                if self.selected.len() == 1
+                if self.can_label()
                     && ui
                         .add(clip_ui::buttons::ButtonRole::Secondary.button("Add label", palette))
-                        .on_hover_text("Add a label to a selected rectangle without a label")
+                        .on_hover_text("Add a centered label to the selected shape")
                         .clicked()
                 {
                     self.new_text([0.0; 2], self.selected.first().cloned());

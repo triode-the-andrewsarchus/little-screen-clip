@@ -3,20 +3,19 @@ use super::*;
 impl Scene {
     pub(super) fn create(
         &self,
-        document: &mut Document,
-        id: String,
+        id: &str,
         kind: Kind,
         bounds: Bounds,
         points: Vec<[f64; 2]>,
         style: Style,
-    ) -> Result<(), Error> {
-        let values = elements(document)?;
+    ) -> Result<Element, Error> {
+        let values = elements(&self.document)?;
         if values.len() >= MAX_ELEMENTS
             || id.is_empty()
             || id.len() > 128
             || values
                 .iter()
-                .any(|value| value.get("id").and_then(Value::as_str) == Some(&id))
+                .any(|value| value.get("id").and_then(Value::as_str) == Some(id))
         {
             return Err(invalid(
                 "A new element needs an unused identity and space in the scene",
@@ -26,12 +25,7 @@ impl Scene {
             return Err(invalid("Unsupported creation tool or invalid geometry"));
         }
         let path = PATH_KINDS.contains(&kind);
-        let mut shape = Element::new(
-            kind,
-            Profile::V0_18_1,
-            id.as_str().into(),
-            timestamp().into(),
-        )?;
+        let mut shape = Element::new(kind, Profile::V0_18_1, id.into(), timestamp().into())?;
         set_bounds(&mut shape, bounds)?;
         style.apply(&mut shape)?;
         shape.set_raw(
@@ -41,9 +35,33 @@ impl Scene {
         if path {
             set_path(&mut shape, points)?;
         }
-        let mut values = values.to_vec();
-        values.push(Value::Object(shape.into_object()));
-        document.set_root("elements", Value::Array(values))
+        Ok(shape)
+    }
+
+    pub(super) fn paint_items(
+        &self,
+        document: &mut Document,
+        ids: &[String],
+        paint: &Paint,
+    ) -> Result<(), Error> {
+        let values = elements(&self.document)?;
+        for index in self.selection(ids)? {
+            let value = &values[index];
+            // Labels follow the outline color and opacity, but their own
+            // shape properties should survive a fill or stroke-width change.
+            if matches!(paint, Paint::Head { .. })
+                && !matches!(value["type"].as_str(), Some("arrow" | "line"))
+            {
+                continue;
+            }
+            if value["containerId"].is_string()
+                && !matches!(paint, Paint::Stroke(_) | Paint::Opacity(_))
+            {
+                continue;
+            }
+            edit(document, index, |shape| paint.apply(shape))?;
+        }
+        Ok(())
     }
 
     pub(super) fn move_items(
@@ -62,34 +80,14 @@ impl Scene {
         movement: &Movement,
     ) -> Result<(), Error> {
         for item in &self.items {
-            let path = movement.paths.get(&item.id);
-            if path.is_none() && movement.offsets.get(&item.id) == Some(&[0.0; 2]) {
-                continue;
-            }
-            let position = path.map(|path| path.origin).or_else(|| {
-                movement
-                    .offsets
-                    .get(&item.id)
-                    .map(|[x, y]| [item.bounds.x + x, item.bounds.y + y])
-            });
-            let Some(position) = position else {
-                continue;
-            };
-            if position
-                .into_iter()
-                .any(|v| !v.is_finite() || v.abs() > MAX_COORDINATE)
+            if let Some(path) = movement.paths.get(&item.id) {
+                edit(document, item.index, |shape| path.write(shape))?;
+            } else if let Some(&[x, y]) = movement.offsets.get(&item.id)
+                && [x, y] != [0., 0.]
             {
-                return Err(invalid("Element exceeds the canvas coordinate limits"));
+                let position = [item.bounds.x + x, item.bounds.y + y];
+                edit(document, item.index, |shape| set_position(shape, position))?;
             }
-            edit(document, item.index, |shape| {
-                for (key, value) in [(element::X, position[0]), (element::Y, position[1])] {
-                    shape.set(key, Number::from_f64(value)?)?;
-                }
-                if let Some(path) = path {
-                    set_path(shape, path.points.clone())?;
-                }
-                Ok(())
-            })?;
         }
         Ok(())
     }
@@ -287,7 +285,7 @@ impl Scene {
         self.move_arrow_labels(movement, arrow, center_delta)
     }
 
-    fn move_arrow_labels(
+    pub(super) fn move_arrow_labels(
         &self,
         movement: &mut Movement,
         arrow: &Item,
@@ -367,6 +365,23 @@ fn arrow_container<'a>(value: &Value, items: &'a [Item]) -> Option<&'a Item> {
         .iter()
         .find(|item| item.id == id && item.kind == Kind::Arrow)
 }
+impl MovedPath {
+    pub(super) fn write(&self, shape: &mut Element) -> Result<(), Error> {
+        set_position(shape, self.origin)?;
+        set_path(shape, self.points.clone())
+    }
+}
+
+pub(super) fn set_position(shape: &mut Element, position: [f64; 2]) -> Result<(), Error> {
+    for (key, value) in [(element::X, position[0]), (element::Y, position[1])] {
+        if !value.is_finite() || value.abs() > MAX_COORDINATE {
+            return Err(invalid("Element exceeds the canvas coordinate limits"));
+        }
+        shape.set(key, Number::from_f64(value)?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn set_bounds(shape: &mut Element, bounds: Bounds) -> Result<(), Error> {
     for (key, value) in [
         (element::X, bounds.x),

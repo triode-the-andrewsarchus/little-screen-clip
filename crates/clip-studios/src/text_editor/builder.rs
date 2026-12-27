@@ -347,7 +347,7 @@ impl Builder {
         ui.selectable_value(&mut self.source, true, "Source");
         let native = self.native(format);
         if native && format == Format::Symbolator {
-            status_button(ui, preview, &mut self.notices);
+            preview.status_button(ui, &mut self.notices);
         }
         ui.checkbox(
             &mut self.full,
@@ -600,18 +600,6 @@ mod tests {
     }
 }
 
-fn status_button(ui: &mut Ui, preview: &crate::diagram_preview::Preview, notices: &mut bool) {
-    if preview.has_status() {
-        let label = if preview.failed() { "Error" } else { "Notes" };
-        let color = if preview.failed() {
-            ui.visuals().error_fg_color
-        } else {
-            ui.visuals().warn_fg_color
-        };
-        ui.toggle_value(notices, egui::RichText::new(label).color(color));
-    }
-}
-
 impl Builder {
     fn sidebar(
         &mut self,
@@ -651,7 +639,7 @@ impl Builder {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Rendered");
             self.output.controls(ui, p);
-            status_button(ui, preview, &mut self.notices);
+            preview.status_button(ui, &mut self.notices);
         });
         if self.notes_open(preview, false) {
             egui::ScrollArea::vertical()

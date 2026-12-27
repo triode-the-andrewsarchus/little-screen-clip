@@ -1,0 +1,149 @@
+//! Selection refers to visible objects. Core edits expand their composition
+//! so a caption moves with its owner without adding an extra selection box.
+use super::*;
+
+pub(super) fn roots(model: &Scene, ids: &[String]) -> Result<Vec<String>, String> {
+    Ok(model
+        .composition(ids)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|item| item.container.is_none())
+        .map(|item| item.id.clone())
+        .collect())
+}
+
+impl DrawingEditor {
+    pub(super) fn single(&self) -> Option<&Item> {
+        let [id] = self.selected.as_slice() else {
+            return None;
+        };
+        self.model
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| item.id == *id)
+    }
+
+    pub(super) fn reset_selection(&mut self) {
+        self.bend = None;
+        self.text_selection = None;
+        self.text_draft = None;
+        self.edit_error = None;
+    }
+
+    pub(super) fn pick(&mut self, model: &Scene, item: &Item, point: [f64; 2], shift: bool) {
+        self.reset_selection();
+        let batch = match roots(model, std::slice::from_ref(&item.id)) {
+            Ok(batch) => batch,
+            Err(error) => {
+                self.edit_error = Some(error);
+                return;
+            }
+        };
+        if batch.iter().all(|id| self.selected.contains(id)) {
+            if shift {
+                self.selected.retain(|id| !batch.contains(id));
+                return;
+            }
+        } else {
+            if !shift {
+                self.selected.clear();
+            }
+            for id in batch {
+                if !self.selected.contains(&id) {
+                    self.selected.push(id)
+                }
+            }
+        }
+        let owner = item
+            .container
+            .as_ref()
+            .and_then(|id| model.items.iter().find(|i| i.id == *id))
+            .unwrap_or(item);
+        self.style = owner.style.clone();
+        self.gesture = Some(Gesture::Move {
+            start: point,
+            current: point,
+            ids: self.selected.clone(),
+        });
+    }
+
+    pub(super) fn marquee(&mut self, model: &Scene, start: [f64; 2], end: [f64; 2], add: bool) {
+        let mut ids = if add {
+            self.selected.clone()
+        } else {
+            Vec::new()
+        };
+        for item in model
+            .items
+            .iter()
+            .filter(|i| !i.locked && i.container.is_none())
+        {
+            let center = item.bounds.center();
+            if (0..2).all(|k| (start[k].min(end[k])..=start[k].max(end[k])).contains(&center[k])) {
+                ids.push(item.id.clone());
+            }
+        }
+        match roots(model, &ids) {
+            Ok(items) => {
+                self.selected = items;
+                if let Some(item) = self.single() {
+                    self.style = item.style.clone();
+                }
+            }
+            Err(error) => self.edit_error = Some(error),
+        }
+    }
+
+    pub(super) fn can_label(&self) -> bool {
+        self.single().is_some_and(|item| {
+            item.is_shape()
+                && self
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| matches!(model.text_info(&item.id), Ok(None)))
+        })
+    }
+
+    pub(super) fn double_click(&mut self, model: &Scene) {
+        if self.tool.is_some() || self.busy() {
+            return;
+        }
+        if self.can_label() {
+            self.new_text([0.; 2], self.selected.first().cloned());
+        } else if let Some(item) = self.single()
+            && model.text_info(&item.id).ok().flatten().is_some()
+        {
+            self.text_selection = None;
+            self.text_focus = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_and_toggling_labels_is_atomic_with_their_owners() {
+        let model = Arc::new(
+            Scene::parse(include_str!(
+                "../../../../docs/examples/diagrams/drawing.excalidraw"
+            ))
+            .unwrap(),
+        );
+        let mut editor = DrawingEditor {
+            model: Some(model.clone()),
+            ..Default::default()
+        };
+        let item = |name: &str| model.items.iter().find(|i| i.id == name).unwrap();
+        editor.pick(&model, item("capture-label"), [90., 95.], false);
+        assert_eq!(editor.selected, ["capture"]);
+        assert_eq!(editor.style.fill, "#d0ebff");
+        editor.pick(&model, item("explore"), [400., 95.], true);
+        assert_eq!(editor.selected, ["capture", "explore"]);
+        assert!(editor.single().is_none());
+        editor.pick(&model, item("capture-label"), [90., 95.], true);
+        assert_eq!(editor.selected, ["explore"]);
+    }
+}

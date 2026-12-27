@@ -110,9 +110,9 @@ impl Scene {
             .as_str()
             .ok_or_else(|| invalid("Invalid text container binding"))?;
         let container = self.editable_item(id)?;
-        if container.kind != Kind::Rectangle || container.bounds.angle != 0.0 {
+        if !container.is_shape() {
             return Err(invalid(
-                "This text container needs source editing; native label edits support unrotated rectangles",
+                "Choose an unrotated rectangle, ellipse or diamond to edit its label.",
             ));
         }
         let reciprocal = values[container.index]
@@ -154,10 +154,7 @@ impl Scene {
         let position = self.replacement_position(item, [width, height])?;
         edit(document, item.index, |shape| {
             shape.set_text_content(content)?;
-            for (key, value) in [(element::X, position[0]), (element::Y, position[1])] {
-                shape.set(key, Number::from_f64(value)?)?;
-            }
-            Ok(())
+            edits::set_position(shape, position)
         })
     }
 
@@ -165,7 +162,7 @@ impl Scene {
         let value = &elements(&self.document)?[item.index];
         let position = aligned_position(item.bounds, size, value);
         if let Some(container) = self.text_container(item)? {
-            fit_label(container.bounds, position, size)?;
+            container.check_label(container.bounds, position, size)?;
         }
         Ok(position)
     }
@@ -177,9 +174,7 @@ impl Scene {
     ) -> Result<(), Error> {
         let container = self.validate_creation(&creation)?;
         let shape = creation.element()?;
-        let mut next = elements(document)?.to_vec();
-        next.push(Value::Object(shape.into_object()));
-        document.set_root("elements", Value::Array(next))?;
+        append(document, shape)?;
         if let Some(container) = container {
             edit(document, container.index, |shape| {
                 let mut bound = shape
@@ -260,13 +255,10 @@ impl Scene {
                 .and_then(Value::as_str)
                 == Some(&container.id)
         });
-        if container.kind != Kind::Rectangle || container.bounds.angle != 0.0 || reverse || forward
-        {
-            return Err(invalid(
-                "A new label requires an unrotated rectangle without another label",
-            ));
+        if !container.is_shape() || reverse || forward {
+            return Err(invalid("Choose an unrotated shape without another label."));
         }
-        fit_label(container.bounds, position, size)
+        container.check_label(container.bounds, position, size)
     }
 }
 
@@ -360,20 +352,4 @@ fn aligned_position(old: Bounds, size: [f64; 2], value: &Value) -> [f64; 2] {
         old.x + (old.width - size[0]) * factor("textAlign", "center", "right"),
         old.y + (old.height - size[1]) * factor("verticalAlign", "middle", "bottom"),
     ]
-}
-pub(super) fn fit_label(
-    container: Bounds,
-    position: [f64; 2],
-    size: [f64; 2],
-) -> Result<(), Error> {
-    if position[0] < container.x
-        || position[1] < container.y
-        || position[0] + size[0] > container.x + container.width
-        || position[1] + size[1] > container.y + container.height
-    {
-        return Err(invalid(
-            "The label does not fit its container; enlarge the box or edit/reflow in source",
-        ));
-    }
-    Ok(())
 }

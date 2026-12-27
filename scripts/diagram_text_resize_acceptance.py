@@ -124,10 +124,12 @@ def undo_exact(session, path, screen, expected, shot):
 
 def replace_text(session, shot, value):
     session.observe(shot, ["Apply text", "Cancel"])
-    try:
-        apply = isolated_control(session, shot, "Apply", (0, 180, 360, 650))
-    except RuntimeError:
-        apply = session.word(shot, "Apply", tree=True)
+    apply = session.word(shot, "Apply", tree=True, required=False)
+    if apply is None:
+        # The light theme uses reversed type on the primary button. Its
+        # lettering is visible in the isolated single-line region below.
+        cancel = session.word(shot, "Cancel", tree=True)
+        apply = (cancel[0] - 90, cancel[1])
     assert apply[0] < 330, "text editing stays docked in the fixed sidebar"
     # The four-row docked TextEdit lies immediately above its Apply button.
     session.click(apply[0] + 120, apply[1] - 40)
@@ -138,8 +140,8 @@ def replace_text(session, shot, value):
     assert private.run_checked(["wl-paste", "--no-newline"], env=session.env) == value, \
         "the docked field must contain the exact submitted draft"
     # Defocus the field before OCR: its caret can turn a final 'e' into 'd'
-    # in light appearance. The form heading leaves the exact draft intact.
-    session.click(apply[0] + 120, apply[1] - 140)
+    # in light appearance. The Stroke heading leaves the exact draft intact.
+    session.click(124, apply[1] + 30)
     session.observe(shot + "-entered", [*value.split(), "Apply text"])
     # The form remains in the fixed sidebar while this field is edited.
     session.click(apply[0] + 8, apply[1])
@@ -300,6 +302,11 @@ def resize_cropped_image(session, path, blue):
 
 
 def exercise(session, root):
+    session.ocr_regions = [
+        ("strip-title-apply.png", (110, 339, 197, 375)),
+        ("strip-title-scrolled.png", (110, 298, 197, 334)),
+        ("strip-title-rejected.png", (110, 362, 197, 398)),
+    ]
     path = root / "a-text-resize.excalidraw"
     session.observe("01-folder", [path.name])
     session.click(*session.word("01-folder", path.name))

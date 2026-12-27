@@ -6,6 +6,7 @@ use little_clip_render::diagram::DrawingLayout;
 
 #[derive(Clone)]
 pub(super) enum Gesture {
+    Path(Box<path::RouteDrag>),
     Resize {
         id: String,
         original: Bounds,
@@ -32,8 +33,10 @@ pub(super) enum Gesture {
     },
 }
 impl Gesture {
-    fn update(&mut self, point: [f64; 2], spacing: f64) {
+    fn update(&mut self, model: &Scene, point: [f64; 2], scale: f64, free: bool) {
+        let spacing = 1.5 / scale;
         match self {
+            Self::Path(d) => d.update(model, point, scale, free),
             Self::Resize {
                 original,
                 current,
@@ -91,12 +94,33 @@ impl DrawingEditor {
         if let Some(pointer) = pointer
             && let Some(gesture) = &mut self.gesture
         {
-            gesture.update(self.camera.world(pointer, rect), 1.5 / self.camera.scale);
+            let free = self.free_arrow || ui.input(|i| i.modifiers.alt);
+            gesture.update(
+                &model,
+                self.camera.world(pointer, rect),
+                self.camera.scale,
+                free,
+            );
         }
         if ui.input(|input| input.pointer.primary_released())
             && let Some(gesture) = self.gesture.take()
         {
             self.finish(&model, gesture);
+            if response.double_clicked() {
+                self.double_click(&model);
+            }
+        }
+        if response.hovered() {
+            let cursor = if self.tool.is_some() {
+                egui::CursorIcon::Crosshair
+            } else if pointer
+                .is_some_and(|p| self.handle_drag(self.camera.world(p, rect)).is_some())
+            {
+                egui::CursorIcon::Grab
+            } else {
+                egui::CursorIcon::Default
+            };
+            ui.ctx().set_cursor_icon(cursor);
         }
     }
 
@@ -130,26 +154,12 @@ impl DrawingEditor {
                 self.text_draft = None;
                 self.text_selection = None;
             }
-            for (key, tool, pan) in [
-                (egui::Key::H, None, true),
-                (egui::Key::V, None, false),
-                (egui::Key::R, Some(Kind::Rectangle), false),
-                (egui::Key::D, Some(Kind::Diamond), false),
-                (egui::Key::O, Some(Kind::Ellipse), false),
-                (egui::Key::A, Some(Kind::Arrow), false),
-                (egui::Key::L, Some(Kind::Line), false),
-                (egui::Key::P, Some(Kind::Freedraw), false),
-                (egui::Key::T, Some(Kind::Text), false),
-            ] {
-                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
-                    self.choose_tool(tool, pan, ui.ctx());
-                }
-            }
+            self.tool_keys(ui);
             let delete = ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                     || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
             });
-            if delete && !self.selected.is_empty() {
+            if delete && !self.selected.is_empty() && !self.remove_bend() {
                 self.gesture = None;
                 self.ghost = None;
                 self.queue(Change::Delete {
@@ -158,7 +168,32 @@ impl DrawingEditor {
             }
         }
     }
+    fn tool_keys(&mut self, ui: &mut egui::Ui) {
+        for (key, tool, pan) in [
+            (egui::Key::H, None, true),
+            (egui::Key::V, None, false),
+            (egui::Key::R, Some(Kind::Rectangle), false),
+            (egui::Key::D, Some(Kind::Diamond), false),
+            (egui::Key::O, Some(Kind::Ellipse), false),
+            (egui::Key::A, Some(Kind::Arrow), false),
+            (egui::Key::L, Some(Kind::Line), false),
+            (egui::Key::P, Some(Kind::Freedraw), false),
+            (egui::Key::T, Some(Kind::Text), false),
+        ] {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                self.choose_tool(tool, pan, ui.ctx());
+            }
+        }
+    }
     fn begin(&mut self, model: &Scene, point: [f64; 2], shift: bool) {
+        if let Some(d) = self.handle_drag(point) {
+            self.gesture = Some(Gesture::Path(Box::new(d)));
+            return;
+        }
+        if self.tool == Some(Kind::Arrow) {
+            self.gesture = Some(Gesture::Path(Box::new(path::RouteDrag::new(point))));
+            return;
+        }
         if let Some((id, original, corner, proportional)) = self.resize_handle(model, point) {
             self.gesture = Some(Gesture::Resize {
                 id,
@@ -193,33 +228,9 @@ impl DrawingEditor {
             .rev()
             .find(|item| hit(item, point, 6.0 / self.camera.scale))
         {
-            self.text_selection = None;
-            self.text_draft = None;
-            if shift && self.selected.contains(&item.id) {
-                self.selected.retain(|id| id != &item.id);
-                return;
-            }
-            if !self.selected.contains(&item.id) {
-                if !shift {
-                    self.selected.clear();
-                }
-                self.selected.push(item.id.clone());
-            }
-            self.style = item.style.clone();
-            match model.composition(&self.selected) {
-                Ok(items) => {
-                    self.selected = items.iter().map(|item| item.id.clone()).collect();
-                    self.gesture = Some(Gesture::Move {
-                        start: point,
-                        current: point,
-                        ids: self.selected.clone(),
-                    });
-                }
-                Err(error) => self.edit_error = Some(error.to_string()),
-            }
+            self.pick(model, item, point, shift);
         } else {
-            self.text_selection = None;
-            self.text_draft = None;
+            self.reset_selection();
             if !shift {
                 self.selected.clear();
             }
@@ -234,6 +245,16 @@ impl DrawingEditor {
         self.ghost = Some(gesture.clone());
         self.retained_move = None;
         match gesture {
+            Gesture::Path(d) => {
+                if d.changed && d.id.is_some() {
+                    self.retained_move = self.model.as_ref().map(|model| super::RetainedMove {
+                        gesture: Gesture::Path(d.clone()),
+                        model: model.clone(),
+                        lines: self.lines.clone(),
+                    });
+                }
+                self.commit_path(*d);
+            }
             Gesture::Resize {
                 ref id,
                 original,
@@ -280,17 +301,7 @@ impl DrawingEditor {
                 current,
                 add,
             } => {
-                if !add {
-                    self.selected.clear();
-                }
-                for item in &model.items {
-                    let center = item
-                        .bounds
-                        .to_world([item.bounds.width / 2.0, item.bounds.height / 2.0]);
-                    if inside(center, start, current) && !self.selected.contains(&item.id) {
-                        self.selected.push(item.id.clone());
-                    }
-                }
+                self.marquee(model, start, current, add);
                 self.ghost = None;
             }
             Gesture::Draw {
@@ -330,6 +341,9 @@ impl DrawingEditor {
                 }
                 let id = uuid::Uuid::new_v4().to_string();
                 self.selected = vec![id.clone()];
+                if kind != Kind::Freedraw {
+                    self.tool = None;
+                }
                 self.queue(Change::Create {
                     id,
                     kind,
@@ -361,6 +375,21 @@ impl DrawingEditor {
                 if !self.selected.contains(&item.id) {
                     continue;
                 }
+                if item.is_connector() {
+                    if matches!(self.gesture, Some(Gesture::Path(_))) {
+                        continue;
+                    }
+                    let points = item
+                        .points
+                        .iter()
+                        .map(|q| {
+                            let [x, y] = item.bounds.to_world(*q);
+                            self.camera.screen([x + by[0], y + by[1]], rect)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(points, egui::Stroke::new(1.25, accent)));
+                    continue;
+                }
                 let b = match self.gesture.as_ref().or(self.ghost.as_ref()) {
                     Some(Gesture::Resize { id, current, .. }) if id == &item.id => *current,
                     _ => item.bounds,
@@ -385,6 +414,7 @@ impl DrawingEditor {
             }
         }
         self.paint_resize_handles(painter, rect, accent);
+        self.path_feedback(painter, rect, accent);
         match self.gesture.as_ref().or(self.ghost.as_ref()) {
             Some(Gesture::Marquee { start, current, .. }) => {
                 let area = Rect::from_two_pos(
@@ -458,9 +488,6 @@ impl DrawingEditor {
         }
     }
 }
-fn inside(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
-    (0..2).all(|i| p[i] >= a[i].min(b[i]) && p[i] <= a[i].max(b[i]))
-}
 pub(super) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -484,22 +511,7 @@ fn hit(item: &Item, point: [f64; 2], tolerance: f64) -> bool {
             ) <= tolerance
         });
     }
-    let b = item.bounds;
-    let radii = [b.width / 2.0 + tolerance, b.height / 2.0 + tolerance];
-    if radii.into_iter().all(|radius| radius > 0.0) {
-        let x = (p[0] - b.width / 2.0).abs() / radii[0];
-        let y = (p[1] - b.height / 2.0).abs() / radii[1];
-        match item.kind {
-            Kind::Ellipse => return x * x + y * y <= 1.0,
-            Kind::Diamond => return x + y <= 1.0,
-            _ => {}
-        }
-    }
-    inside(
-        p,
-        [-tolerance, -tolerance],
-        [b.width + tolerance, b.height + tolerance],
-    )
+    item.contains(point, tolerance)
 }
 
 #[cfg(test)]

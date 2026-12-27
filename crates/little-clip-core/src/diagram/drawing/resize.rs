@@ -108,7 +108,7 @@ impl Scene {
                     value.get("verticalAlign").and_then(Value::as_str),
                 ),
             ];
-            text::fit_label(bounds, position, [label.bounds.width, label.bounds.height])?;
+            item.check_label(bounds, position, [label.bounds.width, label.bounds.height])?;
             movement.offsets.insert(
                 label.id.clone(),
                 [position[0] - label.bounds.x, position[1] - label.bounds.y],
@@ -131,9 +131,9 @@ impl Scene {
             if !attached.into_iter().any(|bound| bound) {
                 continue;
             }
-            if item.kind != Kind::Rectangle || arrow.locked || arrow.bounds.angle != 0.0 {
+            if !item.is_shape() || arrow.locked || arrow.bounds.angle != 0.0 {
                 return Err(invalid(
-                    "This connected resize needs source editing; only unrotated rectangular attachments are supported",
+                    "Choose an unrotated shape with unlocked, unrotated connections.",
                 ));
             }
             let reciprocal = values[item.index]
@@ -157,21 +157,11 @@ impl Scene {
                 if !attached[endpoint] {
                     continue;
                 }
-                let binding = &value[keys[endpoint]];
-                if binding.get("mode").is_some()
-                    || binding
-                        .get("fixedPoint")
-                        .is_some_and(|point| !point.is_null())
-                {
-                    return Err(invalid(
-                        "Fixed-point/snapshot bindings need source editing during resize",
-                    ));
-                }
                 let point = [
                     arrow.bounds.x + path[indices[endpoint]][0],
                     arrow.bounds.y + path[indices[endpoint]][1],
                 ];
-                let target = rectangle_attachment(item.bounds, bounds, point);
+                let target = item.resized_anchor(bounds, point, &value[keys[endpoint]])?;
                 delta[endpoint] = [target[0] - point[0], target[1] - point[1]];
             }
             self.stretch_arrow(movement, arrow, value, [0.0; 2], delta)?;
@@ -284,4 +274,38 @@ fn rectangle_attachment(old: Bounds, new: Bounds, point: [f64; 2]) -> [f64; 2] {
         new.x + clamped[0] / old.width * new.width + local[0] - clamped[0],
         new.y + clamped[1] / old.height * new.height + local[1] - clamped[1],
     ]
+}
+
+impl Item {
+    fn resized_anchor(
+        &self,
+        bounds: Bounds,
+        point: [f64; 2],
+        binding: &Value,
+    ) -> Result<[f64; 2], Error> {
+        if binding.get("mode").is_some()
+            || binding
+                .get("fixedPoint")
+                .is_some_and(|point| !point.is_null())
+        {
+            return Err(invalid(
+                "Fixed-point/snapshot bindings need source editing during resize",
+            ));
+        }
+        let target = if self.kind == Kind::Rectangle {
+            rectangle_attachment(self.bounds, bounds, point)
+        } else {
+            // Preserve the location along the outline in local coordinates.
+            let prev = self.bounds.center();
+            let [cx, cy] = bounds.center();
+            let toward = [
+                cx + (point[0] - prev[0]) * bounds.width / self.bounds.width,
+                cy + (point[1] - prev[1]) * bounds.height / self.bounds.height,
+            ];
+            let gap = binding.get("gap").and_then(Value::as_f64).unwrap_or(0.);
+            self.anchor(bounds, toward, gap)
+        };
+
+        Ok(target)
+    }
 }

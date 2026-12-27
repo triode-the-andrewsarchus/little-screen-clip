@@ -37,7 +37,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 | Format and example suffix | Graphical workflow |
 | --- | --- |
 | [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
-| [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw, label, move, resize, style, align and space shapes on the whiteboard. |
+| [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
 | GraphViz `.gv` | Connect nodes, edit fills, borders and link styles, or change layout direction. DOT supports directed and undirected graphs. |

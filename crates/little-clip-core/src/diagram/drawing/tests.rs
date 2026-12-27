@@ -542,7 +542,7 @@ fn proportional_text_resize_updates_font_once_and_refuses_unsupported_operations
             Bounds {
                 x: 300.0,
                 y: 40.0,
-                width: 200.0,
+                width: 50.0,
                 height: 120.0,
                 angle: 0.0,
             },
@@ -594,4 +594,209 @@ fn arrange_updates_both_bound_endpoints_and_keeps_labels_attached() {
     );
     assert_eq!(item(&moved, "connection")["version"], json!(2));
     assert_eq!(moved["future"], original["future"]);
+}
+
+#[test]
+fn attached_arrow_uses_both_outlines_and_roundtrips_with_following_boxes() {
+    let original = fixture();
+    let scene = Scene::parse(&original.to_string()).unwrap();
+    let mut route = Route {
+        points: vec![[30., 65.], [400., 82.]],
+        targets: [Some("capture".into()), Some("explore".into())],
+    };
+    scene.snap_route(&mut route, [true, true]);
+    assert_eq!(route.points, [[184., 95.], [296., 95.]]);
+    let joined = apply(
+        &original,
+        Change::Connect {
+            id: "copy".into(),
+            style: Style::default(),
+            route: route.clone(),
+        },
+    );
+    for name in ["capture", "explore"] {
+        let refs = item(&joined, name)["boundElements"].as_array().unwrap();
+        assert_eq!(refs.len(), 3);
+        assert_eq!(refs[2], json!({"id":"copy","type":"arrow"}));
+    }
+    assert_eq!(item(&joined, "copy")["width"].as_f64(), Some(112.));
+    assert_eq!(
+        Scene::parse(&joined.to_string())
+            .unwrap()
+            .route("copy")
+            .unwrap(),
+        route
+    );
+    let moved = apply(
+        &joined,
+        Change::Move {
+            ids: vec!["explore".into()],
+            by: [10., 12.],
+        },
+    );
+    assert_eq!(item(&moved, "copy")["points"][1], json!([122., 12.]));
+    assert_eq!(item(&moved, "explore-label")["y"], 92.);
+    assert_eq!(original["files"], moved["files"]);
+}
+
+#[test]
+fn a_bend_and_detached_end_preserve_other_binding_metadata() {
+    let mut original = fixture();
+    original["elements"][2]["startBinding"]["opaque"] = json!([1, 2, 3]);
+    original["elements"][0]["boundElements"][0]["next"] = json!(true);
+    let scene = Scene::parse(&original.to_string()).unwrap();
+    let id = "connection";
+    let mut route = scene.route(id).unwrap();
+    route.points.insert(1, [240., 170.]);
+    route.points[2] = [160., 220.];
+    route.targets[1] = None;
+    let preview = scene.route_motion(id, &route).unwrap();
+    let next = apply(
+        &original,
+        Change::Reroute {
+            id: id.into(),
+            route: route.clone(),
+        },
+    );
+    assert_eq!(item(&next, id)["points"], json!(preview.paths[id].points));
+    assert_eq!(
+        item(&next, id)["startBinding"],
+        item(&original, id)["startBinding"]
+    );
+    assert!(item(&next, id)["endBinding"].is_null());
+    assert_eq!(item(&next, "capture"), item(&original, "capture"));
+    assert_eq!(
+        item(&next, "explore")["boundElements"],
+        json!([{"id":"explore-label","type":"text"}])
+    );
+    assert_eq!(item(&next, "connection")["version"], 2);
+    let after = Scene::parse(&next.to_string()).unwrap();
+    assert_eq!(after.route(id).unwrap(), route);
+    assert!(
+        after
+            .apply(Change::Reroute {
+                id: id.into(),
+                route
+            })
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn malformed_and_locked_connections_are_atomic() {
+    let mut original = fixture();
+    original["elements"][1]["locked"] = json!(true);
+    let s = original.to_string();
+    let scene = Scene::parse(&s).unwrap();
+    let mut route = scene.route("connection").unwrap();
+    route.targets[1] = None;
+    assert!(
+        scene
+            .apply(Change::Reroute {
+                id: "connection".into(),
+                route: route.clone()
+            })
+            .is_err()
+    );
+    for invalid in [vec![], vec![[0.; 2]; 2], vec![[4., 0.], [f64::NAN, 1.]]] {
+        route.points = invalid;
+        assert!(scene.route_motion("connection", &route).is_err());
+    }
+    assert_eq!(scene.source(), s);
+}
+
+#[test]
+fn ellipse_resize_moves_label_and_existing_endpoint_and_checks_curved_edges() {
+    let original = fixture();
+    let next = apply(
+        &original,
+        Change::Resize {
+            id: "explore".into(),
+            bounds: Bounds {
+                x: 280.,
+                y: 20.,
+                width: 200.,
+                height: 150.,
+                angle: 0.,
+            },
+        },
+    );
+    assert_eq!(item(&next, "explore-label")["x"], 318.);
+    assert_eq!(item(&next, "connection")["points"][1][0], 96.);
+    let scene = Scene::parse(&original.to_string()).unwrap();
+    let text = scene.text_info("explore").unwrap().unwrap();
+    assert_eq!(text.text, "Explore");
+    let change = |w| Change::Text {
+        id: text.id.clone(),
+        content: text_content("Deploy", w, 30.),
+    };
+    assert!(scene.apply(change(100.)).unwrap().is_some());
+    assert!(scene.apply(change(141.)).is_err());
+    let mut diamond = original.clone();
+    diamond["elements"][1]["type"] = json!("diamond");
+    let d = Scene::parse(&diamond.to_string()).unwrap();
+    assert!(d.apply(change(100.)).unwrap().is_some());
+    assert!(d.apply(change(128.)).is_err());
+}
+
+#[test]
+fn parallel_arrows_choose_distinct_bends_across_directions() {
+    let original = fixture();
+    let scene = Scene::parse(&original.to_string()).unwrap();
+    let mut route = scene.route("connection").unwrap();
+    scene.separate_parallel(&mut route);
+    assert!(route.points[1][1] < 95.);
+    let joined = apply(
+        &original,
+        Change::Connect {
+            id: "second".into(),
+            style: Style::default(),
+            route,
+        },
+    );
+    let scene = Scene::parse(&joined.to_string()).unwrap();
+    let mut back = scene.route("connection").unwrap();
+    back.points.reverse();
+    back.targets.reverse();
+    scene.separate_parallel(&mut back);
+    assert!(back.points[1][1] > 95.);
+    assert_eq!(item(&joined, "connection"), item(&original, "connection"));
+}
+
+#[test]
+fn independent_tip_pattern_and_texture_edits_preserve_label_and_other_endpoint() {
+    let original = fixture();
+    let paint = |value: &Value, id: &str, paint| {
+        apply(
+            value,
+            Change::Paint {
+                ids: vec![id.into()],
+                paint,
+            },
+        )
+    };
+    let marker = paint(
+        &original,
+        "connection",
+        Paint::Head {
+            start: true,
+            marker: Some(Arrowhead::Triangle),
+        },
+    );
+    let dashed = paint(&marker, "connection", Paint::Pattern(StrokeStyle::Dashed));
+    let next = paint(&dashed, "capture", Paint::Shading(FillStyle::CrossHatch));
+    assert_eq!(item(&next, "connection")["startArrowhead"], "triangle");
+    assert_eq!(item(&next, "connection")["strokeStyle"], "dashed");
+    assert_eq!(item(&next, "capture")["fillStyle"], "cross-hatch");
+    assert_eq!(
+        item(&next, "capture-label"),
+        item(&original, "capture-label")
+    );
+    for key in ["startBinding", "endBinding", "endArrowhead", "points"] {
+        assert_eq!(
+            item(&next, "connection")[key],
+            item(&original, "connection")[key]
+        );
+    }
 }

@@ -1027,7 +1027,11 @@ impl Editor {
         if let Some(error) = self.builder.as_ref().and_then(|b| b.error.as_ref()) {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        if let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error()) {
+        // In Diagram mode the whiteboard shows its own error in a stable
+        // overlay. Keep a failed background edit visible in other modes.
+        if diagram.is_none()
+            && let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error())
+        {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(error) = self.mermaid.as_ref().and_then(|mermaid| mermaid.error()) {

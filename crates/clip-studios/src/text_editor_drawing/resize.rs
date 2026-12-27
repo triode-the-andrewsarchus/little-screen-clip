@@ -61,8 +61,8 @@ impl DrawingEditor {
         if self.tool.is_some() || !self.resize_available {
             return None;
         }
-        let id = self.selected.first()?;
-        let item = model.items.iter().find(|item| &item.id == id)?;
+        let item = self.single().filter(|i| !i.is_connector())?;
+        let id = &item.id;
         if model.resize(id, item.bounds).is_err() {
             return None;
         }
@@ -136,12 +136,11 @@ impl DrawingEditor {
         rect: Rect,
         accent: Color32,
     ) {
-        let (Some(model), Some(id)) = (&self.model, self.selected.first()) else {
+        let (Some(model), Some(item)) = (&self.model, self.single().filter(|i| !i.is_connector()))
+        else {
             return;
         };
-        let Some(item) = model.items.iter().find(|item| &item.id == id) else {
-            return;
-        };
+        let id = &item.id;
         let bounds = match self.gesture.as_ref().or(self.ghost.as_ref()) {
             Some(Gesture::Resize { current, .. }) => *current,
             _ => item.bounds,
@@ -207,10 +206,12 @@ mod tests {
         let mut editor = DrawingEditor {
             model: Some(model.clone()),
             resize_available: true,
-            selected: vec!["capture".into(), "capture-label".into()],
+            selected: selection::roots(&model, &["capture".into(), "capture-label".into()])
+                .unwrap(),
             ..Default::default()
         };
         editor.camera.scale = 1.0;
+        assert_eq!(editor.selected, ["capture"]);
         let handle = editor.resize_handle(&model, [180.0, 150.0]).unwrap();
         assert_eq!(handle.2, 2);
         let bounds = Bounds {

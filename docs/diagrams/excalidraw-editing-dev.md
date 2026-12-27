@@ -1,35 +1,39 @@
-# Native drawing text and resizing
+# Excalidraw canvas and transactions
 
-Apply uses the existing accepted-edit worker, shared undo/save ordering and
-source identity. Unchanged text is a semantic no-op.
+`little_clip_core::diagram::drawing::Scene` owns the immutable document
+and its editable element index. The studio stores selection by object ID.
+It resolves bound text to its parent for picking and expands the composition
+for edits. Label updates measure text with the renderer's fonts in the same
+worker transaction that validates fit. A rejected edit leaves the previous
+drawing and the submitted draft intact.
 
-Text dimensions use the renderer's bundled font shaping, fallback and bidi runs,
-with real glyph advances and line height. No character-count estimate, new font
-stack or scene-authoring rewrite is used. Unknown neighbours, nested future
-binding fields and exact numeric values remain preserved.
+## Editing a connection
 
-Focused core, renderer and studio tests and strict library Clippy pass. They
-cover nonzero export origins, no-op preservation, bindings and nonzero-origin
-freehand paths. The native text/resize scenario now passes actual light/dark GUI qualification
-against rebuilt hosts.
+`Route` uses world coordinates. The committed path uses the first vertex
+as its origin and stores the other points relative to it. Keep hit tests,
+outline clipping and label-fit checks in the same shape coordinate system.
+When a new arrow joins two connected shapes, project existing connection
+midpoints onto the normal between the shapes to find an open path. Only
+the new connection gets an automatic bend.
 
-## Validation follow-ups
+The preview and commit both use `route_motion`. The retained artwork worker
+regenerates just the changed linear paths. A committed edit patches the
+bound endpoint records and each affected shape's reverse references in a
+single revision. Preserve opaque entries, nested fields on retained
+bindings, document resources and unrelated objects.
 
-- [x] Preserve entered text when label fit, font measurement or the edit deadline
-  rejects Apply. Successful/no-op acceptance closes only its matching draft;
-  newer drafts, selections and source revisions remain protected. Forty-eight
-  editor tests and strict studio library Clippy pass, including rejected-draft,
-  timeout, cancellation and no-op lifecycle cases.
-- [x] Qualify text/resize and rejected-label recovery in both rebuilt themes.
-  `/tmp/diagram-text-resize-dark-20261113-4/report.json` and
-  `/tmp/diagram-text-resize-light-20261113-3/report.json` pass32 observations each,
-  with actual held artwork, source/metadata preservation and exact Undo/Save.
+## Verification
 
-## Fixed controls follow-up
+Run `cargo test -p little-clip-core --lib diagram::drawing` and
+`cargo test -p clip-studios --lib text_editor_drawing`. Rebuild Files
+and run these scripts with `--appearance light` and `--appearance dark`.
+Give each run a fresh `--output-dir`.
 
-The fixed-control follow-up passes the real light/dark text/resize scenarios in
-`/tmp/drawing-sidebar-dark-20261113-final2/report.json` and
-`/tmp/drawing-sidebar-light-20261113-final2/report.json` (31 observations each).
-These cover exact draft input, rejected-label recovery, held artwork and exact
-Undo/Save restoration. Help/errors share one bounded status scroller below the
-zoom controls, so extra messages do not grow over the surrounding host content.
+- `scripts/diagram_drawing_acceptance.py` checks shape creation, bound
+  selection, bend insertion, detaching and parallel arrow creation.
+- `scripts/diagram_text_resize_acceptance.py` checks text creation and
+  editing, rejected label recovery, held artwork and corner resizing
+  with nonzero drawing origins, embedded images and unknown properties.
+
+Both scenarios run in a private display with owned files and require
+byte-exact restoration after Undo and Save.
