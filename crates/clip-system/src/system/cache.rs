@@ -104,6 +104,10 @@ fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
     interface.last_error = observation.last_error.clone();
     interface.storage = observation.storage.clone();
     interface.topology = observation.topology.clone();
+    // The worker's access-specific policies are filtered out above. Rebuild
+    // them for the requesting node only after restoring its registrations.
+    super::vfio::unmapped(&mut interface);
+    super::clock_watchdog::unmapped(&mut interface);
     interface.telemetry = observation
         .telemetry
         .as_ref()
@@ -665,6 +669,38 @@ mod tests {
                 .unwrap_err()
                 .contains("Object changed after request admission")
         );
+    }
+
+    #[test]
+    fn compose_restores_only_unregistered_device_policies() {
+        use super::super::{buses::Topology, clock_watchdog, vfio};
+        for (path, minor, label) in [
+            ("/dev/vfio/vfio", 196, "VFIO registration"),
+            ("/dev/watchdog", 130, "Watchdog observation policy"),
+        ] {
+            let kind = Kind::Character { major: 10, minor };
+            let mut node = interface(path, kind, false);
+            node.relations.clear();
+            node.kernel_identity = None;
+            node.kernel_context = None;
+            let mut observation = node.clone();
+            vfio::unmapped(&mut observation);
+            clock_watchdog::unmapped(&mut observation);
+            let result = compose(node.clone(), &observation);
+            let policy = result.observed_fact(label).unwrap();
+            assert!(policy.interface);
+            assert_eq!(policy.source, node.path);
+            assert_eq!(result.facts.iter().filter(|f| f.label == label).count(), 1);
+
+            let registered = interface(path, kind, false);
+            let mut observed = registered.clone();
+            observed.topology = Some(Topology::new("Registered device", String::new()));
+            assert!(
+                compose(registered, &observed)
+                    .observed_fact(label)
+                    .is_none()
+            );
+        }
     }
 
     #[test]
