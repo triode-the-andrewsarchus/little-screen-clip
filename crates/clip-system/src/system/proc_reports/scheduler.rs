@@ -246,8 +246,7 @@ mod tests {
 mod ui_tests {
     use super::*;
     use crate::system::{overview, retained_provenance_fixture};
-    use clip_ui::ui_appearance::{WorkbenchColors, palette_for_ui};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn a_cpu_tile_filters_to_its_exact_row_and_accounting_breaks_at_a_gap() {
@@ -271,22 +270,12 @@ mod ui_tests {
             "50.0%"
         );
         for width in [285., 970.] {
-            let mut h = Harness::builder()
-                .with_size(egui::vec2(width, 1000.))
-                .build_ui_state(
-                    |ui, focus| {
-                        let colors = WorkbenchColors::from_palette(palette_for_ui(ui));
-                        assert!(overview::dashboard(
-                            ui,
-                            &doc,
-                            colors,
-                            focus,
-                            &Default::default()
-                        ));
-                        assert!(ui.min_rect().width() <= width + 1.0, "{:?}", ui.min_rect());
-                    },
-                    overview::Focus::default(),
-                );
+            let mut h = overview::testing::dashboard(
+                &doc,
+                egui::vec2(width, 1000.),
+                None,
+                Default::default(),
+            );
             h.run();
             h.get_by_label("CPU 41 · — busy");
             h.get_by_label("CPU 4 · 30% busy").click();

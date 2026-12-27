@@ -1,59 +1,15 @@
 //! Exercise the accepted worker snapshot with interactive egui controls.
 use super::*;
-use crate::system::buses::{Node, Registration};
-use clip_ui::ui_appearance::palette_for_ui;
-use egui::vec2;
+use crate::system::{
+    buses::Registration,
+    overview::testing::{panel, sysfs_fixture},
+};
 use egui_kittest::{Harness, kittest::Queryable};
-
-pub(in crate::system::overview) fn fixture(path: &Path, title: &str, heading: &str) -> Document {
-    let mut doc = crate::system::retained_provenance_fixture();
-    doc.path = path.into();
-    doc.title = title.into();
-    doc.interface_directory = true;
-    doc.kind = Kind::Kernel {
-        filesystem: Filesystem::Sysfs,
-    };
-    doc.relations.clear();
-    doc.facts.clear();
-    let mut tree = Topology::new(heading, heading.into());
-    tree.nodes.push(Node {
-        path: path.into(),
-        label: title.into(),
-        parent: None,
-    });
-    doc.topology = Some(tree);
-    doc
-}
-
-pub(in crate::system::overview) fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
-    Harness::builder()
-        .allow_missing_glyphs()
-        .with_size(vec2(width, 1420.0))
-        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
-        .build_ui_state(
-            move |ui, focus| {
-                let colors = WorkbenchColors::from_palette(palette_for_ui(ui));
-                assert!(crate::system::overview::dashboard(
-                    ui,
-                    doc,
-                    colors,
-                    focus,
-                    &Default::default()
-                ));
-                assert!(
-                    ui.min_rect().width() <= width + 1.0,
-                    "Panel {:?} at {width}",
-                    ui.min_rect()
-                );
-            },
-            Focus::default(),
-        )
-}
 
 #[test]
 fn sort_by_count_keeps_the_correct_target_on_narrow_and_wide_panels() {
     let temp = tempfile::tempdir().unwrap();
-    let mut doc = fixture(
+    let mut doc = sysfs_fixture(
         temp.path(),
         "Bus registration inventory",
         "Bus registration inventory",
@@ -108,7 +64,7 @@ fn sort_by_count_keeps_the_correct_target_on_narrow_and_wide_panels() {
 
 #[test]
 fn ten_bit_cells_preserve_every_matching_address_and_never_open_an_arbitrary_member() {
-    let mut doc = fixture(
+    let mut doc = sysfs_fixture(
         Path::new("/fixture/i2c-4"),
         "I²C adapter",
         "Registered bus devices",
@@ -157,7 +113,7 @@ fn ten_bit_cells_preserve_every_matching_address_and_never_open_an_arbitrary_mem
 
 #[test]
 fn parameter_names_filter_permissions_without_offering_to_read_values() {
-    let mut doc = fixture(
+    let mut doc = sysfs_fixture(
         Path::new("/fixture/module/example"),
         "Kernel module object",
         "Module/driver relationships",

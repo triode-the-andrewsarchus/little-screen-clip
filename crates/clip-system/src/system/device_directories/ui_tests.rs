@@ -1,7 +1,7 @@
 //! Exercise the rendered directory controls with owned links and captured snapshots.
 use super::{tests::document, *};
-use crate::system::overview::{self, Focus};
-use clip_ui::ui_appearance::{WorkbenchColors, palette_for_ui};
+use crate::system::overview::{self, testing::dashboard};
+use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{Rect, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use little_clip_core::config::WorkbenchAppearance;
@@ -25,22 +25,7 @@ fn alias_filter_and_selection_keep_the_original_target_bound_to_its_exact_path()
     std::fs::remove_file(&alias).unwrap();
     symlink("/dev/null", &alias).unwrap();
     for width in [265.0, 960.0] {
-        let mut harness = Harness::builder()
-            .with_size(vec2(width, 620.0))
-            .build_ui_state(
-                |ui, focus| {
-                    let colors = WorkbenchColors::from_palette(palette_for_ui(ui));
-                    assert!(overview::dashboard(
-                        ui,
-                        &doc,
-                        colors,
-                        focus,
-                        &Default::default()
-                    ));
-                    assert!(ui.min_rect().width() <= width + 1.0);
-                },
-                Focus::default(),
-            );
+        let mut harness = dashboard(&doc, vec2(width, 620.0), None, Default::default());
         harness.run();
         harness.get_by_label("first");
         harness.get_by_label_contains("/dev/zero").click();
@@ -102,22 +87,8 @@ fn inputs(count: usize) -> Document {
 #[test]
 fn wide_catalog_presents_a_selectable_page_of_groups_with_independent_access_links() {
     let doc = inputs(22);
-    let mut harness = Harness::builder()
-        .with_size(vec2(935.0, 540.0))
-        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
-        .build_ui_state(
-            |ui, focus| {
-                let colors = WorkbenchColors::from_palette(palette_for_ui(ui));
-                assert!(overview::dashboard(
-                    ui,
-                    &doc,
-                    colors,
-                    focus,
-                    &Default::default()
-                ));
-            },
-            Focus::default(),
-        );
+    let builder = Harness::builder().with_context_setup(clip_ui::ui_ext::configure_workbench_style);
+    let mut harness = dashboard(&doc, vec2(935.0, 540.0), None, builder);
     harness.run();
     harness.get_by_label_contains("Keypad 7").click();
     harness.run();

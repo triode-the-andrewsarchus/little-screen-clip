@@ -1,11 +1,11 @@
 //! Hardware-independent snapshots for source scope and navigation behavior.
-use super::super::registries::tests::{fixture, panel};
+use super::super::testing::{panel, sysfs_fixture};
 use super::*;
 use crate::system::model::Value;
 use egui_kittest::kittest::Queryable;
 
 fn pci() -> Document {
-    let mut doc = fixture(
+    let mut doc = sysfs_fixture(
         Path::new("/fixture/pci/0000:02:00.0"),
         "PCI/PCIe device",
         "PCI/PCIe topology",
@@ -100,7 +100,7 @@ fn pci_comparisons_drop_stale_incoherent_and_parent_link_readings() {
 #[test]
 fn vfio_access_is_scoped_to_the_device_while_standalone_groups_stay_in_the_catalog() {
     let group = Path::new("/fixture/groups/15");
-    let mut doc = fixture(group, "VFIO/IOMMU group", "IOMMU group membership");
+    let mut doc = sysfs_fixture(group, "VFIO/IOMMU group", "IOMMU group membership");
     doc.topology.as_mut().unwrap().coverage = Outcome::PermissionDenied;
     doc.facts = vec![
         Fact::text("IOMMU group number", "15", group.into()),
@@ -132,7 +132,7 @@ fn vfio_access_is_scoped_to_the_device_while_standalone_groups_stay_in_the_catal
 
 #[test]
 fn legacy_line_marker_is_bounded_by_the_captured_controller_geometry() {
-    let mut doc = fixture(
+    let mut doc = sysfs_fixture(
         Path::new("/fixture/gpio515"),
         "Exported GPIO line",
         "GPIO/PWM registration",

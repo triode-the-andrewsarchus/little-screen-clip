@@ -3,7 +3,7 @@ mod bindings;
 mod devices;
 mod directories;
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;
 
 use super::{
     Document, Fact, Focus, Outcome, Value,

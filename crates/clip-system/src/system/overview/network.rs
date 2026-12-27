@@ -240,7 +240,7 @@ mod tests {
     use super::*;
     use crate::system::{
         model::{Fact, TrafficSample},
-        overview::registries::tests::{fixture, panel},
+        overview::testing::{panel, sysfs_fixture},
     };
     use egui_kittest::kittest::Queryable;
     use std::path::Path;
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn traffic_and_tentative_addresses_keep_separate_targets_at_every_width() {
         let path = Path::new("/fixture/net/lan0");
-        let mut doc = fixture(path, "Network interface", "Network relationships");
+        let mut doc = sysfs_fixture(path, "Network interface", "Network relationships");
         doc.generation = 5;
         for (key, value) in [
             ("Interface name", "lan0"),

@@ -18,6 +18,8 @@ mod registrations;
 mod registries;
 mod reports;
 mod resources;
+#[cfg(test)]
+pub(super) mod testing;
 pub(in crate::system) mod visual;
 pub use visual::Focus;
 

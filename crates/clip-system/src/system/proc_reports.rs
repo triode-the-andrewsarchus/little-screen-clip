@@ -768,8 +768,7 @@ mod tests {
 mod overview_tests {
     use super::*;
     use crate::system::{overview, retained_provenance_fixture};
-    use clip_ui::ui_appearance::{WorkbenchColors, palette_for_ui};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
@@ -824,20 +823,12 @@ mod overview_tests {
             let history = overview::Comparison::start(&doc);
             assert!(doc.panoramic());
             for width in [286., 705., 745., 1100.] {
-                let mut h = Harness::builder()
-                    .with_size(egui::vec2(width, 1400.))
-                    .build_ui_state(
-                        |ui, focus| {
-                            let c = WorkbenchColors::from_palette(palette_for_ui(ui));
-                            assert!(overview::dashboard(ui, &doc, c, focus, &history));
-                            assert!(
-                                ui.min_rect().width() <= width + 1.,
-                                "{path} exceeded {width} pixels with {:?}",
-                                ui.min_rect()
-                            );
-                        },
-                        overview::Focus::default(),
-                    );
+                let mut h = overview::testing::dashboard(
+                    &doc,
+                    egui::vec2(width, 1400.),
+                    Some(&history),
+                    Default::default(),
+                );
                 h.run();
                 if path == block::IO {
                     assert!(

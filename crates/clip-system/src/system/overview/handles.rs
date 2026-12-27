@@ -278,7 +278,7 @@ pub(super) fn inspector(
 
 #[cfg(test)]
 mod tests {
-    use super::super::registries::tests::panel;
+    use super::super::testing::panel;
     use super::*;
     use crate::system::worker;
     use egui_kittest::kittest::Queryable;
