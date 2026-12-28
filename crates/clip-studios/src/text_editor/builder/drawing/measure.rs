@@ -23,8 +23,9 @@ impl Dimension {
         })
     }
 
-    pub fn change(&self, next: f32) -> (Range<usize>, String) {
-        (self.number.clone(), plane::decimal(next / self.unit))
+    pub fn change(&self, next: f32) -> Option<(Range<usize>, String)> {
+        ((next - self.value).abs() > 0.00001)
+            .then(|| (self.number.clone(), plane::decimal(next / self.unit)))
     }
 }
 
@@ -46,9 +47,7 @@ impl Point {
     }
     pub fn changes(&self, next: Vec2, edits: &mut Vec<(Range<usize>, String)>) {
         for (dim, v) in [(&self.x, next.x), (&self.y, next.y)] {
-            if (dim.value - v).abs() > 0.00001 {
-                edits.push(dim.change(v));
-            }
+            edits.extend(dim.change(v));
         }
     }
 }

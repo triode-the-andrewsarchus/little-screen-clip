@@ -9,14 +9,14 @@ pub(super) struct Form {
     label: String,
     bend: f32,
     points: Vec<Vec2>,
-    radius: String,
+    radii: Vec<f32>,
 }
 impl Form {
     pub fn read(s: &str, item: &Item) -> Self {
         Self {
             label: item.text(s).into(),
             points: item.points.iter().map(Point::value).collect(),
-            radius: item.radius.as_ref().map_or("", |r| &s[r.clone()]).into(),
+            radii: item.radii.iter().map(|r| r.value).collect(),
             bend: item.options.bend(s),
         }
     }
@@ -75,6 +75,7 @@ impl Picture {
                 (Tool::Line, "Line"),
                 (Tool::Rectangle, "Rectangle"),
                 (Tool::Circle, "Circle"),
+                (Tool::Ellipse, "Ellipse"),
                 (Tool::Curve, "Curve"),
             ] {
                 let enabled = match tool {
@@ -119,6 +120,7 @@ impl Picture {
             Tool::Connect if self.input.start.is_some() => "Choose the destination",
             Tool::Connect => "Drag between nodes or click each in turn",
             Tool::Circle => "Drag from the center to set the radius",
+            Tool::Ellipse => "Drag from the center to set both radii",
             Tool::Rectangle => "Drag between opposite corners",
             Tool::Curve => "Drag between ends, then adjust the handles",
             Tool::Line => "Drag between endpoints",
@@ -290,19 +292,22 @@ impl Form {
                 original.changes(*v, &mut changes);
             }
         }
-        if let Some(span) = &item.radius {
+        for (index, (radius, value)) in item.radii.iter().zip(&mut self.radii).enumerate() {
+            let label = if item.radii.len() == 1 {
+                "Radius"
+            } else {
+                ["X radius", "Y radius"][index]
+            };
             ui.horizontal(|ui| {
-                ui.label("Radius");
-                field(ui, &mut self.radius, "Radius", 96.);
+                ui.add_sized([70., 23.], egui::Label::new(label));
+                ui.add(
+                    egui::DragValue::new(value)
+                        .speed(0.025)
+                        .max_decimals(4)
+                        .range(0.001..=1000.),
+                );
             });
-            if self.radius != s[span.clone()]
-                && self
-                    .radius
-                    .parse::<f32>()
-                    .is_ok_and(|r| r > 0. && r < 1000.)
-            {
-                changes.push((span.clone(), self.radius.clone()));
-            }
+            changes.extend(radius.change(*value));
         }
         if action(ui, p, "Apply position", !changes.is_empty()) {
             return Some(patches(s, changes));
@@ -359,7 +364,11 @@ impl Form {
             if kind == Setting::Fill
                 && !matches!(
                     item.kind,
-                    Command::Node | Command::Circle | Command::Rectangle | Command::Path
+                    Command::Node
+                        | Command::Circle
+                        | Command::Ellipse
+                        | Command::Rectangle
+                        | Command::Path
                 )
                 || kind == Setting::Text && item.label.is_none()
             {

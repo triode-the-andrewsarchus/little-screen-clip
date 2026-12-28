@@ -243,12 +243,13 @@ impl Figure {
                 paint,
                 i,
                 Stroke::new(1.5, self.input.ink.gamma_multiply(0.65)),
+                Vec2::ZERO,
             );
         }
         let stroke = Stroke::new(2., self.input.ink);
         if let Some(i) = self.selected.or(self.input.start) {
             let item = &self.items[i];
-            plane.mark(paint, i, stroke);
+            plane.mark(paint, i, stroke, Vec2::ZERO);
             if self.input.tool == Tool::Select {
                 if let Some(pt) = plane.size_handle(item) {
                     paint.rect(

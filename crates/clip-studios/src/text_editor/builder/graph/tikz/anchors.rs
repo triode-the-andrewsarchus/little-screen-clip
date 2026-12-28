@@ -172,7 +172,7 @@ impl Picture {
                     .iter()
                     .position(|n| n.name() == Some(&reference.name))
                     && self.items[node].kind == Command::Node
-                    && let Some(choice) = anchor_picker(ui, slot, anchor)
+                    && let Some(choice) = anchor_picker(ui, anchor)
                 {
                     edit = self.attach(s, index, slot, node, Some(choice));
                 }
@@ -182,40 +182,42 @@ impl Picture {
     }
 }
 
-fn anchor_picker(ui: &mut Ui, slot: usize, anchor: &str) -> Option<&'static str> {
+fn anchor_picker(ui: &mut Ui, anchor: &str) -> Option<&'static str> {
     let mut chosen = None;
     let label = if anchor.is_empty() { "Auto" } else { anchor };
-    egui::ComboBox::from_id_salt(("anchor", slot))
-        .width(91.)
-        .height(195.)
-        .selected_text(short(label, 12))
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(anchor.is_empty(), "Auto")
-                .on_hover_text("Meet the node border along the current route")
-                .clicked()
-            {
-                chosen = Some("");
-            }
-            ui.spacing_mut().item_spacing = vec2(4., 4.);
-            for row in ANCHORS {
-                ui.horizontal(|ui| {
-                    for (name, icon) in row {
-                        if ui
-                            .add_sized([27., 24.], egui::Button::selectable(name == anchor, icon))
-                            .on_hover_text(name)
-                            .clicked()
-                        {
-                            chosen = Some(name);
-                        }
-                    }
-                });
-            }
-            if chosen.is_some() {
-                ui.close();
-            }
-        })
-        .response
+    let button = ui
+        .add_sized(
+            [96., 26.],
+            ButtonRole::Secondary
+                .for_ui(ui, format!("{} ▾", short(label, 12)))
+                .compact(),
+        )
         .on_hover_text("Choose the connection point on this node");
+    egui::Popup::menu(&button).width(115.).show(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4., 4.);
+        if ui
+            .selectable_label(anchor.is_empty(), "Auto")
+            .on_hover_text("Meet the node border along the current route")
+            .clicked()
+        {
+            chosen = Some("");
+        }
+        for row in ANCHORS {
+            ui.horizontal(|ui| {
+                for (name, icon) in row {
+                    if ui
+                        .add_sized([27., 24.], egui::Button::selectable(name == anchor, icon))
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        chosen = Some(name);
+                    }
+                }
+            });
+        }
+        if chosen.is_some() {
+            ui.close();
+        }
+    });
     chosen
 }

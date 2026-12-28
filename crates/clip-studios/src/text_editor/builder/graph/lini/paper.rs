@@ -214,7 +214,7 @@ impl Editor {
         let paint = &sheet.paint;
         let plane = &sheet.plane;
         if let Some(i) = self.selected {
-            plane.mark(paint, i, stroke);
+            plane.mark(paint, i, stroke, Vec2::ZERO);
         }
         if let Some((_, pos)) = self.resize_handle(s, plane) {
             paint.circle(pos, 5.5, Color32::WHITE, stroke);
@@ -243,7 +243,12 @@ impl Editor {
                 ink,
             );
         } else if let Some(i) = plane.pick(pt).filter(|i| Some(*i) != self.selected) {
-            plane.mark(paint, i, Stroke::new(1.5, ink.gamma_multiply(0.72)));
+            plane.mark(
+                paint,
+                i,
+                Stroke::new(1.5, ink.gamma_multiply(0.72)),
+                Vec2::ZERO,
+            );
         }
     }
 }

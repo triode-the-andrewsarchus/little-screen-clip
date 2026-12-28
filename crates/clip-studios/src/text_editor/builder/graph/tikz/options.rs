@@ -165,6 +165,21 @@ impl Options {
     ) -> impl DoubleEndedIterator<Item = (&'a str, &'a str)> + 'a {
         self.parts.iter().map(|r| key_value(&s[r.clone()]))
     }
+    pub fn radius_ranges(&self, s: &str) -> Option<Vec<Range<usize>>> {
+        let mut x = None;
+        let mut y = None;
+        for span in &self.parts {
+            let (key, value) = key_value(&s[span.clone()]);
+            let range = span.end - value.len()..span.end;
+            match key {
+                "radius" if self.parts.len() == 1 => return Some(vec![range]),
+                "x radius" if x.is_none() => x = Some(range),
+                "y radius" if y.is_none() => y = Some(range),
+                _ => return None,
+            }
+        }
+        Some(vec![x?, y?])
+    }
     pub fn value<'a>(&self, s: &'a str, setting: Setting) -> Option<&'a str> {
         self.parts
             .iter()

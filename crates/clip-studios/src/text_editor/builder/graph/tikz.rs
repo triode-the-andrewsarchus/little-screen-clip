@@ -27,6 +27,7 @@ pub(super) enum Tool {
     Line,
     Rectangle,
     Circle,
+    Ellipse,
     Curve,
 }
 

@@ -67,15 +67,17 @@ impl Item {
         }
         for (kw, v) in self.sizes(size) {
             if let Some(i) = self.keyword(&[kw]) {
-                edits.push(self.dimension(s, i)?.change(v));
+                edits.extend(self.dimension(s, i)?.change(v));
             } else {
                 let label = if kw == Kw::Width { "width" } else { "height" };
                 extra.push_str(&format!(" {label} {}", decimal(v)));
             }
         }
         let at = self.statement.end;
-        edits.push((at..at, extra));
-        Some(patches(s, edits))
+        if !extra.is_empty() {
+            edits.push((at..at, extra));
+        }
+        (!edits.is_empty()).then(|| patches(s, edits))
     }
 
     pub fn color(&self, kw: Kw) -> Option<String> {

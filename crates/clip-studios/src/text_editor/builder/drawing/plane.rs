@@ -227,15 +227,18 @@ impl<'a> Plane<'a> {
             y += spacing;
         }
     }
-    pub fn mark(&self, paint: &Painter, index: usize, stroke: Stroke) {
+    pub fn mark(&self, paint: &Painter, index: usize, stroke: Stroke, delta: Vec2) {
         for part in self.parts.iter().filter(|p| p.index == index) {
             if let Some(trace) = part.trace
                 && !trace.strokes.is_empty()
             {
-                trace.highlight(paint, stroke, |p| self.map * p);
+                trace.highlight(paint, stroke, |p| self.map * p + delta);
             } else {
                 paint.rect_stroke(
-                    self.map.transform_rect(part.rect).expand(4.),
+                    self.map
+                        .transform_rect(part.rect)
+                        .translate(delta)
+                        .expand(4.),
                     5.,
                     stroke,
                     StrokeKind::Outside,

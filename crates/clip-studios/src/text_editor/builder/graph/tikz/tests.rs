@@ -138,6 +138,7 @@ fn each_drawing_tool_uses_the_current_insertion_point() {
         Tool::Node,
         Tool::Line,
         Tool::Circle,
+        Tool::Ellipse,
         Tool::Rectangle,
         Tool::Curve,
     ] {
@@ -204,4 +205,46 @@ fn computed_coordinates_and_unknown_nodes_have_no_direct_end_handles() {
     );
     let pic = read(&source);
     assert!(pic.attach(&source, 3, 0, 2, None).is_none());
+}
+
+#[test]
+fn editing_one_circle_or_ellipse_radius_keeps_the_unit_and_the_other_axis() {
+    let s = include_str!("../../../../../../../docs/examples/diagrams/gauges.tikz");
+    let picture = read(s);
+    for (i, axis, original, next) in [
+        (0, 0, "8mm", "10mm"),
+        (1, 0, "12mm", "10mm"),
+        (1, 1, "6mm", "10mm"),
+        (2, 0, "7mm", "10mm"),
+    ] {
+        let item = &picture.items[i];
+        assert!(item.has_radial_handles());
+        let source = patches(s, vec![item.radii[axis].change(1.).unwrap()]);
+        assert_eq!(source, s.replacen(original, next, 1));
+        assert_eq!(read(&source).items[i].radii[axis].value, 1.);
+        render(Tikz, &source);
+    }
+    assert_eq!(picture.items[1].kind, Command::Ellipse);
+}
+
+#[test]
+fn radius_handles_use_the_local_axes_and_ignore_macros_and_repeated_keys() {
+    let s = r"\begin{tikzpicture}
+        \begin{scope}[shift={(1,2)}, xscale=1.5]
+            \draw (0,0) ellipse (1cm and 5mm);
+            \draw (1,2) ellipse[y radius = 0.35cm, x radius=2cm];
+        \end{scope}
+        \draw (0,0) circle (\unknown);
+        \draw (0,0) circle[radius=0.3,radius=0.6];
+        \draw (0,0) ellipse[x radius=3mm,y radius=\h];
+        \draw (0,0) circle (2mm) circle (3mm);
+        \draw (0,0) circle (4mm) (1,0) circle (3mm);
+        \draw[rotate=45] (0,0) ellipse (2mm and 1mm);
+    \end{tikzpicture}";
+    let pic = read(s);
+    assert_eq!(pic.items.len(), 8);
+    assert_eq!(pic.items[0].radii[1].value, 0.5);
+    assert_eq!(pic.items[1].radii[1].value, 0.35);
+    assert_eq!(pic.items[1].radii[0].value, 2.);
+    assert!(pic.items[2..].iter().all(|item| !item.has_radial_handles()));
 }

@@ -7,11 +7,16 @@ impl Picture {
     pub(super) fn highlight(&self, plane: &Plane<'_>, paint: &Painter, hit: Option<usize>) {
         let ink = self.input.ink;
         if let Some(i) = hit.filter(|i| Some(*i) != self.selected) {
-            plane.mark(paint, i, Stroke::new(1.3, ink.gamma_multiply(0.75)));
+            plane.mark(
+                paint,
+                i,
+                Stroke::new(1.3, ink.gamma_multiply(0.75)),
+                Vec2::ZERO,
+            );
         }
         if let Some(i) = self.selected.or(self.input.start) {
             let item = &self.items[i];
-            plane.mark(paint, i, Stroke::new(2., ink));
+            plane.mark(paint, i, Stroke::new(2., ink), Vec2::ZERO);
             if self.input.tool == Tool::Select {
                 let positions = self
                     .grips(plane, i)
@@ -54,6 +59,27 @@ impl Picture {
             }
             Some(Drag::Move(i, start, part)) => {
                 self.movement(plane, paint, i, part, p - start, snap)
+            }
+            Some(Drag::Radius(i, axis)) => {
+                if let Some(shape) = plane.radial_size(&self.items[i], axis, p, snap) {
+                    let extent = shape.unit * shape.radii;
+                    paint.add(egui::Shape::ellipse_stroke(shape.center, extent, stroke));
+                    let end = shape.center
+                        + if axis == 0 {
+                            vec2(extent.x, 0.)
+                        } else {
+                            vec2(0., -extent.y)
+                        };
+                    paint.line_segment([shape.center, end], stroke);
+                    paint.circle(end, 5., Color32::WHITE, stroke);
+                    paint.text(
+                        shape.center - vec2(0., 7.),
+                        Align2::CENTER_BOTTOM,
+                        format!("{} cm", edit::decimal(shape.radii[axis])),
+                        FontId::monospace(13.),
+                        ink,
+                    );
+                }
             }
             Some(Drag::Attach(i, slot, fixed)) => {
                 self.attachment(plane, paint, p, (i, slot), fixed, stroke);
@@ -173,15 +199,8 @@ impl Picture {
                 }
             }
         } else if let Some(rect) = plane.item_rect(i) {
-            let ghost = rect.translate(delta);
-            paint.rect(
-                ghost,
-                4.,
-                self.input.ink.gamma_multiply(0.12),
-                stroke,
-                StrokeKind::Outside,
-            );
-            paint.line_segment([rect.center(), ghost.center()], stroke);
+            plane.mark(paint, i, stroke, delta);
+            paint.line_segment([rect.center(), rect.center() + delta], stroke);
         }
     }
 
@@ -192,6 +211,13 @@ impl Picture {
             } else {
                 let selected = self.selected.map(|i| self.items[i].kind);
                 ui.small(match (self.input.tool, selected) {
+                    (Tool::Select, _)
+                        if self
+                            .selected
+                            .is_some_and(|i| self.items[i].has_radial_handles()) =>
+                    {
+                        "Drag the rim handles to resize  ·  Drag the shape to move"
+                    }
                     (Tool::Select, Some(Command::Curve)) => {
                         "Drag an endpoint or a control handle to reshape the curve"
                     }
@@ -239,6 +265,11 @@ fn preview_shape(paint: &Painter, tool: Tool, a: Pos2, b: Pos2, stroke: Stroke) 
         }
         Tool::Circle => {
             paint.circle(a, a.distance(b), fill, stroke);
+        }
+        Tool::Ellipse => {
+            let radii = (a - b).abs();
+            paint.add(egui::Shape::ellipse_filled(a, radii, fill));
+            paint.add(egui::Shape::ellipse_stroke(a, radii, stroke));
         }
         Tool::Curve => {
             let d = b - a;

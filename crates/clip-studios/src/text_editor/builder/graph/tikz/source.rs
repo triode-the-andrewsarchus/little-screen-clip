@@ -12,6 +12,7 @@ pub(super) enum Command {
     Line,
     Rectangle,
     Circle,
+    Ellipse,
     Curve,
     Path,
 }
@@ -25,6 +26,7 @@ impl Command {
             Self::Line => "Line",
             Self::Rectangle => "Rectangle",
             Self::Circle => "Circle",
+            Self::Ellipse => "Ellipse",
             Self::Curve => "Bézier curve",
             Self::Path => "Path",
         }
@@ -37,6 +39,7 @@ impl Command {
             _ if has("controls") => Self::Curve,
             _ if has("rectangle") => Self::Rectangle,
             _ if has("circle") => Self::Circle,
+            _ if has("ellipse") => Self::Ellipse,
             _ if has("--") => Self::Line,
             _ => Self::Path,
         }
@@ -54,6 +57,34 @@ fn cm(suffix: &str) -> Option<f32> {
         "pt" => Some(2.54 / 72.27),
         "bp" => Some(2.54 / 72.),
         _ => None,
+    }
+}
+
+// A compound expression, repeated key or shared preset can control the
+// shape. Only offer direct resizing for separate, positive literal radii.
+fn radii(s: &str, parts: &[Token]) -> Option<Vec<Dimension>> {
+    let mut operands = parts
+        .windows(2)
+        .filter(|pair| matches!(&s[pair[0].span.clone()], "circle" | "ellipse"));
+    let part = &operands.next()?[1];
+    if operands.next().is_some() || !matches!(part.kind, b'(' | b'[') {
+        return None;
+    }
+    let range = part.inner();
+    let read = |r| Dimension::read(s, r, cm).filter(|d| d.value > 0.);
+    if part.kind == b'[' {
+        let options = Options::read(s, range.start, Some(range));
+        return match options.radius_ranges(s)?.as_slice() {
+            [r] => Some(vec![read(r.clone())?]),
+            [x, y] => Some(vec![read(x.clone())?, read(y.clone())?]),
+            _ => None,
+        };
+    }
+    if let Some(at) = s[range.clone()].find(" and ") {
+        let split = range.start + at;
+        Some(vec![read(range.start..split)?, read(split + 5..range.end)?])
+    } else {
+        Some(vec![read(range)?])
     }
 }
 
@@ -88,7 +119,7 @@ pub(super) struct Item {
     pub options: Options,
     pub route: Option<Range<usize>>,
     pub label_at: Option<usize>,
-    pub radius: Option<Range<usize>>,
+    pub radii: Vec<Dimension>,
     pub refs: Vec<Reference>,
     pub points: Vec<Point>,
     pub mapping: Option<Mapping>,
@@ -163,7 +194,7 @@ impl Item {
             options,
             route: None,
             label_at: None,
-            radius: None,
+            radii: vec![],
             refs: vec![],
             points: vec![],
             mapping,
@@ -183,16 +214,20 @@ impl Item {
             kind = Command::Connect;
             item.kind = kind;
         }
+        if item.points.len() == 1 && item.refs.is_empty() && item.mapping.is_some() {
+            item.radii = radii(s, &parts).unwrap_or_default();
+        }
         Some(item)
     }
 
     fn part(&mut self, s: &str, prev: &str, part: &Token) {
+        if matches!(prev, "circle" | "ellipse") && matches!(part.kind, b'(' | b'[') {
+            return;
+        }
         match part.kind {
             b'(' => {
                 if let Some(point) = Point::read(s, part.inner(), cm) {
                     self.points.push(point);
-                } else if prev == "circle" && Dimension::read(s, part.inner(), cm).is_some() {
-                    self.radius = Some(part.inner());
                 } else if let Some(r) = Reference::read(s, part.inner()) {
                     self.refs.push(r);
                 } else {

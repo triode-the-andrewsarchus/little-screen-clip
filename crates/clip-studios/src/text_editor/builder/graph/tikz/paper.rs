@@ -14,6 +14,7 @@ pub(in crate::text_editor::builder::graph) enum Drag {
     Join(usize),
     Bend(usize),
     Attach(usize, usize, Pos2),
+    Radius(usize, usize),
 }
 
 fn snap_cm(delta: Vec2, snap: bool) -> Vec2 {
@@ -127,7 +128,11 @@ impl Picture {
                 .iter()
                 .position(|p| pt.distance(*p) <= 10.)
         {
-            self.input.drag = Some(Drag::Move(i, pt, Some(handle)));
+            self.input.drag = Some(if self.items[i].has_radial_handles() {
+                Drag::Radius(i, handle)
+            } else {
+                Drag::Move(i, pt, Some(handle))
+            });
             return;
         }
         self.select(s, hit);
@@ -158,41 +163,42 @@ impl Picture {
         drag: Drag,
         pt: Pos2,
     ) -> Option<String> {
-        match drag {
-            Drag::Pan => None,
+        let next = match drag {
+            Drag::Pan => return None,
             Drag::Draw(start) => {
                 let mapping = self.mapping?;
-                self.place(
+                return self.place(
                     s,
                     view,
                     plane.cm(start, mapping, snap),
                     plane.cm(pt, mapping, snap),
-                )
+                );
             }
             Drag::Join(from) => {
                 let to = plane.pick(pt)?;
-                self.connect(s, view, from, to, self.angle(s, plane, from, to)?)
+                return self.connect(s, view, from, to, self.angle(s, plane, from, to)?);
             }
             Drag::Move(i, start, part) => {
                 let item = &self.items[i];
                 let delta = snap_cm((pt - start) / plane.unit / item.mapping?.scale, snap);
-                let next = item.shifted(s, delta, part)?;
-                self.request(view);
-                Some(next)
+                item.shifted(s, delta, part)?
+            }
+            Drag::Radius(i, axis) => {
+                let item = &self.items[i];
+                let size = plane.radial_size(item, axis, pt, snap)?;
+                patches(s, vec![item.radii[axis].change(size.radii[axis])?])
             }
             Drag::Attach(i, slot, _) => {
                 let target = self.landing(plane, i, slot, pt)?;
-                let next = self.attach(s, i, slot, target.index, Some(target.anchor))?;
-                self.request(view);
-                Some(next)
+                self.attach(s, i, slot, target.index, Some(target.anchor))?
             }
             Drag::Bend(i) => {
                 let (_, _, angle) = self.bow(s, plane, i, pt)?;
-                let next = self.items[i].bend(s, angle)?;
-                self.request(view);
-                Some(next)
+                self.items[i].bend(s, angle)?
             }
-        }
+        };
+        self.request(view);
+        Some(next)
     }
 }
 
@@ -206,7 +212,52 @@ impl Element for Item {
         self.kind != Command::Node
     }
 }
+struct RadialSize {
+    center: Pos2,
+    radii: Vec2,
+    unit: Vec2,
+}
+
+impl Item {
+    pub(super) fn has_radial_handles(&self) -> bool {
+        !self.radii.is_empty()
+    }
+}
 impl Plane<'_> {
+    fn radial(&self, item: &Item) -> Option<RadialSize> {
+        if !item.has_radial_handles() {
+            return None;
+        }
+        let map = item.mapping?;
+        let x = item.radii.first()?.value;
+        let y = item.radii.last()?.value;
+        Some(RadialSize {
+            center: self.screen(item.points[0].value(), map),
+            radii: vec2(x, y),
+            unit: (self.unit * map.scale).abs(),
+        })
+    }
+
+    fn radial_size(&self, item: &Item, axis: usize, pt: Pos2, snap: bool) -> Option<RadialSize> {
+        let mut shape = self.radial(item)?;
+        let motion = (pt - shape.center) / shape.unit;
+        let round = item.radii.len() == 1;
+        let radius = if round {
+            motion.length()
+        } else {
+            motion[axis].abs()
+        };
+        let value = snap_cm(Vec2::splat(radius), snap);
+        if !(0.001..=1000.).contains(&value.x) {
+            return None;
+        }
+        if round {
+            shape.radii = value;
+        } else {
+            shape.radii[axis] = value.x;
+        }
+        Some(shape)
+    }
     fn cm(&self, pos: Pos2, mapping: Mapping, snap: bool) -> Vec2 {
         let delta = ((pos - self.origin) / self.unit - mapping.offset) / mapping.scale;
         snap_cm(delta, snap)
@@ -218,6 +269,14 @@ impl Plane<'_> {
         let Some(mapping) = item.mapping else {
             return Vec::new();
         };
+        if let Some(radial) = self.radial(item) {
+            let extent = radial.unit * radial.radii;
+            let mut handles = vec![radial.center + vec2(extent.x, 0.)];
+            if item.radii.len() == 2 {
+                handles.push(radial.center - vec2(0., extent.y));
+            }
+            return handles;
+        }
         if item.points.len() < 2 {
             return Vec::new();
         }

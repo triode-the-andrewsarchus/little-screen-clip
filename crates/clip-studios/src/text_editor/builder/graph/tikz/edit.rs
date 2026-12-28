@@ -149,6 +149,17 @@ impl Picture {
                 r"\draw[{style}] {start} circle ({})",
                 decimal((b - a).length())
             ),
+            Tool::Ellipse => {
+                let r = (b - a).abs();
+                if r.min_elem() < 0.03 {
+                    return None;
+                }
+                format!(
+                    r"\draw[{style}] {start} ellipse[x radius={},y radius={}]",
+                    decimal(r.x),
+                    decimal(r.y)
+                )
+            }
             Tool::Curve => {
                 let d = b - a;
                 let offset = vec2(-d.y, d.x) * 0.33;
