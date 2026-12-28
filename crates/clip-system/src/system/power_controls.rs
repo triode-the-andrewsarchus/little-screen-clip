@@ -293,6 +293,22 @@ mod tests {
         assert!(doc.observed_raw("Reported power").is_none());
     }
     #[test]
+    fn power_readings_do_not_borrow_counter_notes_or_an_incompatible_scale() {
+        for (max, expected) in [("7500000", Some((0.0, 7.5))), ("0", None), ("20", None)] {
+            let (_temp, _, doc) = fixture(
+                "powercap",
+                "test-cap:0",
+                &[("power_uw", "5000000"), ("max_power_range_uw", max)],
+            );
+            let row = &doc.telemetry.as_ref().unwrap().series[0];
+            assert_eq!(row.current.unit, "W");
+            assert_eq!(row.current.value, Some(5.0));
+            assert_eq!(row.range, expected);
+            assert!(!row.notes[0].contains("energy counter"));
+        }
+    }
+
+    #[test]
     fn regulator_setting_is_not_measured_output_and_undefined_constraints_stay_nonnumeric() {
         let (_temp, _, doc) = fixture(
             "regulator",

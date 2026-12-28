@@ -56,6 +56,23 @@ fn bounded_level(current: &Point, maximum: &Point) -> Option<(f64, f64)> {
     (current.unit == maximum.unit && max > 0.0 && (0.0..=max).contains(&value))
         .then_some((value, max))
 }
+// A cooling level or a powercap counter has a zero-based scale only when
+// the device reports a compatible maximum for this observation.
+fn bounded_series(label: &str, current: Point, maximum: Option<Point>, note: &str) -> Series {
+    let range = maximum
+        .as_ref()
+        .and_then(|limit| bounded_level(&current, limit))
+        .map(|(_, max)| (0.0, max));
+    Series {
+        label: label.into(),
+        current,
+        markers: maximum.into_iter().collect(),
+        notes: vec![note.into()],
+        range,
+        alarm: false,
+    }
+}
+
 pub(super) fn series(
     label: String,
     current: Point,
@@ -217,22 +234,12 @@ pub(super) fn thermal(document: &Document, root: &Path) -> (String, String, Vec<
         .is_some_and(|name| name.to_string_lossy().starts_with("cooling_device"));
     if cooling {
         if let Some(current) = point(document, root, "cur_state", "Current state") {
-            let markers = point(document, root, "max_state", "Maximum state")
-                .into_iter()
-                .collect();
-            let mut row = series(
-                kind.into(),
+            rows.push(bounded_series(
+                kind,
                 current,
-                markers,
-                vec!["Ordinal cooling state; not a percentage or a fan-speed measurement".into()],
-                false,
-            );
-            row.range = row
-                .markers
-                .first()
-                .and_then(|marker| bounded_level(&row.current, marker))
-                .map(|(_, max)| (0.0, max));
-            rows.push(row);
+                point(document, root, "max_state", "Maximum state"),
+                "The cooling state is an ordinal level. It does not measure fan speed.",
+            ));
         }
     } else if let Some(current) = point(document, root, "temp", "Temperature") {
         let mut markers = Vec::new();
@@ -506,26 +513,27 @@ fn device_name(document: &Document, root: &Path) -> String {
 pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
     let name = device_name(document, root);
     let mut rows = Vec::new();
-    for (field, label, max) in [
+    for (field, label, max, note) in [
         (
             "energy_uj",
             "Energy counter snapshot",
             "max_energy_range_uj",
+            "The energy counter can wrap or reset. Measuring consumption or average power requires readings over time.",
         ),
-        ("power_uw", "Reported power", "max_power_range_uw"),
+        (
+            "power_uw",
+            "Reported power",
+            "max_power_range_uw",
+            "The device reports power separately from any configured limits.",
+        ),
     ] {
         if let Some(current) = point(document, root, field, label) {
-            let markers = point(document, root, max, "Exposed range")
-                .into_iter()
-                .collect();
-            let note = "The energy counter can wrap or reset. Measuring consumption or average power requires readings over time.";
-            let mut row = series(label.into(), current, markers, vec![note.into()], false);
-            row.range = row
-                .markers
-                .first()
-                .and_then(|marker| bounded_level(&row.current, marker))
-                .map(|(_, max)| (0.0, max));
-            rows.push(row);
+            rows.push(bounded_series(
+                label,
+                current,
+                point(document, root, max, "Exposed range"),
+                note,
+            ));
         }
     }
     rows.extend(powercap_constraints(document, root));
