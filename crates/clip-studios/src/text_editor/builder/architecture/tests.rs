@@ -666,3 +666,128 @@ fn ignored_forward_style_directives_stay_in_source() {
         assert_eq!(mermaid_model(&valid).links.len(), 3);
     }
 }
+
+#[test]
+fn plant_component_roles_and_decoration_keep_the_alias_and_surrounding_source() {
+    let s = UML
+        .replace(
+            "[Browse] as browser",
+            "[Browse] as browser <<front>> #d0ebff",
+        )
+        .replace('\n', "\r\n");
+    let d = Diagram::read(Components, &s).unwrap();
+    let n = &d.elements[2];
+    let style = n.fields.decoration.as_ref().unwrap();
+    assert_eq!(style.color(&s), "#d0ebff");
+    assert_eq!(style.stereotype(&s), "front");
+    let edit = style.change_role(&s, n, "database").unwrap();
+    assert_eq!(edit, s.replace("[Browse]", "database \"Browse\""));
+    let next = Diagram::read(Components, &edit).unwrap();
+    assert_eq!(next.elements[2].id.as_deref(), Some("browser"));
+    assert_eq!(next.links[0].to, 2);
+    render(Plantuml, &edit);
+    let edited = style.apply_stereotype(&s, n, "gateway");
+    assert_eq!(edited, s.replace("<<front>>", "<<gateway>>"));
+    let edited = style.apply_color(&s, n, "");
+    assert_eq!(edited, s.replace(" #d0ebff", ""));
+    let original = Diagram::read(Components, UML).unwrap();
+    let n = &original.elements[2];
+    let style = n.fields.decoration.as_ref().unwrap();
+    let edited = style.apply_color(UML, n, "#d0ebff");
+    assert_eq!(
+        edited,
+        UML.replace("[Browse] as browser", "[Browse] as browser #d0ebff")
+    );
+    render(Plantuml, &edited);
+
+    let source = r#"@startuml
+[api] as "HTTP endpoint"
+[api] --> [db]
+@enduml"#;
+    let model = Diagram::read(Components, source).unwrap();
+    let endpoint = &model.elements[0];
+    assert_eq!(endpoint.key(), "[api]");
+    assert!(endpoint.fields.decoration.as_ref().unwrap().role.is_none());
+}
+
+#[test]
+fn use_case_presets_are_reversible_and_preserve_free_text() {
+    let mut model = Diagram::read(UseCases, CASES).unwrap();
+    model.style = "<<include>>";
+    assert_eq!(
+        model.link_text("Read", "Info"),
+        "Read ..> Info : <<include>>"
+    );
+    let e = &model.links[2];
+    assert_eq!(e.style(CASES, UseCases), "<<include>>");
+    let extended = e.restyle(CASES, "<<extend>>", UseCases);
+    assert_eq!(extended, CASES.replace("<<include>>", "<<extend>>"));
+    render(Plantuml, &extended);
+    let edit = e.restyle(CASES, "--", UseCases);
+    assert_eq!(
+        edit,
+        CASES.replace("Read ..> Info : <<include>>", "Read -- Info")
+    );
+    let s = CASES.replace("<<include>>", "Only once");
+    let model = Diagram::read(UseCases, &s).unwrap();
+    let edit = model.links[2].restyle(&s, "<<extend>>", UseCases);
+    assert_eq!(edit, s.replace("Only once", "<<extend>> Only once"));
+    let again = Diagram::read(UseCases, &edit).unwrap();
+    assert_eq!(again.links[2].restyle(&edit, "..>", UseCases), s);
+}
+
+#[test]
+fn changing_a_reverse_arrow_preserves_visual_direction_and_retargets_authored_endpoints() {
+    let source = UML.replace("reader --> browser", "browser <-- reader");
+    let d = Diagram::read(Components, &source).unwrap();
+    let e = &d.links[0];
+    assert_eq!([e.from, e.to], [0, 2]);
+    assert_eq!(
+        e.restyle(&source, "..>", Components),
+        source.replace("browser <-- reader", "reader ..> browser")
+    );
+    let change = d.redirect(&source, 0, [0, 3]).unwrap();
+    assert_eq!(
+        change,
+        source.replace("browser <-- reader", "preview <-- reader")
+    );
+    render(Plantuml, &change);
+    assert!(d.redirect(&source, 0, [0, 1]).is_none());
+    assert!(d.redirect(&source, 0, [2, 3]).is_none());
+}
+
+#[test]
+fn deployment_macros_and_named_c4_arguments_use_their_actual_roles_and_slots() {
+    let s = "@startuml\n!include <C4/C4_Deployment>\nDeployment_Node(host, \"Server\", \"Linux\", \"Primary\") {\n  Container_Ext(web, \"Website\", $descr=\"Serves pages\", $techn=\"Rust\")\n}\n@enduml";
+    let mut d = Diagram::read(C4, s).unwrap();
+    assert!(d.palette.contains(&"Deployment_Node"));
+    assert!(!d.palette.contains(&"Component"));
+    assert!(d.accepts(Some(0), "Container"));
+    assert_eq!(d.elements[1].parent, Some(0));
+    d.select(s, Some(0.into()));
+    assert_eq!(d.draft.technology, "Linux");
+    d.select(s, Some(1.into()));
+    assert_eq!(d.draft.description, "Serves pages");
+    assert_eq!(d.draft.technology, "Rust");
+    d.draft.description = "Downloads".into();
+    let edit = d.change_element(s, 1);
+    assert_eq!(edit, s.replace("Serves pages", "Downloads"));
+    render(Plantuml, &edit);
+}
+
+#[test]
+fn grouped_move_gestures_refuse_recursion_and_keep_member_identities() {
+    let original = UML.replace(
+        "package \"Files\" {",
+        "package \"Files\" as files {\n    package \"Services\" as services {\n    }",
+    );
+    let mut d = Diagram::read(Components, &original).unwrap();
+    assert!(!d.destinations("package", Some(1)).contains(&Some(2)));
+    d.draft.parent = Some(2);
+    assert!(d.move_to(&original, 1).is_err());
+    let edit = d.move_to(&original, 3).unwrap();
+    let d = Diagram::read(Components, &edit).unwrap();
+    assert_eq!(d.elements[3].parent, Some(2));
+    assert_eq!(d.links[0].to, 3);
+    render(Plantuml, &edit);
+}

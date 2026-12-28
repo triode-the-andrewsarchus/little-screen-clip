@@ -1,6 +1,8 @@
+use super::super::plant::Decoration;
 use super::*;
+static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<<[^>]*>>|#[\w-]+").unwrap());
 
-pub(super) const NODE: &str = r#"^(?:(?<kind>actor|person|component|usecase/?|database|queue|cloud|package|rectangle|node|artifact|storage|folder|frame|interface|file|agent|card)\s+|\(\)\s*)?(?<value>\[[^\]]+\]|\([^)]+\)|:[^:]+:|"[^"]+"|[\w.-]+)(?:\s+as\s+(?<alias>[\w.-]+|"[^"]+"))?(?:\s+(?:<<.*?>>|#[\w-]+))*$"#;
+pub(super) const NODE: &str = r#"^(?:(?<kind>actor|person|component|usecase/?|database|queue|cloud|package|rectangle|node|artifact|storage|folder|frame|interface|file|agent|card)\s+|\(\)\s*)?(?<value>\[[^\]]+\]|\([^)]+\)|:[^:]+:|"[^"]+"|[\w.-]+)(?:\s+as\s+(?<alias>[\w.-]+|"[^"]+"))?(?<decor>(?:\s+(?:<<[^>]*>>|#[\w-]+))*)$"#;
 pub(super) const EDGE: &str = r#"^(?<a>\[[^\]]+\]|\([^)]+\)|:[^:]+:|"[^"]+"|[\w.-]+?)\s*(?<op>(?:<\|?)?[-.]+(?:(?:up|down|left|right|u|d|l|r)[-.]+)?(?:\|?>)?)\s*(?<b>\[[^\]]+\]|\([^)]+\)|:[^:]+:|"[^"]+"|[\w.-]+)(?:\s*:\s*(?<label>.*))?$"#;
 
 fn shorthand(token: &str) -> Option<&'static str> {
@@ -37,6 +39,36 @@ pub(super) fn implicit(id: &str, header: Range<usize>) -> Element {
     }
 }
 
+fn decoration(row: &Statement, m: &Captures<'_>) -> Option<Decoration> {
+    let value = m.name("value")?;
+    let at = row.head.start;
+    let mut style = Decoration::default();
+    let shorthand = shorthand(value.as_str()).is_some();
+    // With a quoted display name after "as", the shorthand token itself
+    // is still the ID. A role conversion would break every reference to it.
+    let explicit_id = m
+        .name("alias")
+        .is_some_and(|v| !v.as_str().starts_with('"'));
+    if shorthand && explicit_id {
+        style.shorthand = true;
+        style.role = Some(at..at + value.end());
+    } else if !shorthand {
+        style.role = m.name("kind").map(|k| span(k, at));
+    }
+    let suffix = m.name("decor")?;
+    for token in STYLE.find_iter(suffix.as_str()) {
+        let field = if token.as_str().starts_with('#') {
+            &mut style.color
+        } else {
+            &mut style.stereotype
+        };
+        if field.replace(span(token, at + suffix.start())).is_some() {
+            return None;
+        }
+    }
+    Some(style)
+}
+
 pub(super) fn element(row: &Statement, m: &Captures<'_>) -> Element {
     let value = m.name("value").unwrap();
     let alias = m.name("alias");
@@ -62,7 +94,10 @@ pub(super) fn element(row: &Statement, m: &Captures<'_>) -> Element {
         header: row.head.clone(),
         body: row.body.clone(),
         parent: None,
-        fields: Fields::default(),
+        fields: Fields {
+            decoration: decoration(row, m),
+            ..Fields::default()
+        },
     }
 }
 

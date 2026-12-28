@@ -187,6 +187,7 @@ pub struct Connection {
     pub to: String,
     pub caption: String,
     pub reply: bool,
+    pub technology: Option<String>,
 }
 
 impl Document {
@@ -302,6 +303,9 @@ impl Resolver<'_> {
             to: self.name(step.destination_id)?,
             caption: step.description.clone().unwrap_or_default(),
             reply: step.response,
+            technology: step
+                .relationship_id
+                .and_then(|id| self.links.get(&id)?.technology.clone()),
         })
     }
 
@@ -322,6 +326,7 @@ impl Resolver<'_> {
                 to: self.name(r.destination_id)?,
                 caption: r.description.clone().unwrap_or_default(),
                 reply: false,
+                technology: r.technology.clone(),
             });
         }
         Ok(Binding {
@@ -391,6 +396,7 @@ mod tests {
         let pages = document(source).unwrap().bind().unwrap();
         assert!(!pages[0].links[0].reply);
         assert!(pages[0].links[1].reply);
+        assert_eq!(pages[0].links[1].technology.as_deref(), Some("Desktop"));
         assert_eq!(pages[0].links[1].from, "app");
     }
 

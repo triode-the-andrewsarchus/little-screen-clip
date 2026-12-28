@@ -129,6 +129,9 @@ pub(super) enum Gesture {
 #[derive(Default)]
 pub(super) struct View {
     pub focus: Option<String>,
+    /// Stable named page across source replacements such as Undo. Resolve
+    /// against the current document and refit when a page disappears.
+    pub page_key: Option<String>,
     pub field_focus: Option<Port>,
     pub matrix: bool,
     matrix_cursor: [usize; 2],

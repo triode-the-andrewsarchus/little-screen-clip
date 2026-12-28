@@ -1,18 +1,89 @@
 use super::*;
 use clip_ui::buttons::{ButtonRole::Destructive, toggle};
 mod c4;
+mod plantuml;
 
 impl Surface for Diagram {
     fn owns_escape(&self) -> bool {
         self.board.connect.is_some()
     }
     fn cancel(&mut self) {
+        if let Some(book) = &mut self.book {
+            book.cancel();
+        }
         self.board.cancel()
     }
     fn selected(&self) -> Option<Pick> {
-        self.board.selected
+        self.book
+            .as_ref()
+            .and_then(workspace::Book::current)
+            .unwrap_or(self.board.selected)
     }
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
+        ui.add_space(6.);
+        if let Some(book) = &mut self.book {
+            let previous = book.current();
+            if let Some(proposal) = book.tabs(ui, s, view) {
+                return Some(proposal);
+            }
+            if book.current().is_some() {
+                self.board.cancel();
+                let draft = book.show(ui, s, p, view, &self.elements, &mut self.relation);
+                if previous != book.current() {
+                    self.note = None;
+                }
+                if let Some([a, b]) = book.join.take() {
+                    return self.join(s, a, b, view);
+                }
+                return draft;
+            }
+        }
+        self.model(ui, p, s, view)
+    }
+    fn properties(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
+        if let Some(book) = &mut self.book
+            && book.current().is_some()
+        {
+            if let Some(note) = &self.note {
+                ui.colored_label(ui.visuals().warn_fg_color, note);
+            }
+            return book.properties(ui, panel, &self.elements, &self.links);
+        }
+        if self.native.is_some() {
+            ui.spacing_mut().item_spacing.y = 3.;
+        }
+        let Some(selection) = self.selected() else {
+            self.outline(ui, panel.source);
+            return None;
+        };
+        // Once preview is hidden the inspector runs along the bottom.
+        // Keep identity, editable metadata and actions visible together.
+        let mut inspect = |columns: &mut [Ui]| {
+            let last = columns.len() - 1;
+            let heading = &mut columns[0];
+            let changed = match selection {
+                Pick::Port(port) => self.element_heading(heading, panel, port.node),
+                Pick::Link(i) => self.relation_heading(heading, panel, i),
+            };
+            let data = self.metadata(&mut columns[1.min(last)], panel, selection);
+            let actions = &mut columns[last];
+            let edit = match selection {
+                Pick::Port(port) => self.element_actions(actions, panel, port.node),
+                Pick::Link(i) => self.relation_actions(actions, panel, i),
+            };
+            changed.or(data).or(edit)
+        };
+        if ui.available_width() >= 974. {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.columns(3, inspect)
+        } else {
+            inspect(std::slice::from_mut(ui))
+        }
+    }
+}
+
+impl Diagram {
+    fn model(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, view: &mut View) -> Option<String> {
         if let Some(key) = view.focus.take() {
             let link = key
                 .strip_prefix('#')
@@ -28,7 +99,6 @@ impl Surface for Diagram {
             self.board.reveal = self.native.is_none() || view.manual;
         }
         self.color_cards(s, p);
-        ui.add_space(6.);
         let mut edit = self.header(ui, p, s, view);
         ui.add_space(4.);
         let h = drawing::height(ui, view);
@@ -69,41 +139,6 @@ impl Surface for Diagram {
         }
         edit
     }
-    fn properties(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
-        if self.native.is_some() {
-            ui.spacing_mut().item_spacing.y = 3.;
-        }
-        let Some(selection) = self.selected() else {
-            self.outline(ui, panel.source);
-            return None;
-        };
-        // Once preview is hidden the inspector runs along the bottom.
-        // Keep identity, editable metadata and actions visible together.
-        let mut inspect = |columns: &mut [Ui]| {
-            let last = columns.len() - 1;
-            let heading = &mut columns[0];
-            let changed = match selection {
-                Pick::Port(port) => self.element_heading(heading, panel, port.node),
-                Pick::Link(i) => self.relation_heading(heading, panel, i),
-            };
-            let data = self.metadata(&mut columns[1.min(last)], panel, selection);
-            let actions = &mut columns[last];
-            let edit = match selection {
-                Pick::Port(port) => self.element_actions(actions, panel, port.node),
-                Pick::Link(i) => self.relation_actions(actions, panel, i),
-            };
-            changed.or(data).or(edit)
-        };
-        if ui.available_width() >= 974. {
-            ui.spacing_mut().item_spacing.y = 2.;
-            ui.columns(3, inspect)
-        } else {
-            inspect(std::slice::from_mut(ui))
-        }
-    }
-}
-
-impl Diagram {
     pub(super) fn select(&mut self, s: &str, pick: Option<Pick>) {
         self.note = None;
         self.cancel();
@@ -126,9 +161,7 @@ impl Diagram {
             Some(Pick::Link(i)) => {
                 let e = &self.links[i];
                 self.draft = e.fields.draft(s, &e.name, None);
-                if let Some(data) = &mut self.native {
-                    data.ends = [e.from, e.to];
-                }
+                self.ends = [e.from, e.to];
             }
             None => {
                 self.draft = Draft::default();
@@ -152,7 +185,7 @@ impl Diagram {
             .width(125.)
             .height(415.)
             .show_ui(ui, |ui| {
-                if self.native.is_some() && ui.ctx().content_rect().width() >= 640. {
+                if self.language == C4 && ui.ctx().content_rect().width() >= 640. {
                     c4::palette(ui, &self.palette, &mut self.kind);
                 } else {
                     for &kind in &self.palette {
@@ -161,9 +194,12 @@ impl Diagram {
                 }
             });
         if previous != self.kind {
-            let preferred = self
-                .selected_node()
-                .filter(|&i| self.accepts(Some(i), self.kind));
+            if previous.ends_with("Instance") || self.kind.ends_with("Instance") {
+                self.name.clear();
+            }
+            let preferred =
+                std::iter::successors(self.selected_node(), |&i| self.elements[i].parent)
+                    .find(|&i| self.accepts(Some(i), self.kind));
             self.target(preferred.or(self.parent));
         }
         let parents = self.destinations(self.kind, None);
@@ -172,6 +208,21 @@ impl Diagram {
             choose_parent(ui, "new_parent", &self.elements, &mut self.parent, &parents);
         }
         parents
+    }
+
+    fn creation_value(&mut self, ui: &mut Ui) -> bool {
+        if self.kind.ends_with("Instance") {
+            let refs = self.references(self.kind);
+            if self.name.is_empty()
+                && let Some(&i) = refs.first()
+            {
+                self.name = self.elements[i].key();
+            }
+            instance_picker(ui, "new_instance", &self.elements, &refs, &mut self.name);
+            false
+        } else {
+            text_field(ui, &mut self.name, "Element name", &mut false, 134., 80)
+        }
     }
 
     fn add_controls(
@@ -188,7 +239,7 @@ impl Diagram {
                 ui.label("New");
             }
             let parents = self.element_kind(ui);
-            let enter = text_field(ui, &mut self.name, "Element name", &mut false, 134., 80);
+            let enter = self.creation_value(ui);
             let valid = self.can_create() && parents.contains(&self.parent);
             let alone = action(ui, p, "Add", valid) || valid && enter;
             let from = self.selected_node().filter(|&i| self.addressable(i));
@@ -211,10 +262,11 @@ impl Diagram {
                 ui.horizontal(|ui| view.controls(ui, p));
             }
             if parents.is_empty() {
-                ui.weak(if self.kind == "container" {
-                    "Add a system first"
-                } else {
-                    "Add a container first"
+                ui.weak(match self.kind {
+                    "container" => "Add a system first",
+                    "component" => "Add a container first",
+                    "deploymentNode" => "Add an environment first",
+                    _ => "Add a deployment node first",
                 });
             }
         });
@@ -223,7 +275,7 @@ impl Diagram {
 
     fn header(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, view: &mut View) -> Option<String> {
         let mut result = self.add_controls(ui, p, s, view);
-        let groups = self.native.is_some() && self.elements.iter().any(|e| e.body.is_some());
+        let groups = self.elements.iter().any(|e| e.body.is_some());
         ui.horizontal_wrapped(|ui| {
             if let Some(data) = &mut self.native {
                 ui.spacing_mut().item_spacing.x = 4.;
@@ -234,7 +286,11 @@ impl Diagram {
             ui.label("Link");
             style_picker(ui, self.language, None, &mut self.style);
             let width = if self.native.is_some() { 98. } else { 139. };
-            field(ui, &mut self.relation, "Relationship", width);
+            if plant::semantic(self.style) {
+                ui.label(self.style);
+            } else {
+                field(ui, &mut self.relation, "Relationship", width);
+            }
             ui.separator();
             if groups
                 && !view.matrix
@@ -312,6 +368,27 @@ impl Diagram {
     }
 }
 
+fn instance_picker(ui: &mut Ui, salt: &str, nodes: &[Element], refs: &[usize], id: &mut String) {
+    let current = refs.iter().find(|&&i| nodes[i].id.as_ref() == Some(id));
+    let title = current.map_or("Choose target", |&i| &nodes[i].name);
+    egui::ComboBox::from_id_salt(salt)
+        .width(130.)
+        .selected_text(short(title, 14))
+        .show_ui(ui, |ui| {
+            if refs.is_empty() {
+                ui.weak("Create the base element in the model first.");
+            }
+            for &i in refs {
+                let item = &nodes[i];
+                ui.selectable_value(
+                    id,
+                    item.key(),
+                    format!("{}   ·   {}", short(&item.name, 20), item.key()),
+                );
+            }
+        });
+}
+
 fn choose_parent(
     ui: &mut Ui,
     salt: &str,
@@ -336,7 +413,16 @@ fn choose_parent(
 
 fn styles(language: Language) -> &'static [(&'static str, &'static str)] {
     match language {
-        Components | UseCases => &[
+        UseCases => &[
+            ("-->", "Directed"),
+            ("<<include>>", "Include"),
+            ("<<extend>>", "Extend"),
+            ("..>", "Dependency"),
+            ("--", "Association"),
+            ("--|>", "Inherits"),
+            ("<-->", "Two-way"),
+        ],
+        Components => &[
             ("-->", "Directed"),
             ("..>", "Dependency"),
             ("--", "Association"),
@@ -373,6 +459,7 @@ fn style_picker(
     let mut result = None;
     egui::ComboBox::from_id_salt(("relation_style", existing.is_some()))
         .width(102.)
+        .height(278.)
         .selected_text(display)
         .show_ui(ui, |ui| {
             for &(key, name) in choices {
@@ -398,6 +485,9 @@ impl Diagram {
         if let Some(data) = &mut self.native {
             return data.properties(ui, panel, n, &self.palette);
         }
+        if self.language != Workspace {
+            return self.plant_heading(ui, panel, i);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong(friendly(&n.kind));
             if let Some(id) = &n.id {
@@ -405,6 +495,18 @@ impl Diagram {
             }
             panel.line(ui, n.header.clone());
         });
+        if let Some(span) = &n.fields.reference {
+            let mut target = panel.source[span.clone()].to_owned();
+            let refs = self.references(&n.kind);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Instance of");
+                instance_picker(ui, "existing_instance", &self.elements, &refs, &mut target);
+            });
+            if target != panel.source[span.clone()] {
+                panel.view.focus = Some(n.key());
+                return Some(replace(panel.source, span.clone(), &target));
+            }
+        }
         None
     }
 
@@ -414,8 +516,7 @@ impl Diagram {
             Pick::Port(port) => {
                 let i = port.node;
                 let n = &self.elements[i];
-                let connect = self.native.is_some()
-                    && !panel.view.matrix
+                let connect = !panel.view.matrix
                     && !self.board.moving
                     && self.addressable(i)
                     && self.can_join();
@@ -556,7 +657,7 @@ impl Diagram {
             let caption = if n.parent == Some(i) {
                 "Contains"
             } else if self.native.is_none() && self.elements[i].parent == Some(j) {
-                "Inside"
+                "Select parent"
             } else {
                 continue;
             };
@@ -641,12 +742,12 @@ impl Diagram {
         let mut removed = false;
         let mut reverse = false;
         ui.horizontal_wrapped(|ui| {
-            let op = &s[e.operator.clone()];
+            let op = e.style(s, self.language);
             let mut choice = "";
             if op == "RelIndex" {
                 ui.weak("Indexed");
             } else if style_picker(ui, self.language, Some(op), &mut choice) {
-                edit = Some(replace(s, e.operator.clone(), choice));
+                edit = Some(e.restyle(s, choice, self.language));
             }
             reverse = action(ui, panel.palette, "Reverse", e.from != e.to);
             if let Some(result) = self.remove_action(ui, panel, Pick::Link(i)) {
@@ -655,11 +756,7 @@ impl Diagram {
             }
         });
         if reverse {
-            edit = if self.native.is_some() {
-                self.redirect(s, i, [e.to, e.from])
-            } else {
-                Some(swap(s, e.ends.clone()))
-            };
+            edit = self.redirect(s, i, [e.to, e.from]);
             if edit.is_none() {
                 self.note = Some("The reverse relationship already exists.".into());
             }

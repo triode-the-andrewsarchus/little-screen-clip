@@ -25,7 +25,7 @@ static DSL: LazyLock<Syntax> = LazyLock::new(|| {
 static MACROS: LazyLock<Syntax> = LazyLock::new(|| {
     Syntax::new(
         C4,
-        r#"^(?<kind>(?:Person|System|Container|Component)(?:Db|Queue)?(?:_Ext)?|(?:Enterprise_|System_|Container_)?Boundary|Deployment_Node|Node)\(\s*(?<id>[\w.-]+)\s*,\s*"(?<label>(?:[^"\\]|\\.)*)""#,
+        r#"^(?<kind>(?:Person|System|Container|Component)(?:Db|Queue)?(?:_Ext)?|(?:Enterprise_|System_|Container_)?Boundary|(?:Deployment_Node|Node)(?:_[LR])?)\(\s*(?<id>[\w.-]+)\s*,\s*"(?<label>(?:[^"\\]|\\.)*)""#,
         r#"^(?<op>(?:Bi)?Rel(?:_[\w]+)?)\(\s*(?<a>[\w.-]+)\s*,\s*(?<b>[\w.-]+)\s*,\s*"(?<label>(?:[^"\\]|\\.)*)""#,
     )
 });
@@ -44,27 +44,31 @@ impl Syntax {
     }
 
     fn fields(&self, s: &str, mut at: usize, end: usize, kind: &str) -> Fields {
+        if self.language == C4 {
+            if kind.ends_with("Boundary") {
+                return Fields::default();
+            }
+            let Some(stop) = s[at..end].trim_end().strip_suffix(')') else {
+                return Fields::default();
+            };
+            let mut fields = c4::optional_fields(s, at, at + stop.len(), kind).unwrap_or_default();
+            if kind == "link" {
+                fields.description = None;
+            }
+            return fields;
+        }
         let mut values = Vec::new();
         while let Some(m) = self.value.captures(&s[at..end]) {
             values.push(span(m.get(1).unwrap(), at));
             at += m.get(0).unwrap().end();
         }
         let (description, technology) = match (self.language, kind) {
-            (C4 | Workspace, "link") => (None, Some(0)),
+            (Workspace, "link") => (None, Some(0)),
             (Workspace, "element") => (Some(1), Some(0)),
             (Workspace, "container" | "component" | "deploymentNode" | "infrastructureNode") => {
                 (Some(0), Some(1))
             }
             (Workspace, "softwareSystem" | "person") => (Some(0), None),
-            (C4, t) if t.starts_with("Container") || t.starts_with("Component") => {
-                if t.ends_with("_Boundary") {
-                    (None, None)
-                } else {
-                    (Some(1), Some(0))
-                }
-            }
-            (C4, t) if t.ends_with("Boundary") => (None, None),
-            (C4, _) => (Some(0), None),
             _ => (None, None),
         };
         Fields {
@@ -72,7 +76,7 @@ impl Syntax {
             description,
             technology,
             end: at,
-            type_field: false,
+            ..Fields::default()
         }
     }
 
@@ -83,7 +87,10 @@ impl Syntax {
         let kind = &m["kind"];
         let name = m.name("label").or_else(|| m.name("reference")).unwrap();
         let at = row.head.start;
-        let fields = self.fields(s, at + m.get(0).unwrap().end(), row.head.end, kind);
+        let mut fields = self.fields(s, at + m.get(0).unwrap().end(), row.head.end, kind);
+        if kind.ends_with("Instance") {
+            fields.reference = Some(span(name, at));
+        }
         Element {
             kind: kind.into(),
             name: name.as_str().into(),
@@ -191,6 +198,74 @@ impl Index {
         Ok(())
     }
 
+    fn resolve_instances(&mut self, s: &str) {
+        for i in 0..self.elements.len() {
+            if let Some(reference) = self.elements[i].fields.reference.clone()
+                && let Some(&base) = self.ids.get(&s[reference])
+            {
+                self.elements[i].name = self.elements[base].name.clone();
+                self.elements[i].label = None;
+            }
+        }
+    }
+
+    // Several compact DSL declarations can share one physical line. A
+    // move or removal may only own a row after all its bytes are accounted
+    // for. Deployment nodes may end with a bare numeric instance count.
+    fn check_rows(&self, s: &str) -> Result<(), String> {
+        let mut tails = self
+            .elements
+            .iter()
+            .map(|n| n.fields.end..n.header.end)
+            .chain(self.links.iter().map(|r| r.fields.end..r.header.end));
+        if tails.any(|tail| !s[tail].trim().bytes().all(|b| b.is_ascii_digit())) {
+            return Err(
+                "Put each model declaration and relationship on a separate line in Source.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn board(&self, s: &str, native: Option<&mermaid::Native>) -> Result<Board, String> {
+        let elements = &self.elements;
+        let cards = elements
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let mut card = n.card(s);
+                // Empty scopes still need a visible frame to accept a drop.
+                card.section = n.body.is_some()
+                    && (native.is_some() || !elements.iter().any(|child| child.parent == Some(i)));
+                if let Some(data) = native {
+                    card.color = data.output.ink(s, &Target::Element(n.key()));
+                }
+                card
+            })
+            .collect();
+        let dynamic = native.is_some_and(mermaid::Native::dynamic);
+        let wires = self
+            .links
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut wire = e.wire(s);
+                if let Some(data) = native {
+                    let target = Target::Link(elements[e.from].key(), elements[e.to].key());
+                    wire.stroke = data.output.ink(s, &target);
+                }
+                if dynamic {
+                    wire.label = format!("{} · {}", i + 1, wire.label);
+                }
+                wire
+            })
+            .collect();
+        let parents: Vec<_> = elements.iter().map(|n| n.parent).collect();
+        // Across a C4 boundary, read from the external actor down to the
+        // system. Its member services then share a horizontal row.
+        let top_down = native.is_some() && parents.iter().any(Option::is_some);
+        Board::nested(cards, wires, &parents, top_down)
+    }
+
     fn build(s: &str, language: Language, rows: &[Statement]) -> Result<Self, String> {
         let syntax: &Syntax = match language {
             Workspace => &DSL,
@@ -214,8 +289,14 @@ impl Index {
                 index.omitted += 1;
             }
         }
+        if language == Workspace {
+            index.resolve_instances(s);
+        }
         for (row, m) in pending {
             index.connect(s, syntax, row, m)?;
+        }
+        if language == Workspace {
+            index.check_rows(s)?;
         }
         Ok(index)
     }
@@ -223,56 +304,31 @@ impl Index {
 
 impl Diagram {
     pub(super) fn read(language: Language, s: &str) -> Result<Self, String> {
+        let doc = (language == Workspace)
+            .then(|| structurizr_source::document(s))
+            .transpose()?;
         let (body, index, native) =
             if let Some(level) = mermaid::level(s).filter(|_| language == C4) {
                 let (index, data) = c4::capture(s, level)?;
                 (0..s.len(), index, Some(data))
+            } else if let Some(data) = &doc {
+                (
+                    data.model.body.clone(),
+                    Index::build(s, language, &data.model.rows)?,
+                    None,
+                )
             } else {
-                let Model { body, rows } = if language == Workspace {
-                    structurizr_source::capture(s)?
-                } else {
-                    plant::rows(s)?
-                };
+                let Model { body, rows } = plant::rows(s)?;
                 (body, Index::build(s, language, &rows)?, None)
             };
+        let board = index.board(s, native.as_ref())?;
         let Index {
             elements,
             links,
             omitted,
             ..
         } = index;
-        let cards = elements
-            .iter()
-            .map(|n| {
-                let mut card = n.card(s);
-                card.section = native.is_some() && n.body.is_some();
-                if let Some(data) = &native {
-                    card.color = data.output.ink(s, &Target::Element(n.key()));
-                }
-                card
-            })
-            .collect();
-        let dynamic = native.as_ref().is_some_and(mermaid::Native::dynamic);
-        let wires = links
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let mut wire = e.wire(s);
-                if let Some(data) = &native {
-                    let target = Target::Link(elements[e.from].key(), elements[e.to].key());
-                    wire.stroke = data.output.ink(s, &target);
-                }
-                if dynamic {
-                    wire.label = format!("{} · {}", i + 1, wire.label);
-                }
-                wire
-            })
-            .collect();
-        let parents: Vec<_> = elements.iter().map(|n| n.parent).collect();
-        // Across a C4 boundary, read from the external actor down to the
-        // system. Its member services then share a horizontal row.
-        let top_down = native.is_some() && parents.iter().any(Option::is_some);
-        let board = Board::nested(cards, wires, &parents, top_down)?;
+        let book = doc.map(|data| workspace::Book::read(s, data, &elements, &links));
         let palette = native
             .as_ref()
             .map_or_else(|| language.palette(s), |n| mermaid::palette(n.level));
@@ -284,6 +340,9 @@ impl Diagram {
         };
         Ok(Self {
             native,
+            book,
+            inks: None,
+            ends: [0; 2],
             language,
             palette,
             elements,

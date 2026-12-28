@@ -16,7 +16,16 @@ pub(super) fn level(s: &str) -> Option<&'static str> {
 }
 
 pub(super) fn scope(kind: &str) -> bool {
-    kind.ends_with("Boundary") || matches!(kind, "Deployment_Node" | "Node" | "Node_L" | "Node_R")
+    kind.ends_with("Boundary")
+        || matches!(
+            kind,
+            "Deployment_Node"
+                | "Deployment_Node_L"
+                | "Deployment_Node_R"
+                | "Node"
+                | "Node_L"
+                | "Node_R"
+        )
 }
 
 pub(super) fn palette(level: &str) -> Vec<&'static str> {
@@ -63,8 +72,6 @@ pub(super) struct Native {
     pub level: &'static str,
     pub title: drawing::Title,
     pub alias: String,
-    pub ends: [usize; 2],
-    pub inks: Option<[egui::Color32; 5]>,
     pub output: appearance::Output,
     pub references: BTreeMap<String, Vec<Span>>,
     pub styles: BTreeMap<(String, String), Vec<[Span; 2]>>,
@@ -185,8 +192,7 @@ impl Diagram {
     }
 
     pub(super) fn redirect(&self, s: &str, link: usize, [from, to]: [usize; 2]) -> Option<String> {
-        let data = self.native.as_ref()?;
-        if from == to {
+        if from == to || !self.addressable(from) || !self.addressable(to) {
             return None;
         }
         if self
@@ -197,10 +203,19 @@ impl Diagram {
         {
             return None;
         }
-        let [a, b] = [from, to].map(|i| self.elements[i].key());
         let e = &self.links[link];
+        let op = &s[e.operator.clone()];
+        let authored = if op.starts_with('<') && !op.ends_with('>') {
+            [to, from]
+        } else {
+            [from, to]
+        };
+        let [a, b] = authored.map(|i| self.elements[i].key());
         let [old_a, old_b] = e.ends.each_ref().map(|r| s[r.clone()].to_owned());
-        let styles = data.styles.get(&(old_a, old_b));
+        let styles = self
+            .native
+            .as_ref()
+            .and_then(|data| data.styles.get(&(old_a, old_b)));
         let mut edits = Vec::new();
         for [first, second] in std::iter::once(&e.ends).chain(styles.into_iter().flatten()) {
             edits.push((first.clone(), a.to_owned()));

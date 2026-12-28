@@ -48,8 +48,7 @@ impl<'a> Call<'a> {
             .ok_or(UNCLEAR)?;
         let header = start..last.span.end + close + 1;
         let tail = s[header.end..end].split("%%").next().unwrap_or("").trim();
-        if !(tail.is_empty() || tail == "{")
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        if !matches!(tail, "" | "{") || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
             return Err(UNCLEAR.into());
         }
@@ -144,12 +143,16 @@ static ARG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\A\s*,\s*(?:\$(?<key>[\w]+)\s*=\s*)?"(?<text>(?:[^"\\]|\\.)*)""#).unwrap()
 });
 
-fn optional_fields(s: &str, mut at: usize, end: usize, kind: &str) -> Result<Fields, String> {
-    let deployment = scope(kind) && !kind.ends_with("Boundary");
-    let keys: &[&str] = if deployment {
-        &["type", "descr"]
-    } else if scope(kind) {
+pub(super) fn optional_fields(
+    s: &str,
+    mut at: usize,
+    end: usize,
+    kind: &str,
+) -> Result<Fields, String> {
+    let keys: &[&str] = if kind.ends_with("Boundary") {
         &["type"]
+    } else if scope(kind) {
+        &["type", "descr"]
     } else if kind.starts_with("Person") || kind.starts_with("System") {
         &["descr"]
     } else {
@@ -171,6 +174,7 @@ fn optional_fields(s: &str, mut at: usize, end: usize, kind: &str) -> Result<Fie
             return Err(UNCLEAR.into());
         };
         let index = fields.values.len();
+        fields.named |= args.name("key").is_some();
         let key = args
             .name("key")
             .map(|k| k.as_str())
@@ -187,23 +191,33 @@ fn optional_fields(s: &str, mut at: usize, end: usize, kind: &str) -> Result<Fie
         at += args.get(0).ok_or(UNCLEAR)?.end();
         fields.end = at;
     }
-    // Mermaid accepts $techn and $descr when either position is missing.
-    // Appending is safe only when there is space in the macro's signature.
-    let room = fields.values.len() < keys.len() + 3;
-    let slot = |key: &str| {
-        seen.get(key)
-            .copied()
-            .or_else(|| (keys.contains(&key) && room).then_some(fields.values.len()))
-    };
-    fields.technology = slot(if fields.type_field { "type" } else { "techn" });
-    fields.description = slot("descr");
+    fields.assign_metadata(keys, &seen);
     Ok(fields)
 }
 
-// Named arguments on an unrelated style call can overwrite labels and
-// metadata in this dialect. Reject ambiguous source ownership instead of
-// offering a field whose edit cannot update the native result.
 impl Fields {
+    fn assign_metadata(&mut self, keys: &[&str], seen: &BTreeMap<&str, usize>) {
+        // Mermaid accepts $techn and $descr when either position is missing.
+        // Appending is safe only when there is space in the macro's signature.
+        let room = self.values.len() < keys.len() + 3;
+        let slot = |key: &str| {
+            // An unnamed PlantUML macro needs any missing earlier positions
+            // padded before inserting a description. Named arguments append.
+            if !self.named {
+                return keys.iter().position(|k| *k == key);
+            }
+            seen.get(key)
+                .copied()
+                .or_else(|| (keys.contains(&key) && room).then_some(self.values.len()))
+        };
+        let technology = slot(if self.type_field { "type" } else { "techn" });
+        self.description = slot("descr");
+        self.technology = technology;
+    }
+
+    // Named arguments on an unrelated style call can overwrite labels and
+    // metadata in this dialect. Reject ambiguous source ownership instead of
+    // offering a field whose edit cannot update the native result.
     fn verify(
         &self,
         s: &str,
@@ -431,8 +445,6 @@ pub(super) fn capture(s: &str, level: &'static str) -> Result<(Index, Native), S
         level,
         title: drawing::Title::read(s, title),
         alias: String::new(),
-        ends: [0; 2],
-        inks: None,
         output: appearance::Output::default(),
         references: BTreeMap::new(),
         styles: BTreeMap::new(),

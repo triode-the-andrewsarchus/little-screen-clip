@@ -3,7 +3,7 @@
 use super::*;
 use mermaid::Native;
 
-fn family(kind: &str) -> usize {
+pub(super) fn family(kind: &str) -> usize {
     if kind.ends_with("_Boundary") {
         0
     } else if mermaid::scope(kind) {
@@ -137,28 +137,14 @@ impl Native {
 
 impl Diagram {
     pub(super) fn color_cards(&mut self, s: &str, p: &AppPalette) {
-        let Some(data) = self.native.as_mut() else {
-            return;
-        };
         let palette = std::array::from_fn(|i| drawing::series(p, i));
-        if data.inks == Some(palette) {
+        if self.inks == Some(palette) {
             return;
         }
-        data.inks = Some(palette);
+        self.inks = Some(palette);
         for (i, n) in self.elements.iter().enumerate() {
-            let index = if n.kind.ends_with("_Ext") {
-                3
-            } else if n.kind.ends_with("Db") {
-                1
-            } else if n.kind.ends_with("Queue") {
-                2
-            } else if family(&n.kind) == 2 {
-                4
-            } else {
-                0
-            };
             self.board
-                .node_feedback(i, n.card(s).detail, Some(palette[index]));
+                .node_feedback(i, n.card(s).detail, Some(n.ink(p)));
         }
     }
 
@@ -187,13 +173,32 @@ impl Diagram {
         }
     }
 
+    fn pick_endpoint(&mut self, ui: &mut Ui, k: usize) {
+        egui::ComboBox::from_id_salt(("c4_endpoint", k))
+            .width(103.)
+            .selected_text(short(&self.elements[self.ends[k]].name, 11))
+            .show_ui(ui, |ui| {
+                let filter = &mut self.draft.endpoint_filter[k];
+                if self.elements.len() > 8 {
+                    field(ui, filter, "Find by name or alias", 172.);
+                }
+                let find = filter.to_lowercase();
+                for (j, node) in self.elements.iter().enumerate() {
+                    if self.addressable(j) && node.matches(&find) {
+                        let label =
+                            format!("{}   ·   {}", short(&node.name, 20), short(&node.key(), 18));
+                        ui.selectable_value(&mut self.ends[k], j, label);
+                    }
+                }
+            });
+    }
+
     pub(super) fn endpoints(
         &mut self,
         ui: &mut Ui,
         panel: &mut Inspector<'_>,
         i: usize,
     ) -> Option<String> {
-        let data = self.native.as_mut()?;
         let link = &self.links[i];
         let original = [link.from, link.to];
         let direction = link.direction(panel.source, false);
@@ -204,25 +209,12 @@ impl Diagram {
                     if k == 1 {
                         ui.label(direction);
                     }
-                    let id = &mut data.ends[k];
-                    egui::ComboBox::from_id_salt(("c4_endpoint", k))
-                        .width(103.)
-                        .selected_text(short(&self.elements[*id].name, 11))
-                        .show_ui(ui, |ui| {
-                            for (j, node) in self.elements.iter().enumerate() {
-                                let label = format!(
-                                    "{}   ·   {}",
-                                    short(&node.name, 20),
-                                    short(&node.key(), 18)
-                                );
-                                ui.selectable_value(id, j, label);
-                            }
-                        });
+                    self.pick_endpoint(ui, k);
                 }
-                action(ui, panel.palette, "Retarget", data.ends != original)
+                action(ui, panel.palette, "Retarget", self.ends != original)
             })
             .inner;
-        let ends = data.ends;
+        let ends = self.ends;
         if !changed {
             return None;
         }

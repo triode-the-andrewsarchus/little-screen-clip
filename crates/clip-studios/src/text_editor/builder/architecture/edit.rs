@@ -46,14 +46,14 @@ fn indent(s: &str, at: usize) -> &str {
     &line[..line.len() - line.trim_start().len()]
 }
 
-struct Site {
+pub(super) struct Site {
     at: usize,
-    indent: String,
+    pub(super) indent: String,
     close: String,
 }
 
 impl Site {
-    fn block(s: &str, body: &Range<usize>) -> Self {
+    pub(super) fn block(s: &str, body: &Range<usize>) -> Self {
         let line = s[..body.end].rfind('\n').map_or(0, |n| n + 1);
         let own_line = s[line..body.end].trim().is_empty();
         let outer = indent(s, body.start);
@@ -75,7 +75,7 @@ impl Site {
             },
         }
     }
-    fn insert(&self, s: &str, item: &str) -> String {
+    pub(super) fn insert(&self, s: &str, item: &str) -> String {
         let nl = newline(s);
         let leading = if s[..self.at].ends_with('\n') { "" } else { nl };
         replace(
@@ -145,8 +145,15 @@ impl Diagram {
                 None | Some("package" | "rectangle" | "cloud" | "node" | "frame" | "folder")
             ),
             C4 if self.native.is_some() => scope.is_none_or(mermaid::scope),
-            C4 => scope.is_none_or(|k| k.ends_with("Boundary")),
+            C4 => scope.is_none_or(mermaid::scope),
             Workspace => match kind {
+                "deploymentEnvironment" => scope.is_none(),
+                "deploymentNode" => {
+                    matches!(scope, Some("deploymentEnvironment" | "deploymentNode"))
+                }
+                "infrastructureNode" | "containerInstance" | "softwareSystemInstance" => {
+                    scope == Some("deploymentNode")
+                }
                 "container" => scope == Some("softwareSystem"),
                 "component" => scope == Some("container"),
                 "person" | "softwareSystem" | "element" | "group" => {
@@ -182,19 +189,38 @@ impl Diagram {
         };
     }
 
+    pub(super) fn references(&self, kind: &str) -> Vec<usize> {
+        let target = match kind {
+            "containerInstance" => "container",
+            "softwareSystemInstance" => "softwareSystem",
+            _ => return Vec::new(),
+        };
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| (n.kind == target && n.id.is_some()).then_some(i))
+            .collect()
+    }
+
     fn declaration(&self, s: &str, id: &str, name: &str) -> String {
         let kind = self.kind;
         let header = match (self.language, kind) {
             (C4, _) => format!(r#"{kind}({id}, "{name}")"#),
+            (Workspace, "containerInstance" | "softwareSystemInstance") => {
+                format!("{id} = {kind} {name}")
+            }
             (Workspace, "group") => format!(r#"group "{name}""#),
             (Workspace, "element") => format!(r#"{id} = element "{name}" "Stage""#),
             (Workspace, _) => format!(r#"{id} = {kind} "{name}""#),
             _ => format!(r#"{kind} "{name}" as {id}"#),
         };
-        let container = mermaid::scope(kind) && self.native.is_some();
+        let container = mermaid::scope(kind) && self.language == C4;
         if container
             || kind.ends_with("Boundary")
-            || matches!(kind, "group" | "package" | "rectangle")
+            || matches!(
+                kind,
+                "group" | "package" | "rectangle" | "deploymentEnvironment" | "deploymentNode"
+            )
         {
             let prefix = self
                 .site(s, self.parent)
@@ -213,7 +239,14 @@ impl Diagram {
         // A C4 boundary in Mermaid must be born with its first member.
         let slots = 1 + usize::from(self.native.is_some() && mermaid::scope(self.kind));
         let fallback = self.native.is_some() && self.name.trim().is_empty();
-        self.elements.len() + slots <= 64 && (fallback || literal(&self.name))
+        let valid = if self.kind.ends_with("Instance") {
+            self.references(self.kind)
+                .iter()
+                .any(|&i| self.elements[i].key() == self.name)
+        } else {
+            fallback || literal(&self.name)
+        };
+        self.elements.len() + slots <= 64 && valid
     }
 
     pub(super) fn can_connect(&self, kind: &str) -> bool {
@@ -228,11 +261,17 @@ impl Diagram {
 
     pub(super) fn can_join(&self) -> bool {
         self.links.len() < 256
-            && (literal(&self.relation) || self.language.uml() && self.relation.trim().is_empty())
+            && (plant::semantic(self.style)
+                || literal(&self.relation)
+                || self.language.uml() && self.relation.trim().is_empty())
     }
 
     pub(super) fn link_text(&self, a: &str, b: &str) -> String {
-        let name = self.relation.trim();
+        let name = if plant::semantic(self.style) {
+            self.style
+        } else {
+            self.relation.trim()
+        };
         match self.language {
             C4 => format!(r#"{}({a}, {b}, "{name}")"#, self.style),
             Workspace => format!(r#"{a} -> {b} "{name}""#),
@@ -242,7 +281,7 @@ impl Diagram {
                 } else {
                     format!(" : {name}")
                 };
-                format!("{a} {} {b}{suffix}", self.style)
+                format!("{a} {} {b}{suffix}", plant::arrow(self.style))
             }
         }
     }
@@ -301,9 +340,16 @@ impl Diagram {
                 Some("Choose two addressable elements and a valid relationship label.".into());
             return None;
         }
-        if let Some(i) = self.links.iter().position(|l| {
-            l.from == a && l.to == b && (self.native.is_some() || l.name == self.relation.trim())
-        }) {
+        let label = if plant::semantic(self.style) {
+            self.style
+        } else {
+            self.relation.trim()
+        };
+        if let Some(i) = self
+            .links
+            .iter()
+            .position(|l| l.from == a && l.to == b && (self.native.is_some() || l.name == label))
+        {
             self.select(s, Some(Pick::Link(i)));
             self.note = Some("This relationship already exists.".into());
             return None;
@@ -319,6 +365,12 @@ impl Fields {
     pub(super) fn draft(&self, s: &str, name: &str, parent: Option<usize>) -> Draft {
         Draft {
             focus_name: false,
+            endpoint_filter: Default::default(),
+            stereotype: self
+                .decoration
+                .as_ref()
+                .map_or("", |d| d.stereotype(s))
+                .into(),
             name: name.into(),
             parent,
             description: self.read(s, self.description).into(),
@@ -381,7 +433,7 @@ impl Diagram {
             };
             edits.push((label.clone(), name));
         }
-        if self.native.is_some() {
+        if self.native.is_some() || item.fields.named {
             item.fields.named_edits(s, &self.draft, &mut edits);
         } else {
             item.fields
@@ -398,7 +450,7 @@ impl Diagram {
             if link.name != *name {
                 edits.push((span.clone(), name.clone()));
             }
-            if self.native.is_some() {
+            if self.native.is_some() || link.fields.named {
                 link.fields.named_edits(s, &self.draft, &mut edits);
             } else {
                 link.fields

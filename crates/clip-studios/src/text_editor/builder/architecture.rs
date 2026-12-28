@@ -13,9 +13,11 @@ use appearance::Target;
 mod edit;
 mod mermaid;
 mod panel;
+mod plant;
 mod source;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Language {
@@ -53,16 +55,18 @@ fn plant_language(s: &str) -> Option<Language> {
         if line.starts_with('\'') {
             continue;
         }
-        if line.starts_with("!include") && line.contains("<C4/") {
+        if line.starts_with("!include") && (line.contains("<C4/") || line.contains("<c4/")) {
             return Some(C4);
         }
         let first = line.split_whitespace().next().unwrap_or("");
         match first {
             "usecase" | "usecase/" => return Some(UseCases),
-            "component" | "artifact" | "node" | "cloud" | "storage" | "folder" => component = true,
+            "component" | "artifact" | "node" | "cloud" | "storage" | "folder" | "queue"
+            | "card" => component = true,
             "package" | "rectangle" | "frame" => group = true,
             "participant" | "class" | "abstract" | "enum" | "object" => return None,
-            _ if line.starts_with('(') && !line.starts_with("()") => return Some(UseCases),
+            _ if line.starts_with("()") => component = true,
+            _ if line.starts_with('(') => return Some(UseCases),
             _ if line.starts_with('[') && !line.starts_with("[*]") => component = true,
             _ if line.contains("-> (") || line.contains("-- (") => return Some(UseCases),
             _ => {}
@@ -84,6 +88,9 @@ struct Fields {
     technology: Option<usize>,
     end: usize,
     type_field: bool,
+    reference: Option<Range<usize>>,
+    decoration: Option<plant::Decoration>,
+    named: bool,
 }
 
 impl Fields {
@@ -113,6 +120,29 @@ impl Element {
             .unwrap_or_else(|| format!(":scope:{}", self.header.start))
     }
 
+    fn matches(&self, lowercase: &str) -> bool {
+        lowercase.is_empty()
+            || self.name.to_lowercase().contains(lowercase)
+            || self
+                .id
+                .as_ref()
+                .is_some_and(|id| id.to_lowercase().contains(lowercase))
+    }
+
+    fn ink(&self, p: &AppPalette) -> egui::Color32 {
+        let color = match self.kind.as_str() {
+            k if k.ends_with("_Ext") => 3,
+            k if k.ends_with("Db") => 1,
+            k if k.ends_with("Queue") => 2,
+            "database" | "storage" | "infrastructureNode" => 1,
+            "person" | "Person" | "actor" => 4,
+            "queue" | "interface" | "component" | "deploymentNode" => 2,
+            "package" | "rectangle" | "deploymentEnvironment" => 3,
+            _ => 0,
+        };
+        drawing::series(p, color)
+    }
+
     fn card(&self, s: &str) -> Card {
         let mut card = Card::new(&self.name);
         let kind = self.kind.trim_end_matches("_Ext");
@@ -121,11 +151,24 @@ impl Element {
             "database" | "storage" | "ComponentDb" | "ContainerDb" | "SystemDb" => Shape::Storage,
             "usecase" | "usecase/" | "interface" => Shape::Ellipse,
             "component" | "Component" => Shape::Component,
+            "artifact" | "file" => Shape::File,
             "queue" | "ComponentQueue" | "ContainerQueue" | "SystemQueue" => Shape::Round,
             _ => Shape::Box,
         };
         let tech = self.fields.read(s, self.fields.technology);
         card.detail = friendly(&self.kind).into();
+        if self.fields.reference.is_some()
+            && let Some(id) = &self.id
+        {
+            card.detail = format!("Instance  ·  {id}");
+        }
+        if let Some(style) = &self.fields.decoration {
+            card.color = egui::Color32::from_hex(style.color(s)).ok();
+            let tag = style.stereotype(s);
+            if !tag.is_empty() {
+                card.detail = format!("{} · {tag}", card.detail);
+            }
+        }
         if !tech.is_empty() {
             card.detail.push_str("  ·  ");
             card.detail.push_str(tech);
@@ -187,10 +230,15 @@ struct Draft {
     description: String,
     technology: String,
     parent: Option<usize>,
+    stereotype: String,
+    endpoint_filter: [String; 2],
 }
 
 struct Diagram {
     native: Option<mermaid::Native>,
+    book: Option<workspace::Book>,
+    inks: Option<[egui::Color32; 5]>,
+    ends: [usize; 2],
     language: Language,
     palette: Vec<&'static str>,
     elements: Vec<Element>,
@@ -219,8 +267,8 @@ fn friendly(kind: &str) -> &str {
         "SystemQueue" => "Queue system",
         "ComponentQueue" => "Queue component",
         "Node" | "Deployment_Node" => "Deployment node",
-        "Node_L" => "Node left",
-        "Node_R" => "Node right",
+        "Deployment_Node_L" | "Node_L" => "Node left",
+        "Deployment_Node_R" | "Node_R" => "Node right",
         "Container_Ext" => "External container",
         "Component_Ext" => "External component",
         "ContainerDb_Ext" => "External database",
@@ -235,6 +283,7 @@ fn friendly(kind: &str) -> &str {
         "deploymentEnvironment" => "Environment",
         "deploymentNode" => "Deployment node",
         "containerInstance" => "Container instance",
+        "softwareSystemInstance" => "System instance",
         "infrastructureNode" => "Infrastructure",
         "usecase" => "Use case",
         "usecase/" => "Business use case",
@@ -250,6 +299,11 @@ fn friendly(kind: &str) -> &str {
         "queue" => "Queue",
         "cloud" => "Cloud",
         "node" => "Node",
+        "artifact" => "Artifact",
+        "file" => "File",
+        "folder" => "Folder",
+        "storage" => "Storage",
+        "frame" => "Frame",
         "group" => "Group",
         _ => kind,
     }
@@ -271,6 +325,11 @@ impl Language {
                 "cloud",
                 "package",
                 "rectangle",
+                "artifact",
+                "file",
+                "folder",
+                "storage",
+                "frame",
             ],
             UseCases => vec!["usecase", "actor", "rectangle", "package", "usecase/"],
             Workspace => vec![
@@ -280,35 +339,13 @@ impl Language {
                 "component",
                 "element",
                 "group",
+                "deploymentEnvironment",
+                "deploymentNode",
+                "infrastructureNode",
+                "containerInstance",
+                "softwareSystemInstance",
             ],
-            C4 => {
-                let mut kinds = vec![
-                    "Person",
-                    "Person_Ext",
-                    "System",
-                    "System_Ext",
-                    "System_Boundary",
-                ];
-                let includes = |suffix: &str| {
-                    s.lines()
-                        .any(|l| l.trim_start().starts_with("!include") && l.contains(suffix))
-                };
-                if !includes("C4_Context>")
-                    || includes("C4_Container>")
-                    || includes("C4_Component>")
-                {
-                    kinds.extend([
-                        "Container",
-                        "ContainerDb",
-                        "ContainerQueue",
-                        "Container_Boundary",
-                    ]);
-                }
-                if includes("C4_Component>") || includes("C4_Deployment>") {
-                    kinds.extend(["Component", "ComponentDb", "ComponentQueue"]);
-                }
-                kinds
-            }
+            C4 => plant::palette(s),
         }
     }
 }
