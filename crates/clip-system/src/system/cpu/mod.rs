@@ -432,6 +432,7 @@ fn inventory(document: &mut Document, root: &Path) {
             return;
         }
     };
+    let mut candidates = Vec::new();
     for (index, entry) in entries.enumerate().take(257) {
         if index == 256 {
             document.facts.push(Fact::failure(
@@ -468,15 +469,14 @@ fn inventory(document: &mut Document, root: &Path) {
         } else {
             continue;
         };
-        let target = match entry.path().canonicalize() {
-            Ok(target) => target,
-            Err(error) => {
-                document
-                    .facts
-                    .push(Fact::failure(label, entry.path(), error));
-                continue;
-            }
-        };
+        candidates.push((entry.path(), label));
+    }
+    // Keep numerically adjacent CPUs and policies together. Sort before
+    // the display cap so low-numbered registrations stay reachable.
+    candidates.sort_by(|(a, _), (b, _)| {
+        little_clip_core::natural_sort::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy())
+    });
+    for (path, label) in candidates {
         if document.relations.len() >= 96 {
             document.facts.push(Fact::failure(
                 "CPU relationship inventory",
@@ -488,7 +488,10 @@ fn inventory(document: &mut Document, root: &Path) {
             ));
             break;
         }
-        document.relations.push(Relation::new(label, target));
+        match path.canonicalize() {
+            Ok(target) => document.relations.push(Relation::new(label, target)),
+            Err(error) => document.facts.push(Fact::failure(label, path, error)),
+        }
     }
 }
 
@@ -496,6 +499,22 @@ fn inventory(document: &mut Document, root: &Path) {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    #[test]
+    fn related_cpus_and_policies_follow_numeric_order() {
+        let (root, mut doc, _) = fixture();
+        doc.relations.clear();
+        for name in ["cpu11", "cpu4", "policy22", "policy2"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        inventory(&mut doc, root.path());
+        let names: Vec<_> = doc
+            .relations
+            .iter()
+            .map(|r| r.target.file_name().unwrap().to_string_lossy())
+            .collect();
+        assert_eq!(names, ["cpu4", "cpu11", "policy2", "policy22"]);
+    }
+
     fn fixture() -> (tempfile::TempDir, Document, Reads) {
         let root = tempfile::tempdir().unwrap();
         let cpu = root.path().join("cpu/cpu3");

@@ -321,7 +321,7 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
         return materialize_specs(specs);
     }
     let data = match context.family {
-        Usb => USB,
+        Usb => return usb_rules(context, true),
         Pci => PCI,
         Drm => DRM,
         Tty => return super::terminal::rules(path),
@@ -341,6 +341,9 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
         ScsiHost | Ata | Mdio => return super::storage_bus::rules(path),
         Iio => return super::iio::rules(path),
         Leds | Backlight | PlatformProfile => return super::illumination::rules(path),
+        // Event, mouse and joystick interfaces inherit capabilities from inputN.
+        // Its nested id/ and capabilities/ groups still use the relative rules below.
+        Input if context.direct && !super::buses::numbered(&context.leaf, "input") => &[],
         Input => INPUT,
         Hid => HID,
         Sound => SOUND,
@@ -369,6 +372,28 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
             Some(Rule::new(name.to_str()?, label, *format))
         })
         .collect()
+}
+
+/// Parent lookups only need the registered device or interface identity.
+/// Configuration and runtime power belong to inspections of the object itself.
+pub(super) fn usb_rules(context: &Context, include_settings: bool) -> Vec<Rule> {
+    if let Some(specs) = specialized_specs(context) {
+        return materialize_specs(specs);
+    }
+    if !context.direct {
+        return Vec::new();
+    }
+    let (identity, settings) = if context.leaf.contains(':') {
+        (USB_INTERFACE, USB_INTERFACE_SETTINGS)
+    } else {
+        (USB_DEVICE, USB_DEVICE_SETTINGS)
+    };
+    let mut fields = materialize_specs(identity);
+    if include_settings {
+        fields.extend(materialize_specs(settings));
+        fields.extend(materialize_specs(USB_POWER));
+    }
+    fields
 }
 
 /// Conservative, family-scoped stable identity fields. Unknown fields remain live.
@@ -836,7 +861,7 @@ pub(super) fn merge_cpu_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 
 use Format::{Boolean as B, CpuList as C, Integer as I, Scale as S, Text as T};
 type Spec = (&'static str, &'static str, Format);
-const USB: &[Spec] = &[
+const USB_DEVICE: &[Spec] = &[
     ("serial", "USB serial number", T),
     ("product", "USB product", T),
     ("manufacturer", "USB manufacturer", T),
@@ -848,15 +873,21 @@ const USB: &[Spec] = &[
     ("bcdUSB", "USB version", T),
     ("bNumInterfaces", "Interfaces", I),
     ("bNumConfigurations", "Configurations", I),
+];
+const USB_INTERFACE: &[Spec] = &[
     ("bInterfaceNumber", "Interface number", T),
     ("bInterfaceClass", "Interface class", T),
     ("bInterfaceSubClass", "Interface subclass", T),
     ("bInterfaceProtocol", "Interface protocol", T),
     ("bAlternateSetting", "Alternate setting", T),
-    ("bNumEndpoints", "Endpoint count", T),
+];
+const USB_INTERFACE_SETTINGS: &[Spec] = &[("bNumEndpoints", "Endpoint count", T)];
+const USB_DEVICE_SETTINGS: &[Spec] = &[
     ("bConfigurationValue", "Active configuration", I),
     ("bMaxPower", "Reported configuration maximum power", T),
     ("bmAttributes", "Active configuration attributes", T),
+];
+const USB_POWER: &[Spec] = &[
     ("power/control", "USB power policy", T),
     ("power/runtime_status", "USB power state", T),
 ];
@@ -1361,6 +1392,38 @@ mod tests {
         let cpu = Context::from_parts(Path::new("/sys/devices/processor0"), Some("cpu"));
         assert_eq!(cpu.family, Family::Cpu);
         assert!(rule(&cpu, "online").is_none());
+    }
+
+    #[test]
+    fn input_device_attributes_stay_on_the_owner_and_its_aliased_groups() {
+        use std::os::unix::fs::symlink;
+        let (_temp, input, _, _) =
+            super::super::collector::registered_fixture("input", "input11", &[]);
+        let device = Context::discover(&input);
+        assert_eq!(rule(&device, "name").unwrap().label, "Input name");
+        for child in ["event10", "mouse0", "js2", "mice"] {
+            let channel = input.join(child);
+            std::fs::create_dir(&channel).unwrap();
+            symlink(input.join("subsystem"), channel.join("subsystem")).unwrap();
+            let context = Context::discover(&channel);
+            assert_eq!(context.family, Family::Input);
+            assert!(rules(&context).is_empty(), "{child}");
+        }
+        let alias = input.join("event10/device");
+        symlink(&input, &alias).unwrap();
+        for (group, name, label) in [
+            ("capabilities", "key", "Key capabilities"),
+            ("id", "vendor", "Input vendor ID"),
+        ] {
+            std::fs::create_dir(input.join(group)).unwrap();
+            assert_eq!(
+                rule(&device, &format!("{group}/{name}")).unwrap().label,
+                label
+            );
+            for path in [input.join(group), alias.join(group)] {
+                assert_eq!(rule(&Context::discover(&path), name).unwrap().label, label);
+            }
+        }
     }
 
     #[test]

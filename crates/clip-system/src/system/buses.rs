@@ -406,6 +406,22 @@ pub(super) fn add_relation(
     document.relations.push(relation);
     index
 }
+// A SCSI host and its class registration can both be called host0. Use
+// the same distinct caption in the related objects and controller diagram.
+pub(super) fn registration_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+    {
+        Some("scsi_host") => format!("{name} settings"),
+        Some("ata_link") => format!("SATA {name}"),
+        Some("ata_device") => format!("ATA {name}"),
+        _ => name.into_owned(),
+    }
+}
+
 /// Connects a discovered descendant to its nearest represented ancestor.
 pub(super) fn add_descendant(
     topology: &mut Topology,
@@ -423,11 +439,7 @@ pub(super) fn add_descendant(
                 .rposition(|node| node.path == ancestor)
         })
         .unwrap_or(anchor);
-    let label = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let label = registration_name(&path);
     add(topology, document, path, label, Some(parent))
 }
 pub(super) fn collect(document: &mut Document, sys: &Path, reads: &mut Reads) {
@@ -789,6 +801,20 @@ pub use ui::{inspector, paint};
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn host_and_class_registrations_have_distinct_captions() {
+        let host = Path::new("/devices/ata1/host0");
+        assert_eq!(registration_name(host), "host0");
+        assert_eq!(
+            registration_name(&host.join("scsi_host/host0")),
+            "host0 settings"
+        );
+        assert_eq!(
+            registration_name(Path::new("/devices/ata_link/link1")),
+            "SATA link1"
+        );
+    }
+
     #[test]
     fn endpoint_and_class_interpretation_does_not_guess_serial_configuration() {
         assert_eq!(

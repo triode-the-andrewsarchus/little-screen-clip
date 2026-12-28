@@ -774,7 +774,12 @@ fn ancestry(
         }
         let context = Context::discover(path);
         if path != sys && matches!(context.family, Family::Usb | Family::Pci) {
-            for rule in attributes::rules(&context).into_iter().take(16) {
+            let rules = if context.family == Family::Usb {
+                attributes::usb_rules(&context, false)
+            } else {
+                attributes::rules(&context)
+            };
+            for rule in rules.into_iter().take(16) {
                 if document
                     .facts
                     .iter()
@@ -882,6 +887,66 @@ pub(super) fn registered_fixture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_reads_follow_the_selected_role_and_keep_parent_identity_separate() {
+        use std::os::unix::fs::symlink;
+        let (_temp, device, mut reads, mut document) = registered_fixture("usb", "1-3", &[]);
+        let interface = device.join("1-3:1.0");
+        let endpoint = interface.join("ep_81");
+        std::fs::create_dir_all(&endpoint).unwrap();
+        symlink(device.join("subsystem"), interface.join("subsystem")).unwrap();
+
+        for (path, required, excluded) in [
+            (&device, "idVendor", "bInterfaceProtocol"),
+            (&interface, "bInterfaceProtocol", "idVendor"),
+            (&endpoint, "bEndpointAddress", "bInterfaceProtocol"),
+        ] {
+            let context = Context::discover(path);
+            collect_directory(&mut document, path, &context, &mut reads, &mut |_| {});
+            assert!(reads.attempts().any(|p| p == path.join(required)));
+            assert!(!reads.attempts().any(|p| p == path.join(excluded)));
+            assert!(attributes::rule(&context, required).is_some());
+            assert!(attributes::rule(&context, excluded).is_none());
+        }
+        for path in [&device, &interface] {
+            for name in ["power/control", "power/runtime_status"] {
+                assert!(reads.attempts().any(|p| p == path.join(name)));
+            }
+            std::fs::create_dir(path.join("power")).unwrap();
+            let power = Context::discover(&path.join("power"));
+            assert_eq!(
+                attributes::rule(&power, "control").unwrap().label,
+                "Runtime PM policy"
+            );
+        }
+        for (root, label) in [
+            (&device, "Active configuration attributes"),
+            (&endpoint, "Endpoint transfer attributes"),
+        ] {
+            let context = Context::discover(root);
+            assert_eq!(
+                attributes::rule(&context, "bmAttributes").unwrap().label,
+                label
+            );
+        }
+
+        let mut parents = Reads::fixture(BTreeMap::new());
+        ancestry(&mut document, &endpoint, &mut parents, &mut |_| {});
+        for path in [
+            device.join("idVendor"),
+            interface.join("bInterfaceProtocol"),
+        ] {
+            assert!(parents.attempts().any(|p| p == path));
+        }
+        for path in [device.join("bMaxPower"), interface.join("bNumEndpoints")] {
+            assert!(reads.attempts().any(|p| p == path));
+            assert!(!parents.attempts().any(|p| p == path));
+        }
+        for path in [device.join("power"), interface.join("power"), endpoint] {
+            assert!(!parents.attempts().any(|p| p.starts_with(&path)));
+        }
+    }
 
     #[test]
     fn scoped_metadata_dispatch_rejects_other_filesystems_before_callbacks() {

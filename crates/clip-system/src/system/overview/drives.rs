@@ -1,7 +1,7 @@
 //! Storage registrations and Btrfs allocations from the accepted observation.
 use super::{Document, Focus, Outcome, readouts::percentage, visual};
 use crate::system::{
-    buses::Node,
+    buses::{Node, registration_name},
     storage::loops::view as loop_view,
     storage_bus::{ATA_DEVICE, ATA_LINK, ATA_PORT, SCSI_HOST, reported},
     strip::{line, map_panel},
@@ -212,14 +212,14 @@ impl<'a> Controller<'a> {
                     focus.link(ui, self.doc, &node.path, &node.label);
                     ui.weak("→");
                 }
-                ui.strong(registration(self.node));
+                ui.strong(registration_name(&self.node.path));
             });
             if !self.children.is_empty() {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Registered downstream");
                     for node in self.children {
-                        focus.link(ui, self.doc, &node.path, &registration(node));
+                        focus.link(ui, self.doc, &node.path, &node.label);
                     }
                 });
             }
@@ -229,23 +229,6 @@ impl<'a> Controller<'a> {
                 ui.colored_label(c.warning, format!("Registration coverage · {}", t.coverage));
             }
         });
-    }
-}
-
-// The SCSI host object and its class interface both have names like host0.
-// Keep them distinct and leave both observed links usable.
-fn registration(node: &Node) -> String {
-    let name = node.path.file_name().unwrap_or_default().to_string_lossy();
-    match node
-        .path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-    {
-        Some("scsi_host") => format!("{name} settings"),
-        Some("ata_link") => format!("SATA {name}"),
-        Some("ata_device") => format!("ATA {name}"),
-        _ => name.into_owned(),
     }
 }
 

@@ -173,10 +173,10 @@ impl View<'_> {
         ui.push_id(&choice.root.path, |ui| {
             ui.horizontal_wrapped(|ui| {
                 focus.link(ui, self.doc, &choice.root.path, &choice.caption());
-                let noun = if matches!(role, Role::Aliases(_)) {
-                    "Aliases"
-                } else {
-                    "Interfaces"
+                let noun = match role {
+                    Role::Aliases(_) => "Aliases",
+                    Role::Registered(Family::Usb) => "Access nodes",
+                    _ => "Interfaces",
                 };
                 ui.weak(format!("{noun} · {}", choice.count));
                 if matches!(role, Role::Aliases(_))

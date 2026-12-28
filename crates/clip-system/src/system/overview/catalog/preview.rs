@@ -26,7 +26,18 @@ pub(super) fn paint(ui: &mut Ui, rect: Rect, doc: &Document, t: &Topology, c: Wo
         });
         return;
     };
-    if t.nodes.is_empty() {
+    if dir.role == Role::Registered(Family::Vfio) && rect.width() < 230.0 {
+        // A partial-inventory badge can consume the whole headline.
+        let scope = if rect.width() < 78.0 {
+            "VFIO"
+        } else {
+            "/dev/vfio"
+        };
+        let groups = quantity(dir.groups.len(), "groups");
+        cells(ui, rect, c, 1, |ui, cell, _| {
+            pair(ui, cell, c, scope, &groups)
+        });
+    } else if t.nodes.is_empty() {
         line(
             ui,
             rect,
@@ -103,8 +114,8 @@ pub(super) fn paint(ui: &mut Ui, rect: Rect, doc: &Document, t: &Topology, c: Wo
 fn caption(t: &Topology, group: &Group, role: Role) -> String {
     let count = group.members.len();
     match role {
-        Role::Aliases(_) if count == 1 => "1 alias".into(),
-        Role::Aliases(_) => format!("{count} aliases"),
+        Role::Aliases(_) => quantity(count, "aliases"),
+        Role::Registered(Family::Usb) => quantity(count, "access nodes"),
         Role::Registered(Family::Input) => {
             let first = group
                 .members
@@ -130,8 +141,100 @@ fn caption(t: &Topology, group: &Group, role: Role) -> String {
                 _ => format!("{play} play · {record} capture"),
             }
         }
-        _ if count == 1 => "1 interface".into(),
-        _ => format!("{count} interfaces"),
+        _ => quantity(count, "interfaces"),
+    }
+}
+
+#[test]
+fn usb_counts_device_access_nodes_in_both_views() {
+    use crate::system::overview::testing::{panel, strips, sysfs_fixture};
+    use egui_kittest::kittest::Queryable;
+
+    let mut doc = sysfs_fixture(Path::new("/dev/bus/usb"), "USB", "Raw USB bus interfaces");
+    let tree = doc.topology.as_mut().unwrap();
+    let mut groups = std::collections::BTreeMap::new();
+    for bus in 1..=2 {
+        let index = tree.nodes.len();
+        let name = format!("usb{bus}");
+        tree.nodes.push(Node {
+            path: Path::new("/sys/bus/usb/devices").join(&name),
+            label: name.clone(),
+            parent: None,
+        });
+        let mut members = vec![];
+        for id in 1..=bus {
+            members.push(Member {
+                node: tree.nodes.len(),
+                number: Some((189, (bus - 1) * 128 + id - 1)),
+                role: "USB device".into(),
+            });
+            tree.nodes.push(Node {
+                path: doc.path.join(format!("{bus:03}/{id:03}")),
+                label: "USB device".into(),
+                parent: Some(index),
+            });
+        }
+        groups.insert(
+            index,
+            Group {
+                name,
+                members,
+                related: 0..0,
+            },
+        );
+    }
+    tree.directory = Some(Directory {
+        role: Role::Registered(Family::Usb),
+        scan: Outcome::Observed,
+        groups,
+        global: vec![],
+    });
+    for frame in strips([120., 430., 760.], |ui, rect, c, _| {
+        assert!(super::strip(ui, rect, &doc, c));
+    }) {
+        assert!(frame.labels.iter().any(|s| s == "1 access node"));
+        if frame.rect.width() >= 430. {
+            assert!(frame.labels.iter().any(|s| s == "2 access nodes"));
+        }
+    }
+    let mut inspector = panel(&doc, 820.);
+    inspector.run();
+    inspector.get_by_label("Access nodes · 1");
+}
+
+#[test]
+fn vfio_group_count_keeps_its_local_scope_even_when_the_header_is_hidden() {
+    use crate::system::overview::testing::{strips, sysfs_fixture};
+    let mut doc = sysfs_fixture(Path::new("/dev/vfio"), "VFIO", "VFIO access interfaces");
+    let tree = doc.topology.as_mut().unwrap();
+    tree.coverage = Outcome::Missing;
+    tree.nodes[0].path = doc.path.join("vfio");
+    tree.directory = Some(Directory {
+        role: Role::Registered(Family::Vfio),
+        scan: Outcome::Observed,
+        groups: Default::default(),
+        global: vec![Member {
+            node: 0,
+            role: "Registration unavailable".into(),
+            number: Some((10, 196)),
+        }],
+    });
+    assert_eq!(
+        super::headline(&doc).as_deref(),
+        Some("/dev/vfio · 0 IOMMU groups observed · 1 access node")
+    );
+    for frame in strips([58., 105., 184.], |ui, rect, c, _| {
+        assert!(super::strip(ui, rect, &doc, c));
+    }) {
+        let scope = if frame.rect.width() < 60. {
+            "VFIO"
+        } else {
+            "/dev/vfio"
+        };
+        assert!(frame.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == scope && !t.galley.elided)
+        }));
+        assert!(frame.labels.iter().any(|s| s == "0 groups"));
     }
 }
 

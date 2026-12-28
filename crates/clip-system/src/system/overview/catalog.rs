@@ -120,11 +120,13 @@ impl Directory {
                 )
             }
             Role::Registered(family) => {
-                let mut summary = format!(
-                    "{} · {}",
-                    quantity(groups, family.objects()),
-                    quantity(count, "access nodes")
-                );
+                let objects = quantity(groups, family.objects());
+                let scope = if family == Family::Vfio {
+                    format!("/dev/vfio · {objects} observed")
+                } else {
+                    objects
+                };
+                let mut summary = format!("{scope} · {}", quantity(count, "access nodes"));
                 if groups > 0 && !self.global.is_empty() {
                     summary.push_str(&format!(" · {} ungrouped", self.global.len()));
                 }
