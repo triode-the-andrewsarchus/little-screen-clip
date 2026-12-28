@@ -102,6 +102,9 @@ impl Editable {
     /// Only expose independently editable, single operators between two
     /// parser-owned endpoints. Repeated source/destination pairs are ambiguous.
     pub fn operator(&self, id: &str) -> Option<Range<usize>> {
+        self.segment(id).map(|(_, op, _)| op)
+    }
+    pub(super) fn segment(&self, id: &str) -> Option<(&Occurrence, Range<usize>, &Occurrence)> {
         let edge = self.edges.iter().find(|edge| edge.id == id)?;
         if self
             .edges
@@ -116,7 +119,10 @@ impl Editable {
             .occurrences
             .windows(2)
             .filter(|pair| pair[0].id == edge.from && pair[1].id == edge.to)
-            .filter_map(|pair| self.operator_span(&pair[0], &pair[1]));
+            .filter_map(|pair| {
+                let op = self.operator_span(&pair[0], &pair[1])?;
+                Some((&pair[0], op, &pair[1]))
+            });
         let first = pairs.next()?;
         pairs.next().is_none().then_some(first)
     }

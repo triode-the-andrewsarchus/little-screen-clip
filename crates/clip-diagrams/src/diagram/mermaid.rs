@@ -63,6 +63,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
 struct Group {
     selection: Option<String>,
     fallback_label: bool,
+    edge_caption: bool,
 }
 
 /// Wrap renderer selections and adapt the generated label viewports before
@@ -86,7 +87,7 @@ fn selection_groups(svg: &str) -> Result<String, String> {
                 if stack.is_empty() {
                     label_prefix = fallback_prefix(element)?;
                 }
-                let info = group_info(element, &reader, &label_prefix)?;
+                let info = group_info(element, &reader, &label_prefix, stack.last())?;
                 if let Some(base) = &info.selection {
                     let count = counts.entry(base.clone()).or_default();
                     let id = format!("{base}-part-{count}");
@@ -163,9 +164,11 @@ fn group_info(
     element: &quick_xml::events::BytesStart<'_>,
     reader: &quick_xml::Reader<&[u8]>,
     label_prefix: &str,
+    parent: Option<&Group>,
 ) -> Result<Group, String> {
     let mut info = Group::default();
     let mut kind = None;
+    let mut label = false;
     let mut identity = None;
     for attribute in element.attributes() {
         let attribute = attribute.map_err(|error| error.to_string())?;
@@ -178,10 +181,19 @@ fn group_info(
                     .strip_prefix(label_prefix)
                     .is_some_and(|n| n.parse::<usize>().is_ok());
             }
+            b"class" if element.name().as_ref() == b"g" => {
+                info.edge_caption = value.split_ascii_whitespace().any(|s| s == "edgeLabel");
+                label = value.split_ascii_whitespace().any(|s| s == "label");
+            }
             b"data-et" => kind = Some(value.into_owned()),
             b"data-id" => identity = Some(value.into_owned()),
             _ => (),
         }
+    }
+    // With the HTML fallback Merman moves data-id into a nested label
+    // and omits data-et. Other diagrams use the same class for node labels.
+    if kind.is_none() && label && parent.is_some_and(|g| g.edge_caption) {
+        kind = Some("edge-label".into());
     }
     info.selection = kind
         .as_deref()
@@ -290,6 +302,22 @@ mod tests {
         let document = roxmltree::Document::parse(&output).unwrap();
         super::super::tests::unique_svg_ids(&document);
         super::super::rasterize_svg(output, true, super::super::ImagePolicy::Block).unwrap();
+    }
+
+    #[test]
+    fn the_native_flowchart_keeps_labels_pickable_by_their_own_edge_ids() {
+        let (svg, _) =
+            svg("flowchart LR\n A{Route} -->|Yes| B[Accept]\n A -.->|No| C[Review]").unwrap();
+        for edge in ["L_A_B_0", "L_A_C_0"] {
+            for tag in ["edge", "edge-label"] {
+                let semantic = little_clip_core::diagram::mermaid::selection_id(tag, edge);
+                assert!(svg.contains(&format!("{semantic}-part-0")), "{tag} {edge}");
+            }
+        }
+        let labels =
+            selection_groups(r#"<svg><g class="node"><g data-id="n" class="label"/></g></svg>"#)
+                .unwrap();
+        assert!(!labels.contains("clip-mermaid-edge"));
     }
 
     #[test]

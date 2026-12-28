@@ -4,15 +4,18 @@
 //! changes authored byte ranges or appends ordinary Mermaid statements, then
 //! reparses and verifies the complete semantic delta before publishing text.
 //! Other Mermaid tools can use the same bounded capture for source spans.
+mod connections;
 mod formatting;
 pub use formatting::Connector;
 use merman_core::{
     EditorRenamePolicy, EditorSemanticCompleteness, EditorSemanticFacts, EditorSemanticRole,
     ParsedEditorFacts, SemanticParseOutcome, SemanticParser, SemanticSnapshotCapture,
+    preprocess::SourceConfigEvidence,
 };
 use merman_model::{
-    families::flowchart::FlowchartModel, operation::OperationControl,
-    semantic::SemanticDiagramModel,
+    families::flowchart::FlowchartModel,
+    operation::OperationControl,
+    semantic::{SemanticDiagramModel, SemanticMetadata},
 };
 use serde_json::Value;
 use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
@@ -187,6 +190,19 @@ pub enum Change {
         to: String,
         label: String,
     },
+    /// Insert a node on a single authored arrow, retaining its incoming label.
+    Insert {
+        edge: String,
+        id: String,
+        label: String,
+        shape: Shape,
+    },
+    /// Replace only the two independent endpoint references of one link.
+    Reconnect {
+        edge: String,
+        from: String,
+        to: String,
+    },
     Delete(Target),
 }
 
@@ -296,18 +312,28 @@ impl Editable {
 
     /// Checks a removal on a worker, including reparse and complete semantic equality.
     pub fn can_delete(&self, target: &Target) -> bool {
-        self.apply(&self.source, Change::Delete(target.clone()))
+        self.revised(&self.source, Change::Delete(target.clone()))
             .is_ok()
     }
 
     /// Applies a gesture only to the exact captured source, preserving every other byte.
     pub fn apply(&self, current: &str, change: Change) -> Result<String, String> {
+        Ok(self.revised(current, change)?.source.to_string())
+    }
+
+    /// Share the exact text associated with this immutable index.
+    pub fn source(&self) -> Arc<str> {
+        self.source.clone()
+    }
+
+    /// Keep the checked parser facts for the next gesture or the next part
+    /// of an atomic edit. No second parse of the same revision is needed.
+    pub fn revised(&self, current: &str, change: Change) -> Result<Self, String> {
         if current != self.source.as_ref() {
             return Err("Mermaid source changed; the graphical edit was not applied".into());
         }
-        let next = self.patch(&change)?;
-        let (after, _) = parse(&next)?;
-        self.verify(&after, &change)?;
+        let next = Self::parse(&self.patch(&change)?)?;
+        self.verify(&next.flow, &change)?;
         Ok(next)
     }
 
@@ -343,7 +369,16 @@ impl Editable {
             Change::Connector { id, style } => self.edit_operator(id, *style),
             Change::NodeLabel { id, label } => self.node_label(id, label),
             Change::EdgeLabel { id, label } => self.edge_label(id, label),
-            Change::AddNode { id, label, shape } => self.add_node(id, label, *shape),
+            Change::AddNode { id, label, shape } => {
+                Ok(self.append(&format!("{};", self.node_declaration(id, label, *shape)?)))
+            }
+            Change::Insert {
+                edge,
+                id,
+                label,
+                shape,
+            } => self.insert_step(edge, id, label, *shape),
+            Change::Reconnect { edge, from, to } => self.reconnect(edge, from, to),
             Change::Connect { from, to, label } => self.connect(from, to, label),
             Change::Delete(target) => {
                 let range = self.deletion_range(target)?;
@@ -391,7 +426,7 @@ impl Editable {
         replace_label(&self.source, &matches[0].1, &quote(label)?)
     }
 
-    fn add_node(&self, id: &str, label: &str, shape: Shape) -> Result<String, String> {
+    fn node_declaration(&self, id: &str, label: &str, shape: Shape) -> Result<String, String> {
         identifier(id)?;
         if self.flow.nodes.iter().any(|node| node.id == id)
             || self.flow.subgraphs.iter().any(|group| group.id == id)
@@ -399,7 +434,7 @@ impl Editable {
             return Err("A Mermaid node or subgraph already uses that ID".into());
         }
         let (open, close) = shape.delimiters();
-        Ok(self.append(&format!("{id}{open}{}{close};", quote(label)?)))
+        Ok(format!("{id}{open}{}{close}", quote(label)?))
     }
 
     fn connect(&self, from: &str, to: &str, label: &str) -> Result<String, String> {
@@ -566,18 +601,25 @@ impl Editable {
             Change::NodeLabel { .. } | Change::EdgeLabel { .. } => {
                 self.verify_label(after, change, &mut before, &mut next)?
             }
-            Change::AddNode { .. } | Change::Connect { .. } => {
-                self.verify_addition(after, change, &mut next)?
+            Change::AddNode { .. } | Change::Connect { .. } | Change::Delete(_) => {
+                self.verify_membership(after, change, &mut before, &mut next)?
             }
-            Change::Delete(target) => {
-                let (collection, index) = match target {
-                    Target::Node(id) => ("nodes", self.node_index(id)?),
-                    Target::Edge(id) => ("edges", self.edge_index(id)?),
-                };
-                before[collection]
-                    .as_array_mut()
-                    .ok_or("Missing diagram model")?
-                    .remove(index);
+            Change::Insert {
+                edge,
+                id,
+                label,
+                shape,
+            } => self.verify_insertion(
+                edge,
+                id,
+                &self.node_declaration(id, label, *shape)?,
+                &mut before,
+                &mut next,
+            )?,
+            Change::Reconnect { edge, from, to } => {
+                let i = self.edge_index(edge)?;
+                before["edges"][i]["from"] = from.clone().into();
+                before["edges"][i]["to"] = to.clone().into();
             }
         }
         if before != next {
@@ -624,10 +666,13 @@ impl Editable {
         Ok(())
     }
 
-    fn verify_addition(
+    /// For a single added or removed item, compare the two diagrams with
+    /// that item excluded from the side on which it exists.
+    fn verify_membership(
         &self,
         after: &FlowchartModel,
         change: &Change,
+        before: &mut Value,
         next: &mut Value,
     ) -> Result<(), String> {
         match change {
@@ -659,7 +704,17 @@ impl Editable {
                     .ok_or("Missing edge model")?
                     .pop();
             }
-            _ => return Err("Expected a Mermaid addition gesture".into()),
+            Change::Delete(target) => {
+                let (collection, index) = match target {
+                    Target::Node(id) => ("nodes", self.node_index(id)?),
+                    Target::Edge(id) => ("edges", self.edge_index(id)?),
+                };
+                before[collection]
+                    .as_array_mut()
+                    .ok_or("Missing diagram model")?
+                    .remove(index);
+            }
+            _ => return Err("Expected a Mermaid addition or deletion".into()),
         }
         Ok(())
     }
@@ -671,6 +726,23 @@ pub fn capture(
     source: &str,
     family: &str,
 ) -> Result<(SemanticDiagramModel, EditorSemanticFacts), String> {
+    capture_with_config(source, family).map(|(model, facts, ..)| (model, facts))
+}
+
+/// Parsed meaning, source correspondence, active settings and their provenance.
+/// Use the same snapshot for layout options and edits to source-owned keys.
+pub fn capture_with_config(
+    source: &str,
+    family: &str,
+) -> Result<
+    (
+        SemanticDiagramModel,
+        EditorSemanticFacts,
+        SemanticMetadata,
+        SourceConfigEvidence,
+    ),
+    String,
+> {
     if source.len() > MAX_SOURCE || source.contains('\0') {
         return Err("Mermaid editing source exceeds 256 KiB or contains NUL".into());
     }
@@ -681,7 +753,7 @@ pub fn capture(
     let SemanticSnapshotCapture::Snapshot(snapshot) = capture else {
         return Err("Mermaid source could not be parsed for editing".into());
     };
-    let (metadata, outcome, facts) = snapshot.into_parts();
+    let (metadata, outcome, facts, config) = snapshot.into_parts_with_source_config();
     let kind = metadata.diagram_type.as_str();
     if family == "flowchart" {
         if !matches!(kind, "flowchart" | "flowchart-v2") {
@@ -706,7 +778,7 @@ pub fn capture(
             "Mermaid source correspondence is incomplete or exceeds the editing budget.".into(),
         );
     }
-    Ok((model, facts))
+    Ok((model, facts, metadata, config))
 }
 
 fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> {
