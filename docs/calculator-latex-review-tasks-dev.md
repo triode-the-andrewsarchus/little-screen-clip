@@ -108,7 +108,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 30 — Check `p.at_eof()` in `parse_slice`, `parse_frac`, and `try_parse_choose`**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Emit diagnostics on unconsumed trailing tokens inside braced slices (`\frac{1, 2}{3}`, `\sqrt{4, 9}`, `\binom{5, 1}{2}`, `{5, 6 \choose 2}`, bounds, matrix cells) instead of silently dropping them.
 
-- [ ] **Task 31 — Fix plain-mode `plot` variable detection for `exp`/`max`**
+- [x] **Task 31 — Fix plain-mode `plot` variable detection for `exp`/`max`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Replace substring `body.contains('x')` with an AST variable check (`contains_var(&expr, "x")`) so `plot exp(t)` and `plot max(t, 0)` plot against `t` instead of `x`.
 
 - [ ] **Task 32 — Prevent `egui_plot` viewport bounds leaking across `"Clear tape"`**

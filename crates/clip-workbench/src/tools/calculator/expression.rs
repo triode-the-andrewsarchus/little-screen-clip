@@ -82,8 +82,8 @@ impl Scope {
         let input = default_plot_range(input);
         if let Some(body) = input.strip_prefix("plot ")
             && !body.contains("..")
-            && body.contains('x')
             && let Ok(expr) = parse(body)
+            && contains_free_var(&expr, "x", &mut Vec::new())
         {
             let expr = self.resolve(expr, &mut 512, 0)?;
             let bounds = parse("[x,-pi,pi]")?;
@@ -845,4 +845,17 @@ fn roundtrip_refs_handle_empty_sets_lists_one_sided_limits_and_large_matrices() 
     scope.vars.insert("M".into(), big_src);
     let det_m = super::latex::compile(r"\det(M)", &scope).unwrap();
     assert_eq!(det_m.expr.0, "det");
+}
+
+#[test]
+fn plain_plot_detects_non_x_var_in_exp_and_max() {
+    let scope = Scope::default();
+    let exp_t = scope.compile("plot exp(t)").unwrap();
+    assert_eq!(exp_t.expr.source(), "plot(exp(t),[t,(-pi),pi])");
+
+    let max_t = scope.compile("plot max(t, 0)").unwrap();
+    assert_eq!(max_t.expr.source(), "plot(max(t,0),[t,(-pi),pi])");
+
+    let sin_x = scope.compile("plot sin(x)").unwrap();
+    assert_eq!(sin_x.expr.source(), "plot(sin(x),[x,(-pi),pi])");
 }
