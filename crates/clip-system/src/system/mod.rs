@@ -16,6 +16,8 @@ mod device_tree;
 mod directories;
 mod drm;
 pub mod events;
+#[cfg(feature = "docs")]
+pub mod examples;
 mod firmware;
 mod flash;
 pub mod identity;

@@ -502,7 +502,7 @@ pub(super) fn sensor_channel(name: &str) -> Option<(&str, &str)> {
     }
     Some((channel, kind))
 }
-fn channel_rule(name: &str) -> Option<Rule> {
+pub(super) fn channel_rule(name: &str) -> Option<Rule> {
     let (channel, kind) = sensor_channel(name)?;
     if kind == "pwm" && channel == name {
         return Some(Rule::new(name, "Fan PWM", Format::Integer));

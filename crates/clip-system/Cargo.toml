@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 ui = ["dep:clip-ui", "dep:egui"]
 test-support = ["ui"]
+docs = ["ui"]
 
 [dependencies]
 clip-ui = { path = "../clip-ui", optional = true }

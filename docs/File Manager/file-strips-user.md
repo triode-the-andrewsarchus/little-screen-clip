@@ -184,17 +184,21 @@ Folder and archive strips show items inside a container. Binary strips show posi
 
 ### Exploring Linux system entries
 
-Click the **eye** or the preview strip to inspect an object. The strip shows a sample of the available information. Hover over shortened readings to see more.
+Click the **eye** or the preview strip to inspect an object. Hover over shortened readings to see more. Try the [memory, sensor and device examples](browsing-user.md#devices-and-system-entries).
 
 - **Which device is this?** Start in `/dev`. Several names can point to the same disk. Open an alias group to see how the names resolve. A terminal may show both an observed open descriptor and a possible controlling terminal. A descriptor alone does not tell you who is actively using the device.
 - **What is connected or configured?** Start in `/sys/class` for devices by function or `/sys/bus` for drivers and registrations. Follow the related objects to trace a parent, connector or interface. A count of registered names can include virtual devices. When you inspect an attribute, its selected value appears first, with alternatives when the kernel lists them.
-- **What is the system waiting for?** Open `/proc` to compare available memory, load and resource pressure. Open `/proc/pressure` to compare CPU, memory and I/O stalls over the same interval. The individual reports also show longer averages. Numbered folders show process state, thread count, parent and session information when available.
+- **What is the system waiting for?** Inspect `/proc` to compare available memory, load and resource pressure. Open `/proc/pressure` to compare CPU, memory and I/O stalls over the same interval. **Full scale** fixes the chart at 100% so that small delays take up less space.
+- **What is using the CPU?** Open `/proc/stat` to compare logical CPUs. The first reading covers time since boot. Later readings show the latest interval. Inspect a numbered process folder to compare CPU use, resident memory, open descriptors and family links. Here 100% represents one logical CPU. **Sampling…** means the inspector needs another reading.
+- **Which disk is busy?** In `/proc/diskstats`, compare reads and writes. A dash indicates that the inspector has no comparable interval. Open a device to explore its partitions. Parent disks, partitions and logical devices can describe the same I/O.
+- **Which drivers are loaded?** In `/proc/modules`, order modules by size, references or name. **Users** lists other modules that use the selected one. A reference count can include other users. Follow the module name to inspect the corresponding `/sys/module` entry when available.
+- **Is traffic flowing?** Inspect an interface under `/sys/class/net`. Compare its configured state, carrier and addresses with the most recent receive and send rates. A connected link alone says little about whether a remote service is reachable.
 
-Select a summary reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
+Select a linked reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
 
 Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
 
-Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. You can start a new comparison from the current reading without clearing the graph. Both last only in the inspector.
+Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
 
 Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings. **Metadata only** means that the payload was left unread.
 

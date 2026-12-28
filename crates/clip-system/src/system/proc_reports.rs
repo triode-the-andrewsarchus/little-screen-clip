@@ -514,7 +514,7 @@ fn decode(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     }
 }
 
-fn memory(text: &str) -> Vec<Fact> {
+pub(super) fn memory(text: &str) -> Vec<Fact> {
     [
         ("MemAvailable", "Available RAM"),
         ("MemTotal", "Total RAM"),

@@ -357,6 +357,28 @@ impl Inspector {
         .with_session_title()
         .render_header(ui, |ui| self.actions(ui, palette));
         self.header(ui, palette);
+        self.body(ui, close, palette);
+    }
+
+    /// The guides share the desktop controls for inspecting a fixed observation.
+    /// They have no refresh loop, namespace monitor or live navigation targets.
+    #[cfg(feature = "docs")]
+    pub(in crate::file_manager) fn example_ui(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        crate::shell::StudioShell::new(
+            self.document.title.clone(),
+            crate::icons::Icon::Info,
+            palette,
+            &mut false,
+        )
+        .with_session_title()
+        .render_header(ui, |ui| {
+            ui.weak("Fixed example");
+        });
+        details::path_label(ui, &super::super::display_path(&self.document.path), false);
+        self.body(ui, &mut false, palette);
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
         let reset = self.view.controls(ui, &self.document, close);
         super::trend::panel(ui, &mut self.view.comparison, palette);
         ui.separator();
@@ -675,6 +697,35 @@ mod tests {
                 move |ui, (viewer, close)| viewer.ui(ui, close, &palette),
                 (inspector, false),
             )
+    }
+
+    #[cfg(feature = "docs")]
+    #[test]
+    fn guide_examples_are_fixed_readings_without_live_controls_or_targets() {
+        use clip_system::examples;
+        let memory = examples::memory();
+        assert_eq!(memory.observed_raw("Available RAM"), Some("9437184 kB"));
+        let sensors = examples::sensors();
+        assert_eq!(sensors.telemetry.as_ref().unwrap().series.len(), 4);
+        for doc in [examples::null_device(), memory, sensors] {
+            assert!(doc.relations.is_empty());
+            assert!(doc.identity.is_empty());
+            let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(960., 720.))
+                .allow_missing_glyphs()
+                .build_ui_state(
+                    move |ui, inspector| inspector.example_ui(ui, &palette),
+                    Inspector::new(doc),
+                );
+            harness.run();
+            harness.get_by_label("Fixed example");
+            assert!(harness.query_by_label("Refresh").is_none());
+            assert!(harness.query_by_label("Namespace view").is_none());
+            harness.get_by_label("Sources").click();
+            harness.run();
+            assert!(harness.state().pending.is_none());
+        }
     }
 
     #[test]

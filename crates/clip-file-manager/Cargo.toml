@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-docs = ["dep:clip-docs"]
+docs = ["dep:clip-docs", "clip-system/docs"]
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]

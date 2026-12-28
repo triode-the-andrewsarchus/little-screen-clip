@@ -68,7 +68,8 @@ class UserGuideTests(unittest.TestCase):
         for name in ('tool-quick-palette', 'tool-node-flows', 'tool-finder', 'tool-auto-actions',
                      'files-drive-jobs', 'files-list', 'files-columns', 'files-shelf', 'files-search', 'files-masonry',
                      'files-similarity', 'files-globe', 'files-constellation', 'files-rack',
-                     'viewer-raster', 'viewer-system', 'viewer-compare', 'viewer-rf'):
+                     'viewer-raster', 'viewer-system', 'viewer-system-memory', 'viewer-system-sensors',
+                     'viewer-compare', 'viewer-rf'):
             self.assertIn('screen-' + name, keys)
         root = self.output / 'screen-fixtures'
         fixtures = samples(root)

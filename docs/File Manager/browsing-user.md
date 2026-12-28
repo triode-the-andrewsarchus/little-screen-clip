@@ -50,6 +50,28 @@ Use **Ctrl** to toggle individual entries and **Shift** for a range. **Ctrl+A** 
 
 ## Devices and system entries
 
-In a system folder, use the inspection action to examine the [device summary](strip:system). Double-clicking a directory still opens it. Read the observation time beside a value and check for a stale or incomplete result before drawing conclusions. Refresh requests another observation. Follow a related device to its inspector or reveal an ordinary backing file in its folder. Live device inspection and explicit console capture require the desktop.
+Click the **eye** or a [system preview strip](strip:system) to inspect an entry. Double-clicking a directory still browses it. These examples use fixed readings. Desktop Files adds live updates, navigation to related objects and an explicit capture for virtual console screens.
+
+### How much memory could another app use?
+
+Open `/proc/meminfo` and compare **Available RAM** with **Free RAM**. The example has 2 GiB free, but the kernel estimates it can make 9 GiB available to new applications by reclaiming memory. A page can belong to more than one category, so the bars don’t add up to the total.
+
+![Memory and swap with a breakdown of a 16 GiB example](screen:viewer-system-memory)
+
+Select **Fields**, enable **Sources** and filter for `MemAvailable` to see where the estimate came from. **Esc** clears the filter. In desktop Files, use **Track** to follow a reading, or **Changes** and **Compare from now** to see which fields change when you open another application.
+
+### What do the sensors report?
+
+Look under `/sys/class/hwmon`. In this example, compare **Processor** and **Board** with their own reported limits. The fan uses revolutions per minute and the package uses watts. Each scale uses the unit shown alongside its reading.
+
+![Example sensor readings with temperature limits, fan speed and power](screen:viewer-system-sensors)
+
+Desktop Files shows the observation time. Check **Gaps** for unavailable fields and values kept from an earlier reading. **Pause** holds the current view. **Refresh** requests a new reading, even while paused.
+
+### What happens if a program uses a device?
+
+Inspect `/dev/null` to see its device number and how it handles reads and writes. Files knows those behaviors from the device type. It leaves the stream closed.
 
 ![Inspector with illustrative facts for the null device](screen:viewer-system)
+
+Use **Related** to follow a device to its kernel object or reveal an ordinary backing file in its folder. **Back in inspector** returns to the previous reading and restores its view.
