@@ -365,7 +365,7 @@ impl super::Editor {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| preview.status_ui(ui));
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
-            if builder.needs_validation(format) {
+            if builder.needs_validation() {
                 builder.propose(ui.ctx(), format, &self.text, edit);
             } else {
                 self.apply_graphical_edit(ui.ctx(), id, edit);

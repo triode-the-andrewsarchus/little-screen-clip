@@ -32,10 +32,12 @@ edit.
 Mermaid drawing surfaces, including [Git history](mermaid-history-dev.md),
 [service topology](mermaid-topology-dev.md), [block diagrams](mermaid-blocks-dev.md)
 and [Sankey flows](mermaid-sankey-dev.md), check each proposed revision
-through the native renderer. [PlantUML activity](plantuml-activity-dev.md)
-and [WaveDrom](wavedrom-editing-dev.md) use the same workflow, as do DOT,
-D2, BPMN, draw.io, schema diagrams, Vega and Vega-Lite. The background validation task uses the
-same ten-second budget as a preview. A full queue can retry admission for
+through the native renderer. The same check covers all structural surfaces,
+including [PlantUML activity](plantuml-activity-dev.md), PlantUML states and
+architecture, Structurizr and [WaveDrom](wavedrom-editing-dev.md). UMLet
+validates through the indexed XML so editing works without the renderer
+companion. Character grids allow unfinished strokes. The background
+validation task uses the same ten-second budget as a preview. A full queue can retry admission for
 four seconds. The outer timeout covers the entire proposal, including
 admission, and a late result cannot publish over a newer draft. The session
 reuses the checked image when the edit succeeds. Escape cancels a held

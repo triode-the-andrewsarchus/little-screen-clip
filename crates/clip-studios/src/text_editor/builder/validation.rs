@@ -59,7 +59,10 @@ impl Design {
         source: &str,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<Option<Pixels>, String> {
-        if !self.validate_render(format, source) {
+        // UMLet is checked through its indexed XML, even when its separate
+        // renderer companion isn't installed. All other structural edits
+        // must render using the same path the user will see.
+        if format == Format::Umlet {
             return Ok(None);
         }
         let pixels = Pixels::render(format, source, None, cancelled)?;
@@ -71,32 +74,6 @@ impl Design {
         Ok(Some(pixels))
     }
 
-    fn validate_render(&self, format: Format, source: &str) -> bool {
-        matches!(
-            format,
-            Format::Wavedrom
-                | Format::Bpmn
-                | Format::Graphviz
-                | Format::D2
-                | Format::Vega
-                | Format::VegaLite
-                | Format::Drawio
-                | Format::Rackdiag
-                | Format::Packetdiag
-                | Format::Bytefield
-                | Format::Symbolator
-                | Format::Lini
-                | Format::Tikz
-                | Format::Pikchr
-                | Format::Actdiag
-                | Format::Blockdiag
-        ) || matches!(self, Self::Schema(_))
-            || matches!(self, Self::Graph(g) if g.sequence)
-            || (format == Format::Plantuml && activity::matches(source))
-            // Every structural Mermaid surface parses the proposed document.
-            // Confirm the same revision also renders before committing it.
-            || (format == Format::Mermaid && matches!(self, Self::Drawing(_)))
-    }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {
         Task::start(
             BackgroundJobs::global(),
@@ -109,12 +86,9 @@ impl Design {
 impl Builder {
     /// Structured editors reparse a proposal off the UI thread before
     /// it can replace the current document or enter the undo history.
-    pub(super) fn needs_validation(&self, format: Format) -> bool {
-        let Some(Ok(design)) = &self.design else {
-            return false;
-        };
-        design.validate_render(format, self.revision.as_deref().unwrap_or_default())
-            || matches!(design, Design::Drawing(_) | Design::Layout(_))
+    pub(super) fn needs_validation(&self) -> bool {
+        // Character grids can intentionally contain partial strokes.
+        matches!(&self.design, Some(Ok(design)) if !matches!(design, Design::Grid(_)))
     }
 
     pub fn busy(&self) -> bool {
