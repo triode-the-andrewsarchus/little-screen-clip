@@ -70,3 +70,7 @@ commits, separate from this pristine import.
 - Retain filtered AST views during workspace construction using shared metadata
   conversion. Strengthen parser/SVG tests with explicit view counts and actual
   relationship-geometry counts so an empty collection cannot pass vacuously.
+
+- Expose the parser's resolved source identifier map alongside the workspace
+  for the graphical editor. The public text parser and editor share the same
+  resolution and self-contained input checks. The editor can reuse its AST.

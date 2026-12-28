@@ -17,7 +17,16 @@ use crate::lexer::{Lexer, Token, TokenKind};
 /// Includes, workspace extension, scripts and plugins fail rather than becoming
 /// silently incomplete previews. Documentation paths remain inert model metadata.
 pub fn parse(input: &str) -> Result<Workspace> {
-    let ast = parse_to_ast(input)?;
+    resolve_with_identifiers(parse_to_ast(input)?).map(|(workspace, _)| workspace)
+}
+
+/// Resolve an existing, self-contained syntax tree while retaining the source
+/// identities of the model elements. Editing clients need these to relate
+/// resolved view membership to the correct declaration, including multiple
+/// deployments of the same container. Use the same checks as `parse`.
+pub fn resolve_with_identifiers(
+    ast: WorkspaceNode,
+) -> Result<(Workspace, HashMap<String, ElementId>)> {
     if ast.extends.is_some()
         || ast.directives.iter().any(|directive| {
             matches!(
@@ -2816,7 +2825,7 @@ fn build_static_properties(
 }
 
 /// Build a Workspace from an AST.
-fn build_workspace(mut ast: WorkspaceNode) -> Result<Workspace> {
+fn build_workspace(mut ast: WorkspaceNode) -> Result<(Workspace, HashMap<String, ElementId>)> {
     // Step 1: Process !const directives to build constants map
     let mut constants = HashMap::new();
     for directive in &ast.directives {
@@ -3201,7 +3210,7 @@ fn build_workspace(mut ast: WorkspaceNode) -> Result<Workspace> {
         }
     }
 
-    Ok(workspace)
+    Ok((workspace, identifiers))
 }
 
 fn build_element(
