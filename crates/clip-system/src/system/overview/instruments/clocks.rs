@@ -2,8 +2,10 @@ use super::{
     Document, Fields, Focus, Rect, Sense, Ui, WorkbenchColors, fields, proportion, readings, vec2,
     visual,
 };
+use crate::system::{model::Value, overview::peripherals};
 use chrono::{NaiveTime, Timelike};
 use egui::{RichText, Vec2};
+use little_clip_core::kernel_interface::Kind;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const CALENDAR: &str = "RTC calendar snapshot (timezone unspecified)";
@@ -264,21 +266,57 @@ pub(super) fn pps(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut F
 
 const LEFT: &str = "Watchdog time left (s)";
 const TIMEOUT: &str = "Watchdog timeout (s)";
+const PRETIMEOUT: &str = "Watchdog pretimeout (s)";
 const STATE: &str = "Watchdog kernel active state";
-const TIMES: &[(&str, &str)] = &[
-    ("Time left · s", LEFT),
-    ("Timeout · s", TIMEOUT),
-    ("Pretimeout · s", "Watchdog pretimeout (s)"),
-];
+const NOWAYOUT: &str = "Watchdog nowayout";
+const POLICY: &str = "Watchdog observation policy";
+pub(super) const UNMAPPED: &str = "Legacy watchdog interface (registration unavailable)";
 
-pub(super) fn watchdog_strip(doc: &Document) -> Fields {
-    let mut cells = fields(doc, &[("Kernel state", STATE)]);
-    cells.extend(fields(doc, TIMES));
-    if cells.is_empty() && doc.title.starts_with("Legacy watchdog") {
-        cells.push((
-            "Registration unavailable",
-            "Legacy interface · unopened".into(),
-        ));
+fn watchdog_fields(
+    doc: &Document,
+    snapshot: Option<f64>,
+) -> Vec<(&'static str, String, &'static str)> {
+    if doc.title == UNMAPPED {
+        let mut cells = vec![
+            ("Kernel state", "Unknown".into(), ""),
+            ("Registration", "Unavailable".into(), POLICY),
+        ];
+        if let Kind::Character { major, minor } = doc.kind {
+            cells.push(("Device number", format!("{major}:{minor}"), ""));
+        }
+        return cells;
+    }
+    let mut cells = Vec::new();
+    if let Some(state) = doc.reading(STATE) {
+        cells.push(("Kernel state", state.into(), STATE));
+    } else if doc.selected_fact().is_none() {
+        cells.push(("Kernel state", "Unknown".into(), ""));
+    }
+    for (caption, key) in [
+        ("At observation", LEFT),
+        ("Timeout", TIMEOUT),
+        ("Pretimeout", PRETIMEOUT),
+    ] {
+        if key == LEFT && snapshot.is_none() && doc.selected_fact().is_none() {
+            continue;
+        }
+        if let Some(seconds) = doc.observed_fact(key).and_then(|f| f.unsigned_value()) {
+            let value = match (key, seconds) {
+                (LEFT, _) => format!("{seconds} s left"),
+                (PRETIMEOUT, 0) => "Disabled".into(),
+                (PRETIMEOUT, _) => format!("{seconds} s early"),
+                _ => format!("{seconds} s"),
+            };
+            cells.push((caption, value, key));
+        }
+    }
+    for (name, key) in [
+        ("Nowayout", NOWAYOUT),
+        ("Firmware", "Watchdog firmware version"),
+    ] {
+        if let Some(value) = doc.reading(key) {
+            cells.push((name, value.into(), key));
+        }
     }
     cells
 }
@@ -286,9 +324,14 @@ pub(super) fn watchdog_strip(doc: &Document) -> Fields {
 fn remaining(doc: &Document) -> Option<f64> {
     let (time, total) = doc.comparison_pair(LEFT, TIMEOUT)?;
     let state = doc.observed_fact(STATE)?;
-    if state.display_value() != "active"
+    if doc.title == UNMAPPED
+        || doc.last_error.is_some()
+        || state.display_value() != "active"
         || state.source.parent() != time.source.parent()
         || state.observed_generation != time.observed_generation
+        || state
+            .observed_generation
+            .is_some_and(|generation| generation != doc.generation)
     {
         return None;
     }
@@ -296,34 +339,111 @@ fn remaining(doc: &Document) -> Option<f64> {
     (total != 0 && time <= total).then(|| time as f64 / total as f64)
 }
 
-pub(super) fn watchdog(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
-    if doc.title.starts_with("Legacy watchdog") {
-        ui.colored_label(c.warning, "No matching kernel registration was available.");
+/// The scale is in seconds remaining, so the pretimeout is measured from zero.
+fn snapshot_bar(ui: &Ui, rect: Rect, doc: &Document, fraction: f64, c: WorkbenchColors) -> bool {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    proportion(&painter, rect, fraction, c);
+    if let Some((before, total)) = doc.comparison_pair(PRETIMEOUT, TIMEOUT)
+        && let (Some(before), Some(total)) = (before.unsigned_value(), total.unsigned_value())
+        && before > 0
+        && before < total
+    {
+        let x = rect.left() + rect.width() * (before as f32 / total as f32);
+        painter.vline(x, rect.y_range(), (3.0, c.panel));
+        painter.vline(x, rect.y_range(), (1.5, c.text_primary));
+        return true;
     }
-    readings(
-        ui,
-        doc,
-        c,
-        focus,
-        &[
-            ("Kernel active state", STATE),
-            ("Nowayout", "Watchdog nowayout"),
-            ("Firmware", "Watchdog firmware version"),
-        ],
-    );
-    readings(ui, doc, c, focus, TIMES);
-    if let Some(fraction) = remaining(doc) {
+    false
+}
+
+pub(super) fn watchdog_strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
+    let snapshot = remaining(doc);
+    let mut fields = watchdog_fields(doc, snapshot);
+    if doc.title == UNMAPPED {
+        fields.extend(
+            visual::access_readings(doc)
+                .into_iter()
+                .map(|(name, value, key)| (name, value.into(), key)),
+        );
+    }
+    peripherals::cells(ui, rect, c, fields.len(), |ui, mut cell, index| {
+        let (name, value, key) = &fields[index];
+        if *key == LEFT
+            && let Some(fraction) = snapshot
+        {
+            let (text, bar) = cell.split_top_bottom_at_y(cell.bottom() - 5.0);
+            snapshot_bar(ui, bar.shrink2(vec2(6.0, 1.0)), doc, fraction, c);
+            cell = text;
+        }
+        peripherals::pair(ui, cell, c, name, value);
+    });
+    !fields.is_empty()
+}
+
+fn timer_context(ui: &mut Ui, doc: &Document, c: WorkbenchColors, snapshot: Option<f64>) {
+    if let Some(fraction) = snapshot {
         let (bounds, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
-        proportion(ui.painter(), bounds, fraction, c);
-        ui.weak("Remaining time at the observation, relative to the configured timeout.");
+        let marked = snapshot_bar(ui, bounds, doc, fraction, c);
+        ui.weak(if marked {
+            "Snapshot from zero to timeout. The mark shows how much time remains at pretimeout."
+        } else {
+            "Time left at the last observation, from zero to the configured timeout."
+        });
+    } else if doc.reading(STATE) == Some("inactive") {
+        ui.label("The kernel reports an inactive watchdog. The hardware may still be running.");
     }
-    ui.weak("An inactive kernel state cannot confirm that the hardware has stopped. The watchdog stays unopened.");
+    if matches!(
+        doc.observed_fact(NOWAYOUT)
+            .and_then(|f| f.semantic.as_ref()),
+        Some(Value::Boolean(true))
+    ) {
+        ui.label("Nowayout prevents software from stopping this timer once it starts.");
+    }
+}
+
+pub(super) fn watchdog(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
+    if let Kind::Character { major, minor } = doc.kind
+        && let Some(registration) = doc
+            .relations
+            .iter()
+            .find(|r| r.label == "Legacy watchdog core registration")
+        && let Some(name) = registration.target.file_name()
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Legacy interface · {major}:{minor}"));
+            ui.weak("Registered as");
+            focus.link(ui, doc, &registration.target, &name.to_string_lossy());
+        });
+    }
+    let snapshot = remaining(doc);
+    let fields = watchdog_fields(doc, snapshot);
+    let readings: Vec<_> = fields
+        .iter()
+        .map(|(name, value, key)| (*name, value.as_str(), *key))
+        .collect();
+    visual::metrics(ui, c, focus, &readings);
+    if doc.title == UNMAPPED {
+        ui.colored_label(c.warning, "No matching watchdog registration was visible in sysfs. This node alone cannot establish whether a timer is running.");
+    } else {
+        timer_context(ui, doc, c, snapshot);
+    }
+    ui.separator();
+    ui.strong("Why the device stays unopened");
+    ui.label("A watchdog can reset the system if keepalives stop. Opening its device can start the timer. Files reads metadata only.");
+    if doc.observed_fact(POLICY).is_some() && ui.link("Inspection policy").clicked() {
+        focus.query = POLICY.into();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{model::Fact, retained_provenance_fixture};
+    use crate::system::{
+        model::Fact,
+        overview::testing::{full_strips, panel},
+        retained_provenance_fixture,
+    };
+    use egui_kittest::kittest::Queryable;
     use std::path::Path;
 
     #[test]
@@ -369,5 +489,87 @@ mod tests {
         doc.facts[2].source = "/first/timeout".into();
         doc.facts[0].retained = true;
         assert_eq!(remaining(&doc), None);
+    }
+
+    fn watchdog_fixture() -> Document {
+        let mut doc = retained_provenance_fixture();
+        doc.title = "Watchdog metadata (device unopened)".into();
+        doc.kind = Kind::Character {
+            major: 10,
+            minor: 130,
+        };
+        doc.path = "/fixture/watchdog".into();
+        let root = Path::new("/fixture/watchdog0");
+        let mut nowayout = Fact::text(NOWAYOUT, "Set", root.join("nowayout"));
+        nowayout.semantic = Some(Value::Boolean(true));
+        doc.facts = vec![
+            Fact::text(STATE, "active", root.join("state")),
+            Fact::counter(LEFT, 8, &root.join("timeleft"), "timer"),
+            Fact::counter(TIMEOUT, 30, &root.join("timeout"), "timer"),
+            Fact::counter(PRETIMEOUT, 4, &root.join("pretimeout"), "timer"),
+            nowayout,
+            Fact::text(POLICY, "Metadata only", root.into()),
+        ];
+        for (key, value) in [("Permissions", "0600"), ("Owner", "0:0")] {
+            let mut fact = Fact::text(key, value, doc.path.clone());
+            fact.interface = true;
+            doc.facts.push(fact);
+        }
+        doc.stamp_fact_generations();
+        doc
+    }
+
+    #[test]
+    fn watchdog_snapshot_and_policy_open_their_own_fields() {
+        let doc = watchdog_fixture();
+        for width in [254., 760.] {
+            let mut ui = panel(&doc, width);
+            ui.run();
+            ui.get_by_label_contains("Nowayout prevents software");
+            ui.get_by_label_contains("Inspect At observation · 8 s left")
+                .click();
+            ui.run();
+            assert_eq!(ui.state().query, LEFT);
+            ui.get_by_label("Inspection policy").click();
+            ui.run();
+            assert_eq!(ui.state().query, POLICY);
+        }
+    }
+
+    #[test]
+    fn only_active_watchdog_strips_draw_a_timer_and_missing_registration_keeps_permissions() {
+        let active = watchdog_fixture();
+        let mut inactive = active.clone();
+        inactive.facts[0].value = Some("inactive".into());
+        let mut missing = active.clone();
+        missing.title = UNMAPPED.into();
+        missing.facts.retain(|f| f.interface || f.label == POLICY);
+        for (doc, state) in [
+            (&active, "active"),
+            (&inactive, "inactive"),
+            (&missing, "Unknown"),
+        ] {
+            for frame in full_strips(doc, [42., 175., 760.]) {
+                let timer = frame.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == frame.colors.accent),
+                );
+                assert_eq!(timer, frame.rect.width() == 760. && state == "active");
+                if frame.rect.width() == 760. {
+                    assert!(frame.labels.iter().any(|text| text == state));
+                    assert_eq!(
+                        frame.labels.iter().any(|text| text == "8 s left"),
+                        state == "active"
+                    );
+                }
+            }
+        }
+        let mut ui = panel(&missing, 280.);
+        ui.run();
+        ui.get_by_label_contains("No matching watchdog registration");
+        assert!(ui.query_by_label_contains("inactive").is_none());
+        ui.get_by_label_contains("Inspect Permissions · 0600")
+            .click();
+        ui.run();
+        assert_eq!(ui.state().query, "Permissions");
     }
 }

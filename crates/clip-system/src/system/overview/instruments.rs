@@ -59,9 +59,9 @@ impl Instrument {
         }
         match doc.title.as_str() {
             "RTC clock metadata" | "RTC attribute" => Some(Self::Rtc),
-            "Watchdog metadata (device unopened)"
-            | "Watchdog attribute"
-            | "Legacy watchdog interface (registration unavailable)" => Some(Self::Watchdog),
+            "Watchdog metadata (device unopened)" | "Watchdog attribute" | clocks::UNMAPPED => {
+                Some(Self::Watchdog)
+            }
             "PTP clock capabilities" => Some(Self::Ptp),
             "Stored PPS observations" => Some(Self::Pps),
             "Radio block state" | "RFkill access stream (unopened)" => Some(Self::Radio),
@@ -76,6 +76,9 @@ impl Instrument {
     fn title(self, doc: &Document) -> String {
         let (label, key) = match self {
             Self::Rtc => ("RTC", "Clock identity"),
+            Self::Watchdog if doc.title == clocks::UNMAPPED => {
+                return "Legacy watchdog · unopened".into();
+            }
             Self::Watchdog => ("Watchdog", "Watchdog identity"),
             Self::Ptp => ("PTP hardware clock", "PTP clock friendly name"),
             Self::Pps => ("Stored PPS snapshots", "PPS source name"),
@@ -125,7 +128,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
         Instrument::Rtc => clocks::rtc_strip(ui, &mut rect, doc, c),
         Instrument::Ptp => clocks::ptp_strip(doc),
         Instrument::Pps => clocks::pps_strip(doc),
-        Instrument::Watchdog => clocks::watchdog_strip(doc),
+        Instrument::Watchdog => return clocks::watchdog_strip(ui, rect, doc, c),
         Instrument::Radio => return radio::strip(ui, rect, doc, c),
         Instrument::Runtime => runtime_strip(doc),
         Instrument::Profile => fields(
@@ -157,6 +160,12 @@ pub(super) fn inspector(
             Instrument::Profile => profile(ui, doc, c, focus),
         }
     });
+    if matches!(kind, Instrument::Watchdog) && doc.interface_fact("Permissions").is_some() {
+        visual::panel(ui, c, |ui| {
+            ui.strong("Access permissions");
+            visual::access(ui, doc, c, focus);
+        });
+    }
     true
 }
 
