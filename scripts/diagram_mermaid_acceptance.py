@@ -80,6 +80,36 @@ def save_exact(session, path, expected, reason):
     wait_for(lambda: path.read_bytes() == expected, reason)
 
 
+def run_example_acceptance(description, example, source, edits, started):
+    """Open one owned Mermaid fixture or create it from a blank document."""
+    args = application_arguments(
+        description, Path("target/debug/clip-file-manager"),
+        lambda parser: parser.add_argument("--starter", action="store_true"),
+    )
+    output, root = media_fixture_directory(args)
+    path = root / "example.mermaid"
+    path.write_bytes(b"" if args.starter else source)
+
+    def check(session, _):
+        session.observe("folder", [])
+        session.click(430, 265)
+        session.key("Home")
+        session.key("Return")
+        if args.starter:
+            start_example(session, "01-blank", example)
+            save_exact(session, path, source, f"{example} produces its repository fixture")
+            session.observe("started", ["Rendered", *started], timeout_seconds=45)
+            session.key("z", "ctrl")
+            save_exact(session, path, b"", "Undo restores the empty document")
+            session.observe("empty-again", ["New Mermaid"])
+        else:
+            edits(session, path)
+        session.key("Escape")
+        session.observe("folder-return", ["Folder previews"])
+
+    return run_application_acceptance(args, output, root, check, f"Mermaid {example}")
+
+
 def undo_exact(session, path, expected, reason):
     # An actual canvas click gives the shared session undo ownership rather
     # than undoing text typed into the inspector's local label field.

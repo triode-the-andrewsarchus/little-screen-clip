@@ -1,27 +1,11 @@
 #!/usr/bin/env python3
 """Exercise Sankey gestures and exact-source saves on the private Files desktop."""
-from pathlib import Path
-
 from diagram_builder_acceptance import EXAMPLES
-from diagram_mermaid_acceptance import replace_field, start_example
+from diagram_mermaid_acceptance import replace_field, run_example_acceptance
 from diagram_timing_acceptance import round_trip
 from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
-from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, run_application_acceptance,
-)
 
 ENERGY = (EXAMPLES / "energy.mermaid").read_bytes()
-
-
-def starter(session, path):
-    start_example(session, "01-blank", "Energy flows")
-    save_exact(session, path, ENERGY, "Energy flows produces the repository example")
-    # The native Sankey render exposes the Notes control after replacing
-    # the starter gallery's previous preview.
-    session.observe("started", ["Rendered", "Inverter", "Balanced", "Notes"])
-    session.key("z", "ctrl")
-    save_exact(session, path, b"", "Undo starter restores an empty file")
-    session.observe("empty-again", ["Mermaid"])
 
 
 def balance(session, path):
@@ -99,26 +83,8 @@ def flows(session, path):
     balance(session, path)
 
 
-def main():
-    args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--starter", action="store_true"),
-    )
-    output, root = media_fixture_directory(args)
-    path = root / "transfer.mermaid"
-    path.write_bytes(b"" if args.starter else ENERGY)
-
-    def exercise(session, _):
-        session.observe("folder", [])
-        session.click(430, 265)
-        session.key("Home")
-        session.key("Return")
-        (starter if args.starter else flows)(session, path)
-        session.key("Escape")
-        session.observe("folder-return", ["Folder previews"])
-
-    return run_application_acceptance(args, output, root, exercise, "Mermaid Sankey flows")
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # The Sankey render exposes Notes after replacing the gallery preview.
+    raise SystemExit(run_example_acceptance(
+        __doc__, "Energy flows", ENERGY, flows, ["Inverter", "Balanced", "Notes"],
+    ))

@@ -1,0 +1,15 @@
+radar-beta
+    title Travel cameras
+    axis image["Image quality"], travel["Portability"], battery["Battery"]
+    axis focus["Autofocus"], video["Video"], price["Value"]
+
+    %% Scores out of ten, from the top clockwise
+    curve compact["Compact"] {7, 9, 6, 7, 5, 8}
+    curve mirror["Mirrorless"] {
+        price: 5, video: 9, focus: 9,
+        battery: 8, travel: 5, image: 9
+    }
+
+    min 0, max 10, ticks 5
+    graticule polygon
+    showLegend true
