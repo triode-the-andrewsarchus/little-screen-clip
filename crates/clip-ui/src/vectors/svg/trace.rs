@@ -10,7 +10,8 @@ use usvg::tiny_skia_path::PathSegment;
 #[derive(Default)]
 pub struct Trace {
     pub strokes: Vec<Vec<Pos2>>,
-    fills: Vec<Rect>,
+    /// Bounds of filled parts in the same units as the stroke center lines.
+    pub fills: Vec<Rect>,
 }
 
 impl Trace {
@@ -25,6 +26,31 @@ impl Trace {
         for path in &self.strokes {
             let points = path.iter().copied().map(&screen).collect();
             paint.add(egui::Shape::line(points, ink));
+        }
+    }
+
+    /// Keep a caption painted by the renderer legible even when an
+    /// underlying path runs straight through it. The gap is in screen space.
+    pub fn highlight_avoiding(
+        &self,
+        paint: &egui::Painter,
+        stroke: egui::Stroke,
+        screen: impl Fn(Pos2) -> Pos2,
+        caption: Option<Rect>,
+    ) {
+        let rect = paint.clip_rect();
+        let Some(avoid) = caption.filter(|r| r.intersects(rect)) else {
+            self.highlight(paint, stroke, screen);
+            return;
+        };
+        let (above, rest) = rect.split_top_bottom_at_y(avoid.top());
+        let (middle, below) = rest.split_top_bottom_at_y(avoid.bottom());
+        let (left, rest) = middle.split_left_right_at_x(avoid.left());
+        let right = rest.split_left_right_at_x(avoid.right()).1;
+        for clip in [above, below, left, right] {
+            if clip.is_positive() {
+                self.highlight(&paint.with_clip_rect(clip), stroke, &screen);
+            }
         }
     }
 
@@ -160,6 +186,27 @@ impl Trace {
 mod tests {
     use super::*;
     use crate::vectors::svg::Geometry;
+    #[test]
+    fn highlights_preserve_a_native_caption_and_both_visible_ends() {
+        let mut trace = Trace::default();
+        trace.strokes.push(vec![pos2(10., 40.), pos2(100., 40.)]);
+        let gap = Rect::from_min_max(pos2(30., 30.), pos2(80., 50.));
+        let ctx = egui::Context::default();
+        let output = crate::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            let pen = egui::Stroke::new(2., egui::Color32::BLUE);
+            trace.highlight_avoiding(&ctx.debug_painter(), pen, |pt| pt, Some(gap));
+        });
+        let visible = |point| {
+            output.shapes.iter().any(|item| {
+                matches!(item.shape, egui::Shape::Path(_)) && item.clip_rect.contains(point)
+            })
+        };
+        assert!(!visible(gap.center()));
+        for end in &trace.strokes[0] {
+            assert!(visible(*end));
+        }
+    }
+
     #[test]
     fn curves_and_zero_height_lines_use_their_transformed_strokes() {
         let tree=usvg::Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><g transform="translate(10 20) scale(2)"><g id="item-curve"><path fill="none" stroke="red" d="M0 0C0 40 40 40 40 0"/></g><g id="item-line"><path fill="none" stroke="blue" d="M0 0h40"/></g></g></svg>"#,&Default::default()).unwrap();

@@ -65,21 +65,7 @@ impl<'a> Part<'a> {
             && !line.strokes.is_empty()
         {
             let project = |p: Pos2| camera.screen([p.x.into(), p.y.into()], rect);
-            if let Some(avoid) = caption {
-                // The label already exists in the native artwork. Leave it
-                // untouched, even when the underlying curve goes through it.
-                let (above, rest) = rect.split_top_bottom_at_y(avoid.top());
-                let (middle, below) = rest.split_top_bottom_at_y(avoid.bottom());
-                let (left, rest) = middle.split_left_right_at_x(avoid.left());
-                let right = rest.split_left_right_at_x(avoid.right()).1;
-                for clip in [above, below, left, right] {
-                    if clip.is_positive() {
-                        line.highlight(&paint.with_clip_rect(clip), stroke, project);
-                    }
-                }
-            } else {
-                line.highlight(paint, stroke, project);
-            }
+            line.highlight_avoiding(paint, stroke, project, caption);
             return;
         }
         let screen = camera.screen_rect(self.bounds, rect);
