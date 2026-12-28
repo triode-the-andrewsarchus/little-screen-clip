@@ -136,6 +136,9 @@ impl Blocks {
 }
 
 impl Surface for Blocks {
+    fn owns_escape(&self) -> bool {
+        self.tools.connect || self.tools.adding.is_some() || self.tools.form.is_some()
+    }
     fn cancel(&mut self) {
         self.tools.clear();
     }

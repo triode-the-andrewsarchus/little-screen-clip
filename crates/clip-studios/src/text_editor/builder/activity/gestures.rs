@@ -204,6 +204,7 @@ impl Activity {
             return self.release(s, view, pt);
         }
         if response.has_focus() {
+            drawing::lock_arrows(ui, response.id);
             return self.keys(ui, s, view);
         }
         None

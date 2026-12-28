@@ -22,7 +22,7 @@ You can also drag **Block**, **Group** or **Gap** from the toolbar, or choose **
 
 Drag the round handle on the right of a block to another block, or choose **Connect** and click the endpoints in order. Select a line to add a label, change its style, reverse it or remove it. Keep labels short on links between adjacent cells. An extra gap makes room for a longer label.
 
-Click the canvas to use the keyboard. Arrow keys select nearby siblings. Alt with an arrow moves a block. Shift with Left or Right changes its span. Press Insert to add, Enter or F2 to edit, Ctrl+D to duplicate a block, Ctrl+G to group it and Delete to remove it. For a keyboard connection, press C, select a destination with the arrow keys and press Enter. Press Escape to cancel a tool.
+Click the canvas to use the keyboard. Arrow keys select nearby siblings. Alt with an arrow moves a block. Shift with Left or Right changes its span. Press Insert to add, Enter or F2 to edit, Ctrl+D to duplicate a block, Ctrl+G to group it and Delete to remove it. For a keyboard connection, press C, select a destination with the arrow keys and press Enter. Press Escape to cancel a tool or close a form without applying its changes.
 
 Drag the background to pan, scroll to zoom and use **Fit** to see the whole grid. Select an entry in **Outline** to bring it into view. **Line** opens the corresponding declaration in **Source**.
 

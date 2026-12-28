@@ -273,6 +273,7 @@ impl Blocks {
             return self.drop_at(pt);
         }
         if response.has_focus() {
+            drawing::lock_arrows(ui, response.id);
             return self.keys(ui, s);
         }
         None

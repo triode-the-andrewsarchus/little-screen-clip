@@ -270,6 +270,9 @@ impl Activity {
 }
 
 impl Surface for Activity {
+    fn owns_escape(&self) -> bool {
+        self.tools.place.is_some() || self.tools.popup.is_some() || self.tools.confirm
+    }
     fn cancel(&mut self) {
         self.tools.place = None;
         self.tools.drag = None;

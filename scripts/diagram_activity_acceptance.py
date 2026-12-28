@@ -51,6 +51,16 @@ def exercise(session, root):
     session.key("Return")
     ready(session, "activity", ["Open request", "Request review", "Return diagnostics"])
 
+    session.click(*OPEN_REQUEST)
+    session.key("Down")
+    session.key("Up")
+    session.key("F2")
+    session.observe("keyboard-edit", ["Edit step", "Open request"])
+    private.run_checked(["wtype", "-d", "20", "Discard me"], env=session.env)
+    session.key("Escape")
+    ready(session, "dismissed", ["Open request", "All steps"])
+    save_exact(session, path, SOURCE, "canceling a draft leaves the diagram open and unedited")
+
     with held_drag(session, OPEN_REQUEST, NO_PATH):
         session.observe("move-preview", ["All steps"], preserve_pointer=True)
     moved = SOURCE.replace(b":Open request;\n", b"").replace(

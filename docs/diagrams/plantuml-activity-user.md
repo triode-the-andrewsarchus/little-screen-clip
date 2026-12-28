@@ -6,7 +6,7 @@ Open [Review a change](../examples/diagrams/activity.puml) in Files and select *
 
 Click the arrow above **Checks pass?**. Type a new action name and press Enter. PlantUML supplies the connecting arrows. **Undo** removes that edit.
 
-To choose the tool first, drag **Action**, **Decision**, **Fork** or **While** onto a highlighted plus. You can also click the tool, then click a plus. Press Escape to cancel. **More** includes a switch, split, group, repeat loop and start or end symbols. A stop can only go at the end of a path.
+To choose the tool first, drag **Action**, **Decision**, **Fork** or **While** onto a highlighted plus. You can also click the tool, then click a plus. Press Escape to cancel placement or discard an open step form. **More** includes a switch, split, group, repeat loop and start or end symbols. A stop can only go at the end of a path.
 
 When creating a block, enter the condition or name and any initial actions. For example, drag **Decision** between **Request review** and **Merge change**. Enter `Approved?`, `Publish` and `Request changes`. The two paths and both actions are a single edit. Leave either action blank to fill its path later from the plus.
 
