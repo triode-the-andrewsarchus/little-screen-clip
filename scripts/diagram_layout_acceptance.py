@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Exercise XML diagram editors in private Files at 1280 × 800.
 
-Choose --example drawio, bpmn or umlet and one appearance per fresh output
+Choose --example drawio, bpmn, umlet or umlet-dense and one appearance per fresh output
 directory. The tests use scratch files, the private pointer and native workers.
 Each accepted gesture is followed by a guarded Save and byte-exact Undo.
 """
+from copy import deepcopy
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from diagram_builder_acceptance import EXAMPLES
 from diagram_history_acceptance import saved
+from diagram_mermaid_acceptance import replace_field
 from diagram_requirements_acceptance import enter, native_tile
 from diagram_wireviz_wiring_acceptance import held_drag, save_exact
 from file_manager_acceptance import (
@@ -17,7 +19,7 @@ from file_manager_acceptance import (
 )
 
 
-def ready(session, name):
+def ready(session, name, *, monochrome=False):
     """Wait for the native drawing, including the slower UMLet companion."""
     initial = None if name == "canvas" else native_tile(session.output / "canvas.png")
 
@@ -28,7 +30,10 @@ def ready(session, name):
             return initial.tobytes() == image.tobytes()
         colors = image.getcolors(image.width * image.height)
         paper = sum(n for n, rgb in colors if min(rgb) > 245)
-        marks = sum(n for n, rgb in colors if max(rgb) - min(rgb) > 27)
+        if monochrome:
+            marks = sum(n for n, rgb in colors if max(rgb) < 180)
+        else:
+            marks = sum(n for n, rgb in colors if max(rgb) - min(rgb) > 27)
         return paper > 20000 and marks > 1500
 
     wait_for(rendered, f"{name} native XML diagram", timeout_seconds=35)
@@ -125,10 +130,43 @@ def umlet(session, path, original):
     undo(session, path, original, "composition")
 
 
+def class_grid(template):
+    """Scale the same class to an editable page whose outlined labels exceed 2 MiB."""
+    book = ET.fromstring(template)
+    example = book.find("element[id='UMLClass']")
+    assert example is not None
+    for old in book.findall("element"):
+        book.remove(old)
+    for index in range(80):
+        item = deepcopy(example)
+        row, column = divmod(index, 8)
+        item.find("coordinates/x").text = str(30 + 200 * column)
+        item.find("coordinates/y").text = str(40 + 140 * row)
+        label = item.find("panel_attributes")
+        label.text = label.text.replace("FileSource", f"FileSource{index + 1}")
+        book.append(item)
+    return ET.tostring(book, encoding="utf-8", xml_declaration=True)
+
+
+def dense_umlet(session, path, original):
+    session.click(1075, 503)
+    session.observe("note", ["raster preview", "vector budget"])
+    session.click(1075, 503)
+    session.click(955, 242)
+    enter(session, "FileSource80")
+    session.observe("last-class", ["FileSource80", "Apply", "Method"])
+    replace_field(session, 919, 242, "Catalog")
+    session.click(1050, 242)
+    expected = original.replace(b"FileSource80", b"Catalog")
+    saved(session, path, "renamed", expected, ["Catalog"])
+    undo(session, path, original, "renamed")
+
+
 CASES = {
     "drawio": ("release.drawio", drawio),
     "bpmn": ("dispatch.bpmn", bpmn),
     "umlet": ("umlet/class-relations.uxf", umlet),
+    "umlet-dense": ("umlet/class-relations.uxf", dense_umlet),
 }
 
 
@@ -139,6 +177,8 @@ def main():
     out, root = media_fixture_directory(args)
     relative, test = CASES[args.example]
     source = (EXAMPLES / relative).read_bytes()
+    if test is dense_umlet:
+        source = class_grid(source)
     path = root / Path(relative).name
     path.write_bytes(source)
 
@@ -151,7 +191,7 @@ def main():
             ("inspector-ocr.png", (833, 183, 1180, 474)),
             ("native-header-ocr.png", (832, 476, 1050, 520)),
         ]
-        ready(session, "canvas")
+        ready(session, "canvas", monochrome=test is dense_umlet)
         test(session, path, source)
 
     return run_application_acceptance(args, out, root, exercise, f"XML layout {args.example}")
