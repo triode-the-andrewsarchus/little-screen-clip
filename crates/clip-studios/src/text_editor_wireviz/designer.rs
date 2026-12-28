@@ -13,6 +13,17 @@ use egui::{Pos2, RichText, ScrollArea, Ui, pos2, vec2};
 mod board;
 mod library;
 mod sheets;
+
+/// The same band order is used on the board and in the wiring report.
+fn swatch(p: &egui::Painter, rect: Rect, bands: &[[u8; 3]], rim: Color32) {
+    let h = rect.height() / bands.len().max(1) as f32;
+    for (i, &[r, g, b]) in bands.iter().enumerate() {
+        let band = Rect::from_min_size(rect.min + vec2(0., i as f32 * h), vec2(rect.width(), h));
+        p.rect_filled(band, 0., Color32::from_rgb(r, g, b));
+    }
+    p.rect_stroke(rect, 1., (1., rim), egui::StrokeKind::Outside);
+}
+
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Tab {
     #[default]
@@ -46,7 +57,8 @@ pub(super) struct Designer {
     placing: Option<library::Placement>,
     draft: Option<(String, Item)>,
     probe: usize,
-    filter: String,
+    pub(super) after_test: Option<usize>,
+    sheet: sheets::Sheet,
     picking: Option<Endpoint>,
     batch: usize,
     show_labels: bool,
@@ -62,14 +74,26 @@ impl Designer {
         self.picking = None;
         self.confirm_remove = false;
     }
-    pub(super) fn changed(&mut self) {
+    fn changed(&mut self) {
         self.cancel();
         self.draft = None;
+        self.sheet.invalidate();
     }
+    // Undo and redo of a test result should keep the pair under review.
+    // Positional indices cannot carry over to a different circuit.
+    pub(super) fn refresh_report(&mut self, before: Option<&Model>, after: &Model) {
+        self.changed();
+        if before.is_none_or(|previous| previous.report.revision != after.report.revision) {
+            self.probe = 0;
+            self.sheet = Default::default();
+            self.after_test = None;
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         self.changed();
         self.library.designator.clear();
-        self.probe = 0;
+        self.after_test = None;
         self.whole = false;
         self.folded.clear();
         self.camera.fitted = false;
@@ -140,7 +164,7 @@ impl WireEditor {
         });
         if self.designer.tab != old {
             self.designer.cancel();
-            self.designer.filter.clear();
+            self.designer.sheet = Default::default();
             self.drag = None;
             if self.designer.tab == Test
                 && let Some(e) = self.selected
@@ -209,6 +233,8 @@ impl WireEditor {
     fn pick(&mut self, e: Endpoint) {
         if self.selected != Some(e) {
             self.designer.draft = None;
+            self.designer.picking = None;
+            self.designer.batch = 1;
             self.designer.confirm_remove = false;
         }
         self.select(Some(e));
@@ -225,6 +251,13 @@ impl WireEditor {
         let Some(m) = &self.model else {
             return;
         };
+        if let Some(i) = self.designer.after_test.take()
+            && let Some(&(pin, _)) = m.report.probes.get(i)
+        {
+            self.designer.probe = i;
+            self.pick(pin);
+            return;
+        }
         if let Some(Change::Place { name, .. }) = self.request.as_ref().map(|r| &r.edit)
             && let Some(b) = m.drawing.blocks.iter().find(|b| b.name == *name)
         {

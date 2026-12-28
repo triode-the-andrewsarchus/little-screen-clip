@@ -147,13 +147,14 @@ impl WireEditor {
             match result {
                 Ok(Ok(update)) => {
                     self.source = Some(update.source.clone());
+                    self.designer
+                        .refresh_report(self.model.as_deref(), &update.model);
                     self.model = Some(update.model);
                     self.model_stale = false;
                     self.parse_error = None;
                     if update.publish {
                         self.edit_error = None;
                     }
-                    self.designer.changed();
                     self.restore_selection();
                     self.request = None;
                     ctx.request_repaint();
@@ -177,6 +178,7 @@ impl WireEditor {
     fn fail(&mut self, error: String) -> Option<GraphicalUpdate> {
         let accepted = self.request.take().is_some();
         if accepted {
+            self.designer.after_test = None;
             self.edit_error = Some(error);
         } else {
             self.model_stale = false;

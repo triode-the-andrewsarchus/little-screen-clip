@@ -58,7 +58,8 @@ impl Item {
             ..Default::default()
         }
     }
-    pub(crate) fn description(&self, c: &Connector) -> String {
+    /// Description used to group this housing in the materials report.
+    pub fn description(&self, c: &Connector) -> String {
         if self.splice {
             return "Splice".into();
         }

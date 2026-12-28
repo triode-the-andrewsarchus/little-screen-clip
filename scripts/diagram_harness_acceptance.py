@@ -129,6 +129,32 @@ def library(session, path):
     straight_runs(session, "27-restored")
 
 
+def reports(session, path):
+    # Sort the Signals, then search across the Signal and Terminations cells.
+    session.click(197, 196)
+    session.click(363, 320)
+    session.key("f", "ctrl")
+    private.run_checked(["wtype", "-d", "22", "cold J2"], env=session.env)
+    session.observe("28-filtered", ["Cold", "Terminations"])
+    session.click(550, 360)
+    session.observe("29-wire", ["Wire label", "Disconnect", "Cold"])
+
+    # Wire 2 is connected to pin 3. Sort the tests after recording so this
+    # failing pair moves to the top, then check that Undo keeps it selected.
+    session.click(529, 196)
+    session.observe("30-checklist", ["Probe", "Cold", "Pending"])
+    session.click(324, 301)
+    data, body = project(session, path)
+    assert body == SOURCE and data["results"] == {"2": "Fail"}
+    session.observe("31-recorded", ["failed", "Isolation"])
+    session.click(1100, 382)
+    session.click(701, 425)
+    session.observe("32-sorted", ["Cold", "Continuity", "Fail"])
+    session.key("z", "ctrl")
+    save_exact(session, path, SOURCE, "probe undo leaves all source bytes intact")
+    session.observe("33-test-restored", ["Cold", "Pending"])
+
+
 def exercise(session, root):
     path = root / NAME
     open_fixture(session, NAME, "01")
@@ -149,6 +175,7 @@ def exercise(session, root):
     moving(session, path)
     housing(session, path)
     library(session, path)
+    reports(session, path)
 
 
 def main():

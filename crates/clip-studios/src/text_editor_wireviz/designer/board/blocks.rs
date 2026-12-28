@@ -2,6 +2,7 @@
 //! At overview scale keep the designator readable and hide fine print first.
 use super::*;
 use clip_harness::layout::Port;
+use clip_ui::ui_ext::fitted_line as label;
 
 impl Board<'_> {
     pub(super) fn block(&self, ui: &Ui, m: &Model, i: usize, b: &Block) {
@@ -39,6 +40,7 @@ impl Board<'_> {
         if b.folded {
             let row = Rect::from_min_max(head.left_bottom(), rect.max);
             label(
+                egui::Align2::LEFT_CENTER,
                 &p,
                 row.shrink2(vec2(10. * scale, 0.)),
                 "Bundled",
@@ -60,7 +62,14 @@ impl Board<'_> {
         let s = self.camera.scale as f32;
         let fg = self.visual.strong_text_color();
         if s < 0.42 {
-            label(p, head.shrink(2.), &b.name, 10., fg);
+            label(
+                egui::Align2::LEFT_CENTER,
+                p,
+                head.shrink(2.),
+                &b.name,
+                10.,
+                fg,
+            );
             return;
         }
         let icon =
@@ -75,12 +84,20 @@ impl Board<'_> {
         let title = head.min + vec2(51., 3.) * s;
         let center = pos2(head.right() - 6. * s, head.center().y + 1. * s);
         let top = Rect::from_min_max(title, center);
-        label(p, top, &b.name, (s * 16.).max(10.), fg);
+        label(
+            egui::Align2::LEFT_CENTER,
+            p,
+            top,
+            &b.name,
+            (s * 16.).max(10.),
+            fg,
+        );
         let caption = Rect::from_min_max(
             pos2(title.x, center.y),
             pos2(center.x, head.bottom() - 3. * s),
         );
         label(
+            egui::Align2::LEFT_CENTER,
             p,
             caption,
             &b.subtitle,
@@ -192,17 +209,7 @@ impl Board<'_> {
         } else {
             let width = 7. * s;
             let rect = Rect::from_center_size(origin + vec2(14. * s, 0.), vec2(width, 16. * s));
-            for (i, band) in port.bands.iter().enumerate() {
-                let h = rect.height() / port.bands.len() as f32;
-                let r = Rect::from_min_size(rect.min + vec2(0., i as f32 * h), vec2(width, h));
-                p.rect_filled(r, 0., rgb(*band));
-            }
-            p.rect_stroke(
-                rect,
-                1.,
-                (1., self.outline(rgb(port.bands[0]))),
-                StrokeKind::Outside,
-            );
+            swatch(p, rect, &port.bands, self.outline(rgb(port.bands[0])));
             24.
         };
         let x = origin.x + offset * s;
@@ -214,9 +221,17 @@ impl Board<'_> {
         } else {
             x + key_width
         };
-        label(p, cell(x, end), &port.id, (s * 12.5).max(9.), ink);
+        label(
+            egui::Align2::LEFT_CENTER,
+            p,
+            cell(x, end),
+            &port.id,
+            (s * 12.5).max(9.),
+            ink,
+        );
         if !port.label.is_empty() {
             label(
+                egui::Align2::LEFT_CENTER,
                 p,
                 cell(end + 2. * s, right),
                 &port.label,
@@ -225,20 +240,4 @@ impl Board<'_> {
             );
         }
     }
-}
-
-fn label(p: &Painter, rect: Rect, value: &str, size: f32, color: Color32) {
-    if rect.width() < 5. || value.is_empty() {
-        return;
-    }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        value.chars().take(96).collect(),
-        FontId::proportional(size.clamp(7., 60.)),
-        color,
-    );
-    job.wrap.max_width = rect.width();
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let g = p.layout_job(job);
-    p.galley(rect.left_center() - vec2(0., g.size().y * 0.5), g, color);
 }

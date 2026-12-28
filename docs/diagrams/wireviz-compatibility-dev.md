@@ -246,4 +246,13 @@ The part library indexes contact names, profiles and products for both ends. Dra
 
 Continuity uses connected components of actual electrical links, including loops and splice terminals. Mating annotations do not establish continuity. One probe pair per non-root pin spans each net. Isolation uses one representative per pair of nets up to 64 nets and adjacent samples beyond that. The recorded revision tracks circuit and material changes independently of canvas movement. The test runner never accesses hardware.
 
+Both hosts display the worker-built tables through the workspace’s
+`egui_extras` table. Filtering and stable natural sorting produce a list
+of report indices. Clicks, traces, probe results and row jumps resolve
+through those indices. CSV export still iterates the original table.
+The cached order is invalidated on model publication. A changed circuit
+revision also discards the previous probe selection. Results advance to
+the next pending pair after the source transaction succeeds. A failed
+edit clears the deferred advance.
+
 The project tests use the four guide circuits, round-trip the quick cable presets, check route geometry and regenerate all export formats. Run `cargo test -p clip-harness`, the WireViz tests in core and studios, and the pinout tests in Workbench. The private Wayland wiring acceptance script covers the original explorer and its file transactions.
