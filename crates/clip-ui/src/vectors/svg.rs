@@ -2,6 +2,7 @@
 mod cutouts;
 mod trace;
 use super::{Canvas, OpenGl, femtovg as vg};
+use egui::{Pos2, Rect};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -52,6 +53,23 @@ pub struct Changes {
 impl Changes {
     fn is_empty(&self) -> bool {
         self.transforms.is_empty() && self.translations.is_empty() && self.replacements.is_empty()
+    }
+
+    /// Map the visible paper back to the document for the whole pass. A
+    /// motion may move any descendant outside its canonical group bounds.
+    fn viewport(&self, clip: Rect, image: Rect, size: egui::Vec2) -> Option<usvg::Rect> {
+        if !self.is_empty() || !image.is_positive() {
+            return None;
+        }
+        let projected =
+            egui::emath::RectTransform::from_to(image, Rect::from_min_size(Pos2::ZERO, size))
+                .transform_rect(clip.expand(2.0));
+        usvg::Rect::from_ltrb(
+            projected.left(),
+            projected.top(),
+            projected.right(),
+            projected.bottom(),
+        )
     }
 
     fn static_layer_bounds(&self, group: &usvg::Group) -> Option<usvg::Rect> {
@@ -243,6 +261,7 @@ impl Scene {
         }
         let ctx = ui.ctx().clone();
         let scene = self.clone();
+        let viewport = motion.viewport(rect.intersect(ui.clip_rect()), image_rect, scene.size());
         super::paint_with(ui, rect, move |canvas, scenes| {
             let cached = scenes
                 .entry(scene.id)
@@ -259,6 +278,7 @@ impl Scene {
                     group: scene.tree.root(),
                     scene: &scene,
                     motion: &motion,
+                    viewport,
                     alpha: 1.0,
                 },
             );
@@ -546,6 +566,7 @@ struct PaintLayer<'a> {
     group: &'a usvg::Group,
     scene: &'a Scene,
     motion: &'a Changes,
+    viewport: Option<usvg::Rect>,
     alpha: f32,
 }
 
@@ -607,8 +628,17 @@ impl Cached {
             group,
             scene,
             motion,
+            viewport,
             alpha,
         } = paint;
+        // A scissor completely outside the view has no backing store.
+        // Skip it before calling begin_layer, which also returns false
+        // for genuine allocation failures that need the raster fallback.
+        if let (Some(clip), Some(bounds)) = (viewport, group.abs_layer_bounding_box())
+            && clip.intersect(&bounds.to_rect()).is_none()
+        {
+            return Ok(());
+        }
         canvas.save();
         self.group_geometry(canvas, group, scene, motion);
         let has_replacement = motion.replacements.contains_key(group.id());
@@ -702,6 +732,8 @@ impl Cached {
                 self.children(
                     canvas,
                     PaintLayer {
+                        // The translated shadow has its own coordinate space.
+                        viewport: None,
                         alpha: 1.0,
                         ..paint
                     },
@@ -742,6 +774,7 @@ impl Cached {
                 group: replacement.scene.tree.root(),
                 scene: &replacement.scene,
                 motion: &Changes::default(),
+                viewport: None,
                 alpha,
             },
         )
@@ -1070,6 +1103,27 @@ mod tests {
         .unwrap();
         let disjoint_scene = Scene::new(disjoint, HashMap::new()).unwrap();
         assert_eq!(disjoint_scene.foldable_opacity.len(), 1);
+    }
+
+    #[test]
+    fn zoomed_layers_outside_the_visible_paper_are_skipped_until_panned_back() {
+        let mut motion = Changes::default();
+        let paper = Rect::from_min_size(egui::pos2(-700., -400.), egui::vec2(1800., 1000.));
+        let clip = Rect::from_min_size(egui::pos2(100., 100.), egui::vec2(300., 240.));
+        let size = egui::vec2(900., 500.);
+        let shadow = usvg::Rect::from_xywh(90., 300., 60., 60.).unwrap();
+        let visible = motion.viewport(clip, paper, size).unwrap();
+        assert!(visible.intersect(&shadow).is_none());
+        let panned = paper.translate(egui::vec2(630., 0.));
+        assert!(
+            motion
+                .viewport(clip, panned, size)
+                .unwrap()
+                .intersect(&shadow)
+                .is_some()
+        );
+        motion.translations.insert("child".into(), [320., 0.]);
+        assert!(motion.viewport(clip, paper, size).is_none());
     }
 
     #[test]
