@@ -793,7 +793,7 @@ mod tests {
 mod overview_tests {
     use super::*;
     use crate::system::{overview, retained_provenance_fixture};
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {
@@ -889,6 +889,14 @@ mod overview_tests {
                     }
                 }
                 if path == block::IO {
+                    use egui::accesskit::Toggled;
+                    let throughput = h.get_by_label("Throughput");
+                    assert!(throughput.accesskit_node().is_disabled());
+                    assert_eq!(throughput.accesskit_node().toggled(), Some(Toggled::False));
+                    assert_eq!(
+                        h.get_by_label("Counter totals").accesskit_node().toggled(),
+                        Some(Toggled::True)
+                    );
                     assert!(
                         h.get_by_label("sda1 · 8:1").rect().top()
                             < h.get_by_label("sda · 8:0").rect().top()

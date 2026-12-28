@@ -106,13 +106,29 @@ pub(super) fn inspector(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: 
             .unwrap_or((false, true));
         let available = measure(doc);
         let capacity = available == Measure::Capacity;
+        // The first reading has totals only. Preserve the preferred view across gaps.
+        let mut mode = if !capacity && totals {
+            Measure::Totals
+        } else {
+            available
+        };
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} device rows", rows.len()));
             if !capacity {
                 ui.add_enabled_ui(available == Measure::Rates, |ui| {
-                    ui.selectable_value(&mut totals, false, "Throughput");
+                    if ui
+                        .selectable_value(&mut mode, Measure::Rates, "Throughput")
+                        .clicked()
+                    {
+                        totals = false;
+                    }
                 });
-                ui.selectable_value(&mut totals, true, "Counter totals");
+                if ui
+                    .selectable_value(&mut mode, Measure::Totals, "Counter totals")
+                    .clicked()
+                {
+                    totals = true;
+                }
             }
             ui.checkbox(
                 &mut ranked,
@@ -129,11 +145,6 @@ pub(super) fn inspector(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: 
             });
         });
         ui.data_mut(|d| d.insert_temp(id, (totals, ranked)));
-        let mode = if !capacity && totals {
-            Measure::Totals
-        } else {
-            available
-        };
         let leaders = highlights(doc, mode);
         let readings: Vec<_> = leaders
             .iter()
