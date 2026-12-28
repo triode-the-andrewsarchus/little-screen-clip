@@ -435,6 +435,12 @@ pub(super) fn interface_title(kind: Kind, directory: bool) -> String {
 }
 
 pub fn interface(path: &Path) -> Result<Document, String> {
+    interface_with_report_pin(path).map(|(document, _)| document)
+}
+
+pub(super) fn interface_with_report_pin(
+    path: &Path,
+) -> Result<(Document, Option<std::fs::File>), String> {
     let pinned = kernel_interface::pin(path, true).map_err(|e| e.to_string())?;
     let kind = kernel_interface::classify_handle(&pinned).map_err(|e| e.to_string())?;
     let stat = pinned.metadata().map_err(|e| e.to_string())?;
@@ -485,13 +491,11 @@ pub fn interface(path: &Path) -> Result<Document, String> {
     describe_interface(&mut document, &stat, context.err());
     if namespace_handle {
         describe_namespace(&mut document, &descriptor_name, stat.ino());
-        return Ok(document);
+    } else if kind != Kind::Content {
+        discover_interface_relationships(&mut document);
     }
-    if kind == Kind::Content {
-        return Ok(document);
-    }
-    discover_interface_relationships(&mut document);
-    Ok(document)
+    let report_pin = super::proc_reports::report(&document).map(|_| pinned);
+    Ok((document, report_pin))
 }
 
 fn describe_interface(

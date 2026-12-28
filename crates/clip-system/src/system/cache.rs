@@ -30,6 +30,10 @@ impl RefreshPolicy {
 #[derive(Clone)]
 struct Snapshot {
     document: Arc<Document>,
+    // procfs may recreate an evicted report inode with a new ctime. Keep the
+    // admission O_PATH descriptor alive with the cached reading so refreshes
+    // do not lose the baseline or chart. Never reuse it to read a payload.
+    _report_pin: Option<Arc<std::fs::File>>,
     received: Instant,
     policy: RefreshPolicy,
 }
@@ -53,10 +57,10 @@ pub fn collect_for(
 pub fn preview(path: &Path, token: &AtomicBool) -> Result<Arc<Document>, String> {
     observe(path, token, RefreshPolicy::Row)
 }
-fn request_key(path: &Path) -> Result<(Key, Document), String> {
-    let interface = super::worker::interface(path)?;
+fn request_key(path: &Path) -> Result<(Key, Document, Option<std::fs::File>), String> {
+    let (interface, pin) = super::worker::interface_with_report_pin(path)?;
     let key = Key::for_document(&interface);
-    Ok((key, interface))
+    Ok((key, interface, pin))
 }
 /// A rich object title applies across aliases. Preserve access-specific
 /// names (for example CPUID) and never borrow a generic node's name or number.
@@ -248,7 +252,7 @@ fn observe_with(
     policy: RefreshPolicy,
     collector: impl FnOnce(&Path, &AtomicBool, Option<&Document>) -> Result<Document, String>,
 ) -> Result<Arc<Document>, String> {
-    let (key, interface) = request_key(path)?;
+    let (key, interface, report_pin) = request_key(path)?;
     let caller = super::worker::pin_caller_proc(path, &interface)?;
     let fingerprint = observation_identity(&interface).to_vec();
     let entered = Instant::now();
@@ -312,12 +316,12 @@ fn observe_with(
             previous.and_then(|old| {
                 request_key(path)
                     .ok()
-                    .and_then(|(_, current)| retained_failure(current, old, &error))
+                    .and_then(|(_, current, _)| retained_failure(current, old, &error))
             })
         };
         retained.ok_or(error)
     });
-    let observation = finish(key, policy, token, result)?;
+    let observation = finish(key, policy, token, report_pin, result)?;
     Ok(compose(interface, &observation))
 }
 
@@ -344,6 +348,7 @@ fn finish(
     key: Key,
     policy: RefreshPolicy,
     token: &AtomicBool,
+    report_pin: Option<std::fs::File>,
     result: Result<Arc<Document>, String>,
 ) -> Result<Arc<Document>, String> {
     let (lock, changed) = &*STATE;
@@ -359,6 +364,7 @@ fn finish(
             key,
             Snapshot {
                 document: document.clone(),
+                _report_pin: report_pin.map(Arc::new),
                 received: Instant::now(),
                 policy,
             },
@@ -384,6 +390,49 @@ mod tests {
     use crate::system::{Relation, identity::Namespace, model::Fact};
     use little_clip_core::kernel_interface::{Filesystem, Kind};
     use std::path::PathBuf;
+
+    #[test]
+    fn only_named_reports_keep_a_metadata_pin_until_snapshot_eviction() {
+        use rustix::fs::{OFlags, fcntl_getfl};
+
+        for path in [
+            "/proc",
+            "/proc/self/status",
+            "/proc/sys/kernel/hostname",
+            "/sys",
+        ] {
+            assert!(request_key(Path::new(path)).unwrap().2.is_none(), "{path}");
+        }
+
+        let path = Path::new("/proc/loadavg");
+        let doc = observe_with(
+            path,
+            &AtomicBool::new(false),
+            RefreshPolicy::Inspector,
+            |target, _, _| {
+                let mut doc = super::super::worker::interface(target)?;
+                super::super::identity::stamp(&mut doc);
+                Ok(doc)
+            },
+        )
+        .unwrap();
+        let snapshot = STATE
+            .0
+            .lock()
+            .unwrap()
+            .ready
+            .remove(&Key::for_document(&doc))
+            .unwrap();
+        let handle = snapshot._report_pin.as_ref().unwrap();
+        assert!(fcntl_getfl(handle.as_ref()).unwrap().contains(OFlags::PATH));
+        assert_eq!(
+            super::super::identity::fingerprint(&handle.metadata().unwrap()),
+            doc.identity
+        );
+        let weak = Arc::downgrade(handle);
+        drop(snapshot);
+        assert!(weak.upgrade().is_none());
+    }
 
     #[test]
     fn caller_proc_aliases_dispatch_the_admitted_pid_and_tid() {
@@ -417,7 +466,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let alias = directory.path().join("task");
         std::os::unix::fs::symlink("/proc/thread-self/status", &alias).unwrap();
-        let (key, _) = request_key(&alias).unwrap();
+        let (key, ..) = request_key(&alias).unwrap();
         let result = observe_with(
             &alias,
             &AtomicBool::new(false),
@@ -445,7 +494,7 @@ mod tests {
         let path = root.path().join("source");
         std::fs::write(&path, b"metadata fixture").unwrap();
         let token = AtomicBool::new(false);
-        let (key, _) = request_key(&path).unwrap();
+        let (key, ..) = request_key(&path).unwrap();
         let cancelled_completion =
             |path: &Path, token: &AtomicBool, _: Option<&Document>| -> Result<Document, String> {
                 let mut document = super::super::worker::interface(path)?;
@@ -547,7 +596,7 @@ mod tests {
                 .iter()
                 .all(|fact| fact.observed_generation == Some(first.generation))
         );
-        let (key, _) = request_key(&path).unwrap();
+        let (key, ..) = request_key(&path).unwrap();
         STATE.0.lock().unwrap().ready.remove(&key);
     }
 
@@ -619,6 +668,7 @@ mod tests {
         document.event_revision = super::super::events::revision();
         Snapshot {
             document: Arc::new(document),
+            _report_pin: None,
             received,
             policy,
         }

@@ -156,7 +156,7 @@ fn add_explorer(document: &mut Document) {
     }
 }
 
-fn report(doc: &Document) -> Option<(&'static str, &'static str)> {
+pub(super) fn report(doc: &Document) -> Option<Report> {
     if doc.kind != PROC || doc.interface_directory {
         return None;
     }
