@@ -1,0 +1,14 @@
+packet-beta
+    title Sensor datagram
+    %% The receiver checks the version before decoding the payload.
+    0-3: "Version"
+    4: "Ack"
+    +3: "Flags"
+    8-15: "Type"
+    +16: "Length"
+    32-39: "Channel"
+    +32: "Device ID"
+    72-79: "Unit"
+    +16: "Sequence"
+    96-111: "Reading"
+    112-127: "Checksum"

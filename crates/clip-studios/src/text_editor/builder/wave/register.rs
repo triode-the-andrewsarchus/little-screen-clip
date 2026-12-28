@@ -104,14 +104,7 @@ impl Editor {
                 });
             }
             ui.separator();
-            if let Some(delta) = View::scale_controls(ui, p) {
-                view.steps = if delta == 0 {
-                    0
-                } else {
-                    (view.steps + delta).clamp(-18, 16)
-                };
-                view.manual = true;
-            }
+            bit_grid::zoom(ui, p, view);
         });
         ui.horizontal_wrapped(|ui| {
             choice(ui, &mut self.split, false, "Arrange")
