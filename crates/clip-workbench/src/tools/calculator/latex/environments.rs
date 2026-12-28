@@ -117,7 +117,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             return None;
         }
         let mut branches = Vec::new();
-        for row in rows {
+        let row_count = rows.len();
+        for (row_idx, row) in rows.into_iter().enumerate() {
             let cols = split_env_cols(row);
             if cols.len() != 2 {
                 let sp = row
@@ -134,6 +135,19 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             let val = self.parse_slice(cols[0], span.clone(), "Expected value in piecewise row")?;
             let cond = self.parse_condition_slice(cols[1], span.clone())?;
+            if cond.0 == "otherwise" && cond.1.is_empty() && row_idx + 1 != row_count {
+                let sp = cols[1]
+                    .first()
+                    .zip(cols[1].last())
+                    .map_or_else(|| span.clone(), |(a, b)| a.span.start..b.span.end);
+                self.diag(
+                    DiagnosticKind::Unsupported,
+                    sp,
+                    "\\text{otherwise} must be the final branch in cases",
+                    None,
+                );
+                return None;
+            }
             branches.push(self.node("branch", vec![val, cond]));
         }
         Some(self.node("piecewise", branches))
@@ -242,10 +256,41 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let inner = self.parse_bool_not()?;
                 return Some(self.node("not", vec![inner]));
             }
+            if self.peek().is_some_and(|t| t.kind == TokenKind::LParen)
+                && self.parens_contain_bool_or_rel()
+            {
+                let open_span = self.peek().unwrap().span.clone();
+                self.next();
+                let inner = self.parse_bool_or()?;
+                if self.peek().is_some_and(|t| t.kind == TokenKind::RParen) {
+                    self.next();
+                } else {
+                    self.diag(DiagnosticKind::Incomplete, open_span, "Unclosed '('", None);
+                }
+                return Some(inner);
+            }
             self.parse_chained_comparison()
         })();
         self.leave();
         res
+    }
+
+    fn parens_contain_bool_or_rel(&self) -> bool {
+        let mut depth = 0usize;
+        for tok in &self.tokens[self.pos..] {
+            match &tok.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                kind if depth >= 1 && is_bool_or_rel_token(kind) => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     fn parse_chained_comparison(&mut self) -> Option<Expr> {
@@ -317,20 +362,86 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 }
 
+fn is_bool_or_rel_token(kind: &TokenKind) -> bool {
+    match kind {
+        TokenKind::Lt | TokenKind::Gt | TokenKind::Eq => true,
+        TokenKind::Command(c) => matches!(
+            c.as_str(),
+            "le" | "leq"
+                | "leqslant"
+                | "ge"
+                | "geq"
+                | "geqslant"
+                | "ne"
+                | "neq"
+                | "lor"
+                | "vee"
+                | "land"
+                | "wedge"
+                | "lnot"
+                | "neg"
+        ),
+        TokenKind::Text { body, .. } => {
+            let b = body.trim();
+            b.eq_ignore_ascii_case("and") || b.eq_ignore_ascii_case("or")
+        }
+        _ => false,
+    }
+}
+
+fn optional_row_spacing_len(tokens: &[Token]) -> Option<usize> {
+    if !matches!(tokens.first().map(|t| &t.kind), Some(TokenKind::LBracket)) {
+        return None;
+    }
+    let mut j = 1usize;
+    if matches!(
+        tokens.get(j).map(|t| &t.kind),
+        Some(TokenKind::Plus | TokenKind::Minus)
+    ) {
+        j += 1;
+    }
+    if !matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::Number(_))) {
+        return None;
+    }
+    j += 1;
+    if matches!(
+        tokens.get(j).map(|t| &t.kind),
+        Some(TokenKind::Ident(u))
+            if matches!(
+                u.as_str(),
+                "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
+            )
+    ) {
+        j += 1;
+    } else {
+        return None;
+    }
+    matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::RBracket)).then_some(j + 1)
+}
+
 fn split_env_rows(tokens: &[Token]) -> Vec<&[Token]> {
     let mut rows = Vec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
-    for (i, tok) in tokens.iter().enumerate() {
-        match &tok.kind {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        match &tokens[i].kind {
             TokenKind::Command(c) if c == "begin" => depth += 1,
             TokenKind::Command(c) if c == "end" => depth = depth.saturating_sub(1),
             TokenKind::RowSep if depth == 0 => {
                 rows.push(&tokens[start..i]);
-                start = i + 1;
+                let mut next_start = i + 1;
+                if let Some(len) = optional_row_spacing_len(&tokens[next_start..]) {
+                    next_start += len;
+                    start = next_start;
+                    i = next_start;
+                    continue;
+                }
+                start = next_start;
             }
             _ => {}
         }
+        i += 1;
     }
     if start < tokens.len() {
         rows.push(&tokens[start..]);

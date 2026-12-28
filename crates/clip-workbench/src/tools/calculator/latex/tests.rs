@@ -398,3 +398,35 @@ fn integral_differential_first_factor_frac_variable_validation_and_circle_contou
         contour.source()
     );
 }
+
+#[test]
+fn cases_parenthesized_booleans_row_spacing_and_non_final_otherwise() {
+    let grouped =
+        compile_ok(r"\begin{cases} 1 & (x < 0 \lor x > 1) \\ 0 & \text{otherwise} \end{cases}");
+    assert_eq!(
+        grouped.source(),
+        "piecewise(branch(1,or((x<0),(x>1))),branch(0,otherwise))"
+    );
+
+    let negated =
+        compile_ok(r"\begin{cases} 1 & \lnot (x < 0) \\[4pt] -1 & \text{otherwise} \end{cases}");
+    assert_eq!(
+        negated.source(),
+        "piecewise(branch(1,not((x<0))),branch((-1),otherwise))"
+    );
+
+    let expr_group =
+        compile_ok(r"\begin{cases} x & (x + 1) < 2 \\[-0.5em] 0 & \text{otherwise} \end{cases}");
+    assert_eq!(
+        expr_group.source(),
+        "piecewise(branch(x,((x+1)<2)),branch(0,otherwise))"
+    );
+
+    let mat = compile_ok(r"\begin{pmatrix} 1 & 2 \\[4pt] 3 & 4 \end{pmatrix}");
+    assert_eq!(mat.source(), "matrix([[1,2],[3,4]])");
+
+    assert_diag(
+        r"\begin{cases} 0 & \text{otherwise} \\ 1 & x > 0 \end{cases}",
+        DiagnosticKind::Unsupported,
+    );
+}

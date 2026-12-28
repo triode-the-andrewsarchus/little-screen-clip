@@ -82,7 +82,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 22 — Fix integral parser ordering, factor-preceded differential fractions, and circle contours**
   - [crates/clip-workbench/src/tools/calculator/latex/integrals.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/integrals.rs): Support differential-first and inline-division integrals (`\int dx / x`, `\int \mathrm{d}x\,x^2`), allow `try_parse_differential_frac` after multiplicative factors (`2\frac{dx}{x}`), reject reserved/uppercase differential variables (`dA`, `di`, `de`), and accept `|c - z| = r` in `extract_circle_center`.
 
-- [ ] **Task 23 — Fix `cases` parenthesized boolean conditions, non-final `otherwise`, and row spacing**
+- [x] **Task 23 — Fix `cases` parenthesized boolean conditions, non-final `otherwise`, and row spacing**
   - [crates/clip-workbench/src/tools/calculator/latex/environments.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/environments.rs): Support parenthesized boolean groups (`(x < 0 \lor x > 1)`, `\lnot (x < 0)`), diagnose non-final `otherwise` rows in `parse_cases`, and skip optional row-spacing brackets like `\\[4pt]` in `split_env_rows`.
 
 - [ ] **Task 24 — Align `onplot`, `"Use result"` follow-ups, and command/delimiter splitting with LaTeX mode**
