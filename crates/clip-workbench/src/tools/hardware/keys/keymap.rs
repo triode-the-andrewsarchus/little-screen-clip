@@ -15,16 +15,6 @@ pub(in crate::tools::hardware::keys) enum Dialect {
     Tester,
 }
 
-impl Dialect {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Qmk => "QMK",
-            Self::Zmk => "ZMK",
-            Self::Tester => "Tester",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tools::hardware::keys) enum KeyCategory {
     Alpha,
@@ -1653,26 +1643,6 @@ impl Default for Binding {
 }
 
 impl Binding {
-    pub fn kind_name(&self) -> &'static str {
-        match self {
-            Self::Key(_) => "Key",
-            Self::Trans => "Transparent",
-            Self::None => "Disabled",
-            Self::MomentaryLayer(_)
-            | Self::ToggleLayer(_)
-            | Self::ToLayer(_)
-            | Self::StickyLayer(_) => "Layer",
-            Self::LayerTap { .. } => "Layer-Tap",
-            Self::ModTap { .. } => "Mod-Tap",
-            Self::Modified { .. } => "Modified",
-            Self::StickyMod(_) => "Sticky Mod",
-            Self::SpaceCadet(_) => "Space Cadet",
-            Self::GraveEsc => "Grave Esc",
-            Self::TapDance(_) => "Tap Dance",
-            Self::Raw { .. } => "Raw / Custom",
-        }
-    }
-
     pub fn to_qmk(&self) -> String {
         match self {
             Self::Key(k) => normalize_qmk_alias(k).to_owned(),

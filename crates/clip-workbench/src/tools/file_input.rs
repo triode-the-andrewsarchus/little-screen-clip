@@ -14,6 +14,7 @@ pub(super) enum Destination {
     ImageTool(usize),
     Hashes,
     DrumRecording,
+    KeyboardConfig,
 }
 
 /// Paint above the current frame so a drag never moves the target. Use an
@@ -101,6 +102,11 @@ impl Tools {
             {
                 Some(Destination::Hashes)
             }
+            Some(Category::Hardware)
+                if self.selected.get(&Category::Hardware).copied().unwrap_or(0) == 0 =>
+            {
+                Some(Destination::KeyboardConfig)
+            }
             _ => None,
         };
         let (mut path, hovered) = self.drops.receive(ctx, owner);
@@ -109,6 +115,9 @@ impl Tools {
         }
         if owner == Some(Destination::Hashes) {
             self.developer.hash_drop(path.take(), hovered);
+        }
+        if owner == Some(Destination::KeyboardConfig) {
+            self.hardware.keyboard_drop(ctx, path.take(), hovered);
         }
         self.science.poll_files(ctx, owner, &mut path, hovered);
         self.art.poll_studio(ctx, owner, path, hovered);

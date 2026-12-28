@@ -82,8 +82,6 @@ struct CustomKeyEntry {
 #[derive(Deserialize)]
 struct CustomFullSchema {
     #[serde(default)]
-    format: Option<String>,
-    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     board: Option<BoardId>,
