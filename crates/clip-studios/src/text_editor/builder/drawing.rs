@@ -138,7 +138,8 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
 /// Preserve the original hit when the pointer crosses a small target before
 /// egui recognizes a drag. Claim keyboard focus for subsequent Undo or Escape.
 pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
-    if !response.clicked() && !response.drag_started() {
+    // A second click can share the release frame with the previous drag.
+    if response.drag_stopped() || (!response.clicked() && !response.drag_started()) {
         return None;
     }
     response.request_focus();

@@ -11,18 +11,22 @@ use std::{ops::Range, sync::Arc, time::Duration};
 mod activity;
 mod architecture;
 mod ascii;
+mod bit_grid;
 mod block_grid;
 mod blocks;
 mod canvas;
+pub(super) use canvas::Shape as CanvasShape;
 mod chart;
 use egui::Vec2;
 mod drawing;
+pub(super) use drawing::drag_arrow;
 mod graph;
 mod history;
 mod layout;
 mod machine;
 mod mindmap;
 mod numbers;
+mod packet;
 mod pie;
 mod pikchr;
 mod ports;
@@ -148,8 +152,9 @@ impl Builder {
         }
         let editing = match &self.design {
             Some(Ok(Design::Drawing(surface))) => surface.owns_escape(),
+            Some(Ok(Design::Layout(book))) => book.owns_escape(),
             Some(Ok(Design::Graph(graph))) => graph.board.connect.is_some(),
-            Some(Ok(Design::Schema(schema))) => schema.board.connect.is_some(),
+            Some(Ok(Design::Schema(schema))) => schema.owns_escape(),
             _ => false,
         };
         if ui.input_mut(|i| {
@@ -167,7 +172,7 @@ impl Builder {
             Some(Ok(Design::Drawing(data))) => data.cancel(),
             Some(Ok(Design::Ports(data))) => data.cancel(),
             Some(Ok(Design::Pikchr(data))) => data.cancel(),
-            Some(Ok(Design::Schema(data))) => data.board.cancel(),
+            Some(Ok(Design::Schema(data))) => data.cancel(),
             Some(Ok(Design::Graph(graph))) => graph.cancel(),
             Some(Ok(Design::Chart(chart))) => chart.cancel(),
             Some(Ok(Design::Layout(plan))) => plan.cancel(),
@@ -213,15 +218,13 @@ impl Builder {
         }
     }
 
-    pub fn show(
+    fn show(
         &mut self,
         ui: &mut Ui,
-        format: Format,
         source: &str,
         palette: &AppPalette,
         frame: Option<&crate::diagram_preview::NativeFrame>,
     ) -> Option<String> {
-        self.sync(ui, format, source);
         self.handle_escape(ui);
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
@@ -270,11 +273,7 @@ impl Builder {
                         ui.spinner();
                         None
                     }
-                    Some(Err(message)) => {
-                        ui.label(message.as_str());
-                        ui.small("Open Source to edit the full document.");
-                        None
-                    }
+                    Some(Err(_)) => unreachable!("Read-only diagrams use the rendered view"),
                     Some(Ok(Design::Schema(_) | Design::Drawing(_))) => unreachable!(),
                     Some(Ok(Design::Ports(_) | Design::Pikchr(_))) => unreachable!(),
                     Some(Ok(Design::Layout(_))) => unreachable!(),
@@ -307,6 +306,28 @@ impl super::Editor {
         });
         let builder = self.builder.get_or_insert_default();
         let source = builder.source;
+        if !source {
+            builder.sync(ui, format, &self.text);
+            if let Some(Err(message)) = &builder.design {
+                // A valid document can exceed the edit index or use syntax
+                // that the renderer supports but the canvas cannot modify.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(message.as_str());
+                    if ui
+                        .add(
+                            ButtonRole::Secondary
+                                .button("Edit in Source", palette)
+                                .compact(),
+                        )
+                        .clicked()
+                    {
+                        builder.source = true;
+                    }
+                });
+                builder.rendered(ui, format, &self.text, preview, palette);
+                return;
+            }
+        }
         let native = builder.native(format);
         let frame = builder.native_frame(ui, preview, format, &self.text);
         if builder.busy() {
@@ -325,7 +346,7 @@ impl super::Editor {
                 self.builder
                     .as_mut()
                     .unwrap()
-                    .show(ui, format, &self.text, palette, frame.as_ref())
+                    .show(ui, &self.text, palette, frame.as_ref())
             {
                 changed = Some(edit);
             }
@@ -368,6 +389,9 @@ impl Builder {
         ui.separator();
         ui.selectable_value(&mut self.source, false, title);
         ui.selectable_value(&mut self.source, true, "Source");
+        if !self.source && matches!(self.design, Some(Err(_))) {
+            return;
+        }
         let native = self.native(format);
         if native && format == Format::Symbolator {
             preview.status_button(ui, &mut self.notices);
@@ -413,8 +437,10 @@ impl Builder {
     fn native(&self, format: Format) -> bool {
         !self.source
             && (matches!(format, Format::Pikchr | Format::Symbolator)
-                || matches!(format, Format::Lini | Format::Tikz)
-                    && !self.view.schematic
+                || matches!(
+                    format,
+                    Format::Lini | Format::Tikz | Format::Graphviz | Format::D2
+                ) && !self.view.schematic
                     && !self.view.matrix)
     }
     fn layout(
@@ -588,7 +614,7 @@ fn simple_identifier(v: &str) -> bool {
         && v.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
-fn short(label: &str, count: usize) -> String {
+pub(super) fn short(label: &str, count: usize) -> String {
     let mut chars = label.chars();
     let mut text: String = chars.by_ref().take(count).collect();
     if chars.next().is_some() {
@@ -604,7 +630,7 @@ fn plain(text: &str) -> bool {
             .all(|c| c.is_alphanumeric() || " _.-?!/".contains(c))
 }
 
-fn text_field(
+pub(super) fn text_field(
     ui: &mut Ui,
     draft: &mut String,
     hint: &str,
@@ -811,7 +837,8 @@ mod tests {
                 modifiers: Modifiers::NONE,
             });
             ctx.run_ui(input, |ui| {
-                let draft = builder.show(ui, format, source, &palette, None);
+                builder.sync(ui, format, source);
+                let draft = builder.show(ui, source, &palette, None);
                 assert!(draft.is_none());
                 assert_eq!(ui.input(|i| i.key_pressed(Key::Escape)), !pressed);
             })

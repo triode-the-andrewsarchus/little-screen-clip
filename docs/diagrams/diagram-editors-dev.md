@@ -25,7 +25,7 @@ The design view indexes one immutable revision on the bounded background
 queue. A revision change drops the task and the index together. The controls
 become available after the replacement arrives. Hiding a session cancels
 pending indexing. The preview uses its existing worker, debounce and stale
-image handling independently. Mermaid flowcharts, Lini, TikZ and Pikchr use current
+image handling independently. Mermaid flowcharts, Graphviz, Lini, TikZ and Pikchr use current
 rendered geometry for picking. A stale picture never supplies node coordinates for an
 edit.
 
@@ -33,7 +33,8 @@ Mermaid drawing surfaces, including [Git history](mermaid-history-dev.md),
 [service topology](mermaid-topology-dev.md), [block diagrams](mermaid-blocks-dev.md)
 and [Sankey flows](mermaid-sankey-dev.md), check each proposed revision
 through the native renderer. [PlantUML activity](plantuml-activity-dev.md)
-and [WaveDrom](wavedrom-editing-dev.md) use the same workflow. The background validation task uses the
+and [WaveDrom](wavedrom-editing-dev.md) use the same workflow, as do DOT,
+D2, BPMN, draw.io, schema diagrams, Vega and Vega-Lite. The background validation task uses the
 same ten-second budget as a preview. A full queue can retry admission for
 four seconds. The outer timeout covers the entire proposal, including
 admission, and a late result cannot publish over a newer draft. The session
@@ -41,6 +42,9 @@ reuses the checked image when the edit succeeds. Escape cancels a held
 canvas gesture or an armed connection before the host can close the file.
 Surfaces with pending actions declare when they own Escape. Keyboard
 canvases lock arrow keys to the focused widget while navigating cells.
+Use `clip_ui::ui_ext::drag_position` for the final point of a drag. The
+pointer may already have moved or clicked elsewhere in the release frame.
+`drag_held` reports whether a captured drag is still active across frames.
 
 For statement-oriented formats, the index records the trimmed token offset
 and the original line range separately. Label replacement keeps the line
@@ -55,11 +59,10 @@ The working graph in `text_editor/builder/canvas` maps semantic nodes,
 rows and links into world coordinates once per source revision. Ports
 identify a node and an optional row. Picks and gestures go back to the
 format adapter. Reordering a sequence moves complete message statements
-and retains their line endings. The DOT index tracks attribute ranges,
-including read-only inherited style defaults scoped by braces. Local
-overrides never write into a default declaration. Cards and wires keep
-authored colors. The working canvas uses the shared contrast adjustment
-for strokes on each background.
+and retains their line endings. The [Graphviz adapter](graphviz-editor-dev.md)
+shares an index across native artwork, port views and the matrix. The
+editor only picks fresh artwork. If a valid document exceeds what its
+editor can index, the preview remains available alongside Source.
 
 Matrix rows and columns use the same endpoint identities as the graph.
 The sparse index keeps all link indices for each pair in source order.
@@ -128,20 +131,9 @@ scale change in a single proposal. A Vega-Lite override copies inherited
 properties locally. The background check verifies JSON and reindexes the
 result. The native renderer remains responsible for chart semantics.
 
-The XML layout index maps each shape and route to authored spans.
-BPMN insertion pairs process records with diagram interchange geometry
-and explicit activity references using the document’s namespace bindings.
-UMLet points are relative to a relation rectangle. When a move exceeds
-that rectangle the editor repositions the rectangle and all its offsets.
-
-The draw.io page codec and orthogonal router live beside the native reader
-in `document-svg-drawio`. Only these data operations are used by the
-index and canvas. The SVG renderer stays in the worker. Each page has
-its own ID scope and optional decompressed text. Editing is bounded to
-16 pages and 512 KiB expanded across pages. The indexing task packs the
-modified page into the old container, then reparses and verifies it before
-publishing the result. Undo keeps the complete original document.
-
+The [XML layout editor](layout-editor-dev.md) maps authored shapes, groups
+and routes back to their source spans. The worker repacks the edited
+draw.io page and verifies the new document before it can enter Undo.
 
 The character canvas reads Unicode scalar cells within the same 256 × 128
 limits as the renderers. For Ditaa the body excludes the header and footer.
@@ -154,12 +146,15 @@ a shared 4096-cell budget per gesture update. Existing strokes are cleared
 only in the preview until every replacement path is available. Shared
 borders and ambiguous junctions require an explicit cell edit.
 
-The rack grows up from unit one and the packet grid
-wraps at the declared column count.
+The rack grows up from unit one. Mermaid packets and WaveDrom registers
+share bit grid projection, hit testing and drag gestures. The Mermaid
+adapter reads packet configuration from the same parse as the field ranges
+and preserves comments when editing or reordering fields.
 
 The dedicated Mermaid flowchart editor reparses and verifies each change
-on its worker. Adding a linked step publishes both validated statements as
-a single undo transaction. Excalidraw arrangement computes offsets for
+on its worker. Insertion, reconnection and linked steps each publish one
+undo transaction. The validated model retains the same source allocation
+as its revision. The renderer supplies flattened strokes for link picking. Excalidraw arrangement computes offsets for
 each selected shape and its labels before updating connected arrows.
 
 Mermaid schedules and states use the layout-free parser exposed through
@@ -306,6 +301,13 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views. It also starts a diagram by keyboard, saves
   it, then restores the exact empty file.
+- `scripts/diagram_flowchart_acceptance.py` exercises search, link picking,
+  stroke changes, reversal, a handle drag and insertion of a decision.
+  `--starter` checks the Order routing example in an empty file.
+- `scripts/diagram_packet_acceptance.py` checks wrapped Mermaid packet
+  fields, keyboard sizing and configuration edits.
+- `scripts/diagram_graphviz_acceptance.py` and
+  `scripts/diagram_layout_acceptance.py` cover DOT artwork and XML layouts.
 - `scripts/diagram_c4_acceptance.py` checks Mermaid C4 boundaries,
   relationships, layout and styles.
 - `scripts/diagram_requirements_acceptance.py` follows the same relationship

@@ -75,6 +75,12 @@ impl Design {
         matches!(
             format,
             Format::Wavedrom
+                | Format::Bpmn
+                | Format::Graphviz
+                | Format::D2
+                | Format::Vega
+                | Format::VegaLite
+                | Format::Drawio
                 | Format::Rackdiag
                 | Format::Packetdiag
                 | Format::Bytefield
@@ -84,7 +90,8 @@ impl Design {
                 | Format::Pikchr
                 | Format::Actdiag
                 | Format::Blockdiag
-        ) || matches!(self,Self::Graph(g) if g.sequence)
+        ) || matches!(self, Self::Schema(_))
+            || matches!(self, Self::Graph(g) if g.sequence)
             || (format == Format::Plantuml && activity::matches(source))
             // Every structural Mermaid surface parses the proposed document.
             // Confirm the same revision also renders before committing it.
@@ -107,11 +114,7 @@ impl Builder {
             return false;
         };
         design.validate_render(format, self.revision.as_deref().unwrap_or_default())
-            || format == Format::D2
-            || matches!(
-                design,
-                Design::Drawing(_) | Design::Schema(_) | Design::Chart(_) | Design::Layout(_)
-            )
+            || matches!(design, Design::Drawing(_) | Design::Layout(_))
     }
 
     pub fn busy(&self) -> bool {
@@ -163,10 +166,14 @@ impl Builder {
                 draft,
                 pixels,
             }))) => {
-                if let (Design::Layout(next), Some(Ok(Design::Layout(previous)))) =
-                    (&mut model, &self.design)
-                {
-                    next.restore(previous);
+                match (&mut model, &self.design) {
+                    (Design::Layout(next), Some(Ok(Design::Layout(previous)))) => {
+                        next.restore(previous)
+                    }
+                    (Design::Schema(next), Some(Ok(Design::Schema(previous)))) => {
+                        next.after_edit(previous)
+                    }
+                    _ => {}
                 }
                 self.view.field_focus = proposal.focus;
                 self.view.focus = proposal.focus_id;

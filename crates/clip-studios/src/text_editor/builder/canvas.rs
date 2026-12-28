@@ -284,6 +284,11 @@ impl Board {
         self.cards.get(index)
     }
 
+    /// Center of the displayed card, in the same coordinates as move gestures.
+    pub fn card_center(&self, node: usize) -> Option<Pos2> {
+        self.boxes.get(node).map(Rect::center)
+    }
+
     /// Update probe feedback in place. Neither the secondary caption nor
     /// the outline participates in card sizing or connection routing.
     pub fn node_feedback(&mut self, node: usize, detail: String, stroke: Option<Color32>) {
@@ -430,6 +435,18 @@ impl Board {
         height: f32,
         p: &AppPalette,
     ) -> Option<Gesture> {
+        self.show_with_response(ui, view, height, p).0
+    }
+
+    /// Let the active diagram handle focus, double clicks and keyboard
+    /// navigation on this same input region without a competing widget.
+    pub fn show_with_response(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        height: f32,
+        p: &AppPalette,
+    ) -> (Option<Gesture>, egui::Response) {
         let (r, response) = ui.allocate_exact_size(
             vec2(ui.available_width().max(1.), height.max(116.)),
             Sense::click_and_drag(),
@@ -444,7 +461,7 @@ impl Board {
                 FontId::proportional(15.),
                 colors.text_secondary,
             );
-            return None;
+            return (None, response);
         }
         let bounds = self.bounds();
         view.update_rect(ui, &response, bounds);
@@ -477,7 +494,7 @@ impl Board {
         if let Some(map) = navigator {
             self.minimap(&scene, map);
         }
-        event
+        (event, response)
     }
 
     fn gesture(

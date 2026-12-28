@@ -88,6 +88,12 @@ directory. Original clipboard bytes are retained until explicitly edited.
 
 ## Graphs and charts
 
+- Connect named ports in the [delivery graph](delivery.gv) or change the
+  [order routing flowchart](fulfillment.mermaid) by dropping a decision on
+  an arrow.
+- Try pages and swimlanes in the [release drawing](release.drawio) or
+  adjust a route in the [dispatch process](dispatch.bpmn).
+- Split, move or resize a field in the [packet header](datagram.mermaid).
 - Try a directed [review loop](decision.gv) or an undirected [street
   network](network.gv). Select the same link in the graph and its matrix.
 - Compare [orders and targets](orders.vl.json) across two Vega-Lite layers.

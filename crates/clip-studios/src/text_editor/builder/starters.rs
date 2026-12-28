@@ -8,6 +8,7 @@ macro_rules! example {
 }
 const STARTERS: &[(Format, &str, &str)] = &[
     (Mermaid, "Flowchart", example!("mermaid-editor.mermaid")),
+    (Mermaid, "Order routing", example!("fulfillment.mermaid")),
     (Mermaid, "Mind map", example!("ideas.mermaid")),
     (Mermaid, "XY chart", example!("reviews.mermaid")),
     (Mermaid, "Pie", example!("build-time.mermaid")),
@@ -26,6 +27,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     ),
     (Mermaid, "Requirements", example!("requirements.mermaid")),
     (Mermaid, "Disk usage", example!("storage.mermaid")),
+    (Mermaid, "Datagram", example!("datagram.mermaid")),
     (Mermaid, "Git history", example!("changes.mermaid")),
     (Mermaid, "Gantt", example!("build.mermaid")),
     (Mermaid, "States", example!("recorder.mermaid")),
@@ -50,6 +52,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Graphviz, "Pipeline", example!("pipeline.gv")),
     (Graphviz, "Decision", example!("decision.gv")),
     (Graphviz, "Network", example!("network.gv")),
+    (Graphviz, "Delivery", example!("delivery.gv")),
     (D2, "Pipeline", example!("pipeline.d2")),
     (D2, "Groups", example!("portal.d2")),
     (D2, "Tables", example!("tables.d2")),
@@ -95,7 +98,9 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Ditaa, "Pipeline", example!("pipeline.ditaa")),
     (Svgbob, "Pipeline", example!("pipeline.svgbob")),
     (Bpmn, "Order", example!("order.bpmn")),
+    (Bpmn, "Dispatch", example!("dispatch.bpmn")),
     (Drawio, "Pipeline", example!("pipeline.drawio")),
+    (Drawio, "Release and rollback", example!("release.drawio")),
     (Umlet, "Classes", example!("umlet/class-relations.uxf")),
     (
         Excalidraw,
@@ -152,11 +157,11 @@ mod tests {
             );
             if title(f, s).is_some() {
                 Design::parse(f, s).unwrap_or_else(|err| panic!("{}: {err}", f.name()));
+            } else if f == Mermaid {
+                little_clip_core::diagram::mermaid::Editable::parse(s)
+                    .unwrap_or_else(|err| panic!("{name}: {err}"));
             } else {
-                assert!(
-                    matches!(f, Wireviz | Excalidraw) || (f == Mermaid && name == "Flowchart"),
-                    "{name}"
-                );
+                assert!(matches!(f, Wireviz | Excalidraw), "{name}");
             }
         }
     }

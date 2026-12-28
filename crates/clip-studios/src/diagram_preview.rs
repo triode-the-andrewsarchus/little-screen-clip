@@ -39,6 +39,77 @@ fn preview_aspect(size: egui::Vec2) -> Option<f32> {
     (aspect.is_finite() && aspect > 0.0).then_some(aspect)
 }
 
+impl Artwork {
+    /// Keep picking coordinates even when the native SVG needs the canonical
+    /// raster for painting. Geometry and pixels always belong to one result.
+    fn prepare(&mut self, svg: &str, format: Format) -> Result<(), String> {
+        use clip_diagrams::diagram::{d2_source, retained};
+        use clip_ui::vectors::svg::{Geometry, Scene};
+        if format == Format::D2 {
+            // D2 lays out its labels in HTML. Its simplified geometry tree
+            // describes hit areas only and must never replace the full image.
+            let paper = d2_source::artwork(svg)?;
+            self.geometry = Some(Arc::new(Geometry::with_traces(
+                &paper.tree,
+                "d2-clip-",
+                "d2-clip-edge_",
+            )));
+            return Ok(());
+        }
+        let prepared = if matches!(
+            format,
+            Format::Excalidraw | Format::Wireviz | Format::Mermaid
+        ) {
+            retained::prepare(svg)
+        } else {
+            retained::prepare_preview(svg)
+        }?;
+        let tree = &prepared.tree;
+        self.geometry = match format {
+            Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
+            Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
+            Format::Graphviz => Some(Geometry::with_traces(tree, "graph-0-", "graph-0-edge")),
+            Format::Mermaid => Some(Geometry::collect(
+                tree,
+                "graph-0-clip-mermaid-",
+                Some("graph-0-clip-mermaid-"),
+                |group| {
+                    // Merman draws a service title before the icon. A long
+                    // caption must not count as overlapping equipment.
+                    if !group.id().starts_with("graph-0-architecture-service-") {
+                        return None;
+                    }
+                    group.children().last()?.abs_bounding_box()
+                },
+            )),
+            Format::Lini => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::lini::PREFIX,
+                "clip-lini-part_",
+            )),
+            Format::Pikchr => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::pikchr::PREFIX,
+                "clip-pikchr-object_",
+            )),
+            Format::Tikz => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::tikz::PREFIX,
+                "graph-0-clip-tikz-part_",
+            )),
+            _ => None,
+        }
+        .map(Arc::new);
+        let scene = Scene::new(prepared.tree, prepared.images)?;
+        if preview_aspect(scene.size()).is_none() {
+            self.geometry = None;
+            return Err("Diagram vector dimensions cannot form a usable aspect ratio.".into());
+        }
+        self.vector = Some(scene);
+        Ok(())
+    }
+}
+
 impl Pixels {
     pub(crate) fn geometry(&self) -> Option<&clip_ui::vectors::svg::Geometry> {
         self.artwork.geometry.as_deref()
@@ -50,6 +121,17 @@ impl Pixels {
         foreground: Option<[u8; 3]>,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<Self, String> {
+        // The unit-test binary uses the Rust harness and cannot dispatch
+        // the host's --internal-diagram-worker mode. Use the same renderer
+        // on owned fixture text only in that binary.
+        #[cfg(test)]
+        let rendered = {
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Diagram preview cancelled".into());
+            }
+            clip_diagrams::diagram::render_fixture(format, source, foreground)?
+        };
+        #[cfg(not(test))]
         let rendered = if let Some(color) = foreground {
             little_clip_render::diagram::render_math(
                 source,
@@ -69,72 +151,14 @@ impl Pixels {
         mut rendered: little_clip_render::diagram::Rendered,
         format: Format,
     ) -> Result<Self, String> {
-        let mut geometry = None;
-        let prepared = if matches!(
-            format,
-            Format::Excalidraw | Format::Wireviz | Format::Mermaid
-        ) {
-            clip_diagrams::diagram::retained::prepare(&rendered.svg)
-        } else {
-            clip_diagrams::diagram::retained::prepare_preview(&rendered.svg)
+        let mut artwork = Artwork {
+            math: rendered.math,
+            drawing: rendered.drawing,
+            ..Default::default()
         };
-        let vector = {
-            match prepared.and_then(|prepared| {
-                use clip_ui::vectors::svg::Geometry;
-                let tree = &prepared.tree;
-                geometry = match format {
-                    Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
-                    Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
-                    Format::Graphviz => {
-                        Some(Geometry::with_traces(tree, "graph-0-", "graph-0-edge"))
-                    }
-                    Format::Mermaid => Some(Geometry::collect(
-                        tree,
-                        "graph-0-clip-mermaid-",
-                        Some("graph-0-clip-mermaid-"),
-                        |group| {
-                            // Merman draws a service title before the icon. A long
-                            // caption must not count as overlapping equipment.
-                            if !group.id().starts_with("graph-0-architecture-service-") {
-                                return None;
-                            }
-                            group.children().last()?.abs_bounding_box()
-                        },
-                    )),
-                    Format::Lini => Some(Geometry::with_traces(
-                        tree,
-                        clip_diagrams::diagram::lini::PREFIX,
-                        "clip-lini-part_",
-                    )),
-                    Format::Pikchr => Some(Geometry::with_traces(
-                        tree,
-                        clip_diagrams::diagram::pikchr::PREFIX,
-                        "clip-pikchr-object_",
-                    )),
-                    Format::Tikz => Some(Geometry::with_traces(
-                        tree,
-                        clip_diagrams::diagram::tikz::PREFIX,
-                        "graph-0-clip-tikz-part_",
-                    )),
-                    _ => None,
-                }
-                .map(Arc::new);
-                let scene = clip_ui::vectors::svg::Scene::new(prepared.tree, prepared.images)?;
-                if preview_aspect(scene.size()).is_none() {
-                    geometry = None;
-                    return Err(
-                        "Diagram vector dimensions cannot form a usable aspect ratio.".into(),
-                    );
-                }
-                Ok(scene)
-            }) {
-                Ok(scene) => Some(scene),
-                Err(error) => {
-                    rendered.warnings.push(error);
-                    None
-                }
-            }
-        };
+        if let Err(error) = artwork.prepare(&rendered.svg, format) {
+            rendered.warnings.push(error);
+        }
         let mut reader = image::ImageReader::with_format(
             std::io::Cursor::new(&rendered.png),
             image::ImageFormat::Png,
@@ -155,12 +179,7 @@ impl Pixels {
         Ok(Pixels {
             image: pixels,
             warnings: rendered.warnings,
-            artwork: Artwork {
-                math: rendered.math,
-                drawing: rendered.drawing,
-                vector,
-                geometry,
-            },
+            artwork,
         })
     }
 }
@@ -486,35 +505,20 @@ impl Preview {
     ) -> Option<NativeFrame> {
         self.prepare(ui, format, source, None);
         let texture = self.texture.as_ref()?;
-        let layout = match format {
-            Format::Excalidraw => self.artwork.drawing?,
-            Format::Symbolator
-            | Format::Wireviz
-            | Format::Mermaid
-            | Format::Tikz
-            | Format::Pikchr
-            | Format::Lini => {
-                let size = self
-                    .artwork
-                    .geometry
-                    .as_ref()
-                    .map_or_else(|| texture.resolution_vec2(), |g| g.size);
-                little_clip_render::diagram::DrawingLayout {
-                    origin: [0.0; 2],
-                    size: [f64::from(size.x), f64::from(size.y)],
-                }
-            }
-            _ => {
-                let size = self
-                    .artwork
-                    .vector
-                    .as_ref()
-                    .map_or_else(|| texture.resolution_vec2(), |scene| scene.size());
-                preview_aspect(size)?;
-                little_clip_render::diagram::DrawingLayout {
-                    origin: [0.; 2],
-                    size: [size.x.into(), size.y.into()],
-                }
+        let layout = if format == Format::Excalidraw {
+            self.artwork.drawing?
+        } else {
+            let size = self
+                .artwork
+                .geometry
+                .as_ref()
+                .map(|g| g.size)
+                .or_else(|| self.artwork.vector.as_ref().map(|scene| scene.size()))
+                .unwrap_or_else(|| texture.resolution_vec2());
+            preview_aspect(size)?;
+            little_clip_render::diagram::DrawingLayout {
+                origin: [0.; 2],
+                size: [size.x.into(), size.y.into()],
             }
         };
         Some(NativeFrame {
@@ -749,6 +753,29 @@ mod tests {
             );
             assert!(pixels.warnings.is_empty());
         }
+    }
+
+    #[test]
+    fn native_d2_keeps_html_labels_in_the_raster_and_picks_in_the_svg_viewport() {
+        let pixels = Pixels::render(
+            Format::D2,
+            "one: Start\ntwo: Finish\none -> two: route\n",
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        let geometry = pixels.geometry().unwrap();
+        assert!(pixels.artwork.vector.is_none());
+        assert!(
+            geometry
+                .groups
+                .keys()
+                .any(|id| id.starts_with("d2-clip-edge_"))
+        );
+        assert!(!geometry.traces.is_empty());
+        let ratio = preview_aspect(geometry.size).unwrap();
+        let [width, height] = pixels.image.resolution();
+        assert!((width as f32 - height as f32 * ratio).abs() <= 1. + ratio);
     }
 
     #[test]

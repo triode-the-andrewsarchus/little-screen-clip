@@ -2,7 +2,7 @@
 //! never invokes the SVG engine. Row indices refer to the expanded table,
 //! including inherited columns whose source spans lie in a partial.
 use super::*;
-pub use dbml_rs::ast::TableBlock;
+pub use dbml_rs::ast::{IndexesColumnType, RefIdent, SchemaBlock, TableBlock, TableColumn};
 use std::ops::Range;
 
 /// Parse exactly the supplied UTF-8 slice so callers can retain its byte ranges.

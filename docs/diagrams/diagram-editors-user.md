@@ -42,11 +42,11 @@ C4 models are available in PlantUML and Mermaid. The local catalog also includes
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md) and XY charts. Edit class members and entity relationships on cards. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md), [packet layouts](mermaid-packet-user.md) and XY charts. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
-| GraphViz `.gv` | Connect nodes, edit fills, borders and link styles, or change layout direction. DOT supports directed and undirected graphs. |
+| [Graphviz](graphviz-editor-user.md) `.gv` | Select nodes, clusters and curved links on the rendered graph. Connect named ports, work in a matrix or change layout and styles. |
 | D2 `.d2` | Build nested diagrams, style elements, connect table columns and edit individual arrows in a chain. |
 | Lini `.lini` | Move, resize and connect shapes on the rendered drawing. Arrange groups in rows, columns or a grid. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Group steps, assign tasks to lanes, and edit the shape, color and direction of each connection or step. |
@@ -64,11 +64,11 @@ C4 models are available in PlantUML and Mermaid. The local catalog also includes
 | PacketDiag `.packetdiag` | Place fields on a bit ruler, drag boundaries or split a field into two. |
 | Bytefield `.bytefield` | Rearrange boxes, edit runs of bytes in hex and mark gaps in the stream. |
 | Symbolator `.symbolator.v`, `.symbolator.vhdl` | Pick a pin, bus, parameter or section on a Verilog or VHDL symbol. Reorder pins, change direction and edit widths. |
-| BPMN `.bpmn` | Place events, tasks and gateways. Add flows, adjust bends, label activities and edit the visible layout. |
-| UMLet `.uxf` | Place classes, actors, notes and use cases. Add fields and methods, draw relations and edit their paths. |
+| [BPMN](layout-editor-user.md) `.bpmn` | Build a process with lanes, events, gateways and tasks. Edit paths, participants and labels. |
+| [UMLet](layout-editor-user.md) `.uxf` | Lay out classes, actors and use cases. Edit members and drag relation ends and bends. |
 | [WaveDrom](wavedrom-editing-user.md) `.wavedrom` | Paint and retime signals, edit buses and connect events. Split or resize register fields, wire logic gates and probe a one-bit circuit. |
 | [WireViz](../examples/diagrams/harness-user.md) `.wireviz` | Use Harness Maker for parts, wiring, manufacturing information and validation. |
-| draw.io `.drawio` | Choose a plain or compressed page. Add shapes, connections and bends. Edit labels, fills, shape types and line styles. |
+| [draw.io](layout-editor-user.md) `.drawio` | Work with pages, groups and swimlanes. Place shapes, edit labels and reconnect paths. |
 
 ## Build a graph
 
@@ -76,9 +76,15 @@ Type a name and choose **Add node**. Select an existing node first to
 use **Add after**, which adds the new node and the connection in one step.
 Drag between two nodes to connect them or use **Connect** in the inspector.
 Select a node, a wire or its label to see available edits. Choose the
-line number to see its declaration in **Source**. On a DOT or D2 chain,
-label and line style changes affect all the links in that statement.
-In D2, changing the arrow direction affects just the selected segment.
+line number to see its declaration in **Source**.
+
+Open the [Graphviz delivery graph](../examples/diagrams/delivery.gv).
+Select a department outline, a record field or a curved arrow in the
+artwork. The [Graphviz guide](graphviz-editor-user.md) covers named ports,
+clusters, link styles and changes to chained connections.
+
+In D2, label and stroke changes affect every link in a chain. Changing the
+arrow direction affects just the selected segment.
 
 Try [the D2 file manager](../examples/diagrams/portal.d2). Select the
 **File manager** heading, enter a name and choose **Add inside**. Use
@@ -371,30 +377,12 @@ to register types and other edits that require updating the surrounding HDL.
 
 ## Lay out a diagram
 
-In BPMN, draw.io and UMLet, drag a shape from the palette onto the canvas.
-You can also click its sample and then the destination. Drag empty space
-to pan and scroll to zoom. Turn **Snap to 10** off for finer adjustments.
-
-Select a shape and drag the square at its lower right to resize. The
-inspector accepts exact positions and dimensions. Drag the round handle
-to another shape or choose **Connect** and click the destination. Press
-Esc to cancel. Select a line to edit its label. Drag a segment to insert a
-bend. Move an existing point by dragging it, or click the point and choose
-**Remove bend**. The square corners added automatically by draw.io follow
-the route. Only points stored in the file have movable handles.
-
-- In BPMN, a new sequence flow updates explicit incoming and outgoing
-  lists when the process uses them. Start events only send flows and end
-  events only receive them. Use Source for lane assignments, collaborations
-  and nested process logic. A shape with other references stays protected
-  from removal.
-- In draw.io, **Page** selects which diagram to edit. **Rendered** shows
-  the whole document. A compressed page stays compressed on save. Work on
-  top-level shapes. Use the original drawing tool for grouped transforms,
-  custom stencils and rich HTML labels.
-- In UMLet, select a class to add a field or method. A relation follows a
-  shape when its endpoint touches the shape boundary. Move unattached
-  endpoints in Source. Choose an arrow style in the connection inspector.
+The [layout guide](layout-editor-user.md) covers page, lane, shape and
+connection editing. Try moving a service between swimlanes in the
+[draw.io release plan](../examples/diagrams/release.drawio), changing a
+gateway in the [BPMN dispatch process](../examples/diagrams/dispatch.bpmn)
+or editing a class in the [UMLet model](../examples/diagrams/umlet/class-relations.uxf).
+Use **Rendered** to check the file with its native preview engine.
 
 ## Work with data
 

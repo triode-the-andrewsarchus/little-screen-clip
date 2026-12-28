@@ -19,6 +19,19 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         tones: [c.text_secondary, c.accent, c.success, c.warning],
     };
     match name {
+        "Datagram" => {
+            for (y, widths) in [
+                (4., [21., 35., 34.]),
+                (17., [41., 24., 25.]),
+                (30., [21., 41., 28.]),
+            ] {
+                let mut x = 7.;
+                for (i, w) in widths.into_iter().enumerate() {
+                    art.bar(x, y, w, 10., 1 + i);
+                    x += w + 2.;
+                }
+            }
+        }
         "Disk usage" => {
             art.bar(12., 3., 36., 37., 1);
             art.bar(50., 3., 47., 16., 2);
@@ -28,6 +41,7 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         "Pie" => art.pie(),
         "Product comparison" => art.radar(),
         "Network" => art.network(),
+        "Delivery" | "Release and rollback" => art.shapes(),
         "Blank whiteboard" => art.paper(),
         "Connected shapes" => art.shapes(),
         "Quadrants" => art.quadrants(),
@@ -37,8 +51,8 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         "Throughput" | "Latency" | "Scatter plot" | "Bars and targets" | "Area and line" => {
             art.chart(name)
         }
-        "States" | "Decision" => art.states(),
-        "Activity" => art.activity(),
+        "States" | "Decision" | "Order routing" => art.states(),
+        "Activity" | "Dispatch" => art.activity(),
         "C4" | "C4 model" | "Use cases" => art.actor(name == "Use cases"),
         "Verilog" | "VHDL component" | "VHDL" => art.ports(name),
         "Microphone" | "TRS insert" | "Sensor loom" | "Peripheral power" => art.wiring(ui, name),
