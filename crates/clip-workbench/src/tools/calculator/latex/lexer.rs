@@ -169,6 +169,7 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                         i += 1;
                     }
                 }
+                consume_scientific_exponent(bytes, &mut i);
                 tokens.push(Token {
                     kind: TokenKind::Number(input[start..i].to_owned()),
                     span: start..i,
@@ -186,6 +187,7 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                     while i < input.len() && bytes[i].is_ascii_digit() {
                         i += 1;
                     }
+                    consume_scientific_exponent(bytes, &mut i);
                     tokens.push(Token {
                         kind: TokenKind::Number(input[start..i].to_owned()),
                         span: start..i,
@@ -409,6 +411,21 @@ fn skip_ascii_ws(input: &str, mut i: usize) -> usize {
         i += 1;
     }
     i
+}
+
+fn consume_scientific_exponent(bytes: &[u8], i: &mut usize) {
+    if *i < bytes.len() && matches!(bytes[*i], b'e' | b'E') {
+        let mut j = *i + 1;
+        if j < bytes.len() && matches!(bytes[j], b'+' | b'-') {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j].is_ascii_digit() {
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            *i = j;
+        }
+    }
 }
 
 fn read_braced_text(input: &str, open_brace: usize) -> Option<(String, usize)> {

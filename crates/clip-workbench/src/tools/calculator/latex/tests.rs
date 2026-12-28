@@ -544,3 +544,15 @@ fn highlight_skips_spans_crossing_row_breaks() {
         a.display_tex
     );
 }
+
+#[test]
+fn lexes_scientific_notation_without_breaking_euler_e() {
+    assert_eq!(compile_ok("1e-5").source(), "1e-5");
+    assert_eq!(compile_ok("6.62607015e-34").source(), "6.62607015e-34");
+    assert_eq!(compile_ok(".5E+3").source(), ".5E+3");
+    assert!((eval_num(".5E+3") - 500.0).abs() < 1e-12);
+
+    assert_eq!(compile_ok("2e^x").source(), "(2*(e^x))");
+    assert_eq!(compile_ok("2e - 1").source(), "((2*e)-1)");
+    assert_eq!(compile_ok("2e+x").source(), "((2*e)+x)");
+}

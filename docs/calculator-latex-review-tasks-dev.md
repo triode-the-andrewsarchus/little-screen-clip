@@ -102,7 +102,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 
 ## Round 4 Review Findings
 
-- [ ] **Task 29 — Lex scientific notation (`1e-5`, `6.62607015e-34`) in LaTeX mode**
+- [x] **Task 29 — Lex scientific notation (`1e-5`, `6.62607015e-34`) in LaTeX mode**
   - [crates/clip-workbench/src/tools/calculator/latex/lexer.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/lexer.rs): Parse optional `[eE][+-]?\d+` exponents on numeric literals so constants from Tools → Constants do not silently parse as multiplication by Euler's `e`.
 
 - [ ] **Task 30 — Check `p.at_eof()` in `parse_slice`, `parse_frac`, and `try_parse_choose`**
