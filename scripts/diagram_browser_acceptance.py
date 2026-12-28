@@ -16,13 +16,19 @@ PAGES = {
 
 
 def exercise(session, root):
+    # The open Shelf leaves two complete rows in the private desktop.
     session.observe(
         "01-metadata-strips",
-        ["YAML article", "TOML article", "JSON article", "2026-11-12", "draft", "tags"],
+        ["YAML article", "TOML article", "2026-11-12", "draft", "tags"],
+    )
+    session.scroll_to_visible(
+        "01-json-strip", ["JSON article", "2026-11-12", "draft", "publishing"],
+        position=(408, 319), step=512, attempts=4,
     )
     # Verified toolbar button in the runner's fixed 1280×800 viewport.
     session.click(650, 160)
-    session.observe("02-expanded-list", ["YAML article", "TOML article", "JSON article", "draft", "publishing"])
+    session.observe("02-expanded-list", ["YAML article", "TOML article", "JSON article",
+                                         "2026-11-12", "draft", "tags", "publishing"])
     for name, source in PAGES.items():
         assert (root / name).read_text() == source, "passive previews must not rewrite front matter"
 
