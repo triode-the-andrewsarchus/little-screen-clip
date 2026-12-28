@@ -389,4 +389,38 @@ mod tests {
         assert_eq!(g.domain, [-2., 7.]);
         assert!(scope.compile("plot sin(x), x=1").is_err());
     }
+
+    #[test]
+    fn piecewise_and_sum_plots_preserve_reserved_atoms_and_loop_vars() {
+        let scope = Scope::default();
+
+        let pw = crate::tools::calculator::latex::compile(
+            r"plot \begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}",
+            &scope,
+        )
+        .unwrap();
+        let g_pw = Graph::new(&pw.expr).unwrap();
+        assert!(g_pw.curves[0].params.is_empty());
+        assert_eq!(g_pw.curves[0].value(-2.0), Some(2.0));
+        assert_eq!(g_pw.curves[0].value(3.0), Some(9.0));
+
+        let sum_e =
+            crate::tools::calculator::latex::compile(r"plot \sum_{k=1}^4 \frac{x^k}{k}", &scope)
+                .unwrap();
+        let g_sum = Graph::new(&sum_e.expr).unwrap();
+        assert!(g_sum.curves[0].params.is_empty());
+        let expected = 1.0 + 0.5 + 1.0 / 3.0 + 0.25;
+        assert!((g_sum.curves[0].value(1.0).unwrap() - expected).abs() < 1e-12);
+
+        let mixed =
+            crate::tools::calculator::latex::compile(r"plot a \cdot \sum_{k=1}^3 k x", &scope)
+                .unwrap();
+        let g_mixed = Graph::new(&mixed.expr).unwrap();
+        let keys: Vec<&str> = g_mixed.curves[0]
+            .params
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["a"]);
+    }
 }

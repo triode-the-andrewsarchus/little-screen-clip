@@ -42,7 +42,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 10 — Respect bound variables in `Scope::resolve`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Track shadowed binder names in `Scope::resolve` for `integrate`/`integral`/`nintegrate`, `sum`/`product`, `indexed_*`, `limit`, `diff`/`derivative`, `solve`, and `plot` so user-defined variables (e.g. `x = 5`) do not overwrite bound variables.
 
-- [ ] **Task 11 — Fix `plot::measure::bind` for `piecewise`, `sum`, and `product`**
+- [x] **Task 11 — Fix `plot::measure::bind` for `piecewise`, `sum`, and `product`**
   - [crates/clip-workbench/src/tools/calculator/plot/measure.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/measure.rs): Do not bind reserved atoms (`otherwise`, `true`, `false`) or bound loop variables in `sum`/`product` as numeric slider parameters.
 
 - [ ] **Task 12 — Respect variable shadowing in AST substitution**
