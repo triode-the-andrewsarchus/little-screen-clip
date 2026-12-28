@@ -214,20 +214,8 @@ pub(super) fn rotate(source: &str, edits: &mut Edits, mut spans: Vec<Range<usize
     );
 }
 
-pub(super) fn apply(source: &str, mut edits: Edits) -> Result<String, String> {
-    edits.sort_by_key(|(range, _)| range.start);
-    let mut output = String::with_capacity(source.len());
-    let mut at = 0;
-    for (range, value) in edits {
-        output.push_str(
-            source
-                .get(at..range.start)
-                .ok_or("Overlapping WaveJSON changes")?,
-        );
-        output.push_str(&value);
-        at = range.end;
-    }
-    output.push_str(&source[at..]);
+pub(super) fn apply(source: &str, edits: Edits) -> Result<String, String> {
+    let output = crate::diagram::apply_edits(source, edits)?;
     if output.len() > super::MAX_SOURCE {
         return Err("Edited source exceeds the WaveJSON source budget.".into());
     }

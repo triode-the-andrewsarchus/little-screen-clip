@@ -1,5 +1,5 @@
 //! Diagram syntax identities shared by Markdown and standalone file viewers.
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 /// Bounded WaveJSON parsing shared by rendering and graphical editing.
 pub mod wavejson;
@@ -18,6 +18,32 @@ pub mod mermaid;
 
 /// Maximum decoded UTF-8 source size for an explicit native drawing.
 pub const MAX_DRAWING_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Apply disjoint UTF-8 byte ranges from a single source revision. Insertions
+/// at the same boundary retain input order and must precede a replacement there.
+/// Reject the whole change if a range overlaps or splits a character.
+pub fn apply_edits(
+    source: &str,
+    mut changes: Vec<(Range<usize>, impl AsRef<str>)>,
+) -> Result<String, String> {
+    changes.sort_by_key(|(span, _)| span.start);
+    let mut next = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (span, value) in changes {
+        source
+            .get(span.clone())
+            .ok_or("Invalid diagram edit range")?;
+        next.push_str(
+            source
+                .get(cursor..span.start)
+                .ok_or("Overlapping diagram edits")?,
+        );
+        next.push_str(value.as_ref());
+        cursor = span.end;
+    }
+    next.push_str(&source[cursor..]);
+    Ok(next)
+}
 
 /// A diagram syntax with an integrated native renderer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -942,6 +968,23 @@ fn mermaid_signature(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_share_offsets_and_reject_partial_or_overlapping_replacements() {
+        let source = "A → B\r\n";
+        assert_eq!(
+            apply_edits(
+                source,
+                vec![(6..7, "C"), (2..2, "1"), (0..1, "First"), (2..2, "2")]
+            )
+            .unwrap(),
+            "First 12→ C\r\n"
+        );
+        for span in [3..5, 0..4, 4..12, 5..99, 1..6] {
+            assert!(apply_edits(source, vec![(0..2, ""), (span, "x")]).is_err());
+        }
+    }
+
     #[test]
     fn ambiguous_ascii_and_packet_suffixes_keep_unrelated_sources_as_text() {
         let ascii = "+--------+\n| Source |\n+--------+\n";

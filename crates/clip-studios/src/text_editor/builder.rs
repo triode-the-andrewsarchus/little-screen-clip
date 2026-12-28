@@ -594,24 +594,9 @@ fn replace(source: &str, range: Range<usize>, text: &str) -> String {
 // Apply disjoint source ranges from right to left. Insertion offsets and
 // field spans are always relative to the same immutable revision.
 fn patches(s: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
-    // Source offsets refer to the same snapshot. Reverse the stable sort
-    // to retain the old order of insertions at one byte boundary.
-    changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    let mut out = String::with_capacity(s.len());
-    let mut cursor = 0;
-    for (range, value) in changes.into_iter().rev() {
-        let Some(prefix) = s.get(cursor..range.start) else {
-            return s.to_owned();
-        };
-        if s.get(range.clone()).is_none() {
-            return s.to_owned();
-        }
-        out.push_str(prefix);
-        out.push_str(&value);
-        cursor = range.end;
-    }
-    out.push_str(&s[cursor..]);
-    out
+    // Builders emit coincident insertions from right to left.
+    changes.reverse();
+    little_clip_core::diagram::apply_edits(s, changes).unwrap_or_else(|_| s.to_owned())
 }
 
 fn swap(s: &str, [first, last]: [Range<usize>; 2]) -> String {
