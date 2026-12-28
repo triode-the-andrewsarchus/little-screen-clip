@@ -64,7 +64,9 @@ specific field connection in that case.
 - **F2** or **Enter** focuses the selected label or type. **Delete** removes
   eligible standalone items. Remove dependent links first.
 - **Ports** shows source relationships as cards beside a rendered preview.
-  **Matrix** shows node pairs. Select an empty cell to connect the row to
+  Select a connection, then drag an end circle to a field or a card.
+  Shared chain endpoints stay fixed until you choose **Split chain**.
+- **Matrix** shows node pairs. Select an empty cell to connect the row to
   the column or select a marked cell to inspect its connections.
 - Choose **Line** in the inspector to visit the declaration in **Source**.
   Use Source for computed labels, complex constraints, patterns, layers

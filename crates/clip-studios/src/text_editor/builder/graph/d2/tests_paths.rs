@@ -157,3 +157,17 @@ fn edits_quote_delimiters_without_creating_extra_definitions() {
         render(D2, &next);
     }
 }
+
+#[test]
+fn ports_reverse_the_editable_ends_of_a_backward_chain_segment() {
+    let s = "a <- b -> c\nother";
+    let mut g = parse(s).unwrap();
+    g.focus(Some(Pick::Link(0)));
+    assert_eq!(g.schematic_ends(), [false, true]);
+    let other = g.nodes.iter().position(|node| node.id == "other").unwrap();
+    let change = Some(Gesture::Reconnect(0, 1, other.into()));
+    let (i, side, port) = g.reconnect_target(&change).unwrap();
+    let edited = g.rewire(s, i, side, port).unwrap();
+    assert_eq!(edited, "other <- b -> c\nother");
+    render(D2, &edited);
+}

@@ -75,6 +75,7 @@ impl Graph {
         } else {
             d2::Native::group
         };
+        self.board.editable_ends = self.schematic_ends();
         let event = self.native_event(ui, view, &page, self.nodes.len(), group);
         let edit = if block {
             self.block_gesture(ui, view, page.source, event)
@@ -82,6 +83,44 @@ impl Graph {
             self.d2_gesture(ui, view, page.source, event)
         };
         mode.or(add).or(edit)
+    }
+
+    /// Schematic routes run from logical source to destination. Native
+    /// targets and the two source adapters use the authored order instead.
+    pub(super) fn schematic_ends(&self) -> [bool; 2] {
+        let Some(i) = self.selected else {
+            return [false; 2];
+        };
+        let link = &self.links[i];
+        if self.regions.is_some() {
+            return [link.line.is_some(); 2];
+        }
+        if self.format != D2 {
+            return [false; 2];
+        }
+        let [left, right] = self.editable_ends(i);
+        let (start, end) = link.arrow.endpoints(left, right);
+        [start, end]
+    }
+
+    pub(super) fn reconnect_target(
+        &mut self,
+        event: &Option<Gesture>,
+    ) -> Option<(usize, usize, Port)> {
+        if let Some(native) = self.native.changed.take() {
+            return Some(native);
+        }
+        let Some(Gesture::Reconnect(i, side, to)) = event else {
+            return None;
+        };
+        // Structural group/lane headings can receive nodes but are not
+        // valid link endpoints. D2 groups are actual nodes with source paths.
+        if to.node >= self.nodes.len() {
+            self.note = Some("Choose a node as the connection end.".into());
+            return None;
+        }
+        let (a, b) = self.links[*i].arrow.endpoints(0, 1);
+        Some((*i, [a, b][*side], *to))
     }
 
     pub(super) fn pending_focus(&mut self, view: &mut View, reveal: bool) {
@@ -377,6 +416,9 @@ impl Graph {
                 None
             }
             Gesture::Join(a, b) => self.join(s, a, b),
+            // Only the native graph adapters opt into endpoint editing.
+            // Their handlers have already checked and consumed valid drops.
+            Gesture::Reconnect(..) => None,
             Gesture::Move(i, delta, _) => {
                 let edit = self.move_node(s, i, delta);
                 if edit.is_none() {

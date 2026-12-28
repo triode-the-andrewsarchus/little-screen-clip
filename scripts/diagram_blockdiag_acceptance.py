@@ -4,15 +4,12 @@
 Use a separate --output-dir per example and appearance in the private 1280×800
 Files harness. The shared smoke script also exercises the structural canvas.
 """
-from pathlib import Path
 
-from diagram_builder_acceptance import EXAMPLES, block_canvas
+from diagram_builder_acceptance import EXAMPLES, block_canvas, run_editor_cases
 from diagram_history_acceptance import saved
 from diagram_mermaid_acceptance import replace_field
 from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
-from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, private, run_application_acceptance,
-)
+from file_manager_acceptance import private
 
 
 def checked(session, path, shot, expected, *words, structure=False):
@@ -25,7 +22,9 @@ def checked(session, path, shot, expected, *words, structure=False):
     block_canvas(session, shot + "-undo")
 
 
-def pipeline(session, path, source):
+def pipeline(session, path):
+    source = path.read_bytes()
+    block_canvas(session, "01-artwork")
     # Target the caption above the dashed route rather than its line.
     session.click(462, 482)
     session.observe("02-caption", ["Connection", "invalid", "From"])
@@ -63,9 +62,21 @@ def pipeline(session, path, source):
     drag(session, (691, 500), (462, 468))
     checked(session, path, "11-assigned", source.replace(b"  }\n", b"    preview;\n  }\n"),
             "Validation", "Connections")
+    session.click(484, 203)
+
+    # The structural canvas routes in semantic order. Both views must
+    # produce the exact same edit with no change to the dashed style.
+    session.click(211, 202)
+    session.click(462, 491)
+    session.observe("12-structure", ["Connection", "invalid", "end circle"])
+    drag(session, (462, 452), (706, 488))
+    checked(session, path, "13-rewired", source.replace(b"parse -> rejected", b"preview -> rejected"),
+            "Connection", "Preview", "invalid", structure=True)
 
 
-def review(session, path, source):
+def review(session, path):
+    source = path.read_bytes()
+    block_canvas(session, "01-artwork")
     session.click(575, 357)
     session.observe("02-editor", ["Earlier", "Members"])
     session.key("F2")
@@ -100,28 +111,12 @@ def review(session, path, source):
             "Operations", "Empty", "Members", structure=True)
 
 
-def main():
-    examples = {"pipeline": ("pipeline.blockdiag", pipeline), "review": ("review.actdiag", review)}
-    args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--example", choices=examples, required=True))
-    out, root = media_fixture_directory(args)
-    name, exercise_example = examples[args.example]
-    path = root / name
-    source = (EXAMPLES / name).read_bytes()
-    path.write_bytes(source)
-
-    def exercise(session, _):
-        session.observe("folder", [])
-        session.click(434, 269)
-        session.key("Home")
-        session.key("Return")
-        block_canvas(session, "01-artwork")
-        exercise_example(session, path, source)
-        assert path.read_bytes() == source
-
-    return run_application_acceptance(args, out, root, exercise, f"Native {name}")
+CASES = {
+    "pipeline": ("pipeline.blockdiag", pipeline),
+    "review": ("review.actdiag", review),
+}
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_editor_cases(__doc__, "BlockDiag", CASES, ["Matrix", "Outline"],
+                                      return_to_folder=False))

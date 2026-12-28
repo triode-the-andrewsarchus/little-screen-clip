@@ -19,7 +19,7 @@ impl Graph {
         s: &str,
         event: Option<Gesture>,
     ) -> Option<String> {
-        if let Some((edge, side, to)) = self.native.changed.take() {
+        if let Some((edge, side, to)) = self.reconnect_target(&event) {
             let next = self.rewire(s, edge, side, to)?;
             view.focus = Some(format!("#link{edge}"));
             return Some(next);
@@ -83,10 +83,14 @@ impl Graph {
         } else if self.board.moving {
             ui.small("Drag into a group or onto blank paper for the root   ·   Turn off Assign to connect");
         } else if !view.matrix {
-            if view.schematic {
-                ui.small("Drag from any node or field to connect   ·   Select a wire to edit it");
-            } else {
+            if !view.schematic {
                 ui.small(self.artwork_hint());
+            } else if self.board.editable_ends.contains(&true) {
+                ui.small(
+                    "Drag an end circle onto a node or table field to reconnect   ·   Esc cancels",
+                );
+            } else {
+                ui.small("Drag from any node or field to connect   ·   Select a wire to edit it");
             }
         }
     }

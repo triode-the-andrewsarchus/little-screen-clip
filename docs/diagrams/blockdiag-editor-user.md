@@ -39,6 +39,8 @@ In the review process, select the **Editor** heading. Use **Earlier** or
 **Later** to reorder lanes. Enter a new name and choose **Add lane**.
 The editor opens **Lanes** because empty lanes have no position on the
 rendered page. **Structure** serves the same purpose for BlockDiag groups.
+In either view you can select a connection and drag an end circle to a
+new task. Split a shared chain first to edit one segment independently.
 
 To change ownership, drag a node to a heading or turn on **Assign** and
 drag into a group or lane. The badge names the destination. Drop outside

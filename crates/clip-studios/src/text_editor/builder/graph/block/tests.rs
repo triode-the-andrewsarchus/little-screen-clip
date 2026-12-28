@@ -297,3 +297,21 @@ fn splitting_stops_before_multiplying_large_attribute_lists() {
     let g = parse(Blockdiag, &s).unwrap();
     assert!(g.regions.unwrap().split(&s, &g.links[0]).is_err());
 }
+
+#[test]
+fn structure_uses_authored_ends_and_a_lane_never_becomes_a_task() {
+    let source = "actdiag { a; b; c; a <- b; lane Team { a; b; c; } }";
+    let mut g = parse(Actdiag, source).unwrap();
+    g.focus(Some(Pick::Link(0)));
+    assert_eq!(g.schematic_ends(), [true; 2]);
+    let change = Some(Gesture::Reconnect(0, 0, Port::from(2)));
+    let (i, side, port) = g.reconnect_target(&change).unwrap();
+    let next = g.reattach(source, i, side, port.node).unwrap();
+    assert_eq!(next, source.replace("a <- b", "a <- c"));
+    let heading = Some(Gesture::Reconnect(0, 1, Port::from(3)));
+    assert!(g.reconnect_target(&heading).is_none());
+    render(Actdiag, &next);
+    let mut g = parse(Blockdiag, PIPE).unwrap();
+    g.focus(Some(Pick::Link(0)));
+    assert_eq!(g.schematic_ends(), [false; 2]);
+}

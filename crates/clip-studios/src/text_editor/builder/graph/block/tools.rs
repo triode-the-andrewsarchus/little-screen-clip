@@ -39,7 +39,7 @@ impl Graph {
         s: &str,
         event: Option<Gesture>,
     ) -> Option<String> {
-        let edit = if let Some((i, side, to)) = self.native.changed.take() {
+        let edit = if let Some((i, side, to)) = self.reconnect_target(&event) {
             let proposal = self.reattach(s, i, side, to.node);
             let next = self.report_block(proposal);
             if next.is_some() {
@@ -64,7 +64,7 @@ impl Graph {
             ui.small("Drag into a group or lane   ·   Drag out to clear assignment   ·   Turn off Assign to connect");
         } else if self.selected.is_some_and(|i| self.links[i].line.is_none()) {
             ui.small("Split this statement to edit each link separately.");
-        } else if self.selected.is_some() && !view.schematic && !view.matrix {
+        } else if self.selected.is_some() && !view.matrix {
             ui.small("Drag an end circle to reconnect   ·   Name a node and choose Insert to add it here");
         } else if !view.matrix {
             if view.schematic {

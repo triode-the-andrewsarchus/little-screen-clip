@@ -5,16 +5,13 @@ Run both examples in both appearances, with a separate output per pass.
 Every proposal must pass the native renderer and a single Undo must restore
 the original bytes, including the unedited statements and indentation.
 """
-from pathlib import Path
 
-from diagram_builder_acceptance import EXAMPLES
+from diagram_builder_acceptance import EXAMPLES, run_editor_cases
 from diagram_history_acceptance import saved
 from diagram_mermaid_acceptance import replace_field
 from diagram_schema_acceptance import rendered
 from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
-from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, private, run_application_acceptance,
-)
+from file_manager_acceptance import private
 
 BROWSER = (363, 512)
 PREVIEW = (544, 512)
@@ -32,15 +29,19 @@ def native(session, path, shot):
              TABLE_HEADER if table else PREVIEW_BLUE, minimum=1500)
 
 
-def checked(session, path, shot, expected, *words):
+def checked(session, path, shot, expected, *words, ports=False):
     saved(session, path, shot, expected, words, marker="Matrix")
     session.key("z", "ctrl")
     original = (EXAMPLES / path.name).read_bytes()
     save_exact(session, path, original, f"one Undo restores the exact source before {shot}")
+    if ports:
+        session.click(126, 203)
     native(session, path, shot + "-undo")
 
 
-def portal(session, path, source):
+def portal(session, path):
+    source = path.read_bytes()
+    native(session, path, "01-native")
     session.click(438, 512)
     session.observe("02-connection", ["Connection", "Inspect", "Dashed"])
     handle = (505, 512)
@@ -95,8 +96,18 @@ def portal(session, path, source):
     session.click(482, 239)
     checked(session, path, "14-child", source + b'desktop.step1: "Library"\n', "Library", "Node")
 
+    # The structural view edits the same path inside desktop's scope.
+    session.click(193, 202)
+    session.click(462, 512)
+    session.observe("15-ports", ["Connection", "Inspect", "end circle"])
+    drag(session, (462, 544), (728, 494))
+    checked(session, path, "16-reconnected", source.replace(b"browser -> preview", b"browser -> _.store"),
+            "Connection", "Cache", ports=True)
 
-def tables(session, path, source):
+
+def tables(session, path):
+    source = path.read_bytes()
+    native(session, path, "01-native")
     session.click(455, 519)
     session.observe("02-connection", ["Connection", "Author"])
     drag(session, (356, 519), (229, 475))
@@ -131,27 +142,12 @@ def tables(session, path, source):
     checked(session, path, "09-added", source + b'posts."title": "text"\n', "title", "Type")
 
 
-def main():
-    examples = {"portal": portal, "tables": tables}
-    args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--example", choices=examples, required=True))
-    out, root = media_fixture_directory(args)
-    path = root / (args.example + ".d2")
-    source = (EXAMPLES / path.name).read_bytes()
-    path.write_bytes(source)
-
-    def exercise(session, _):
-        session.observe("folder", [])
-        session.click(434, 269)
-        session.key("Home")
-        session.key("Return")
-        native(session, path, "01-native")
-        examples[args.example](session, path, source)
-        assert path.read_bytes() == source
-
-    return run_application_acceptance(args, out, root, exercise, f"D2 {args.example}")
+CASES = {
+    "portal": ("portal.d2", portal),
+    "tables": ("tables.d2", tables),
+}
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_editor_cases(__doc__, "D2", CASES, ["Matrix", "Outline"],
+                                      return_to_folder=False))
