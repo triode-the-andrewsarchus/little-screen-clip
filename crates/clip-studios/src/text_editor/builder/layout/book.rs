@@ -1,6 +1,7 @@
 //! Page-local edits keep the container, unrelated pages and their packing
 //! byte-identical. Both inflate and deflate run on the indexing queue.
 use super::*;
+mod pages;
 use clip_diagrams::diagram::drawio_source::{decode_page, encode_page};
 
 const EXPANDED_LIMIT: usize = 512 * 1024;
@@ -8,9 +9,14 @@ const EXPANDED_LIMIT: usize = 512 * 1024;
 pub(in crate::text_editor::builder) struct Book {
     pages: Vec<Page>,
     at: usize,
+    next_page: Option<String>,
+    prompt: Option<pages::Prompt>,
+    whole: Option<Region>,
+    fit: bool,
 }
 
 struct Page {
+    meta: Option<pages::Metadata>,
     title: String,
     range: Span,
     plain: Option<String>,
@@ -71,6 +77,7 @@ impl Page {
             .ok_or("Expanded pages exceed 512 KiB.")?;
         let plan = Layout::parse(Format::Drawio, xml);
         Ok(Self {
+            meta: Some(pages::Metadata::read(s, n)),
             title,
             range,
             plain,
@@ -94,25 +101,75 @@ impl Book {
                     let page = Page::read(s, n, pages.len(), &mut remaining)?;
                     pages.push(page);
                 }
-                let at = pages.iter().position(|p| p.plan.is_ok()).ok_or_else(|| {
-                    pages
-                        .first()
-                        .and_then(|p| p.plan.as_ref().err())
-                        .cloned()
-                        .unwrap_or("This drawing has no pages.".into())
-                })?;
-                return Ok(Self { pages, at });
+                let next = (1u32..).map(|i| format!("clip-page-{i}")).find(|id| {
+                    !root
+                        .children()
+                        .any(|n| n.attribute("id") == Some(id.as_str()))
+                });
+                return Self::new(pages, next);
             }
         }
+        if format == Format::Bpmn {
+            let doc = document(s)?;
+            let root = doc.root_element();
+            let mut pages = Vec::new();
+            for plane in root
+                .descendants()
+                .filter(|n| n.has_tag_name((process::LAYOUT, "BPMNPlane")))
+            {
+                if pages.len() >= 16 {
+                    return Err("Use up to 16 BPMN planes in the layout editor.".into());
+                }
+                let i = pages.len();
+                let name = plane
+                    .parent()
+                    .and_then(|d| d.attribute("name"))
+                    .or_else(|| plane.attribute("bpmnElement"))
+                    .unwrap_or("Plane");
+                pages.push(Page {
+                    title: format!("{} · {}", i + 1, short(name, 30)),
+                    meta: None,
+                    range: 0..s.len(),
+                    plain: None,
+                    plan: Layout::on_plane(format, s, root, i),
+                });
+            }
+            if pages.is_empty() {
+                return Err(
+                    "Add explicit BPMN diagram interchange bounds in Source to edit the layout."
+                        .into(),
+                );
+            }
+            return Self::new(pages, None);
+        }
         let plan = Layout::parse(format, s)?;
-        Ok(Self {
-            pages: vec![Page {
+        Self::new(
+            vec![Page {
                 title: String::new(),
+                meta: None,
                 range: 0..s.len(),
                 plain: None,
                 plan: Ok(plan),
             }],
-            at: 0,
+            None,
+        )
+    }
+
+    fn new(pages: Vec<Page>, next_page: Option<String>) -> Result<Self, String> {
+        let at = pages.iter().position(|p| p.plan.is_ok()).ok_or_else(|| {
+            pages
+                .first()
+                .and_then(|p| p.plan.as_ref().err())
+                .cloned()
+                .unwrap_or("This drawing has no pages.".into())
+        })?;
+        Ok(Self {
+            pages,
+            at,
+            next_page,
+            prompt: None,
+            whole: None,
+            fit: false,
         })
     }
 
@@ -131,6 +188,9 @@ impl Book {
     }
 
     pub fn region(&self) -> Option<Region> {
+        if self.whole.is_some() {
+            return self.whole.clone();
+        }
         let page = &self.pages[self.at];
         if page.title.is_empty() {
             return None;
@@ -143,6 +203,10 @@ impl Book {
     }
 
     pub fn restore(&mut self, previous: &Self) {
+        if self.at != previous.at {
+            self.fit = true;
+            return;
+        }
         if let (Ok(next), Ok(old)) = (
             &mut self.pages[self.at].plan,
             &previous.pages[previous.at].plan,
@@ -151,7 +215,19 @@ impl Book {
         }
     }
 
+    pub fn owns_escape(&self) -> bool {
+        self.prompt.is_some()
+            || self.pages[self.at].plan.as_ref().is_ok_and(|plan| {
+                let tools = &plan.tools;
+                tools.prompt.is_some()
+                    || tools.drag.is_some()
+                    || tools.place.is_some()
+                    || tools.connect.is_some()
+            })
+    }
+
     pub fn cancel(&mut self) {
+        self.prompt = None;
         if let Ok(plan) = &mut self.pages[self.at].plan {
             plan.cancel()
         }
@@ -164,26 +240,11 @@ impl Book {
         p: &AppPalette,
         view: &mut View,
     ) -> Option<String> {
-        if self.pages.len() > 1 {
-            let mut at = self.at;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Page");
-                egui::ComboBox::from_id_salt("mxpage")
-                    .width(176.)
-                    .selected_text(&self.pages[at].title)
-                    .show_ui(ui, |ui| {
-                        for (i, page) in self.pages.iter().enumerate() {
-                            ui.selectable_value(&mut at, i, &page.title);
-                        }
-                    });
-                ui.small("Rendered shows all pages");
-            });
-            if at != self.at {
-                self.cancel();
-                self.at = at;
-                view.reset();
-            }
+        self.whole = None;
+        if std::mem::take(&mut self.fit) {
+            view.reset();
         }
+        self.tabs(ui, p, view);
         let page = &mut self.pages[self.at];
         let xml = page.plain.as_deref().unwrap_or(&s[page.range.clone()]);
         match &mut page.plan {
@@ -202,6 +263,13 @@ impl Book {
         p: &AppPalette,
         reveal: &mut Option<Span>,
     ) -> Option<String> {
+        if self.selected().is_none() {
+            if let Some(next) = self.page_tools(ui, p, s) {
+                return Some(next);
+            }
+        } else {
+            self.prompt = None;
+        }
         let page = &mut self.pages[self.at];
         let plan = page.plan.as_mut().ok()?;
         let xml = page.plain.as_deref().unwrap_or(&s[page.range.clone()]);
@@ -262,5 +330,39 @@ mod tests {
             );
             render(Format::Drawio, &next);
         }
+    }
+
+    #[test]
+    fn page_actions_keep_the_literal_packed_body_and_verify_the_destination() {
+        let body =
+            &SAMPLE[SAMPLE.find("<mxGraphModel").unwrap()..SAMPLE.find("</diagram>").unwrap()];
+        let packed = encode_page(body, 4096).unwrap();
+        let s = SAMPLE.replace(body, &packed);
+        let mut book = Book::parse(Format::Drawio, &s).unwrap();
+        let text = book
+            .modify_page(&s, pages::Action::Copy, "Copy & test")
+            .unwrap();
+        assert_eq!(text.matches(&packed).count(), 2);
+        let region = book.region().unwrap();
+        assert_eq!(region.install(&s, &text).unwrap().as_ref(), text);
+        let mut copy = Book::parse(Format::Drawio, &text).unwrap();
+        region.verify(&mut copy).unwrap();
+        assert_eq!(copy.current(), 1);
+        assert_eq!(copy.pages[1].title, "2 · Copy & test");
+        let moved = copy.reorder(&text, 0).unwrap();
+        assert!(moved.find("Copy &amp; test").unwrap() < moved.find("Preview").unwrap());
+        let mut next = Book::parse(Format::Drawio, &moved).unwrap();
+        let name = next
+            .modify_page(&moved, pages::Action::Rename, "Production")
+            .unwrap();
+        assert_eq!(name, moved.replace("Copy &amp; test", "Production"));
+        let blank = next
+            .modify_page(&moved, pages::Action::Add, "Empty")
+            .unwrap();
+        let mut latest = Book::parse(Format::Drawio, &blank).unwrap();
+        next.region().unwrap().verify(&mut latest).unwrap();
+        let layout = latest.pages[1].plan.as_ref().unwrap();
+        assert!(layout.shapes.is_empty() && layout.can_create());
+        render(Format::Drawio, &blank);
     }
 }

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:layout="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:paint="http://bpmn.io/schema/bpmn/biocolor/1.0"
+ id="dispatch" targetNamespace="urn:example:dispatch">
+ <collaboration id="shipment">
+  <participant id="warehouse" name="Warehouse" processRef="packing"/>
+  <participant id="courier" name="Courier" processRef="delivery"/>
+  <messageFlow id="notice" name="Manifest" sourceRef="manifest" targetRef="pickup"/>
+ </collaboration>
+ <process id="packing" isExecutable="false">
+  <laneSet id="roles">
+   <lane id="picking" name="Picking">
+    <flowNodeRef>received</flowNodeRef>
+    <flowNodeRef>pack</flowNodeRef>
+    <flowNodeRef>packed</flowNodeRef>
+   </lane>
+   <lane id="shipping" name="Shipping">
+    <flowNodeRef>manifest</flowNodeRef>
+    <flowNodeRef>ready</flowNodeRef>
+   </lane>
+  </laneSet>
+  <startEvent id="received" name="Order"><outgoing>a</outgoing></startEvent>
+  <userTask id="pack" name="Pack order"><incoming>a</incoming><outgoing>b</outgoing></userTask>
+  <exclusiveGateway id="packed" name="Sealed?"><incoming>b</incoming><outgoing>c</outgoing></exclusiveGateway>
+  <sendTask id="manifest" name="Send manifest"><incoming>c</incoming><outgoing>d</outgoing></sendTask>
+  <endEvent id="ready" name="Ready"><incoming>d</incoming></endEvent>
+  <sequenceFlow id="a" sourceRef="received" targetRef="pack"/>
+  <sequenceFlow id="b" sourceRef="pack" targetRef="packed"/>
+  <sequenceFlow id="c" name="Yes" sourceRef="packed" targetRef="manifest"/>
+  <sequenceFlow id="d" sourceRef="manifest" targetRef="ready"/>
+ </process>
+ <process id="delivery" isExecutable="false">
+  <receiveTask id="pickup" name="Schedule pickup"><outgoing>e</outgoing></receiveTask>
+  <endEvent id="sent" name="Dispatched"><incoming>e</incoming></endEvent>
+  <sequenceFlow id="e" sourceRef="pickup" targetRef="sent"/>
+ </process>
+ <layout:BPMNDiagram id="dispatch_diagram">
+  <layout:BPMNPlane id="main" bpmnElement="shipment">
+   <layout:BPMNShape id="warehouse_shape" bpmnElement="warehouse" isHorizontal="true">
+    <dc:Bounds x="20" y="20" width="800" height="300"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="picking_shape" bpmnElement="picking" isHorizontal="true">
+    <dc:Bounds x="50" y="20" width="770" height="150"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="shipping_shape" bpmnElement="shipping" isHorizontal="true">
+    <dc:Bounds x="50" y="170" width="770" height="150"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="courier_shape" bpmnElement="courier" isHorizontal="true">
+    <dc:Bounds x="20" y="380" width="800" height="150"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="received_shape" bpmnElement="received">
+    <dc:Bounds x="120" y="77" width="36" height="36"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="pack_shape" bpmnElement="pack" paint:fill="#dae8fc" paint:stroke="#6c8ebf">
+    <dc:Bounds x="220" y="55" width="140" height="80"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="packed_shape" bpmnElement="packed" paint:fill="#fff2cc">
+    <dc:Bounds x="440" y="70" width="50" height="50"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="manifest_shape" bpmnElement="manifest" paint:fill="#d5e8d4" paint:stroke="#82b366">
+    <dc:Bounds x="530" y="205" width="150" height="80"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="ready_shape" bpmnElement="ready">
+    <dc:Bounds x="740" y="227" width="36" height="36"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="pickup_shape" bpmnElement="pickup" paint:fill="#e1d5e7" paint:stroke="#9673a6">
+    <dc:Bounds x="530" y="415" width="150" height="80"/>
+   </layout:BPMNShape>
+   <layout:BPMNShape id="sent_shape" bpmnElement="sent">
+    <dc:Bounds x="740" y="437" width="36" height="36"/>
+   </layout:BPMNShape>
+   <layout:BPMNEdge id="a_edge" bpmnElement="a"><di:waypoint x="156" y="95"/><di:waypoint x="220" y="95"/></layout:BPMNEdge>
+   <layout:BPMNEdge id="b_edge" bpmnElement="b"><di:waypoint x="360" y="95"/><di:waypoint x="440" y="95"/></layout:BPMNEdge>
+   <layout:BPMNEdge id="c_edge" bpmnElement="c">
+    <di:waypoint x="490" y="95"/><di:waypoint x="605" y="95"/><di:waypoint x="605" y="205"/>
+   </layout:BPMNEdge>
+   <layout:BPMNEdge id="d_edge" bpmnElement="d"><di:waypoint x="680" y="245"/><di:waypoint x="740" y="245"/></layout:BPMNEdge>
+   <layout:BPMNEdge id="notice_edge" bpmnElement="notice">
+    <di:waypoint x="605" y="285"/><di:waypoint x="605" y="415"/>
+    <layout:BPMNLabel><dc:Bounds x="620" y="340" width="60" height="20"/></layout:BPMNLabel>
+   </layout:BPMNEdge>
+   <layout:BPMNEdge id="e_edge" bpmnElement="e"><di:waypoint x="680" y="455"/><di:waypoint x="740" y="455"/></layout:BPMNEdge>
+  </layout:BPMNPlane>
+ </layout:BPMNDiagram>
+</definitions>

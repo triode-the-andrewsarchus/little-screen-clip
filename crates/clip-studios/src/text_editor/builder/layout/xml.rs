@@ -52,6 +52,7 @@ pub(super) fn element_name<'a>(s: &'a str, n: Node) -> &'a str {
 #[derive(Clone)]
 pub(super) enum Attribute {
     Value(Span),
+    Html(Box<Self>),
     Missing(usize, String),
     Insert(Span, String, String),
 }
@@ -72,6 +73,7 @@ impl Attribute {
     pub fn put(&self, value: &str) -> Patch {
         let raw = escape(value);
         match self {
+            Self::Html(inner) => inner.put(&raw),
             Self::Value(span) => (span.clone(), raw),
             Self::Insert(span, before, after) => (span.clone(), format!("{before}{raw}{after}")),
             Self::Missing(pos, key) => (*pos..*pos, format!(" {key}=\"{raw}\"")),
@@ -87,10 +89,9 @@ pub(super) struct Text {
 impl Text {
     pub fn attribute(s: &str, n: Node, key: &str) -> Self {
         let value = n.attribute(key).unwrap_or_default().to_owned();
-        let rich = key == "value" && value.contains('<') && value.contains('>');
         Self {
             value,
-            slot: (!rich).then(|| Attribute::read(s, n, key)),
+            slot: Some(Attribute::read(s, n, key)),
         }
     }
 }
@@ -222,4 +223,45 @@ pub(super) fn uml_bounds(s: &str, n: Node) -> bool {
             .parse::<i32>()
             .is_ok_and(|v| bounds.contains(&v))
     })
+}
+
+/// UXF stores element positions in the saved grid, but relation offsets
+/// stay on the default ten-unit grid across zoom levels.
+pub(super) fn uml_grid(page: Node) -> Result<f32, String> {
+    let Some(level) = child(page, "zoom_level") else {
+        return Ok(10.);
+    };
+    level
+        .text()
+        .unwrap_or_default()
+        .trim()
+        .parse::<u8>()
+        .ok()
+        .filter(|v| (1..=40).contains(v))
+        .map(f32::from)
+        .ok_or_else(|| "Use an integer UMLet zoom level from 1 through 40.".into())
+}
+
+/// Preserve compact XML inline. For a closing tag on its own line, infer
+/// one level of indentation from the previous child, retaining local EOLs.
+pub(super) fn element(s: &str, at: usize, tag: &str) -> String {
+    let text = tag.trim();
+    let Some((body, margin)) = s[..at].rsplit_once('\n') else {
+        return text.to_owned();
+    };
+    if !margin.trim().is_empty() {
+        return text.to_owned();
+    }
+    let extra = if s[at..].starts_with("</") {
+        let prior = body.rsplit('\n').next().unwrap_or_default();
+        let space = &prior[..prior.len() - prior.trim_start().len()];
+        space
+            .strip_prefix(margin)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("  ")
+    } else {
+        ""
+    };
+    let nl = if body.ends_with('\r') { "\r\n" } else { "\n" };
+    format!("{extra}{text}{nl}{margin}")
 }

@@ -3,6 +3,15 @@
 use super::*;
 use std::io::Write;
 
+/// Return the same visible words and line breaks as an HTML cell in the renderer.
+/// Tags and styles never appear as literal source text on the editing canvas.
+pub fn display_label(html: &str) -> String {
+    label::html_runs(html, &TextRun::default())
+        .into_iter()
+        .map(|run| run.text)
+        .collect()
+}
+
 /// Expand a single diagram body, bounded before percent decoding.
 pub fn decode_page(body: &[u8], limit: u64) -> Result<Vec<u8>> {
     let trimmed = body.trim_ascii();

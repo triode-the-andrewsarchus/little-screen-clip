@@ -1,4 +1,10 @@
-use document_svg_drawio::source::{Orthogonal, decode_page, encode_page};
+use document_svg_drawio::source::{Orthogonal, decode_page, display_label, encode_page};
+
+#[test]
+fn display_label_uses_the_renderers_html_rules() {
+    let label = "<b>Build</b> &amp; test<br><i>λ</i>";
+    assert_eq!(display_label(label), "Build & test\nλ");
+}
 
 #[test]
 fn compressed_page_codec_matches_utf8_and_bounds_the_deflated_uri() {

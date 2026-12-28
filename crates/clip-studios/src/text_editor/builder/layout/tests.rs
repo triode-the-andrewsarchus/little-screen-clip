@@ -1,3 +1,5 @@
+mod drawio;
+mod process;
 use super::super::tests::render;
 use super::*;
 use Format::{Bpmn, Drawio, Umlet};
@@ -77,7 +79,7 @@ fn every_shape_and_connection_in_the_palette_round_trips() {
         let original = Layout::parse(f, s).unwrap();
         let count = original.shapes.len();
         let mut text = s.to_owned();
-        for (i, &kind) in kind::palette(f).iter().enumerate() {
+        for (i, kind) in kind::palette(f).enumerate() {
             let plan = Layout::parse(f, &text).unwrap();
             let at = pos2(20. + 185. * (i % 4) as f32, 400. + 150. * (i / 4) as f32);
             text = plan.create(&text, kind, at).unwrap();
@@ -149,6 +151,23 @@ fn drawio_missing_origin_and_style_preserve_single_quoted_attributes() {
 }
 
 #[test]
+fn invalid_uml_relations_stay_in_source_and_out_of_the_editable_paths() {
+    for points in [
+        "1;2",
+        "1;2;3;4;5",
+        "1;2;3;NaN",
+        "1;2;3;100001",
+        &"1;2;".repeat(257),
+    ] {
+        let s = UML.replace("10;20;150;20", points);
+        let layout = Layout::parse(Umlet, &s).unwrap();
+        assert!(layout.links.is_empty());
+    }
+    let s = UML.replace("10;20;150;20", &"1;2;".repeat(256));
+    assert_eq!(Layout::parse(Umlet, &s).unwrap().links[0].base.len(), 256);
+}
+
+#[test]
 fn free_uml_points_do_not_attach_to_a_nearby_class() {
     let s = UML.replace("10;20;150;20", "23;20;150;20");
     let plan = Layout::parse(Umlet, &s).unwrap();
@@ -177,7 +196,7 @@ fn uml_members_and_attributes_keep_their_sections_and_entities() {
 #[test]
 fn a_new_shortcut_goes_around_the_decision_and_existing_flow() {
     let plan = Layout::parse(Bpmn, ORDER).unwrap();
-    let path = plan.connection_path(1, 3);
+    let path = plan.connection_path(1, 3, None);
     let decision = plan.shapes[2].rect();
     assert_eq!(path.len(), 4);
     assert!(
@@ -221,4 +240,102 @@ fn colors_and_names_in_sparse_bpmn_preserve_namespaces_and_extensions() {
     let painted = patches(&s, vec![plan.shapes[3].paint.fill(&s, "#ff00aa").unwrap()]);
     assert!(painted.contains("hue:fill=\"#ff00aa\""));
     render(Bpmn, &painted);
+}
+
+#[test]
+fn uml_reconnect_uses_the_new_relation_bounds_and_preserves_end_descriptions() {
+    let p = Layout::parse(Umlet, UML).unwrap();
+    let next = p.reroute(UML, 0, [2, 1], false).unwrap();
+    let after = Layout::parse(Umlet, &next).unwrap();
+    assert_eq!(after.links[0].endpoints(), Some([2, 1]));
+    assert_eq!(after.links[0].base.len(), 4);
+    assert!(next.contains("m1=1\nm2=*\nsupplies"));
+    render(Umlet, &next);
+}
+
+#[test]
+fn saved_uml_zoom_and_relation_points_use_their_own_units() {
+    let s = UML
+        .replace("<zoom_level>10", "<zoom_level>8")
+        .replace("<x>210</x><y>70</y>", "<x>212</x><y>74</y>")
+        .replace("10;20;150;20", "10;20;185;20");
+    let p = Layout::parse(Umlet, &s).unwrap();
+    let line = &p.links[0];
+    assert_eq!(line.endpoints(), Some([0, 1]));
+    assert_eq!(line.base, [pos2(220., 90.), pos2(360., 90.)]);
+    let next = p
+        .move_shape(&s, 0, p.shapes[0].rect().translate(vec2(8., 0.)))
+        .unwrap();
+    assert!(next.contains("20;20;185;20"));
+    let q = Layout::parse(Umlet, &next).unwrap();
+    assert_eq!(q.links[0].endpoints(), Some([0, 1]));
+    assert_eq!(q.tools.grid(pos2(7., 129.)), pos2(8., 128.));
+    assert!(Layout::parse(Umlet, &s.replace("<zoom_level>8", "<zoom_level>0")).is_err());
+    render(Umlet, &next);
+}
+
+#[test]
+fn grouped_uml_rows_round_trip_escaped_content_and_indentation() {
+    let s = UML
+        .replace(
+            "-revision: Identity",
+            "  -value: A &amp; B\n   -λ: Identity",
+        )
+        .replace("<element>", "<group><element>")
+        .replace("</element>", "</element></group>")
+        .replace('\n', "\r\n");
+    let mut plan = Layout::parse(Umlet, &s).unwrap();
+    assert_eq!((plan.shapes.len(), plan.links.len()), (5, 1));
+    plan.select(Some(Pick::Port(0.into())));
+    assert_eq!(plan.row_at(pos2(62., 75.)).unwrap().0, 2);
+    let Style::Ux(panel) = &plan.shapes[0].paint.source else {
+        panic!()
+    };
+    let next = plan.update_row(&s, 3, "-labels: Vec<Key>").unwrap();
+    assert_eq!(
+        next,
+        s.replace("   -λ: Identity", "-labels: Vec&lt;Key&gt;")
+    );
+    let swapped = panel.move_line(&s, 3, true).unwrap();
+    assert_eq!(
+        swapped,
+        s.replace(
+            "  -value: A &amp; B\r\n   -λ: Identity",
+            "   -λ: Identity\r\n  -value: A &amp; B"
+        )
+    );
+    assert!(panel.move_line(&s, 3, false).is_none());
+    assert!(plan.update_row(&s, 3, "bg=yellow").is_none());
+    assert!(plan.update_row(&s, 3, "--").is_none());
+    let removed = patches(&s, vec![panel.delete_line(&s, 3).unwrap()]);
+    assert_eq!(removed, s.replace("   -λ: Identity\r\n", ""));
+    render(Umlet, &swapped);
+}
+
+#[test]
+fn uml_body_text_and_relation_properties_survive_independent_changes() {
+    let p = Layout::parse(Umlet, UML).unwrap();
+    let Style::Ux(note) = &p.shapes[2].paint.source else {
+        panic!()
+    };
+    let next = patches(UML, vec![note.add_note_line(UML, "Ready & done").unwrap()]);
+    assert_eq!(
+        next,
+        UML.replace("bg=yellow", "Ready &amp; done\nbg=yellow")
+    );
+    let Style::Ux(relation) = p.links[0].style.as_ref().unwrap() else {
+        panic!()
+    };
+    let composition = patches(
+        UML,
+        vec![
+            relation.set(UML, "lt", "<<<<<-").unwrap(),
+            relation.set(UML, "m2", "").unwrap(),
+        ],
+    );
+    let after = Layout::parse(Umlet, &composition).unwrap();
+    assert_eq!(after.links[0].tips[0], Tip::Diamond(true));
+    assert!(!composition.contains("m2="));
+    assert!(composition.contains("m1=1\nsupplies"));
+    render(Umlet, &composition);
 }

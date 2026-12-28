@@ -3,32 +3,37 @@
 use super::*;
 
 impl Layout {
-    pub(super) fn connection_path(&self, i: usize, j: usize) -> Vec<Pos2> {
+    pub(super) fn connection_path(&self, i: usize, j: usize, skip: Option<usize>) -> Vec<Pos2> {
         let a = self.shapes[i].rect();
         let b = self.shapes[j].rect();
         let direct = link::orthogonal(a, b);
         let boxes: Vec<_> = self
             .shapes
             .iter()
-            .filter(|s| !s.container)
+            .filter(|s| s.frame.is_none())
             .map(Shape::rect)
             .collect();
         let bounds = boxes.iter().copied().fold(Rect::NOTHING, Rect::union);
         let occupied: Vec<_> = self
             .links
             .iter()
-            .filter(|e| {
-                e.from == Some(i) || e.to == Some(j) || e.from == Some(j) || e.to == Some(i)
-            })
-            .map(|e| e.project(&self.shapes, None, e.base.clone()))
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != skip)
+            .map(|(_, e)| e.project(&self.shapes, None, e.base.clone()))
             .collect();
         let mut best = direct;
         let mut cost = score(&best, &boxes, &occupied);
         if cost.blocked == 0 && cost.shared == 0 {
             return best;
         }
-        for lane in [38., 65., 92.] {
-            let outer = bounds.expand(lane);
+        let local = a.union(b);
+        for outer in [
+            local.expand(24.),
+            local.expand(52.),
+            bounds.expand(38.),
+            bounds.expand(65.),
+            bounds.expand(92.),
+        ] {
             let over =
                 |start: Pos2, end: Pos2, y: f32| vec![start, pos2(start.x, y), pos2(end.x, y), end];
             let side =
@@ -91,25 +96,30 @@ fn overlap(a: Pos2, b: Pos2, u: Pos2, v: Pos2) -> bool {
     hi.max(lo).min(d.length()) - hi.min(lo).max(0.) > 5.
 }
 
-pub(super) fn mx_anchors(path: &[Pos2], a: Rect, b: Rect) -> (String, String) {
-    let Some((head, tail)) = path.split_first() else {
-        return Default::default();
-    };
-    let Some((end, middle)) = tail.split_last() else {
-        return Default::default();
-    };
-    if middle.is_empty() {
-        return Default::default();
+pub(super) fn mx_ports(path: &[Pos2], a: Rect, b: Rect) -> String {
+    if path.len() < 3 {
+        return String::new();
     }
-    let from = (*head - a.min) / a.size();
-    let to = (*end - b.min) / b.size();
-    let style = format!(
+    let from = (path[0] - a.min) / a.size();
+    let to = (path[path.len() - 1] - b.min) / b.size();
+    format!(
         "exitX={};exitY={};entryX={};entryY={};",
         from.x, from.y, to.x, to.y
-    );
+    )
+}
+
+pub(super) fn mx_anchors(path: &[Pos2], a: Rect, b: Rect, origin: Vec2) -> (String, String) {
+    if path.len() < 3 {
+        return Default::default();
+    }
+    let style = mx_ports(path, a, b);
+    let middle = &path[1..path.len() - 1];
     let via: String = middle
         .iter()
-        .map(|p| format!(r#"<mxPoint x="{}" y="{}"/>"#, p.x, p.y))
+        .map(|&pt| {
+            let p = pt - origin;
+            format!(r#"<mxPoint x="{}" y="{}"/>"#, p.x, p.y)
+        })
         .collect();
     (style, format!(r#"<Array as="points">{via}</Array>"#))
 }

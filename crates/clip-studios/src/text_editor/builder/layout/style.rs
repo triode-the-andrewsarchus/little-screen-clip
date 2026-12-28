@@ -8,7 +8,7 @@ pub(super) struct Paint {
 }
 
 pub(super) enum Style {
-    Bpmn(Attribute),
+    Bpmn { fill: Attribute, stroke: Text },
     Mx(Text),
     Ux(Panel),
 }
@@ -17,27 +17,38 @@ impl Paint {
     pub fn bpmn(s: &str, n: Node) -> Self {
         let bio = "http://bpmn.io/schema/bpmn/biocolor/1.0";
         let omg = "https://www.omg.org/spec/BPMN/non-normative/color/1.0";
-        let fill = n
-            .attribute_node((bio, "fill"))
-            .or_else(|| n.attribute_node((omg, "background-color")));
-        let outline = n
-            .attribute((bio, "stroke"))
-            .or_else(|| n.attribute((omg, "border-color")));
-        let property = if let Some(a) = fill {
-            Attribute::Value(a.range_value())
-        } else if let Some(ns) = n.lookup_prefix(bio) {
-            Attribute::new(s, n, format!("{ns}:fill"))
-        } else {
-            let prefix = (0u32..)
-                .map(|i| format!("clipPaint{i}"))
-                .find(|ns| n.lookup_namespace_uri(Some(ns)).is_none())
-                .unwrap();
-            Attribute::new(s, n, format!("xmlns:{prefix}=\"{bio}\" {prefix}:fill"))
+        let property = |color: &str, alt: &str| {
+            let old = n
+                .attribute_node((bio, color))
+                .or_else(|| n.attribute_node((omg, alt)));
+            let slot = if let Some(attr) = old {
+                Attribute::Value(attr.range_value())
+            } else if let Some(ns) = n.lookup_prefix(bio) {
+                Attribute::new(s, n, format!("{ns}:{color}"))
+            } else if let Some(ns) = n.lookup_prefix(omg) {
+                Attribute::new(s, n, format!("{ns}:{alt}"))
+            } else {
+                let prefix = (0u32..)
+                    .map(|i| format!("clipPaint{i}"))
+                    .find(|ns| n.lookup_namespace_uri(Some(ns)).is_none())
+                    .unwrap();
+                Attribute::new(s, n, format!(r#"xmlns:{prefix}="{bio}" {prefix}:{color}"#))
+            };
+            (old.map(|a| a.value().to_owned()), slot)
+        };
+        let (fill, slot) = property("fill", "background-color");
+        let (outline, pen) = property("stroke", "border-color");
+        let source = Style::Bpmn {
+            fill: slot,
+            stroke: Text {
+                value: outline.clone().unwrap_or_default(),
+                slot: Some(pen),
+            },
         };
         Self {
-            fill: fill.map(|v| v.value().to_owned()),
-            outline: outline.map(str::to_owned),
-            source: Style::Bpmn(property),
+            fill,
+            outline,
+            source,
         }
     }
 
@@ -61,9 +72,26 @@ impl Paint {
 
     pub fn fill(&self, s: &str, color: &str) -> Option<Patch> {
         match &self.source {
-            Style::Bpmn(attr) => Some(attr.put(color)),
+            Style::Bpmn { fill, .. } => Some(fill.put(color)),
             Style::Mx(t) => mx_set(t, "fillColor", color),
             Style::Ux(p) => p.set(s, "bg", color),
+        }
+    }
+}
+
+impl Style {
+    pub fn stroke(&self, s: &str, ink: &str) -> Option<Patch> {
+        match self {
+            Style::Bpmn { stroke, .. } => Some(stroke.slot.as_ref()?.put(ink)),
+            Style::Mx(style) => mx_set(style, "strokeColor", ink),
+            Style::Ux(panel) => panel.set(s, "fg", ink),
+        }
+    }
+    pub fn ink(&self) -> Option<&str> {
+        match self {
+            Style::Bpmn { stroke, .. } => Some(&stroke.value),
+            Style::Mx(style) => mx(&style.value, "strokeColor"),
+            Style::Ux(panel) => panel.read_value("fg"),
         }
     }
 }
@@ -88,12 +116,43 @@ pub(super) fn mx_set(style: &Text, key: &str, value: &str) -> Option<Patch> {
     Some(style.slot.as_ref()?.put(&format!("{};", parts.join(";"))))
 }
 
+pub(super) fn mx_route(style: &Text, routing: &str) -> Option<Patch> {
+    let mut value = String::new();
+    for token in style.value.split_terminator(';') {
+        let key = token.split_once('=').map_or(token, |v| v.0);
+        if !matches!(
+            key,
+            "edgeStyle"
+                | "noEdgeStyle"
+                | "elbow"
+                | "curved"
+                | "exitX"
+                | "exitY"
+                | "entryX"
+                | "entryY"
+                | "exitDx"
+                | "exitDy"
+                | "entryDx"
+                | "entryDy"
+                | "exitPerimeter"
+                | "entryPerimeter"
+        ) {
+            value.push_str(token);
+            value.push(';');
+        }
+    }
+    value.push_str(routing);
+    Some(style.slot.as_ref()?.put(&value))
+}
+
 pub(super) fn mx_shape(style: &Text, kind: Kind) -> Option<Patch> {
     let mut output = format!("{};", kind.mx_token());
     for item in style.value.split_terminator(';') {
-        if item.contains('=')
-            && !matches!(item.split_once('=')?.0, "shape" | "rounded" | "perimeter")
-        {
+        let defines_shape = match item.split_once('=') {
+            Some((key, _)) => matches!(key, "shape" | "rounded" | "perimeter"),
+            None => Kind::mx_alias(item.trim()).is_some(),
+        };
+        if !defines_shape {
             output.push_str(item);
             output.push(';');
         }
@@ -119,11 +178,11 @@ impl Panel {
             } else if let Some(range) = inner(s, panel) {
                 let raw = &s[range.clone()];
                 let text = panel.text().unwrap_or("");
-                if raw.lines().count() == text.lines().count() {
+                if !raw.contains('<') && raw.lines().count() == text.lines().count() {
                     lines = statements(raw)
                         .zip(text.lines())
-                        .map(|((_, start, r), label)| {
-                            let at = range.start + start;
+                        .map(|((_, _, r), label)| {
+                            let at = range.start + r.start;
                             let len = raw[r].trim_end_matches(['\r', '\n']).len();
                             (label.to_owned(), at..at + len)
                         })
@@ -170,21 +229,28 @@ impl Panel {
     }
 
     pub fn value(&self, key: &str) -> Option<String> {
+        self.read_value(key).map(str::to_owned)
+    }
+
+    pub fn read_value(&self, key: &str) -> Option<&str> {
         self.lines
             .iter()
             .filter_map(|(line, _)| line.split_once('='))
             .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.to_owned())
+            .map(|(_, v)| v)
     }
 
     pub fn set(&self, s: &str, key: &str, value: &str) -> Option<Patch> {
         let line = format!("{key}={}", escape(value));
-        if let Some((_, span)) = self
-            .lines
-            .iter()
-            .find(|(line, _)| line.starts_with(&format!("{key}=")))
-        {
-            return Some((span.clone(), line));
+        let prefix = format!("{key}=");
+        if let Some(i) = self.lines.iter().position(|(v, _)| v.starts_with(&prefix)) {
+            if value.is_empty() {
+                return self.delete_line(s, i);
+            }
+            return Some((self.lines[i].1.clone(), line));
+        }
+        if value.is_empty() {
+            return None;
         }
         let separator = if self.lines.is_empty() {
             ""
@@ -195,7 +261,7 @@ impl Panel {
     }
 
     pub fn member(&self, s: &str, method: bool, name: &str) -> Option<Patch> {
-        if name.trim().is_empty() || name.contains(['=', '\n', '\r']) || name.trim() == "--" {
+        if !uml::valid_line(name) {
             return None;
         }
         let member = escape(name.trim());

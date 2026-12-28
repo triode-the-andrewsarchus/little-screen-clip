@@ -1,12 +1,22 @@
 use super::*;
+mod keys;
 use egui::{CursorIcon, Key, PointerButton, Response};
+pub(super) use keys::Prompt;
 use link::Bend;
 
 pub(super) struct Tools {
+    pub notice: Option<&'static str>,
+    pub prompt: Option<Prompt>,
+    pub search: String,
+    pub reveal: bool,
+    pub target: Option<usize>,
+    pub group: usize,
     pub snap: bool,
+    pub step: f32,
     pub place: Option<Kind>,
     pub connect: Option<usize>,
     pub drag: Option<Drag>,
+    pub origin: Option<Pos2>,
     pub label: String,
     pub member: String,
     pub method: bool,
@@ -17,10 +27,18 @@ pub(super) struct Tools {
 impl Default for Tools {
     fn default() -> Self {
         Self {
+            notice: None,
+            prompt: None,
+            search: String::new(),
+            reveal: false,
+            target: None,
+            group: 0,
             snap: true,
+            step: 10.,
             place: None,
             connect: None,
             drag: None,
+            origin: None,
             label: String::new(),
             member: String::new(),
             method: false,
@@ -35,6 +53,7 @@ pub(super) enum Drag {
     Move(usize, Rect),
     Resize(usize, Rect),
     Join(usize),
+    Reattach(usize, usize),
     Route(usize, usize, Bend),
     Pan,
 }
@@ -47,9 +66,13 @@ impl Tools {
         }
     }
 
+    pub fn initial_size(&self, kind: Kind) -> Vec2 {
+        (kind.size() * (self.step / 10.)).round()
+    }
+
     pub fn grid(&self, pt: Pos2) -> Pos2 {
         if self.snap {
-            (pt / 10.).round() * 10.
+            (pt / self.step).round() * self.step
         } else {
             pt.round()
         }
@@ -63,6 +86,10 @@ impl Layout {
             Pick::Link(i) => *i < self.links.len(),
         });
         self.focus = None;
+        self.tools.prompt = None;
+        self.tools.notice = None;
+        self.tools.target = None;
+        self.tools.connect = None;
         self.tools.bend = None;
         self.tools.member.clear();
         self.tools.label = self
@@ -100,13 +127,18 @@ impl Layout {
                 }
             }
         }
-        hit
+        hit.or_else(|| {
+            self.shapes
+                .iter()
+                .rposition(|v| v.frame_hit(pt, k))
+                .map(|i| Pick::Port(i.into()))
+        })
     }
 
     pub(super) fn shape_at(&self, pt: Pos2) -> Option<usize> {
         self.shapes
             .iter()
-            .rposition(|v| !v.container && v.rect().contains(pt))
+            .rposition(|v| v.frame.is_none() && v.rect().contains(pt))
     }
 
     pub(super) fn pin(&self, i: usize, k: f32) -> Pos2 {
@@ -121,7 +153,7 @@ impl Layout {
                 let shape = &self.shapes[i];
                 if self.can_start(i) && near(self.pin(i, k)) {
                     Some(Drag::Join(i))
-                } else if !shape.container && near(shape.rect().right_bottom()) {
+                } else if shape.movable() && near(shape.rect().right_bottom()) {
                     Some(Drag::Resize(i, shape.rect()))
                 } else {
                     None
@@ -129,6 +161,13 @@ impl Layout {
             }
             Pick::Link(i) => {
                 let link = &self.links[i];
+                if link.reattachable() {
+                    let path = link.project(&self.shapes, None, link.base.clone());
+                    let ends = [path[0], path[path.len() - 1]];
+                    if let Some(side) = ends.into_iter().position(near) {
+                        return Some(Drag::Reattach(i, side));
+                    }
+                }
                 for j in 1..link.base.len() - 1 {
                     let at = link.base[j];
                     if near(at) {
@@ -150,7 +189,9 @@ impl Layout {
         let pick = self.hit(origin, k);
         self.select(pick);
         match pick {
-            Some(Pick::Port(p)) => Some(Drag::Move(p.node, self.shapes[p.node].rect())),
+            Some(Pick::Port(p)) if self.shapes[p.node].movable() => {
+                Some(Drag::Move(p.node, self.shapes[p.node].rect()))
+            }
             Some(Pick::Link(i)) => {
                 let path = self.links[i].project(&self.shapes, None, self.links[i].base.clone());
                 let nearest = path
@@ -170,17 +211,60 @@ impl Layout {
 
     pub(super) fn place_at(&mut self, s: &str, kind: Kind, pt: Pos2) -> Option<String> {
         self.tools.place = None;
-        let corner = self.tools.grid(pt - kind.size() * 0.5);
-        let result = self.create(s, kind, corner)?;
+        let corner = self.tools.grid(pt - self.tools.initial_size(kind) * 0.5);
+        let Some(result) = self.create(s, kind, corner) else {
+            self.tools.notice = Some("Place the whole shape in one available lane or pool.");
+            return None;
+        };
         self.focus = Some(Pick::Port(self.shapes.len().into()));
         Some(result)
     }
 
-    fn join(&mut self, s: &str, from: usize, at: Pos2) -> Option<String> {
+    fn join(&mut self, s: &str, from: usize, to: Option<usize>) -> Option<String> {
         self.tools.connect = None;
-        let next = self.connect(s, from, self.shape_at(at)?)?;
+        self.tools.target = None;
+        let Some(next) = to.and_then(|i| self.connect(s, from, i)) else {
+            self.tools.notice = Some(
+                "Choose another compatible shape without an existing connection in this direction.",
+            );
+            return None;
+        };
         self.focus = Some(Pick::Link(self.links.len()));
         Some(next)
+    }
+
+    pub(super) fn move_checked(&mut self, s: &str, i: usize, bounds: Rect) -> Option<String> {
+        if bounds == self.shapes[i].rect() {
+            return None;
+        }
+        let result = self.move_shape(s, i, bounds);
+        self.tools.notice=result.is_none().then_some(if self.shapes[i].kind==Kind::Pool {
+            "Keep pools separate and enclose all activities. Only aligned horizontal lanes resize together."
+        }else{
+            "Keep the shape inside a single lane of the original pool. Fixed ports move with their parent."
+        });
+        result
+    }
+
+    pub(super) fn candidate(&self, index: usize, side: usize, target: usize) -> Option<[usize; 2]> {
+        let mut ends = self.links[index].endpoints()?;
+        ends[side] = target;
+        self.can_change_ends(index, ends).then_some(ends)
+    }
+
+    fn reconnect(&mut self, s: &str, i: usize, side: usize, pt: Pos2) -> Option<String> {
+        if let Some(path) = self.free_path(i, side, pt) {
+            let mut edits = vec![];
+            self.links[i].changed_points(&mut edits, &path);
+            return Some(patches(s, edits));
+        }
+        let target = self.shape_at(pt)?;
+        let Some(ends) = self.candidate(i, side, target) else {
+            self.tools.notice =
+                Some("Choose a different compatible shape. A flow keeps its type and process.");
+            return None;
+        };
+        self.reroute(s, i, ends, false)
     }
 
     fn click(&mut self, s: &str, pt: Pos2, k: f32) -> Option<String> {
@@ -188,7 +272,7 @@ impl Layout {
             return self.place_at(s, kind, pt);
         }
         if let Some(start) = self.tools.connect {
-            return self.join(s, start, pt);
+            return self.join(s, start, self.shape_at(pt));
         }
         match self.handle(pt, k) {
             Some(Drag::Join(i)) => self.tools.connect = Some(i),
@@ -219,9 +303,10 @@ impl Layout {
 
     fn release(&mut self, s: &str, pt: Pos2) -> Option<String> {
         match self.tools.drag.take()? {
-            Drag::Move(i, r) | Drag::Resize(i, r) => self.move_shape(s, i, r),
+            Drag::Move(i, r) | Drag::Resize(i, r) => self.move_checked(s, i, r),
+            Drag::Reattach(i, side) => self.reconnect(s, i, side, pt),
             Drag::Route(i, j, op) => self.links[i].bend(s, j, op),
-            Drag::Join(i) => self.join(s, i, pt),
+            Drag::Join(i) => self.join(s, i, self.shape_at(pt)),
             Drag::Pan => None,
         }
     }
@@ -236,34 +321,58 @@ impl Layout {
     ) -> Option<String> {
         if ui.input(|i| i.key_pressed(Key::Escape)) || r.secondary_clicked() {
             self.cancel();
-            self.tools.place = None;
             return None;
         }
-        let pt = r.interact_pointer_pos().map(|p| view.world(p, r.rect));
+        if self.tools.prompt.is_some() {
+            return None;
+        }
+        if let Some(press) = drawing::press(ui, r) {
+            self.tools.notice = None;
+            self.tools.origin = Some(view.world(press, r.rect));
+        }
+        let pt = clip_ui::ui_ext::drag_position(ui, r).map(|p| view.world(p, r.rect));
         if r.clicked() {
-            return self.click(s, pt?, k);
+            let edit = self.click(s, pt?, k);
+            if edit.is_none() && r.double_clicked() {
+                if let Some((row, value)) = self.row_at(pt?) {
+                    self.tools.prompt = Some(Prompt::row(row, value));
+                } else {
+                    self.rename_prompt();
+                }
+            }
+            return edit;
         }
         if r.dragged_by(PointerButton::Primary) || r.drag_stopped_by(PointerButton::Primary) {
-            let origin = ui
-                .input(|i| i.pointer.press_origin())
-                .map(|p| view.world(p, r.rect));
-            if r.drag_started()
-                && let Some(a) = origin
-            {
-                self.tools.drag = self.start(a, k);
-            }
-            if matches!(self.tools.drag, Some(Drag::Pan)) {
-                view.pan(r.drag_delta())
-            } else if let (Some(a), Some(b)) = (origin, pt) {
-                self.update_drag(a, b);
-            }
-            if r.drag_stopped() {
-                return self.release(s, pt?);
-            }
+            return self.dragging(view, r, s, k, pt);
         } else if !r.dragged() {
             self.tools.drag = None
         }
         self.cursor(ui, view, r, k);
+        None
+    }
+
+    fn dragging(
+        &mut self,
+        view: &mut View,
+        r: &Response,
+        s: &str,
+        k: f32,
+        pt: Option<Pos2>,
+    ) -> Option<String> {
+        let origin = self.tools.origin;
+        if r.drag_started()
+            && let Some(a) = origin
+        {
+            self.tools.drag = self.start(a, k);
+        }
+        if matches!(self.tools.drag, Some(Drag::Pan)) {
+            view.pan(r.drag_delta())
+        } else if let (Some(a), Some(b)) = (origin, pt) {
+            self.update_drag(a, b);
+        }
+        if r.drag_stopped() {
+            return self.release(s, pt?);
+        }
         None
     }
 
@@ -273,7 +382,7 @@ impl Layout {
         {
             let cur = match self.handle(pt, k) {
                 Some(Drag::Resize(..)) => CursorIcon::ResizeNwSe,
-                Some(Drag::Join(_)) => CursorIcon::Crosshair,
+                Some(Drag::Join(_) | Drag::Reattach(..)) => CursorIcon::Crosshair,
                 _ if self.tools.connect.is_some() || self.tools.place.is_some() => {
                     CursorIcon::Crosshair
                 }

@@ -26,3 +26,4 @@ The import commit precedes local adaptations so those remain reviewable.
 - The local editor and renderer share orthogonal routing. A single
   waypoint outside the run between facing ports creates a detour that
   avoids retracing the same segment.
+- The editor reads HTML cell labels through the renderer’s text runs.

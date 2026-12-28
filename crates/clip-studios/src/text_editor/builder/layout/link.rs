@@ -1,11 +1,13 @@
 //! Bends are edited in world units. BPMN stores absolute waypoints, draw.io
 //! omits attached endpoints, and UMLet uses offsets from a relation rectangle.
 use super::*;
+mod reroute;
 use clip_diagrams::diagram::drawio_source::Orthogonal;
 
 struct Waypoint {
     xy: Coords,
     span: Span,
+    plain: bool,
 }
 
 enum Route {
@@ -15,6 +17,8 @@ enum Route {
     },
     Draw {
         bends: Vec<Waypoint>,
+        parent: Option<usize>,
+        origin: Vec2,
         target: Container,
         array: bool,
         elbow: Option<Orthogonal>,
@@ -23,6 +27,7 @@ enum Route {
         geometry: Geometry,
         content: Span,
         trailing: bool,
+        scale: f32,
     },
 }
 
@@ -39,6 +44,7 @@ pub(super) struct Link {
     pub tips: [Tip; 2],
     pub dashed: bool,
     route: Route,
+    bindings: Option<[Span; 2]>,
 }
 
 fn endpoint(shapes: &[Shape], id: &str) -> Option<usize> {
@@ -59,9 +65,27 @@ fn collect<'a, 'i: 'a>(
         points.push(Waypoint {
             xy,
             span: n.range(),
+            plain: !n.has_children()
+                && n.attributes()
+                    .all(|v| matches!(v.name(), "x" | "y" | "type")),
         });
     }
     Some((points, locations))
+}
+
+/// Read UXF offsets in pairs. Bound the output as we decode so malformed
+/// paths cannot allocate a float for every separator in the document.
+fn uml_points(raw: &str, origin: Pos2, scale: f32) -> Option<Vec<Pos2>> {
+    let mut values = raw.trim_end_matches(';').split(';');
+    let offset = |v: &str| v.trim().parse::<f32>().ok().filter(|n| n.abs() <= 100_000.);
+    let mut path = Vec::new();
+    while let Some(x) = values.next() {
+        if path.len() == 256 {
+            return None;
+        }
+        path.push(origin + vec2(offset(x)?, offset(values.next()?)?) * scale);
+    }
+    (path.len() >= 2).then_some(path)
 }
 
 fn tip(value: Option<&str>) -> Tip {
@@ -100,7 +124,8 @@ impl Link {
                 .and_then(|b| Geometry::read(s, b, false)),
             source: rec.range(),
             remove,
-            style: None,
+            bindings: Some([attr(rec, "sourceRef")?, attr(rec, "targetRef")?]),
+            style: Some(Paint::bpmn(s, n).source),
             dashed: !rec.has_tag_name("sequenceFlow"),
             tips: [Tip::Line, Tip::Arrow],
             route: Route::Explicit {
@@ -110,7 +135,9 @@ impl Link {
         })
     }
 
-    pub fn mx(s: &str, n: Node, shapes: &[Shape]) -> Option<Self> {
+    pub fn mx(s: &str, cell: mx::Cell, shapes: &[Shape], parent: Option<usize>) -> Option<Self> {
+        let n = cell.node;
+        let origin = parent.map_or(Vec2::ZERO, |i| shapes[i].rect().min.to_vec2());
         let from = endpoint(shapes, n.attribute("source")?)?;
         let to = endpoint(shapes, n.attribute("target")?)?;
         let geometry = child(n, "mxGeometry")?;
@@ -125,6 +152,9 @@ impl Link {
                 .flat_map(|arr| arr.children())
                 .filter(|n| n.has_tag_name("mxPoint")),
         )?;
+        for pt in &mut base {
+            *pt += origin;
+        }
         base.insert(0, shapes[from].rect().center());
         base.push(shapes[to].rect().center());
         let style = Text::attribute(s, n, "style");
@@ -136,19 +166,22 @@ impl Link {
         let tips = [start, tip(prop("endArrow"))];
         let dashed = prop("dashed") == Some("1");
         Some(Self {
-            id: n.attribute("id")?.into(),
+            id: cell.id.into(),
             from: Some(from),
             to: Some(to),
             base,
-            caption: Text::attribute(s, n, "value"),
+            caption: cell.caption(s),
             label_box: None,
-            source: n.range(),
-            remove: vec![n.range()],
+            source: cell.owner.range(),
+            remove: vec![cell.owner.range()],
             style: Some(Style::Mx(style)),
+            bindings: Some([attr(n, "source")?, attr(n, "target")?]),
             tips,
             dashed,
             route: Route::Draw {
                 bends,
+                parent,
+                origin,
                 target,
                 array: array.is_some(),
                 elbow,
@@ -156,31 +189,18 @@ impl Link {
         })
     }
 
-    pub fn umlet(s: &str, n: Node, shapes: &[Shape]) -> Option<Self> {
+    pub fn umlet(s: &str, n: Node, shapes: &[Shape], scale: f32) -> Option<Self> {
         let geometry = Geometry::read(s, child(n, "coordinates")?, true)?;
         let content = inner(s, child(n, "additional_attributes")?)?;
         let raw = s[content.clone()].trim();
-        let vals: Vec<f32> = raw
-            .trim_end_matches(';')
-            .split(';')
-            .map(|v| v.trim().parse().ok())
-            .collect::<Option<_>>()?;
-        if !(4..=512).contains(&vals.len())
-            || !vals.len().is_multiple_of(2)
-            || vals.iter().any(|v| !v.is_finite() || v.abs() > 100_000.)
-        {
-            return None;
-        }
-        let base: Vec<_> = vals
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|v| geometry.rect.min + vec2(v[0], v[1]))
-            .collect();
+        let base = uml_points(raw, geometry.rect.min, scale)?;
         let attach = |pt: Pos2| {
             shapes.iter().rposition(|shape| {
                 let rect = shape.rect();
-                rect.expand(1.).contains(pt) && !rect.shrink(1.).contains(pt)
+                let e = (scale * 0.5).max(1.);
+                rect.expand(e).contains(pt)
+                    && (!rect.shrink(e).contains(pt)
+                        || border(rect, pt, shape.kind).distance(pt) <= e)
             })
         };
         let panel = Panel::read(s, n);
@@ -195,12 +215,14 @@ impl Link {
             source: n.range(),
             remove: vec![n.range()],
             style: Some(Style::Ux(panel)),
+            bindings: None,
             tips: uml_tips(&line),
             dashed: line.contains('.'),
             route: Route::Uml {
                 geometry,
                 content,
                 trailing: raw.ends_with(';'),
+                scale,
             },
         })
     }
@@ -212,14 +234,21 @@ impl Link {
         mut path: Vec<Pos2>,
     ) -> Vec<Pos2> {
         let last = path.len() - 1;
-        if let Route::Draw { elbow, .. } = &self.route
+        if let Route::Draw {
+            elbow,
+            parent,
+            origin,
+            ..
+        } = &self.route
             && let (Some(a), Some(b)) = (self.from, self.to)
         {
-            let rect = |i: usize| {
-                moving
-                    .filter(|(j, _)| *j == i)
-                    .map_or(shapes[i].rect(), |(_, r)| r)
-            };
+            let rect = |i: usize| shapes[i].live(shapes, i, moving);
+            if let Some(i) = *parent {
+                let delta = rect(i).min.to_vec2() - *origin;
+                for pt in &mut path[1..last] {
+                    *pt += delta;
+                }
+            }
             let (left, right) = (rect(a), rect(b));
             path[0] = left.center();
             path[last] = right.center();
@@ -229,20 +258,36 @@ impl Link {
                     .iter()
                     .map(|pt| (f64::from(pt.x), f64::from(pt.y)))
                     .collect();
-                return router
+                let projected: Vec<_> = router
                     .route(rect(left), rect(right), &via)
                     .into_iter()
                     .map(|(x, y)| pos2(x as f32, y as f32))
                     .collect();
+                if projected.len() >= 2 {
+                    return projected;
+                }
             }
             path[0] = border(left, path[1], shapes[a].kind);
             path[last] = border(right, path[last - 1], shapes[b].kind);
         } else if let Some((index, next)) = moving {
-            let old = shapes[index].rect();
+            let parent = &shapes[index];
+            let shift = next.min - parent.rect().min;
+            if self.from.is_some_and(|i| shapes[i].nested_in(parent))
+                && self.to.is_some_and(|i| shapes[i].nested_in(parent))
+            {
+                for pt in &mut path[1..last] {
+                    *pt += shift;
+                }
+            }
             for (end, node) in [(0, self.from), (last, self.to)] {
-                if node == Some(index) {
+                let Some(i) = node else {
+                    continue;
+                };
+                let old = shapes[i].rect();
+                let current = shapes[i].live(shapes, i, moving);
+                if current != old {
                     let ratio = (path[end] - old.min) / old.size();
-                    path[end] = next.min + ratio * next.size();
+                    path[end] = current.min + ratio * current.size();
                 }
             }
         }
@@ -256,18 +301,23 @@ impl Link {
     pub fn changed_points(&self, edits: &mut Vec<Patch>, next: &[Pos2]) {
         match &self.route {
             Route::Explicit { points, .. } => update_points(edits, points, &self.base, next),
-            Route::Draw { bends, .. } => update_points(edits, bends, &self.base[1..], &next[1..]),
+            Route::Draw { bends, origin, .. } => {
+                for ((pt, &a), &b) in bends.iter().zip(&self.base[1..]).zip(&next[1..]) {
+                    put_pair(edits, &pt.xy, a - *origin, b - *origin);
+                }
+            }
             Route::Uml {
                 geometry,
                 content,
                 trailing,
+                scale,
             } => {
                 let mut bounds = geometry.rect;
                 if next.iter().any(|p| !bounds.contains(*p)) {
                     bounds = path_bounds(next);
                     geometry.change(edits, bounds);
                 }
-                let mut value = relative(next, bounds);
+                let mut value = relative(next, bounds, *scale);
                 if *trailing {
                     value.push(';')
                 }
@@ -286,7 +336,7 @@ impl Link {
                     return None;
                 }
                 path.insert(index, at);
-                if let Some(patch) = self.add(index, at) {
+                if let Some(patch) = self.add(index, &[at]) {
                     edits.push(patch)
                 }
             }
@@ -299,7 +349,7 @@ impl Link {
                     _ => None,
                 };
                 if let Some(node) = point {
-                    edits.push((node.span.clone(), String::new()))
+                    edits.push(node.delete()?)
                 }
             }
             _ => return None,
@@ -310,20 +360,28 @@ impl Link {
         Some(patches(s, edits))
     }
 
-    fn add(&self, i: usize, at: Pos2) -> Option<Patch> {
-        let loc = format!(r#"x="{}" y="{}""#, at.x, at.y);
+    fn add(&self, i: usize, path: &[Pos2]) -> Option<Patch> {
+        let xml = |tag: &str, origin: Vec2| {
+            path.iter()
+                .map(|pt| {
+                    let at = *pt - origin;
+                    format!(r#"<{tag} x="{}" y="{}"/>"#, at.x, at.y)
+                })
+                .collect::<String>()
+        };
         match &self.route {
             Route::Explicit { points, tag } => {
                 let start = points[i].span.start;
-                Some((start..start, format!("<{tag} {loc}/>")))
+                Some((start..start, xml(tag, Vec2::ZERO)))
             }
             Route::Draw {
                 bends,
                 target,
                 array,
+                origin,
                 ..
             } => {
-                let xml = format!("<mxPoint {loc}/>");
+                let xml = xml("mxPoint", *origin);
                 if let Some(p) = bends.get(i - 1) {
                     let at = p.span.start;
                     return Some((at..at, xml));
@@ -358,10 +416,10 @@ pub(super) fn path_bounds(path: &[Pos2]) -> Rect {
     Rect::from_min_max(rect.min.floor(), rect.max.ceil())
 }
 
-pub(super) fn relative(path: &[Pos2], bounds: Rect) -> String {
+pub(super) fn relative(path: &[Pos2], bounds: Rect, scale: f32) -> String {
     path.iter()
         .map(|pt| {
-            let v = (*pt - bounds.min).round();
+            let v = ((*pt - bounds.min) / scale).round();
             format!("{};{}", v.x, v.y)
         })
         .collect::<Vec<_>>()
@@ -408,7 +466,7 @@ pub(super) fn orthogonal(a: Rect, b: Rect) -> Vec<Pos2> {
     }
 }
 
-fn uml_tips(line: &str) -> [Tip; 2] {
+pub(super) fn uml_tips(line: &str) -> [Tip; 2] {
     let start = if line.starts_with("<<<<") {
         Tip::Diamond(line.starts_with("<<<<<"))
     } else if line.starts_with("<<") {

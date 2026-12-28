@@ -1,4 +1,6 @@
 use super::*;
+mod feedback;
+mod symbols;
 use clip_ui::icons::Icon;
 use link::Bend;
 use tools::Drag;
@@ -48,7 +50,7 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
         sample,
         kind,
         paper,
-        Stroke::new(if kind == Kind::End { 3. } else { 1.5 }, ink),
+        Stroke::new(if kind.ends() { 3. } else { 1.5 }, ink),
     );
     if kind == Kind::Class {
         for y in [-3., 4.] {
@@ -61,11 +63,12 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
             );
         }
     }
-    scene.paint.text(
-        r.center() + vec2(0., 16.),
+    clip_ui::ui_ext::fitted_line(
         Align2::CENTER_CENTER,
+        &scene.paint,
+        Rect::from_center_size(r.center() + vec2(0., 16.), vec2(r.width() - 4., 18.)),
         kind.title(),
-        FontId::proportional(12.5),
+        12.5,
         scene.colors.text_primary,
     );
 }
@@ -107,32 +110,16 @@ fn symbol(scene: &Scene, r: Rect, kind: Kind, bg: Color32, stroke: Stroke) {
     match kind {
         Kind::Actor => actor(p, r, stroke),
         Kind::Note => folded(p, r, bg, stroke),
-        Kind::Task | Kind::User | Kind::Service | Kind::Box | Kind::Class | Kind::Round => {
-            let radius = if matches!(kind, Kind::Box | Kind::Class) {
-                0.
-            } else {
+        k if k.task() => symbols::activity(p, r, k, bg, stroke),
+        k if k.gateway() => symbols::gateway(scene, r, k, bg, stroke),
+        k if k.event() => symbols::event(scene, r, k, bg, stroke),
+        Kind::Box | Kind::Class | Kind::Round => {
+            let radius = if kind == Kind::Round {
                 r.height() * 0.14
+            } else {
+                0.
             };
             p.rect(r, radius, bg, stroke, StrokeKind::Inside);
-            if kind == Kind::Service || kind == Kind::User {
-                let size = (r.height() * 0.37).clamp(5., 18.);
-                let slot = Rect::from_min_size(r.min + Vec2::splat(size * 0.35), Vec2::splat(size));
-                if kind == Kind::Service {
-                    Icon::Settings.paint(p, slot, ink)
-                } else {
-                    p.circle_stroke(
-                        slot.center_top() + vec2(0., size * 0.23),
-                        size * 0.2,
-                        Stroke::new(1., ink),
-                    );
-                    p.rect_stroke(
-                        Rect::from_min_max(slot.left_center(), slot.right_bottom()),
-                        2.,
-                        Stroke::new(1., ink),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
         }
         Kind::Package => {
             let tab = Rect::from_min_size(r.min, vec2(r.width() * 0.43, r.height() * 0.17));
@@ -169,26 +156,10 @@ fn symbol(scene: &Scene, r: Rect, kind: Kind, bg: Color32, stroke: Stroke) {
                 ink,
             );
         }
-        _ => scene.body(r, kind.symbol(), bg, stroke),
-    }
-    match kind {
-        Kind::Decision | Kind::Parallel => {
-            let d = if kind == Kind::Decision {
-                vec2(0.16, 0.16)
-            } else {
-                vec2(0.24, 0.)
-            } * r.width();
-            for v in [d, d.rot90()] {
-                p.line_segment(
-                    [r.center() + v, r.center() - v],
-                    Stroke::new(stroke.width * 1.4, ink),
-                );
-            }
+        Kind::Oval | Kind::Diamond | Kind::Storage | Kind::State | Kind::UseCase => {
+            scene.body(r, kind.symbol(), bg, stroke)
         }
-        Kind::Intermediate => {
-            p.circle_stroke(r.center(), r.height() * 0.36, stroke);
-        }
-        _ => {}
+        _ => symbols::process(p, r, kind, bg, stroke),
     }
 }
 
@@ -202,9 +173,13 @@ fn color(name: &str) -> Option<Color32> {
 }
 
 impl Shape {
-    fn colors(&self, c: &WorkbenchColors, active: bool) -> (Color32, Color32, Stroke) {
+    pub(super) fn colors(&self, c: &WorkbenchColors, active: bool) -> (Color32, Color32, Stroke) {
         let authored = self.paint.fill.as_deref().and_then(color);
-        let fill = authored.unwrap_or(if self.container { c.panel } else { c.raised });
+        let fill = authored.unwrap_or(if self.frame.is_some() {
+            c.panel
+        } else {
+            c.raised
+        });
         let fg = match authored {
             Some(v) if v.intensity() > 0.58 => Color32::from_gray(27),
             Some(_) => Color32::WHITE,
@@ -224,7 +199,7 @@ impl Shape {
                 })
         };
         let stroke = Stroke::new(
-            if self.kind == Kind::End {
+            if self.kind.ends() {
                 3.4
             } else if active {
                 2.2
@@ -237,7 +212,7 @@ impl Shape {
         (fg, fill, stroke)
     }
 
-    fn draw(&self, sc: &Scene, rect: Rect, active: bool) {
+    fn draw(&self, sc: &Scene, rect: Rect, active: bool, scale: f32) {
         let r = sc.rect(rect);
         if !r.expand(32.).intersects(sc.r) {
             return;
@@ -259,78 +234,70 @@ impl Shape {
                 center,
                 short(&self.caption.value, 32),
                 c.text_primary,
-                12.,
+                12_f32.max(10.5 / sc.scale()),
                 130. * sc.scale(),
             );
         } else if let Style::Ux(panel) = &self.paint.source
             && matches!(self.kind, Kind::Class | Kind::Note)
         {
-            panel.draw(sc, r, fg, self.kind);
+            panel.draw(sc, r, fg, self.kind, scale);
         } else {
-            let offset = if self.kind == Kind::Storage {
-                6. * sc.scale()
-            } else {
-                0.
+            let offset = match self.kind {
+                Kind::Storage | Kind::Package | Kind::ManualInput => 6. * sc.scale(),
+                Kind::Document => -r.height() * 0.07,
+                k if k.task() && k != Kind::Task => r.height() * 0.06,
+                _ => 0.,
             };
-            let name = if self.caption.value.contains('<') && self.caption.slot.is_none() {
-                "Rich text"
-            } else {
-                self.name()
-            };
+            let size = (13. * sc.scale()).max(11.).min(r.height() * 0.58);
             sc.fitted_text(
                 r.center() + vec2(0., offset),
-                short(name, 36),
+                short(&self.caption.value, 60),
                 fg,
-                13.,
-                r.width() * 0.82,
+                size / sc.scale(),
+                r.width()
+                    * if matches!(
+                        self.kind,
+                        Kind::Cloud | Kind::Data | Kind::Process | Kind::Component
+                    ) {
+                        0.68
+                    } else {
+                        0.82
+                    },
             );
         }
     }
 }
 
 impl Panel {
-    fn draw(&self, sc: &Scene, r: Rect, fg: Color32, kind: Kind) {
-        let k = sc.scale();
-        let mut y = r.top() + k * 14.;
-        let mut header = kind == Kind::Class;
-        for (text, _) in &self.lines {
-            if text.contains('=') {
-                continue;
+    fn draw(&self, sc: &Scene, r: Rect, fg: Color32, kind: Kind, scale: f32) {
+        let k = sc.scale() * scale;
+        for row in self.rows() {
+            let y = r.top() + k * row.y;
+            if y + 6. * k > r.bottom() {
+                break;
             }
-            if text == "--" {
+            if row.text == "--" {
                 sc.paint.line_segment(
                     [pos2(r.left(), y - 6. * k), pos2(r.right(), y - 6. * k)],
                     Stroke::new(1., fg.gamma_multiply(0.6)),
                 );
-                header = false;
-                y += 5. * k;
+            } else if row.section == 0 && kind == Kind::Class {
+                sc.fitted_text(
+                    pos2(r.center().x, y),
+                    short(row.text, 32),
+                    fg,
+                    13. * scale,
+                    r.width() * 0.85,
+                );
             } else {
-                if y + 6. * k > r.bottom() {
-                    break;
-                }
-                let size = if header { 13. } else { 11.5 };
-                if header {
-                    sc.fitted_text(
-                        pos2(r.center().x, y),
-                        short(text, 32),
-                        fg,
-                        size,
-                        r.width() * 0.85,
-                    )
-                } else {
-                    let limit = ((r.width() / k - 16.) / 7.).max(2.) as usize;
-                    sc.paint.text(
-                        pos2(r.left() + 8. * k, y),
-                        Align2::LEFT_CENTER,
-                        short(text, limit),
-                        FontId::proportional(size * k),
-                        fg,
-                    );
-                }
-                y += 16. * k;
-            }
-            if y > r.bottom() {
-                break;
+                let limit = ((r.width() / k - 16.) / 7.).max(2.) as usize;
+                sc.paint.text(
+                    pos2(r.left() + 8. * k, y),
+                    Align2::LEFT_CENTER,
+                    short(row.text, limit),
+                    FontId::proportional(11.5 * k),
+                    fg,
+                );
             }
         }
     }
@@ -342,44 +309,68 @@ impl Layout {
         let moving = self.tools.moving();
         let hover = cursor.and_then(|pt| self.hit(pt, sc.scale()));
         let active = |p| self.selected == Some(p) || hover == Some(p);
-        for v in self.shapes.iter().filter(|v| v.container) {
-            v.draw(sc, v.rect(), false);
+        for (i, v) in self
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.frame.is_some())
+        {
+            v.draw_frame(
+                sc,
+                v.live(&self.shapes, i, moving),
+                active(Pick::Port(i.into())),
+            );
         }
         for (i, link) in self.links.iter().enumerate() {
             self.draw_link(sc, i, link, active(Pick::Link(i)));
         }
-        for (i, shape) in self.shapes.iter().enumerate().filter(|(_, v)| !v.container) {
-            let rect = moving
-                .filter(|(j, _)| *j == i)
-                .map_or(shape.rect(), |(_, r)| r);
-            shape.draw(sc, rect, active(Pick::Port(i.into())));
-            if self.selected == Some(Pick::Port(i.into())) {
-                let r = sc.rect(rect);
-                sc.paint.rect_stroke(
-                    r.expand(3.),
-                    4.,
-                    Stroke::new(1., sc.colors.accent),
-                    StrokeKind::Outside,
-                );
-                sc.paint.rect(
-                    Rect::from_center_size(r.max, Vec2::splat(10.)),
-                    1.,
-                    sc.colors.accent,
-                    Stroke::new(1., sc.colors.recessed),
-                    StrokeKind::Middle,
-                );
-                if self.can_start(i) && moving.is_none() {
-                    sc.paint.circle(
-                        sc.xy(self.pin(i, sc.scale())),
-                        6.,
-                        sc.colors.accent,
-                        Stroke::new(2., sc.colors.recessed),
-                    );
-                }
-            }
+        for (i, shape) in self
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.frame.is_none())
+        {
+            shape.draw(
+                sc,
+                shape.live(&self.shapes, i, moving),
+                active(Pick::Port(i.into())),
+                self.tools.step / 10.,
+            );
         }
-        if let Some(pt) = cursor {
-            self.ghost(sc, pt, place)
+        match self.selected {
+            Some(Pick::Port(port)) => self.handles(sc, port.node),
+            Some(Pick::Link(i)) => self.terminals(sc, i),
+            None => (),
+        }
+        self.feedback(sc, cursor, place);
+    }
+
+    fn handles(&self, sc: &Scene, i: usize) {
+        let shape = &self.shapes[i];
+        let rect = shape.live(&self.shapes, i, self.tools.moving());
+        let r = sc.rect(rect);
+        sc.paint.rect_stroke(
+            r.expand(3.),
+            4.,
+            Stroke::new(1., sc.colors.accent),
+            StrokeKind::Outside,
+        );
+        if shape.movable() {
+            sc.paint.rect(
+                Rect::from_center_size(r.max, Vec2::splat(10.)),
+                1.,
+                sc.colors.accent,
+                Stroke::new(1., sc.colors.recessed),
+                StrokeKind::Middle,
+            );
+        }
+        if self.can_start(i) && self.tools.moving().is_none() {
+            sc.paint.circle(
+                sc.xy(self.pin(i, sc.scale())),
+                6.,
+                sc.colors.accent,
+                Stroke::new(2., sc.colors.recessed),
+            );
         }
     }
 
@@ -395,7 +386,8 @@ impl Layout {
             }
         }
         let path = link.project(&self.shapes, self.tools.moving(), via.clone());
-        sc.line(&path, link.tips, link.dashed, hot, None);
+        sc.line(&path, link.tips, link.dashed, hot, link.ink(hot));
+        link.annotations(sc, &path);
         if let Some(label) = self.label_rect(link, &path)
             && sc.scale() > 0.32
         {
@@ -410,53 +402,6 @@ impl Layout {
                 };
                 sc.paint
                     .circle(sc.xy(*pt), 5., fill, Stroke::new(2., sc.colors.accent));
-            }
-        }
-    }
-    fn ghost(&self, sc: &Scene, pt: Pos2, place: Option<Kind>) {
-        let c = &sc.colors;
-        if let Some(kind) = place {
-            let corner = self.tools.grid(pt - kind.size() * 0.5);
-            let r = sc.rect(Rect::from_min_size(corner, kind.size()));
-            symbol(
-                sc,
-                r,
-                kind,
-                c.accent.gamma_multiply(0.16),
-                Stroke::new(2., c.accent),
-            );
-        }
-        let start = match self.tools.drag {
-            Some(Drag::Join(i)) => Some(i),
-            _ => self.tools.connect,
-        };
-        if let Some(i) = start {
-            let a = &self.shapes[i];
-            if let Some(j) = self.shape_at(pt)
-                && self.can_link(i, j)
-            {
-                let rect = self.shapes[j].rect();
-                sc.paint.rect_stroke(
-                    sc.rect(rect).expand(4.),
-                    5.,
-                    Stroke::new(2., c.success),
-                    StrokeKind::Outside,
-                );
-                sc.line(
-                    &self.connection_path(i, j),
-                    [Tip::Line, Tip::Arrow],
-                    true,
-                    true,
-                    None,
-                );
-            } else {
-                sc.line(
-                    &[link::border(a.rect(), pt, a.kind), pt],
-                    [Tip::Line, Tip::Arrow],
-                    true,
-                    true,
-                    None,
-                );
             }
         }
     }

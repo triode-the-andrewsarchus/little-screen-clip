@@ -1,4 +1,7 @@
 use super::*;
+mod connection;
+mod members;
+mod outline;
 use clip_ui::buttons::choice;
 use clip_ui::icons::Icon;
 use link::Bend;
@@ -47,15 +50,9 @@ impl Layout {
         self.selected?;
         if self.label(pick).slot.is_some() {
             ui.horizontal_wrapped(|ui| {
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.tools.label)
-                        .desired_width(176.)
-                        .hint_text("Label"),
-                );
+                let enter = text_field(ui, &mut self.tools.label, "Label", &mut false, 176., 512);
                 let valid = self.label(pick).value != self.tools.label;
-                if action(ui, p, "Apply", valid)
-                    || valid && input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                {
+                if action(ui, p, "Apply", valid) || valid && enter {
                     edit = self.rename(s, pick, &self.tools.label);
                 }
             });
@@ -81,81 +78,29 @@ impl Layout {
         {
             return self.remove(s, pick);
         }
+        if let Pick::Port(port) = pick {
+            self.neighbors(ui, port.node);
+        }
         detail.or(edit)
-    }
-
-    fn outline(&mut self, ui: &mut Ui) {
-        outline_heading(ui, "shape", self.shapes.len(), self.links.len());
-        let mut next = None;
-        for (i, shape) in self.shapes.iter().enumerate() {
-            if ui
-                .selectable_label(
-                    false,
-                    format!("{}   ·   {}", shape.kind.title(), short(shape.name(), 29)),
-                )
-                .clicked()
-            {
-                next = Some(Pick::Port(i.into()));
-            }
-        }
-        for (i, line) in self.links.iter().enumerate() {
-            let end = |j: Option<usize>| {
-                j.map(|k| short(self.shapes[k].name(), 15))
-                    .unwrap_or_else(|| "…".into())
-            };
-            if ui
-                .selectable_label(
-                    false,
-                    format!(
-                        "{}  →  {}   {}",
-                        end(line.from),
-                        end(line.to),
-                        short(&line.caption.value, 16)
-                    ),
-                )
-                .clicked()
-            {
-                next = Some(Pick::Link(i));
-            }
-        }
-        if let Some(hit) = next {
-            self.select(Some(hit));
-        }
     }
 
     fn node_ui(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, i: usize) -> Option<String> {
         let shape = &self.shapes[i];
         let mut edit = None;
-        if !shape.container {
-            let mut bounds = self.tools.bounds;
-            let mut size = bounds.size();
-            ui.horizontal_wrapped(|ui| {
-                for (label, v) in [
-                    ("X", &mut bounds.min.x),
-                    ("Y", &mut bounds.min.y),
-                    ("W", &mut size.x),
-                    ("H", &mut size.y),
-                ] {
-                    let range = if matches!(label, "X" | "Y") {
-                        -16384.0..=16384.0
-                    } else {
-                        1.0..=8192.0
-                    };
-                    ui.add(
-                        egui::DragValue::new(v)
-                            .prefix(format!("{label} "))
-                            .range(range)
-                            .fixed_decimals(0),
-                    );
-                }
-                bounds.max = bounds.min + size;
-                if bounds != shape.rect() && action(ui, p, "Set bounds", true) {
-                    edit = self.move_shape(s, i, bounds);
-                }
-            });
-            self.tools.bounds = bounds;
+        if shape.kind == Kind::Pool
+            && let Some(process) = &self.process
+        {
+            let available = process.can_add_lane(&self.shapes, i);
+            if ui.add_enabled(available, ButtonRole::Secondary.button_with_icon(Some(Icon::Plus),"Lane",p).compact())
+                .on_disabled_hover_text("A horizontal pool needs space for its lane title and 150 units below it for each additional lane.")
+                .on_hover_text("Put existing activities in the first lane, then add further rows below").clicked() {
+                self.focus=Some(Pick::Port(self.shapes.len().into()));
+                return process.lane(s,&self.next_id,&self.shapes,i);
+            }
         }
-
+        if shape.movable() && bounds_ui(ui, p, shape, &mut self.tools.bounds) {
+            return self.move_checked(s, i, self.tools.bounds);
+        }
         let current = shape.paint.fill.as_deref().unwrap_or("");
         ui.horizontal_wrapped(|ui| {
             ui.label("Fill");
@@ -165,77 +110,50 @@ impl Layout {
                 edit = Some(patches(s, vec![patch]));
             }
         });
+        if matches!(shape.paint.source, Style::Bpmn { .. })
+            && let Some(next) = self.bpmn_kind(ui, i)
+        {
+            return Some(patches(s, next));
+        }
         let patch = match &shape.paint.source {
-            Style::Mx(style) if !shape.container => change_shape(ui, style, shape.kind),
-            Style::Ux(panel) if shape.kind == Kind::Class => {
-                let tools = &mut self.tools;
-                ui.horizontal_wrapped(|ui| {
-                    choice(ui, &mut tools.method, false, "Field");
-                    choice(ui, &mut tools.method, true, "Method");
-                    field(ui, &mut tools.member, "Member", 133.);
-                    if action(ui, p, "Add", !tools.member.trim().is_empty()) {
-                        panel.member(s, tools.method, &tools.member)
-                    } else {
-                        None
-                    }
-                })
-                .inner
+            Style::Mx(style) if shape.frame.is_none() => change_shape(ui, style, shape.kind),
+            Style::Ux(panel) if matches!(shape.kind, Kind::Class | Kind::Note) => {
+                edit = panel
+                    .member_ui(ui, p, s, &mut self.tools, shape.kind == Kind::Class)
+                    .or(edit);
+                None
             }
             _ => None,
         };
-        patch.map(|e| patches(s, vec![e])).or(edit)
+        let stroke = stroke_ui(ui, s, &shape.paint.source);
+        patch.or(stroke).map(|e| patches(s, vec![e])).or(edit)
     }
 
-    fn link_ui(&self, ui: &mut Ui, s: &str, p: &AppPalette, i: usize) -> Option<String> {
-        let line = &self.links[i];
-        let end = |idx: Option<usize>| {
-            idx.map(|k| short(self.shapes[k].name(), 15))
-                .unwrap_or_else(|| "Free".into())
-        };
-        ui.label(format!("{}   →   {}", end(line.from), end(line.to)));
-        let mut edit = None;
+    fn bpmn_kind(&self, ui: &mut Ui, i: usize) -> Option<Vec<Patch>> {
+        let current = self.shapes[i].kind;
+        if !(current.task() || current.gateway()) {
+            return None;
+        }
+        let variants: Vec<_> = kind::palette(Format::Bpmn)
+            .filter(|&k| self.change_kind(i, k).is_some())
+            .collect();
+        if variants.is_empty() {
+            ui.small("Edit specialized behavior in Source.");
+            return None;
+        }
+        let mut value = current;
         ui.horizontal_wrapped(|ui| {
-            let n = line.bend_count();
-            ui.small(units(n, "bend"));
-            if n > 0
-                && let Some(index) = self.tools.bend
-            {
-                if ui
-                    .add(ButtonRole::Secondary.button("Remove bend", p).compact())
-                    .clicked()
-                {
-                    edit = line.bend(s, index, Bend::Remove);
-                }
-            } else if n > 0 {
-                ui.small("Select a point to remove a bend");
-            } else {
-                ui.small("Drag the line to add a bend");
-            }
-        });
-        let patch = match &line.style {
-            Some(Style::Mx(style)) => wire_style(ui, style, line.dashed),
-            Some(Style::Ux(panel)) => {
-                let current = panel.value("lt").unwrap_or_default();
-                ui.horizontal_wrapped(|ui| {
-                    let mut patch = None;
-                    for (lt, label) in [
-                        ("-", "Line"),
-                        ("->", "Arrow"),
-                        ("->>", "Inherit"),
-                        (".>", "Depend"),
-                        ("<<<<-", "Part"),
-                    ] {
-                        if ui.selectable_label(lt == current, label).clicked() {
-                            patch = panel.set(s, "lt", lt);
-                        }
+            ui.label("Type");
+            egui::ComboBox::from_id_salt("bpmn_type")
+                .selected_text(current.title())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut value, current, current.title());
+                    for kind in variants {
+                        ui.selectable_value(&mut value, kind, kind.title());
                     }
-                    patch
-                })
-                .inner
-            }
-            _ => None,
-        };
-        patch.map(|e| patches(s, vec![e])).or(edit)
+                });
+        });
+        self.change_kind(i, value)
     }
 }
 
@@ -246,8 +164,10 @@ fn change_shape(ui: &mut Ui, style: &Text, kind: Kind) -> Option<Patch> {
         egui::ComboBox::from_id_salt("shape")
             .selected_text(kind.title())
             .show_ui(ui, |ui| {
-                for k in kind::palette(Format::Drawio) {
-                    ui.selectable_value(&mut next, *k, k.title());
+                for k in kind::palette(Format::Drawio)
+                    .filter(|k| !matches!(k, Kind::Group | Kind::Swimlane))
+                {
+                    ui.selectable_value(&mut next, k, k.title());
                 }
             });
     });
@@ -258,23 +178,43 @@ fn change_shape(ui: &mut Ui, style: &Text, kind: Kind) -> Option<Patch> {
     }
 }
 
-fn wire_style(ui: &mut Ui, style: &Text, mut dashed: bool) -> Option<Patch> {
-    let mut patch = None;
-    let current = style::mx(&style.value, "endArrow").unwrap_or("classic");
+fn bounds_ui(ui: &mut Ui, p: &AppPalette, shape: &Shape, bounds: &mut Rect) -> bool {
+    let mut changed = false;
+    let mut size = bounds.size();
     ui.horizontal_wrapped(|ui| {
-        for (label, token) in [
-            ("Line", "none"),
-            ("Arrow", "block"),
-            ("Open", "open"),
-            ("Diamond", "diamond"),
+        for (label, v) in [
+            ("X", &mut bounds.min.x),
+            ("Y", &mut bounds.min.y),
+            ("W", &mut size.x),
+            ("H", &mut size.y),
         ] {
-            if ui.selectable_label(current == token, label).clicked() {
-                patch = style::mx_set(style, "endArrow", token);
-            }
+            let range = if matches!(label, "X" | "Y") {
+                -16384.0..=16384.0
+            } else {
+                1.0..=8192.0
+            };
+            ui.add(
+                egui::DragValue::new(v)
+                    .prefix(format!("{label} "))
+                    .range(range)
+                    .fixed_decimals(0),
+            );
         }
-        if ui.checkbox(&mut dashed, "Dashed").changed() {
-            patch = style::mx_set(style, "dashed", if dashed { "1" } else { "0" });
-        }
+        bounds.max = bounds.min + size;
+        changed = *bounds != shape.rect() && action(ui, p, "Set bounds", true);
     });
-    patch
+    changed
+}
+
+fn stroke_ui(ui: &mut Ui, s: &str, style: &Style) -> Option<Patch> {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Stroke");
+        let next = clip_ui::ui_ext::swatches(
+            ui,
+            style.ink().unwrap_or_default(),
+            &crate::text_editor::PAINTS[..7],
+        )?;
+        style.stroke(s, &next)
+    })
+    .inner
 }

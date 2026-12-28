@@ -8,16 +8,18 @@ use kind::Kind;
 use link::Link;
 use process::Process;
 use roxmltree::Node;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use style::{Paint, Panel, Style};
 use xml::*;
 
 mod book;
 pub(super) use book::{Book, Region};
 mod edit;
+mod frame;
 mod inspector;
 mod kind;
 mod link;
+mod mx;
 mod paint;
 mod process;
 mod route;
@@ -26,6 +28,7 @@ mod surface;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod uml;
 mod xml;
 
 struct Shape {
@@ -38,12 +41,16 @@ struct Shape {
     label_box: Option<Geometry>,
     anchors: Option<process::Anchors>,
     remove: Vec<Span>,
-    container: bool,
+    frame: Option<frame::Frame>,
+    placement: Option<mx::Placement>,
+    owner: Option<usize>,
 }
 
 impl Shape {
     fn rect(&self) -> Rect {
-        self.geo.rect
+        self.geo
+            .rect
+            .translate(self.placement.as_ref().map_or(Vec2::ZERO, |p| p.origin))
     }
     fn name(&self) -> &str {
         if self.caption.value.is_empty() {
@@ -51,30 +58,6 @@ impl Shape {
         } else {
             &self.caption.value
         }
-    }
-
-    fn mx(s: &str, n: Node, layers: &HashSet<&str>) -> Option<Self> {
-        if n.attribute("vertex") != Some("1") || !layers.contains(n.attribute("parent")?) {
-            return None;
-        }
-        let geo = child(n, "mxGeometry")?;
-        if geo.attribute("relative") == Some("1") {
-            return None;
-        }
-        let style = n.attribute("style").unwrap_or_default();
-        let container = style.contains("swimlane") || style.starts_with("group;");
-        Some(Self {
-            id: n.attribute("id")?.into(),
-            kind: Kind::from_mx(style),
-            geo: Geometry::read(s, geo, false)?,
-            caption: Text::attribute(s, n, "value"),
-            paint: Paint::drawio(s, n),
-            source: n.range(),
-            label_box: None,
-            anchors: None,
-            remove: vec![n.range()],
-            container,
-        })
     }
 
     fn umlet(s: &str, n: Node) -> Option<Self> {
@@ -93,7 +76,9 @@ impl Shape {
             label_box: None,
             anchors: None,
             remove: vec![n.range()],
-            container: false,
+            frame: None,
+            placement: None,
+            owner: None,
         })
     }
 
@@ -106,13 +91,12 @@ impl Shape {
         let id = n.attribute("bpmnElement")?;
         let rec = *records.get(id)?;
         let tag = rec.tag_name().name();
-        let direct = model.is_some_and(|m| m.direct(rec));
-        let anchors = direct.then(|| process::Anchors::read(s, rec)).flatten();
+        let owner = model.and_then(|m| m.owner(rec));
+        let anchors = owner.and_then(|_| process::Anchors::read(s, rec));
         let simple = anchors.is_some() && !rec.children().any(|v| v.is_element());
-        let container = matches!(tag, "lane" | "participant" | "subProcess" | "group");
         Some(Self {
             id: id.into(),
-            kind: Kind::from_tag(Format::Bpmn, tag),
+            kind: Kind::bpmn(rec),
             geo: Geometry::read(s, child(n, "Bounds")?, false)?,
             caption: Text::attribute(s, rec, "name"),
             paint: Paint::bpmn(s, n),
@@ -121,12 +105,18 @@ impl Shape {
                 .and_then(|l| child(l, "Bounds"))
                 .and_then(|b| Geometry::read(s, b, false)),
             anchors,
+            owner,
             remove: if simple {
-                vec![rec.range(), n.range()]
+                let mut remove = vec![rec.range(), n.range()];
+                if let (Some(m), Some(i)) = (model, owner) {
+                    remove.extend(m.lane_ref(i, id));
+                }
+                remove
             } else {
                 vec![]
             },
-            container,
+            frame: frame::Frame::bpmn(tag, n),
+            placement: None,
         })
     }
 }
@@ -137,6 +127,7 @@ pub(super) struct Layout {
     links: Vec<Link>,
     add: Option<usize>,
     layer: Option<String>,
+    layers: Vec<mx::Layer>,
     process: Option<Process>,
     next_id: String,
     pub selected: Option<Pick>,
@@ -147,23 +138,27 @@ pub(super) struct Layout {
 
 struct Index<'a, 'i> {
     page: Node<'a, 'i>,
+    step: f32,
     records: HashMap<&'a str, Node<'a, 'i>>,
-    layers: HashSet<&'a str>,
+    layers: Vec<mx::Layer>,
     model: Option<Process>,
 }
 
 impl<'a, 'i> Index<'a, 'i> {
-    fn read(format: Format, s: &str, root: Node<'a, 'i>) -> Result<Self, String> {
+    fn read(format: Format, s: &str, root: Node<'a, 'i>, at: usize) -> Result<Self, String> {
         let tag = match format {
             Format::Umlet => "diagram",
             Format::Drawio => "root",
             _ => "BPMNPlane",
         };
-        let mut pages = root.descendants().filter(|n| n.has_tag_name(tag));
+        let mut pages = root.descendants().filter(|n| {
+            n.has_tag_name(tag)
+                && (format != Format::Bpmn || n.has_tag_name((process::LAYOUT, tag)))
+        });
         let page = pages
-            .next()
+            .nth(at)
             .ok_or("Open one uncompressed drawing with explicit layout.")?;
-        if pages.next().is_some() {
+        if format != Format::Bpmn && pages.next().is_some() {
             return Err("Use Source for multi-page documents.".into());
         }
         let mut records = HashMap::new();
@@ -174,29 +169,44 @@ impl<'a, 'i> Index<'a, 'i> {
                 return Err(format!("Duplicate XML identifier “{}”.", short(id, 32)));
             }
         }
-        let layers = page
-            .children()
-            .filter(|n| n.has_tag_name("mxCell") && n.attribute("parent") == Some("0"))
-            .filter_map(|n| n.attribute("id"))
-            .collect();
+        let layers = if format == Format::Drawio {
+            mx::layers(s, page)
+        } else {
+            Vec::new()
+        };
         let model = if format == Format::Bpmn {
             Process::read(s, page, &records)
         } else {
             None
         };
+        let step = if format == Format::Umlet {
+            xml::uml_grid(page)?
+        } else {
+            10.
+        };
         Ok(Self {
             page,
+            step,
             records,
             layers,
             model,
         })
     }
 
+    fn items(&self, format: Format) -> impl Iterator<Item = Node<'a, 'i>> {
+        self.page.descendants().filter(move |n| {
+            if format == Format::Umlet {
+                n.has_tag_name("element")
+            } else {
+                n.parent() == Some(self.page)
+            }
+        })
+    }
+
     fn shapes(&self, format: Format, s: &str) -> Vec<Shape> {
-        self.page
-            .children()
+        self.items(format)
             .filter_map(|n| match format {
-                Format::Drawio if n.has_tag_name("mxCell") => Shape::mx(s, n, &self.layers),
+                Format::Drawio => self.draw_node(s, n),
                 Format::Umlet if n.has_tag_name("element") => Shape::umlet(s, n),
                 Format::Bpmn if n.has_tag_name((process::LAYOUT, "BPMNShape")) => {
                     Shape::bpmn(s, n, &self.records, self.model.as_ref())
@@ -207,12 +217,11 @@ impl<'a, 'i> Index<'a, 'i> {
     }
 
     fn links(&self, format: Format, s: &str, shapes: &[Shape]) -> Vec<Link> {
-        self.page
-            .children()
+        self.items(format)
             .filter_map(|n| match format {
-                Format::Drawio if n.attribute("edge") == Some("1") => Link::mx(s, n, shapes),
+                Format::Drawio => self.draw_link(s, n, shapes),
                 Format::Umlet if child(n, "id").and_then(|id| id.text()) == Some("Relation") => {
-                    Link::umlet(s, n, shapes)
+                    Link::umlet(s, n, shapes, self.step / 10.)
                 }
                 Format::Bpmn if n.has_tag_name((process::LAYOUT, "BPMNEdge")) => {
                     Link::bpmn(s, n, &self.records, shapes)
@@ -236,9 +245,15 @@ impl Layout {
                 "UMLet needs integer coordinates within ±16384 and sizes from 1 to 8192.".into(),
             );
         }
-        let index = Index::read(format, s, doc.root_element())?;
+        Self::on_plane(format, s, doc.root_element(), 0)
+    }
+
+    fn on_plane(format: Format, s: &str, root: Node, at: usize) -> Result<Self, String> {
+        let index = Index::read(format, s, root, at)?;
         let mut shapes = index.shapes(format, s);
-        if shapes.is_empty() || shapes.len() > 128 {
+        if (shapes.is_empty() && index.layers.is_empty() && index.model.is_none())
+            || shapes.len() > 128
+        {
             return Err("Canvas needs 1 to 128 supported shapes with explicit bounds.".into());
         }
         let mut links = index.links(format, s, &shapes);
@@ -250,16 +265,22 @@ impl Layout {
             .find(|id| {
                 !index.records.contains_key(id.as_str())
                     && !index.records.contains_key(format!("{id}_shape").as_str())
-                    && !index.records.contains_key(format!("{id}_edge").as_str())
+                    && ["edge", "lanes", "process", "container"]
+                        .iter()
+                        .all(|suffix| {
+                            !index
+                                .records
+                                .contains_key(format!("{id}_{suffix}").as_str())
+                        })
             })
             .unwrap();
-        let layer = ["1"]
-            .into_iter()
-            .find(|id| index.layers.contains(id))
-            .or_else(|| index.layers.iter().copied().min())
-            .map(str::to_owned);
+        let layer = index
+            .layers
+            .iter()
+            .find(|l| l.visible)
+            .map(|l| l.id.clone());
         if format != Format::Umlet {
-            guard_references(doc.root_element(), &mut shapes, &mut links);
+            guard_references(root, &mut shapes, &mut links);
         }
         Ok(Self {
             format,
@@ -267,17 +288,26 @@ impl Layout {
             links,
             add: end(s, index.page),
             layer,
+            layers: index.layers,
             process: index.model,
             next_id,
             selected: None,
             focus: None,
-            tools: tools::Tools::default(),
+            tools: tools::Tools {
+                step: index.step,
+                ..Default::default()
+            },
             token: Arc::new(()),
         })
     }
 
     pub fn cancel(&mut self) {
+        self.tools.prompt = None;
+        self.tools.target = None;
+        self.tools.notice = None;
+        self.tools.place = None;
         self.tools.drag = None;
+        self.tools.origin = None;
         self.tools.connect = None;
         if Arc::strong_count(&self.token) > 1 {
             self.token = Arc::new(())
@@ -285,7 +315,21 @@ impl Layout {
     }
     pub fn restore(&mut self, previous: &Self) {
         self.tools.snap = previous.tools.snap;
+        self.tools.group = previous.tools.group;
+        self.tools.method = previous.tools.method;
+        self.tools.search.clone_from(&previous.tools.search);
+        if let Some(layer) = &previous.layer
+            && self.layers.iter().any(|l| l.visible && l.id == *layer)
+        {
+            self.layer = Some(layer.clone());
+        }
         self.select(previous.focus.or(previous.selected));
+        if let Some(Pick::Link(i)) = self.selected
+            && previous.selected == self.selected
+            && previous.links[i].base.len() == self.links[i].base.len()
+        {
+            self.tools.bend = previous.tools.bend;
+        }
     }
 }
 
