@@ -357,9 +357,26 @@ fn report_link(source: Option<ObjectContext>, (path, label): Report) -> Option<R
 /// Let users compare related observations without first returning to the index.
 /// Iterating the catalog once keeps labels consistent and prevents duplicate
 /// destinations where the topics overlap. No target payload is opened here.
-fn related_reports(document: &mut Document, path: &str) {
+fn related_reports(document: &mut Document) {
+    // Entries outside the report catalog can be a starting point only. Their
+    // contents remain protected and they never become a report destination.
     const TOPICS: &[&[&str]] = &[
-        &["/proc/meminfo", "/proc/pressure/memory"],
+        &[
+            "/proc/meminfo",
+            "/proc/pressure/memory",
+            "/proc/swaps",
+            "/proc/vmstat",
+            "/proc/zoneinfo",
+            "/proc/buddyinfo",
+        ],
+        &[
+            "/proc/interrupts",
+            "/proc/softirqs",
+            "/proc/stat",
+            "/proc/pressure/cpu",
+        ],
+        &["/proc/cmdline", KERNEL.0, "/proc/uptime"],
+        &["/proc/mdstat", block::IO, block::PARTITIONS],
         &["/proc/loadavg", "/proc/stat", "/proc/pressure/cpu"],
         &["/proc/stat", processors::PATH],
         &["/proc/stat", "/proc/uptime"],
@@ -367,22 +384,25 @@ fn related_reports(document: &mut Document, path: &str) {
         &[block::PARTITIONS, registrations::FILESYSTEMS],
         &[modules::PATH, registrations::DEVICES],
         &[KERNEL.0, modules::PATH],
-        &[KERNEL.0, "/proc/uptime"],
     ];
-    let source = if kernel_title(&document.path).is_some() {
+    let path = &document.path;
+    let source = if kernel_title(path).is_some() {
         KERNEL.0
-    } else {
+    } else if let Some(path) = path.to_str() {
         path
+    } else {
+        return;
     };
     let context = document.interface_context;
+    let groups = || TOPICS.iter().filter(|group| group.contains(&source));
+    if groups().next().is_none()
+        || (named_report(path).is_none() && verified_pin(path, context).is_err())
+    {
+        return;
+    }
     document.relations.extend(
         reports()
-            .filter(|(target, _)| {
-                *target != source
-                    && TOPICS
-                        .iter()
-                        .any(|group| group.contains(&source) && group.contains(target))
-            })
+            .filter(|(target, _)| *target != source && groups().any(|group| group.contains(target)))
             .filter_map(|report| report_link(context, report)),
     );
 }
@@ -396,13 +416,14 @@ pub(super) fn collect(document: &mut Document) -> bool {
         return directory(document);
     }
     let Some((path, title)) = report(document) else {
+        related_reports(document);
         return false;
     };
     document.title = title.into();
     match read_report(&document.path, document.interface_context) {
         Ok(facts) => {
             document.facts.extend(facts);
-            related_reports(document, path);
+            related_reports(document);
             match path {
                 block::IO | block::PARTITIONS => block::link(document),
                 modules::PATH => modules::link(document),
@@ -520,9 +541,8 @@ fn uptime(text: &str) -> io::Result<Vec<Fact>> {
     Ok(facts)
 }
 
-fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec<Fact>> {
-    let (path, _) = named_report(target).ok_or(io::ErrorKind::Unsupported)?;
-    let pin = pin_proc(Path::new(path))?;
+fn verified_pin(target: &Path, captured: Option<ObjectContext>) -> io::Result<std::fs::File> {
+    let pin = pin_proc(target)?;
     let context = ObjectContext::pinned(&pin)?;
     if captured != Some(context) {
         return Err(io::Error::new(
@@ -530,6 +550,12 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
             "Report mount or identity changed",
         ));
     }
+    Ok(pin)
+}
+
+fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec<Fact>> {
+    let (path, _) = named_report(target).ok_or(io::ErrorKind::Unsupported)?;
+    let pin = verified_pin(Path::new(path), captured)?;
     if kernel_title(target).is_some() {
         return Ok(kernel_identity(target));
     }
@@ -892,11 +918,40 @@ mod tests {
     }
 
     #[test]
+    fn protected_entries_offer_only_verified_destinations_without_becoming_reports() {
+        for (name, expected) in [
+            ("cmdline", "/proc/uptime"),
+            ("vmstat", "/proc/meminfo"),
+            ("swaps", "/proc/meminfo"),
+            ("softirqs", "/proc/stat"),
+        ] {
+            let path = Path::new("/proc").join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let mut doc = worker::interface(&path).unwrap();
+            let original = doc.facts.len();
+            assert!(!collect(&mut doc));
+            assert_eq!(doc.facts.len(), original);
+            assert!(
+                doc.relations
+                    .iter()
+                    .any(|r| r.target == Path::new(expected))
+            );
+            assert!(read_report(&path, doc.interface_context).is_err());
+            doc.interface_context = None;
+            doc.relations.clear();
+            related_reports(&mut doc);
+            assert!(doc.relations.is_empty());
+        }
+    }
+
+    #[test]
     fn report_links_check_the_mount_and_never_decode_related_targets() {
         let mut doc = worker::interface(Path::new("/proc/uptime")).unwrap();
         doc.relations.clear();
         let before = doc.facts.len();
-        related_reports(&mut doc, "/proc/uptime");
+        related_reports(&mut doc);
         assert_eq!(doc.facts.len(), before);
         let mut labels = Vec::new();
         for link in &doc.relations {
@@ -915,7 +970,7 @@ mod tests {
         assert!(report_link(None, KERNEL).is_none());
         doc.interface_context.as_mut().unwrap().object.mount += 1;
         doc.relations.clear();
-        related_reports(&mut doc, "/proc/uptime");
+        related_reports(&mut doc);
         assert!(doc.relations.is_empty());
     }
 
