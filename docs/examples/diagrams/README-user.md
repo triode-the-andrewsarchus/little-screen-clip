@@ -88,6 +88,11 @@ directory. Original clipboard bytes are retained until explicitly edited.
 
 ## Graphs and charts
 
+- Try the [publishing whiteboard](publishing.excalidraw) to align a card
+  between its neighbors with [Excalidraw guides](../../diagrams/excalidraw-editing-user.md).
+- Drag a point in the [forecast range](weather-band.vl.json) or compare
+  planned and actual [workshop hours](workshop.vega.json) with the
+  [chart editor](../../diagrams/vega-editor-user.md).
 - Connect named ports in the [delivery graph](delivery.gv) or change the
   [order routing flowchart](fulfillment.mermaid) by dropping a decision on
   an arrow.
@@ -143,6 +148,10 @@ or a [logic circuit](read-enable.wavejson). Each edit updates the same source
 and has one Undo step.
 
 ## UML compartments
+
+Compare the checkout model as [Mermaid classes](checkout-classes.mermaid),
+[Mermaid entities](checkout-entities.mermaid) or [PlantUML](checkout-model.puml).
+Select a member to inspect its type and the relationships between records.
 
 [Nomnoml example](nomnoml-user.md) embeds `pipeline.nomnoml`. Both `.nomnoml` and
 `.noml` open highlighted source with a live native preview. Classifiers,

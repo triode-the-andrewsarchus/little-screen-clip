@@ -20,7 +20,8 @@ the full set of examples. Choose **Edit text** to write your own first line.
 **Source** shows the highlighted draft beside the drawing. **Edit text** uses
 the full editor. Switch back to the graphical tools after editing. The
 renderer runs locally and can keep the previous picture visible while it
-updates. Check its notices before saving.
+updates. Hover over **Notes** to read compatibility warnings or click it
+to keep them open. A rendering error opens automatically.
 
 - Drag the divider to give either side more room. **Hide preview** expands
   the design surface. Scroll inside a wide grid to reach later columns.
@@ -32,22 +33,22 @@ updates. Check its notices before saving.
   style or grouped statement is absent from the controls. An ordinary text
   save can still write an invalid diagram.
 - The shared design tools accept drafts up to 256 KiB. Individual tools
-  have smaller limits. For example, the character canvas fits 240 columns
-  by 160 rows and the XML layout canvas fits 128 shapes on one page.
+  have smaller limits. For example, the character canvas fits 256 columns
+  by 128 rows and the XML layout canvas fits 128 shapes on one page.
 
 ## Which tools open for my file?
 
-The table covers the 30 entries in [Kroki's diagram catalog](https://kroki.io/).
-C4 models are available in PlantUML and Mermaid. The local catalog also includes draw.io.
+The 30 local formats cover [Kroki's diagram catalog](https://kroki.io/)
+and draw.io. C4 models open in the PlantUML and Mermaid editors.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
 | [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md), [packet layouts](mermaid-packet-user.md) and XY charts. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
-| Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
-| Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
+| [Vega](vega-editor-user.md) `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
+| [Vega-Lite](vega-editor-user.md) `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
 | [Graphviz](graphviz-editor-user.md) `.gv` | Select nodes, clusters and curved links on the rendered graph. Connect named ports, work in a matrix or change layout and styles. |
-| D2 `.d2` | Build nested diagrams, style elements, connect table columns and edit individual arrows in a chain. |
+| [D2](d2-editor-user.md) `.d2` | Edit nested diagrams on the native drawing, connect table columns and split arrow chains. |
 | Lini `.lini` | Move, resize and connect shapes on the rendered drawing. Arrange groups in rows, columns or a grid. |
 | BlockDiag `.blockdiag`, ActDiag `.actdiag` | Group steps, assign tasks to lanes, and edit the shape, color and direction of each connection or step. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
@@ -83,8 +84,9 @@ Select a department outline, a record field or a curved arrow in the
 artwork. The [Graphviz guide](graphviz-editor-user.md) covers named ports,
 clusters, link styles and changes to chained connections.
 
-In D2, label and stroke changes affect every link in a chain. Changing the
-arrow direction affects just the selected segment.
+In [D2](d2-editor-user.md), a label or stroke change affects every link
+in a chain. Changing the arrow direction affects just the selected segment.
+Use **Split chain** to edit one connection independently.
 
 Try [the D2 file manager](../examples/diagrams/portal.d2). Select the
 **File manager** heading, enter a name and choose **Add inside**. Use
@@ -92,10 +94,11 @@ Try [the D2 file manager](../examples/diagrams/portal.d2). Select the
 dragging. Select a node to change **Shape**, **Fill** or **Border**.
 
 In [the D2 database](../examples/diagrams/tables.d2), drag from one column
-to another to connect them. Select a row to change its type. Select the
-heading to add a field. You can also turn a new node into a **Table** or
-**Class** using **Shape**. Use **Source** to change keys, constraints,
-imports, layers and styles that use patterns.
+to another to connect them. Select a row to change its name, type or
+constraint. Choose **Primary**, **Foreign**, **Unique** or **None**.
+Select the heading to add a field. You can also turn a new node into a
+**Table** or **Class** using **Shape**. Use **Source** for imports, layers,
+compound constraints and styles that use patterns.
 
 Drag blank space to pan, scroll over a point to zoom, or use the fit button
 to see the whole graph. When zoomed in, click or drag in the overview to
@@ -213,6 +216,9 @@ and statements that share a line with other elements. C4 creation choices
 depend on the bundled library included in the document.
 
 ## Classes, tables and networks
+
+See [Edit tables, classes and networks](schema-editor-user.md) for
+walkthroughs covering fields, class operations and relationships.
 
 Choose an item in **Outline** to locate it on a large drawing. Click a
 card heading to add a row. Selecting an existing row shows its available
@@ -414,6 +420,10 @@ an exact value. Choose **Apply** or press Enter. **Duplicate row** copies
 the entire record. **Add column** starts a number at zero or text with an
 empty string across all rows. **Remove row** keeps at least one observation.
 
-The table accepts up to 128 inline records. It shows consistent scalar
+With two untransformed numeric axes, **Data** also lets you drag a
+point to change both coordinates in its row. Use the [chart editor
+guide](vega-editor-user.md) to try the forecast range and workshop examples.
+
+The table accepts up to 512 inline records. It shows consistent scalar
 columns among the first 24 fields. Use Source for nested groups, compound
 encodings and custom expressions. The preview shows a static rendering.

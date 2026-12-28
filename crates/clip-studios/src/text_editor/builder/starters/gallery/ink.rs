@@ -44,6 +44,39 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         "Delivery" | "Release and rollback" => art.shapes(),
         "Blank whiteboard" => art.paper(),
         "Connected shapes" => art.shapes(),
+        "Publishing board" => {
+            for (x, y, tone) in [(3., 9., 1), (30., 9., 0), (50., 25., 3), (84., 9., 2)] {
+                art.bar(x, y, 21., 13., tone);
+                art.path(&[[x + 5., y + 6.5], [x + 16., y + 6.5]], tone);
+            }
+        }
+        "Workshop hours" => {
+            for (i, (width, plan)) in [(44., 56.), (60., 49.), (85., 72.), (39., 50.), (64., 64.)]
+                .into_iter()
+                .enumerate()
+            {
+                let y = 4. + i as f32 * 8.;
+                art.bar(8., y, width, 5., 1);
+                art.dot(plan + 8., y + 2.5, 3., 3);
+            }
+        }
+        "Forecast range" => {
+            for (i, (low, high)) in [
+                (34., 22.),
+                (29., 16.),
+                (24., 8.),
+                (21., 4.),
+                (25., 9.),
+                (31., 18.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = 8. + i as f32 * 16.;
+                art.bar(x, high, 12., low - high, 1);
+                art.dot(x + 6., (high + low) / 2., 2.5, 3);
+            }
+        }
         "Quadrants" => art.quadrants(),
         "Energy flows" => art.ribbons(),
         "Mind map" => art.tree(),
@@ -500,7 +533,8 @@ impl KeyArt<'_> {
                 self.bar(70., 8., 31., 28., 1);
                 self.bar(70., 8., 31., 6., 1);
             }
-            "Classes" | "Entities" | "Tables" | "People" => {
+            "Classes" | "Entities" | "Tables" | "People" | "Checkout classes"
+            | "Checkout entities" | "Checkout model" => {
                 self.path(&[[43., 17.], [54., 17.], [54., 28.], [65., 28.]], 0);
                 for (x, y, tone) in [(8., 3., 1), (65., 11., 2)] {
                     self.bar(x, y, 35., 29., tone);

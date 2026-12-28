@@ -79,7 +79,7 @@ Undirected edges appear in both directions with one underlying identity.
 Headers and cells use a common viewport transform to keep picks aligned
 while scrolling. Only the visible range is painted.
 
-The D2 adapter reads original UTF-8 ranges through
+The [D2 adapter](d2-editor-dev.md) reads original UTF-8 ranges through
 `clip_diagrams::diagram::d2_source`. Only parsing runs during indexing.
 It skips imports, wildcard rules, indexed styles and separate boards.
 Key paths resolve relative to the owning map. Quoted dotted keys are
@@ -121,7 +121,8 @@ the edit range. PlantUML declarations need to precede references from C4
 macros. Creation and reparenting use the first relationship in the target
 scope as a boundary. The renderer remains in the worker.
 
-DBML parsing and column resolution live in `clip_diagrams::diagram::dbml_source`.
+The [schema editor](schema-editor-dev.md) shares a card surface across class,
+entity and network diagrams. DBML parsing and column resolution live in `clip_diagrams::diagram::dbml_source`.
 The DOT emitter and design index use the same ordered pairs, including inline
 references, aliases and composite keys. Only the disposable renderer invokes
 the drawing engine. The editor uses the existing Erd parser for token spans.
@@ -131,7 +132,7 @@ Failed checks retain the last valid drawing and discard deferred actions for
 the rejected change. Navigating away can cancel indexing, while an accepted
 proposal remains owned by the session.
 
-The chart index borrows JSON values to locate exact source spans, including
+The [chart index](vega-editor-dev.md) borrows JSON values to locate exact source spans, including
 escaped keys. It rejects ambiguous duplicate keys. Each supported layer
 resolves its own dataset, calculated fields and inherited encodings. A
 field drag carries the identity of one layer in one revision. The chart
