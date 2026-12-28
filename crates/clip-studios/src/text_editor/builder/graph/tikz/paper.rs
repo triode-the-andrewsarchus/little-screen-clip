@@ -181,22 +181,24 @@ impl Picture {
             Drag::Move(i, start, part) => {
                 let item = &self.items[i];
                 let delta = snap_cm((pt - start) / plane.unit / item.mapping?.scale, snap);
-                item.shifted(s, delta, part)?
+                item.shifted(s, delta, part)
             }
             Drag::Radius(i, axis) => {
                 let item = &self.items[i];
                 let size = plane.radial_size(item, axis, pt, snap)?;
-                patches(s, vec![item.radii[axis].change(size.radii[axis])?])
+                item.radii[axis]
+                    .change(size.radii[axis])
+                    .map(|patch| patches(s, vec![patch]))
             }
             Drag::Attach(i, slot, _) => {
                 let target = self.landing(plane, i, slot, pt)?;
-                self.attach(s, i, slot, target.index, Some(target.anchor))?
+                self.attach(s, i, slot, target.index, Some(target.anchor))
             }
             Drag::Bend(i) => {
                 let (_, _, angle) = self.bow(s, plane, i, pt)?;
-                self.items[i].bend(s, angle)?
+                self.items[i].bend(s, angle)
             }
-        };
+        }?;
         self.request(view);
         Some(next)
     }

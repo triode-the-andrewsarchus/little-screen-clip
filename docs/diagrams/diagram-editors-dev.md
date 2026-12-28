@@ -99,27 +99,18 @@ edit. Grouped participants retain the native column order. Notes, control
 bands, messages and sticky headers share the same scroll and hit geometry.
 The worker validates the resulting draft against its native renderer.
 
-The BlockDiag family uses a bounded statement and block index. Each
-heading, option, assignment and node reference retains the original
-UTF-8 range. BlockDiag and ActDiag track the statement that establishes
-membership separately from the node's display properties. A shared
-declaration cannot be moved as a single task. The canvas appends group
-headings after linkable cards, so matrix indices stay aligned. ActDiag
-distributes successive graph ranks over fixed columns with room for
-branches and empty lanes. BlockDiag reuses recursive group layout.
-Both reparse and render proposed edits in a worker before publishing.
+The [BlockDiag and ActDiag editors](blockdiag-editor-dev.md) bind native
+artwork to a bounded index of statements, groups, lanes and node references.
+The statement that establishes membership can differ from the one that sets
+appearance. The structural view keeps empty lanes and headings addressable
+when the engine has no matching artwork.
 
-Architecture diagrams reuse the graph canvas and its adjacency matrix.
-The canvas lays out siblings recursively and projects edges onto the
-smallest enclosing region. A heading and each of its children have separate
-hit targets. The architecture adapter keeps declarations, field spans and
-relationship endpoints in the source revision. The Structurizr adapter
-uses the bounded DSL parser and lexer to isolate the model, including
-inline nested declarations. Locations count Unicode characters, while
-editor patches use byte offsets. Existing view and style blocks stay outside
-the edit range. PlantUML declarations need to precede references from C4
-macros. Creation and reparenting use the first relationship in the target
-scope as a boundary. The renderer remains in the worker.
+The [architecture editor](architecture-editor-dev.md) shares the graph
+canvas and matrix across Structurizr, PlantUML and C4. Model declarations
+and view membership have separate source ranges. A view key selects the
+projection and its camera. Requests bind to specific model relationships,
+and deployment edits retain the environment and host. The adapter declines
+changes when a model ID or a statement cannot be resolved uniquely.
 
 The [schema editor](schema-editor-dev.md) shares a card surface across class,
 entity and network diagrams. DBML parsing and column resolution live in `clip_diagrams::diagram::dbml_source`.
@@ -264,7 +255,12 @@ Old frames can be painted during a render but cannot receive gestures.
 The editor scans balanced groups and comments without evaluating TeX. It
 matches only complete statements to rendered groups. Numeric operands keep
 their units, and nested scales and translations are inverted before patching
-a point. The named-node view uses the same operands. Routing samples candidate
+a point. The inspector and rim handles use the same dimension patches for
+literal circle and ellipse radii. They leave computed values, preset sizes
+and conflicting keys alone. The named-node view uses the same operands.
+The connection handles use the projected stroke ends, as in Mermaid.
+Dropping one on a named node changes only that reference and anchor.
+Routing samples candidate
 curves against visible boxes and existing links between the same pair.
 The render helper also supplies the existing Mathra fallback faces for
 non-ASCII labels. See [the renderer adaptations](../../vendor/tikra/ADAPTATIONS.md).
@@ -346,6 +342,12 @@ and Undo on owned fixture copies.
   and logic connections.
 - `scripts/diagram_harness_acceptance.py` checks conductor selection, clear
   routes, blocked moves and project metadata.
+- `scripts/diagram_figure_acceptance.py` checks exact TikZ source and Undo
+  for `anchors`, `compass`, `radii` and `numeric` with `--example`.
+- `scripts/diagram_blockdiag_acceptance.py` checks steps, groups and lane
+  assignment on native artwork.
+- `scripts/diagram_architecture_acceptance.py` covers views, deployments,
+  dynamic interactions, PlantUML components, use cases and C4.
 - `scripts/diagram_character_acceptance.py` checks direction, endpoint
   drags, cancellation and stroke patterns on the grid and rendered output.
   Use `--example svgbob`, `--example goat` or `--example ditaa`.

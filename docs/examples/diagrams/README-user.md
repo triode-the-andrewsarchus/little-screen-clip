@@ -88,6 +88,15 @@ directory. Original clipboard bytes are retained until explicitly edited.
 
 ## Graphs and charts
 
+- Reconnect the equation in the [TikZ pipeline](native-tikz.tikz) or
+  resize the [circles and ellipse](gauges.tikz) using their rim handles.
+  See [Draw on a TikZ figure](../../diagrams/diagram-editors-user.md#draw-on-a-tikz-figure).
+- Insert a step in [Pipeline](pipeline.blockdiag) or move an activity in
+  [Review](review.actdiag) with the [BlockDiag and ActDiag editors](../../diagrams/blockdiag-editor-user.md).
+- Choose the members of a [workspace view](architecture.structurizr) or
+  reorder [requests](requests.structurizr) in the
+  [architecture editor](../../diagrams/architecture-editor-user.md).
+
 - Try the [publishing whiteboard](publishing.excalidraw) to align a card
   between its neighbors with [Excalidraw guides](../../diagrams/excalidraw-editing-user.md).
 - Drag a point in the [forecast range](weather-band.vl.json) or compare

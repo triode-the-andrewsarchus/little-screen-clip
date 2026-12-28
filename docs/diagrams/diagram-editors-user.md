@@ -50,11 +50,11 @@ and draw.io. C4 models open in the PlantUML and Mermaid editors.
 | [Graphviz](graphviz-editor-user.md) `.gv` | Select nodes, clusters and curved links on the rendered graph. Connect named ports, work in a matrix or change layout and styles. |
 | [D2](d2-editor-user.md) `.d2` | Edit nested diagrams on the native drawing, connect table columns and split arrow chains. |
 | Lini `.lini` | Move, resize and connect shapes on the rendered drawing. Arrange groups in rows, columns or a grid. |
-| BlockDiag `.blockdiag`, ActDiag `.actdiag` | Group steps, assign tasks to lanes, and edit the shape, color and direction of each connection or step. |
+| [BlockDiag and ActDiag](blockdiag-editor-user.md) `.blockdiag`, `.actdiag` | Insert steps on the rendered graph. Group nodes, assign lanes and reconnect links. |
 | Nomnoml `.nomnoml` | Add classes, properties and methods. Select a link to change its meaning. |
-| TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, adjust curves and paths, change colors and route connections. |
-| Structurizr `.structurizr` | Build a model of people, systems, containers, components and groups. Existing views still control the rendered pages. |
-| C4 with PlantUML `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
+| TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, resize circles and ellipses, reshape curves and choose connection anchors. |
+| [Structurizr](architecture-editor-user.md) `.structurizr` | Build the model, choose view members, order requests and replies, and place services on deployment hosts. |
+| [C4 with PlantUML](architecture-editor-user.md) `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
 | SeqDiag `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has [activity](plantuml-activity-user.md), class, state, component and use-case editors. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
@@ -174,19 +174,15 @@ need to be ungrouped in Source.
 ### Assign tasks and group steps
 
 Open [Review](../examples/diagrams/review.actdiag). Drag **Review** onto
-the **Author** heading. Turn on **Assign** to drop a task anywhere in
-a column. Turn it off to draw connections again. Pick a task for its
-**Lane** menu. **Automatic** lets ActDiag choose a lane from the incoming
-steps. Empty lanes stay available here even when the preview omits them.
+the **Author** heading. In **Lanes**, an empty lane remains a drop target
+even when the renderer omits it. Use **Assign** to drop a task anywhere
+in a column. Turn it off to draw connections again.
 
-Enter a name and choose **Add lane** or **Add group**. Select its heading
-to edit the title and fill, change its order, inspect its members or add
-a node inside. You can remove a simple empty group or lane. In
-[Pipeline](../examples/diagrams/pipeline.blockdiag), select **Parse** and
-choose **Ungrouped** to take it out of **Validation**. The two arrows stay
-connected. Use **Source** to split a shared membership statement or edit
-class rules. A link's arrow style applies to its segment. Its label and
-color apply to the full chain.
+In [Pipeline](../examples/diagrams/pipeline.blockdiag), select **Parse**
+and use **Add after** to give it a successor in **Validation**. To split
+a connection, click its arrow, name the new step and choose **Insert**.
+See [Edit BlockDiag and ActDiag](blockdiag-editor-user.md) for grouping,
+chain edits and keyboard controls.
 
 ## Architecture and use cases
 
@@ -208,12 +204,14 @@ Start with [a component diagram](../examples/diagrams/components.puml),
    Click blank space for the outline. The **Line** button opens the
    original declaration.
 
-The canvas arranges the model for editing. **Rendered** reflects the
-language’s layout, selected views and styles. A Structurizr container
-can be present in the model even when a system landscape hides its detail.
-Use Source for view definitions, nested macros, repeated local identifiers
-and statements that share a line with other elements. C4 creation choices
-depend on the bundled library included in the document.
+For Structurizr, switch from **Model** to **Pipeline**. Select or clear
+items under **Members** to change what the view shows. The declarations
+remain in the model. Use **New view** for another perspective, or choose
+**Edit in model** to change an element across all views.
+
+The [architecture guide](architecture-editor-user.md) covers dynamic
+requests, deployment views, styles and PlantUML components. Use **Source**
+for nested macros, repeated local identifiers and shared statements.
 
 ## Classes, tables and networks
 
@@ -319,9 +317,18 @@ new stroke to adjust it. Click each end in turn if that is easier.
   For the blue curve, drag just one of its two control handles. The values in
   **Position** are local to the surrounding scope and displayed in centimetres.
   **Apply position** keeps each coordinate's original unit in the file.
+- Select the gold arrow with the equation. Drag its left ring to the lower
+  edge of **Native layout**. The target reads `layout · south`. Release to
+  reconnect, or press **Escape** to cancel. **From** and **To** let you
+  choose the node and a compass point. **Auto** follows the route to the border.
 - Use **Node** to place a labeled shape. Drag between opposite corners for
-  **Rectangle**, or from the center outwards for **Circle**. **Snap** rounds
-  movement to a quarter centimetre. Hold Shift to invert it for one gesture.
+  **Rectangle**. Drag out from the center for **Circle** or **Ellipse**.
+  **Snap** rounds movement to a quarter centimetre. Hold Shift to invert it.
+- In [Radii](../examples/diagrams/gauges.tikz), select **Profile** by
+  clicking inside the orange ellipse. Drag the top handle to change its
+  height or the right handle to change its width. For exact dimensions
+  enter each radius in centimetres and choose **Apply position**.
+  The example stores those values in millimetres.
 - Select an object on the page or in **Objects**. Change its shape, fill,
   stroke, text or arrowheads. A label can include simple inline math such
   as `$x^{2}+y^{2}$`. Use the line number for more complex TeX.
