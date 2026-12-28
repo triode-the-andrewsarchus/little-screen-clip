@@ -39,7 +39,7 @@ def check_trace(trace, path, expected):
     reads = [line for line in lines if re.search(r"read\(\d+<" + re.escape(canonical) + r"(?:<[^>]+>)?>", line)]
     opens = [line for line in lines if "openat(" in line and canonical in line and "O_PATH" not in line]
     observed = report_reads(lines, path, expected)
-    if path in expected or path.startswith("/sys/"):
+    if path in expected or path == "/sys/class/net/lo/operstate":
         assert reads, f"Allowed collector did not observe {path}"
     elif path not in ("/proc", "/proc/pressure"):
         assert not opens and not reads, f"Forbidden content access to {path}: {opens + reads}"
@@ -61,7 +61,10 @@ def main():
         reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
         targets = {"/dev/null": [], "/proc/uptime": ["/proc/uptime"], "/proc/sys/kernel/hostname": [],
                    "/sys/class/net/lo/operstate": []}
-        for name in ("interrupts", "version", "cmdline"):
+        unknown = "/sys/kernel/uevent_seqnum"
+        if Path(unknown).is_file():
+            targets[unknown] = []
+        for name in ("interrupts", "version", "cmdline", "vmstat", "swaps"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
         for path in (*reports, *TABLES, "/proc/devices", "/proc/filesystems"):

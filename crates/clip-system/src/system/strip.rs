@@ -78,9 +78,6 @@ fn headline(doc: &Document) -> String {
     if doc.report_guide().is_some() {
         return doc.report_summary();
     }
-    if let Some(topic) = doc.proc_topic() {
-        return format!("{topic} · metadata only");
-    }
     if let Some(fact) = doc.selected_fact() {
         return format!("{} · {}", fact.label, reading(fact));
     }

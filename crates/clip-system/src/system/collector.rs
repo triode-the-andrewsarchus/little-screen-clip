@@ -367,9 +367,15 @@ fn scoped_collect(
         || super::btrfs::collect(document, sys, reads, checkpoint)
 }
 fn unknown_attribute(document: &mut Document) {
+    if document.title == super::worker::interface_title(document.kind, false)
+        && let Some(name) = document.path.file_name().and_then(|s| s.to_str())
+        && !name.chars().any(char::is_control)
+    {
+        document.title = format!("{name} · {}", document.title);
+    }
     let mut fact = Fact::text(
         "Attribute policy",
-        "Unknown attribute; content not read",
+        "Metadata only · contents were not read",
         document.path.clone(),
     );
     fact.outcome = Outcome::NotRequested;
@@ -835,7 +841,11 @@ pub(super) fn device_directory(document: &mut Document) {
             String::new()
         }
     );
-    let mut fact = Fact::text("Immediate directory entries", summary, document.path.clone());
+    let mut fact = Fact::text(
+        "Immediate directory entries",
+        summary,
+        document.path.clone(),
+    );
     if count > 512 {
         fact.outcome = Outcome::Truncated;
     }

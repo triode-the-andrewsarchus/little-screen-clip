@@ -10,6 +10,7 @@ mod expansion;
 mod handles;
 mod history;
 mod instruments;
+mod metadata;
 mod network;
 pub use history::local_time;
 mod peripherals;
@@ -41,6 +42,7 @@ macro_rules! object_views {
             expansion::$render,
             handles::$render,
             registries::$render,
+            metadata::$render,
         ]
     };
 }
@@ -68,9 +70,6 @@ pub fn inspector(
 
     if let Some(guide) = doc.report_guide() {
         ui.colored_label(c.text_secondary, guide);
-    } else if let Some(topic) = doc.proc_topic() {
-        ui.heading(topic);
-        ui.colored_label(c.text_secondary, "Metadata only · contents were not read");
     }
     if let Some(topology) = &doc.topology {
         if topology.retained {
@@ -294,6 +293,17 @@ impl Document {
         }
         let relative = self.path.strip_prefix("/proc").ok()?.to_str()?;
         let (scope, leaf) = relative.split_once('/').unwrap_or((relative, ""));
+        if scope == "sys" && !leaf.is_empty() {
+            return Some(match leaf.split('/').next()? {
+                "vm" => "Virtual memory settings",
+                "net" => "Network settings",
+                "fs" => "Filesystem settings",
+                "kernel" => "Core kernel settings",
+                "dev" => "Device settings",
+                "user" => "User namespace limits",
+                _ => "Runtime kernel settings",
+            });
+        }
         if scope.parse::<u32>().is_ok() {
             return PROCESS_TOPICS
                 .iter()

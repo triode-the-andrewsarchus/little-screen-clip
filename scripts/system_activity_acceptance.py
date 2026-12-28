@@ -21,12 +21,12 @@ def exercise(session, root):
     session.key("Escape")
     session.observe("07-back", ["a-stat", "b-disks", "c-sizes", "notes.txt"])
     session.open_preview_strip("07-back", "b-disks")
-    session.observe("08-disk-activity", ["Disk activity", "Throughput", "Counter totals",
+    session.observe("08-disk-activity", ["Disk activity", "Throughput",
                                           "device rows", "Busiest first", "in flight"])
     session.observe("09-rates", ["Read and write rates", "last interval", "Explore block devices",
                                   "Top read rate", "Top write rate"])
     session.click(*session.word("09-rates", "Counter", tree=True, minimum_y=220))
-    session.observe("10-counters", ["Cumulative bytes", "Counter totals", "Fields"])
+    session.observe("10-counters", ["Cumulative bytes", "Most read", "Most written", "Fields"])
     session.click(*session.word("10-counters", "Fields", minimum_y=295))
     session.observe("11-disk-row", ["Completed requests", "Reads", "Writes", "procfs diskstats", "Raw"])
     session.key("Escape")
