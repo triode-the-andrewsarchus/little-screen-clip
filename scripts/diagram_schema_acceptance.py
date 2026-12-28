@@ -41,7 +41,7 @@ def channel_difference(image, other):
     return ImageChops.lighter(r, ImageChops.lighter(g, b))
 
 
-def artwork(path, color, minimum=200, baseline=None):
+def artwork(path, color, minimum=200, bounds=None, *, baseline=None):
     with Image.open(path) as screen:
         image = screen.convert("RGB")
     mask = None
@@ -55,6 +55,10 @@ def artwork(path, color, minimum=200, baseline=None):
         if sum(delta.histogram()[16:]) < 2000:
             return False
         mask = delta.point(lambda v: 255 if v > 4 else 0)
+    if bounds is not None:
+        image = image.crop(bounds)
+        if mask is not None:
+            mask = mask.crop(bounds)
     distance = channel_difference(image, Image.new("RGB", image.size, color))
     return sum(distance.histogram(mask=mask)[:3]) > minimum
 
