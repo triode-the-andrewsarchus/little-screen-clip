@@ -5,6 +5,7 @@ mod catalog;
 mod comparison;
 mod display;
 mod drives;
+mod earlier;
 mod endpoints;
 mod expansion;
 mod handles;
@@ -43,6 +44,7 @@ macro_rules! object_views {
             handles::$render,
             registries::$render,
             metadata::$render,
+            earlier::$render,
         ]
     };
 }
@@ -320,15 +322,24 @@ impl Document {
     /// Prefer the requested value, then family-specific state and identity. Keep
     /// shared scan notes and interface boilerplate out of the first few fields.
     pub fn highlights(&self) -> Vec<&Fact> {
+        self.ranked_fields(
+            self.selected_fact(),
+            self.facts
+                .iter()
+                .filter(|f| f.value.is_some() && !f.retained),
+        )
+    }
+
+    fn ranked_fields<'a>(
+        &'a self,
+        selected: Option<&'a Fact>,
+        fields: impl Iterator<Item = &'a Fact>,
+    ) -> Vec<&'a Fact> {
         let mut result = Vec::with_capacity(4);
-        if let Some(fact) = self.selected_fact() {
+        if let Some(fact) = selected {
             result.push((0, fact));
         }
-        for fact in self
-            .facts
-            .iter()
-            .filter(|f| f.value.is_some() && !f.retained)
-        {
+        for fact in fields {
             if result.iter().any(|(_, other)| other.label == fact.label) {
                 continue;
             }
