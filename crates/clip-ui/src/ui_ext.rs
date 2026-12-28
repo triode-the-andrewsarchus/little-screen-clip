@@ -1793,19 +1793,36 @@ pub fn fitted_line(
     size: f32,
     color: Color32,
 ) {
-    if rect.width() < 5. || value.is_empty() {
-        return;
-    }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        value.chars().take(192).collect(),
+    paint_fitted_line(
+        align,
+        p,
+        rect,
+        value,
         FontId::proportional(size.clamp(7., 60.)),
         color,
     );
-    job.wrap.max_width = rect.width();
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
+}
+
+/// Paint one ellipsized line and return the space it actually uses. Adjacent
+/// columns can take the leftover width without assuming a fixed glyph size.
+pub fn paint_fitted_line(
+    align: egui::Align2,
+    p: &egui::Painter,
+    rect: Rect,
+    value: &str,
+    font: FontId,
+    color: Color32,
+) -> f32 {
+    if rect.width() < 5. || value.is_empty() {
+        return 0.;
+    }
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(value.chars().take(192).collect(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let g = p.layout_job(job);
+    let width = g.size().x;
     p.galley(align.align_size_within_rect(g.size(), rect).min, g, color);
+    width
 }
 
 /// Choose an authored color from the supplied swatches or a transparent patch.
@@ -1942,6 +1959,32 @@ mod tests {
     }
     use super::*;
     use little_clip_core::config::WorkbenchAppearance;
+
+    #[test]
+    fn fitted_columns_use_actual_glyph_widths_and_respect_their_limits() {
+        let context = egui::Context::default();
+        let _ = crate::test_support::run_frame(&context, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let put = |value: &str, width| {
+                    paint_fitted_line(
+                        egui::Align2::RIGHT_CENTER,
+                        ui.painter(),
+                        Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 24.)),
+                        value,
+                        FontId::monospace(12.),
+                        Color32::WHITE,
+                    )
+                };
+                assert_eq!(put("", 60.), 0.);
+                let used = put("int", 96.);
+                assert!(used > 0. && used < 36.);
+                let name = "FK/UK  customer_id";
+                let space = 214. - used - 10.;
+                assert_eq!(put(name, space), put(name, 400.));
+                assert!(put("long type name for a column", 80.) <= 80.);
+            });
+        });
+    }
 
     #[test]
     fn canvas_edge_fade_keeps_the_center_clear_and_bounds_tiny_canvases() {

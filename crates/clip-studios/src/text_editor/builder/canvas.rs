@@ -284,9 +284,9 @@ impl Board {
         self.cards.get(index)
     }
 
-    /// Center of the displayed card, in the same coordinates as move gestures.
-    pub fn card_center(&self, node: usize) -> Option<Pos2> {
-        self.boxes.get(node).map(Rect::center)
+    /// Bounds of the displayed card, in the same coordinates as move gestures.
+    pub fn card_rect(&self, node: usize) -> Option<Rect> {
+        self.boxes.get(node).copied()
     }
 
     /// Update probe feedback in place. Neither the secondary caption nor

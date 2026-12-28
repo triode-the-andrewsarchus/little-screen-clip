@@ -1,7 +1,7 @@
 use super::*;
 use crate::text_editor::builder::drawing::drag_arrow;
 use crate::text_editor::builder::short;
-use clip_ui::ui_ext::trace_ink;
+use clip_ui::ui_ext::{paint_fitted_line, trace_ink};
 
 pub(in crate::text_editor::builder) struct Scene<'a> {
     pub camera: &'a Camera,
@@ -219,21 +219,24 @@ impl Scene<'_> {
                 self.paint.rect_filled(row, 0., fg.gamma_multiply(0.032));
             }
             let font = FontId::monospace(12. * scale);
-            let n = if kind.is_empty() { 28 } else { 16 };
-            self.paint.text(
-                pos2(r.left() + 11. * scale, y),
-                Align2::LEFT_CENTER,
-                short(name, n),
-                font.clone(),
-                fg,
+            let mut row = Rect::from_center_size(
+                pos2(r.center().x, y),
+                vec2(r.width() - 22. * scale, ROW * scale),
             );
-            self.paint.text(
-                pos2(r.right() - 11. * scale, y),
+            let mut tag = row;
+            tag.min.x += row.width() * 0.58;
+            let used = paint_fitted_line(
                 Align2::RIGHT_CENTER,
-                short(kind, 11),
-                font,
+                &self.paint,
+                tag,
+                kind,
+                font.clone(),
                 fg.gamma_multiply(0.78),
             );
+            if used > 0. {
+                row.max.x -= used + 10. * scale;
+            }
+            paint_fitted_line(Align2::LEFT_CENTER, &self.paint, row, name, font, fg);
         }
     }
     pub fn line(
