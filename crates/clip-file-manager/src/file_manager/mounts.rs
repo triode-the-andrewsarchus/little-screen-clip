@@ -894,12 +894,11 @@ mod tests {
                 is_removable: false,
                 kind: MountKind::Drive,
             }];
-            // Keep the UI fixture independent from the real machine's mount inventory.
-            manager.mounts.last_scan = Some(Instant::now());
             let ctx = egui::Context::default();
             clip_ui::icons::install_image_loaders(&ctx);
+            // Both sidebar rows point at the loaded folder. Render input directly
+            // so live mount scans and drive status cannot replace the fixture.
             let render = |manager: &mut FileManager, events| {
-                manager.mounts.last_scan = Some(Instant::now());
                 clip_ui::test_support::run_frame(
                     &ctx,
                     egui::RawInput {
@@ -913,7 +912,6 @@ mod tests {
                     |ctx| {
                         ctx.root_ui(|ui| {
                             egui::CentralPanel::default().show(ui, |ui| {
-                                manager.tick(little_clip_core::BackgroundJobs::global());
                                 manager.ui(ui, &little_clip_core::palette::AppPalette::default())
                             })
                         });
@@ -937,7 +935,7 @@ mod tests {
                         }
                         _ => None,
                     })
-                    .unwrap();
+                    .unwrap_or_else(|| panic!("{view:?}: {label} should be visible"));
                 for pressed in [true, false] {
                     let _ = render(
                         &mut manager,
