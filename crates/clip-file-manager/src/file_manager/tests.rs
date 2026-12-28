@@ -759,9 +759,18 @@ fn address_completion_renders_after_a_scrolled_path_and_leaves_other_edits_liter
     let draft = format!("{}/{long}/ch", display_path(temp.path()));
     frame(&mut manager, &ctx, vec![Event::Text(draft.clone())]);
     wait_for_address_hint(&mut manager, &ctx, "ild/");
-    let output = frame(&mut manager, &ctx, vec![]);
-    let (hint, clip) = address_hint(&output, "ild/").unwrap();
-    assert!(hint.pos.x + hint.galley.mesh_bounds.right() <= clip.right());
+    for zoom in [1.0, 1.25, 1.5, 0.9, 1.0] {
+        ctx.set_zoom_factor(zoom);
+        // Allow the margin to respond to the rescaled suggestion.
+        frame(&mut manager, &ctx, vec![]);
+        let output = frame(&mut manager, &ctx, vec![]);
+        let (hint, clip) = address_hint(&output, "ild/").unwrap();
+        let right = hint.pos.x + hint.galley.mesh_bounds.right();
+        assert!(
+            right <= clip.right(),
+            "hint ends at {right} in {clip:?} at {zoom}×"
+        );
+    }
 
     press(&mut manager, &ctx, Key::ArrowLeft, Modifiers::NONE);
     assert!(address_hint(&frame(&mut manager, &ctx, vec![]), "ild/").is_none());

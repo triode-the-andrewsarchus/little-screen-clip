@@ -395,10 +395,13 @@ fn paint_suffix(ui: &Ui, output: &TextEditOutput, suffix: String) -> i8 {
         section.format.font_id.clone(),
         ui.visuals().weak_text_color(),
     );
-    let caret_gap = ui.visuals().text_cursor.stroke.width / 2.0 + 1.0 / ui.ctx().pixels_per_point();
+    let pixel = ui.pixels_per_point().recip();
+    let caret_gap = ui.visuals().text_cursor.stroke.width / 2.0 + pixel;
     let gap = caret_gap - galley.mesh_bounds.left().min(0.0);
     let position = output.galley_pos + vec2(end.left() - output.galley.rect.left() + gap, 0.0);
-    let width = gap + galley.size().x.max(galley.mesh_bounds.right());
+    // TextEdit snaps the scrolled galley to the nearest physical pixel,
+    // so the caret can land half a pixel past its logical position.
+    let width = gap + galley.size().x.max(galley.mesh_bounds.right()) + 0.5 * pixel;
     painter.galley(position, galley, ui.visuals().weak_text_color());
     // Reserve room for the hint when TextEdit would scroll the caret flush
     // with the right edge. Keep most of the field available to the typed path.
