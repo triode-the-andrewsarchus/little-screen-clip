@@ -43,7 +43,7 @@ def canvas_observation(session, name, expected):
     """Wait for colored canonical SVG artwork, rather than source text matches."""
     # Fit once, including immediately after Save while rendering may be pending.
     # Production retains that request until current-source geometry arrives.
-    session.click(225, 162)
+    session.click(318, 162)  # Fit, after the shared zoom pair
     def rendered():
         session.observe(name, ["Flowchart editor"], timeout_seconds=45)
         try:
@@ -67,9 +67,9 @@ def replace_field(session, x, y, text):
     private.run_checked(["wtype", "-d", "26", text, "-s", "180"], env=session.env)
 
 
-def start_example(session, shot, name):
+def start_example(session, shot, name, gallery="New Mermaid"):
     """Choose a starter by name, independent of card order and window size."""
-    session.observe(shot, ["New Mermaid"], timeout_seconds=45)
+    session.observe(shot, [gallery], timeout_seconds=45)
     session.key("f", "ctrl")
     private.run_checked(["wtype", "-d", "26", name, "-s", "180"], env=session.env)
     session.key("Return")
@@ -80,7 +80,7 @@ def save_exact(session, path, expected, reason):
     wait_for(lambda: path.read_bytes() == expected, reason)
 
 
-def run_example_acceptance(description, example, source, edits, started):
+def run_example_acceptance(description, example, source, edits, started, *, view="Rendered"):
     """Open one owned Mermaid fixture or create it from a blank document."""
     args = application_arguments(
         description, Path("target/debug/clip-file-manager"),
@@ -98,7 +98,7 @@ def run_example_acceptance(description, example, source, edits, started):
         if args.starter:
             start_example(session, "01-blank", example)
             save_exact(session, path, source, f"{example} produces its repository fixture")
-            session.observe("started", ["Rendered", *started], timeout_seconds=45)
+            session.observe("started", [view, *started], timeout_seconds=45)
             session.key("z", "ctrl")
             save_exact(session, path, b"", "Undo restores the empty document")
             session.observe("empty-again", ["New Mermaid"])
@@ -143,7 +143,7 @@ def add_and_connect(session, path):
     session.observe("07-add-ready", ["Review", "Add step"])
     # Light-theme OCR omits this bordered button even in the inspector crop;
     # the screenshot records the visible control and saved bytes prove its action.
-    session.click(941, 293)
+    session.click(941, 308)
     added = SOURCE + b'node_1["Review"];\n'
     save_exact(session, path, added, "Add node appends one ordinary Mermaid declaration")
     canvas_observation(session, "08-node-added", ["Review", "Publish"])

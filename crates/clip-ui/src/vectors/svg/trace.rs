@@ -28,6 +28,31 @@ impl Trace {
         }
     }
 
+    /// Test the closed silhouette of a node. An open path, a glyph or a
+    /// small interior detail cannot decide whether the node contains a
+    /// point. In those cases let the caller choose a fallback.
+    pub fn encloses(&self, bounds: Rect, point: Pos2) -> Option<bool> {
+        let body = bounds.shrink2(bounds.size() * 0.1);
+        let border = self.strokes.iter().find(|path| {
+            path.len() >= 4
+                && path.first() == path.last()
+                && Rect::from_points(path).contains_rect(body)
+        })?;
+        let mut inside = false;
+        for side in border.windows(2) {
+            let (a, b) = (side[0], side[1]);
+            if crate::ui_ext::segment_hit(point, a, b).1 <= 0.25 {
+                return Some(true);
+            }
+            // A half-open vertical span counts a shared vertex once.
+            if (a.y > point.y) != (b.y > point.y) {
+                let x = a.x + (b.x - a.x) * ((point.y - a.y) / (b.y - a.y));
+                inside ^= point.x < x;
+            }
+        }
+        Some(inside)
+    }
+
     /// Distance to the painted center line or a filled label, in SVG units.
     pub fn distance(&self, point: Pos2) -> f32 {
         let outline = self

@@ -1,0 +1,21 @@
+%% Intake and release checks
+flowchart LR
+    order(["Order"])
+    check{"In stock?"}
+    pack["Pack order"]
+    notify["Send update"]
+    ship["Ship"]
+    refund["Offer refund"]
+    done(["Finish"])
+
+    order --> check
+    check -->|Yes| pack
+    check -.->|No| notify
+    pack --> ship
+    notify --> refund
+    ship --> done
+    refund --> done
+
+    style order fill:#d0ebff,stroke:#1971c2,color:#111111
+    style check fill:#fff3bf,stroke:#e67700,color:#111111
+    style done fill:#d3f9d8,stroke:#2b8a3e,color:#111111

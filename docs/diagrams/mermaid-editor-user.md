@@ -40,27 +40,41 @@ Open [Release branches](../examples/diagrams/changes.mermaid) or choose
 merge, or select a commit to branch from that point. The [Git history
 guide](mermaid-history-user.md) also covers cherry-picks, ordering and tags.
 
+## Packet headers
+
+Open [Datagram](../examples/diagrams/datagram.mermaid) to move and split
+fields, change the bit order or switch the width notation. The [packet
+guide](mermaid-packet-user.md) explains how to work across row boundaries.
+
 ## Flowcharts
 
-- Click a rendered node or edge to inspect it. Change **Label** and choose
-  **Apply label**. Double-click an object to focus its label. The relationship
-  list helps select small or diagonal edges.
-- Choose a new **Shape** or fill color on a selected node. Select a link
-  to change its stroke and arrowheads or add a label. **Line** selects
-  the corresponding text in the source pane.
-- Drag from one node to another to connect them. Press Escape to cancel.
-  You can also select the first node, fill in **Connection label**, choose
-  **Connect to node** and click the destination.
-- Enter a step name, choose a shape and click **Add node**. With a node
-  selected, **Add after** creates the new step and its incoming connection
-  together. One Undo removes both.
-- Choose a layout direction to change a simple flowchart header. Mermaid
-  positions nodes automatically. Scroll to zoom, middle-drag to pan and
-  choose **Fit** to frame the drawing.
+Try [Order routing](../examples/diagrams/fulfillment.mermaid). The canvas
+shows the actual Mermaid drawing. Scroll to zoom, middle-drag to pan and
+choose **Fit** to see the whole graph. **Layout** changes the direction
+of a simple flowchart. Mermaid positions the steps.
 
-Deletion is available when a new parse confirms that other content survives.
-Connected nodes, compound declarations, ambiguous links and styled labels
-can require source editing.
+1. Select the **Yes** arrow after **In stock?**. Either the line or its
+   label works. Choose a stroke sample to change the line and arrowheads.
+   **Reverse** swaps the ends. To send the order straight to **Ship**,
+   drag the round handle at the end of the arrow onto **Ship**. You can
+   also choose **Move end** and select **Ship** in the list.
+2. Enter **Inspect** under **Add step**. Drag the diamond onto the **Yes**
+   arrow, or select the arrow and choose **Insert step**. The original
+   label stays on the incoming link. One Undo removes the new step and
+   rejoins the arrow.
+3. Drop a shape on a step to add its successor, or on empty paper to add
+   an unconnected node. You can also use **Add after** or **Add node**.
+   Drag between two existing nodes to connect them. For a labeled link,
+   enter a **Connection label** and choose **Connect to node**.
+4. Press Ctrl+F with the source pane closed and type a label or ID.
+   Use the arrow keys and Enter to select a match. Escape leaves the
+   search or cancels a connection. Double-click a step or arrow to edit
+   its label, then choose **Apply label**. Select **Line** to inspect
+   the declaration in Source.
+
+The editor checks that a deletion preserves the rest of the graph.
+Use Source for connected node removal, structured labels and links that
+share a declaration or have ambiguous endpoints.
 
 ## Sequences
 
