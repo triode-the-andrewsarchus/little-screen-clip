@@ -39,6 +39,18 @@ in local line coordinates and place the replacement relative to the
 canonical viewport. Keep the normal geometry replacement for unlabelled
 paths and for frame-clipped artwork.
 
+## Pencil recognition
+
+The opt-in pencil recognizer adapts the MIT
+[excalidraw-rs classifier](https://github.com/Venom-a/excalidraw-rs/blob/03993c0a6417d6acc8283c7c591d23998eb74511/src/recognize.rs).
+A pause requests a timed repaint. After 580 ms without a new sample, a
+held stroke at least 25 screen pixels across is resampled at 64 points.
+Open strokes use principal axes and deviation from a straight shaft.
+Closed strokes use hull area, the distribution of turns and sample moments.
+The raw stroke stays intact. Further movement or Alt drops the suggestion.
+A release with no prior preview always commits the pencil samples. Either
+result is one creation and one Undo step.
+
 ## Alignment and spacing
 
 The editor adapts the nearest-axis and equal-gap calculations from
@@ -79,6 +91,7 @@ Give each run a fresh `--output-dir`.
 
 - `scripts/diagram_guides_acceptance.py` checks spacing while a drag is
   held, the saved card and label, Alt, the Snap shortcut, Escape and Undo.
+  It also compares a paused loop with quick and Alt-released pencil strokes.
 - `scripts/diagram_drawing_acceptance.py` checks shape creation, bound
   selection, bend insertion, detaching, parallel arrow creation, nudging,
   grouped duplication, ungrouping, dragging in the layer list, applying

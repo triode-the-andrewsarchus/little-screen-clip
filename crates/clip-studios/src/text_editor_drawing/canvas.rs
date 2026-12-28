@@ -93,6 +93,7 @@ impl DrawingEditor {
                 self.camera.world(pointer, rect),
                 ui.input(|input| input.modifiers.shift),
             );
+            self.pencil.reset();
             self.snapping
                 .begin(self.gesture.as_ref(), &model, &self.camera, rect);
         }
@@ -104,10 +105,13 @@ impl DrawingEditor {
                 self.snapping
                     .align(self.camera.world(pointer, rect), self.camera.scale, alt);
             gesture.update(&model, point, self.camera.scale, self.free_arrow || alt);
+            self.pencil
+                .update(ui.ctx(), gesture, self.camera.scale, alt);
         }
         if ui.input(|input| input.pointer.primary_released())
             && let Some(gesture) = self.gesture.take()
         {
+            let gesture = self.pencil.release(gesture);
             self.finish(&model, gesture);
             if response.double_clicked() {
                 self.double_click(&model);
@@ -356,7 +360,7 @@ impl DrawingEditor {
                 }
                 let id = uuid::Uuid::new_v4().to_string();
                 self.selected = vec![id.clone()];
-                if kind != Kind::Freedraw {
+                if self.tool != Some(Kind::Freedraw) {
                     self.tool = None;
                 }
                 self.queue(Change::Create {
@@ -382,7 +386,11 @@ impl DrawingEditor {
         self.selection_feedback(painter, rect, accent);
         self.paint_resize_handles(painter, rect, accent);
         self.path_feedback(painter, rect, accent);
-        match self.gesture.as_ref().or(self.ghost.as_ref()) {
+        match self
+            .pencil
+            .feedback(self.gesture.as_ref())
+            .or(self.ghost.as_ref())
+        {
             Some(Gesture::Marquee { start, current, .. }) => {
                 let area = Rect::from_two_pos(
                     self.camera.screen(*start, rect),
@@ -461,25 +469,23 @@ impl DrawingEditor {
 pub(super) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
+pub(super) fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [0, 1].map(|k| b[k] - a[k]);
+    let length = d[0] * d[0] + d[1] * d[1];
+    if length == 0. {
+        return distance(a, p);
+    }
+    let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length).clamp(0., 1.);
+    distance(p, [0, 1].map(|k| a[k] + d[k] * t))
+}
+
 fn hit(item: &Item, point: [f64; 2], tolerance: f64) -> bool {
     let p = item.bounds.to_local(point);
     if [Kind::Line, Kind::Arrow, Kind::Freedraw].contains(&item.kind) {
-        return item.points.windows(2).any(|pair| {
-            let d = [pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]];
-            let length = d[0] * d[0] + d[1] * d[1];
-            let t = if length > 0.0 {
-                ((p[0] - pair[0][0]) * d[0] + (p[1] - pair[0][1]) * d[1]) / length
-            } else {
-                0.0
-            };
-            distance(
-                p,
-                [
-                    pair[0][0] + d[0] * t.clamp(0.0, 1.0),
-                    pair[0][1] + d[1] * t.clamp(0.0, 1.0),
-                ],
-            ) <= tolerance
-        });
+        return item
+            .points
+            .windows(2)
+            .any(|pair| segment_distance(p, pair[0], pair[1]) <= tolerance);
     }
     item.contains(point, tolerance)
 }

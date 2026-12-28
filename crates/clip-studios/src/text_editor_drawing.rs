@@ -18,6 +18,7 @@ use std::{
 mod canvas;
 mod connections;
 mod controls;
+mod ink;
 mod layers;
 mod path;
 mod resize;
@@ -59,6 +60,7 @@ pub(crate) struct DrawingEditor {
     edit_error: Option<String>,
     camera: Camera,
     snapping: snapping::Snapping,
+    pencil: ink::Pencil,
     tool: Option<Kind>,
     panning: bool,
     selected: Vec<String>,

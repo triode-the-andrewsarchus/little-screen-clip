@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Excalidraw alignment, spacing, keyboard override and one-step Undo.
+"""Check Excalidraw alignment, spacing, pencil shapes, override and one-step Undo.
 
 Run the rebuilt Files in both appearances with distinct --output-dir values.
 The fixture, compositor, input and all saved output belong to this private run.
@@ -65,6 +65,58 @@ def save(session, path, name, *, aligned):
     return moved["x"], moved["y"]
 
 
+def pencil(session, path):
+    session.click(520, 538)
+    session.key("p")
+    session.observe("08-pencil", ["Stroke"])
+    # A short drag stays ink, even when the shape switch is turned on.
+    session.click(119, 210)
+    drag(session, (399, 534), (573, 544))
+    verify_stroke(session, path, "09-quick", "freedraw")
+
+    for name in ("10-box", "11-ink"):
+        session.click(591, 515)
+        session.key("p")
+        override = None
+        with held_drag(session, (399, 534), (573, 544)):
+            for point in ((579, 630), (401, 624), (399, 536)):
+                with session.hover(*point):
+                    time.sleep(.15)
+            # The application explicitly waits for a pause before classifying.
+            time.sleep(.8)
+            session.observe(name + "-suggested", ["Release for rectangle"],
+                            preserve_pointer=True, timeout_seconds=5)
+            assert path.read_bytes() == SOURCE
+            if name == "11-ink":
+                override = subprocess.Popen(
+                    ["wtype", "-M", "alt", "-s", "1450", "-m", "alt"], env=session.env)
+                time.sleep(.25)
+        if override is not None:
+            assert override.wait(timeout=5) == 0
+        verify_stroke(session, path, name, "freedraw" if override else "rectangle")
+
+
+def verify_stroke(session, path, name, kind):
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_bytes() != SOURCE, "one pencil gesture reached Save")
+    edited = json.loads(path.read_bytes())
+    *prior, added = edited["elements"]
+    assert prior == ORIGINAL["elements"]
+    assert added["type"] == kind, added
+    assert 165 < added["width"] < 195
+    if kind == "rectangle":
+        assert 85 < added["height"] < 112
+        assert "points" not in added
+    else:
+        assert len(added["points"]) >= 3
+    (session.output / f"{name}.excalidraw").write_bytes(path.read_bytes())
+    session.observe(name, ["Stroke"])
+    session.click(635, 506)
+    session.key("z", "ctrl")
+    save_exact(session, path, SOURCE, "a single Undo restores the original drawing")
+    observe(session, name + "-undone", ORIGINAL_AREA)
+
+
 def exercise(session, root):
     path = root / "a-publishing.excalidraw"
     session.observe("00-folder", [])
@@ -107,6 +159,7 @@ def exercise(session, root):
         session.key("Escape")
         observe(session, "07-cancelled", ORIGINAL_AREA, held=True)
     save_exact(session, path, SOURCE, "Escape leaves the original drawing intact")
+    pencil(session, path)
 
 
 def main():
@@ -114,7 +167,7 @@ def main():
     output, root = media_fixture_directory(args)
     (root / "a-publishing.excalidraw").write_bytes(SOURCE)
     return run_application_acceptance(args, output, root, exercise,
-        "actual snapped artwork, measured gaps, label coordinates, free dragging and one Undo")
+        "snap guides, label coordinates, pencil recognition, ink override and one Undo")
 
 
 if __name__ == "__main__":

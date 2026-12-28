@@ -27,6 +27,18 @@ selection.
   keep their proportions. A label belongs to its shape. Clicking either one
   selects the shape, and moving the shape carries the label with it.
 
+## Sketch a shape with the pencil
+
+Choose **Pencil** (**P**) and enable **Hold for shapes**. Draw a
+rectangle, diamond, oval, line or arrow in one stroke. Pause for just
+over half a second with the button down. If the sketch is recognized,
+the canvas shows the shape and the sidebar names it. Release to create
+an ordinary editable shape. The pencil stays active for the next stroke.
+
+Keep drawing or hold **Alt** as you release to keep the original ink.
+Small strokes and unrecognized marks stay freehand. A sketched arrow
+starts unattached. Use **A** for arrows that follow other objects.
+
 ## Connect two shapes
 
 Press **A** and drag from one shape to another. Highlighted shapes accept
