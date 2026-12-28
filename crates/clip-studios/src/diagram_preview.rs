@@ -161,7 +161,9 @@ impl Pixels {
             drawing: rendered.drawing,
             ..Default::default()
         };
-        if let Err(error) = artwork.prepare(&rendered.svg, format) {
+        if let Err(error) = artwork.prepare(&rendered.svg, format)
+            && !rendered.warnings.contains(&error)
+        {
             rendered.warnings.push(error);
         }
         let mut reader = image::ImageReader::with_format(
@@ -730,6 +732,39 @@ mod tests {
         assert_eq!(preview_aspect(egui::vec2(240.0, 120.0)), Some(2.0));
     }
 
+    fn preview_pair(svg: &str, width: u32, height: u32) -> little_clip_render::diagram::Rendered {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        little_clip_render::diagram::Rendered {
+            svg: svg.into(),
+            png: png.into_inner(),
+            width,
+            height,
+            warnings: Vec::new(),
+            math: None,
+            drawing: None,
+        }
+    }
+
+    #[test]
+    fn labels_that_exceed_the_vector_budget_show_one_notice() {
+        let mut preview = preview_pair(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><text y="20">Read</text></svg>"#,
+            80,
+            60,
+        );
+        let note = clip_diagrams::diagram::retained::prepare_preview(&preview.svg)
+            .err()
+            .unwrap();
+        preview.warnings.push(note.clone());
+        let pixels = Pixels::from_rendered(preview, Format::Umlet).unwrap();
+        assert!(pixels.artwork.vector.is_none());
+        assert_eq!(pixels.image.resolution(), [80, 60]);
+        assert_eq!(pixels.warnings, [note]);
+    }
+
     #[test]
     fn passive_formats_prepare_vectors_at_logical_size_independent_of_thumbnail_pixels() {
         for format in [
@@ -739,15 +774,12 @@ mod tests {
             Format::Dbml,
             Format::Math,
         ] {
-            let mut png = std::io::Cursor::new(Vec::new());
-            image::RgbaImage::new(10, 8)
-                .write_to(&mut png, image::ImageFormat::Png)
-                .unwrap();
-            let pixels = Pixels::from_rendered(little_clip_render::diagram::Rendered {
-                svg: r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800"><path d="M1 2C4 8 10 3 40 50" fill="none" stroke="black"/></svg>"#.into(),
-                png: png.into_inner(), width: 10, height: 8,
-                warnings: Vec::new(), math: None, drawing: None,
-            }, format).unwrap();
+            let preview = preview_pair(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800"><path d="M1 2C4 8 10 3 40 50" fill="none" stroke="black"/></svg>"#,
+                10,
+                8,
+            );
+            let pixels = Pixels::from_rendered(preview, format).unwrap();
             assert_eq!(
                 pixels.artwork.vector.unwrap().size(),
                 egui::vec2(1000.0, 800.0)
@@ -805,19 +837,11 @@ mod tests {
 
     #[test]
     fn raster_effect_fallback_retains_mermaid_semantic_hit_geometry() {
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::new(100, 80)
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let rendered = little_clip_render::diagram::Rendered {
-            svg: r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><defs><mask id="m"><rect width="100" height="80" fill="white"/></mask></defs><g id="graph-0-clip-mermaid-node-61-part-0" transform="translate(10 20)"><g mask="url(#m)"><path d="M0 0h10v8h-10Z"/></g></g></svg>"##.into(),
-            png: png.into_inner(),
-            width: 100,
-            height: 80,
-            warnings: Vec::new(),
-            math: None,
-            drawing: None,
-        };
+        let rendered = preview_pair(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><defs><mask id="m"><rect width="100" height="80" fill="white"/></mask></defs><g id="graph-0-clip-mermaid-node-61-part-0" transform="translate(10 20)"><g mask="url(#m)"><path d="M0 0h10v8h-10Z"/></g></g></svg>"##,
+            100,
+            80,
+        );
         let pixels = Pixels::from_rendered(rendered, Format::Mermaid).unwrap();
         assert!(pixels.artwork.vector.is_none());
         assert!(

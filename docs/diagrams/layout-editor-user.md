@@ -4,6 +4,10 @@ Open a diagram in **Diagram → Layout canvas**. The large drawing is editable.
 **Rendered** shows the result from the format's own preview engine. Check it
 for typography, custom shapes, arrowheads and other styling details.
 
+On diagrams with many labels, **Rendered** may use a fixed-resolution
+image. Open **Notes** to check. If text looks soft when you zoom in,
+read it on the layout canvas or select the shape in the outline.
+
 ## Build a release drawing in draw.io
 
 Open [the release and rollback example](../examples/diagrams/release.drawio).

@@ -351,6 +351,26 @@ fn compose_metric(
     Ok((svg, warnings))
 }
 
+const LABEL_RASTER_NOTE: &str = "Using a raster preview because the labels exceed the vector budget. Text may look soft at high zoom.";
+
+// Text can be much smaller than the matching glyph paths. Keep labels
+// from the sanitized tree if outlining them would exhaust the output
+// budget. The rasterizer paints with the same bundled fonts and reports
+// when the result is too large to retain as vector artwork.
+fn normalized_plane(tree: &resvg::usvg::Tree, index: usize, remaining: usize) -> String {
+    let mut options = resvg::usvg::WriteOptions {
+        id_prefix: Some(format!("graph-{index}-")),
+        ..Default::default()
+    };
+    let outlined = tree.to_string(&options);
+    if outlined.len() <= remaining {
+        return outlined;
+    }
+    drop(outlined);
+    options.preserve_text = true;
+    tree.to_string(&options)
+}
+
 // Outline and namespace each document before stacking, so marker, gradient and
 // clipping IDs cannot cross between independently authored diagrams.
 fn compose_svg(
@@ -389,10 +409,7 @@ fn compose_svg(
         }
         warnings.extend(limitations);
         width = width.max(viewport.width());
-        let normalized = tree.to_string(&resvg::usvg::WriteOptions {
-            id_prefix: Some(format!("graph-{index}-")),
-            ..Default::default()
-        });
+        let normalized = normalized_plane(&tree, index, MAX_SVG - body.len());
         let (_, contents) = normalized
             .split_once('>')
             .ok_or("Missing normalized SVG root")?;
@@ -413,8 +430,11 @@ fn compose_svg(
         )
         .map_err(|error| error.to_string())?;
         height += h + 16.0;
-        if height > 16_384.0 || body.len() > MAX_SVG {
+        if height > 16_384.0 {
             return Err("Combined diagrams exceed the viewport budget".into());
+        }
+        if body.len() > MAX_SVG {
+            return Err("Combined diagram SVG exceeds 2 MiB".into());
         }
     }
     if height == 0.0 {
@@ -443,9 +463,7 @@ fn rasterize_svg(svg: String, white_paper: bool, images: ImagePolicy) -> Result<
         if outlined.len() <= MAX_SVG {
             outlined
         } else {
-            warnings.push(
-                "Native glyph outlines exceed the vector budget; using the raster preview.".into(),
-            );
+            warnings.push(LABEL_RASTER_NOTE.into());
             svg
         }
     } else {
@@ -526,6 +544,49 @@ mod tests {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 400 100"><rect width="400" height="100" fill="black"/></svg>"#;
         let rendered = rasterize_svg(svg.into(), true, ImagePolicy::Block).unwrap();
         assert_eq!((rendered.width, rendered.height), (800, 200));
+    }
+
+    #[test]
+    fn dense_labels_survive_the_outline_budget_as_a_bounded_preview() {
+        use std::fmt::Write;
+        let mut page =
+            String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1000">"#);
+        let label = "Geometry &amp; &lt;areas&gt; ".repeat(6);
+        for y in (16..1000).step_by(18) {
+            write!(
+                page,
+                r#"<text x="4" y="{y}" font-family="Arimo" font-size="12">{label}</text>"#
+            )
+            .unwrap();
+        }
+        page.push_str("</svg>");
+        let (svg, _) = compose_svg(
+            [page],
+            default_fonts(),
+            "Arimo",
+            ImagePolicy::Block,
+            ViewportPolicy::Preserve,
+        )
+        .unwrap();
+        let preview = rasterize_svg(svg, true, ImagePolicy::Block).unwrap();
+        preview.validate(Format::Umlet).unwrap();
+        assert!(preview.warnings.iter().any(|w| w.contains("vector budget")));
+        let document = svg_document(&preview.svg).unwrap();
+        assert!(document.descendants().any(|node| {
+            node.text()
+                .is_some_and(|s| s.contains("Geometry & <areas>"))
+        }));
+        let pixels = image::load_from_memory(&preview.png).unwrap().to_rgb8();
+        for offset in [0, pixels.height() - 32] {
+            assert!(
+                pixels
+                    .rows()
+                    .skip(offset as usize)
+                    .take(32)
+                    .flatten()
+                    .any(|pixel| pixel[0] < 128)
+            );
+        }
     }
 
     #[test]

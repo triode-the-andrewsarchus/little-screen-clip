@@ -49,7 +49,7 @@ pub fn prepare_preview(svg: &str) -> Result<Svg, String> {
 fn prepare_viewport(svg: &str, expand_export_planes: bool) -> Result<Svg, String> {
     let document = super::svg_document(svg)?;
     if document.descendants().any(|node| node.has_tag_name("text")) {
-        return Err("Interactive diagram SVG must contain native text outlines.".into());
+        return Err(super::LABEL_RASTER_NOTE.into());
     }
     let images::RetainedImages {
         resolver,

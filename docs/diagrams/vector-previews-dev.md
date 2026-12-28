@@ -6,10 +6,20 @@ standalone source previews, file-manager strips and their enlarged hover views.
 Small thumbnail dimensions no longer determine native artwork resolution.
 
 Pikchr and svgbob previously returned text-bearing SVG. Their exports now reuse
-the exact bundled-font outlines already prepared for raster painting, rather
-than resolving fonts again on the UI thread. Already outlined exports keep their
-semantic group IDs and expandable editor planes. Passive previews retain the
-original viewport crop.
+the bundled-font outlines prepared for raster painting. Already outlined
+exports keep their semantic group IDs and expandable editor planes.
+Passive previews retain the original viewport crop.
+
+If a plane's glyph paths exceed the remaining 2 MiB SVG budget, the
+compositor serializes that plane with the normalized text from the
+same parsed tree. This preserves the image policy and the per-plane ID
+prefix. The rasterizer resolves the labels with the bundled fonts. A
+text-bearing result too large to outline uses the bounded PNG and adds
+a single note in the editor. The source layout stays editable. XML
+structure, final SVG size, viewport and process limits still apply.
+
+The regression test `dense_labels_survive_the_outline_budget_as_a_bounded_preview`
+checks escaped label text and raster coverage at both ends of the page.
 
 Mermaid's standard zero-blur drop shadow is composited from source alpha at the
 current device scale, with its original offset, flood color/opacity and filter
