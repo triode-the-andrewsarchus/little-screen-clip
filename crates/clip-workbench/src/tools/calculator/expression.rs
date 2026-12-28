@@ -381,3 +381,77 @@ fn degree_and_ans() {
         );
     }
 }
+
+/// Keep in sync with `clip_calc_engines::is_variable` and `sage_worker.py::is_variable`.
+#[test]
+fn is_variable_matches_greek_subscripts_and_reserved_exclusions() {
+    for valid in [
+        "x",
+        "y",
+        "z",
+        "n",
+        "t0",
+        "x12",
+        "alpha",
+        "alpha12",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "zeta",
+        "eta",
+        "theta",
+        "theta007",
+        "iota",
+        "kappa",
+        "lambda",
+        "mu",
+        "nu",
+        "xi",
+        "omicron",
+        "rho",
+        "sigma",
+        "tau",
+        "upsilon",
+        "phi",
+        "chi",
+        "psi",
+        "omega",
+        "Delta",
+        "Theta",
+        "Lambda",
+        "Xi",
+        "Sigma",
+        "Upsilon",
+        "Phi",
+        "Psi",
+        "Omega",
+        "Omega999999",
+    ] {
+        assert!(is_variable(valid), "expected valid variable {valid:?}");
+    }
+    for invalid in [
+        "",
+        "pi",
+        "e",
+        "i",
+        "I",
+        "oo",
+        "infinity",
+        "true",
+        "false",
+        "A",
+        "B",
+        "xy",
+        "Gamma",
+        "alpha_1",
+        "phi1234567",
+        "epsilon1234567890",
+        "π",
+    ] {
+        assert!(
+            !is_variable(invalid),
+            "expected invalid variable {invalid:?}"
+        );
+    }
+}

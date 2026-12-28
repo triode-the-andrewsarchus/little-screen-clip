@@ -29,6 +29,6 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-studios/src/diagram_preview.rs](file:///home/vcarlson/little-screen-clip/crates/clip-studios/src/diagram_preview.rs): Wrap `show_live_equation` in horizontal `ScrollArea` with readable minimum scale instead of hiding wide equations.
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Clear `prompt_preview` on submit and leaving LaTeX mode, deduplicate the mode toggle with fixed button width and natural left-to-right Tab order, reserve minimum preview height to prevent vertical layout jump, suppress duplicate top errors, and clear `self.error` on `recall()`.
 
-- [ ] **Task 8 — Split monolithic `latex/parser.rs` & finalize verification**
+- [x] **Task 8 — Split monolithic `latex/parser.rs` & finalize verification**
   - Split `crates/clip-workbench/src/tools/calculator/latex/parser.rs` into `parser.rs`, `integrals.rs`, and `environments.rs`.
   - Add `is_variable` parity unit test in [expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs) and verify full formatting, tests, binaries, and Clippy.

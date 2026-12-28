@@ -1,5 +1,7 @@
 //! LaTeX math input detection, parsing into `expression::Expr`, and ambiguity diagnostics.
+mod environments;
 mod highlight;
+mod integrals;
 mod lexer;
 mod parser;
 mod symbols;
