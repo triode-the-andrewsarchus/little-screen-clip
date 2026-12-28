@@ -560,12 +560,23 @@ fn outline_heading(ui: &mut Ui, noun: &str, n: usize, links: usize) {
 
 // Keep both trimmed text offsets and complete statement ranges. Removing
 // a line must consume its original terminator, including CRLF.
-fn statements(source: &str) -> impl Iterator<Item = (&str, usize, Range<usize>)> {
+type Statement<'a> = (&'a str, usize, Range<usize>);
+
+fn statements(source: &str) -> impl Iterator<Item = Statement<'_>> {
     source.split_inclusive('\n').scan(0, |offset, raw| {
         let first = *offset;
         *offset += raw.len();
         Some((raw.trim(), *offset - raw.trim_start().len(), first..*offset))
     })
+}
+
+// For Mermaid families with a single record per line. Keep offsets in
+// the original source, including any front matter and line terminators.
+fn mermaid_rows(source: &str) -> Option<impl Iterator<Item = Statement<'_>>> {
+    let (_, header) = mermaid_header(source)?;
+    Some(statements(source).filter(move |(text, _, line)| {
+        line.start >= header.end && !text.is_empty() && !text.starts_with("%%")
+    }))
 }
 
 fn trimmed(s: &str, span: Range<usize>) -> Range<usize> {

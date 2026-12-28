@@ -68,13 +68,6 @@ fn fields(
     ])
 }
 
-fn rows(s: &str) -> Result<impl Iterator<Item = Range<usize>> + '_, String> {
-    let (_, header) = mermaid_header(s).ok_or(CSV)?;
-    Ok(statements(s).filter_map(move |(text, _, line)| {
-        (line.start >= header.end && !text.is_empty() && !text.starts_with("%%")).then_some(line)
-    }))
-}
-
 fn payloads(
     s: &str,
     spans: &mut impl Iterator<Item = (String, Range<usize>)>,
@@ -205,9 +198,9 @@ impl Diagram {
         links: Vec<SankeyLink>,
         mut spans: impl Iterator<Item = (String, Range<usize>)>,
     ) -> Result<(), String> {
-        let mut lines = rows(s)?;
+        let mut lines = mermaid_rows(s).ok_or(CSV)?;
         for link in links {
-            let line = lines.next().ok_or(CSV)?;
+            let (_, _, line) = lines.next().ok_or(CSV)?;
             let values = fields(s, &line, payloads(s, &mut spans)?)?;
             self.push(line, values, link)?;
         }

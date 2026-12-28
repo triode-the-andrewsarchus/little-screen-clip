@@ -27,12 +27,9 @@ impl Topic {
     }
 
     fn index(s: &str, nodes: Vec<MindmapNodeModel>) -> Result<Vec<Self>, String> {
-        let (_, header) = mermaid_header(s).ok_or("Missing mind map header.")?;
         let mut parent = vec![None; nodes.len()];
-        let mut lines = statements(s)
-            .filter(|(t, _, line)| {
-                line.start >= header.end && !t.is_empty() && !t.starts_with("%%")
-            })
+        let mut lines = mermaid_rows(s)
+            .ok_or("Missing mind map header.")?
             .peekable();
         let mut topics: Vec<Self> = Vec::new();
         for (i, n) in nodes.into_iter().enumerate() {
