@@ -278,7 +278,7 @@ impl Calculator {
         self.cached_analysis = None;
         self.prompt_preview = Preview::default();
         if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
-            self.panel.record(row);
+            self.panel.record(None, row);
         }
         self.history = None;
         self.focus = true;
@@ -288,7 +288,7 @@ impl Calculator {
         for (idx, row) in self.tape.iter_mut().enumerate() {
             let done = row.poll();
             if done {
-                self.panel.record(row);
+                self.panel.record(Some(ui.ctx()), row);
             }
             if done && !row.questionable() && row.answers().next().is_some() {
                 let source = row.reference();
@@ -513,7 +513,7 @@ impl Calculator {
             });
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        self.panel.load();
+        self.panel.poll(ui.ctx());
         self.poll(ui);
         egui::Panel::bottom("calculator_input")
             .resizable(false)

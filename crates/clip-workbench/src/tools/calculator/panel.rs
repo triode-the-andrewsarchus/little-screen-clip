@@ -1,12 +1,20 @@
 use super::*;
-use crate::tools::view::number_size;
+use crate::tools::{
+    settings::{STORAGE, Writer},
+    view::number_size,
+};
 use little_clip_core::{
     config::get_user_config_path,
     file_source::{FileSource, create_file_in, read_file_snapshot_with_source},
+    jobs::task::Task,
     kernel_interface::create_content_directory,
 };
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum Tab {
@@ -82,7 +90,7 @@ impl Format {
             .or_else(|| a.approximation.clone())
     }
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
     enabled: bool,
@@ -96,7 +104,11 @@ pub struct Panel {
     search: String,
     constants: String,
     saved: Saved,
-    source: Option<FileSource>,
+    source: Arc<Mutex<Option<FileSource>>>,
+    load_job: Option<Task<Result<(Option<FileSource>, Saved, Option<String>)>>>,
+    writer: Writer<()>,
+    dirty: bool,
+    user_modified: bool,
     pub enabled: bool,
     loaded: bool,
     error: Option<String>,
@@ -110,49 +122,90 @@ impl Panel {
     pub fn inserting(&self) -> bool {
         self.tab == Tab::Constants
     }
-    pub fn load(&mut self) {
-        if self.loaded {
-            return;
-        }
-        self.loaded = true;
-        let Some(p) = get_user_config_path() else {
-            return;
-        };
-        match read_file_snapshot_with_source(
-            &p.with_file_name("calculator-history.json"),
-            4 * 1024 * 1024,
-        ) {
-            Ok((bytes, file)) => match serde_json::from_slice(&bytes) {
-                Ok(saved) => {
-                    self.saved = saved;
-                    self.enabled = self.saved.enabled;
-                    self.source = Some(file)
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        if !self.loaded {
+            self.loaded = true;
+            self.load_job = Some(Task::start_unbounded(&STORAGE, |_| {
+                let Some(p) = get_user_config_path() else {
+                    return Ok((None, Saved::default(), None));
+                };
+                match read_file_snapshot_with_source(
+                    &p.with_file_name("calculator-history.json"),
+                    4 * 1024 * 1024,
+                ) {
+                    Ok((bytes, file)) => match serde_json::from_slice(&bytes) {
+                        Ok(saved) => Ok((Some(file), saved, None)),
+                        Err(e) => Ok((Some(file), Saved::default(), Some(e.to_string()))),
+                    },
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        Ok((None, Saved::default(), None))
+                    }
+                    Err(e) => Err(e.to_string()),
                 }
-                Err(e) => self.error = Some(e.to_string()),
-            },
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => self.error = Some(e.to_string()),
-            _ => {}
+            }));
+        }
+        if let Some(job) = &self.load_job {
+            if let Some(res) = job.poll() {
+                self.load_job = None;
+                match res {
+                    Ok(Ok((file, saved, parse_err))) => {
+                        if let Ok(mut guard) = self.source.lock()
+                            && guard.is_none()
+                        {
+                            *guard = file;
+                        }
+                        if !self.user_modified {
+                            self.saved = saved;
+                            self.enabled = self.saved.enabled;
+                            if let Some(err) = parse_err {
+                                self.error = Some(err);
+                            }
+                        }
+                    }
+                    Ok(Err(e)) => self.error = Some(e),
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(25));
+            }
+        }
+        let _ = self.writer.poll(ctx);
+        if let Some(err) = self.writer.error.take() {
+            self.error = Some(err);
+        }
+        if self.dirty && self.load_job.is_none() {
+            self.dirty = false;
+            self.enqueue_write(ctx);
         }
     }
-    fn write(&mut self) -> Result<()> {
-        let p = get_user_config_path()
-            .ok_or("No configuration directory")?
-            .with_file_name("calculator-history.json");
+    fn enqueue_write(&mut self, ctx: &egui::Context) {
+        self.error = None;
         self.saved.enabled = self.enabled;
-        let bytes = serde_json::to_vec(&self.saved).map_err(|e| e.to_string())?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err("History file full".into());
-        }
-        self.source = Some(if let Some(f) = &self.source {
-            f.write(&p, &bytes)?
-        } else {
-            let dir = create_content_directory(p.parent().ok_or("Missing directory")?)
-                .map_err(|e| e.to_string())?;
-            FileSource::capture_file(&create_file_in(&p, &bytes, &dir)?)?
+        let snapshot = self.saved.clone();
+        let source = Arc::clone(&self.source);
+        self.writer.start(ctx, move || {
+            let p = get_user_config_path()
+                .ok_or("No configuration directory")?
+                .with_file_name("calculator-history.json");
+            let bytes = serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err("History file full".into());
+            }
+            let mut guard = source
+                .lock()
+                .map_err(|_| "History state unavailable".to_string())?;
+            let next = if let Some(f) = guard.as_ref() {
+                f.write(&p, &bytes)?
+            } else {
+                let dir = create_content_directory(p.parent().ok_or("Missing directory")?)
+                    .map_err(|e| e.to_string())?;
+                FileSource::capture_file(&create_file_in(&p, &bytes, &dir)?)?
+            };
+            *guard = Some(next);
+            Ok(())
         });
-        Ok(())
     }
-    pub fn record(&mut self, row: &Row) {
+    pub fn record(&mut self, ctx: Option<&egui::Context>, row: &Row) {
         if !self.enabled {
             return;
         }
@@ -169,7 +222,14 @@ impl Panel {
         if self.saved.rows.len() > 256 {
             self.saved.rows.remove(0);
         }
-        self.error = self.write().err();
+        self.user_modified = true;
+        if let Some(ctx) = ctx
+            && self.load_job.is_none()
+        {
+            self.enqueue_write(ctx);
+        } else {
+            self.dirty = true;
+        }
     }
     fn history(&mut self, ui: &mut Ui, tape: &[Row]) -> Option<String> {
         let mut pick = None;
@@ -197,13 +257,21 @@ impl Panel {
                 } else {
                     self.saved.rows.clear();
                 }
-                self.error = self.write().err();
+                self.user_modified = true;
+                if self.load_job.is_none() {
+                    self.enqueue_write(ui.ctx());
+                } else {
+                    self.dirty = true;
+                }
             }
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search calculations"));
             if ui.button("Erase saved history").clicked() {
                 self.saved.rows.clear();
-                if self.source.is_some() {
-                    self.error = self.write().err();
+                self.user_modified = true;
+                if self.load_job.is_some() {
+                    self.dirty = true;
+                } else if self.source.lock().is_ok_and(|g| g.is_some()) {
+                    self.enqueue_write(ui.ctx());
                 }
             }
         });
@@ -476,4 +544,25 @@ fn plane_transform_and_engineering() {
         .render(0.000123),
         "123.00e-6"
     );
+}
+
+#[test]
+fn record_queues_history_write_without_ui_thread_disk_io() {
+    let mut panel = Panel {
+        enabled: true,
+        ..Default::default()
+    };
+    let row = Row {
+        text: "1 + 1".into(),
+        input: Scope::default().compile("1 + 1").unwrap(),
+        graph: None,
+        states: vec![],
+        vote: Vote::Empty,
+        preview: Default::default(),
+    };
+    panel.record(None, &row);
+    assert!(panel.dirty);
+    assert!(panel.user_modified);
+    assert_eq!(panel.saved.rows.len(), 1);
+    assert_eq!(panel.saved.rows[0].0, "1 + 1");
 }

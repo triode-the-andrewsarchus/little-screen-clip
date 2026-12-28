@@ -61,7 +61,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs): Remove unreachable `"sum" | "product"` arm, include 4-arg `"integral"`, and avoid matching `"GCD["` with `contains("D[")`.
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Reject non-integer indexed bounds instead of truncating via `int(...)`, and validate `limit` child arity/variable before unpacking.
 
-- [ ] **Task 17 — Move `panel.rs` history file I/O off the UI thread**
+- [x] **Task 17 — Move `panel.rs` history file I/O off the UI thread**
   - [crates/clip-workbench/src/tools/calculator/panel.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/panel.rs): Offload `calculator-history.json` load and writes to bounded background jobs instead of blocking the UI thread.
 
 - [ ] **Task 18 — Replace hardcoded `444.` px toolbar width subtraction**
