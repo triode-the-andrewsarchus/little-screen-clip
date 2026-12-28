@@ -11,6 +11,9 @@ Quick Palette discovery runs the bounded snippet detector on its worker.
 File hints use the existing UTF-8 sample from the text check, so a diagram
 button adds no extra file read. The clipboard selection owns the result.
 Recognized diagrams take precedence over the spreadsheet heuristic.
+Named Pikchr shapes need a connection statement. The clipboard detector
+checks for a named Ditaa fill token inside a closed frame before testing
+for a plain SvgBob drawing. Both rules leave ambiguous text alone.
 
 The load worker checks the actual preview with `Format::from_source_path`
 before promoting it to a modal text session. This distinguishes Mermaid

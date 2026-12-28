@@ -1,6 +1,7 @@
 //! Tools use the alphabet selected by the installed renderer. Connecting
 //! boxes clips each end at its wall, leaving the contents untouched.
 use super::*;
+pub(super) use little_clip_core::diagram::DITAA_TINTS as TINTS;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Route {
@@ -16,7 +17,6 @@ pub(super) enum Symbols {
     Unicode,
     Ditaa,
 }
-pub(super) const TINTS: [&str; 6] = ["cBLU", "cGRE", "cYEL", "cPNK", "cRED", "cBLK"];
 pub(super) const COLORS: [&str; 6] = [
     "#5555bb", "#99dd99", "#ffff33", "#ffaaaa", "#ee3322", "#000000",
 ];

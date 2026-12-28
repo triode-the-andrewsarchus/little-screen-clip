@@ -289,6 +289,9 @@ impl Format {
             (Self::Pikchr, pikchr_signature),
             (Self::Lini, lini_signature),
             (Self::D2, d2_signature),
+            // Explicit Ditaa color tokens disambiguate otherwise identical
+            // square frames before the generic character drawing check.
+            (Self::Ditaa, ditaa_signature),
             (Self::Svgbob, svgbob_signature),
             (Self::Goat, goat_signature),
             (Self::Bytefield, bytefield_signature),
@@ -298,7 +301,6 @@ impl Format {
             (Self::Structurizr, structurizr_signature),
             (Self::Tikz, tikz_signature),
             (Self::Umlet, umlet_signature),
-            (Self::Ditaa, ditaa_signature),
         ];
         signatures
             .iter()
@@ -408,10 +410,6 @@ fn umlet_signature(source: &str) -> bool {
         && source.contains("<element>")
         && source.contains("<panel_attributes>")
         && source.contains("<coordinates>")
-}
-
-fn ditaa_signature(source: &str) -> bool {
-    source.starts_with("@startditaa") && source.lines().any(|line| line.trim() == "@endditaa")
 }
 
 fn blockdiag_format(source: &str) -> Option<Format> {
@@ -622,9 +620,27 @@ fn nomnoml_relation(line: &str) -> bool {
 }
 
 fn pikchr_signature(source: &str) -> bool {
-    let first = source.lines().next().unwrap_or_default();
+    if pikchr_shape(source.lines().next().unwrap_or_default(), false) {
+        return true;
+    }
+    // A named file or box alone could be a configuration key. Require
+    // a connection statement as well before claiming that kind of snippet.
+    let mut lines = dot_trivia(source).unwrap_or_default().lines();
+    let Some((name, object)) = lines.next().and_then(|line| line.split_once(':')) else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && pikchr_shape(object.trim_start(), true)
+        && lines
+            .map(str::trim_start)
+            .any(|line| line.starts_with("arrow from ") || line.starts_with("line from "))
+}
+
+fn pikchr_shape(first: &str, named: bool) -> bool {
     let (word, rest) = first.split_once(char::is_whitespace).unwrap_or((first, ""));
-    matches!(word, "box" | "circle" | "ellipse" | "oval" | "cylinder")
+    (matches!(word, "box" | "circle" | "ellipse" | "oval" | "cylinder")
+        || named && matches!(word, "file" | "diamond"))
         && rest.trim_start().starts_with('"')
 }
 
@@ -779,12 +795,44 @@ fn goat_signature(source: &str) -> bool {
             .any(|line| line.contains('|') || line.contains('│'))
 }
 
+/// Named fill tokens offered by the Ditaa character drawing tools.
+pub const DITAA_TINTS: [&str; 6] = ["cBLU", "cGRE", "cYEL", "cPNK", "cRED", "cBLK"];
+
+fn ascii_border(line: &str) -> bool {
+    line.starts_with('+')
+        && line.ends_with('+')
+        && line.bytes().all(|byte| matches!(byte, b'+' | b'-' | b' '))
+        && line.contains("--")
+}
+
+fn ditaa_signature(source: &str) -> bool {
+    if source.starts_with("@startditaa") {
+        return source.lines().any(|line| line.trim() == "@endditaa");
+    }
+    let mut lines = source.lines();
+    let Some(top) = lines.next().filter(|line| ascii_border(line)) else {
+        return false;
+    };
+    // A vertical wire can add a junction to the lower border. Check
+    // the width instead of requiring the two edge strings to be equal.
+    let mut tinted = false;
+    for line in lines.map(str::trim) {
+        if line.len() == top.len() && ascii_border(line) {
+            return tinted;
+        }
+        if line.starts_with('|') && line.ends_with('|') {
+            tinted |= line
+                .split('|')
+                .flat_map(str::split_whitespace)
+                .any(|token| DITAA_TINTS.contains(&token));
+        }
+    }
+    false
+}
+
 fn svgbob_signature(source: &str) -> bool {
     let first = source.lines().next().unwrap_or_default();
-    first.starts_with('+')
-        && first.ends_with('+')
-        && first.bytes().all(|byte| matches!(byte, b'+' | b'-' | b' '))
-        && first.contains("--")
+    ascii_border(first)
         && source.lines().skip(1).any(|line| line.trim() == first)
         && source.lines().any(|line| line.trim().starts_with('|'))
 }
@@ -1480,6 +1528,50 @@ mod tests {
             r#"{"elements":[]}"#,
         ] {
             assert_eq!(Format::from_snippet(text), None);
+        }
+    }
+
+    #[test]
+    fn clipboard_recognizes_named_pikchr_and_colored_ditaa_examples_without_the_suffix() {
+        for (source, format) in [
+            (
+                include_str!("../../../docs/examples/diagrams/batch.pikchr"),
+                Format::Pikchr,
+            ),
+            (
+                include_str!("../../../docs/examples/diagrams/pipeline.ditaa"),
+                Format::Ditaa,
+            ),
+        ] {
+            assert_eq!(Format::from_snippet(source), Some(format));
+            let windows = source.replace('\n', "\r\n");
+            assert_eq!(
+                Format::from_snippet(&format!("\u{feff}{windows}")),
+                Some(format)
+            );
+            assert_eq!(Format::from_snippet(&format!("```\n{source}\n```")), None);
+        }
+        for tint in DITAA_TINTS {
+            let grid = format!("+------+\n|{tint} A|\n+------+");
+            assert_eq!(Format::from_snippet(&grid), Some(Format::Ditaa));
+            assert_eq!(
+                Format::from_source_extension("bob", &grid),
+                Some(Format::Svgbob)
+            );
+        }
+        assert_eq!(
+            Format::from_snippet("+------+\n|cREDit|\n+------+"),
+            Some(Format::Svgbob)
+        );
+        for other in [
+            "Title: file \"README\"",
+            "# A heading\nbox \"Example\"",
+            "read: box \"files\"\narrow from start to end",
+            "+------+\n| cRED |",
+            "+------+\n| data |\n+--+---+\n| cRED |",
+            "module test(input a, output b); endmodule",
+        ] {
+            assert_eq!(Format::from_snippet(other), None, "{other}");
         }
     }
 
