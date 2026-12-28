@@ -91,9 +91,11 @@ pub(in crate::tools::hardware::keys) fn show_layer_bar(
             if ui.button("+ Layer").clicked() {
                 history.push(doc);
                 let idx = doc.layers.len();
+                let enc_count = doc.board.encoder_indices().len();
                 doc.layers.push(super::keymap::Layer {
                     name: format!("Layer {idx}"),
                     bindings: vec![Binding::Trans; doc.board.keys.len()],
+                    encoders: vec![Default::default(); enc_count],
                 });
                 *active_layer = idx;
             }
@@ -231,6 +233,8 @@ fn show_key_inspector(
         SpaceCadet,
         GraveEsc,
         TapDance,
+        KeyToggle,
+        Macro,
         Trans,
         None,
         Raw,
@@ -242,12 +246,17 @@ fn show_key_inspector(
         Binding::MomentaryLayer(_)
         | Binding::ToggleLayer(_)
         | Binding::ToLayer(_)
-        | Binding::StickyLayer(_) => Kind::Layer,
+        | Binding::StickyLayer(_)
+        | Binding::TapToggleLayer(_)
+        | Binding::DefaultLayer(_)
+        | Binding::LayerMod { .. } => Kind::Layer,
         Binding::Modified { .. } => Kind::Modified,
         Binding::StickyMod(_) => Kind::StickyMod,
         Binding::SpaceCadet(_) => Kind::SpaceCadet,
         Binding::GraveEsc => Kind::GraveEsc,
         Binding::TapDance(_) => Kind::TapDance,
+        Binding::KeyToggle(_) => Kind::KeyToggle,
+        Binding::Macro(_) => Kind::Macro,
         Binding::Trans => Kind::Trans,
         Binding::None => Kind::None,
         Binding::Raw { .. } => Kind::Raw,
@@ -266,6 +275,8 @@ fn show_key_inspector(
             (Kind::SpaceCadet, "Space Cadet"),
             (Kind::GraveEsc, "Grave Esc"),
             (Kind::TapDance, "Tap Dance"),
+            (Kind::KeyToggle, "Key Toggle"),
+            (Kind::Macro, "Macro"),
             (Kind::Raw, "Raw"),
         ] {
             if ui.selectable_label(chosen_kind == k, lbl).clicked() {
@@ -278,14 +289,8 @@ fn show_key_inspector(
         let base_qmk = current_tap_qmk(&current, &key.default_qmk);
         next_binding = match chosen_kind {
             Kind::Key => Binding::Key(base_qmk),
-            Kind::ModTap => Binding::ModTap {
-                modifier: "LCTL".into(),
-                tap: base_qmk,
-            },
-            Kind::LayerTap => Binding::LayerTap {
-                layer: 1,
-                tap: base_qmk,
-            },
+            Kind::ModTap => Binding::mod_tap("LCTL", base_qmk),
+            Kind::LayerTap => Binding::layer_tap(1, base_qmk),
             Kind::Layer => Binding::MomentaryLayer(1),
             Kind::Modified => Binding::Modified {
                 modifier: "LCS".into(),
@@ -295,6 +300,8 @@ fn show_key_inspector(
             Kind::SpaceCadet => Binding::SpaceCadet(SpaceCadetKind::Lspo),
             Kind::GraveEsc => Binding::GraveEsc,
             Kind::TapDance => Binding::TapDance("TD0".into()),
+            Kind::KeyToggle => Binding::KeyToggle(base_qmk),
+            Kind::Macro => Binding::Macro("M0".into()),
             Kind::Trans => Binding::Trans,
             Kind::None => Binding::None,
             Kind::Raw => Binding::Raw {
@@ -311,32 +318,38 @@ fn show_key_inspector(
         Binding::Key(qmk) => {
             qmk_code_row(ui, "QMK keycode", idx, qmk);
         }
-        Binding::ModTap { modifier, tap } => {
+        Binding::ModTap { modifier, tap, .. } => {
             modifier_combo(ui, "Hold mod", ("mt_mod", idx), modifier);
             qmk_code_row(ui, "Tap keycode", idx, tap);
         }
-        Binding::LayerTap { layer, tap } => {
+        Binding::LayerTap { layer, tap, .. } => {
             layer_combo(ui, "Hold layer", ("lt_layer", idx), layer, layer_count);
             qmk_code_row(ui, "Tap keycode", idx, tap);
         }
         Binding::MomentaryLayer(_)
         | Binding::ToggleLayer(_)
         | Binding::ToLayer(_)
-        | Binding::StickyLayer(_) => {
+        | Binding::StickyLayer(_)
+        | Binding::TapToggleLayer(_)
+        | Binding::DefaultLayer(_) => {
             let (mut mode_idx, mut layer_num) = match &next_binding {
                 Binding::MomentaryLayer(l) => (0_usize, *l),
                 Binding::ToggleLayer(l) => (1, *l),
                 Binding::ToLayer(l) => (2, *l),
                 Binding::StickyLayer(l) => (3, *l),
+                Binding::TapToggleLayer(l) => (4, *l),
+                Binding::DefaultLayer(l) => (5, *l),
                 _ => (0, 0),
             };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Layer mode");
                 for (i, lbl) in [
                     (0, "MO (hold)"),
                     (1, "TG (toggle)"),
                     (2, "TO (jump)"),
                     (3, "OSL (one-shot)"),
+                    (4, "TT (tap-tog)"),
+                    (5, "DF (default)"),
                 ] {
                     if ui.selectable_label(mode_idx == i, lbl).clicked() {
                         mode_idx = i;
@@ -354,8 +367,14 @@ fn show_key_inspector(
                 1 => Binding::ToggleLayer(layer_num),
                 2 => Binding::ToLayer(layer_num),
                 3 => Binding::StickyLayer(layer_num),
+                4 => Binding::TapToggleLayer(layer_num),
+                5 => Binding::DefaultLayer(layer_num),
                 _ => Binding::MomentaryLayer(layer_num),
             };
+        }
+        Binding::LayerMod { layer, modifier } => {
+            layer_combo(ui, "Target layer", ("lm_layer", idx), layer, layer_count);
+            modifier_combo(ui, "Hold mod", ("lm_mod", idx), modifier);
         }
         Binding::Modified { modifier, key } => {
             modifier_combo(ui, "Chord mods", ("mod_fn", idx), modifier);
@@ -382,6 +401,15 @@ fn show_key_inspector(
         Binding::TapDance(name) => {
             ui.horizontal(|ui| {
                 ui.label("Tap dance ID");
+                ui.add(egui::TextEdit::singleline(name).desired_width(120.));
+            });
+        }
+        Binding::KeyToggle(k) => {
+            qmk_code_row(ui, "Toggle key", idx, k);
+        }
+        Binding::Macro(name) => {
+            ui.horizontal(|ui| {
+                ui.label("Macro ID");
                 ui.add(egui::TextEdit::singleline(name).desired_width(120.));
             });
         }

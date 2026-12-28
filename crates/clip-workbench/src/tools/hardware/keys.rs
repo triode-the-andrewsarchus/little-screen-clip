@@ -5,6 +5,7 @@ mod formats;
 mod keymap;
 mod layouts;
 mod render;
+mod vial;
 
 use crate::tools::{
     file_input::choose_file,

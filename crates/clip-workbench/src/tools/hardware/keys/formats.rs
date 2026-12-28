@@ -3,10 +3,12 @@
 use super::{
     boards::{ALL_BOARDS, BoardDef, BoardId, KeyGeom},
     keymap::{
-        Binding, Combo, CustomAssign, Dialect, KEYCODES, KeymapDoc, Layer, SpaceCadetKind,
-        normalize_qmk_alias, normalize_zmk_alias, os_to_spec, qmk_to_spec, zmk_mod_to_qmk,
-        zmk_to_spec,
+        Binding, Combo, ConditionalLayer, CustomAssign, Dialect, EncoderBinding, HoldTapBehavior,
+        HoldTapFlavor, KEYCODES, KeyOverride, KeymapDoc, Layer, MacroDef, MacroStep,
+        SpaceCadetKind, TapDanceDef, normalize_qmk_alias, normalize_zmk_alias, os_to_spec,
+        qmk_to_spec, zmk_mod_to_qmk, zmk_to_spec,
     },
+    vial,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -36,7 +38,7 @@ pub(in crate::tools::hardware::keys) fn import_auto(
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
 
-    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+    if matches!(ext.as_str(), "vil") || trimmed.starts_with('{') || trimmed.starts_with('[') {
         return import_json(filename, trimmed, current_board);
     }
     if matches!(ext.as_str(), "keymap" | "dtsi" | "overlay")
@@ -93,6 +95,16 @@ struct CustomFullSchema {
     layers: Option<Vec<Layer>>,
     #[serde(default)]
     combos: Option<Vec<Combo>>,
+    #[serde(default)]
+    hold_taps: Option<Vec<HoldTapBehavior>>,
+    #[serde(default)]
+    overrides: Option<Vec<KeyOverride>>,
+    #[serde(default)]
+    conditional_layers: Option<Vec<ConditionalLayer>>,
+    #[serde(default)]
+    tap_dances: Option<Vec<TapDanceDef>>,
+    #[serde(default)]
+    macros: Option<Vec<MacroDef>>,
 }
 
 fn import_json(
@@ -114,7 +126,12 @@ fn import_json(
         return Err("Expected JSON object or KLE layout array.".into());
     };
 
-    // 2) lsc-keyboard-layout custom schema / tester assignments.
+    // 2) Vial `.vil` JSON layout (matrix + encoders + macros + tap dances + overrides).
+    if vial::is_vial_payload(filename, obj) {
+        return vial::import_vial(filename, &val, current_board);
+    }
+
+    // 3) lsc-keyboard-layout custom schema / tester assignments.
     if obj.get("format").and_then(|v| v.as_str()) == Some("lsc-keyboard-layout")
         || obj.contains_key("keys")
         || obj.contains_key("assignments")
@@ -123,7 +140,7 @@ fn import_json(
         return import_custom_json(&val, current_board);
     }
 
-    // 3) QMK keymap.json (`layers` array of string arrays).
+    // 4) QMK keymap.json (`layers` array of string arrays).
     if let Some(layers_val) = obj.get("layers").and_then(|v| v.as_array())
         && layers_val
             .first()
@@ -158,6 +175,7 @@ fn import_json(
                     .iter()
                     .map(|tok| parse_qmk_binding(tok, &HashMap::new()))
                     .collect(),
+                encoders: Vec::new(),
             })
             .collect();
         doc.resize_layers_to_board();
@@ -244,6 +262,11 @@ fn import_custom_json(
         doc.layers = layers;
         doc.custom_assigns = assigns;
         doc.combos = parsed.combos.unwrap_or_default();
+        doc.hold_taps = parsed.hold_taps.unwrap_or_default();
+        doc.overrides = parsed.overrides.unwrap_or_default();
+        doc.conditional_layers = parsed.conditional_layers.unwrap_or_default();
+        doc.tap_dances = parsed.tap_dances.unwrap_or_default();
+        doc.macros = parsed.macros.unwrap_or_default();
         doc.preferred_dialect = Dialect::Tester;
         doc.resize_layers_to_board();
         let msg = format!(
@@ -645,6 +668,7 @@ fn import_qmk_c(
             parsed_layers.push(Layer {
                 name: layer_name,
                 bindings,
+                encoders: Vec::new(),
             });
         }
         scan = paren_end + 1;
@@ -660,15 +684,15 @@ fn import_qmk_c(
         key_count,
         current_board,
     );
-    let mut doc = KeymapDoc {
-        name: stem_name(filename),
-        board,
-        layers: parsed_layers,
-        custom_assigns: BTreeMap::new(),
-        combos: Vec::new(),
-        preferred_dialect: Dialect::Qmk,
-    };
+    let mut doc = KeymapDoc::default_for(board);
+    doc.name = stem_name(filename);
+    doc.layers = parsed_layers;
+    doc.preferred_dialect = Dialect::Qmk;
     doc.combos = parse_qmk_c_combos(&clean, &aliases, &doc);
+    parse_qmk_c_encoders(&clean, &aliases, &mut doc);
+    doc.overrides = parse_qmk_c_overrides(&clean, &aliases);
+    doc.conditional_layers = parse_qmk_c_tri_layers(&clean, &aliases);
+    doc.tap_dances = parse_qmk_c_tap_dances(&clean, &aliases);
     doc.resize_layers_to_board();
     let msg = format!(
         "Loaded QMK C keymap ({} layers · {} combos · {})",
@@ -677,6 +701,204 @@ fn import_qmk_c(
         doc.board.name
     );
     Ok(ImportOutcome::Keymap(doc, msg))
+}
+
+fn parse_qmk_c_encoders(clean: &str, aliases: &HashMap<String, String>, doc: &mut KeymapDoc) {
+    let Some(em_pos) = clean.find("encoder_map") else {
+        return;
+    };
+    let Some(eq_brace) = clean[em_pos..].find('{').map(|r| em_pos + r) else {
+        return;
+    };
+    let Some(end_brace) = matching_brace(clean, eq_brace) else {
+        return;
+    };
+    let body = &clean[eq_brace + 1..end_brace];
+    let mut pos = 0;
+    let mut seq_layer = 0_usize;
+    while let Some(rel) = body[pos..].find('{') {
+        let lo = pos + rel;
+        let Some(lc) = matching_brace(body, lo) else {
+            break;
+        };
+        let prefix = body[pos..lo].trim();
+        let layer_idx = if let Some(b1) = prefix.rfind('[')
+            && let Some(b2) = prefix[b1 + 1..].find(']')
+        {
+            let tag = prefix[b1 + 1..b1 + 1 + b2].trim();
+            aliases
+                .get(tag)
+                .and_then(|v| v.parse::<usize>().ok())
+                .or_else(|| {
+                    let clean_tag = tag.trim_start_matches('_');
+                    doc.layers
+                        .iter()
+                        .position(|l| l.name.eq_ignore_ascii_case(clean_tag))
+                })
+                .unwrap_or(seq_layer)
+        } else {
+            seq_layer
+        };
+        let entry = &body[lo + 1..lc];
+        let mut encoders = Vec::new();
+        let mut epos = 0;
+        while let Some(erel) = entry[epos..].find("ENCODER_CCW_CW") {
+            let cs = epos + erel;
+            let Some(op) = entry[cs..].find('(').map(|r| cs + r) else {
+                break;
+            };
+            let Some(cl) = matching_paren(entry, op) else {
+                break;
+            };
+            let args = split_top_level_args(&entry[op + 1..cl]);
+            if args.len() == 2 {
+                encoders.push(EncoderBinding {
+                    ccw: parse_qmk_binding(&args[0], aliases),
+                    cw: parse_qmk_binding(&args[1], aliases),
+                });
+            }
+            epos = cl + 1;
+        }
+        if let Some(layer) = doc.layers.get_mut(layer_idx)
+            && !encoders.is_empty()
+        {
+            layer.encoders = encoders;
+        }
+        seq_layer += 1;
+        pos = lc + 1;
+    }
+}
+
+fn parse_qmk_c_overrides(clean: &str, aliases: &HashMap<String, String>) -> Vec<KeyOverride> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = clean[pos..].find("ko_make_basic(") {
+        let start = pos + rel;
+        let Some(open) = clean[start..].find('(').map(|r| start + r) else {
+            break;
+        };
+        let Some(close) = matching_paren(clean, open) else {
+            break;
+        };
+        let args = split_top_level_args(&clean[open + 1..close]);
+        if args.len() >= 3 {
+            let trigger_mod = if args[0].contains("CTL") {
+                "LCTL"
+            } else if args[0].contains("ALT") {
+                "LALT"
+            } else if args[0].contains("GUI") {
+                "LGUI"
+            } else {
+                "LSFT"
+            };
+            out.push(KeyOverride {
+                name: format!("ko_{}", out.len()),
+                trigger_mod: trigger_mod.to_owned(),
+                trigger_key: normalize_qmk_key(&args[1], aliases),
+                replacement: parse_qmk_binding(&args[2], aliases),
+                layers: Vec::new(),
+            });
+        }
+        pos = close + 1;
+    }
+    out
+}
+
+fn parse_qmk_c_tri_layers(clean: &str, aliases: &HashMap<String, String>) -> Vec<ConditionalLayer> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    let resolve_l = |tok: &str| -> Option<u8> {
+        let t = tok.trim();
+        aliases
+            .get(t)
+            .map_or(t, String::as_str)
+            .trim()
+            .parse::<u8>()
+            .ok()
+    };
+    while let Some(rel) = clean[pos..].find("update_tri_layer_state(") {
+        let start = pos + rel;
+        let Some(open) = clean[start..].find('(').map(|r| start + r) else {
+            break;
+        };
+        let Some(close) = matching_paren(clean, open) else {
+            break;
+        };
+        let args = split_top_level_args(&clean[open + 1..close]);
+        if args.len() == 4
+            && let (Some(l1), Some(l2), Some(then_l)) = (
+                resolve_l(&args[1]),
+                resolve_l(&args[2]),
+                resolve_l(&args[3]),
+            )
+        {
+            out.push(ConditionalLayer {
+                name: format!("tri_{l1}_{l2}_{then_l}"),
+                if_layers: vec![l1, l2],
+                then_layer: then_l,
+            });
+        }
+        pos = close + 1;
+    }
+    out
+}
+
+fn parse_qmk_c_tap_dances(clean: &str, aliases: &HashMap<String, String>) -> Vec<TapDanceDef> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = clean[pos..].find("ACTION_TAP_DANCE_DOUBLE(") {
+        let start = pos + rel;
+        let Some(open) = clean[start..].find('(').map(|r| start + r) else {
+            break;
+        };
+        let Some(close) = matching_paren(clean, open) else {
+            break;
+        };
+        let args = split_top_level_args(&clean[open + 1..close]);
+        if args.len() >= 2 {
+            let line_prefix = clean[..start]
+                .rsplit(['{', ','])
+                .next()
+                .unwrap_or("")
+                .trim();
+            let name = line_prefix
+                .find('[')
+                .and_then(|b1| {
+                    line_prefix[b1 + 1..]
+                        .find(']')
+                        .map(|b2| line_prefix[b1 + 1..b1 + 1 + b2].trim())
+                })
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| format!("TD{}", out.len()), ToOwned::to_owned);
+            out.push(TapDanceDef {
+                name,
+                on_tap: parse_qmk_binding(&args[0], aliases),
+                on_hold: Binding::None,
+                on_double_tap: parse_qmk_binding(&args[1], aliases),
+                on_tap_hold: Binding::None,
+                tapping_term_ms: 200,
+            });
+        }
+        pos = close + 1;
+    }
+    out
+}
+
+fn matching_brace(s: &str, open_idx: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (off, ch) in s[open_idx..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open_idx + off);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_qmk_c_combos(
@@ -832,9 +1054,28 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
                     return Binding::ToggleLayer(l);
                 }
             }
-            "TO" | "DF" => {
+            "TO" => {
                 if let Some(l) = args.first().and_then(|s| parse_layer(s)) {
                     return Binding::ToLayer(l);
+                }
+            }
+            "DF" | "PDF" => {
+                if let Some(l) = args.first().and_then(|s| parse_layer(s)) {
+                    return Binding::DefaultLayer(l);
+                }
+            }
+            "TT" => {
+                if let Some(l) = args.first().and_then(|s| parse_layer(s)) {
+                    return Binding::TapToggleLayer(l);
+                }
+            }
+            "LM" if args.len() == 2 => {
+                if let Some(l) = parse_layer(&args[0]) {
+                    let m = normalize_qmk_mod(&args[1]).unwrap_or("LCTL");
+                    return Binding::LayerMod {
+                        layer: l,
+                        modifier: m.to_owned(),
+                    };
                 }
             }
             "OSL" => {
@@ -844,67 +1085,37 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
             }
             "LT" if args.len() == 2 => {
                 if let Some(l) = parse_layer(&args[0]) {
-                    return Binding::LayerTap {
-                        layer: l,
-                        tap: normalize_qmk_key(&args[1], aliases),
-                    };
+                    return Binding::layer_tap(l, normalize_qmk_key(&args[1], aliases));
                 }
             }
             "MT" if args.len() == 2 => {
                 if let Some(m) = normalize_qmk_mod(&args[0]) {
-                    return Binding::ModTap {
-                        modifier: m.to_owned(),
-                        tap: normalize_qmk_key(&args[1], aliases),
-                    };
+                    return Binding::mod_tap(m, normalize_qmk_key(&args[1], aliases));
                 }
             }
             "LCTL_T" | "CTL_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LCTL".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LCTL", normalize_qmk_key(&args[0], aliases));
             }
             "RCTL_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "RCTL".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("RCTL", normalize_qmk_key(&args[0], aliases));
             }
             "LSFT_T" | "SFT_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LSFT".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LSFT", normalize_qmk_key(&args[0], aliases));
             }
             "RSFT_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "RSFT".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("RSFT", normalize_qmk_key(&args[0], aliases));
             }
             "LALT_T" | "ALT_T" | "LOPT_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LALT".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LALT", normalize_qmk_key(&args[0], aliases));
             }
             "RALT_T" | "ROPT_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "RALT".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("RALT", normalize_qmk_key(&args[0], aliases));
             }
             "LGUI_T" | "GUI_T" | "LCMD_T" | "LWIN_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LGUI".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LGUI", normalize_qmk_key(&args[0], aliases));
             }
             "RGUI_T" | "RCMD_T" | "RWIN_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "RGUI".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("RGUI", normalize_qmk_key(&args[0], aliases));
             }
             "OSM" if args.len() == 1 => {
                 if let Some(m) = normalize_qmk_mod(&args[0]) {
@@ -914,53 +1125,32 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
             "TD" if args.len() == 1 => {
                 return Binding::TapDance(args[0].trim().to_owned());
             }
+            "MC" if args.len() == 1 => {
+                return Binding::Macro(args[0].trim().to_owned());
+            }
             "MEH_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "MEH".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("MEH", normalize_qmk_key(&args[0], aliases));
             }
             "HYPR_T" | "ALL_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "HYPR".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("HYPR", normalize_qmk_key(&args[0], aliases));
             }
             "C_S_T" | "LCS_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LCS".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LCS", normalize_qmk_key(&args[0], aliases));
             }
             "LCA_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LCA".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LCA", normalize_qmk_key(&args[0], aliases));
             }
             "LSA_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LSA".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LSA", normalize_qmk_key(&args[0], aliases));
             }
             "LSG_T" | "SGUI_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LSG".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LSG", normalize_qmk_key(&args[0], aliases));
             }
             "LCG_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LCG".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LCG", normalize_qmk_key(&args[0], aliases));
             }
             "LAG_T" if args.len() == 1 => {
-                return Binding::ModTap {
-                    modifier: "LAG".into(),
-                    tap: normalize_qmk_key(&args[0], aliases),
-                };
+                return Binding::mod_tap("LAG", normalize_qmk_key(&args[0], aliases));
             }
             _ => {
                 if let Some((modifier, key)) = unwrap_qmk_mods(resolved, aliases) {
@@ -989,6 +1179,15 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
         "SC_SENT" => return Binding::SpaceCadet(SpaceCadetKind::Sent),
         "QK_GESC" => return Binding::GraveEsc,
         _ => {}
+    }
+    if norm.starts_with("MC_") && norm.len() > 3 {
+        return Binding::Macro(norm[3..].to_ascii_lowercase());
+    }
+    if let Some(digits) = norm.strip_prefix('M')
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+    {
+        return Binding::Macro(norm.to_owned());
     }
     if qmk_to_spec(norm).is_some() {
         return Binding::Key(norm.to_owned());
@@ -1130,12 +1329,34 @@ fn import_zmk(
     current_board: &BoardDef,
 ) -> Result<ImportOutcome, String> {
     let clean = strip_c_comments(text);
+    let aliases = collect_c_defines_and_enums(&clean);
+    let _ = aliases; // ZMK defines handled if present in layer macros later if needed
+
+    let hold_taps = parse_zmk_hold_taps(&clean);
+    let tap_dances = parse_zmk_tap_dances(&clean);
+    let overrides = parse_zmk_mod_morphs(&clean);
+    let macros = parse_zmk_macros(&clean);
+    let conditional_layers = extract_dt_block_with_compatible(&clean, "zmk,conditional-layers")
+        .map(parse_zmk_conditional_layers)
+        .unwrap_or_default();
+
+    let ctx = ZmkParseCtx {
+        hold_taps: hold_taps.iter().map(|h| h.name.as_str()).collect(),
+        macros: macros.iter().map(|m| m.name.as_str()).collect(),
+        tap_dances: tap_dances.iter().map(|t| t.name.as_str()).collect(),
+    };
+
     let keymap_scope = extract_dt_block_with_compatible(&clean, "zmk,keymap").unwrap_or(&clean);
     let mut layers = Vec::new();
     let mut scan = 0;
 
     while let Some(rel) = keymap_scope[scan..].find("bindings") {
         let pos = scan + rel;
+        // Skip `sensor-bindings = <...>` when scanning for key matrix `bindings = <...>`
+        if keymap_scope[..pos].ends_with('-') {
+            scan = pos + 8;
+            continue;
+        }
         let after = keymap_scope[pos + "bindings".len()..].trim_start();
         let Some(after_eq) = after.strip_prefix('=') else {
             scan = pos + 8;
@@ -1156,7 +1377,11 @@ fn import_zmk(
         let prefix = &keymap_scope[..pos];
         let mut node_name = format!("Layer {}", layers.len());
         let mut display_name = None;
+        let mut node_body_full = "";
         if let Some(brace) = prefix.rfind('{') {
+            if let Some(end_brace) = matching_brace(keymap_scope, brace) {
+                node_body_full = &keymap_scope[brace + 1..end_brace];
+            }
             let block_hdr = prefix[..brace]
                 .rsplit([';', '}', '{'])
                 .next()
@@ -1181,11 +1406,13 @@ fn import_zmk(
             }
         }
 
-        let bindings = parse_zmk_bindings_stream(body);
+        let encoders = parse_zmk_sensor_bindings(node_body_full, &ctx);
+        let bindings = parse_zmk_bindings_stream(body, &ctx);
         if !bindings.is_empty() {
             layers.push(Layer {
                 name: display_name.unwrap_or(node_name),
                 bindings,
+                encoders,
             });
         }
         scan = open_abs + 1 + close_rel + 1;
@@ -1196,19 +1423,21 @@ fn import_zmk(
     }
 
     let combos = extract_dt_block_with_compatible(&clean, "zmk,combos")
-        .map(parse_zmk_combos)
+        .map(|s| parse_zmk_combos(s, &ctx))
         .unwrap_or_default();
 
     let key_count = Some(layers[0].bindings.len());
     let board = resolve_board(filename, key_count, current_board);
-    let mut doc = KeymapDoc {
-        name: stem_name(filename),
-        board,
-        layers,
-        custom_assigns: BTreeMap::new(),
-        combos,
-        preferred_dialect: Dialect::Zmk,
-    };
+    let mut doc = KeymapDoc::default_for(board);
+    doc.name = stem_name(filename);
+    doc.layers = layers;
+    doc.combos = combos;
+    doc.hold_taps = hold_taps;
+    doc.overrides = overrides;
+    doc.conditional_layers = conditional_layers;
+    doc.tap_dances = tap_dances;
+    doc.macros = macros;
+    doc.preferred_dialect = Dialect::Zmk;
     doc.resize_layers_to_board();
     let msg = format!(
         "Loaded ZMK keymap ({} layers · {} combos · {})",
@@ -1219,7 +1448,273 @@ fn import_zmk(
     Ok(ImportOutcome::Keymap(doc, msg))
 }
 
-fn parse_zmk_combos(scope: &str) -> Vec<Combo> {
+struct ZmkParseCtx<'a> {
+    hold_taps: Vec<&'a str>,
+    macros: Vec<&'a str>,
+    tap_dances: Vec<&'a str>,
+}
+
+fn collect_dt_nodes_with_compatible<'a>(clean: &'a str, compat: &str) -> Vec<(String, &'a str)> {
+    let needle = format!("\"{compat}\"");
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = clean[pos..].find(&needle) {
+        let hit = pos + rel;
+        let Some(open) = clean[..hit].rfind('{') else {
+            pos = hit + needle.len();
+            continue;
+        };
+        let Some(close) = matching_brace(clean, open) else {
+            pos = hit + needle.len();
+            continue;
+        };
+        let hdr = clean[..open]
+            .rsplit([';', '}', '{'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        let node = hdr
+            .split_once(':')
+            .map_or(hdr, |(a, _)| a)
+            .trim()
+            .to_owned();
+        out.push((node, &clean[open + 1..close]));
+        pos = close + 1;
+    }
+    out
+}
+
+fn parse_zmk_hold_taps(clean: &str) -> Vec<HoldTapBehavior> {
+    collect_dt_nodes_with_compatible(clean, "zmk,behavior-hold-tap")
+        .into_iter()
+        .filter(|(n, _)| !n.is_empty())
+        .map(|(name, body)| {
+            let flavor_raw = extract_dt_string_prop(body, "flavor").unwrap_or("balanced");
+            let tapping_term_ms = parse_dt_int_prop(body, "tapping-term-ms")
+                .first()
+                .map_or(200, |&v| v.clamp(50, 1000) as u16);
+            let quick_tap_ms = parse_dt_int_prop(body, "quick-tap-ms")
+                .first()
+                .map(|&v| v.clamp(0, 1000) as u16);
+            let require_prior_idle_ms = parse_dt_int_prop(body, "require-prior-idle-ms")
+                .first()
+                .map(|&v| v.clamp(0, 1000) as u16);
+            HoldTapBehavior {
+                name,
+                flavor: HoldTapFlavor::from_zmk(flavor_raw),
+                tapping_term_ms,
+                quick_tap_ms,
+                require_prior_idle_ms,
+            }
+        })
+        .collect()
+}
+
+fn parse_zmk_mod_morphs(clean: &str) -> Vec<KeyOverride> {
+    let empty_ctx = ZmkParseCtx {
+        hold_taps: Vec::new(),
+        macros: Vec::new(),
+        tap_dances: Vec::new(),
+    };
+    collect_dt_nodes_with_compatible(clean, "zmk,behavior-mod-morph")
+        .into_iter()
+        .filter_map(|(name, body)| {
+            let bindings = extract_dt_angle_prop(body, "bindings")
+                .map(|b| parse_zmk_bindings_stream(b, &empty_ctx))?;
+            if bindings.len() < 2 {
+                return None;
+            }
+            let trigger_key = match &bindings[0] {
+                Binding::Key(k) => k.clone(),
+                other => other.to_qmk(),
+            };
+            let mods_raw = extract_dt_angle_prop(body, "mods").unwrap_or("MOD_LSFT");
+            let trigger_mod = if mods_raw.contains("CTL") {
+                "LCTL"
+            } else if mods_raw.contains("ALT") {
+                "LALT"
+            } else if mods_raw.contains("GUI") {
+                "LGUI"
+            } else {
+                "LSFT"
+            };
+            Some(KeyOverride {
+                name: if name.is_empty() {
+                    "morph".into()
+                } else {
+                    name
+                },
+                trigger_mod: trigger_mod.to_owned(),
+                trigger_key,
+                replacement: bindings[1].clone(),
+                layers: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+fn parse_zmk_tap_dances(clean: &str) -> Vec<TapDanceDef> {
+    let empty_ctx = ZmkParseCtx {
+        hold_taps: Vec::new(),
+        macros: Vec::new(),
+        tap_dances: Vec::new(),
+    };
+    collect_dt_nodes_with_compatible(clean, "zmk,behavior-tap-dance")
+        .into_iter()
+        .filter_map(|(name, body)| {
+            let bindings = extract_dt_angle_prop(body, "bindings")
+                .map(|b| parse_zmk_bindings_stream(b, &empty_ctx))?;
+            if bindings.is_empty() {
+                return None;
+            }
+            let term = parse_dt_int_prop(body, "tapping-term-ms")
+                .first()
+                .map_or(200, |&v| v.clamp(50, 1000) as u16);
+            let clean_name = name.strip_prefix("td_").unwrap_or(&name).to_owned();
+            Some(TapDanceDef {
+                name: clean_name,
+                on_tap: bindings.first().cloned().unwrap_or(Binding::None),
+                on_hold: Binding::None,
+                on_double_tap: bindings.get(1).cloned().unwrap_or(Binding::None),
+                on_tap_hold: bindings.get(2).cloned().unwrap_or(Binding::None),
+                tapping_term_ms: term,
+            })
+        })
+        .collect()
+}
+
+fn parse_zmk_macros(clean: &str) -> Vec<MacroDef> {
+    let empty_ctx = ZmkParseCtx {
+        hold_taps: Vec::new(),
+        macros: Vec::new(),
+        tap_dances: Vec::new(),
+    };
+    collect_dt_nodes_with_compatible(clean, "zmk,behavior-macro")
+        .into_iter()
+        .filter_map(|(name, body)| {
+            let raw = extract_dt_angle_prop(body, "bindings")?;
+            let mut steps = Vec::new();
+            let mut mode = 0_u8; // 0=tap, 1=down, 2=up
+            let mut cur_toks: Vec<String> = Vec::new();
+            let flush = |toks: &mut Vec<String>, steps: &mut Vec<MacroStep>, m: u8| {
+                if toks.is_empty() {
+                    return;
+                }
+                let b = parse_zmk_behavior(std::mem::take(toks), &empty_ctx);
+                let qmk = b.to_qmk();
+                match m {
+                    1 => steps.push(MacroStep::Down(qmk)),
+                    2 => steps.push(MacroStep::Up(qmk)),
+                    _ => steps.push(MacroStep::Tap(qmk)),
+                }
+            };
+            for tok in raw.split_ascii_whitespace() {
+                match tok {
+                    "&macro_tap" => {
+                        flush(&mut cur_toks, &mut steps, mode);
+                        mode = 0;
+                    }
+                    "&macro_press" => {
+                        flush(&mut cur_toks, &mut steps, mode);
+                        mode = 1;
+                    }
+                    "&macro_release" => {
+                        flush(&mut cur_toks, &mut steps, mode);
+                        mode = 2;
+                    }
+                    "&macro_wait_time" | "&macro_pause_for_release" => {
+                        flush(&mut cur_toks, &mut steps, mode);
+                    }
+                    _ if tok.starts_with('&') => {
+                        flush(&mut cur_toks, &mut steps, mode);
+                        cur_toks.push(tok.to_owned());
+                    }
+                    _ => {
+                        if !cur_toks.is_empty() {
+                            cur_toks.push(tok.to_owned());
+                        }
+                    }
+                }
+            }
+            flush(&mut cur_toks, &mut steps, mode);
+            (!steps.is_empty() && !name.is_empty()).then_some(MacroDef { name, steps })
+        })
+        .collect()
+}
+
+fn parse_zmk_conditional_layers(scope: &str) -> Vec<ConditionalLayer> {
+    let mut out = Vec::new();
+    let mut scan = 0;
+    while let Some(rel) = scope[scan..].find('{') {
+        let open = scan + rel;
+        let hdr = scope[scan..open]
+            .rsplit([';', '}'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        let Some(end) = matching_brace(scope, open) else {
+            break;
+        };
+        let body = &scope[open + 1..end];
+        let if_layers: Vec<u8> = parse_dt_int_prop(body, "if-layers")
+            .into_iter()
+            .map(|v| v as u8)
+            .collect();
+        let then_layer = parse_dt_int_prop(body, "then-layer")
+            .first()
+            .map(|&v| v as u8);
+        if if_layers.len() >= 2
+            && let Some(then_l) = then_layer
+        {
+            out.push(ConditionalLayer {
+                name: if hdr.is_empty() {
+                    format!("tri_{then_l}")
+                } else {
+                    hdr.to_owned()
+                },
+                if_layers,
+                then_layer: then_l,
+            });
+        }
+        scan = end + 1;
+    }
+    out
+}
+
+fn parse_zmk_sensor_bindings(node_body: &str, ctx: &ZmkParseCtx<'_>) -> Vec<EncoderBinding> {
+    let Some(raw) = extract_dt_angle_prop(node_body, "sensor-bindings") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut chunks = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for tok in raw.split_ascii_whitespace() {
+        if tok.starts_with('&') && !current.is_empty() {
+            chunks.push(std::mem::take(&mut current));
+        }
+        current.push(tok.to_owned());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    for chunk in chunks {
+        if chunk.len() >= 3 && chunk[0] == "&inc_dec_kp" {
+            let cw = parse_zmk_behavior(vec!["&kp".into(), chunk[1].clone()], ctx);
+            let ccw = parse_zmk_behavior(vec!["&kp".into(), chunk[2].clone()], ctx);
+            out.push(EncoderBinding { cw, ccw });
+        }
+    }
+    out
+}
+
+fn extract_dt_string_prop<'a>(body: &'a str, prop: &str) -> Option<&'a str> {
+    let pos = body.find(prop)?;
+    let q1 = body[pos..].find('"')?;
+    let q2 = body[pos + q1 + 1..].find('"')?;
+    Some(&body[pos + q1 + 1..pos + q1 + 1 + q2])
+}
+
+fn parse_zmk_combos(scope: &str, ctx: &ZmkParseCtx<'_>) -> Vec<Combo> {
     let mut out = Vec::new();
     let mut scan = 0;
     while let Some(rel) = scope[scan..].find('{') {
@@ -1251,7 +1746,7 @@ fn parse_zmk_combos(scope: &str) -> Vec<Combo> {
             .map(|v| v as usize)
             .collect::<Vec<_>>();
         let bindings = extract_dt_angle_prop(body, "bindings")
-            .map(parse_zmk_bindings_stream)
+            .map(|b| parse_zmk_bindings_stream(b, ctx))
             .unwrap_or_default();
         if keys.len() >= 2
             && let Some(output) = bindings.into_iter().next()
@@ -1305,7 +1800,7 @@ fn parse_dt_int_prop(body: &str, prop: &str) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-fn parse_zmk_bindings_stream(body: &str) -> Vec<Binding> {
+fn parse_zmk_bindings_stream(body: &str, ctx: &ZmkParseCtx<'_>) -> Vec<Binding> {
     let mut chunks = Vec::new();
     let mut current: Vec<String> = Vec::new();
     for tok in body.split_ascii_whitespace() {
@@ -1317,10 +1812,13 @@ fn parse_zmk_bindings_stream(body: &str) -> Vec<Binding> {
     if !current.is_empty() {
         chunks.push(current);
     }
-    chunks.into_iter().map(parse_zmk_behavior).collect()
+    chunks
+        .into_iter()
+        .map(|toks| parse_zmk_behavior(toks, ctx))
+        .collect()
 }
 
-fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
+fn parse_zmk_behavior(tokens: Vec<String>, ctx: &ZmkParseCtx<'_>) -> Binding {
     let raw = tokens.join(" ");
     let op = tokens[0].as_str();
     let args = &tokens[1..];
@@ -1330,6 +1828,7 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
             |s| s.qmk.to_owned(),
         )
     };
+    let op_name = op.trim_start_matches('&');
     match op {
         "&trans" => Binding::Trans,
         "&none" => Binding::None,
@@ -1338,6 +1837,14 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
         "&caps_word" => Binding::Key("CW_TOGG".into()),
         "&gresc" => Binding::GraveEsc,
         "&key_repeat" => Binding::Key("QK_REP".into()),
+        "&studio_unlock" => Binding::Key("STUDIO_UNLOCK".into()),
+        "&rgb_ug" | "&bl" if !args.is_empty() => {
+            if let Some(spec) = zmk_to_spec(&args[0]) {
+                Binding::Key(spec.qmk.to_owned())
+            } else {
+                raw_zmk(&raw)
+            }
+        }
         "&mkp" | "&mmv" | "&msc" if !args.is_empty() => {
             if let Some(spec) = zmk_to_spec(&args[0]) {
                 Binding::Key(spec.qmk.to_owned())
@@ -1345,6 +1852,7 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
                 raw_zmk(&raw)
             }
         }
+        "&kt" if !args.is_empty() => Binding::KeyToggle(z_to_qmk(&args[0])),
         "&mo" => args
             .first()
             .and_then(|s| s.parse::<u8>().ok())
@@ -1363,10 +1871,7 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
             .map_or_else(|| raw_zmk(&raw), Binding::StickyLayer),
         "&lt" if args.len() >= 2 => {
             if let Ok(layer) = args[0].parse::<u8>() {
-                Binding::LayerTap {
-                    layer,
-                    tap: z_to_qmk(&args[1]),
-                }
+                Binding::layer_tap(layer, z_to_qmk(&args[1]))
             } else {
                 raw_zmk(&raw)
             }
@@ -1381,10 +1886,7 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
                 ("RCTL", "RPAR") => Binding::SpaceCadet(SpaceCadetKind::Rcpc),
                 ("LALT", "LPAR") => Binding::SpaceCadet(SpaceCadetKind::Lapo),
                 ("RALT", "RPAR") => Binding::SpaceCadet(SpaceCadetKind::Rapc),
-                _ => Binding::ModTap {
-                    modifier: m.to_owned(),
-                    tap: z_to_qmk(&args[1]),
-                },
+                _ => Binding::mod_tap(m.to_owned(), z_to_qmk(&args[1])),
             }
         }
         "&sk" if !args.is_empty() => Binding::StickyMod(zmk_mod_to_qmk(&args[0]).to_owned()),
@@ -1403,12 +1905,41 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
             }
         }
         _ => {
-            if let Some(td) = op.strip_prefix("&td_") {
+            if let Some(td_match) = ctx.tap_dances.iter().find(|t| {
+                op_name.eq_ignore_ascii_case(t)
+                    || op_name
+                        .strip_prefix("td_")
+                        .is_some_and(|s| s.eq_ignore_ascii_case(t))
+            }) {
+                Binding::TapDance((*td_match).to_owned())
+            } else if let Some(td) = op.strip_prefix("&td_") {
                 Binding::TapDance(td.to_owned())
+            } else if let Some(mac) = ctx.macros.iter().find(|m| op_name.eq_ignore_ascii_case(m)) {
+                Binding::Macro((*mac).to_owned())
+            } else if ctx
+                .hold_taps
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(op_name))
+                && args.len() >= 2
+            {
+                if let Ok(layer) = args[0].parse::<u8>() {
+                    Binding::LayerTap {
+                        layer,
+                        tap: z_to_qmk(&args[1]),
+                        behavior: Some(op_name.to_owned()),
+                    }
+                } else {
+                    Binding::ModTap {
+                        modifier: zmk_mod_to_qmk(&args[0]).to_owned(),
+                        tap: z_to_qmk(&args[1]),
+                        behavior: Some(op_name.to_owned()),
+                    }
+                }
             } else if args.len() == 2 && zmk_mod_to_qmk(&args[0]) != normalize_zmk_alias(&args[0]) {
                 Binding::ModTap {
                     modifier: zmk_mod_to_qmk(&args[0]).to_owned(),
                     tap: z_to_qmk(&args[1]),
+                    behavior: (!op_name.is_empty()).then(|| op_name.to_owned()),
                 }
             } else {
                 raw_zmk(&raw)
@@ -1498,7 +2029,11 @@ fn compact_raw_label(raw: &str) -> String {
     }
 }
 
-fn resolve_board(hint: &str, key_count: Option<usize>, fallback: &BoardDef) -> BoardDef {
+pub(in crate::tools::hardware::keys) fn resolve_board(
+    hint: &str,
+    key_count: Option<usize>,
+    fallback: &BoardDef,
+) -> BoardDef {
     if let Some(id) = BoardId::guess_from_hint(hint, key_count) {
         return id.build();
     }
@@ -1516,7 +2051,7 @@ fn resolve_board(hint: &str, key_count: Option<usize>, fallback: &BoardDef) -> B
     fallback.clone()
 }
 
-fn stem_name(filename: &str) -> String {
+pub(in crate::tools::hardware::keys) fn stem_name(filename: &str) -> String {
     let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     base.rsplit_once('.').map_or(base, |(s, _)| s).to_owned()
 }
@@ -1617,6 +2152,72 @@ pub(in crate::tools::hardware::keys) fn export_qmk_c(doc: &KeymapDoc) -> String 
         }
         out.push_str("};\n");
     }
+    if doc.layers.iter().any(|l| !l.encoders.is_empty()) {
+        out.push_str("\n#if defined(ENCODER_MAP_ENABLE)\nconst uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {\n");
+        for (i, layer) in doc.layers.iter().enumerate() {
+            if layer.encoders.is_empty() {
+                continue;
+            }
+            let pairs: Vec<String> = layer
+                .encoders
+                .iter()
+                .map(|enc| format!("ENCODER_CCW_CW({}, {})", enc.ccw.to_qmk(), enc.cw.to_qmk()))
+                .collect();
+            out.push_str(&format!(
+                "    [_{}] = {{ {} }},\n",
+                layer_ids[i],
+                pairs.join(", ")
+            ));
+        }
+        out.push_str("};\n#endif\n");
+    }
+    if !doc.overrides.is_empty() {
+        out.push('\n');
+        for (oi, ov) in doc.overrides.iter().enumerate() {
+            let ident = sanitize_c_ident(&ov.name, oi).to_ascii_lowercase();
+            let mod_mask = match ov.trigger_mod.as_str() {
+                "LCTL" | "RCTL" => "MOD_MASK_CTRL",
+                "LALT" | "RALT" => "MOD_MASK_ALT",
+                "LGUI" | "RGUI" => "MOD_MASK_GUI",
+                _ => "MOD_MASK_SHIFT",
+            };
+            out.push_str(&format!(
+                "const key_override_t {ident}_ov = ko_make_basic({mod_mask}, {}, {});\n",
+                ov.trigger_key,
+                ov.replacement.to_qmk()
+            ));
+        }
+        out.push_str("const key_override_t *key_overrides[] = {\n");
+        for (oi, ov) in doc.overrides.iter().enumerate() {
+            let ident = sanitize_c_ident(&ov.name, oi).to_ascii_lowercase();
+            out.push_str(&format!("    &{ident}_ov,\n"));
+        }
+        out.push_str("};\n");
+    }
+    if !doc.conditional_layers.is_empty() {
+        out.push_str("\nlayer_state_t layer_state_set_user(layer_state_t state) {\n");
+        for cl in &doc.conditional_layers {
+            if cl.if_layers.len() >= 2 {
+                out.push_str(&format!(
+                    "    state = update_tri_layer_state(state, {}, {}, {});\n",
+                    cl.if_layers[0], cl.if_layers[1], cl.then_layer
+                ));
+            }
+        }
+        out.push_str("    return state;\n}\n");
+    }
+    if !doc.tap_dances.is_empty() {
+        out.push_str("\ntap_dance_action_t tap_dance_actions[] = {\n");
+        for td in &doc.tap_dances {
+            out.push_str(&format!(
+                "    [{}] = ACTION_TAP_DANCE_DOUBLE({}, {}),\n",
+                td.name,
+                td.on_tap.to_qmk(),
+                td.on_double_tap.to_qmk()
+            ));
+        }
+        out.push_str("};\n");
+    }
     out
 }
 
@@ -1627,6 +2228,119 @@ pub(in crate::tools::hardware::keys) fn export_zmk_keymap(doc: &KeymapDoc) -> St
     out.push_str("#include <dt-bindings/zmk/bt.h>\n");
     out.push_str("#include <dt-bindings/zmk/outputs.h>\n\n");
     out.push_str("/ {\n");
+    let has_behaviors =
+        !doc.hold_taps.is_empty() || !doc.tap_dances.is_empty() || !doc.overrides.is_empty();
+    if has_behaviors {
+        out.push_str("    behaviors {\n");
+        for ht in &doc.hold_taps {
+            let node = ht.name.to_ascii_lowercase();
+            let bindings = if node.contains("lt") {
+                "<&mo &kp>"
+            } else {
+                "<&kp &kp>"
+            };
+            out.push_str(&format!(
+                "        {node}: {node} {{\n            compatible = \"zmk,behavior-hold-tap\";\n            #binding-cells = <2>;\n            flavor = \"{}\";\n            tapping-term-ms = <{}>;\n",
+                ht.flavor.label(),
+                ht.tapping_term_ms
+            ));
+            if let Some(qt) = ht.quick_tap_ms {
+                out.push_str(&format!("            quick-tap-ms = <{qt}>;\n"));
+            }
+            if let Some(idle) = ht.require_prior_idle_ms {
+                out.push_str(&format!("            require-prior-idle-ms = <{idle}>;\n"));
+            }
+            out.push_str(&format!(
+                "            bindings = {bindings};\n        }};\n"
+            ));
+        }
+        for td in &doc.tap_dances {
+            let node = format!("td_{}", td.name.to_ascii_lowercase());
+            out.push_str(&format!(
+                "        {node}: {node} {{\n            compatible = \"zmk,behavior-tap-dance\";\n            #binding-cells = <0>;\n            tapping-term-ms = <{}>;\n            bindings = <{}, {}, {}>;\n        }};\n",
+                td.tapping_term_ms,
+                td.on_tap.to_zmk(),
+                td.on_double_tap.to_zmk(),
+                td.on_tap_hold.to_zmk()
+            ));
+        }
+        for (oi, ov) in doc.overrides.iter().enumerate() {
+            let node = sanitize_dts_ident(&ov.name, oi)
+                .trim_end_matches("_layer")
+                .to_owned();
+            let trig = Binding::Key(ov.trigger_key.clone()).to_zmk();
+            let zmod = match ov.trigger_mod.as_str() {
+                "LCTL" | "RCTL" => "(MOD_LCTL|MOD_RCTL)",
+                "LALT" | "RALT" => "(MOD_LALT|MOD_RALT)",
+                "LGUI" | "RGUI" => "(MOD_LGUI|MOD_RGUI)",
+                _ => "(MOD_LSFT|MOD_RSFT)",
+            };
+            out.push_str(&format!(
+                "        {node}: {node} {{\n            compatible = \"zmk,behavior-mod-morph\";\n            #binding-cells = <0>;\n            bindings = <{trig} {}>;\n            mods = <{zmod}>;\n        }};\n",
+                ov.replacement.to_zmk()
+            ));
+        }
+        out.push_str("    };\n\n");
+    }
+    if !doc.macros.is_empty() {
+        out.push_str("    macros {\n");
+        for m in &doc.macros {
+            let node = m.name.to_ascii_lowercase();
+            let mut toks = Vec::new();
+            for step in &m.steps {
+                match step {
+                    MacroStep::Text(txt) => {
+                        for ch in txt.chars() {
+                            if let Some(qmk) = char_to_qmk_hint(ch) {
+                                let b = Binding::Key(qmk.to_owned()).to_zmk();
+                                toks.push(format!("&macro_tap {b}"));
+                            }
+                        }
+                    }
+                    MacroStep::Tap(k) => {
+                        let b = Binding::Key(k.clone()).to_zmk();
+                        toks.push(format!("&macro_tap {b}"));
+                    }
+                    MacroStep::Down(k) => {
+                        let b = Binding::Key(k.clone()).to_zmk();
+                        toks.push(format!("&macro_press {b}"));
+                    }
+                    MacroStep::Up(k) => {
+                        let b = Binding::Key(k.clone()).to_zmk();
+                        toks.push(format!("&macro_release {b}"));
+                    }
+                    MacroStep::DelayMs(ms) => {
+                        toks.push(format!("&macro_wait_time {ms}"));
+                    }
+                }
+            }
+            if toks.is_empty() {
+                toks.push("&macro_tap &kp SPACE".into());
+            }
+            out.push_str(&format!(
+                "        {node}: {node} {{\n            compatible = \"zmk,behavior-macro\";\n            #binding-cells = <0>;\n            bindings = <{}>;\n        }};\n",
+                toks.join(", ")
+            ));
+        }
+        out.push_str("    };\n\n");
+    }
+    if !doc.conditional_layers.is_empty() {
+        out.push_str(
+            "    conditional_layers {\n        compatible = \"zmk,conditional-layers\";\n",
+        );
+        for (ci, cl) in doc.conditional_layers.iter().enumerate() {
+            let node = sanitize_dts_ident(&cl.name, ci)
+                .trim_end_matches("_layer")
+                .to_owned();
+            let ifs: Vec<String> = cl.if_layers.iter().map(u8::to_string).collect();
+            out.push_str(&format!(
+                "        {node} {{\n            if-layers = <{}>;\n            then-layer = <{}>;\n        }};\n",
+                ifs.join(" "),
+                cl.then_layer
+            ));
+        }
+        out.push_str("    };\n\n");
+    }
     let valid_combos: Vec<(usize, &Combo)> = doc
         .combos
         .iter()
@@ -1670,7 +2384,25 @@ pub(in crate::tools::hardware::keys) fn export_zmk_keymap(doc: &KeymapDoc) -> St
         for chunk in keys.chunks(6) {
             out.push_str(&format!("                {}\n", chunk.join(" ")));
         }
-        out.push_str("            >;\n        };\n");
+        out.push_str("            >;\n");
+        if !layer.encoders.is_empty() {
+            let encs: Vec<String> = layer
+                .encoders
+                .iter()
+                .map(|e| {
+                    let cw = e.cw.to_zmk();
+                    let cw_k = cw.strip_prefix("&kp ").unwrap_or("C_VOL_UP");
+                    let ccw = e.ccw.to_zmk();
+                    let ccw_k = ccw.strip_prefix("&kp ").unwrap_or("C_VOL_DN");
+                    format!("&inc_dec_kp {cw_k} {ccw_k}")
+                })
+                .collect();
+            out.push_str(&format!(
+                "            sensor-bindings = <{}>;\n",
+                encs.join(" ")
+            ));
+        }
+        out.push_str("        };\n");
     }
     out.push_str("    };\n};\n");
     out
@@ -1694,6 +2426,16 @@ struct CustomExport<'a> {
     layers: &'a [Layer],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     combos: &'a Vec<Combo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hold_taps: &'a Vec<HoldTapBehavior>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overrides: &'a Vec<KeyOverride>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    conditional_layers: &'a Vec<ConditionalLayer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tap_dances: &'a Vec<TapDanceDef>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    macros: &'a Vec<MacroDef>,
 }
 
 pub(in crate::tools::hardware::keys) fn export_custom_json(
@@ -1715,8 +2457,65 @@ pub(in crate::tools::hardware::keys) fn export_custom_json(
         keys,
         layers: &doc.layers,
         combos: &doc.combos,
+        hold_taps: &doc.hold_taps,
+        overrides: &doc.overrides,
+        conditional_layers: &doc.conditional_layers,
+        tap_dances: &doc.tap_dances,
+        macros: &doc.macros,
     };
     serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+}
+
+fn char_to_qmk_hint(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'a'..='z' | 'A'..='Z' => match ch.to_ascii_lowercase() {
+            'a' => "KC_A",
+            'b' => "KC_B",
+            'c' => "KC_C",
+            'd' => "KC_D",
+            'e' => "KC_E",
+            'f' => "KC_F",
+            'g' => "KC_G",
+            'h' => "KC_H",
+            'i' => "KC_I",
+            'j' => "KC_J",
+            'k' => "KC_K",
+            'l' => "KC_L",
+            'm' => "KC_M",
+            'n' => "KC_N",
+            'o' => "KC_O",
+            'p' => "KC_P",
+            'q' => "KC_Q",
+            'r' => "KC_R",
+            's' => "KC_S",
+            't' => "KC_T",
+            'u' => "KC_U",
+            'v' => "KC_V",
+            'w' => "KC_W",
+            'x' => "KC_X",
+            'y' => "KC_Y",
+            'z' => "KC_Z",
+            _ => return None,
+        },
+        '0' => "KC_0",
+        '1' => "KC_1",
+        '2' => "KC_2",
+        '3' => "KC_3",
+        '4' => "KC_4",
+        '5' => "KC_5",
+        '6' => "KC_6",
+        '7' => "KC_7",
+        '8' => "KC_8",
+        '9' => "KC_9",
+        ' ' => "KC_SPC",
+        '-' => "KC_MINS",
+        '=' => "KC_EQL",
+        '.' => "KC_DOT",
+        ',' => "KC_COMM",
+        '/' => "KC_SLSH",
+        '\n' => "KC_ENT",
+        _ => return None,
+    })
 }
 
 fn sanitize_c_ident(name: &str, idx: usize) -> String {
@@ -1765,14 +2564,8 @@ mod tests {
     fn qmk_json_roundtrip_preserves_layers_and_bindings() {
         let board = BoardId::Corne42.build();
         let mut doc = KeymapDoc::default_for(board.clone());
-        doc.layers[0].bindings[0] = Binding::ModTap {
-            modifier: "LCTL".into(),
-            tap: "KC_ESC".into(),
-        };
-        doc.layers[0].bindings[37] = Binding::LayerTap {
-            layer: 1,
-            tap: "KC_SPC".into(),
-        };
+        doc.layers[0].bindings[0] = Binding::mod_tap("LCTL", "KC_ESC");
+        doc.layers[0].bindings[37] = Binding::layer_tap(1, "KC_SPC");
         doc.layers[1].bindings[0] = Binding::Key("QK_BOOT".into());
 
         let json = export_qmk_json(&doc).unwrap();
@@ -1818,18 +2611,9 @@ mod tests {
         assert_eq!(doc.layers.len(), 2);
         assert_eq!(
             doc.layers[0].bindings[12],
-            Binding::ModTap {
-                modifier: "LCTL".into(),
-                tap: "KC_ESC".into()
-            }
+            Binding::mod_tap("LCTL", "KC_ESC")
         );
-        assert_eq!(
-            doc.layers[0].bindings[38],
-            Binding::LayerTap {
-                layer: 1,
-                tap: "KC_SPC".into()
-            }
-        );
+        assert_eq!(doc.layers[0].bindings[38], Binding::layer_tap(1, "KC_SPC"));
         assert_eq!(
             doc.layers[0].bindings[40],
             Binding::Modified {
@@ -1851,10 +2635,7 @@ mod tests {
     fn zmk_keymap_roundtrips_behaviors_and_bluetooth() {
         let board = BoardId::Corne42.build();
         let mut doc = KeymapDoc::default_for(board.clone());
-        doc.layers[0].bindings[12] = Binding::ModTap {
-            modifier: "LGUI".into(),
-            tap: "KC_A".into(),
-        };
+        doc.layers[0].bindings[12] = Binding::mod_tap("LGUI", "KC_A");
         doc.layers[1].bindings[0] = Binding::Raw {
             qmk: "KC_NO".into(),
             zmk: "&bt BT_SEL 0".into(),
@@ -1946,10 +2727,7 @@ mod tests {
             modifier: "HYPR".into(),
             key: "KC_SPC".into(),
         };
-        doc.layers[0].bindings[3] = Binding::ModTap {
-            modifier: "MEH".into(),
-            tap: "KC_E".into(),
-        };
+        doc.layers[0].bindings[3] = Binding::mod_tap("MEH", "KC_E");
         doc.combos.push(Combo {
             name: "jk_esc".into(),
             keys: vec![19, 20],
@@ -2005,5 +2783,92 @@ mod tests {
         assert_eq!(from_zmk.combos.len(), 1);
         assert_eq!(from_zmk.combos[0].keys, vec![19, 20]);
         assert_eq!(from_zmk.combos[0].timeout_ms, Some(50));
+    }
+
+    #[test]
+    fn encoders_overrides_trilayers_tap_dances_holdtaps_roundtrip_qmk_and_zmk() {
+        let board = BoardId::Sofle.build();
+        let mut doc = KeymapDoc::default_for(board.clone());
+        doc.hold_taps.push(HoldTapBehavior {
+            name: "hml".into(),
+            flavor: HoldTapFlavor::Balanced,
+            tapping_term_ms: 210,
+            quick_tap_ms: Some(150),
+            require_prior_idle_ms: Some(120),
+        });
+        doc.layers[0].bindings[14] = Binding::ModTap {
+            modifier: "LCTL".into(),
+            tap: "KC_D".into(),
+            behavior: Some("hml".into()),
+        };
+        doc.layers[0].bindings[0] = Binding::LayerMod {
+            layer: 1,
+            modifier: "LSFT".into(),
+        };
+        doc.layers[0].bindings[1] = Binding::TapToggleLayer(1);
+        doc.layers[0].bindings[2] = Binding::DefaultLayer(2);
+        doc.layers[0].bindings[3] = Binding::KeyToggle("KC_SPC".into());
+        doc.layers[0].bindings[4] = Binding::TapDance("td_esc".into());
+        doc.layers[0].encoders[0] = EncoderBinding {
+            cw: Binding::Key("KC_VOLU".into()),
+            ccw: Binding::Key("KC_VOLD".into()),
+        };
+        doc.overrides.push(KeyOverride {
+            name: "shift_bspc".into(),
+            trigger_mod: "LSFT".into(),
+            trigger_key: "KC_BSPC".into(),
+            replacement: Binding::Key("KC_DEL".into()),
+            layers: vec![],
+        });
+        doc.conditional_layers.push(ConditionalLayer {
+            name: "adjust".into(),
+            if_layers: vec![1, 2],
+            then_layer: 3,
+        });
+        doc.tap_dances.push(TapDanceDef {
+            name: "td_esc".into(),
+            on_tap: Binding::Key("KC_ESC".into()),
+            on_hold: Binding::None,
+            on_double_tap: Binding::Key("KC_GRV".into()),
+            on_tap_hold: Binding::None,
+            tapping_term_ms: 190,
+        });
+        doc.macros.push(MacroDef {
+            name: "m_hi".into(),
+            steps: vec![MacroStep::Text("hi".into())],
+        });
+        doc.layers[0].bindings[5] = Binding::Macro("m_hi".into());
+
+        let c_code = export_qmk_c(&doc);
+        let ImportOutcome::Keymap(from_c, _) = import_auto("sofle.c", &c_code, &board).unwrap()
+        else {
+            panic!("expected QMK C");
+        };
+        assert_eq!(from_c.layers[0].encoders[0], doc.layers[0].encoders[0]);
+        assert_eq!(from_c.overrides.len(), 1);
+        assert_eq!(from_c.overrides[0].trigger_key, "KC_BSPC");
+        assert_eq!(from_c.conditional_layers.len(), 1);
+        assert_eq!(from_c.conditional_layers[0].then_layer, 3);
+        assert_eq!(from_c.tap_dances.len(), 1);
+        assert_eq!(from_c.layers[0].bindings[0], doc.layers[0].bindings[0]);
+        assert_eq!(from_c.layers[0].bindings[1], doc.layers[0].bindings[1]);
+        assert_eq!(from_c.layers[0].bindings[2], doc.layers[0].bindings[2]);
+
+        let zmk_code = export_zmk_keymap(&doc);
+        let ImportOutcome::Keymap(from_zmk, _) =
+            import_auto("sofle.keymap", &zmk_code, &board).unwrap()
+        else {
+            panic!("expected ZMK");
+        };
+        assert_eq!(from_zmk.hold_taps.len(), 1);
+        assert_eq!(from_zmk.hold_taps[0].tapping_term_ms, 210);
+        assert_eq!(from_zmk.layers[0].bindings[14], doc.layers[0].bindings[14]);
+        assert_eq!(from_zmk.layers[0].bindings[3], doc.layers[0].bindings[3]);
+        assert_eq!(from_zmk.layers[0].bindings[5], doc.layers[0].bindings[5]);
+        assert_eq!(from_zmk.layers[0].encoders[0], doc.layers[0].encoders[0]);
+        assert_eq!(from_zmk.overrides.len(), 1);
+        assert_eq!(from_zmk.conditional_layers.len(), 1);
+        assert_eq!(from_zmk.tap_dances.len(), 1);
+        assert_eq!(from_zmk.macros.len(), 1);
     }
 }

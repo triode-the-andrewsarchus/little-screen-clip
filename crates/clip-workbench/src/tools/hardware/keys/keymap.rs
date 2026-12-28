@@ -1282,6 +1282,76 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         category: KeyCategory::System,
     },
     KeycodeSpec {
+        qmk: "QK_LLCK",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "LLck",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "SH_TOGG",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "SwapH",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "SH_MON",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "SHon",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_TOG",
+        zmk: "RGB_TOG",
+        os_code: "",
+        short_label: "RGB",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_MOD",
+        zmk: "RGB_EFF",
+        os_code: "",
+        short_label: "RGB+",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_HUI",
+        zmk: "RGB_HUI",
+        os_code: "",
+        short_label: "Hue+",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_VAI",
+        zmk: "RGB_BRI",
+        os_code: "",
+        short_label: "Val+",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_VAD",
+        zmk: "RGB_BRD",
+        os_code: "",
+        short_label: "Val−",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "BL_TOGG",
+        zmk: "BL_TOG",
+        os_code: "",
+        short_label: "BL",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "STUDIO_UNLOCK",
+        zmk: "STUDIO_UNLOCK",
+        os_code: "",
+        short_label: "Studio",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
         qmk: "EE_CLR",
         zmk: "BT_CLR",
         os_code: "",
@@ -1367,6 +1437,12 @@ pub(in crate::tools::hardware::keys) fn normalize_qmk_alias(tok: &str) -> &str {
         "KC_WH_D" => "MS_WHLD",
         "KC_WH_L" => "MS_WHLL",
         "KC_WH_R" => "MS_WHLR",
+        "RM_TOGG" => "RGB_TOG",
+        "RM_NEXT" => "RGB_MOD",
+        "RM_HUEU" => "RGB_HUI",
+        "RM_VALU" => "RGB_VAI",
+        "RM_VALD" => "RGB_VAD",
+        "QK_STUDIO_UNLOCK" => "STUDIO_UNLOCK",
         "RESET" => "QK_BOOT",
         other => other,
     }
@@ -1613,22 +1689,34 @@ pub(in crate::tools::hardware::keys) enum Binding {
     ToggleLayer(u8),
     ToLayer(u8),
     StickyLayer(u8),
+    LayerMod {
+        layer: u8,
+        modifier: String,
+    },
+    TapToggleLayer(u8),
+    DefaultLayer(u8),
     LayerTap {
         layer: u8,
         tap: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<String>,
     },
     ModTap {
         modifier: String,
         tap: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<String>,
     },
     Modified {
         modifier: String,
         key: String,
     },
     StickyMod(String),
+    KeyToggle(String),
     SpaceCadet(SpaceCadetKind),
     GraveEsc,
     TapDance(String),
+    Macro(String),
     Raw {
         qmk: String,
         zmk: String,
@@ -1643,6 +1731,22 @@ impl Default for Binding {
 }
 
 impl Binding {
+    pub fn layer_tap(layer: u8, tap: impl Into<String>) -> Self {
+        Self::LayerTap {
+            layer,
+            tap: tap.into(),
+            behavior: None,
+        }
+    }
+
+    pub fn mod_tap(modifier: impl Into<String>, tap: impl Into<String>) -> Self {
+        Self::ModTap {
+            modifier: modifier.into(),
+            tap: tap.into(),
+            behavior: None,
+        }
+    }
+
     pub fn to_qmk(&self) -> String {
         match self {
             Self::Key(k) => normalize_qmk_alias(k).to_owned(),
@@ -1652,10 +1756,15 @@ impl Binding {
             Self::ToggleLayer(l) => format!("TG({l})"),
             Self::ToLayer(l) => format!("TO({l})"),
             Self::StickyLayer(l) => format!("OSL({l})"),
-            Self::LayerTap { layer, tap } => {
+            Self::LayerMod { layer, modifier } => {
+                format!("LM({layer}, {})", qmk_mod_to_mod_flag(modifier))
+            }
+            Self::TapToggleLayer(l) => format!("TT({l})"),
+            Self::DefaultLayer(l) => format!("DF({l})"),
+            Self::LayerTap { layer, tap, .. } => {
                 format!("LT({layer}, {})", normalize_qmk_alias(tap))
             }
-            Self::ModTap { modifier, tap } => {
+            Self::ModTap { modifier, tap, .. } => {
                 let norm_tap = normalize_qmk_alias(tap);
                 match modifier.to_ascii_uppercase().as_str() {
                     "LCS" => format!("C_S_T({norm_tap})"),
@@ -1677,9 +1786,17 @@ impl Binding {
                 )
             }
             Self::StickyMod(m) => format!("OSM({})", qmk_mod_to_mod_flag(m)),
+            Self::KeyToggle(k) => format!("QK_LOCK /* {} */", normalize_qmk_alias(k)),
             Self::SpaceCadet(sc) => sc.qmk().into(),
             Self::GraveEsc => "QK_GESC".into(),
             Self::TapDance(name) => format!("TD({name})"),
+            Self::Macro(name) => {
+                if name.starts_with('M') && name[1..].chars().all(|c| c.is_ascii_digit()) {
+                    name.clone()
+                } else {
+                    format!("MC_{}", name.to_ascii_uppercase())
+                }
+            }
             Self::Raw { qmk, .. } => qmk.clone(),
         }
     }
@@ -1693,6 +1810,12 @@ impl Binding {
                     "QK_RBT" => "&sys_reset".into(),
                     "CW_TOGG" => "&caps_word".into(),
                     "QK_REP" => "&key_repeat".into(),
+                    "STUDIO_UNLOCK" => "&studio_unlock".into(),
+                    "RGB_TOG" | "RGB_MOD" | "RGB_HUI" | "RGB_VAI" | "RGB_VAD" => {
+                        let z = qmk_to_spec(norm).map_or("RGB_TOG", |s| s.zmk);
+                        format!("&rgb_ug {z}")
+                    }
+                    "BL_TOGG" => "&bl BL_TOG".into(),
                     "EE_CLR" => "&bt BT_CLR".into(),
                     "MS_BTN1" | "MS_BTN2" | "MS_BTN3" => {
                         let z = qmk_to_spec(norm).map_or("LCLK", |s| s.zmk);
@@ -1717,26 +1840,43 @@ impl Binding {
             }
             Self::Trans => "&trans".into(),
             Self::None => "&none".into(),
-            Self::MomentaryLayer(l) => format!("&mo {l}"),
-            Self::ToggleLayer(l) => format!("&tog {l}"),
-            Self::ToLayer(l) => format!("&to {l}"),
-            Self::StickyLayer(l) => format!("&sl {l}"),
-            Self::LayerTap { layer, tap } => {
-                let z = qmk_to_spec(tap).map_or(tap.as_str(), |s| s.zmk);
-                format!("&lt {layer} {z}")
+            Self::MomentaryLayer(l) | Self::LayerMod { layer: l, .. } | Self::TapToggleLayer(l) => {
+                format!("&mo {l}")
             }
-            Self::ModTap { modifier, tap } => {
+            Self::ToggleLayer(l) => format!("&tog {l}"),
+            Self::ToLayer(l) | Self::DefaultLayer(l) => format!("&to {l}"),
+            Self::StickyLayer(l) => format!("&sl {l}"),
+            Self::LayerTap {
+                layer,
+                tap,
+                behavior,
+            } => {
                 let z = qmk_to_spec(tap).map_or(tap.as_str(), |s| s.zmk);
-                format!("&mt {} {z}", qmk_mod_to_zmk(modifier))
+                let op = behavior.as_deref().unwrap_or("lt");
+                format!("&{op} {layer} {z}")
+            }
+            Self::ModTap {
+                modifier,
+                tap,
+                behavior,
+            } => {
+                let z = qmk_to_spec(tap).map_or(tap.as_str(), |s| s.zmk);
+                let op = behavior.as_deref().unwrap_or("mt");
+                format!("&{op} {} {z}", qmk_mod_to_zmk(modifier))
             }
             Self::Modified { modifier, key } => {
                 let z = qmk_to_spec(key).map_or(key.as_str(), |s| s.zmk);
                 format!("&kp {}", wrap_zmk_mods(modifier, z))
             }
             Self::StickyMod(m) => format!("&sk {}", qmk_mod_to_zmk(m)),
+            Self::KeyToggle(k) => {
+                let z = qmk_to_spec(k).map_or(k.as_str(), |s| s.zmk);
+                format!("&kt {z}")
+            }
             Self::SpaceCadet(sc) => sc.zmk().into(),
             Self::GraveEsc => "&gresc".into(),
             Self::TapDance(name) => format!("&td_{}", name.to_ascii_lowercase()),
+            Self::Macro(name) => format!("&{}", name.to_ascii_lowercase()),
             Self::Raw { zmk, .. } => zmk.clone(),
         }
     }
@@ -1746,9 +1886,8 @@ impl Binding {
             Self::Key(k)
             | Self::LayerTap { tap: k, .. }
             | Self::ModTap { tap: k, .. }
-            | Self::Modified { key: k, .. } => {
-                qmk_to_spec(k).map(|s| s.os_code).filter(|s| !s.is_empty())
-            }
+            | Self::Modified { key: k, .. }
+            | Self::KeyToggle(k) => qmk_to_spec(k).map(|s| s.os_code).filter(|s| !s.is_empty()),
             Self::SpaceCadet(sc) => Some(sc.tap_os_code()),
             Self::GraveEsc => Some("Escape"),
             Self::StickyMod(m) => mod_os_codes(m).first().copied(),
@@ -1805,11 +1944,17 @@ impl Binding {
             Self::ToggleLayer(l) => (format!("TG {l}"), None),
             Self::ToLayer(l) => (format!("TO {l}"), None),
             Self::StickyLayer(l) => (format!("SL {l}"), None),
-            Self::LayerTap { layer, tap } => {
+            Self::LayerMod { layer, modifier } => (
+                format!("LM {layer}"),
+                Some(mod_short_label(modifier).to_owned()),
+            ),
+            Self::TapToggleLayer(l) => (format!("TT {l}"), None),
+            Self::DefaultLayer(l) => (format!("DF {l}"), None),
+            Self::LayerTap { layer, tap, .. } => {
                 let (p, _) = Self::Key(tap.clone()).short_labels(os_layout);
                 (p, Some(format!("L{layer}")))
             }
-            Self::ModTap { modifier, tap } => {
+            Self::ModTap { modifier, tap, .. } => {
                 let (p, _) = Self::Key(tap.clone()).short_labels(os_layout);
                 (p, Some(mod_short_label(modifier).to_owned()))
             }
@@ -1818,12 +1963,17 @@ impl Binding {
                 (p, Some(mod_short_label(modifier).to_owned()))
             }
             Self::StickyMod(m) => (format!("SK {}", mod_short_label(m)), None),
+            Self::KeyToggle(k) => {
+                let (p, _) = Self::Key(k.clone()).short_labels(os_layout);
+                (p, Some("Tog".into()))
+            }
             Self::SpaceCadet(sc) => (
                 sc.tap_label().into(),
                 Some(mod_short_label(sc.hold_mod()).to_owned()),
             ),
-            Self::GraveEsc => ("Esc".into(), Some("`~".into())),
+            Self::GraveEsc => ("Esc".into(), None),
             Self::TapDance(name) => (name.clone(), Some("TD".into())),
+            Self::Macro(name) => (name.clone(), Some("Mac".into())),
             Self::Raw { label, qmk, zmk } => {
                 let s = if !label.is_empty() {
                     label.clone()
@@ -1846,10 +1996,124 @@ pub(in crate::tools::hardware::keys) struct CustomAssign {
     pub label: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct EncoderBinding {
+    pub cw: Binding,
+    pub ccw: Binding,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) enum HoldTapFlavor {
+    #[default]
+    Balanced,
+    TapPreferred,
+    HoldPreferred,
+    TapUnlessInterrupted,
+}
+
+impl HoldTapFlavor {
+    pub const ALL: &[Self] = &[
+        Self::Balanced,
+        Self::TapPreferred,
+        Self::HoldPreferred,
+        Self::TapUnlessInterrupted,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::TapPreferred => "tap-preferred",
+            Self::HoldPreferred => "hold-preferred",
+            Self::TapUnlessInterrupted => "tap-unless-interrupted",
+        }
+    }
+
+    pub fn from_zmk(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "tap-preferred" => Self::TapPreferred,
+            "hold-preferred" => Self::HoldPreferred,
+            "tap-unless-interrupted" => Self::TapUnlessInterrupted,
+            _ => Self::Balanced,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct HoldTapBehavior {
+    pub name: String,
+    #[serde(default)]
+    pub flavor: HoldTapFlavor,
+    #[serde(default = "default_tap_term")]
+    pub tapping_term_ms: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_tap_ms: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_prior_idle_ms: Option<u16>,
+}
+
+fn default_tap_term() -> u16 {
+    200
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct KeyOverride {
+    pub name: String,
+    pub trigger_mod: String,
+    pub trigger_key: String,
+    pub replacement: Binding,
+    #[serde(default)]
+    pub layers: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct ConditionalLayer {
+    pub name: String,
+    pub if_layers: Vec<u8>,
+    pub then_layer: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct TapDanceDef {
+    pub name: String,
+    pub on_tap: Binding,
+    #[serde(default)]
+    pub on_hold: Binding,
+    #[serde(default)]
+    pub on_double_tap: Binding,
+    #[serde(default)]
+    pub on_tap_hold: Binding,
+    #[serde(default = "default_tap_term")]
+    pub tapping_term_ms: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) enum MacroStep {
+    Text(String),
+    Tap(String),
+    Down(String),
+    Up(String),
+    DelayMs(u16),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct MacroDef {
+    pub name: String,
+    pub steps: Vec<MacroStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tools::hardware::keys) struct KeyLegends {
+    pub primary: String,
+    pub hold: Option<String>,
+    pub top_right: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) struct Layer {
     pub name: String,
     pub bindings: Vec<Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encoders: Vec<EncoderBinding>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1878,6 +2142,16 @@ pub(in crate::tools::hardware::keys) struct KeymapDoc {
     pub custom_assigns: BTreeMap<usize, CustomAssign>,
     #[serde(default)]
     pub combos: Vec<Combo>,
+    #[serde(default)]
+    pub hold_taps: Vec<HoldTapBehavior>,
+    #[serde(default)]
+    pub overrides: Vec<KeyOverride>,
+    #[serde(default)]
+    pub conditional_layers: Vec<ConditionalLayer>,
+    #[serde(default)]
+    pub tap_dances: Vec<TapDanceDef>,
+    #[serde(default)]
+    pub macros: Vec<MacroDef>,
     pub preferred_dialect: Dialect,
 }
 
@@ -1894,9 +2168,20 @@ impl KeymapDoc {
                 }
             })
             .collect::<Vec<_>>();
+        let enc_count = board.encoder_indices().len();
+        let mut base_encoders = vec![EncoderBinding::default(); enc_count];
+        if let Some(first) = base_encoders.get_mut(0) {
+            first.cw = Binding::Key("KC_VOLU".into());
+            first.ccw = Binding::Key("KC_VOLD".into());
+        }
+        if let Some(second) = base_encoders.get_mut(1) {
+            second.cw = Binding::Key("KC_PGDN".into());
+            second.ccw = Binding::Key("KC_PGUP".into());
+        }
         let mut layers = vec![Layer {
             name: "Base".into(),
             bindings: base_bindings,
+            encoders: base_encoders,
         }];
         if board.keys.len() < 70 {
             let fn_bindings = board
@@ -1907,6 +2192,7 @@ impl KeymapDoc {
             layers.push(Layer {
                 name: "Lower / Fn".into(),
                 bindings: fn_bindings,
+                encoders: vec![EncoderBinding::default(); enc_count],
             });
         }
         Self {
@@ -1915,17 +2201,28 @@ impl KeymapDoc {
             layers,
             custom_assigns: BTreeMap::new(),
             combos: Vec::new(),
+            hold_taps: Vec::new(),
+            overrides: Vec::new(),
+            conditional_layers: Vec::new(),
+            tap_dances: Vec::new(),
+            macros: Vec::new(),
             preferred_dialect: Dialect::Qmk,
         }
     }
 
     pub fn resize_layers_to_board(&mut self) {
         let count = self.board.keys.len();
+        let enc_count = self.board.encoder_indices().len();
         for layer in &mut self.layers {
             if layer.bindings.len() < count {
                 layer.bindings.resize(count, Binding::Trans);
             } else if layer.bindings.len() > count {
                 layer.bindings.truncate(count);
+            }
+            if layer.encoders.len() < enc_count {
+                layer.encoders.resize(enc_count, EncoderBinding::default());
+            } else if layer.encoders.len() > enc_count {
+                layer.encoders.truncate(enc_count);
             }
         }
         for combo in &mut self.combos {
@@ -1934,6 +2231,41 @@ impl KeymapDoc {
         if self.layers.is_empty() {
             *self = Self::default_for(self.board.clone());
         }
+    }
+
+    pub fn resolve_effective_layer(
+        &self,
+        base_layer: usize,
+        held_layers: &std::collections::BTreeSet<u8>,
+        toggled_layers: &std::collections::BTreeSet<u8>,
+    ) -> (usize, Option<String>) {
+        let mut active = std::collections::BTreeSet::new();
+        active.insert(base_layer as u8);
+        active.extend(held_layers.iter().copied());
+        active.extend(toggled_layers.iter().copied());
+        let mut via: Option<String> = None;
+        for cond in &self.conditional_layers {
+            if !cond.if_layers.is_empty()
+                && cond.if_layers.iter().all(|l| active.contains(l))
+                && (cond.then_layer as usize) < self.layers.len()
+            {
+                active.insert(cond.then_layer);
+                let parts = cond
+                    .if_layers
+                    .iter()
+                    .map(|l| format!("L{l}"))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                via = Some(format!("{parts} → L{}", cond.then_layer));
+            }
+        }
+        let highest = active
+            .into_iter()
+            .map(usize::from)
+            .filter(|&l| l < self.layers.len())
+            .max()
+            .unwrap_or(0);
+        (highest, via)
     }
 
     pub fn binding_at(&self, layer: usize, index: usize) -> &Binding {
@@ -2005,7 +2337,7 @@ impl KeymapDoc {
                     hit_count: tap_hits + hold_hits,
                 }
             }
-            Binding::ModTap { modifier, tap } => {
+            Binding::ModTap { modifier, tap, .. } => {
                 let tap_code = qmk_to_spec(tap)
                     .map(|s| s.os_code)
                     .filter(|s| !s.is_empty());
@@ -2088,13 +2420,37 @@ impl KeymapDoc {
         (all_keys_held || out_held, out_hits)
     }
 
-    pub fn legends(
-        &self,
-        layer: usize,
-        index: usize,
-        os_layout: LayoutId,
-    ) -> (String, Option<String>) {
+    pub fn three_legends(&self, layer: usize, index: usize, os_layout: LayoutId) -> KeyLegends {
         let b = self.binding_at(layer, index);
+        let eff = self.effective_binding(layer, index);
+        let top_right = match eff {
+            Binding::GraveEsc => Some("`~".into()),
+            Binding::TapDance(td_name) => self
+                .tap_dances
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(td_name))
+                .filter(|d| !matches!(d.on_double_tap, Binding::None | Binding::Trans))
+                .map(|d| format!("2×{}", d.on_double_tap.short_labels(os_layout).0)),
+            Binding::Key(k) => {
+                let norm = normalize_qmk_alias(k);
+                self.overrides
+                    .iter()
+                    .find(|ov| {
+                        normalize_qmk_alias(&ov.trigger_key).eq_ignore_ascii_case(norm)
+                            && (ov.layers.is_empty() || ov.layers.contains(&(layer as u8)))
+                    })
+                    .map(|ov| {
+                        let sym = if ov.trigger_mod.contains("SFT") {
+                            "⇧"
+                        } else {
+                            mod_short_label(&ov.trigger_mod)
+                        };
+                        format!("{sym}{}", ov.replacement.short_labels(os_layout).0)
+                    })
+            }
+            _ => None,
+        };
+
         if matches!(b, Binding::Trans) && layer > 0 {
             let base = self.binding_at(0, index);
             if !matches!(base, Binding::Trans) {
@@ -2105,21 +2461,57 @@ impl KeymapDoc {
                     .and_then(|c| c.label.as_ref())
                     && !custom.is_empty()
                 {
-                    return (custom.clone(), Some("▽".into()));
+                    return KeyLegends {
+                        primary: custom.clone(),
+                        hold: Some("▽".into()),
+                        top_right,
+                    };
                 }
-                return (p, sub.or_else(|| Some("▽".into())));
+                return KeyLegends {
+                    primary: p,
+                    hold: sub.or_else(|| Some("▽".into())),
+                    top_right,
+                };
             }
         }
-        let (primary, sub) = b.short_labels(os_layout);
+
+        let (primary, mut hold) = b.short_labels(os_layout);
+        if let Binding::TapDance(td_name) = b
+            && let Some(def) = self
+                .tap_dances
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(td_name))
+            && !matches!(def.on_hold, Binding::None | Binding::Trans)
+        {
+            hold = Some(def.on_hold.short_labels(os_layout).0);
+        }
         if let Some(custom) = self
             .custom_assigns
             .get(&index)
             .and_then(|c| c.label.as_ref())
             && !custom.is_empty()
         {
-            return (custom.clone(), sub);
+            return KeyLegends {
+                primary: custom.clone(),
+                hold,
+                top_right,
+            };
         }
-        (primary, sub)
+        KeyLegends {
+            primary,
+            hold,
+            top_right,
+        }
+    }
+
+    pub fn legends(
+        &self,
+        layer: usize,
+        index: usize,
+        os_layout: LayoutId,
+    ) -> (String, Option<String>) {
+        let kl = self.three_legends(layer, index, os_layout);
+        (kl.primary, kl.hold)
     }
 }
 
@@ -2153,7 +2545,43 @@ fn default_fn_binding(k: &KeyGeom) -> Binding {
     }
 }
 
-type Snapshot = (Vec<Layer>, BTreeMap<usize, CustomAssign>, Vec<Combo>);
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    layers: Vec<Layer>,
+    custom_assigns: BTreeMap<usize, CustomAssign>,
+    combos: Vec<Combo>,
+    hold_taps: Vec<HoldTapBehavior>,
+    overrides: Vec<KeyOverride>,
+    conditional_layers: Vec<ConditionalLayer>,
+    tap_dances: Vec<TapDanceDef>,
+    macros: Vec<MacroDef>,
+}
+
+impl Snapshot {
+    fn capture(doc: &KeymapDoc) -> Self {
+        Self {
+            layers: doc.layers.clone(),
+            custom_assigns: doc.custom_assigns.clone(),
+            combos: doc.combos.clone(),
+            hold_taps: doc.hold_taps.clone(),
+            overrides: doc.overrides.clone(),
+            conditional_layers: doc.conditional_layers.clone(),
+            tap_dances: doc.tap_dances.clone(),
+            macros: doc.macros.clone(),
+        }
+    }
+
+    fn apply(self, doc: &mut KeymapDoc) {
+        doc.layers = self.layers;
+        doc.custom_assigns = self.custom_assigns;
+        doc.combos = self.combos;
+        doc.hold_taps = self.hold_taps;
+        doc.overrides = self.overrides;
+        doc.conditional_layers = self.conditional_layers;
+        doc.tap_dances = self.tap_dances;
+        doc.macros = self.macros;
+    }
+}
 
 #[derive(Default)]
 pub(in crate::tools::hardware::keys) struct History {
@@ -2163,11 +2591,7 @@ pub(in crate::tools::hardware::keys) struct History {
 
 impl History {
     pub fn push(&mut self, doc: &KeymapDoc) {
-        let snap = (
-            doc.layers.clone(),
-            doc.custom_assigns.clone(),
-            doc.combos.clone(),
-        );
+        let snap = Snapshot::capture(doc);
         if self.past.last() == Some(&snap) {
             return;
         }
@@ -2182,14 +2606,8 @@ impl History {
         let Some(prev) = self.past.pop() else {
             return false;
         };
-        self.future.push((
-            doc.layers.clone(),
-            doc.custom_assigns.clone(),
-            doc.combos.clone(),
-        ));
-        doc.layers = prev.0;
-        doc.custom_assigns = prev.1;
-        doc.combos = prev.2;
+        self.future.push(Snapshot::capture(doc));
+        prev.apply(doc);
         true
     }
 
@@ -2197,14 +2615,8 @@ impl History {
         let Some(next) = self.future.pop() else {
             return false;
         };
-        self.past.push((
-            doc.layers.clone(),
-            doc.custom_assigns.clone(),
-            doc.combos.clone(),
-        ));
-        doc.layers = next.0;
-        doc.custom_assigns = next.1;
-        doc.combos = next.2;
+        self.past.push(Snapshot::capture(doc));
+        next.apply(doc);
         true
     }
 
@@ -2261,10 +2673,7 @@ mod tests {
         let mut hist = History::default();
         assert_eq!(doc.effective_os_code(1, 0).as_deref(), Some("Tab"));
         hist.push(&doc);
-        doc.layers[0].bindings[0] = Binding::ModTap {
-            modifier: "LCTL".into(),
-            tap: "KC_ESC".into(),
-        };
+        doc.layers[0].bindings[0] = Binding::mod_tap("LCTL", "KC_ESC");
         assert_eq!(doc.effective_os_code(0, 0).as_deref(), Some("Escape"));
         assert_eq!(
             doc.legends(0, 0, LayoutId::QwertyUs),

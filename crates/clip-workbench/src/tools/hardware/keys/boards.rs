@@ -464,6 +464,14 @@ impl BoardDef {
     pub fn height_units(&self) -> f32 {
         (self.bounds[3] - self.bounds[1]).max(1.0)
     }
+
+    pub fn encoder_indices(&self) -> Vec<usize> {
+        self.keys
+            .iter()
+            .filter(|k| k.encoder)
+            .map(|k| k.index)
+            .collect()
+    }
 }
 
 fn spec_to_qmk(code: &str) -> &'static str {
