@@ -449,11 +449,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                     let deg = self.atom("180");
                     return Some(self.node("/", vec![num, deg]));
                 }
-                if self.is_transpose_script() {
+                if self.is_top_transpose_script()
+                    || (self.is_t_transpose_script()
+                        && (self.is_matrix_like(&base)
+                            || base.0 == "list"
+                            || (!is_plain_scalar_ast(&base) && !self.known_vars.contains_key("T"))))
+                {
                     self.consume_transpose_script();
                     return Some(self.node("transpose", vec![base]));
                 }
-                let is_matrix = is_matrix_ast(&base);
+                let is_matrix = self.is_matrix_like(&base);
                 let exp = self.parse_script_expr("Expected exponent after '^'")?;
                 if is_matrix && is_minus_one(&exp) {
                     return Some(self.node("inverse", vec![base]));
@@ -511,19 +516,53 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    fn is_transpose_script(&self) -> bool {
+    fn is_known_matrix_var(&self, name: &str) -> bool {
+        let Some(src) = self.known_vars.get(name) else {
+            return false;
+        };
+        let t = src.trim_start();
+        [
+            "matrix(",
+            "transpose(",
+            "inverse(",
+            "direct_sum(",
+            "tensor_product(",
+            "indexed_direct_sum(",
+            "indexed_tensor_product(",
+            "[",
+        ]
+        .iter()
+        .any(|prefix| t.starts_with(prefix))
+    }
+
+    pub(super) fn is_matrix_like(&self, e: &Expr) -> bool {
+        is_matrix_ast(e) || (e.1.is_empty() && self.is_known_matrix_var(&e.0))
+    }
+
+    fn is_top_transpose_script(&self) -> bool {
         match self.peek().map(|t| &t.kind) {
-            Some(TokenKind::Ident(s)) if s == "T" => true,
             Some(TokenKind::Command(c)) if c == "top" => true,
-            Some(TokenKind::Text { body, .. }) if body.trim() == "T" => true,
             Some(TokenKind::LBrace) => {
-                let is_t = match self.peek_at(1).map(|t| &t.kind) {
-                    Some(TokenKind::Ident(s)) if s == "T" => true,
-                    Some(TokenKind::Command(c)) if c == "top" => true,
-                    Some(TokenKind::Text { body, .. }) if body.trim() == "T" => true,
-                    _ => false,
-                };
-                is_t && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::RBrace))
+                matches!(
+                    self.peek_at(1).map(|t| &t.kind),
+                    Some(TokenKind::Command(c)) if c == "top"
+                ) && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::RBrace))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_t_transpose_script(&self) -> bool {
+        let is_t = |kind: &TokenKind| match kind {
+            TokenKind::Ident(s) => s == "T",
+            TokenKind::Text { body, .. } => body.trim() == "T",
+            _ => false,
+        };
+        match self.peek().map(|t| &t.kind) {
+            Some(k) if is_t(k) => true,
+            Some(TokenKind::LBrace) => {
+                self.peek_at(1).is_some_and(|t| is_t(&t.kind))
+                    && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::RBrace))
             }
             _ => false,
         }

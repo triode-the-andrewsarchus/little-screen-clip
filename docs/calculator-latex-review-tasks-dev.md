@@ -54,7 +54,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 14 — Fix `#row` / `ans` round-tripping for LaTeX-generated ASTs**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs) and [crates/clip-workbench/src/tools/calculator/math.pest](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/math.pest): Serialize empty sets (`set()`), empty lists (`[]`), and one-sided limit directions cleanly so `expression::parse` can round-trip them (and avoid hitting low operator/paren limits on expanded references).
 
-- [ ] **Task 15 — Fix LaTeX transpose & bound-matrix inverse handling**
+- [x] **Task 15 — Fix LaTeX transpose & bound-matrix inverse handling**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Guard `^T` / `^\top` against turning scalar powers like `e^T` or `2^T` into `transpose(...)`, and support `A^{-1}` when `A` is a previously bound matrix variable.
 
 - [ ] **Task 16 — Clean up minor engine inconsistencies in Woxi and Sage**

@@ -312,3 +312,31 @@ fn sized_delimiters_gamma_contour_var_and_trailing_backslash_cases() {
     assert_eq!(shadow_mem.source(), "((1+sum(i,i,1,3))+(2+sum(i,i,1,3)))");
     assert!((check::value(&shadow_mem, "", 0.0).unwrap() - 15.0).abs() < 1e-12);
 }
+
+#[test]
+fn transpose_guards_scalar_powers_and_recognizes_bound_matrix_inverse() {
+    let mut scope = Scope::default();
+    let mat = compile(r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}", &scope).unwrap();
+    assert_eq!(
+        compile(r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}^\top", &scope)
+            .unwrap()
+            .expr
+            .0,
+        "transpose"
+    );
+
+    scope.vars.insert("A".into(), mat.expr.source());
+    scope.vars.insert("T".into(), "3".into());
+
+    let inv = compile("A^{-1}", &scope).unwrap();
+    assert_eq!(inv.expr.0, "inverse");
+
+    let tr = compile("A^T", &scope).unwrap();
+    assert_eq!(tr.expr.0, "transpose");
+
+    let exp_t = compile("e^T", &scope).unwrap();
+    assert_eq!(exp_t.expr.source(), "(e^3)");
+
+    let two_t = compile("2^T", &scope).unwrap();
+    assert_eq!(two_t.expr.source(), "(2^3)");
+}
