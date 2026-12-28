@@ -31,7 +31,8 @@ pub(super) struct Input {
     pub rename_focus: bool,
     pub remove: bool,
     pub changed: Option<(usize, usize, Port)>,
-    handle: Option<usize>,
+    pub handle: Option<usize>,
+    pub drop_at: Option<Pos2>,
     drag: Option<Port>,
     unavailable: bool,
 }
@@ -53,6 +54,10 @@ struct Target<'a> {
 }
 
 impl Graph {
+    pub(in crate::text_editor::builder) fn owns_escape(&self) -> bool {
+        self.board.connect.is_some() || self.native.changed.is_some()
+    }
+
     pub(super) fn native_modes(
         &mut self,
         ui: &mut Ui,
@@ -248,6 +253,9 @@ impl Graph {
         if self.regions.is_some() {
             return self.block_handles(sheet, edge, path);
         }
+        if self.format == Format::Graphviz {
+            return self.dot_handles(sheet, edge, path);
+        }
         if self.format != Format::D2 {
             return None;
         }
@@ -261,6 +269,24 @@ impl Graph {
             edge,
             ends,
             enabled: self.editable_ends(edge),
+        })
+    }
+
+    fn dot_handles(&self, sheet: &Artwork<'_>, edge: usize, trace: &Trace) -> Option<Handles> {
+        let enabled = self.board.editable_ends;
+        if !enabled.contains(&true) {
+            return None;
+        }
+        let link = &self.links[edge];
+        // Graphviz may route a backward link in either stroke order.
+        // A self-loop has no distinct centers, so keep SVG order.
+        let start = sheet.target(Some(Pick::from(link.from)))?;
+        let first = (link.from != link.to).then(|| sheet.map * start.bounds.center());
+        let ends = Trace::connection_handles([trace], |p| sheet.map * p, first)?;
+        Some(Handles {
+            edge,
+            ends,
+            enabled,
         })
     }
 
@@ -304,6 +330,7 @@ impl Graph {
             None => return false,
             Some(HandleGesture::Released(side)) => {
                 self.native.changed = sheet.regular(hover).map(|to| (handles.edge, side, to));
+                self.native.drop_at = drawing::drag_position(ui, response);
             }
             Some(HandleGesture::Active) => {}
         }
