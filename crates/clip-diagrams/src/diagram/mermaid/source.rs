@@ -1,5 +1,6 @@
 //! Typed, layout-free Mermaid facts for background source indexing.
 //! Rendering and resource resolution stay in the disposable diagram worker.
+pub use super::gantt::gantt_lines;
 pub use merman::model::{SemanticDiagramModel as Model, families};
 use merman::{OperationControl, SemanticParser};
 use std::time::Duration;

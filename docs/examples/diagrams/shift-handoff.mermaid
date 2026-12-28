@@ -1,0 +1,9 @@
+gantt
+    title Shift handoff
+    dateFormat YYYY-MM-DD HH:mm
+    axisFormat %H:%M
+    section Evening shift
+    Stage equipment :stage, 2026-04-08 18:00, 1h
+    Warmup          :warm, after stage, 90m
+    Calibration     :test, after warm, 2h
+    Signoff         :milestone, gate, after test, 0h

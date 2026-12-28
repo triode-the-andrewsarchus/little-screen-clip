@@ -1,125 +1,88 @@
-//! Pointer editing uses the same day scale and bar rectangles as painting.
-//! Mutate the document once, on release. Linked starts stay pinned.
+//! Hit testing, navigation and single-commit gestures for the planning grid.
 use super::*;
 use clip_ui::ui_appearance::WorkbenchColors;
-use egui::{CursorIcon, Pos2, Response, Shape};
+use egui::{CursorIcon, Key, Pos2, Response, Shape};
+mod forecast;
+mod grid;
 mod paint;
+use forecast::{Forecast, Proposal};
+use grid::{Band, Sheet};
 
-const HEADER: f32 = 50.;
-const ROW: f32 = 54.;
-const SECTION: f32 = 27.;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Drag {
-    Shift(usize),
-    End(usize),
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    Time(usize, Edge),
     Link(usize),
     Draw(i64),
+    Reorder(usize),
+}
+impl Drag {
+    fn cursor(self) -> CursorIcon {
+        match self {
+            Self::Time(_, Edge::Move) => CursorIcon::Grab,
+            Self::Time(..) => CursorIcon::ResizeHorizontal,
+            Self::Link(_) | Self::Draw(_) => CursorIcon::Crosshair,
+            Self::Reorder(_) => CursorIcon::ResizeVertical,
+        }
+    }
 }
 
-struct Band {
-    bounds: Rect,
-    section: Option<Rect>,
-    bar: Rect,
-    pin: Pos2,
-}
-struct Sheet {
-    rect: Rect,
-    origin: f32,
-    step: f32,
-    rows: Vec<Band>,
-    draw: Rect,
+pub(super) struct Gesture {
+    drag: Drag,
+    origin: i64,
+    forecast: Forecast,
+    draw: Option<(Stamp, i64)>,
+    point: Pos2,
+    drop_line: Option<f32>,
 }
 
-impl Sheet {
-    fn layout(ui: &mut Ui, schedule: &Schedule, zoom: i8) -> (Self, Response) {
-        let width = ui.available_width().max(208.);
-        let names = (width * 0.26).clamp(90., 175.);
-        let total = (schedule.last - schedule.first).num_days().max(5) as f32 + 2.;
-        let step = ((width - names - 28.) / total * 1.6f32.powi(zoom.into())).clamp(0.01, 88.);
-        let mut h = HEADER;
-        let origin = names + 14.;
-        let mut group = None;
-        let mut rows = Vec::new();
-        let size = width.max(origin + total * step + 13.);
-        for job in &schedule.jobs {
-            let section = if group != job.task.section_index {
-                group = job.task.section_index;
-                let rect = Rect::from_min_size(pos2(0., h), vec2(size, SECTION));
-                h += SECTION;
-                Some(rect)
-            } else {
-                None
-            };
-            let bounds = Rect::from_min_size(pos2(0., h), vec2(size, ROW));
-            let x = origin + (job.start - schedule.first).num_days() as f32 * step;
-            let end = origin + (job.visible_end - schedule.first).num_days() as f32 * step;
-            let mut bar = Rect::from_center_size(
-                pos2((x + end) * 0.5, bounds.center().y),
-                vec2((end - x).max(12.), 26.),
-            );
-            if job.task.milestone {
-                bar = Rect::from_center_size(bar.center(), Vec2::splat(23.));
+impl Gesture {
+    fn proposal(&mut self, chart: &Schedule, sheet: &Sheet) -> Option<Proposal> {
+        let pt = self.point;
+        self.drop_line = None;
+        match self.drag {
+            Drag::Time(i, edge) => {
+                let delta = sheet.delta(chart, i, edge, sheet.time(pt.x) - self.origin);
+                (delta != 0).then_some(Proposal::Time(i, edge, delta))
             }
-            let pin = bar.right_center() + vec2(13., 0.);
-            rows.push(Band {
-                bounds,
-                section,
-                bar,
-                pin,
-            });
-            h += ROW;
+            Drag::Link(i) => Some(Proposal::Link(i, sheet.row(pt)?)),
+            Drag::Draw(start) => {
+                self.draw = sheet.creation(chart, start, pt.x);
+                None
+            }
+            Drag::Reorder(i) => {
+                let k = sheet.row(pt)?;
+                if i == k {
+                    return None;
+                }
+                let target = &sheet.rows[k];
+                let before = pt.y < target.bounds.center().y;
+                self.drop_line = Some(if before {
+                    target.bounds.top()
+                } else {
+                    target.bounds.bottom()
+                });
+                let line = &chart.jobs[k].line;
+                Some(Proposal::Move(
+                    i,
+                    if before { line.start } else { line.end },
+                ))
+            }
         }
-        let (rect, response) = ui.allocate_exact_size(vec2(size, h + ROW), Sense::click_and_drag());
-        let shift = rect.min.to_vec2();
-        for band in &mut rows {
-            band.bar = band.bar.translate(shift);
-            band.bounds = band.bounds.translate(shift);
-            band.section = band.section.map(|r| r.translate(shift));
-            band.pin += shift;
-        }
-        let draw = Rect::from_min_size(pos2(rect.left(), rect.top() + h), vec2(size, ROW));
-        (
-            Self {
-                rect,
-                origin: rect.left() + origin,
-                step,
-                rows,
-                draw,
-            },
-            response,
-        )
     }
-    fn day(&self, x: f32) -> i64 {
-        ((x - self.origin) / self.step).floor() as i64
-    }
-    fn row(&self, pt: Pos2) -> Option<usize> {
-        self.rows.iter().position(|r| r.bounds.contains(pt))
-    }
-    fn hit(&self, schedule: &Schedule, pt: Pos2) -> Option<Drag> {
-        if self.draw.contains(pt) && pt.x >= self.origin && schedule.iso {
-            return Some(Drag::Draw(self.day(pt.x)));
+
+    fn commit(self, chart: &mut Schedule, s: &str, view: &mut View) -> Option<String> {
+        if let Some((date, length)) = self.draw {
+            let Some(start) = chart.calendar.write(date) else {
+                chart.note = Some("Choose a start within the file's date format.".into());
+                return None;
+            };
+            let edit = chart.create(s, view, &start, &interval(length));
+            if edit.is_none() {
+                chart.note = Some("Choose a valid name, duration and section.".into());
+            }
+            return edit;
         }
-        let i = self.row(pt)?;
-        let band = &self.rows[i];
-        let job = &schedule.jobs[i];
-        if pt.distance(band.pin) <= 9. {
-            return Some(Drag::Link(i));
-        }
-        if !band.bar.expand(3.).contains(pt) {
-            return None;
-        }
-        if pt.x >= band.bar.right() - 7. && job.resizeable(schedule.calendar) && schedule.iso {
-            return Some(Drag::End(i));
-        }
-        (job.movable() && schedule.iso).then_some(Drag::Shift(i))
-    }
-    fn creation(&self, start: i64, x: f32) -> (i64, u32) {
-        let day = self.day(x).max(0);
-        (
-            day.min(start),
-            (day - start).unsigned_abs().min(36499) as u32 + 1,
-        )
+        self.forecast.commit(chart, view)
     }
 }
 
@@ -131,132 +94,304 @@ impl Schedule {
         p: &AppPalette,
         view: &mut View,
     ) -> Option<String> {
-        let height = drawing::height(ui, view);
+        let height = drawing::canvas_height(ui, view);
         egui::ScrollArea::both()
             .max_height(height)
             .auto_shrink([false, false])
             .id_salt("gantt")
-            .show(ui, |ui| {
-                let (sheet, response) = Sheet::layout(ui, self, view.steps);
+            .show_viewport(ui, |ui, viewport| {
+                let (mut sheet, response) = Sheet::layout(ui, self, viewport, view.steps);
                 if let Some(i) = self.scroll_to.take() {
-                    ui.scroll_to_rect(sheet.rows[i].bar.expand(28.), None);
+                    sheet.focus(ui, i);
+                    response.request_focus();
                 }
-                let point =
-                    clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
-                let hit = point.and_then(|pt| sheet.hit(self, pt));
-                let hover = point.and_then(|pt| sheet.row(pt));
-                self.interaction(ui, &sheet, &response, hit, hover);
+                let old = self.selected;
+                let mut draft = self.keys(ui, &response, &sheet, s, view);
+                self.press(ui, &response, &sheet);
+                let hover = response.hover_pos().and_then(|pt| sheet.row(pt));
+                let release = self.update_drag(ui, &response, &mut sheet, s);
                 sheet.paint(ui, self, WorkbenchColors::from_palette(p), hover);
-                if let (Some((drag, origin)), Some(pt)) = (self.drag, point) {
-                    let delta = ((pt.x - origin) / sheet.step).round() as i64;
-                    sheet.ghost(ui, self, drag, pt, delta);
-                    if response.drag_stopped() {
-                        self.drag = None;
-                        return self.commit(
-                            s,
-                            view,
-                            drag,
-                            delta,
-                            hover,
-                            sheet.creation(
-                                match drag {
-                                    Drag::Draw(d) => d,
-                                    _ => 0,
-                                },
-                                pt.x,
-                            ),
-                        );
-                    }
+                if release && let Some(gesture) = self.drag.take() {
+                    draft = gesture.commit(self, s, view);
                 }
-                None
+                if self.drag.is_none() {
+                    draft = self.context(&response, s, p, view).or(draft);
+                    self.hover(response, &sheet, hover);
+                }
+                if old != self.selected {
+                    ui.ctx().request_repaint();
+                }
+                draft
             })
             .inner
     }
-    fn interaction(
-        &mut self,
-        ui: &Ui,
-        sheet: &Sheet,
-        response: &Response,
-        hit: Option<Drag>,
-        hover: Option<usize>,
-    ) {
-        if response.clicked() || response.drag_started() {
-            response.request_focus();
-            self.select(hover);
+
+    fn press(&mut self, ui: &Ui, response: &Response, sheet: &Sheet) {
+        if response.secondary_clicked() {
+            self.select(response.interact_pointer_pos().and_then(|pt| sheet.row(pt)));
+            return;
         }
-        if response.drag_started() {
-            self.drag = ui
-                .input(|i| i.pointer.press_origin())
-                .and_then(|pt| sheet.hit(self, pt).map(|drag| (drag, pt.x)));
-        }
-        if ui.input(|i| !i.pointer.any_down() && !response.drag_stopped()) {
-            self.drag = None;
-        }
-        let cursor = match self.drag.map(|(drag, _)| drag).or(hit) {
-            Some(Drag::Shift(_)) => CursorIcon::Grab,
-            Some(Drag::End(_)) => CursorIcon::ResizeHorizontal,
-            Some(Drag::Link(_) | Drag::Draw(_)) => CursorIcon::Crosshair,
-            None if hover.is_some() => CursorIcon::PointingHand,
-            _ => CursorIcon::Default,
+        let Some(pt) = drawing::press(ui, response) else {
+            return;
         };
-        response.clone().on_hover_cursor(cursor);
-        if self.drag.is_none()
-            && let Some(i) = hover
+        let row = sheet.row(pt);
+        self.select(row);
+        if response.clicked() {
+            self.scroll_to = row.filter(|&i| !sheet.plot.intersects(sheet.rows[i].bar));
+        }
+        if response.drag_started()
+            && let Some(i) = row
+            && sheet.rows[i].bar.contains(pt)
+            && sheet.hit(self, pt).is_none()
+            && !self.jobs[i].incoming().is_empty()
         {
-            let job = &self.jobs[i];
-            let help = match hit {
-                Some(Drag::End(_)) => "Drag to change the duration",
-                Some(Drag::Link(_)) => "Drag to a task that depends on this one",
-                Some(Drag::Shift(_)) => "Drag to move the start date",
-                _ if !job.incoming().is_empty() => "Linked start · detach in the inspector to move",
-                _ => "Click for details",
-            };
-            response.clone().on_hover_text(format!(
-                "{}\n{} – {}\n{help}",
-                job.label(),
-                job.start,
-                job.visible_end
-            ));
+            self.note = Some(
+                "This start follows another task. Change its links or drag the right edge.".into(),
+            );
+            self.tab = Tab::Links;
+        }
+        if response.drag_started()
+            && let Some(drag) = sheet.hit(self, pt)
+        {
+            self.drag = Some(Gesture {
+                drag,
+                origin: sheet.time(pt.x),
+                point: pt,
+                forecast: Forecast::default(),
+                draw: None,
+                drop_line: None,
+            });
+        }
+        if response.double_clicked() && row.is_some() {
+            self.draft.focus = true;
         }
     }
-    fn commit(
+
+    fn update_drag(&mut self, ui: &Ui, response: &Response, sheet: &mut Sheet, s: &str) -> bool {
+        let Some(mut gesture) = self.drag.take() else {
+            return false;
+        };
+        let held = ui.input(clip_ui::ui_ext::drag_held);
+        if !held && !response.drag_stopped() {
+            return false;
+        }
+        let Some(point) = drawing::drag_position(ui, response) else {
+            return false;
+        };
+        gesture.point = point;
+        let proposal = gesture.proposal(self, sheet);
+        gesture.forecast.update(ui.ctx(), s, self, proposal, held);
+        gesture.forecast.place(sheet, self);
+        if held {
+            ui.ctx().set_cursor_icon(gesture.drag.cursor());
+            drawing::scroll_edges(ui, response);
+            if sheet.rect.contains(point)
+                && (point.x < sheet.plot.left() || point.y < sheet.plot.top())
+            {
+                let x = if point.x < sheet.plot.left() {
+                    sheet.rect.left() - 18.
+                } else {
+                    point.x
+                };
+                let y = if point.y < sheet.plot.top() {
+                    sheet.rect.top() - 16.
+                } else {
+                    point.y
+                };
+                ui.scroll_to_rect_animation(
+                    Rect::from_center_size(pos2(x, y), Vec2::splat(2.)),
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+        }
+        self.drag = Some(gesture);
+        response.drag_stopped()
+    }
+
+    fn hover(&self, response: Response, sheet: &Sheet, hover: Option<usize>) {
+        let Some(pt) = response.hover_pos() else {
+            return;
+        };
+        let hit = sheet.hit(self, pt);
+        let response = response.on_hover_cursor(hit.map_or(CursorIcon::PointingHand, Drag::cursor));
+        if let Some(i) = hover {
+            let job = &self.jobs[i];
+            response.on_hover_ui_at_pointer(|ui| {
+                ui.strong(job.label());
+                ui.label(self.calendar.range(job.times.start, job.times.visible_end));
+                if job.times.finish != job.times.visible_end {
+                    ui.small(format!(
+                        "Next working start · {}",
+                        self.calendar.describe(job.times.finish)
+                    ));
+                }
+                let tip = match hit {
+                    Some(Drag::Time(_, Edge::Start)) => "Trim start, preserving the end",
+                    Some(Drag::Time(_, Edge::Finish)) => "Resize duration",
+                    Some(Drag::Time(..)) => "Move task and recalculate linked dates",
+                    Some(Drag::Reorder(_)) => "Drag to reorder · Double-click to rename",
+                    Some(Drag::Link(_)) => "Drag to the row that follows this task",
+                    _ if !job.incoming().is_empty() => {
+                        "Linked start · Open Links to change dependencies"
+                    }
+                    _ => "Select task · Right-click for actions",
+                };
+                ui.small(tip);
+            });
+        }
+    }
+
+    fn keys(
         &mut self,
+        ui: &Ui,
+        response: &Response,
+        sheet: &Sheet,
         s: &str,
         view: &mut View,
-        drag: Drag,
-        delta: i64,
-        hover: Option<usize>,
-        span: (i64, u32),
     ) -> Option<String> {
-        let (i, edit) = match drag {
-            Drag::Draw(_) => {
-                if self.valid_new() {
-                    return Some(self.create(s, view, shift(self.first, span.0)?, span.1));
-                }
-                self.note = Some("Choose a plain task and section name.".into());
-                return None;
-            }
-            Drag::Link(i) => {
-                let target = hover?;
-                match self.attach(s, i, target) {
-                    Ok(edit) => (target, edit),
-                    Err(error) => {
-                        self.note = Some(error);
-                        return None;
-                    }
-                }
-            }
-            Drag::Shift(i) => (i, self.jobs[i].shift_by(s, delta)?),
-            Drag::End(i) => {
-                let job = &self.jobs[i];
-                let delta = delta.max(1 - (job.finish - job.start).num_days());
-                (i, job.resize(s, delta)?)
-            }
-        };
-        if edit == s {
+        let (key, edge) = command(ui, response)?;
+        if self.navigation(key) {
             return None;
         }
-        view.focus = Some(self.jobs[i].task.id.clone());
-        Some(edit)
+        let i = self.selected?;
+        let job = &self.jobs[i];
+        let mut edit = None;
+        match key {
+            Key::F2 => {
+                self.tab = Tab::Timing;
+                self.draft.focus = true;
+            }
+            Key::Z => self.zoom_task(view, i),
+            Key::L => self.tab = Tab::Links,
+            Key::D => edit = Some(job.status(s, "done")),
+            Key::Insert => {
+                let next = self.successor(s, view, i);
+                if next.is_none() {
+                    self.note = Some("Check the duration, ID and following implied start.".into());
+                }
+                return next;
+            }
+            Key::Delete if self.can_remove(i) => return Some(replace(s, job.line.clone(), "")),
+            Key::Delete => {
+                self.note = Some("This task still has dependents or uses a protected ID.".into())
+            }
+            Key::ArrowLeft | Key::ArrowRight => {
+                let step = sheet.increment(self, i, edge);
+                edit = job.retime(
+                    s,
+                    &self.calendar,
+                    edge,
+                    if key == Key::ArrowLeft { -step } else { step },
+                );
+                if edit.is_none() {
+                    self.note =
+                        Some("Linked start or fixed constraint. Check Links and Timing.".into());
+                }
+            }
+            _ => {}
+        }
+        if edit.is_some() {
+            view.focus = Some(self.jobs[i].task.id.clone());
+        }
+        edit
+    }
+    fn navigation(&mut self, key: Key) -> bool {
+        let Some(last) = self.jobs.len().checked_sub(1) else {
+            return false;
+        };
+        let i = match key {
+            Key::Home => 0,
+            Key::End => last,
+            Key::ArrowDown => self.selected.map_or(0, |i| (i + 1).min(last)),
+            Key::ArrowUp => self.selected.map_or(last, |i| i.saturating_sub(1)),
+            _ => return false,
+        };
+        self.reveal(i);
+        true
+    }
+}
+/// A quick key chord can include Shift-up in the same frame. Match the
+/// arrow event's own modifiers before the generic navigation handler.
+fn command(ui: &Ui, response: &Response) -> Option<(Key, Edge)> {
+    if ui.is_enabled()
+        && response.has_focus()
+        && let Some(key) = ui.input_mut(|input| {
+            [Key::ArrowLeft, Key::ArrowRight]
+                .into_iter()
+                .find(|&key| input.consume_key(egui::Modifiers::SHIFT, key))
+        })
+    {
+        return Some((key, Edge::Finish));
+    }
+    let key = drawing::focus_key(
+        ui,
+        response,
+        &[
+            Key::Home,
+            Key::End,
+            Key::F2,
+            Key::L,
+            Key::Z,
+            Key::D,
+            Key::Delete,
+            Key::Insert,
+        ],
+    )?;
+    Some((key, Edge::Move))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_event_remembers_shift_released_in_same_frame() {
+        let input = egui::RawInput {
+            events: vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::SHIFT),
+                egui::Event::Key {
+                    key: Key::ArrowRight,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::SHIFT,
+                },
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            ],
+            ..Default::default()
+        };
+        egui::Context::default()
+            .run_ui(input, |ui| {
+                let (_, response) = ui.allocate_exact_size(Vec2::splat(50.), Sense::click());
+                response.request_focus();
+                assert!(!ui.input(|i| i.modifiers.shift));
+                assert_eq!(
+                    command(ui, &response),
+                    Some((Key::ArrowRight, Edge::Finish))
+                );
+                assert_eq!(command(ui, &response), None);
+            })
+            .textures_delta
+            .clear();
+    }
+
+    #[test]
+    fn short_shift_fills_the_axis_and_scrolled_header_blocks_hits() {
+        let s = "gantt\ndateFormat YYYY-MM-DD\nA :a, 2026-04-08, 1h\nB :b, after a, 3h\n";
+        let chart = Schedule::read(s).unwrap();
+        egui::Context::default()
+            .run_ui(Default::default(), |ui| {
+                let frame = Rect::from_min_size(pos2(105., 48.), vec2(720., 220.));
+                let (sheet, _) = Sheet::layout(ui, &chart, frame, 1);
+                assert!(sheet.rows[0].bar.width() > 120.);
+                assert_eq!(sheet.step, 5 * MINUTE);
+                assert_eq!(sheet.increment(&chart, 0, Edge::Move), DAY);
+                assert_eq!(sheet.increment(&chart, 1, Edge::Finish), 5 * MINUTE);
+                assert!(sheet.hit(&chart, sheet.rows[0].bar.center()).is_none());
+                assert_eq!(sheet.hit(&chart, sheet.rows[1].bar.center()), None);
+                assert_eq!(sheet.row(sheet.rows[1].bar.center()), Some(1));
+            })
+            .textures_delta
+            .clear();
     }
 }

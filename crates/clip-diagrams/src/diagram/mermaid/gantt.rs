@@ -11,7 +11,43 @@ use super::source::{
         GanttTask, GanttTaskEndConstraint as End, GanttTaskStartConstraint as Start,
     },
 };
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, ops::Range};
+
+/// Source rows that may own a task, section or calendar rule. Text inside
+/// metadata can match an authored declaration byte-for-byte. Skip it even
+/// while preparing a parser-only copy. Keep the line terminator in the span.
+pub fn gantt_lines(s: &str) -> impl Iterator<Item = (&str, usize, Range<usize>)> {
+    let mut at =
+        little_clip_core::diagram::mermaid::header(s, usize::MAX).map_or(s.len(), |h| h.line.end);
+    let mut until = None;
+    s[at..].split_inclusive('\n').filter_map(move |line| {
+        let start = at;
+        at += line.len();
+        let text = line.trim();
+        if until.is_none() {
+            if text.starts_with("%%{") {
+                until = Some("}%%");
+            } else if text
+                .get(..8)
+                .is_some_and(|k| k.eq_ignore_ascii_case("accDescr"))
+                && text[8..].trim_start().starts_with('{')
+            {
+                until = Some("}");
+            }
+        }
+        if let Some(end) = until {
+            if text.contains(end) {
+                until = None;
+            }
+            return None;
+        }
+        (!text.is_empty() && !text.starts_with("%%")).then_some((
+            text,
+            at - line.trim_start().len(),
+            start..at,
+        ))
+    })
+}
 
 pub(super) fn defaults(s: &str) -> Cow<'_, str> {
     let Some(header) = little_clip_core::diagram::mermaid::header(s, usize::MAX)
@@ -21,9 +57,11 @@ pub(super) fn defaults(s: &str) -> Cow<'_, str> {
     };
     let at = header.line.end;
     if at == s.len()
-        || s[at..]
-            .lines()
-            .any(|l| l.split_whitespace().next() == Some("dateFormat"))
+        || gantt_lines(s).any(|(l, ..)| {
+            l.split_whitespace()
+                .next()
+                .is_some_and(|key| key.eq_ignore_ascii_case("dateFormat"))
+        })
     {
         return Cow::Borrowed(s);
     }
@@ -98,22 +136,18 @@ pub(super) fn ordered(s: &str, model: &Model) -> Option<String> {
     let Model::Gantt(data) = model else {
         return None;
     };
-    if data.tasks.len() > 1024 || data.tasks.iter().any(|t| t.vert) {
+    if data.tasks.len() > 1024 {
         return None;
     }
     let pass = times(&data.tasks)?;
     let mut changes = Vec::new();
-    let mut lines = s.split_inclusive('\n');
-    let mut offset = 0;
+    let mut lines = gantt_lines(s);
     for task in &data.tasks {
         let raw = task.raw.data.trim();
-        let end = lines.find_map(|line| {
-            let text = line.trim_end();
-            let end = offset + text.len();
-            offset += line.len();
+        let end = lines.find_map(|(text, start, _)| {
             text.strip_suffix(raw)
                 .filter(|name| name.trim() == task.task.trim())
-                .map(|_| end)
+                .map(|_| start + text.len())
         })?;
         let stage = pass[task.id.as_str()] / data.tasks.len();
         let mut at = end - raw.len() + 1;
@@ -168,6 +202,31 @@ mod tests {
             panic!()
         };
         assert_eq!(rendered.tasks[1].start_ms, tasks[1].start_ms);
+    }
+    #[test]
+    fn vertical_markers_do_not_disable_forward_date_resolution() {
+        // Vert gets render order -1, but the semantic model remains in
+        // source order, including when a marker follows its dependent rows.
+        let source = "gantt\ndateFormat YYYY-MM-DD\nA :a, 2026-08-01, 3d\nB :b, after a c, 1d\nC :c, 2026-08-09, 2d\nGate :vert, g, after b, 0d\n";
+        let prepared = render_source(source);
+        assert!(prepared.contains("after c a"));
+        let Model::Gantt(data) = source::parse(source).unwrap() else {
+            panic!()
+        };
+        assert_eq!(data.tasks[1].start_ms, data.tasks[2].end_ms);
+        assert_eq!(data.tasks[3].start_ms, data.tasks[1].end_ms);
+        assert_eq!(data.tasks[1].raw.data, ":b, after a c, 1d");
+    }
+    #[test]
+    fn a_description_cannot_supply_dates_or_intercept_a_real_task() {
+        let description = "accDescr {\n   dateFormat DD-MM-YYYY\n   B :b, after a c, 2d\n}\n";
+        let s = format!(
+            "gantt\nA :a, 2026-01-01, 1d\n{description}B :b, after a c, 2d\nC :c, 2026-01-03, 2026-01-07\n"
+        );
+        let prepared = render_source(&s);
+        assert!(prepared.contains("dateFormat YYYY-MM-DD"));
+        assert!(prepared.contains(description));
+        assert!(prepared.contains("\nB :b, after c a, 2d"));
     }
     #[test]
     fn ordinary_sources_pass_through() {
