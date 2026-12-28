@@ -15,6 +15,14 @@ impl Handle {
             Self::Vertex(i) | Self::Segment(i) => i,
         }
     }
+
+    fn pinned(self, route: &Route) -> bool {
+        match self {
+            Self::Vertex(0) => route.fixed[0],
+            Self::Vertex(i) if i + 1 == route.points.len() => route.fixed[1],
+            _ => false,
+        }
+    }
 }
 
 impl RouteDrag {
@@ -22,6 +30,7 @@ impl RouteDrag {
         let route = Route {
             points: vec![start, start],
             targets: [None, None],
+            fixed: [false; 2],
         };
         Self {
             original: route.clone(),
@@ -36,7 +45,7 @@ impl RouteDrag {
     }
 
     pub(super) fn update(&mut self, model: &Scene, p: [f64; 2], scale: f64, free: bool) {
-        self.changed = distance(self.start, p) * scale >= 2.;
+        self.changed = !self.handle.pinned(&self.original) && distance(self.start, p) * scale >= 2.;
         self.route = self.original.clone();
         if !self.changed {
             return;
@@ -246,7 +255,7 @@ impl DrawingEditor {
                         .on_hover_text("Keep this endpoint in place and detach it from its shape")
                         .clicked()
                     {
-                        route.targets[i] = None;
+                        route.detach(i);
                         self.queue(Change::Reroute {
                             id: id.clone(),
                             route: route.clone(),
@@ -293,7 +302,9 @@ impl DrawingEditor {
         {
             self.new_text([0.; 2], Some(id));
         }
-        if self.label_handle(&route).is_some() {
+        if route.fixed.contains(&true) {
+            ui.weak("Square ends are pinned. Detach one to move it.");
+        } else if self.label_handle(&route).is_some() {
             ui.weak("Drag the label to bend its arrow.");
         } else {
             ui.weak("Drag an end to move it. Drag a midpoint to add a bend.");
@@ -408,6 +419,16 @@ impl DrawingEditor {
                 continue;
             }
             match h {
+                Handle::Vertex(_) if h.pinned(route) => {
+                    let pin = Rect::from_center_size(at, vec2(11., 11.));
+                    p.rect_filled(pin, 2., accent);
+                    p.rect_stroke(
+                        pin.shrink(2.),
+                        1.,
+                        Stroke::new(1., Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 Handle::Segment(_) => {
                     p.circle(at, 4., Color32::WHITE, Stroke::new(1.4, accent));
                     p.line_segment(

@@ -181,7 +181,8 @@ fn removing_a_label_keeps_the_parent_and_all_other_connections() {
 
 #[test]
 fn an_arrow_label_tracks_the_middle_bend_when_endpoints_stretch() {
-    let source = fixture();
+    let mut source = fixture();
+    source["elements"][2]["startBinding"]["fixedPoint"] = json!([1., 0.5]);
     let model = Scene::parse(&source.to_string()).unwrap();
     let mut font = TextStyle::default();
     font.centered();
@@ -213,6 +214,10 @@ fn an_arrow_label_tracks_the_middle_bend_when_endpoints_stretch() {
     );
     assert_eq!(item(&bent, "flow")["x"].as_f64(), Some(201.));
     assert_eq!(item(&bent, "flow")["y"].as_f64(), Some(145.));
+    assert_eq!(
+        item(&bent, "connection")["startBinding"],
+        item(&source, "connection")["startBinding"]
+    );
     let stretched = apply(
         &bent,
         Change::Move {

@@ -68,6 +68,14 @@ bound endpoint records and each affected shape's reverse references in a
 single revision. Preserve opaque entries, nested fields on retained
 bindings, document resources and unrelated objects.
 
+For ordinary polylines, a valid fixed point with a focus and gap, or with
+a recognized snapshot mode, pins that endpoint. Keep the stored vertex and
+binding intact when the user edits bends or captions. The gesture and
+`route_motion` both enforce the pin. Only an explicit detach can clear it,
+at the original position. The shape's reverse reference follows the normal
+detachment path. Unknown modes, mixed records and fixed segments stay in
+Source. Moving an attached shape can still translate the endpoint with it.
+
 An arrow label sits on the middle vertex or middle segment. Use the same
 anchor when stretching, bending and hitting the label. A moving arrow with
 a caption has to replace the whole masked group, since its old mask would
@@ -134,6 +142,9 @@ Give each run a fresh `--output-dir`.
   grouped duplication, ungrouping, layer order, font choice and bending a
   connection by its caption. It compares the lettering before and after
   Cancel and Ctrl+Enter, saves during a preview and verifies exact undo.
+  A second drawing has two pinned ends. The test attempts a drag, releases
+  one end, restores it, then bends the route by dragging its caption. It
+  checks the stored bindings and reverse references through save and undo.
 - `scripts/diagram_vector_acceptance.py` checks that a held drag moves
   the artwork and that the original returns after Undo.
 - `scripts/diagram_text_resize_acceptance.py` checks text creation and

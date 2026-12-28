@@ -89,13 +89,16 @@ Select a connection and use the handles on its path.
 - Drag an end to a shape to attach it, or onto empty space to release it.
   A filled handle marks an attachment. **Detach start** and **Detach end**
   release the indicated end without moving it.
+- A square handle marks a pinned attachment on an imported arrow. You can
+  bend the arrow and edit its caption while the end stays pinned. To move
+  that end, detach it first. **Undo** restores its original attachment.
 - Drag a small **+** between two points to insert a bend. Drag a bend to
   reposition it. Choose **Remove bend** or press **Delete** while that bend
   is selected. **Straighten** removes all bends.
 - Pick the **Start** and **End** symbols independently. The first sample
   in each row removes the tip.
 
-Use **Source** for fixed or elbowed routes, custom bindings, rotated
+Use **Source** for fixed segments, elbowed routes, custom bindings, rotated
 paths and wrapped text outside shapes. Ungroup objects before turning
 them. Some effects use a raster preview and
 disable corner resizing. Changes share the editor's **Undo** and **Redo**.

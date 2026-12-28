@@ -12,6 +12,8 @@ const GAP: f64 = 4.;
 pub struct Route {
     pub points: Vec<[f64; 2]>,
     pub targets: [Option<String>; 2],
+    /// Imported anchors are kept at their original positions until detached.
+    pub fixed: [bool; 2],
 }
 
 pub(super) fn midpoint(points: &[[f64; 2]]) -> [f64; 2] {
@@ -37,6 +39,32 @@ pub fn caption_bounds(points: &[[f64; 2]], width: f64, height: f64) -> Option<Bo
 }
 
 impl Route {
+    /// Keep the point in place and remove just its binding.
+    pub fn detach(&mut self, end: usize) {
+        self.targets[end] = None;
+        self.fixed[end] = false;
+    }
+
+    /// The source owns fixed-point metadata. A draft may release it, but
+    /// changing the other end or a bend must never move or replace that pin.
+    fn validate_pins(&self, old: &Self) -> Result<(), Error> {
+        let ends = |r: &Route| [r.points.first().copied(), r.points.last().copied()];
+        for (i, (before, after)) in ends(old).into_iter().zip(ends(self)).enumerate() {
+            if !old.fixed[i] {
+                if self.fixed[i] {
+                    return Err(invalid("Cannot add a pin by changing the path."));
+                }
+                continue;
+            }
+            let detached = !self.fixed[i] && self.targets[i].is_none();
+            let retained = self.fixed[i] && self.targets[i] == old.targets[i];
+            if before != after || !(retained || detached) {
+                return Err(invalid("Detach the fixed endpoint before moving it."));
+            }
+        }
+        Ok(())
+    }
+
     fn local(&self) -> Result<MovedPath, Error> {
         if !(2..=16384).contains(&self.points.len())
             || self
@@ -124,6 +152,7 @@ impl Scene {
         for (end, (i, adjacent)) in [(0, 1), (n - 1, n - 2)].into_iter().enumerate() {
             if let Some(t) = targets[end]
                 && ends[end]
+                && !route.fixed[end]
             {
                 let toward = if n == 2 {
                     targets[1 - end].map_or(route.points[adjacent], |other| other.bounds.center())
@@ -151,13 +180,19 @@ impl Scene {
                 "Use Source for grouped, rotated, elbowed or fixed-segment paths.",
             ));
         }
-        let targets = [target(value, ENDS[0])?, target(value, ENDS[1])?];
+        let [start, end] = ENDS.map(|key| target(value, key));
+        let targets = [start?, end?];
+        let fixed = ENDS.map(|key| !value[key]["fixedPoint"].is_null());
         let points = item
             .points
             .iter()
             .map(|p| [p[0] + item.bounds.x, p[1] + item.bounds.y])
             .collect();
-        Ok(Route { points, targets })
+        Ok(Route {
+            points,
+            targets,
+            fixed,
+        })
     }
 
     pub(super) fn connect(
@@ -168,6 +203,9 @@ impl Scene {
         route: &Route,
     ) -> Result<(), Error> {
         route.validate_targets(true)?;
+        if route.fixed.contains(&true) {
+            return Err(invalid("New arrows use adjustable attachment points."));
+        }
         let p = route.local()?;
         // Element::set_path derives the width and height from signed points.
         let bounds = Bounds {
@@ -188,6 +226,7 @@ impl Scene {
         let item = self.editable_item(id)?;
         let original = self.route(id)?;
         route.validate_targets(item.kind == Kind::Arrow)?;
+        route.validate_pins(&original)?;
         let mut movement = Movement::default();
         movement.paths.insert(id.to_owned(), route.local()?);
         let [x, y] = route.midpoint();
@@ -255,14 +294,33 @@ fn target(value: &Value, key: &str) -> Result<Option<String>, Error> {
     if endpoint.is_null() {
         return Ok(None);
     }
-    if !endpoint["mode"].is_null() || !endpoint["fixedPoint"].is_null() {
-        return Err(invalid("Use Source for fixed-point or custom bindings."));
+    if (!endpoint["mode"].is_null() || !endpoint["fixedPoint"].is_null())
+        && !supported_pin(endpoint)
+    {
+        return Err(invalid("Use Source for incomplete or custom bindings."));
     }
     Ok(Some(
         binding(value, key)
             .ok_or_else(|| invalid("Missing connection target."))?
             .to_owned(),
     ))
+}
+
+fn supported_pin(endpoint: &Value) -> bool {
+    // Read the two native binding profiles without cloning arbitrary extension
+    // objects on every canvas frame. No projection of the anchor is needed.
+    if read_point(&endpoint["fixedPoint"]).is_none() {
+        return false;
+    }
+    match endpoint.get("mode") {
+        None => endpoint["focus"].is_number() && endpoint["gap"].is_number(),
+        Some(mode) => {
+            mode.as_str()
+                .is_some_and(|m| excalidraw_document::BindMode::KNOWN.contains(&m))
+                && endpoint.get("focus").is_none()
+                && endpoint.get("gap").is_none()
+        }
+    }
 }
 
 fn update_reference(shape: &mut Element, id: &str, add: bool) -> Result<(), Error> {

@@ -606,6 +606,7 @@ fn attached_arrow_uses_both_outlines_and_roundtrips_with_following_boxes() {
     let mut route = Route {
         points: vec![[30., 65.], [400., 82.]],
         targets: [Some("capture".into()), Some("explore".into())],
+        fixed: [false; 2],
     };
     scene.snap_route(&mut route, [true, true]);
     assert_eq!(route.points, [[184., 95.], [296., 95.]]);
@@ -684,6 +685,77 @@ fn a_bend_and_detached_end_preserve_other_binding_metadata() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn pinned_route_edits_preserve_each_native_binding_and_guard_the_preview() {
+    let mut original = fixture();
+    let arrow = &mut original["elements"][2];
+    arrow["startBinding"]["fixedPoint"] = json!([1, 0.5]);
+    arrow["startBinding"]["extra"] = json!({"opaque": true});
+    arrow["endBinding"] = json!({"elementId":"explore", "mode":"orbit", "fixedPoint":[0, 0.5]});
+    let model = Scene::parse(&original.to_string()).unwrap();
+    let id = "connection";
+    let mut route = model.route(id).unwrap();
+    assert_eq!(route.fixed, [true; 2]);
+    let ends = [route.points[0], route.points[1]];
+    let change = |route| Change::Reroute {
+        id: id.into(),
+        route,
+    };
+    route.points.insert(1, [218., 161.]);
+    model.snap_route(&mut route, [true; 2]);
+    assert_eq!([route.points[0], route.points[2]], ends);
+    let motion = model.route_motion(id, &route).unwrap();
+    let bent = apply(&original, change(route.clone()));
+    assert_eq!(item(&bent, id)["points"], json!(motion.paths[id].points));
+    for key in ["startBinding", "endBinding"] {
+        assert_eq!(item(&bent, id)[key], item(&original, id)[key]);
+    }
+    for vertex in [0, 2] {
+        let mut moved = route.clone();
+        moved.points[vertex][0] += 40.;
+        assert!(model.route_motion(id, &moved).is_err());
+        assert!(model.apply(change(moved)).is_err());
+    }
+    let mut retargeted = route.clone();
+    retargeted.targets[0] = Some("explore".into());
+    assert!(model.apply(change(retargeted)).is_err());
+    route.detach(1);
+    let released = apply(&bent, change(route.clone()));
+    assert!(item(&released, id)["endBinding"].is_null());
+    assert_eq!(
+        item(&released, id)["startBinding"],
+        item(&original, id)["startBinding"]
+    );
+    assert_eq!(item(&released, "capture"), item(&original, "capture"));
+    assert_eq!(
+        item(&released, "explore")["boundElements"],
+        json!([{"id":"explore-label","type":"text"}])
+    );
+    assert_eq!(
+        Scene::parse(&released.to_string())
+            .unwrap()
+            .route(id)
+            .unwrap(),
+        route
+    );
+}
+
+#[test]
+fn fixed_path_tools_reject_unknown_mixed_or_incomplete_bindings() {
+    let mut original = fixture();
+    for invalid in [
+        json!({"fixedPoint":[0.25,0.25]}),
+        json!({"mode":"orbit", "fixedPoint":[1]}),
+        json!({"mode":"future", "fixedPoint":[1,0]}),
+        json!({"mode":"inside", "focus":0, "gap":2, "fixedPoint":[1,0]}),
+    ] {
+        original["elements"][2]["startBinding"] = invalid;
+        original["elements"][2]["startBinding"]["elementId"] = json!("capture");
+        let model = Scene::parse(&original.to_string()).unwrap();
+        assert!(model.route("connection").is_err());
+    }
 }
 
 #[test]
