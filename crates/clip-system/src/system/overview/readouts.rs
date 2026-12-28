@@ -1,8 +1,13 @@
 //! Short, comparable captions from one already accepted observation.
 use super::{Document, Fact, Outcome, Section, Value};
-use crate::system::strip::line;
+use crate::system::{
+    buses::numbered,
+    network::traffic::{RX, TX},
+    strip::line,
+};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{Rect, Ui, pos2, vec2};
+use little_clip_core::file_inventory::format_size;
 
 #[derive(Debug)]
 enum Indicator {
@@ -231,7 +236,7 @@ fn output(doc: &Document, status: &Fact) -> Option<Readout> {
     let path = status.source.parent()?;
     let name = path.file_name()?.to_str()?;
     let (card, port) = name.split_once('-')?;
-    if !card.starts_with("card") {
+    if !numbered(card, "card") || port.is_empty() {
         return None;
     }
     let state = match status {
@@ -505,7 +510,33 @@ fn group_cells(doc: &Document, group: &[(&str, &str)]) -> Option<Vec<Readout>> {
             cells.push(cell);
         }
     }
+    if primary.label == "Interface name" {
+        network_cells(doc, &mut cells);
+    }
     (cells.len() >= 2).then_some(cells)
+}
+
+fn network_cells(doc: &Document, cells: &mut Vec<Readout>) {
+    let Some(interface) = super::network::Interface::observed(doc) else {
+        return;
+    };
+    if let Some(summary) = interface.addresses.as_ref().and_then(|rows| rows.summary)
+        && let Some(first) = cells
+            .first_mut()
+            .filter(|cell| cell.query == "Interface name")
+    {
+        *first = Readout::text("Assigned addresses", summary, "address");
+    }
+    if let Some((rx, tx)) = interface.rates() {
+        cells.retain(|cell| !matches!(cell.query.as_str(), "Carrier" | "Administrative state"));
+        for (name, amount, key) in [("Received", rx, RX), ("Sent", tx, TX)] {
+            cells.push(Readout::text(
+                name,
+                &format!("{}/s", format_size(amount)),
+                key,
+            ));
+        }
+    }
 }
 
 fn pressure(doc: &Document) -> Vec<Readout> {
@@ -515,12 +546,18 @@ fn pressure(doc: &Document) -> Vec<Readout> {
             if fact.origin != "procfs pressure"
                 || fact.retained
                 || fact.outcome != Outcome::Observed
+                || fact
+                    .observed_generation
+                    .is_some_and(|g| g != doc.generation)
             {
                 return None;
             }
-            let Value::Measurement { value, .. } = fact.semantic.as_ref()? else {
+            let Value::Measurement { value, unit } = fact.semantic.as_ref()? else {
                 return None;
             };
+            if unit != "%" || !(0.0..=100.0).contains(value) {
+                return None;
+            }
             let mut cell = Readout::text(&fact.label, fact.display_value(), &fact.label);
             cell.indicator = Indicator::Fraction(value / 100.0);
             Some(cell)
@@ -568,31 +605,10 @@ fn readouts(doc: &Document) -> Vec<Readout> {
     if !comparisons.is_empty() {
         return comparisons;
     }
-    let Some(mut cells) = GROUPS.iter().find_map(|group| group_cells(doc, group)) else {
-        return Vec::new();
-    };
-    if doc.observed_fact("Address inventory").is_some()
-        && let Some(topology) = doc.topology.as_ref().filter(|t| !t.retained)
-        && let Some(interface) = topology.nodes.first()
-        && let Some(first) = cells.first_mut()
-    {
-        *first = Readout::text("Assigned addresses", &interface.label, "address");
-        if let Some((rx, tx)) = super::network::rates(doc) {
-            use little_clip_core::file_inventory::format_size;
-            cells.retain(|cell| cell.query != "Carrier" && cell.query != "Administrative state");
-            for (name, amount, key) in [
-                ("Received", rx, "Traffic received"),
-                ("Sent", tx, "Traffic sent"),
-            ] {
-                cells.push(Readout::text(
-                    name,
-                    &format!("{}/s", format_size(amount)),
-                    key,
-                ));
-            }
-        }
-    }
-    cells
+    GROUPS
+        .iter()
+        .find_map(|group| group_cells(doc, group))
+        .unwrap_or_default()
 }
 
 fn row(
@@ -727,6 +743,39 @@ mod tests {
     }
 
     #[test]
+    fn pressure_bars_require_observed_percentages_and_keep_a_true_zero() {
+        let mut doc = snapshot();
+        doc.path = "/proc/pressure/io".into();
+        for (value, unit) in [
+            (0., "%"),
+            (-1., "%"),
+            (0.5, "s"),
+            (f64::NAN, "%"),
+            (101., "%"),
+        ] {
+            let mut field = Fact::text("Some · 10 s", format!("{value}{unit}"), doc.path.clone());
+            field.origin = "procfs pressure".into();
+            field.semantic = Some(Value::Measurement {
+                value,
+                unit: unit.into(),
+            });
+            doc.facts.push(field);
+        }
+        assert!(matches!(
+            readouts(&doc).as_slice(),
+            [Readout {
+                indicator: Indicator::Fraction(0.0),
+                ..
+            }]
+        ));
+        doc.facts[0].retained = true;
+        assert!(readouts(&doc).is_empty());
+        doc.facts[0].retained = false;
+        doc.facts[0].observed_generation = Some(doc.generation + 1);
+        assert!(readouts(&doc).is_empty());
+    }
+
+    #[test]
     fn rounded_comparisons_distinguish_the_limit_from_either_side() {
         for (fraction, expected) in [
             (0.0, "0%"),
@@ -818,6 +867,13 @@ mod tests {
             ));
             doc.facts
                 .push(Fact::text("Monitor name", name, path.join("edid")));
+        }
+        for path in ["card-not-a-connector/status", "card0-/status"] {
+            doc.facts.push(Fact::text(
+                "Connection status",
+                "connected",
+                doc.path.join(path),
+            ));
         }
         let cards = readouts(&doc);
         assert_eq!(cards.len(), 2);

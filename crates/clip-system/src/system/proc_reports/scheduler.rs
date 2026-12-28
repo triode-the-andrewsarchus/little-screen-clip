@@ -1,11 +1,13 @@
 //! CPU time is already accounted for in user, nice, system, idle, iowait,
 //! IRQ, softirq and steal. Adding the two guest fields would double count.
 use super::{Document, Fact, Value, invalid};
+use crate::system::buses::parse_number;
 use crate::system::model::{CpuTime, Outcome};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::Path,
+    str::SplitWhitespace,
 };
 
 const STAT: &str = "/proc/stat";
@@ -42,18 +44,35 @@ impl Shares {
     }
 }
 
-fn cpu(number: Option<u32>, line: &str) -> io::Result<Fact> {
+fn counter(fields: &mut SplitWhitespace<'_>) -> io::Result<u64> {
+    fields
+        .next()
+        .filter(|raw| !raw.starts_with('+'))
+        .and_then(|raw| raw.parse().ok())
+        .ok_or_else(invalid)
+}
+
+fn cpu(suffix: &str, mut fields: SplitWhitespace<'_>) -> io::Result<CpuTime> {
+    let number = match suffix {
+        "" => None,
+        id => Some(parse_number(id).ok_or_else(invalid)?),
+    };
     let mut ticks = [0; 8];
-    let mut fields = line.split_whitespace().skip(1);
     for tick in &mut ticks {
-        *tick = fields
-            .next()
-            .ok_or_else(invalid)?
-            .parse()
-            .map_err(|_| invalid())?;
+        *tick = counter(&mut fields)?;
     }
-    let label = number.map_or_else(|| "CPU time".into(), |n| format!("CPU {n} · time"));
-    let display = Shares::from_ticks(&ticks).map_or_else(
+    Ok(CpuTime {
+        number,
+        ticks,
+        interval: None,
+    })
+}
+
+fn cpu_fact(row: CpuTime, line: &str) -> Fact {
+    let label = row
+        .number
+        .map_or_else(|| "CPU time".into(), |n| format!("CPU {n} · time"));
+    let display = Shares::from_ticks(&row.ticks).map_or_else(
         || "No accounted time".into(),
         |s| format!("{:.1}% executing since boot", s.busy()),
     );
@@ -61,16 +80,13 @@ fn cpu(number: Option<u32>, line: &str) -> io::Result<Fact> {
     fact.raw = Some(line.into());
     fact.origin =
         "procfs CPU ticks · user, nice, system, idle, I/O wait, IRQ, softirq, steal".into();
-    fact.semantic = Some(Value::CpuTime(Box::new(CpuTime {
-        number,
-        ticks,
-        interval: None,
-    })));
-    Ok(fact)
+    fact.semantic = Some(Value::CpuTime(Box::new(row)));
+    fact
 }
 
 pub(super) fn decode(text: &str) -> io::Result<Vec<Fact>> {
     let mut ids = BTreeSet::new();
+    let mut aggregate = None;
     let mut rows = Vec::new();
     let mut counts = BTreeMap::new();
     for line in text.lines() {
@@ -79,16 +95,14 @@ pub(super) fn decode(text: &str) -> io::Result<Vec<Fact>> {
             continue;
         };
         if let Some(suffix) = key.strip_prefix("cpu") {
-            let number = if suffix.is_empty() {
-                None
-            } else {
-                Some(suffix.parse::<u32>().map_err(|_| invalid())?)
-            };
-            if !ids.insert(number) {
+            let row = cpu(suffix, fields)?;
+            if !ids.insert(row.number) {
                 return Err(invalid());
             }
-            if ids.len() <= LIMIT + 1 || number.is_none() {
-                rows.push(cpu(number, line)?);
+            if row.number.is_none() {
+                aggregate = Some(cpu_fact(row, line));
+            } else if rows.len() < LIMIT {
+                rows.push(cpu_fact(row, line));
             }
             continue;
         }
@@ -101,26 +115,21 @@ pub(super) fn decode(text: &str) -> io::Result<Vec<Fact>> {
             "softirq" => "Soft interrupts",
             _ => continue,
         };
-        let value = fields
-            .next()
-            .ok_or_else(invalid)?
-            .parse::<u64>()
-            .map_err(|_| invalid())?;
+        let value = counter(&mut fields)?;
         if counts.insert(label, (key, value)).is_some() {
             return Err(invalid());
         }
     }
-    if !ids.contains(&None) {
-        return Err(invalid());
-    }
+    let aggregate = aggregate.ok_or_else(invalid)?;
+    let logical_cpus = ids.len() - 1;
     let source = Path::new(STAT);
     let mut facts = vec![Fact::counter(
         "CPU rows",
-        ids.len() as u64 - 1,
+        logical_cpus as u64,
         source,
         "procfs CPU rows",
     )];
-    if ids.len() > LIMIT + 1 {
+    if logical_cpus > rows.len() {
         facts.push(Fact::failure(
             "Per-CPU breakdown",
             source.into(),
@@ -138,15 +147,21 @@ pub(super) fn decode(text: &str) -> io::Result<Vec<Fact>> {
             &format!("procfs stat · {key}"),
         ));
     }
+    facts.push(aggregate);
     facts.extend(rows);
     Ok(facts)
 }
 
+fn current(fact: &Fact, generation: u64) -> bool {
+    !fact.retained
+        && fact.outcome == Outcome::Observed
+        && fact.observed_generation == Some(generation)
+        && fact.source == Path::new(STAT)
+}
+
 pub(in crate::system) fn times(doc: &Document) -> impl Iterator<Item = &CpuTime> {
     doc.facts.iter().filter_map(|f| match &f.semantic {
-        Some(Value::CpuTime(row)) if !f.retained && f.outcome == Outcome::Observed => {
-            Some(row.as_ref())
-        }
+        Some(Value::CpuTime(row)) if current(f, doc.generation) => Some(row.as_ref()),
         _ => None,
     })
 }
@@ -162,13 +177,10 @@ fn difference(new: &[u64; 8], old: &[u64; 8]) -> Option<[u64; 8]> {
 pub(super) fn interval(doc: &mut Document, old: &Document) {
     let previous: BTreeMap<_, _> = times(old).map(|row| (row.number, &row.ticks)).collect();
     let mut totals = None;
-    for f in &mut doc.facts {
+    for f in doc.facts.iter_mut().filter(|f| current(f, doc.generation)) {
         let Some(Value::CpuTime(row)) = &mut f.semantic else {
             continue;
         };
-        if f.retained || f.outcome != Outcome::Observed {
-            continue;
-        }
         row.interval = previous
             .get(&row.number)
             .and_then(|old| difference(&row.ticks, old));
@@ -202,10 +214,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn late_aggregate_has_a_separate_slot_and_hidden_rows_still_require_valid_ticks() {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for id in 0..=LIMIT {
+            writeln!(text, "cpu{id} 1 2 3 4 5 6 7 8").unwrap();
+        }
+        text.push_str("cpu 2 4 6 8 10 12 14 16\n");
+        let facts = decode(&text).unwrap();
+        assert_eq!(facts[0].semantic, Some(Value::Integer((LIMIT + 1) as i128)));
+        assert_eq!(facts[1].outcome, Outcome::Truncated);
+        let mut rows = facts.iter().filter_map(|f| match &f.semantic {
+            Some(Value::CpuTime(row)) => Some(row.number),
+            _ => None,
+        });
+        assert_eq!(rows.next(), Some(None));
+        assert!(rows.eq((0..LIMIT as u32).map(Some)));
+        text.push_str("cpu99999 1 2 3\n");
+        assert!(decode(&text).is_err());
+    }
+
+    #[test]
     fn guest_columns_are_not_counted_twice_and_reset_wait_time_invalidates_interval() {
         let text = "cpu 10 5 8 55 8 3 4 7 99 44\ncpu34 10 5 8 55 8 3 4 7 99 44\nctxt 512\nprocs_blocked 0\n";
         let mut doc = crate::system::retained_provenance_fixture();
         doc.facts = decode(text).unwrap();
+        doc.stamp_fact_generations();
         let row = times(&doc).find(|c| c.number.is_none()).unwrap();
         let shares = Shares::from_ticks(&row.ticks).unwrap();
         assert_eq!(
@@ -221,6 +255,17 @@ mod tests {
         );
         let mut now = doc.clone();
         now.facts = decode(&text.replace("10 5 8 55 8", "18 5 8 57 8")).unwrap();
+        now.stamp_fact_generations();
+        let mut mismatched = now.clone();
+        mismatched
+            .facts
+            .iter_mut()
+            .find(|f| f.label == "CPU time")
+            .unwrap()
+            .observed_generation = Some(doc.generation - 1);
+        interval(&mut mismatched, &doc);
+        assert!(mismatched.observed_fact("CPU busy").is_none());
+        assert!(times(&mismatched).all(|r| r.number.is_some()));
         interval(&mut now, &doc);
         assert_eq!(
             now.observed_fact("CPU busy").unwrap().display_value(),
@@ -228,12 +273,15 @@ mod tests {
         );
         assert_eq!(times(&now).nth(1).unwrap().number, Some(34));
         now.facts = decode(&text.replace("55 8", "79 7")).unwrap();
+        now.stamp_fact_generations();
         interval(&mut now, &doc);
         assert!(now.observed_fact("CPU busy").is_none());
         assert!(times(&now).all(|r| r.interval.is_none()));
         for invalid in [
             text.repeat(2),
             text.replace("cpu ", "cpu34 "),
+            text.replace("cpu34 ", "cpu+34 "),
+            text.replace("ctxt 512", "ctxt +512"),
             text.replace("10 5", "-1 2"),
             "cpu 1 2".to_owned(),
         ] {
