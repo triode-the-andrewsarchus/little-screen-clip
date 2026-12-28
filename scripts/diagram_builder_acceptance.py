@@ -591,8 +591,11 @@ def main():
     path.write_bytes(source)
 
     def exercise(session, _):
-        session.observe("folder", [])
-        session.click(408, 264)
+        # The single fixture can gain a preview while the first row settles.
+        # Focus the listing and select the first item using the keyboard.
+        session.observe("folder", [], [path.stem, path.suffix[1:], "Text & code"])
+        session.click(434, 269)
+        session.key("Home")
         session.key("Return")
         session.observe("designer", visible, timeout_seconds=45)
         expected = gesture(session, source)
