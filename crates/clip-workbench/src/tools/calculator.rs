@@ -276,6 +276,7 @@ impl Calculator {
             preview: Default::default(),
         });
         self.cached_analysis = None;
+        self.prompt_preview = Preview::default();
         if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
             self.panel.record(row);
         }
@@ -332,13 +333,7 @@ impl Calculator {
     }
     fn mode_label(&self) -> &'static str {
         match self.input_mode {
-            latex::InputMode::Auto => {
-                if latex::looks_like_latex(&self.prompt) {
-                    "Auto · TeX"
-                } else {
-                    "Auto"
-                }
-            }
+            latex::InputMode::Auto => "Auto",
             latex::InputMode::Latex => "LaTeX",
             latex::InputMode::Plain => "Plain",
         }
@@ -351,31 +346,14 @@ impl Calculator {
         };
     }
     fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let clear_clicked = ui
-                .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
-                .clicked();
-            if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
-                self.panel.open = false;
-            }
-            if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
-                self.syntax_open = false;
-            }
-            let mode_btn = ui
-                .button(self.mode_label())
-                .on_hover_text("Input mode: Auto detects LaTeX, or force LaTeX / Plain");
-            if mode_btn.clicked() {
-                self.cycle_input_mode();
-            }
-            let calculate = ui
-                .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
-                .clicked();
-
+        ui.horizontal(|ui| {
+            let input_width =
+                (ui.available_width() - 444.).clamp(60., ui.available_width().max(60.));
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
                     .hint_text("Expression, LaTeX, command or #row")
-                    .desired_width(ui.available_width().max(100.)),
+                    .desired_width(input_width),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if self.focus
@@ -393,6 +371,24 @@ impl Calculator {
             if edit.has_focus() && !self.tape.is_empty() {
                 self.recall(ui)
             }
+            let calculate = ui
+                .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
+                .clicked();
+            let mode_btn = ui
+                .add(egui::Button::new(self.mode_label()).min_size(egui::vec2(56., 0.)))
+                .on_hover_text("Input mode: Auto detects LaTeX, or force LaTeX / Plain");
+            if mode_btn.clicked() {
+                self.cycle_input_mode();
+            }
+            if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
+                self.syntax_open = false;
+            }
+            if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
+                self.panel.open = false;
+            }
+            let clear_clicked = ui
+                .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
+                .clicked();
             if calculate || enter {
                 self.error = self.submit().err();
                 edit.request_focus();
@@ -418,6 +414,7 @@ impl Calculator {
             return;
         };
         self.history = Some(next);
+        self.error = None;
         self.prompt = self
             .tape
             .get(next)
@@ -426,7 +423,7 @@ impl Calculator {
     }
     fn live_latex_preview(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let format = self.panel.format;
-        let mode_label = self.mode_label();
+        let input_mode = self.input_mode;
         let has_diags = !self.current_analysis().analysis.diagnostics.is_empty();
         let border = if has_diags {
             ui.visuals().error_fg_color
@@ -452,13 +449,11 @@ impl Calculator {
                 let first_kind = diags.first().map(|d| d.kind);
 
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .small_button(mode_label)
-                        .on_hover_text("Click to switch between Auto, LaTeX, and Plain")
-                        .clicked()
-                    {
-                        self.cycle_input_mode();
-                    }
+                    ui.weak(if input_mode == latex::InputMode::Auto {
+                        "LaTeX (auto)"
+                    } else {
+                        "LaTeX"
+                    });
                     if let Some(kind) = first_kind {
                         let (label, color) = match kind {
                             latex::DiagnosticKind::Ambiguous => {
@@ -488,7 +483,12 @@ impl Calculator {
                     }
                 });
 
-                let eq_state = self.prompt_preview.show_live_equation(ui, &display_tex);
+                let eq_state = ui
+                    .vertical(|ui| {
+                        ui.set_min_height(32.0);
+                        self.prompt_preview.show_live_equation(ui, &display_tex)
+                    })
+                    .inner;
                 if matches!(
                     eq_state,
                     LiveEquationState::Error | LiveEquationState::Stale { error: true }
@@ -524,6 +524,8 @@ impl Calculator {
             && latex::effective_is_latex(&self.prompt, self.input_mode);
         if show_latex_preview {
             self.live_latex_preview(ui, palette);
+        } else {
+            self.prompt_preview = Preview::default();
         }
         if self.syntax_open {
             Self::syntax(ui);
@@ -542,7 +544,9 @@ impl Calculator {
         if !show_latex_preview && let Some(v) = self.scope.preview(&self.prompt) {
             ui.monospace(format!("≈ {}", self.panel.format.render(v)));
         }
-        if let Some(err) = &self.error {
+        let suppress_submit_error =
+            show_latex_preview && !self.current_analysis().analysis.diagnostics.is_empty();
+        if !suppress_submit_error && let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
         self.tape_ui(ui, palette);
@@ -1028,5 +1032,49 @@ mod tests {
         calc.scope.vars.insert("alpha".into(), "25".into());
         calc.scope_version = 2;
         assert_eq!(calc.current_analysis().numeric_val, Some(26.0));
+    }
+
+    #[test]
+    fn toolbar_mode_and_recall_reset_transient_state() {
+        let mut calc = Calculator {
+            prompt: r"\frac{1}{2}".into(),
+            ..Default::default()
+        };
+        assert_eq!(calc.mode_label(), "Auto");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "LaTeX");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "Plain");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "Auto");
+
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let _ = calc.prompt_preview.show_live_equation(ui, r"\frac{1}{2}");
+            });
+        });
+        assert!(!calc.prompt_preview.is_clear());
+
+        calc.submit().unwrap();
+        assert!(calc.prompt_preview.is_clear());
+        assert!(calc.cached_analysis.is_none());
+
+        calc.error = Some("stale error".into());
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = clip_ui::test_support::run_frame(&ctx, raw, |ctx| {
+            ctx.root_ui(|ui| calc.recall(ui));
+        });
+        assert_eq!(calc.prompt, r"\frac{1}{2}");
+        assert!(calc.error.is_none());
     }
 }

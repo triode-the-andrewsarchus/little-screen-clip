@@ -370,25 +370,32 @@ impl Preview {
         self.prepare_math(ui, source, true, ui.visuals().text_color());
         self.tick(ui.ctx());
         if let Some(layout) = self.math_layout() {
+            let max_h_scale = 110.0 / layout.height_em;
             let scale = 24.0_f32
                 .min(ui.available_width() / layout.width_em)
-                .min(110.0 / layout.height_em);
-            if scale >= 10.0 {
+                .min(max_h_scale)
+                .max(14.0_f32.min(max_h_scale));
+            if scale.is_finite() && scale > 0.0 {
                 let size = egui::vec2(layout.width_em, layout.height_em) * scale;
-                let (id, rect) = ui.allocate_space(size);
-                if !self.stale && self.error.is_none() {
-                    self.paint_artwork(ui, rect, rect);
-                    let _ = ui.interact(rect, id, egui::Sense::hover());
-                    return LiveEquationState::Ready;
-                }
-                if let Some(texture) = &self.texture {
-                    egui::Image::new(texture)
-                        .tint(egui::Color32::from_white_alpha(145))
-                        .paint_at(ui, rect);
-                }
-                return LiveEquationState::Stale {
-                    error: self.error.is_some(),
-                };
+                return egui::ScrollArea::horizontal()
+                    .id_salt("live_equation_scroll")
+                    .show(ui, |ui| {
+                        let (id, rect) = ui.allocate_space(size);
+                        if !self.stale && self.error.is_none() {
+                            self.paint_artwork(ui, rect, rect);
+                            let _ = ui.interact(rect, id, egui::Sense::hover());
+                            return LiveEquationState::Ready;
+                        }
+                        if let Some(texture) = &self.texture {
+                            egui::Image::new(texture)
+                                .tint(egui::Color32::from_white_alpha(145))
+                                .paint_at(ui, rect);
+                        }
+                        LiveEquationState::Stale {
+                            error: self.error.is_some(),
+                        }
+                    })
+                    .inner;
             }
         }
         if self.error.is_some() {
@@ -396,6 +403,14 @@ impl Preview {
         } else {
             LiveEquationState::Pending
         }
+    }
+
+    /// Whether no source, cached texture, math layout, or error state is held.
+    pub fn is_clear(&self) -> bool {
+        self.source.is_none()
+            && self.texture.is_none()
+            && self.error.is_none()
+            && self.artwork.math.is_none()
     }
 
     pub(crate) fn prepare_math(
@@ -824,5 +839,31 @@ mod tests {
         });
         assert_eq!(state, Some(LiveEquationState::Stale { error: false }));
         assert!(preview.math_layout().is_some());
+    }
+
+    #[test]
+    fn live_equation_wide_equation_scrolls_instead_of_hiding() {
+        let ctx = egui::Context::default();
+        let layout = little_clip_render::diagram::MathLayout {
+            width_em: 80.0,
+            height_em: 1.5,
+            baseline_em: 1.0,
+        };
+        let (mut preview, _id) = Preview::equation_fixture(&ctx, layout);
+        let text_color = ctx.global_style().visuals.text_color();
+        preview.source = Some((
+            Format::Math,
+            "x".into(),
+            Some([text_color.r(), text_color.g(), text_color.b()]),
+        ));
+        let mut state = None;
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    state = Some(preview.show_live_equation(ui, "x"));
+                });
+            });
+        });
+        assert_eq!(state, Some(LiveEquationState::Ready));
     }
 }

@@ -25,7 +25,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Consume `\left`/`\bigl`/`\Bigl`/`\biggl`/`\Biggl` before `parse_sized_delimiter`, distinguish `\Gamma(...)` from ambiguous bare `\Gamma`, and flag mismatched `\oint_{|z|=1} ... dw`.
   - [crates/clip-workbench/src/tools/calculator/latex/highlight.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/highlight.rs): Skip red wrapping on slices ending with an unescaped trailing `\`.
 
-- [ ] **Task 7 — Polish Calculator & Live Preview UI/UX**
+- [x] **Task 7 — Polish Calculator & Live Preview UI/UX**
   - [crates/clip-studios/src/diagram_preview.rs](file:///home/vcarlson/little-screen-clip/crates/clip-studios/src/diagram_preview.rs): Wrap `show_live_equation` in horizontal `ScrollArea` with readable minimum scale instead of hiding wide equations.
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Clear `prompt_preview` on submit and leaving LaTeX mode, deduplicate the mode toggle with fixed button width and natural left-to-right Tab order, reserve minimum preview height to prevent vertical layout jump, suppress duplicate top errors, and clear `self.error` on `recall()`.
 
