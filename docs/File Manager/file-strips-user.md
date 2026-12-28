@@ -195,6 +195,8 @@ Click the **eye** or the preview strip to inspect an object. Hover over shortene
 - **Which drivers are loaded?** In `/proc/modules`, order modules by size, references or name. **Users** lists other modules that use the selected one. A reference count can include other users. Follow the module name to inspect the corresponding `/sys/module` entry when available.
 - **Is traffic flowing?** Inspect an interface under `/sys/class/net`. Compare its configured state, carrier and addresses with the most recent receive and send rates. A connected link alone says little about whether a remote service is reachable.
 
+Follow **Memory pressure** from the memory report to check for stalls. Follow **I/O pressure** from disk activity to see if tasks are waiting. These links appear when the related reports are available in the same procfs mount. **Back in inspector** restores the previous report.
+
 Select a linked reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
 
 Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.

@@ -17,8 +17,21 @@ def exercise(session, root):
                                     "CPU and time", "Storage", "Kernel registrations", "Bar scale"])
     # The link goes to the actual report. The back stack should restore the index.
     session.click(*session.word("03-overview", "swap", tree=True, minimum_y=230))
-    session.observe("04-memory", ["Available RAM", "Page cache", "Free swap", "Free RAM",
-                                  "Memory categories", "In writeback"])
+    pressure = (root / "b-pressure").exists()
+    expected = ["Available RAM", "Page cache", "Free swap", "Free RAM", "Memory categories", "In writeback"]
+    if pressure:
+        expected.extend(["Explore NUMA nodes", "Memory pressure"])
+    session.observe("04-memory", expected)
+    if pressure:
+        # Follow an individual resource from the memory report, then restore
+        # both layers of history after working with the selected field.
+        location = (session.word("04-memory", "pressure", required=False)
+                    or session.word("04-memory", "pressure", tree=True))
+        session.click(*location)
+        session.observe("04a-memory-stalls", ["Memory pressure", "All non-idle tasks",
+                                              "Memory and swap", "Back in inspector"])
+        session.click(*session.word("04a-memory-stalls", "Back", minimum_y=90))
+        session.observe("04b-memory-return", ["Available RAM", "Memory categories", "Free swap"])
     session.filter_inspector("MemAvailable")
     session.observe("05-source", ["Available RAM", "procfs meminfo", "MemAvailable", "Raw"])
     session.key("Escape")
@@ -44,7 +57,7 @@ def exercise(session, root):
     session.click(*session.word("10-compare", "Stop", tree=True))
     session.observe("10a-stopped", ["Compare from now", "Track"])
     session.key("Escape")
-    if (root / "b-pressure").exists():
+    if pressure:
         session.observe("11-pressure", ["b-pressure", "CPU pressure", "Memory pressure"])
         x, y = session.word("11-pressure", "b-pressure")
         session.click(x + 32, y + 55)

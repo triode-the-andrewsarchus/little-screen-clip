@@ -20,7 +20,7 @@ def exercise(session, root):
                                    "Kernel registrations", "Running kernel", "Back in inspector"])
     session.click(*session.word("04-reports", "Running"))
     session.observe("04a-kernel", ["Running kernel", "Kernel release", "Kernel build", "Machine",
-                                   "Kernel name", "through uname", "Back in inspector"])
+                                   "Kernel name", "through uname", "System uptime", "Back in inspector"])
     session.click(*session.word("04a-kernel", "Back", minimum_y=90))
     session.observe("04b-reports", ["Processes and kernel reports", "Running kernel"])
     session.click(*session.word("04b-reports", "Back", minimum_y=90))
