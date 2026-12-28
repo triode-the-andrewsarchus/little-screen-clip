@@ -36,6 +36,7 @@ mod slots;
 pub(super) mod starters;
 mod storyboard;
 mod topology;
+mod treemap;
 mod validation;
 mod wave;
 mod xy;

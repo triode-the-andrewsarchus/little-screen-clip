@@ -68,6 +68,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
                 title: "Requirements",
                 parse: requirements::parse,
             }),
+            "treemap" | "treemap-beta" => Some(Kind {
+                title: "Treemap",
+                parse: treemap::parse,
+            }),
             "gitGraph" | "gitGraph:" => Some(Kind {
                 title: "Git history",
                 parse: history::parse,
@@ -130,6 +134,30 @@ pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
     response.request_focus();
     ui.input(|i| i.pointer.press_origin())
         .or_else(|| response.interact_pointer_pos())
+}
+
+/// Take one navigation command only while this chart owns keyboard focus.
+pub(super) fn focus_key(
+    ui: &Ui,
+    response: &egui::Response,
+    extra: &[egui::Key],
+) -> Option<egui::Key> {
+    use egui::Key;
+    if !ui.is_enabled() || !response.has_focus() {
+        return None;
+    }
+    lock_arrows(ui, response.id);
+    ui.input_mut(|input| {
+        [
+            Key::ArrowRight,
+            Key::ArrowLeft,
+            Key::ArrowUp,
+            Key::ArrowDown,
+        ]
+        .into_iter()
+        .chain(extra.iter().copied())
+        .find(|&key| input.consume_key(egui::Modifiers::NONE, key))
+    })
 }
 
 /// Keep successive arrow presses on a focused drawing. Without this the
