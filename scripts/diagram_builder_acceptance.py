@@ -334,10 +334,17 @@ def columns(session, source):
     return source + b"posts.post_id -> users.name\n"
 
 
+def dot_canvas(session):
+    from diagram_schema_acceptance import rendered
+    rendered(session, "native", ["Graphviz"], (209, 244, 252), minimum=1800)
+
+
 def chain(session, source):
-    session.click(589, 481)
-    session.observe("chain", ["Label and style", "Dashed"])
-    session.click(1004, 320)
+    dot_canvas(session)
+    session.click(606, 498)
+    session.observe("chain", ["Split chain", "Solid"])
+    session.click(1002, 376)
+    session.observe("styled", ["Split chain", "Solid"])
     return source.replace(b"-> preview;", b'-> preview [color="#c94651"];')
 
 
@@ -417,15 +424,18 @@ def block(session, source):
 
 
 def graph(session, source):
-    drag(session, (206, 457), (728, 457))
-    return source.replace(b"}\n", b"  source -> preview;\n}\n")
+    dot_canvas(session)
+    drag(session, (206, 498), (717, 498))
+    session.observe("connected", ["Connection", "Stroke"])
+    return source.replace(b"}\n", b"    source -> preview;\n}\n")
 
 
 def link(session, source):
-    session.click(590, 201)
+    session.click(259, 202)
     session.observe("matrix", ["From row", "Native renderer"])
-    session.click(646, 305)  # Source row, Preview column
-    return source.replace(b"}\n", b"  source -> preview;\n}\n")
+    session.click(646, 341)  # Source row, Preview column
+    session.observe("linked", ["Connection", "Stroke"])
+    return source.replace(b"}\n", b"    source -> preview;\n}\n")
 
 
 def schema(session, source):
@@ -545,7 +555,7 @@ CASES = {
     "goat": ("unicode.goat", ["Overwrite", "Rendered"], goat_resize),
     "ditaa": ("shapes.ditaa", ["Overwrite", "Rendered"], ditaa_color),
     "columns": ("tables.d2", ["Posts", "Users"], columns),
-    "chain": ("pipeline.gv", ["Matrix", "Native renderer"], chain),
+    "chain": ("pipeline.gv", ["Graphviz", "Ports"], chain),
     "d2": ("portal.d2", ["New link", "Matrix"], d2),
     "seq-return": ("orders.seqdiag", ["Participant", "HTML"], seq_return),
     "seq-order": ("request.seqdiag", ["Participant", "cache"], seq_order),
@@ -555,9 +565,9 @@ CASES = {
     "lane": ("review.actdiag", ["Matrix", "Author"], lane),
     "lane-order": ("review.actdiag", ["Matrix", "Author"], lane_order),
     "block": ("pipeline.blockdiag", ["Matrix", "Validation"], block),
-    "graph": ("pipeline.gv", ["Matrix", "Native renderer"], graph),
+    "graph": ("pipeline.gv", ["Graphviz", "Ports"], graph),
     "schema": ("schema.dbml", ["posts", "users", "Connections"], schema),
-    "matrix": ("pipeline.gv", ["Matrix", "Native renderer"], link),
+    "matrix": ("pipeline.gv", ["Graphviz", "Ports"], link),
     "rack": ("server.rackdiag", ["Switch", "Storage"], rack),
     "rack-height": ("server.rackdiag", ["Switch", "Storage"], rack_height),
     "rack-move": ("lab.rackdiag", ["Build", "Storage"], rack_move),

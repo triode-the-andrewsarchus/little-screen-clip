@@ -46,6 +46,7 @@ struct Link {
 pub(super) struct Graph {
     format: Format,
     d2: d2::Tools,
+    dot: Option<Box<dot::Editor>>,
     regions: Option<Box<block::Regions>>,
     picture: Option<Box<tikz::Picture>>,
     scene: Option<Box<lini::Editor>>,
@@ -74,6 +75,7 @@ impl Graph {
             format,
             sequence,
             d2: Default::default(),
+            dot: None,
             regions: None,
             picture: None,
             scene: None,
@@ -105,13 +107,7 @@ impl Graph {
             Format::Plantuml | Format::Mermaid if super::sequence(format, source) => {
                 sequence::notation::parse(format, source)
             }
-            Format::Graphviz => {
-                let end = source.rfind('}').ok_or("No closing brace.")?;
-                let mut graph = Self::blank(format, false, end);
-                graph.dot(end, source)?;
-                graph.decorate(source)?;
-                Ok(graph)
-            }
+            Format::Graphviz => dot::parse(source),
             Format::Lini => lini::parse(source),
             _ => Err("This diagram family uses Source and Rendered.".to_owned()),
         }

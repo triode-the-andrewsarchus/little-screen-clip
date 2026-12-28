@@ -9,6 +9,9 @@ use egui::Key;
 impl Graph {
     pub(in crate::text_editor::builder) fn cancel(&mut self) {
         self.board.cancel();
+        if let Some(editor) = self.dot.as_mut() {
+            editor.cancel();
+        }
         self.lanes.drag = None;
         if let Some(scene) = &mut self.scene {
             scene.input.cancel();
@@ -24,6 +27,11 @@ impl Graph {
         view: &mut View,
         page: drawing::plane::Page<'_>,
     ) -> Option<String> {
+        if let Some(mut editor) = self.dot.take() {
+            let edit = editor.surface(self, ui, view, page);
+            self.dot = Some(editor);
+            return edit;
+        }
         if let Some(scene) = &mut self.scene {
             return scene.show(ui, view, page, &mut self.board);
         }
@@ -92,6 +100,11 @@ impl Graph {
         ui: &mut Ui,
         mut panel: drawing::Inspector<'_>,
     ) -> Option<String> {
+        if let Some(mut editor) = self.dot.take() {
+            let edit = editor.properties(self, ui, panel);
+            self.dot = Some(editor);
+            return edit;
+        }
         if let Some(scene) = &mut self.scene {
             return scene.properties(ui, &mut panel);
         }
@@ -174,7 +187,7 @@ impl Graph {
             self.board.reveal = true;
         }
     }
-    fn neighbors(&mut self, ui: &mut Ui, port: Port) {
+    pub(super) fn neighbors(&mut self, ui: &mut Ui, port: Port) {
         let matches = |p: Port| p.node == port.node && (port.row.is_none() || p.row == port.row);
         let mut selected = None;
         let mut first = true;
@@ -187,6 +200,7 @@ impl Graph {
             } else {
                 continue;
             };
+            let arrow = if self.directed { arrow } else { "—" };
             if first {
                 ui.separator();
                 ui.strong("Connections");
@@ -232,23 +246,8 @@ impl Graph {
                     view.reset();
                 }
             }
-            if matches!(self.format, Graphviz | D2) {
-                ui.separator();
-                egui::ComboBox::from_id_salt("graph_direction")
-                    .width(112.)
-                    .selected_text(format!("Flow   {}", self.flow.name()))
-                    .show_ui(ui, |ui| {
-                        for flow in Direction::ALL {
-                            if ui
-                                .selectable_label(self.flow == flow, flow.name())
-                                .clicked()
-                                && flow != self.flow
-                            {
-                                edit = self.redirect(s, flow);
-                                view.reset();
-                            }
-                        }
-                    });
+            if self.format == D2 {
+                edit = self.flow_controls(ui, s, view).or(edit.take());
             }
             if self.format == Tikz {
                 toggle(ui, &mut view.moving, "Move")
@@ -265,6 +264,26 @@ impl Graph {
                 self.view_controls(ui, p, view);
             });
         }
+        edit
+    }
+    pub(super) fn flow_controls(&self, ui: &mut Ui, s: &str, view: &mut View) -> Option<String> {
+        let mut edit = None;
+        ui.separator();
+        egui::ComboBox::from_id_salt("graph_direction")
+            .width(112.)
+            .selected_text(format!("Flow   {}", self.flow.name()))
+            .show_ui(ui, |ui| {
+                for flow in Direction::ALL {
+                    if ui
+                        .selectable_label(self.flow == flow, flow.name())
+                        .clicked()
+                        && flow != self.flow
+                    {
+                        edit = self.redirect(s, flow);
+                        view.reset();
+                    }
+                }
+            });
         edit
     }
     fn view_controls(&mut self, ui: &mut Ui, p: &AppPalette, view: &mut View) {
@@ -394,7 +413,7 @@ impl Graph {
         }
     }
 
-    fn lookup(&self, id: &str) -> Option<Pick> {
+    pub(super) fn lookup(&self, id: &str) -> Option<Pick> {
         id.strip_prefix("#link")
             .and_then(|s| s.parse().ok())
             .filter(|&i| i < self.links.len())
@@ -641,7 +660,7 @@ impl Link {
 }
 
 impl Graph {
-    fn endpoint_title(&self, port: Port) -> String {
+    pub(super) fn endpoint_title(&self, port: Port) -> String {
         let node = &self.nodes[port.node];
         match port.row {
             Some(i) => format!("{}.{}", node.name, node.members[i].key),
@@ -649,7 +668,7 @@ impl Graph {
         }
     }
 
-    fn shape_picker(&self, ui: &mut Ui, s: &str, i: usize) -> Option<&'static str> {
+    pub(super) fn shape_picker(&self, ui: &mut Ui, s: &str, i: usize) -> Option<&'static str> {
         let choices = self.shapes();
         if choices.is_empty() {
             return None;

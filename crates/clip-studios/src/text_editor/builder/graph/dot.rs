@@ -1,251 +1,153 @@
-//! DOT allows several statements per line. Retain the
-//! statement and value ranges rather than splitting on every ';' or '->'.
+//! Graphviz DOT has lexical scope and shared statements. Both the native
+//! artwork and the row/port canvas address this same source index.
 use super::*;
-use regex::Regex;
+use std::collections::BTreeMap;
 
-struct Grammar {
-    node: Regex,
-    chain: Regex,
-    id: Regex,
-    attribute: Regex,
-    direction: Regex,
+mod artwork;
+mod edit;
+mod panel;
+mod tools;
+use canvas::View;
+#[cfg(test)]
+mod examples;
+mod labels;
+mod source;
+mod styles;
+mod tokens;
+
+type Span = Range<usize>;
+
+#[derive(Default, Clone)]
+struct Attrs {
+    props: Properties,
+    other: BTreeMap<String, Span>,
 }
 
-impl Grammar {
-    fn new() -> Self {
-        let id = r#"(?:[\w]+|"(?:[^"\\]|\\.)+")"#;
-        Self {
-            node: Regex::new(&format!(r"^({id})\s*(?:\[.*\])?$")).unwrap(),
-            chain: Regex::new(&format!(
-                r"^(?P<nodes>{id}(?:\s*(?:->|--)\s*{id})+)\s*(?:\[.*\])?$"
-            ))
-            .unwrap(),
-            id: Regex::new(id).unwrap(),
-            attribute: Regex::new(r#"(?i)(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[\w.#-]+)"#).unwrap(),
-            direction: Regex::new(r#"(?i)^rankdir\s*=\s*"?([lrtb]{2})"?$"#).unwrap(),
-        }
-    }
-
-    fn props(&self, s: &str, offset: usize) -> Properties {
-        let mut props = Properties::default();
-        let Some(prefix) = s.find('[') else {
-            props.append = Some(offset + s.len());
-            return props;
+impl Attrs {
+    fn put(&mut self, key: &str, value: Span) {
+        let target = match key {
+            "label" => &mut self.props.label,
+            "shape" => &mut self.props.shape,
+            "color" => &mut self.props.stroke,
+            "fillcolor" => &mut self.props.fill,
+            "style" => &mut self.props.style,
+            "rankdir" | "cluster" | "dir" | "headport" | "tailport" | "penwidth" | "arrowhead"
+            | "arrowtail" | "key" => {
+                self.other.insert(key.into(), value);
+                return;
+            }
+            _ => return,
         };
-        props.brackets = true;
-        props.append = Some(offset + s.len() - 1);
-        for c in self.attribute.captures_iter(&s[prefix..]) {
-            let value = c.get(2).unwrap();
-            let range = offset + prefix + value.start()..offset + prefix + value.end();
-            match c[1].to_ascii_lowercase().as_str() {
-                "label" => props.label = Some(range),
-                "shape" => props.shape = Some(range),
-                "color" => props.stroke = Some(range),
-                "fillcolor" => props.fill = Some(range),
-                "style" => props.style = Some(range),
-                _ => {}
-            }
+        *target = Some(value);
+    }
+
+    fn over(mut self, base: &Self) -> Self {
+        self.props = self.props.inherit(&base.props);
+        for (key, value) in &base.other {
+            self.other
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
         }
-        props
+        self
+    }
+
+    fn read<'a>(&self, s: &'a str, key: &str) -> &'a str {
+        Properties::text(s, &self.other.get(key).cloned())
     }
 }
 
-fn quote_body(source: &str, range: &Range<usize>) -> Range<usize> {
-    if source[range.clone()].starts_with('"') {
-        range.start + 1..range.end - 1
+#[derive(Default)]
+struct Scope {
+    name: String,
+    parent: usize,
+    span: Span,
+    close: usize,
+    graph: Attrs,
+    node: Attrs,
+    edge: Attrs,
+    members: Vec<usize>,
+    // Set in source order after parsing. Only named groups and clusters
+    // need visible headings. Rank lists still contribute membership.
+    heading: Option<usize>,
+    cluster: bool,
+    compound: bool,
+}
+
+#[derive(Default)]
+struct Place {
+    first: Span,
+    // A declaration can be moved only if nothing else pins this node in
+    // the same region, such as a chain or rank block.
+    declarations: Vec<(usize, Span)>,
+    references: Vec<usize>,
+    shared: bool,
+}
+
+#[derive(Clone, Default)]
+struct Endpoint {
+    node: usize,
+    span: Span,
+    suffix: String,
+    name_len: usize,
+}
+
+struct Statement {
+    attrs: Attrs,
+    style: Attrs,
+    count: usize,
+    // Nonempty for a chain of individual nodes, including ports.
+    chain: Vec<Span>,
+    scope: usize,
+}
+
+struct Segment {
+    statement: usize,
+    ends: [Endpoint; 2],
+}
+
+#[derive(Default)]
+pub(super) struct Editor {
+    filter: String,
+    hover: Option<Pick>,
+    drag: Option<Port>,
+    name_focus: bool,
+    rename_focus: bool,
+    shape: &'static str,
+    strict: bool,
+    custom_ids: bool,
+    scopes: Vec<Scope>,
+    places: Vec<Place>,
+    statements: Vec<Statement>,
+    segments: Vec<Segment>,
+}
+
+fn body(s: &str, span: &Span) -> Span {
+    if s[span.clone()].starts_with('"') {
+        span.start + 1..span.end - 1
     } else {
-        range.clone()
+        span.clone()
     }
 }
 
-impl Graph {
-    pub(super) fn dot(&mut self, end: usize, s: &str) -> Result<(), String> {
-        let header = Regex::new(r#"(?im)^\s*(?:strict\s+)?(digraph|graph)\b[^{]*\{"#).unwrap();
-        let mut roots = header.captures_iter(s);
-        let root = roots.next().ok_or("No diagram block found.")?;
-        if roots.next().is_some() {
-            return Err("Open a single diagram to edit it on the canvas.".into());
-        }
-        self.directed = !root[1].eq_ignore_ascii_case("graph");
-        self.flow = Direction::Down;
-        let start = root.get(0).unwrap().end();
-        if start > end {
-            return Err("The diagram has no closing brace.".into());
-        }
-        let grammar = Grammar::new();
-        let mut defaults = Properties::default();
-        let mut parents = Vec::new();
-        for raw in ranges(s, start, end)? {
-            match &s[raw.clone()] {
-                "{" => parents.push(defaults.clone()),
-                "}" => defaults = parents.pop().ok_or("Unbalanced DOT block.")?,
-                _ => {
-                    let first = self.nodes.len();
-                    self.dot_statement(s, raw, &grammar, &mut defaults);
-                    for node in &mut self.nodes[first..] {
-                        node.inherited = defaults.clone();
-                    }
-                }
+impl Editor {
+    fn owner(&self, mut i: usize) -> Option<usize> {
+        while i > 0 {
+            let scope = &self.scopes[i];
+            if scope.heading.is_some() {
+                return scope.heading;
             }
-            self.enforce_limits()?;
+            i = scope.parent;
         }
-        if !parents.is_empty() {
-            return Err("Unbalanced DOT block.".into());
-        }
-        Ok(())
+        None
     }
-
-    fn dot_statement(
-        &mut self,
-        s: &str,
-        raw: Range<usize>,
-        grammar: &Grammar,
-        defaults: &mut Properties,
-    ) {
-        let line = s[raw.clone()].trim().trim_end_matches(';').trim_end();
-        let at = raw.start + s[raw.clone()].len() - s[raw.clone()].trim_start().len();
-        if line.is_empty() {
-            return;
-        }
-        if let Some(c) = grammar.direction.captures(line) {
-            let token = c.get(1).unwrap();
-            self.direction = Some(at + token.start()..at + token.end());
-            self.flow = Direction::parse(token.as_str());
-        } else if let Some(c) = grammar.node.captures(line) {
-            let id = &c[1];
-            if id.eq_ignore_ascii_case("node") {
-                *defaults = grammar.props(line, at).inherit(defaults);
-                return;
-            }
-            if ["edge", "graph"].iter().any(|n| n.eq_ignore_ascii_case(id)) {
-                return;
-            }
-            let i = self.index(id);
-            if self.nodes[i].line.is_some() && !line.contains('[') {
-                return;
-            }
-            let props = grammar.props(line, at);
-            let node = &mut self.nodes[i];
-            let props = props.inherit(&node.props);
-            node.name = id.trim_matches('"').to_owned();
-            if let Some(span) = props.label.as_ref() {
-                let value = quote_body(s, span);
-                node.name = s[value.clone()].to_owned();
-                node.span = Some(value);
-            }
-            node.props = props;
-            node.line = Some(raw);
-        } else if let Some(c) = grammar.chain.captures(line) {
-            let ids: Vec<_> = grammar
-                .id
-                .find_iter(&c["nodes"])
-                .take(66)
-                .map(|m| self.index(m.as_str()))
-                .collect();
-            let props = grammar.props(line, at);
-            let span = props.label.as_ref().map(|r| quote_body(s, r));
-            let label = span.as_ref().map_or("", |r| &s[r.clone()]);
-            let standalone = ids.len() == 2;
-            for pair in ids.windows(2) {
-                self.links.push(Link {
-                    from: pair[0],
-                    to: pair[1],
-                    label: label.to_owned(),
-                    range: raw.clone(),
-                    line: standalone.then(|| raw.clone()),
-                    span: span.clone().filter(|_| standalone),
-                    props: props.clone(),
-                    ..Default::default()
-                });
-            }
-        }
+    fn scope(&self, heading: Option<usize>) -> usize {
+        heading
+            .and_then(|h| self.scopes.iter().position(|r| r.heading == Some(h)))
+            .unwrap_or(0)
     }
 }
 
-// Skip comments and quoted text as whole tokens. Only consume newlines for
-// removal when the statement owns the whole line.
-fn ranges(s: &str, start: usize, end: usize) -> Result<Vec<Range<usize>>, String> {
-    let mut ranges = vec![];
-    let mut pos = start;
-    let mut first = start;
-    let mut brackets = 0usize;
-    let bytes = s.as_bytes();
-    while pos < end {
-        let b = bytes[pos];
-        if b == b'"' {
-            pos = quoted_end(bytes, pos + 1, end).ok_or("Unclosed quote")?;
-            continue;
-        }
-        if let Some(after) = comment_end(s, pos, end) {
-            if first < pos && brackets == 0 {
-                ranges.push(first..pos);
-            }
-            first = after;
-            pos = after;
-            continue;
-        }
-        match b {
-            b'[' => brackets += 1,
-            b']' => brackets = brackets.saturating_sub(1),
-            b'{' | b'}' | b'\n' | b';' if brackets == 0 => {
-                let last = statement_end(s, pos, end);
-                if b != b'{' && first < last {
-                    ranges.push(first..last);
-                }
-                if matches!(b, b'{' | b'}') {
-                    ranges.push(pos..pos + 1);
-                }
-                first = last.max(pos + 1);
-                pos = first;
-                continue;
-            }
-            _ => {}
-        }
-        pos += 1;
-    }
-    if first < end {
-        ranges.push(first..end);
-    }
-    Ok(ranges)
-}
-fn quoted_end(bytes: &[u8], mut i: usize, end: usize) -> Option<usize> {
-    while i < end {
-        match bytes[i] {
-            b'"' => return Some(i + 1),
-            b'\\' => i += 2,
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-fn comment_end(s: &str, pos: usize, end: usize) -> Option<usize> {
-    if !matches!(s.as_bytes()[pos], b'/' | b'#') {
-        return None;
-    }
-    let tail = &s[pos..end];
-    if tail.starts_with("//") || tail.starts_with('#') {
-        return Some(tail.find('\n').map_or(end, |i| pos + i + 1));
-    }
-    tail.strip_prefix("/*")
-        .map(|body| body.find("*/").map_or(end, |i| pos + i + 4))
-}
-
-fn statement_end(s: &str, pos: usize, end: usize) -> usize {
-    match s.as_bytes()[pos] {
-        b';' => {
-            let tail = &s[pos + 1..end];
-            let next = tail.trim_start_matches([' ', '\t', '\r']);
-            if next.starts_with('\n') {
-                end - next.len() + 1
-            } else {
-                pos + 1
-            }
-        }
-        b'\n' => pos + 1,
-        _ => pos,
-    }
-}
+pub(super) use source::parse;
 
 #[cfg(test)]
 mod tests {

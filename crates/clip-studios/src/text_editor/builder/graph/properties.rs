@@ -210,7 +210,7 @@ impl Node {
     pub(super) fn effective(&self) -> Properties {
         self.props.clone().inherit(&self.inherited)
     }
-    fn card(&self, s: &str) -> Card {
+    pub(super) fn card(&self, s: &str) -> Card {
         let mut card = Card::new(&self.name);
         card.shape = shape(self, s);
         let style = self.effective();
@@ -293,6 +293,13 @@ impl Graph {
                 ("Ellipse", "ellipse"),
                 ("Decision", "diamond"),
                 ("Storage", "cylinder"),
+                ("Circle", "circle"),
+                ("End", "doublecircle"),
+                ("Note", "note"),
+                ("Component", "component"),
+                ("Folder", "folder"),
+                ("Hexagon", "hexagon"),
+                ("Text", "plaintext"),
             ],
             D2 => &[
                 ("Box", "rectangle"),

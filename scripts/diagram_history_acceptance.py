@@ -18,7 +18,7 @@ MAIN = (617, 370)
 FOCUS = (535, 588)
 
 
-def saved(session, path, name, expected, visible):
+def saved(session, path, name, expected, visible, *, marker="Rendered"):
     # Rendering validates the complete proposal before Save is enabled.
     # Only the previous or final source may reach the disposable file.
     previous = path.read_bytes()
@@ -33,7 +33,7 @@ def saved(session, path, name, expected, visible):
         return False
 
     wait_for(ready, f"{name} reaches guarded Save", timeout_seconds=30)
-    session.observe(name, ["Rendered", *visible])
+    session.observe(name, [marker, *visible])
 
 
 def undo(session, path, name, expected=SOURCE):
