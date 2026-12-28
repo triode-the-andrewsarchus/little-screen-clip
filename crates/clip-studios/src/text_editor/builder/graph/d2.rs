@@ -7,12 +7,32 @@ use clip_diagrams::diagram::d2_source::{self, Part, Statement, Value};
 
 mod edit;
 mod members;
+mod native;
+mod palette;
+mod panel;
+mod paths;
+mod tools;
+use edit::quoted_text;
+pub(super) use edit::valid;
+pub(super) use palette::CHOICES;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_paths;
 
 #[derive(Default)]
 pub(super) struct Tools {
+    native: native::Native,
+    references: Vec<paths::Usage>,
+    indirect: bool,
+    computed: std::collections::HashSet<usize>,
+    pub fit_inset: f64,
+    constraints: std::collections::HashMap<String, Option<Range<usize>>>,
     pub omitted: usize,
+    pub groups: Vec<bool>,
+    shape: &'static str,
+    filter: String,
+    pub member_key: String,
     pub arrow: Arrow,
     pub dashed: bool,
     edges: Vec<Edge>,
@@ -21,6 +41,7 @@ pub(super) struct Tools {
 }
 
 struct Edge {
+    ends: paths::Ends,
     label_at: usize,
     block: Option<Range<usize>>,
     dashed: Option<Range<usize>>,
@@ -33,12 +54,35 @@ pub(super) fn parse(source: &str) -> Result<Graph, String> {
     let mut graph = Graph::blank(Format::D2, false, source.len());
     graph.flow = Direction::Down;
     graph.d2.omitted = doc.omitted;
+    graph.d2.indirect = source.contains("${");
+    graph.d2.inspect_values(&doc.statements);
+    if doc.default_margin {
+        graph.d2.fit_inset = d2_source::DEFAULT_PAD - 16.;
+    }
     for row in &doc.statements {
         graph.d2_row(source, None, row)?;
+    }
+    // Changing edge identity would invalidate indexed attributes and
+    // could redirect styles belonging to a later parallel connection.
+    if graph.d2.omitted != 0 {
+        for link in &mut graph.links {
+            link.line = None;
+            link.operator = None;
+        }
     }
     graph.fold_members(source)?;
     graph.enforce_limits()?;
     graph.decorate(source)?;
+    graph.d2.groups = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            Properties::text(source, &n.props.shape) == "package"
+                || graph.nodes.iter().any(|kid| kid.parent == Some(i))
+        })
+        .collect();
+    graph.d2.native = native::Native::index(&graph, source).unwrap_or_default();
     Ok(graph)
 }
 
@@ -61,6 +105,7 @@ impl Graph {
         mut parent: Option<usize>,
         path: &[Part],
     ) -> Result<Option<usize>, String> {
+        let scope = parent;
         for part in path {
             if part.spelling == "_" {
                 parent = self.nodes[parent.ok_or("Cannot go above the root diagram.")?].parent;
@@ -70,6 +115,9 @@ impl Graph {
                 Some(i) => format!("{}.{}", self.nodes[i].id, part.spelling),
                 None => part.spelling.clone(),
             };
+            if id.len() > 4096 {
+                return Err("Use Source for D2 element paths longer than 4096 bytes.".into());
+            }
             if let Some(i) = self
                 .nodes
                 .iter()
@@ -91,6 +139,12 @@ impl Graph {
                 }
                 parent = Some(self.nodes.len() - 1);
             }
+            self.d2.reference(
+                parent.unwrap(),
+                scope,
+                path[0].range.start,
+                part.range.clone(),
+            );
         }
         Ok(parent)
     }
@@ -122,6 +176,15 @@ impl Graph {
             return;
         }
         if let Some(i) = owner {
+            if key == "constraint" {
+                let span = row
+                    .value
+                    .as_ref()
+                    .filter(|v| v.literal)
+                    .map(|v| v.range.clone());
+                self.d2.constraints.insert(self.nodes[i].id.clone(), span);
+            }
+            self.d2.indirect |= matches!(key, "near" | "link");
             self.nodes[i].property(key, row);
         } else if key == "direction"
             && let Some(value) = &row.value
@@ -139,6 +202,9 @@ impl Graph {
             .and_then(|r| r.value.as_ref())
             .or(row.value.as_ref());
         for part in &row.edges {
+            if part.left.iter().chain(&part.right).any(|p| p.reserved) {
+                return Err("Quote a reserved word to use it as an endpoint in D2.".into());
+            }
             let Some(arrow) = Arrow::read(&s[part.operator.clone()]) else {
                 self.d2.omitted += 1;
                 continue;
@@ -171,6 +237,7 @@ impl Graph {
                 ..Default::default()
             });
             self.d2.edges.push(Edge {
+                ends: paths::Ends::read(scope, part)?,
                 label_at: row.label_at,
                 block: row.block.clone(),
                 shared,
@@ -231,6 +298,23 @@ impl Node {
 }
 
 impl Tools {
+    fn inspect_values(&mut self, rows: &[Statement]) {
+        for row in rows {
+            if let Some(value) = &row.value
+                && !value.literal
+            {
+                self.computed.insert(value.range.start);
+            }
+            self.inspect_values(&row.children);
+        }
+    }
+
+    pub(super) fn locked(&self, field: &Option<Range<usize>>) -> bool {
+        field
+            .as_ref()
+            .is_some_and(|span| self.computed.contains(&span.start))
+    }
+
     pub(super) fn wire(&self, s: &str, i: usize, wire: &mut Wire) {
         let edge = &self.edges[i];
         wire.dashed = edge.dashed(s);

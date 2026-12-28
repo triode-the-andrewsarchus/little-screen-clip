@@ -3,7 +3,6 @@
 use super::*;
 use std::collections::BTreeMap;
 
-mod artwork;
 mod edit;
 mod panel;
 mod tools;
@@ -108,10 +107,6 @@ struct Segment {
 #[derive(Default)]
 pub(super) struct Editor {
     filter: String,
-    hover: Option<Pick>,
-    drag: Option<Port>,
-    name_focus: bool,
-    rename_focus: bool,
     shape: &'static str,
     strict: bool,
     custom_ids: bool,
@@ -130,6 +125,22 @@ fn body(s: &str, span: &Span) -> Span {
 }
 
 impl Editor {
+    pub(super) fn group(&self, name: &str) -> Option<Pick> {
+        let key = name.strip_prefix("graph-0-")?;
+        if let Some(value) = key.strip_prefix("clust") {
+            let i: usize = value.parse().ok()?;
+            let scope = self.scopes.get(i)?;
+            return scope.heading.filter(|_| scope.cluster).map(Pick::from);
+        }
+        let number = |suffix: &str| suffix.parse::<usize>().ok()?.checked_sub(1);
+        if let Some(value) = key.strip_prefix("node") {
+            let i = number(value)?;
+            return (i < self.places.len()).then_some(Pick::from(i));
+        }
+        let i = number(key.strip_prefix("edge")?)?;
+        (i < self.segments.len()).then_some(Pick::Link(i))
+    }
+
     fn owner(&self, mut i: usize) -> Option<usize> {
         while i > 0 {
             let scope = &self.scopes[i];

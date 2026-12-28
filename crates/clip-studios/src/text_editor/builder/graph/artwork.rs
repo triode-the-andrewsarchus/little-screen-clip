@@ -1,0 +1,555 @@
+//! Shared native graph interaction. The reader supplies only a mapping from
+//! this revision's checked artwork IDs to its own nodes, fields and links.
+//! Ports and Matrix use the same selection, tools and source-edit operations.
+use super::*;
+use canvas::View;
+use clip_ui::buttons::toggle;
+use clip_ui::vectors::svg::{Geometry, Trace};
+use egui::{Color32, CursorIcon, Key, Painter, Pos2, Response, emath::RectTransform};
+
+#[derive(Default)]
+pub(super) struct Input {
+    pub hover: Option<Pick>,
+    pub name_focus: bool,
+    pub rename_focus: bool,
+    pub remove: bool,
+    pub changed: Option<(usize, usize, Port)>,
+    handle: Option<usize>,
+    drag: Option<Port>,
+    unavailable: bool,
+}
+impl Input {
+    pub fn cancel(&mut self) {
+        *self = Self {
+            unavailable: self.unavailable,
+            ..Default::default()
+        };
+    }
+}
+
+struct Target<'a> {
+    pick: Pick,
+    bounds: Rect,
+    path: Option<&'a Trace>,
+    container: bool,
+}
+
+impl Graph {
+    pub(super) fn native_modes(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        page: &drawing::plane::Page<'_>,
+        custom_ids: bool,
+        groups: bool,
+    ) -> Option<String> {
+        let reveal = view.manual;
+        self.pending_focus(view, reveal);
+        let enabled = !custom_ids && !self.native.unavailable;
+        if !enabled && !view.matrix {
+            view.schematic = true;
+        }
+        ui.add_space(5.);
+        let old = (view.schematic, view.matrix);
+        let mut mode = old;
+        let mut edit = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.;
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.selectable_value(&mut mode, (false, false), "Artwork")
+                    .on_hover_text("Edit directly on the native layout")
+                    .on_disabled_hover_text(
+                        "Unresolved artwork IDs require editing in Ports or Matrix",
+                    );
+            });
+            ui.selectable_value(&mut mode, (true, false), "Ports")
+                .on_hover_text("Connect individual rows and inspect the source structure");
+            ui.selectable_value(&mut mode, (false, true), "Matrix")
+                .on_hover_text("Inspect and create links cell by cell");
+            if !mode.1 {
+                edit = self.flow_controls(ui, page.source, view);
+                ui.separator();
+                if groups {
+                    toggle(ui, &mut view.moving, "Assign")
+                        .on_hover_text("Drag a node into or out of a group");
+                } else {
+                    view.moving = false;
+                }
+                view.controls(ui, page.palette);
+            }
+        });
+        if old != mode {
+            (view.schematic, view.matrix) = mode;
+            view.reset();
+            self.board.cancel();
+            self.native.cancel();
+        }
+        self.board.moving = !view.matrix && view.moving;
+        edit
+    }
+
+    fn targets<'a>(
+        &self,
+        geo: &'a Geometry,
+        count: usize,
+        group: impl Fn(&Graph, &str) -> Option<Pick>,
+    ) -> Vec<Target<'a>> {
+        geo.groups
+            .iter()
+            .filter_map(|(name, &bounds)| {
+                let pick = group(self, name)?;
+                let path = geo.traces.get(name);
+                let container = match pick {
+                    Pick::Port(Port { node, row: None }) => {
+                        node >= count || self.d2.groups.get(node) == Some(&true)
+                    }
+                    _ => false,
+                };
+                Some(Target {
+                    pick,
+                    bounds,
+                    path,
+                    container,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn native_event(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        page: &drawing::plane::Page<'_>,
+        count: usize,
+        group: impl Fn(&Graph, &str) -> Option<Pick>,
+    ) -> Option<Gesture> {
+        ui.add_space(4.);
+        if view.matrix || view.schematic {
+            return self
+                .board
+                .graph(ui, view, drawing::height(ui, view), page.palette);
+        }
+        let (response, paint, frame) = drawing::plane::sheet_area(ui, view, page.frame)?;
+        let rect = response.rect;
+        // Fit the content, retaining the full unmodified native page for
+        // painting and hit testing. Custom page margins are honored.
+        let mut fit = frame.layout;
+        for axis in 0..2 {
+            let inset = self.d2.fit_inset.min(0.4 * fit.size[axis]);
+            fit.origin[axis] += inset;
+            fit.size[axis] -= 2. * inset;
+        }
+        view.update(ui, &response, fit, 2.75);
+        let image = view.image(frame.layout, rect);
+        if let Some(message) = frame.paint(ui, rect, image, Default::default(), Color32::WHITE) {
+            self.note = Some(message);
+        }
+        if !frame.fresh {
+            self.native.cancel();
+            self.board.cancel();
+            crate::diagram_preview::paint_updating_badge(
+                &paint,
+                ui,
+                rect,
+                true,
+                "Updating graph…",
+                "graph_updating",
+                page.palette,
+            );
+            return None;
+        }
+        let Some(geo) = frame.geometry.as_deref() else {
+            return self.fallback(view);
+        };
+        let targets = self.targets(geo, count, group);
+        if count > 0 && !targets.iter().any(|t| matches!(t.pick, Pick::Port(_))) {
+            return self.fallback(view);
+        }
+        let map = RectTransform::from_to(Rect::from_min_size(Pos2::ZERO, geo.size), image);
+        let sheet = Artwork {
+            masked_labels: self.format == Format::D2,
+            targets,
+            map,
+            paint,
+            ink: clip_ui::ui_ext::trace_ink(
+                Color32::WHITE,
+                crate::hex_to_c32(&page.palette.harmonies.base),
+            ),
+            count,
+        };
+        if std::mem::take(&mut self.board.reveal)
+            && let Some(target) = sheet.target(self.board.selected)
+        {
+            view.reveal(target.bounds, rect);
+        }
+        if count == 0 {
+            sheet.empty(rect, self);
+        }
+        let pointer = drawing::drag_position(ui, &response)
+            .or_else(|| response.hover_pos())
+            .filter(|p| rect.contains(*p));
+        let hover = pointer.and_then(|p| sheet.hit(p));
+        self.native.hover = hover;
+        let handles = self.handles(&sheet);
+        let event = if self.retarget(ui, &response, &sheet, handles, hover) {
+            None
+        } else {
+            self.gesture(ui, view, &sheet, &response, hover)
+        };
+        sheet.feedback(ui, &self.board, self.native.drag, hover, pointer);
+        if let Some(handles) = handles {
+            sheet.grips(ui, pointer, handles, self.native.handle);
+        }
+        event
+    }
+
+    fn handles(&self, sheet: &Artwork<'_>) -> Option<Handles> {
+        if self.format != Format::D2 || self.board.moving || self.board.connect.is_some() {
+            return None;
+        }
+        let Pick::Link(edge) = self.board.selected? else {
+            return None;
+        };
+        let path = sheet.target(self.board.selected)?.path?;
+        // Native D2 emits the authored order even for a reverse arrow.
+        // Multi-stroke sketch paths can be disjoint. Offer the inspector there.
+        let [line] = path.strokes.as_slice() else {
+            return None;
+        };
+        let ends = [sheet.map * *line.first()?, sheet.map * *line.last()?];
+        (ends[0].distance(ends[1]) > 20.).then(|| Handles {
+            edge,
+            ends,
+            enabled: self.editable_ends(edge),
+        })
+    }
+
+    fn retarget(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        sheet: &Artwork<'_>,
+        handles: Option<Handles>,
+        hover: Option<Pick>,
+    ) -> bool {
+        use egui::PointerButton::Primary;
+        let Some(handles) = handles else {
+            self.native.handle = None;
+            return false;
+        };
+        if let Some(side) = drawing::press(ui, response).and_then(|at| handles.hit(at)) {
+            if response.drag_started_by(Primary) {
+                self.native.handle = Some(side);
+            }
+            return true;
+        }
+        let Some(side) = self.native.handle else {
+            return false;
+        };
+        if response.drag_stopped_by(Primary) {
+            self.native.handle = None;
+            self.native.changed = sheet.regular(hover).map(|to| (handles.edge, side, to));
+        }
+        true
+    }
+
+    fn fallback(&mut self, view: &mut View) -> Option<Gesture> {
+        self.cancel();
+        self.native.unavailable = true;
+        self.note = Some("The native drawing has no reliable targets. Use Ports or Matrix.".into());
+        view.schematic = true;
+        view.reset();
+        None
+    }
+
+    fn gesture(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        paper: &Artwork<'_>,
+        response: &Response,
+        hover: Option<Pick>,
+    ) -> Option<Gesture> {
+        let extra = if self.format == Format::D2 {
+            &[Key::F2, Key::Enter, Key::C, Key::Home, Key::Delete][..]
+        } else {
+            &[Key::F2, Key::Enter, Key::Home][..]
+        };
+        if let Some(key) = drawing::focus_key(ui, response, extra) {
+            return self.key_gesture(view, paper, key);
+        }
+        use egui::PointerButton::Primary;
+        if let Some(at) = drawing::press(ui, response) {
+            if response.drag_started_by(Primary) {
+                self.native.drag = paper.regular(paper.hit(at));
+                if let Some(port) = self.native.drag {
+                    self.focus(Some(Pick::Port(port)));
+                }
+            } else if response.clicked() {
+                return self.click(paper, hover, response.double_clicked());
+            }
+        }
+        if response.dragged_by(Primary) && self.native.drag.is_none() {
+            view.pan(response.drag_delta());
+        }
+        if !response.drag_stopped_by(Primary) {
+            return None;
+        }
+        let from = self.native.drag.take()?;
+        let at = drawing::drag_position(ui, response).filter(|pt| response.rect.contains(*pt))?;
+        self.board.cancel();
+        if view.moving {
+            return Some(Gesture::Move(from.node, Vec2::ZERO, paper.container(at)));
+        }
+        let to = paper.regular(hover)?;
+        (from != to).then_some(Gesture::Join(from, to))
+    }
+
+    fn key_gesture(&mut self, view: &mut View, paper: &Artwork, key: Key) -> Option<Gesture> {
+        let selected = self.board.selected;
+        match key {
+            Key::Home => view.reset(),
+            Key::Delete => self.native.remove = true,
+            Key::C => self.board.connect = paper.regular(selected),
+            Key::Enter if self.board.connect.is_some() => {
+                return self.click(paper, selected, false);
+            }
+            Key::Enter | Key::F2 => {
+                self.native.rename_focus = selected.is_some();
+                self.native.name_focus = selected.is_none();
+            }
+            _ => {
+                self.board.reveal = true;
+                let to = paper.neighbor(selected, key);
+                if let Some(armed) = self.board.connect {
+                    self.focus(to);
+                    self.board.connect = Some(armed);
+                } else {
+                    return Some(Gesture::Select(to));
+                }
+            }
+        }
+        None
+    }
+
+    fn click(&mut self, paper: &Artwork, hover: Option<Pick>, double: bool) -> Option<Gesture> {
+        if let (Some(from), Some(Pick::Port(to))) = (self.board.connect.take(), hover)
+            && to.node < paper.count
+            && from != to
+        {
+            return Some(Gesture::Join(from, to));
+        }
+        self.native.rename_focus = double && hover.is_some();
+        self.native.name_focus = double && hover.is_none();
+        Some(Gesture::Select(hover))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Handles {
+    edge: usize,
+    ends: [Pos2; 2],
+    enabled: [bool; 2],
+}
+
+impl Handles {
+    fn hit(self, at: Pos2) -> Option<usize> {
+        (0..2).find(|&side| self.enabled[side] && self.ends[side].distance(at) < 10.)
+    }
+}
+
+struct Artwork<'a> {
+    masked_labels: bool,
+    targets: Vec<Target<'a>>,
+    map: RectTransform,
+    paint: Painter,
+    ink: Color32,
+    count: usize,
+}
+
+impl Artwork<'_> {
+    fn regular(&self, pick: Option<Pick>) -> Option<Port> {
+        match pick {
+            Some(Pick::Port(port)) if port.node < self.count => Some(port),
+            _ => None,
+        }
+    }
+
+    fn target(&self, pick: Option<Pick>) -> Option<&Target<'_>> {
+        if let Some(exact) = self.targets.iter().find(|target| Some(target.pick) == pick) {
+            return Some(exact);
+        }
+        let item = match pick? {
+            Pick::Port(p) => Pick::from(p.node),
+            link => link,
+        };
+        self.targets.iter().find(|t| t.pick == item)
+    }
+
+    fn container(&self, at: Pos2) -> Option<usize> {
+        let point = self.map.inverse() * at;
+        self.targets
+            .iter()
+            .filter_map(|t| match t.pick {
+                Pick::Port(p) if t.container && t.bounds.contains(point) => {
+                    Some((p.node, t.bounds.area()))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    fn hit(&self, at: Pos2) -> Option<Pick> {
+        let point = self.map.inverse() * at;
+        let scale = self.map.scale().x;
+        let candidates = self
+            .targets
+            .iter()
+            .filter(|t| t.bounds.expand(7. / scale).contains(point));
+        let port = candidates
+            .clone()
+            .filter(|t| {
+                matches!(t.pick, Pick::Port(_))
+                    && !t.container
+                    && t.bounds.expand(1.5 / scale).contains(point)
+            })
+            .min_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()));
+        if let Some(t) = port {
+            return Some(t.pick);
+        }
+        let wire = candidates
+            .filter_map(|t| {
+                let distance = t.path?.distance(point) * scale;
+                (distance < 7.).then_some((t.pick, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        wire.map(|(pick, _)| pick)
+            .or_else(|| self.container(at).map(Pick::from))
+    }
+
+    fn neighbor(&self, from: Option<Pick>, key: Key) -> Option<Pick> {
+        let d = match key {
+            Key::ArrowUp => -Vec2::Y,
+            Key::ArrowDown => Vec2::Y,
+            Key::ArrowLeft => -Vec2::X,
+            _ => Vec2::X,
+        };
+        let origin = self.target(from).map(|t| t.bounds.center());
+        self.targets
+            .iter()
+            .filter(|t| self.regular(Some(t.pick)).is_some())
+            .filter_map(|t| {
+                let delta = t.bounds.center() - origin.unwrap_or(Pos2::ZERO);
+                let forward = d.dot(delta);
+                if origin.is_some() && forward <= 0. {
+                    return None;
+                }
+                let cost = delta.length() + 2. * d.rot90().dot(delta).abs();
+                Some((t.pick, cost))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(pick, _)| pick)
+            .or(from)
+    }
+
+    fn empty(&self, rect: Rect, g: &Graph) {
+        let text = if let Some(i) = g.selected_node {
+            format!(
+                "Enter a name and choose Add inside\nto place the first node in {}",
+                short(&g.nodes[i].name, 24)
+            )
+        } else if g.nodes.is_empty() {
+            "Add a node to start the graph".into()
+        } else {
+            "Select a cluster in the outline and add a node".into()
+        };
+        self.paint.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(16.),
+            Color32::DARK_GRAY,
+        );
+    }
+
+    fn grips(&self, ui: &Ui, pt: Option<Pos2>, handles: Handles, drag: Option<usize>) {
+        let hot = drag.or_else(|| pt.and_then(|p| handles.hit(p)));
+        if let (Some(side), Some(pointer)) = (drag, pt) {
+            drag_arrow(
+                &self.paint,
+                handles.ends[1 - side],
+                pointer,
+                Stroke::new(1.9, self.ink),
+            );
+        }
+        if hot.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        for (i, end) in handles.ends.into_iter().enumerate() {
+            if handles.enabled[i] {
+                self.paint.circle(
+                    end,
+                    if hot == Some(i) { 7. } else { 5. },
+                    Color32::WHITE,
+                    Stroke::new(2., self.ink),
+                );
+            }
+        }
+    }
+
+    fn mark(&self, target: &Target<'_>, active: bool) {
+        let stroke = Stroke::new(if active { 2.2 } else { 1.4 }, self.ink);
+        if let Some(path) = target.path {
+            let caption = match path.fills.as_slice() {
+                [gap] if self.masked_labels => Some(self.map.transform_rect(*gap).expand(1.)),
+                _ => None,
+            };
+            path.highlight_avoiding(&self.paint, stroke, |p| self.map * p, caption);
+        } else {
+            let fill = self.ink.gamma_multiply(if active { 0.085 } else { 0.035 });
+            let bounds = self.map.transform_rect(target.bounds);
+            self.paint
+                .rect(bounds.expand(3.), 5., fill, stroke, StrokeKind::Outside);
+        }
+    }
+
+    fn feedback(
+        &self,
+        ui: &Ui,
+        board: &Board,
+        drag: Option<Port>,
+        hover: Option<Pick>,
+        pointer: Option<Pos2>,
+    ) {
+        if let Some(target) = self.target(board.selected) {
+            self.mark(target, true);
+        }
+        let Some(pt) = pointer else { return };
+        let drop = if board.moving && drag.is_some() {
+            self.container(pt).map(Pick::from)
+        } else {
+            hover
+        };
+        if let Some(target) = self.target(drop)
+            && drop != board.selected
+        {
+            self.mark(target, false);
+        }
+        let mut cursor = if hover.is_some() {
+            CursorIcon::PointingHand
+        } else {
+            CursorIcon::Grab
+        };
+        if let Some(p) = drag.or(board.connect)
+            && let Some(start) = self.target(Some(Pick::Port(p)))
+        {
+            cursor = CursorIcon::Crosshair;
+            let origin = self.map * start.bounds.center();
+            if origin.distance(pt) > 1. {
+                drag_arrow(&self.paint, origin, pt, Stroke::new(1.9, self.ink));
+            }
+        }
+        ui.ctx().set_cursor_icon(cursor);
+    }
+}

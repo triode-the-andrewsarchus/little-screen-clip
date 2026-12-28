@@ -1,6 +1,5 @@
 //! One selection and one set of creation tools for all three views.
 use super::*;
-use clip_ui::buttons::toggle;
 
 enum Create {
     Top,
@@ -10,13 +9,6 @@ enum Create {
 }
 
 impl Editor {
-    pub(in super::super) fn cancel(&mut self) {
-        self.hover = None;
-        self.drag = None;
-        self.name_focus = false;
-        self.rename_focus = false;
-    }
-
     pub(in super::super) fn surface(
         &mut self,
         g: &mut Graph,
@@ -24,76 +16,18 @@ impl Editor {
         view: &mut View,
         page: drawing::plane::Page<'_>,
     ) -> Option<String> {
-        let requested = view
-            .focus
-            .take()
-            .and_then(|id| g.lookup(&id))
-            .or_else(|| g.board.take_field_focus(view));
-        if requested.is_some() {
-            g.focus(requested);
-            g.board.reveal = view.manual;
-        }
-        if self.custom_ids && !view.matrix {
-            view.schematic = true;
-        }
-        ui.add_space(5.);
-        let mode = self.modes(g, ui, view, &page);
+        let mode = g.native_modes(
+            ui,
+            view,
+            &page,
+            self.custom_ids,
+            g.nodes.len() > self.places.len(),
+        );
         let add = self.create(g, ui, view, &page);
-        ui.add_space(4.);
-        let event = if !view.matrix && !view.schematic {
-            self.artwork(g, ui, view, &page)
-        } else {
-            g.board
-                .graph(ui, view, drawing::height(ui, view), page.palette)
-        };
+        let event = g.native_event(ui, view, &page, self.places.len(), |_, key| self.group(key));
         let edited = event.and_then(|event| self.respond(g, view, page.source, event));
         self.hint(g, ui, view);
         mode.or(add).or(edited)
-    }
-
-    fn modes(
-        &mut self,
-        g: &mut Graph,
-        ui: &mut Ui,
-        view: &mut View,
-        page: &drawing::plane::Page<'_>,
-    ) -> Option<String> {
-        let old = (view.schematic, view.matrix);
-        let mut mode = old;
-        let mut edit = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.;
-            ui.add_enabled_ui(!self.custom_ids, |ui| {
-                ui.selectable_value(&mut mode, (false, false), "Artwork")
-                    .on_hover_text("Edit directly on the native Graphviz output")
-                    .on_disabled_hover_text(
-                        "Custom SVG IDs or layers require editing in Ports or Matrix",
-                    );
-            });
-            ui.selectable_value(&mut mode, (true, false), "Ports")
-                .on_hover_text("Drag between the rows of a record or HTML table");
-            ui.selectable_value(&mut mode, (false, true), "Matrix")
-                .on_hover_text("Inspect and create links cell by cell");
-            if !mode.1 {
-                edit = g.flow_controls(ui, page.source, view);
-                ui.separator();
-                if g.nodes.len() > self.places.len() {
-                    toggle(ui, &mut view.moving, "Assign")
-                        .on_hover_text("Drag a node into or out of a cluster");
-                } else {
-                    view.moving = false;
-                }
-                view.controls(ui, page.palette);
-            }
-        });
-        if old != mode {
-            (view.schematic, view.matrix) = mode;
-            view.reset();
-            g.board.cancel();
-            self.cancel();
-        }
-        g.board.moving = !view.matrix && view.moving;
-        edit
     }
 
     fn create(
@@ -144,9 +78,16 @@ impl Editor {
         ui.spacing_mut().item_spacing.x = 6.;
         if let Some(shape) = choices(ui, "new_shape", &shapes, self.shape, 97.) {
             self.shape = shape;
-            self.name_focus = true;
+            g.native.name_focus = true;
         }
-        let enter = text_field(ui, &mut g.name, "New name", &mut self.name_focus, 144., 96);
+        let enter = text_field(
+            ui,
+            &mut g.name,
+            "New name",
+            &mut g.native.name_focus,
+            144.,
+            96,
+        );
         let named = !g.name.trim().is_empty();
         let valid = named && self.places.len() < 64;
         let add = action(ui, p, "Add", valid);
@@ -261,7 +202,7 @@ impl Editor {
         } else if view.schematic {
             ui.small("Drag between nodes or port rows to connect   ·   Scroll to zoom");
         } else if !view.matrix
-            && let Some(item) = self.hover
+            && let Some(item) = g.native.hover
         {
             self.hover_hint(g, ui, item);
         } else if !view.matrix {

@@ -1,4 +1,5 @@
 use super::*;
+mod artwork;
 mod block;
 mod d2;
 mod dot;
@@ -45,6 +46,7 @@ struct Link {
 
 pub(super) struct Graph {
     format: Format,
+    native: artwork::Input,
     d2: d2::Tools,
     dot: Option<Box<dot::Editor>>,
     regions: Option<Box<block::Regions>>,
@@ -74,6 +76,7 @@ impl Graph {
         Self {
             format,
             sequence,
+            native: Default::default(),
             d2: Default::default(),
             dot: None,
             regions: None,

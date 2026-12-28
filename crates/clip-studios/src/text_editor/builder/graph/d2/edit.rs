@@ -1,16 +1,36 @@
 use super::*;
-use clip_ui::buttons::{ButtonRole::Destructive, toggle};
+
+pub(super) fn quoted_text(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        if matches!(c, '"' | '\\' | '$') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+pub(in crate::text_editor::builder::graph) fn valid(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
+}
 
 fn quoted(s: &str, span: &Range<usize>, value: &str) -> String {
+    replace(s, span.clone(), &literal(s, span, value))
+}
+pub(super) fn literal(s: &str, span: &Range<usize>, value: &str) -> String {
     let old = &s[span.clone()];
-    let text = if old.starts_with('"') {
-        format!("\"{value}\"")
-    } else if old.starts_with('\'') {
+    if old.starts_with('\'') && !value.contains('\'') {
         format!("'{value}'")
+    } else if !old.starts_with(['"', '\''])
+        && plain(value)
+        && !matches!(value, "null" | "suspend" | "unsuspend")
+    {
+        value.to_string()
     } else {
-        value.into()
-    };
-    replace(s, span.clone(), &text)
+        quoted_text(value)
+    }
 }
 
 impl Edge {
@@ -57,9 +77,10 @@ impl Edge {
         if let Some(span) = &link.span {
             return quoted(s, span, name);
         }
+        let name = quoted_text(name);
         let (at, text) = match &self.block {
-            Some(r) => (r.start, format!("\"{name}\" ")),
-            None => (self.label_at, format!(": \"{name}\"")),
+            Some(r) => (r.start, format!("{name} ")),
+            None => (self.label_at, format!(": {name}")),
         };
         replace(s, at..at, &text)
     }
@@ -89,7 +110,11 @@ impl Node {
         }
         Some(match &self.span {
             Some(span) => quoted(s, span, name),
-            None => insert(s, s.len(), &format!("{}.label: \"{name}\"", self.id)),
+            None => insert(
+                s,
+                s.len(),
+                &format!("{}.label: {}", self.id, quoted_text(name)),
+            ),
         })
     }
 }
@@ -106,81 +131,17 @@ impl Tools {
             text.push(':');
         }
         if !label.is_empty() {
-            text.push_str(&format!(" \"{label}\""));
+            text.push(' ');
+            text.push_str(&quoted_text(label));
         }
         if self.dashed {
             text.push_str(" { style.stroke-dash: 4 }");
         }
         text
     }
-
-    pub(in crate::text_editor::builder::graph) fn header(
-        &mut self,
-        ui: &mut Ui,
-        message: &mut String,
-    ) {
-        ui.label("New link");
-        self.arrow.choose(ui, "graph_d2_arrow");
-        field(ui, message, "Optional label", 155.);
-        toggle(ui, &mut self.dashed, "Dashed");
-        if !message.is_empty() && !plain(message) {
-            ui.weak("Use plain text for the label.");
-        }
-    }
 }
 
 impl Graph {
-    pub(in crate::text_editor::builder::graph) fn d2_edge(
-        &mut self,
-        ui: &mut Ui,
-        p: &AppPalette,
-        s: &str,
-        i: usize,
-        view: &mut View,
-    ) -> Option<String> {
-        let link = &self.links[i];
-        let edge = &self.d2.edges[i];
-        let mut edit = None;
-        if edge.shared {
-            ui.weak("Label and style apply to the chain. Direction changes just this segment.");
-        }
-        if edge.fixed {
-            ui.weak("Edit this formatted label in Source.");
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                if super::super::surface::commit_label(ui, p, &mut self.rename, &link.label) {
-                    edit = Some(edge.label(s, link, self.rename.trim()));
-                }
-            });
-        }
-        ui.horizontal_wrapped(|ui| {
-            let mut arrow = link.arrow;
-            arrow.choose(ui, "graph_d2_segment");
-            if arrow != link.arrow
-                && let Some(r) = &link.operator
-            {
-                edit = Some(replace(s, r.clone(), arrow.token()));
-            }
-            if ui.selectable_label(edge.dashed(s), "Dashed").clicked() {
-                edit = Some(edge.toggle(s, link));
-            }
-        });
-        if let Some(color) = link.props.stroke_picker(ui, s, "Line") {
-            edit = Some(edge.stroke(s, link, &color));
-        }
-        if let Some(r) = &link.line
-            && ui
-                .add(Destructive.button("Remove link", p).compact())
-                .clicked()
-        {
-            return Some(replace(s, r.clone(), ""));
-        }
-        if edit.is_some() {
-            view.focus = Some(format!("#link{i}"));
-        }
-        edit
-    }
-
     pub(in crate::text_editor::builder::graph) fn add_inside(
         &self,
         s: &str,
@@ -196,14 +157,6 @@ impl Graph {
         s: &str,
         i: usize,
     ) -> Option<Range<usize>> {
-        let item = &self.nodes[i];
-        if self.nodes.iter().any(|n| n.parent == Some(i))
-            || !item.members.is_empty()
-            || self.d2.omitted > 0
-        {
-            return None;
-        }
-        let line = standalone(s, item.line.as_ref()?)?;
-        super::super::surface::unreferenced(s, &item.key, &line).then_some(line)
+        self.removable_d2(s, i.into())
     }
 }

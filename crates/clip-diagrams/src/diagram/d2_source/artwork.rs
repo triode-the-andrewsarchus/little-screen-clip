@@ -144,15 +144,10 @@ impl Captions {
             .children()
             .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("black"))
         {
-            if boxes.len() >= 1024 || r.has_attribute("transform") {
+            if boxes.len() >= 1024 {
                 return None;
             }
-            boxes.push(resvg::usvg::Rect::from_xywh(
-                number(r, "x")?,
-                number(r, "y")?,
-                number(r, "width")?,
-                number(r, "height")?,
-            )?);
+            boxes.push(rectangle(r)?);
         }
         Some(Self {
             mask: format!("url(#{id})"),
@@ -226,8 +221,20 @@ impl Sheet {
                 return Ok(());
             }
             self.start(Target::Shape(&id))?;
+            let start = self.svg.len();
             for part in shape.children().filter(Node::is_element) {
                 self.primitive(part);
+            }
+            if self.svg.len() != start
+                && let Some((x, y, size)) = label_anchor(n)
+            {
+                // Include the height of titles above packages and labels
+                // beneath people. The shape supplies the selectable width.
+                write!(
+                    self.svg,
+                    r#"<rect x="{x}" y="{y}" width="1" height="{size}"/>"#
+                )
+                .unwrap();
             }
             self.svg.push_str("</g>");
             self.rows(shape, &id)?;
@@ -242,8 +249,11 @@ impl Sheet {
                     self.primitive(part);
                 }
                 if let Some(r) = self.captions.as_ref().and_then(|v| v.caption(n, first)) {
-                    write!(self.svg, r#"<rect fill="black" stroke="none" x="{}" y="{}" width="{}" height="{}"/>"#,
-                        r.left(),r.top(),r.width(),r.height()).unwrap();
+                    write!(
+                        self.svg,
+                        r#"<rect fill="black" stroke="none" x="{}" y="{}" width="{}" height="{}"/>"#,
+                        r.left(), r.top(), r.width(), r.height()
+                    ).unwrap();
                 }
                 self.svg.push_str("</g>");
             }
@@ -300,11 +310,41 @@ impl Sheet {
     }
 }
 
+fn label_anchor(group: Node<'_, '_>) -> Option<(f32, f32, f32)> {
+    let label = group.children().find(|n| n.has_tag_name("text"))?;
+    let style = label.attribute("style")?;
+    if label.has_attribute("transform") || !style.contains("text-anchor:middle") {
+        return None;
+    }
+    let size = style
+        .split(';')
+        .find_map(|item| item.strip_prefix("font-size:"))?
+        .strip_suffix("px")?
+        .parse::<f32>()
+        .ok()?;
+    if !(1. ..=256.).contains(&size) {
+        return None;
+    }
+    Some((number(label, "x")?, number(label, "y")? - size * 0.82, size))
+}
+
 fn number(n: Node<'_, '_>, key: &str) -> Option<f32> {
     n.attribute(key)?
         .parse::<f32>()
         .ok()
         .filter(|v| v.is_finite())
+}
+
+fn rectangle(n: Node<'_, '_>) -> Option<resvg::usvg::Rect> {
+    if n.has_attribute("transform") {
+        return None;
+    }
+    resvg::usvg::Rect::from_xywh(
+        number(n, "x")?,
+        number(n, "y")?,
+        number(n, "width")?,
+        number(n, "height")?,
+    )
 }
 
 struct Table<'a> {
@@ -318,17 +358,16 @@ struct Table<'a> {
 impl<'a> Table<'a> {
     fn read(shape: Node<'a, '_>) -> Option<Self> {
         let mut rects = shape.children().filter(|n| n.has_tag_name("rect"));
-        let body = rects.next()?;
-        let header = rects.find(|n| has(*n, "class_header"))?;
-        let top = number(header, "y")? + number(header, "height")?;
-        let bottom = number(body, "y")? + number(body, "height")?;
-        let (names, step) = fields(shape, top, bottom)?;
+        let body = rectangle(rects.next()?)?;
+        let header = rectangle(rects.find(|n| has(*n, "class_header"))?)?;
+        let top = header.bottom();
+        let (names, step) = fields(shape, top, body.bottom())?;
         Some(Self {
             names,
             step,
             top,
-            left: number(body, "x")?,
-            width: number(body, "width")?,
+            left: body.left(),
+            width: body.width(),
         })
     }
 }

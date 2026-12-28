@@ -190,7 +190,7 @@ impl Editor {
                         ui,
                         &mut g.rename,
                         "Label",
-                        &mut self.rename_focus,
+                        &mut g.native.rename_focus,
                         width,
                         512,
                     );
@@ -203,7 +203,7 @@ impl Editor {
                 edit = self.rename(s, g, pick, &g.rename);
             }
         } else {
-            self.rename_focus = false;
+            g.native.rename_focus = false;
             ui.weak("Use Source for this rich label.");
         }
         if back {

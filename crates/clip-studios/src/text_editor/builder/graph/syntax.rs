@@ -10,14 +10,16 @@ impl Graph {
     pub(super) fn next_id(&self, source: &str) -> String {
         (1..)
             .map(|n| format!("step{n}"))
-            .find(|id| !source.contains(id))
+            .find(|id| {
+                !source.contains(id) && !self.nodes.iter().any(|n| n.key.eq_ignore_ascii_case(id))
+            })
             .unwrap()
     }
     pub(super) fn declare(&self, id: &str, name: &str) -> String {
         match self.format {
             Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
             Lini => format!("|box#{id}| \"{name}\""),
-            D2 => format!("{id}: \"{name}\""),
+            D2 => self.d2.declare(id, name),
             Tikz => format!(
                 "  \\node[draw,rounded corners] ({id}) at ({},0) {{{name}}};",
                 self.nodes.len() as f32 * 3.5

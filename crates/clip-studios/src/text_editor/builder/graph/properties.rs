@@ -301,15 +301,7 @@ impl Graph {
                 ("Hexagon", "hexagon"),
                 ("Text", "plaintext"),
             ],
-            D2 => &[
-                ("Box", "rectangle"),
-                ("Ellipse", "oval"),
-                ("Decision", "diamond"),
-                ("Storage", "cylinder"),
-                ("Person", "person"),
-                ("Table", "sql_table"),
-                ("Class", "class"),
-            ],
+            D2 => d2::CHOICES,
             Blockdiag | Actdiag => &[
                 ("Box", "box"),
                 ("Round", "roundedbox"),

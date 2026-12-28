@@ -330,7 +330,9 @@ def ditaa_color(session, source):
 
 
 def columns(session, source):
-    drag(session, (260, 504), (621, 526))
+    from diagram_schema_acceptance import rendered
+    rendered(session, "columns", ["Posts", "Users"], (10, 16, 38), minimum=3000)
+    drag(session, (242, 476), (621, 561))
     return source + b"posts.post_id -> users.name\n"
 
 
@@ -349,9 +351,14 @@ def chain(session, source):
 
 
 def d2(session, source):
-    replace_field(session, 336, 238, "Lookup")
-    session.click(460, 239)
-    drag(session, (463, 455), (723, 504))
+    from diagram_schema_acceptance import rendered
+    rendered(session, "portal", ["Outline", "Browser"], (169, 213, 235), minimum=1500)
+    session.click(589, 237)
+    session.observe("link", ["New connections", "Dashed"])
+    session.click(680, 297)
+    replace_field(session, 678, 329, "Lookup")
+    session.click(462, 414)
+    drag(session, (365, 512), (750, 512))
     return source + b'desktop.browser -> store: "Lookup" { style.stroke-dash: 4 }\n'
 
 
@@ -556,7 +563,7 @@ CASES = {
     "ditaa": ("shapes.ditaa", ["Overwrite", "Rendered"], ditaa_color),
     "columns": ("tables.d2", ["Posts", "Users"], columns),
     "chain": ("pipeline.gv", ["Graphviz", "Ports"], chain),
-    "d2": ("portal.d2", ["New link", "Matrix"], d2),
+    "d2": ("portal.d2", ["Matrix", "Assign"], d2),
     "seq-return": ("orders.seqdiag", ["Participant", "HTML"], seq_return),
     "seq-order": ("request.seqdiag", ["Participant", "cache"], seq_order),
     "seq-loop": ("request.seqdiag", ["Participant", "cache"], seq_loop),

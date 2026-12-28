@@ -92,6 +92,10 @@ fn generated_ids_are_not_taken_from_css_or_user_controlled_descendants() {
     assert!(tree.node_by_id(&Shape("a").key()).is_some());
     assert!(tree.node_by_id(&Shape("b").key()).is_none());
     assert!(tree.node_by_id("d2-clip-edge_bad").is_none());
+    let caption = r#"<text x="6" y="26" style="text-anchor:middle;font-size:10px">Name</text>"#;
+    let titled = item.replace("</g></g>", &format!("</g>{caption}</g>"));
+    let tree = artwork(&outer(&titled)).unwrap().tree;
+    assert!(geometry(&tree)(Shape("a")).bottom() > 26.);
     assert!(artwork(&outer(&item.repeat(2))).is_err());
     assert!(artwork(r#"<svg id="d2-clip-node_YQ" viewBox="0 0 5 5"/>"#).is_err());
 }
