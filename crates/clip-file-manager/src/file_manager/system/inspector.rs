@@ -881,6 +881,48 @@ mod tests {
     }
 
     #[test]
+    fn selected_attribute_distinguishes_reported_order_from_the_original_field() {
+        use super::super::model::Fact;
+        use little_clip_core::kernel_interface::{Filesystem, Kind};
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.title = "Security subsystem state".into();
+        doc.path = "/sys/kernel/security/lsm".into();
+        doc.kind = Kind::Kernel {
+            filesystem: Filesystem::Security,
+        };
+        doc.relations.clear();
+        let raw = "capability,landlock,lockdown,yama";
+        let mut mode = Fact::text("Permissions", "0444", doc.path.clone());
+        mode.interface = true;
+        doc.facts = vec![
+            Fact::text("Kernel-reported security modules", raw, doc.path.clone()),
+            mode,
+        ];
+        for (width, theme) in [
+            (410., WorkbenchAppearance::Dark),
+            (1040., WorkbenchAppearance::Light),
+        ] {
+            let mut h = inspector_ui(Inspector::new(doc.clone()), width, theme);
+            h.run();
+            h.get_by_label("4 active security modules");
+            h.get_by_label("File mode  0444");
+            let first = h.get_by_label("1  capability").rect();
+            let last = h.get_by_label("4  yama").rect();
+            assert!(last.right() <= width);
+            assert!(first.top() < last.top() || first.right() < last.left());
+            h.get_by_label("2  landlock").click();
+            h.run();
+            h.get_by_label(raw);
+            h.key_press(egui::Key::Escape);
+            h.run();
+            h.get_by_label_contains("Inspect Group · r--").click();
+            h.run();
+            h.get_by_label("Permissions");
+            assert!(h.query_by_label("Check order").is_none());
+        }
+    }
+
+    #[test]
     fn repeated_links_distinguish_their_targets_and_inventories_expand_in_place() {
         let root = tempfile::tempdir().unwrap();
         let mut doc = super::super::retained_provenance_fixture();

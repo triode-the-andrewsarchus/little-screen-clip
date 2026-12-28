@@ -40,12 +40,19 @@ def exercise(session, root):
     session.observe('09-mixed-attributes', ['b-lockdown', 'c-modules', 'notes.txt'])
     x, y = session.word('09-mixed-attributes', 'b-lockdown')
     session.click(x + 32, y + 55)
-    session.observe('10-lockdown-attribute', ['Security subsystem state', 'Kernel lockdown selection', 'available'])
+    session.observe('10-lockdown-attribute', ['Security subsystem state', 'Kernel lockdown selection',
+                                               'available', 'Inspect security', 'File mode'])
+    session.click(*session.word('10-lockdown-attribute', 'Inspect', tree=True, minimum_y=286))
+    session.observe('10a-object', ['Security subsystem state', 'Directory mode', 'Check order',
+                                   'Back in inspector'])
+    session.click(*session.word('10a-object', 'Back', minimum_y=90))
+    session.observe('10b-setting', ['Kernel lockdown selection', 'File mode'])
     session.key('Escape')
     session.observe('11-folder-return', ['b-lockdown', 'c-modules', 'notes.txt'])
     x, y = session.word('11-folder-return', 'c-modules')
     session.click(x + 32, y + 55)
-    session.observe('12-modules-attribute', ['Security subsystem state', 'Kernel-reported security modules'])
+    session.observe('12-modules-attribute', ['Kernel-reported security modules', 'Check order',
+                                              'File mode', 'Inspect security'])
     session.key('Escape')
     session.observe('13-final-folder', ['b-lockdown', 'c-modules', 'notes.txt'])
 

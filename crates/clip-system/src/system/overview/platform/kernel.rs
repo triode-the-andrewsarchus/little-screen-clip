@@ -53,8 +53,36 @@ fn directory_count(doc: &Document) -> Option<String> {
     })
 }
 
-fn modules(names: &str) -> impl Iterator<Item = &str> {
-    names.split(',').map(str::trim).filter(|s| !s.is_empty())
+impl Fact {
+    /// The order in securityfs is also the order in which hooks are checked.
+    pub(in crate::system) fn security_modules(&self) -> Option<impl Iterator<Item = &str>> {
+        if self.label != MODULES || self.retained || self.outcome != Outcome::Observed {
+            return None;
+        }
+        Some(
+            self.value
+                .as_deref()?
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+    }
+
+    pub(in crate::system::overview) fn lockdown_explanation(&self) -> Option<&'static str> {
+        if self.label != LOCKDOWN || self.retained || self.outcome != Outcome::Observed {
+            return None;
+        }
+        match self.current_value() {
+            "none" => Some("Kernel lockdown is off. Other security checks can still apply."),
+            "integrity" => {
+                Some("Integrity mode restricts features that could modify the running kernel.")
+            }
+            "confidentiality" => Some(
+                "Confidentiality mode adds limits on reading protected kernel data to the restrictions of integrity mode.",
+            ),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn readings(doc: &Document, fs: Filesystem) -> Vec<(&'static str, String)> {
@@ -75,8 +103,8 @@ pub(super) fn readings(doc: &Document, fs: Filesystem) -> Vec<(&'static str, Str
     let mut items = Vec::new();
     for &(label, key) in keys {
         if let Some(fact) = doc.observed_fact(key) {
-            let value = if key == MODULES {
-                format!("{} reported", modules(fact.display_value()).count())
+            let value = if let Some(modules) = fact.security_modules() {
+                format!("{} reported", modules.count())
             } else {
                 fact.current_value().into()
             };
@@ -151,39 +179,12 @@ fn gaps(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     }
 }
 
-fn access(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
-    let Some(mode) = doc.observed_fact("Permissions") else {
-        return;
-    };
-    visual::panel(ui, c, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Directory mode  {}", mode.display_value()));
-            if let Some(owner) = doc.reading("Owner") {
-                ui.colored_label(c.text_secondary, "Owner · UID:GID");
-                if ui
-                    .link(owner)
-                    .on_hover_text("Show owner in Fields")
-                    .clicked()
-                {
-                    focus.query = "Owner".into();
-                }
-            }
-        });
-        if let Some(bits) = mode.mode_bits() {
-            let values = ["Owner", "Group", "Others"]
-                .into_iter()
-                .zip(bits.split_ascii_whitespace())
-                .map(|(name, value)| (name, value, "Permissions"))
-                .collect::<Vec<_>>();
-            visual::metrics(ui, c, focus, &values);
-        }
-        ui.colored_label(c.text_secondary,"Mode bits describe read, write and directory search permissions. Effective access may differ.");
-    });
-}
-
 fn security(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     if let Some(fact) = doc.observed_fact(LOCKDOWN) {
         field(ui, c, focus, LOCKDOWN, fact.current_value(), LOCKDOWN);
+        if let Some(note) = fact.lockdown_explanation() {
+            ui.weak(note);
+        }
         if let Some(Value::Selection { available, .. }) = &fact.semantic
             && !available.is_empty()
         {
@@ -193,19 +194,9 @@ fn security(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) 
             );
         }
     }
-    if let Some(names) = doc.reading(MODULES) {
+    if let Some(fact) = doc.observed_fact(MODULES) {
         ui.strong(MODULES);
-        ui.horizontal_wrapped(|ui| {
-            for module in modules(names) {
-                if ui
-                    .link(module)
-                    .on_hover_text("Show the kernel-reported module list")
-                    .clicked()
-                {
-                    focus.query = MODULES.into()
-                }
-            }
-        });
+        fact.check_order(ui, c, focus);
     }
 }
 
@@ -279,7 +270,7 @@ pub(super) fn inspector(
         }
     });
     ui.add_space(4.);
-    access(ui, doc, c, focus);
+    super::super::attributes::permissions(ui, doc, c, focus);
     if let Some(mut policy) = doc.reading("Passive inspection policy") {
         if fs == Filesystem::Trace
             && settings(doc, fs).any(|f| {

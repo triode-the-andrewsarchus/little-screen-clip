@@ -38,7 +38,7 @@ def exercise(session, root):
     x, y = session.word('04-browser-return', 'b-bandwidth')
     session.click(x + 32, y + 55)
     session.observe('05-attribute-inspector', ['Cgroup resource inspector', 'Local CPU bandwidth limit', 'No local bandwidth limit', 'Quota', 'Period', 'Resource group'])
-    x, y = session.word('05-attribute-inspector', 'user.slice', tree=True, minimum_y=390, suffix=True)
+    x, y = session.word('05-attribute-inspector', 'user.slice', tree=True, minimum_y=300, suffix=True)
     session.click(x + 8, y)
     session.observe('05a-owner', ['Hierarchy position', 'Effective CPUs', 'Back in inspector'])
     session.click(*session.word('05a-owner', 'inspector'))
@@ -47,8 +47,6 @@ def exercise(session, root):
     session.observe('06-browser-return', ['a-service', 'b-bandwidth', 'c-reclaim'])
     x, y = session.word('06-browser-return', 'c-reclaim')
     session.click(x + 32, y + 55)
-    # Read both wrapped lines together, without interleaving the adjacent hierarchy.
-    session.ocr_regions = [('reclaim-policy.png', (326, 250, 724, 330))]
     session.observe('07-reclaim-exclusion', ['Cgroup resource inspector', 'Unknown cgroup interface', 'payload not read'])
     session.key('Escape')
     session.observe('08-folder-return', ['a-service', 'b-bandwidth', 'notes.txt'])

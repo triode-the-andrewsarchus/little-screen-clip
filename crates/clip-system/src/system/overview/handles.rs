@@ -158,31 +158,18 @@ impl<'a> Process<'a> {
 
     fn show(&self, ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
         ui.heading(self.topic());
-        let Some(parent) = doc.path.parent() else {
-            return;
-        };
-        let link = doc.relations.iter().find(|r| {
-            r.target == parent
-                && r.system
-                && r.directory
-                && r.context
-                    .zip(doc.interface_context)
-                    .is_some_and(|(target, source)| {
-                        target.kind == doc.kind && source.object.same_hierarchy_mount(target.object)
-                    })
-        });
         let mut name = format!("PID {}", self.pid);
         if let Some(tid) = self.tid {
             name.push_str(&format!(" · Thread {tid}"));
         }
         let mut y = ui.strong(name).rect.bottom();
-        if let Some(relation) = link {
+        if let Some(relation) = doc.containing_object() {
             branch(ui, c, &mut y, None, |ui| {
                 focus.link(
                     ui,
                     doc,
                     &relation.target,
-                    &format!("Inspect {}", parent.display()),
+                    &format!("Inspect {}", relation.target.display()),
                 );
             });
         }

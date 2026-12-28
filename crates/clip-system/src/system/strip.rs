@@ -129,14 +129,21 @@ fn reading(fact: &Fact) -> String {
     } else if fact.incomplete() {
         format!("{} · {}", fact.outcome, fact.display_value())
     } else {
-        fact.current_value().to_owned()
+        fact.attribute_value().into_owned()
     }
 }
 
 fn attribute_context(fact: &Fact, color: Color32) -> Vec<(&'static str, String, Color32)> {
     let mut cells = Vec::with_capacity(4);
     if !fact.retained {
-        if let Some(super::model::Value::Selection { available, .. }) = &fact.semantic {
+        if let Some(mut names) = fact.security_modules() {
+            if let Some(first) = names.next() {
+                cells.push(("First check", first.into(), color));
+            }
+            if let Some(last) = names.last() {
+                cells.push(("Last check", last.into(), color));
+            }
+        } else if let Some(super::model::Value::Selection { available, .. }) = &fact.semantic {
             cells.push(("Available", available.join(" · "), color));
         } else if let Some(raw) = &fact.raw
             && fact.value.as_ref() != Some(raw)

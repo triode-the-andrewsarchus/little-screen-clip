@@ -1,5 +1,6 @@
 //! Presentation of accepted snapshots. Never resolve paths or query a device here.
 mod activity;
+mod attributes;
 mod catalog;
 mod comparison;
 mod display;
@@ -86,7 +87,7 @@ pub fn inspector(
     } else if let Some(data) = &doc.numa {
         super::numa::inspector(ui, data, c, palette, doc, focus);
     } else {
-        return false;
+        return attributes::inspector(ui, doc, c, focus);
     }
     true
 }
@@ -354,6 +355,9 @@ impl Fact {
     /// Help for known, typed attributes only. A filename alone is never
     /// sufficient to ascribe these semantics to an unrecognized interface.
     pub fn explanation(&self) -> Option<&'static str> {
+        if let Some(note) = self.lockdown_explanation() {
+            return Some(note);
+        }
         let key = self.label.as_str();
         ATTRIBUTE_NOTES
             .iter()

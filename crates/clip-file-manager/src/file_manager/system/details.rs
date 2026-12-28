@@ -293,7 +293,7 @@ impl View {
         for (_, fact) in rows {
             *counts.entry(&fact.label).or_insert(0) += 1;
         }
-        let selected = group == Section::Selected;
+        let selected = group == Section::Selected && self.overview() && !self.sources;
         let fold = self.overview()
             && !self.sources
             && matches!(group, Section::Properties | Section::Ancestors);
@@ -424,7 +424,7 @@ fn fact_row(
     now: u64,
 ) {
     let width = ui.available_width();
-    let stacked = width < 440.0;
+    let stacked = selected || width < 440.0;
     let label = if fact.label == "Owner" {
         "Owner · UID:GID"
     } else {
@@ -490,18 +490,34 @@ fn reading(
         );
         return response;
     }
-    let mut text = if let Some(bits) = fact.mode_bits() {
+    let text = if let Some(bits) = fact.mode_bits() {
         RichText::new(format!("{value}   {bits}")).monospace()
+    } else if selected {
+        let reading = fact.attribute_value();
+        let size = if reading.chars().count() <= 72 {
+            21.0
+        } else {
+            16.0
+        };
+        RichText::new(reading).size(size).strong()
     } else {
         RichText::new(fact.current_value())
     }
     .color(colors.text_primary);
-    if selected && fact.current_value().len() <= 96 {
-        text = text.size(21.0).strong();
-    }
     if let Some(Value::Selection { available, .. }) = &fact.semantic {
         let response = value_label(ui, text.strong(), false);
-        if !available.is_empty() {
+        if selected && (1..=12).contains(&available.len()) {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("{} available", available.len()));
+                for choice in available {
+                    if choice == fact.current_value() {
+                        ui.label(RichText::new(choice).strong().color(colors.accent));
+                    } else {
+                        ui.label(choice);
+                    }
+                }
+            });
+        } else if !available.is_empty() {
             let choices = format!(
                 "{} available · {}",
                 available.len(),
