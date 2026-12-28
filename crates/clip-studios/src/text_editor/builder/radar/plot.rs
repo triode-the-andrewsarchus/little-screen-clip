@@ -273,24 +273,11 @@ impl Radar {
     }
 
     fn keyboard(&mut self, ui: &Ui, response: &Response, table: bool) -> Option<Edit> {
-        if !response.has_focus() {
-            return None;
-        }
-        drawing::lock_arrows(ui, response.id);
-        let key = ui.input_mut(|i| {
-            [
-                Key::ArrowRight,
-                Key::ArrowLeft,
-                Key::ArrowUp,
-                Key::ArrowDown,
-                Key::Plus,
-                Key::Minus,
-                Key::Equals,
-                Key::Enter,
-            ]
-            .into_iter()
-            .find(|&key| i.consume_key(egui::Modifiers::NONE, key))
-        })?;
+        let key = drawing::focus_key(
+            ui,
+            response,
+            &[Key::Plus, Key::Minus, Key::Equals, Key::Enter],
+        )?;
         let mut next = self.selected;
         let axes = (&mut next.axis, self.doc.axes.len());
         let series = (&mut next.series, self.doc.curves.len());

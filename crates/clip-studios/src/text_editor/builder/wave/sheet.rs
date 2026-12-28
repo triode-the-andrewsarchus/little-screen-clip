@@ -348,32 +348,21 @@ impl Timing {
         if self.drag.is_some() {
             drawing::scroll_edges(ui, response);
         } else if response.has_focus() {
-            drawing::lock_arrows(ui, response.id);
-            return self.keys(ui, grid);
+            return self.keys(ui, response, grid);
         }
         None
     }
 
-    fn keys(&mut self, ui: &Ui, grid: &Grid) -> Option<Edit> {
-        let (key, text) = ui.input_mut(|input| {
-            if input.modifiers.command || input.modifiers.alt {
-                return (None, None);
-            }
-            let text = input.events.iter().find_map(|event| match event {
+    fn keys(&mut self, ui: &Ui, response: &Response, grid: &Grid) -> Option<Edit> {
+        if !ui.is_enabled() || ui.input(|i| i.modifiers.command || i.modifiers.alt) {
+            return None;
+        }
+        let key = drawing::focus_key(ui, response, &[Key::Insert, Key::Delete]);
+        let text = ui.input(|i| {
+            i.events.iter().find_map(|event| match event {
                 egui::Event::Text(value) if value.len() == 1 => Some(value.as_bytes()[0]),
                 _ => None,
-            });
-            let key = [
-                Key::ArrowLeft,
-                Key::ArrowRight,
-                Key::ArrowUp,
-                Key::ArrowDown,
-                Key::Insert,
-                Key::Delete,
-            ]
-            .into_iter()
-            .find(|&key| input.consume_key(egui::Modifiers::NONE, key));
-            (key, text)
+            })
         });
         let Cell { row, index } = self.cell;
         if let Some(code) = text

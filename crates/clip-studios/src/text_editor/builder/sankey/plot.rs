@@ -160,26 +160,21 @@ impl Editor {
     }
 
     fn keyboard(&mut self, ui: &Ui, response: &Response) -> Option<Change> {
-        if self.draft.adding || !response.has_focus() {
+        if self.draft.adding {
             return None;
         }
-        drawing::lock_arrows(ui, response.id);
-        let key = ui.input_mut(|input| {
-            [
-                Key::ArrowUp,
-                Key::ArrowDown,
-                Key::ArrowLeft,
-                Key::ArrowRight,
+        let key = drawing::focus_key(
+            ui,
+            response,
+            &[
                 Key::Enter,
                 Key::Delete,
                 Key::N,
                 Key::Plus,
                 Key::Equals,
                 Key::Minus,
-            ]
-            .into_iter()
-            .find(|&k| input.consume_key(egui::Modifiers::NONE, k))
-        })?;
+            ],
+        )?;
         match (self.pick, key) {
             (_, Key::Enter) => self.draft.focus = true,
             (_, Key::N) => self.add(None),
