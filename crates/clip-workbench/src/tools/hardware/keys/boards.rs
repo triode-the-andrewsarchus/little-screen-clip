@@ -16,6 +16,7 @@ pub(in crate::tools::hardware::keys) enum BoardId {
     Planck4x12,
     Corne42,
     Corne36,
+    FerrisSweep,
     Lily58,
     Sofle,
     Ergodox,
@@ -67,6 +68,7 @@ pub(in crate::tools::hardware::keys) const ALL_BOARDS: &[BoardId] = &[
     BoardId::Planck4x12,
     BoardId::Corne42,
     BoardId::Corne36,
+    BoardId::FerrisSweep,
     BoardId::Lily58,
     BoardId::Sofle,
     BoardId::Ergodox,
@@ -93,6 +95,7 @@ impl BoardId {
             Self::AliceArisu | Self::Planck4x12 => BoardCategory::OrthoAlice,
             Self::Corne42
             | Self::Corne36
+            | Self::FerrisSweep
             | Self::Lily58
             | Self::Sofle
             | Self::Ergodox
@@ -120,6 +123,7 @@ impl BoardId {
             Self::Planck4x12 => "Planck / Ortho 4×12 (48)",
             Self::Corne42 => "Corne 3×6+3 (42)",
             Self::Corne36 => "Corne 3×5+3 (36)",
+            Self::FerrisSweep => "Ferris Sweep 3×5+2 (34)",
             Self::Lily58 => "Lily58 Pro (58)",
             Self::Sofle => "Sofle v2 / RGB (60)",
             Self::Ergodox => "ErgoDox / EZ (76)",
@@ -147,6 +151,7 @@ impl BoardId {
             Self::Planck4x12 => ("planck/rev7", "LAYOUT_ortho_4x12"),
             Self::Corne42 => ("crkbd/rev1", "LAYOUT_split_3x6_3"),
             Self::Corne36 => ("crkbd/rev1", "LAYOUT_split_3x5_3"),
+            Self::FerrisSweep => ("ferris/sweep", "LAYOUT_split_3x5_2"),
             Self::Lily58 => ("lily58/rev1", "LAYOUT"),
             Self::Sofle => ("sofle/rev1", "LAYOUT"),
             Self::Ergodox => ("ergodox_ez/base", "LAYOUT_ergodox"),
@@ -180,8 +185,18 @@ impl BoardId {
         if h.contains("sofle") {
             return Some(Self::Sofle);
         }
+        if h.contains("ferris")
+            || h.contains("sweep")
+            || h.contains("3x5_2")
+            || h.contains("cantor")
+            || h.contains("totem")
+        {
+            return Some(Self::FerrisSweep);
+        }
         if h.contains("crkbd") || h.contains("corne") {
-            return Some(if key_count == Some(36) || h.contains("3x5") {
+            return Some(if key_count == Some(34) {
+                Self::FerrisSweep
+            } else if key_count == Some(36) || h.contains("3x5") {
                 Self::Corne36
             } else {
                 Self::Corne42
@@ -256,6 +271,7 @@ impl BoardId {
             Self::Planck4x12 => build_planck(),
             Self::Corne42 => build_corne(true),
             Self::Corne36 => build_corne(false),
+            Self::FerrisSweep => build_ferris_sweep(),
             Self::Lily58 => build_lily58(),
             Self::Sofle => build_sofle(),
             Self::Ergodox => build_ergodox(),
@@ -2497,6 +2513,59 @@ fn add_6_key_thumb_wells(
     }
 }
 
+fn build_ferris_sweep() -> Vec<KeyGeom> {
+    let mut keys = Vec::new();
+    let stagger = [0.93_f32, 0.31, 0.0, 0.28, 0.42];
+    let l_rows: &[&[&str]] = &[
+        &["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT"],
+        &["KeyA", "KeyS", "KeyD", "KeyF", "KeyG"],
+        &["KeyZ", "KeyX", "KeyC", "KeyV", "KeyB"],
+    ];
+    let r_rows: &[&[&str]] = &[
+        &["KeyY", "KeyU", "KeyI", "KeyO", "KeyP"],
+        &["KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"],
+        &["KeyN", "KeyM", "Comma", "Period", "Slash"],
+    ];
+    for r in 0..3 {
+        for c in 0..5 {
+            let code = l_rows[r][c];
+            keys.push(KeyGeom::new(
+                c as f32,
+                r as f32 + stagger[c],
+                1.0,
+                1.0,
+                code,
+                spec_to_qmk(code),
+                r as u8,
+                c as u8,
+            ));
+        }
+        for c in 0..5 {
+            let code = r_rows[r][c];
+            keys.push(KeyGeom::new(
+                7.0 + c as f32,
+                r as f32 + stagger[4 - c],
+                1.0,
+                1.0,
+                code,
+                spec_to_qmk(code),
+                (r + 4) as u8,
+                c as u8,
+            ));
+        }
+    }
+    let thumbs = [
+        (3.5, 3.75, "Backspace", "KC_BSPC", 3_u8, 0_u8),
+        (4.5, 4.0, "Tab", "KC_TAB", 3, 1),
+        (6.5, 4.0, "Space", "KC_SPC", 7, 0),
+        (7.5, 3.75, "Enter", "KC_ENT", 7, 1),
+    ];
+    for (x, y, code, qmk, mr, mc) in thumbs {
+        keys.push(KeyGeom::new(x, y, 1.0, 1.0, code, qmk, mr, mc));
+    }
+    keys
+}
+
 fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
     let mut keys = Vec::new();
     let right_x = if cols == 5 { 11.2 } else { 12.4 };
@@ -2847,6 +2916,7 @@ mod tests {
             (BoardId::Planck4x12, 48),
             (BoardId::Corne42, 42),
             (BoardId::Corne36, 36),
+            (BoardId::FerrisSweep, 34),
             (BoardId::Lily58, 58),
             (BoardId::Sofle, 60),
             (BoardId::Ergodox, 76),
@@ -2894,6 +2964,10 @@ mod tests {
         assert_eq!(
             BoardId::guess_from_hint("crkbd", Some(36)),
             Some(BoardId::Corne36)
+        );
+        assert_eq!(
+            BoardId::guess_from_hint("ferris/sweep", Some(34)),
+            Some(BoardId::FerrisSweep)
         );
         assert_eq!(
             BoardId::guess_from_hint("lily58/rev1", None),

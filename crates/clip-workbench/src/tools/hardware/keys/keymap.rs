@@ -722,6 +722,48 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         short_label: "Ins",
         category: KeyCategory::Editing,
     },
+    KeycodeSpec {
+        qmk: "KC_UNDO",
+        zmk: "K_UNDO",
+        os_code: "Undo",
+        short_label: "Undo",
+        category: KeyCategory::Editing,
+    },
+    KeycodeSpec {
+        qmk: "KC_CUT",
+        zmk: "K_CUT",
+        os_code: "Cut",
+        short_label: "Cut",
+        category: KeyCategory::Editing,
+    },
+    KeycodeSpec {
+        qmk: "KC_COPY",
+        zmk: "K_COPY",
+        os_code: "Copy",
+        short_label: "Copy",
+        category: KeyCategory::Editing,
+    },
+    KeycodeSpec {
+        qmk: "KC_PSTE",
+        zmk: "K_PASTE",
+        os_code: "Paste",
+        short_label: "Paste",
+        category: KeyCategory::Editing,
+    },
+    KeycodeSpec {
+        qmk: "KC_AGIN",
+        zmk: "K_AGAIN",
+        os_code: "Again",
+        short_label: "Again",
+        category: KeyCategory::Editing,
+    },
+    KeycodeSpec {
+        qmk: "KC_FIND",
+        zmk: "K_FIND",
+        os_code: "Find",
+        short_label: "Find",
+        category: KeyCategory::Editing,
+    },
     // Navigation
     KeycodeSpec {
         qmk: "KC_LEFT",
@@ -1024,6 +1066,13 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         zmk: "KP_COMMA",
         os_code: "NumpadComma",
         short_label: ",",
+        category: KeyCategory::Numpad,
+    },
+    KeycodeSpec {
+        qmk: "KC_PEQL",
+        zmk: "KP_EQUAL",
+        os_code: "NumpadEqual",
+        short_label: "=",
         category: KeyCategory::Numpad,
     },
     KeycodeSpec {
@@ -1372,6 +1421,41 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         short_label: "Clr",
         category: KeyCategory::System,
     },
+    KeycodeSpec {
+        qmk: "RGB_RMOD",
+        zmk: "RGB_EFR",
+        os_code: "",
+        short_label: "RGB-",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_HUD",
+        zmk: "RGB_HUD",
+        os_code: "",
+        short_label: "Hue-",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_SAI",
+        zmk: "RGB_SAI",
+        os_code: "",
+        short_label: "Sat+",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "RGB_SAD",
+        zmk: "RGB_SAD",
+        os_code: "",
+        short_label: "Sat-",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "AC_TOGG",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "AutoC",
+        category: KeyCategory::System,
+    },
 ];
 
 pub(in crate::tools::hardware::keys) fn normalize_qmk_alias(tok: &str) -> &str {
@@ -1476,9 +1560,24 @@ pub(in crate::tools::hardware::keys) fn normalize_qmk_alias(tok: &str) -> &str {
         "KC_WH_R" => "MS_WHLR",
         "RM_TOGG" => "RGB_TOG",
         "RM_NEXT" => "RGB_MOD",
+        "RM_PREV" => "RGB_RMOD",
         "RM_HUEU" => "RGB_HUI",
+        "RM_HUED" => "RGB_HUD",
+        "RM_SATU" => "RGB_SAI",
+        "RM_SATD" => "RGB_SAD",
         "RM_VALU" => "RGB_VAI",
         "RM_VALD" => "RGB_VAD",
+        "KC_PASTE" => "KC_PSTE",
+        "KC_AGAIN" => "KC_AGIN",
+        "QK_REPEAT_KEY" => "QK_REP",
+        "QK_ALT_REPEAT_KEY" => "QK_AREP",
+        "QK_LAYER_LOCK" => "QK_LLCK",
+        "QK_CAPS_WORD_TOGGLE" => "CW_TOGG",
+        "QK_BOOTLOADER" => "QK_BOOT",
+        "QK_REBOOT" => "QK_RBT",
+        "QK_CLEAR_EEPROM" => "EE_CLR",
+        "QK_AUTOCORRECT_TOGGLE" => "AC_TOGG",
+        "QK_LEADER" => "QK_LEAD",
         "QK_STUDIO_UNLOCK" => "STUDIO_UNLOCK",
         "RESET" => "QK_BOOT",
         other => other,
@@ -1538,6 +1637,7 @@ pub(in crate::tools::hardware::keys) fn normalize_zmk_alias(tok: &str) -> &str {
         "NUMBER_9" => "N9",
         "NUMBER_0" => "N0",
         "K_APP" | "K_CONTEXT_MENU" => "K_APP",
+        "K_REDO" => "K_AGAIN",
         other => other,
     }
 }
@@ -1848,7 +1948,8 @@ impl Binding {
                     "CW_TOGG" => "&caps_word".into(),
                     "QK_REP" => "&key_repeat".into(),
                     "STUDIO_UNLOCK" => "&studio_unlock".into(),
-                    "RGB_TOG" | "RGB_MOD" | "RGB_HUI" | "RGB_VAI" | "RGB_VAD" => {
+                    "RGB_TOG" | "RGB_MOD" | "RGB_RMOD" | "RGB_HUI" | "RGB_HUD" | "RGB_SAI"
+                    | "RGB_SAD" | "RGB_VAI" | "RGB_VAD" => {
                         let z = qmk_to_spec(norm).map_or("RGB_TOG", |s| s.zmk);
                         format!("&rgb_ug {z}")
                     }
