@@ -14,6 +14,14 @@ The current implementation lives in `crates/clip-system/src/system`. Files owns 
 - The Changes view pairs observed fields by source, origin and label within the same object generation and namespace. It excludes duplicate keys, scan diagnostics, unavailable fields and retained values. Comparable measurements show the signed difference in their own units. Percentages use percentage points. Track uses the same eligibility checks, verifies the unit and stores up to 60 readings of one field in the inspector. Pausing, navigating or missing a reading breaks the line. Resetting the comparison leaves the graph intact.
 - Selected top-level procfs reports can link to a matching sysfs inspector. These fixed destinations require sysfs directory identity on the expected mount. They do not extend the report read list. Console snapshots are one-shot and session-local. Cell highlighting requires a valid cursor, known screen geometry and a captured glyph at that position.
 
+### Device evidence and protected directories
+
+- Loop associations pair a backing identity with a registered object and disk sequence. The strip, range diagram and related actions check the same observation. Activation revalidates it in a worker. A reported path can remain visible without a link. The offset and size must come from the same observation to draw the mapped byte range.
+- MTD partition offsets share a physical scale. UBI volume reservations use logical eraseblocks. The controller and volume can report different eraseblock sizes. The view keeps those sources separate and treats a dynamic volume’s data size as capacity.
+- A watchdog scale requires an active state, time left and timeout from one observation. The marker measures the pretimeout from zero seconds remaining. The display stays fixed between observations. See the [watchdog API](https://docs.kernel.org/watchdog/watchdog-api.html) and [driver core](https://docs.kernel.org/watchdog/watchdog-kernel-api.html).
+- [VFIO](https://docs.kernel.org/driver-api/vfio.html) group numbers, access nodes and [IOMMUFD](https://docs.kernel.org/userspace-api/iommufd.html) controls identify interfaces. Files makes no inference about VM ownership from those registrations.
+- On configfs, BPF and pstore the existing one-level inventory classifies up to 128 entries and offers up to 16 directory links. Missing listings and unknown entry types stay distinct from zero counts. `system_other_filesystems_acceptance.py` checks the sample and its source. `system_preview_io_acceptance.py` checks the open and read trace for record access.
+
 ### Procfs report boundaries
 
 `proc_reports` accepts a fixed set of paths. The worker verifies the pinned object and mount before decoding. The `/proc` overview reads five small reports in sequence. The `/proc/pressure` overview reads only its three resources. The remaining catalog links are verified separately. A report's own strip or inspector can request its contents.
