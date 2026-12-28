@@ -115,6 +115,8 @@ fn has_balanced_delimiters(slice: &str) -> bool {
                     }
                     _ => {}
                 }
+            } else if i < bytes.len() && bytes[i] == b'\\' {
+                return false;
             } else if i < bytes.len() {
                 let c = slice[i..].chars().next().unwrap();
                 i += c.len_utf8();

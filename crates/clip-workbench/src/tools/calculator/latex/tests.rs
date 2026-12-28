@@ -516,3 +516,31 @@ fn function_hints_empty_args_log_scripts_and_membership_diagnostics() {
     );
     assert_diag(r"\sum_{i \in \{1, 2\} + 3} i", DiagnosticKind::Unsupported);
 }
+
+#[test]
+fn highlight_skips_spans_crossing_row_breaks() {
+    let cross_row = r"\begin{cases} 1 & x \\ 2 & x \end{cases}";
+    let cross_start = cross_row.find("1 &").unwrap();
+    let cross_end = cross_row.find("2 &").unwrap() + 1;
+    let highlighted = highlight::highlight_latex(
+        cross_row,
+        &[Diagnostic {
+            kind: DiagnosticKind::Incomplete,
+            span: cross_start..cross_end,
+            message: "Crosses row break".into(),
+            hint: None,
+        }],
+    );
+    assert!(
+        !highlighted.contains(r"\color{red}"),
+        "unexpected highlight across \\\\: {highlighted}",
+    );
+
+    let same_row = r"\begin{cases} xy & x > 0 \\ 0 & \text{otherwise} \end{cases}";
+    let a = analyze(same_row, &Scope::default());
+    assert!(
+        a.display_tex.contains(r"{\color{red}{xy}}"),
+        "{}",
+        a.display_tex
+    );
+}
