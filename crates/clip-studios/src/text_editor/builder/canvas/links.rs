@@ -74,3 +74,65 @@ impl Handles {
         }
     }
 }
+
+impl Board {
+    pub(super) fn handles(&self, view: &View, r: Rect) -> Option<Handles> {
+        if self.moving
+            || self.outgoing.is_some()
+            || self.connect.is_some()
+            || self.editable_ends == [false; 2]
+        {
+            return None;
+        }
+        let Pick::Link(edge) = self.selected? else {
+            return None;
+        };
+        let path = self.paths.get(edge)?;
+        let ends = [*path.first()?, *path.last()?]
+            .map(|p| view.camera.screen([p.x.into(), p.y.into()], r));
+        (ends[0].distance(ends[1]) > 20.).then_some(Handles {
+            edge,
+            ends,
+            enabled: self.editable_ends,
+        })
+    }
+
+    pub(super) fn pointer(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        view: &mut View,
+        hover: Option<Pick>,
+        handles: Option<Handles>,
+    ) -> Option<Gesture> {
+        if let Some(handles) = handles {
+            match handles.interact(ui, response, &mut self.handle_drag) {
+                Some(HandleGesture::Active) => return None,
+                Some(HandleGesture::Released(side)) => {
+                    let Pick::Port(target) = hover? else {
+                        return None;
+                    };
+                    return Some(Gesture::Reconnect(handles.edge, side, target));
+                }
+                None => {}
+            }
+        } else {
+            self.handle_drag = None;
+        }
+        // Once a drag starts, Undo belongs to the document, even when an
+        // event or relationship field had focus on the preceding frame.
+        if response.clicked() || response.drag_started_by(Primary) {
+            response.request_focus();
+        }
+        if response.drag_started_by(Primary) && self.outgoing.is_none() {
+            self.drag = ui.input(|i| i.pointer.press_origin()).and_then(|start| {
+                let pt = world(&view.camera, start, response.rect);
+                match self.pick(pt, view.camera.scale as f32) {
+                    Some(Pick::Port(port)) if !self.cards[port.node].section => Some((port, start)),
+                    _ => None,
+                }
+            });
+        }
+        self.gesture(ui, response, view, hover)
+    }
+}

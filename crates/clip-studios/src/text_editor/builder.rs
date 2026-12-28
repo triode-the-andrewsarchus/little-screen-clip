@@ -69,7 +69,7 @@ enum Design {
     Drawing(Box<dyn drawing::Surface>),
     Layout(layout::Book),
     Pikchr(Box<pikchr::Figure>),
-    Ports(ports::Ports),
+    Ports(Box<ports::Ports>),
     Schema(Box<schema::Schema>),
     Grid(ascii::Grid),
     Chart(Box<chart::Chart>),
@@ -129,7 +129,7 @@ impl Design {
                     .map(Box::new)
                     .map(Self::Schema)
             }
-            Symbolator => ports::Ports::parse(source).map(Self::Ports),
+            Symbolator => ports::Ports::parse(source).map(Box::new).map(Self::Ports),
             Pikchr => pikchr::Figure::parse(source).map(Self::Pikchr),
             Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
             Goat | Ditaa | Svgbob => ascii::Grid::parse(format, source).map(Self::Grid),
@@ -159,7 +159,8 @@ impl Builder {
         let editing = match &self.design {
             Some(Ok(Design::Drawing(surface))) => surface.owns_escape(),
             Some(Ok(Design::Layout(book))) => book.owns_escape(),
-            Some(Ok(Design::Graph(graph))) => graph.board.connect.is_some(),
+            Some(Ok(Design::Ports(data))) => data.owns_escape(),
+            Some(Ok(Design::Graph(graph))) => graph.owns_escape(),
             Some(Ok(Design::Schema(schema))) => schema.owns_escape(),
             _ => false,
         };

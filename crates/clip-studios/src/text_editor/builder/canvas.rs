@@ -125,6 +125,7 @@ impl From<usize> for Pick {
 pub(super) enum Gesture {
     Select(Option<Pick>),
     Join(Port, Port),
+    Reconnect(usize, usize, Port),
     Move(usize, Vec2, Option<usize>),
 }
 
@@ -261,6 +262,10 @@ pub(super) struct Board {
     paths: Vec<Vec<Pos2>>,
     labels: Vec<Option<Rect>>,
     drag: Option<(Port, Pos2)>,
+    pub editable_ends: [bool; 2],
+    /// A read-only path walk highlights available departures. Drag to pan.
+    pub outgoing: Option<usize>,
+    handle_drag: Option<usize>,
     pub reveal: bool,
     pub moving: bool,
     pub selected: Option<Pick>,
@@ -320,6 +325,7 @@ impl Board {
     }
 
     pub fn cancel(&mut self) {
+        self.handle_drag = None;
         self.drag = None;
         self.connect = None;
     }
@@ -450,21 +456,12 @@ impl Board {
         let pt = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pt.filter(|pt| !navigating && r.contains(*pt)).and_then(hit);
         let origin = ui.input(|i| i.pointer.press_origin());
-        if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
-            // An event field can still own keyboard focus on drag-start.
-            // Undo of the completed gesture belongs to the document.
-            response.request_focus();
-        }
-        if response.drag_started_by(egui::PointerButton::Primary) {
-            self.drag = origin.and_then(|start| match hit(start) {
-                Some(Pick::Port(port)) if !self.cards[port.node].section => Some((port, start)),
-                _ => None,
-            });
-        }
+        let handles = self.handles(view, r);
         let event = if navigating {
+            self.cancel();
             None
         } else {
-            self.gesture(ui, &response, view, hover)
+            self.pointer(ui, &response, view, hover, handles)
         };
         let scene = paint::Scene {
             camera: &view.camera,
@@ -473,7 +470,18 @@ impl Board {
             paint: ui.painter_at(r),
         };
         self.draw(&scene, hover, pt, origin);
-        self.hover_hint(&response, hover);
+        if let Some(handles) = handles {
+            handles.paint(
+                &scene.paint,
+                colors.accent,
+                colors.recessed,
+                pt,
+                self.handle_drag,
+            );
+        }
+        if self.handle_drag.is_none() {
+            self.hover_hint(&response, hover);
+        }
         if let Some(map) = navigator {
             map.paint(&scene.paint, scene.camera, r, &colors, |paint, region| {
                 let transform = egui::emath::RectTransform::from_to(bounds, region);

@@ -386,7 +386,7 @@ impl Board {
                 &self.paths[i],
                 wire.tips,
                 wire.dashed,
-                active(Pick::Link(i)),
+                active(Pick::Link(i)) || self.outgoing == Some(wire.from.node),
                 wire.stroke,
             );
         }
@@ -394,7 +394,11 @@ impl Board {
             if let Some(label) = self.label_rect(i)
                 && scene.scale() > 0.4
             {
-                scene.line_label(label, &wire.label, active(Pick::Link(i)));
+                scene.line_label(
+                    label,
+                    &wire.label,
+                    active(Pick::Link(i)) || self.outgoing == Some(wire.from.node),
+                );
             }
         }
     }
