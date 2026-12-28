@@ -652,8 +652,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                 return None;
             }
             // Check for {n \choose k}
-            if let Some((n, k)) = self.try_parse_choose(open_span.clone()) {
-                return Some(self.node("binomial", vec![n, k]));
+            if let Some(choose_res) = self.try_parse_choose(open_span.clone()) {
+                return choose_res.map(|(n, k)| self.node("binomial", vec![n, k]));
             }
             let inner = self.parse_equation();
             if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
@@ -672,11 +672,9 @@ impl<'a, 'b> Parser<'a, 'b> {
         res
     }
 
-    fn try_parse_choose(&mut self, open_span: Range<usize>) -> Option<(Expr, Expr)> {
+    fn try_parse_choose(&mut self, open_span: Range<usize>) -> Option<Option<(Expr, Expr)>> {
         let saved = self.pos;
-        let saved_diags = self.diagnostics.len();
-        let saved_nodes = *self.nodes;
-        // Look ahead for top-level \choose before matching }
+        // Look ahead for top-level \choose and matching }
         let mut depth = 0usize;
         let mut choose_pos = None;
         let mut end_pos = None;
@@ -691,34 +689,31 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     depth -= 1;
                 }
-                TokenKind::Command(c) if depth == 0 && c == "choose" => {
+                TokenKind::Command(c) if depth == 0 && c == "choose" && choose_pos.is_none() => {
                     choose_pos = Some(idx);
-                    break;
                 }
                 _ => {}
             }
             idx += 1;
         }
-        let _ = end_pos;
         let choose_idx = choose_pos?;
-        // Parse tokens[saved..choose_idx] using a sub-parser
-        let n = self
-            .with_sub(&self.tokens[saved..choose_idx], |p| p.parse_additive())
-            .flatten();
-        self.pos = choose_idx + 1;
-        let k = self.parse_additive();
-        if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
-            self.next();
-        } else {
+        let n = self.parse_slice(
+            &self.tokens[saved..choose_idx],
+            open_span.clone(),
+            "Expected upper argument before \\choose",
+        );
+        let Some(end_idx) = end_pos else {
+            self.pos = self.tokens.len();
             self.diag(DiagnosticKind::Incomplete, open_span, "Unclosed '{'", None);
-        }
-        if let (Some(n), Some(k)) = (n, k) {
-            return Some((n, k));
-        }
-        self.pos = saved;
-        self.diagnostics.truncate(saved_diags);
-        *self.nodes = saved_nodes;
-        None
+            return Some(None);
+        };
+        let k = self.parse_slice(
+            &self.tokens[choose_idx + 1..end_idx],
+            open_span,
+            "Expected lower argument after \\choose",
+        );
+        self.pos = end_idx + 1;
+        Some(n.zip(k))
     }
 
     fn parse_primary(&mut self) -> Option<Expr> {
@@ -1185,10 +1180,10 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
 
         // Parse numerator and denominator
-        let num = self.with_sub(num_tokens, |p| p.parse_equation())?;
-        let den = self.with_sub(den_tokens, |p| p.parse_equation())?;
+        let num = self.parse_slice(num_tokens, span.clone(), "Empty numerator in \\frac")?;
+        let den = self.parse_slice(den_tokens, span, "Empty denominator in \\frac")?;
 
-        Some(self.node("/", vec![num?, den?]))
+        Some(self.node("/", vec![num, den]))
     }
 
     pub(super) fn read_braced_token_slice(
@@ -1265,7 +1260,19 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.diag(DiagnosticKind::Incomplete, empty_span, empty_msg, None);
             return None;
         }
-        self.with_sub(slice, |p| p.parse_equation())?
+        let (expr, at_eof, next_pos) =
+            self.with_sub(slice, |p| (p.parse_equation(), p.at_eof(), p.pos))?;
+        if !at_eof {
+            let sp = slice.get(next_pos).map_or(empty_span, |t| t.span.clone());
+            self.diag(
+                DiagnosticKind::Incomplete,
+                sp,
+                "Unexpected trailing tokens",
+                None,
+            );
+            return None;
+        }
+        expr
     }
 
     fn parse_sqrt(&mut self, span: Range<usize>) -> Option<Expr> {

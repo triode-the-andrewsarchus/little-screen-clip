@@ -105,7 +105,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 29 — Lex scientific notation (`1e-5`, `6.62607015e-34`) in LaTeX mode**
   - [crates/clip-workbench/src/tools/calculator/latex/lexer.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/lexer.rs): Parse optional `[eE][+-]?\d+` exponents on numeric literals so constants from Tools → Constants do not silently parse as multiplication by Euler's `e`.
 
-- [ ] **Task 30 — Check `p.at_eof()` in `parse_slice`, `parse_frac`, and `try_parse_choose`**
+- [x] **Task 30 — Check `p.at_eof()` in `parse_slice`, `parse_frac`, and `try_parse_choose`**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Emit diagnostics on unconsumed trailing tokens inside braced slices (`\frac{1, 2}{3}`, `\sqrt{4, 9}`, `\binom{5, 1}{2}`, `{5, 6 \choose 2}`, bounds, matrix cells) instead of silently dropping them.
 
 - [ ] **Task 31 — Fix plain-mode `plot` variable detection for `exp`/`max`**

@@ -556,3 +556,19 @@ fn lexes_scientific_notation_without_breaking_euler_e() {
     assert_eq!(compile_ok("2e - 1").source(), "((2*e)-1)");
     assert_eq!(compile_ok("2e+x").source(), "((2*e)+x)");
 }
+
+#[test]
+fn slice_frac_and_choose_diagnose_trailing_tokens() {
+    assert_eq!(compile_ok(r"{5 \choose 2}").source(), "binomial(5,2)");
+    for bad in [
+        r"\frac{1, 2}{3}",
+        r"\frac{1}{2, 3}",
+        r"\sqrt{4, 9}",
+        r"\binom{5, 1}{2}",
+        r"{5, 6 \choose 2}",
+        r"{5 \choose 2, 3}",
+        r"\begin{pmatrix} 1, 2 & 3 \\ 4 & 5 \end{pmatrix}",
+    ] {
+        assert_diag(bad, DiagnosticKind::Incomplete);
+    }
+}
