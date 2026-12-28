@@ -606,6 +606,13 @@ CASES = {
 }
 
 
+# Some edits switch the inspector to the newly selected object. Undo
+# returns to the original view, so keep both sets of checks.
+SAVED_VISIBLE = {
+    "schema": ["posts", "users", "Relationship", "Swap"],
+}
+
+
 def run_editor_cases(description, scope, cases, visible, *, shot="opened",
                      return_to_folder=True, prepare=None):
     """Open an owned example, run its checks, and require exact restoration.
@@ -642,7 +649,7 @@ def run_editor_cases(description, scope, cases, visible, *, shot="opened",
             expected = gesture(session, source)
             assert expected != source
             save_exact(session, path, expected, "gesture updates the intended source spans")
-            session.observe("saved", visible, timeout_seconds=45)
+            session.observe("saved", SAVED_VISIBLE.get(args.example, visible), timeout_seconds=45)
             session.key("z", "ctrl")
             save_exact(session, path, source, "one Undo restores original source bytes")
             session.observe("undo", visible, timeout_seconds=45)
