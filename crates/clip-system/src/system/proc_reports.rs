@@ -340,6 +340,53 @@ pub(super) fn interval(doc: &mut Document, old: &Document) {
     }
 }
 
+/// Only the five index reports are read on entry to /proc. Other destinations
+/// share this metadata check whether reached from the index or a related report.
+fn report_link(source: Option<ObjectContext>, (path, label): Report) -> Option<Relation> {
+    let source = source?;
+    let link = Relation::new(label, path.into());
+    let target = link.context?;
+    (source.kind == PROC
+        && target.kind == PROC
+        && target.object.same_hierarchy_mount(source.object)
+        && target.file_type == libc::S_IFREG
+        && link.identity.is_some())
+    .then_some(link)
+}
+
+/// Let users compare related observations without first returning to the index.
+/// Iterating the catalog once keeps labels consistent and prevents duplicate
+/// destinations where the topics overlap. No target payload is opened here.
+fn related_reports(document: &mut Document, path: &str) {
+    const TOPICS: &[&[&str]] = &[
+        &["/proc/meminfo", "/proc/pressure/memory"],
+        &["/proc/loadavg", "/proc/stat", "/proc/pressure/cpu"],
+        &["/proc/stat", processors::PATH],
+        &["/proc/stat", "/proc/uptime"],
+        &[block::IO, block::PARTITIONS, "/proc/pressure/io"],
+        &[block::PARTITIONS, registrations::FILESYSTEMS],
+        &[modules::PATH, registrations::DEVICES],
+        &[KERNEL.0, modules::PATH],
+        &[KERNEL.0, "/proc/uptime"],
+    ];
+    let source = if kernel_title(&document.path).is_some() {
+        KERNEL.0
+    } else {
+        path
+    };
+    let context = document.interface_context;
+    document.relations.extend(
+        reports()
+            .filter(|(target, _)| {
+                *target != source
+                    && TOPICS
+                        .iter()
+                        .any(|group| group.contains(&source) && group.contains(target))
+            })
+            .filter_map(|report| report_link(context, report)),
+    );
+}
+
 pub(super) fn collect(document: &mut Document) -> bool {
     if document.kind != PROC {
         return false;
@@ -355,6 +402,7 @@ pub(super) fn collect(document: &mut Document) -> bool {
     match read_report(&document.path, document.interface_context) {
         Ok(facts) => {
             document.facts.extend(facts);
+            related_reports(document, path);
             match path {
                 block::IO | block::PARTITIONS => block::link(document),
                 modules::PATH => modules::link(document),
@@ -384,30 +432,22 @@ fn directory(document: &mut Document) -> bool {
         if pressure && !path.starts_with("/proc/pressure/") {
             continue;
         }
-        let link = Relation::new(label, path.into());
-        let same_mount =
-            link.context
-                .zip(document.interface_context)
-                .is_some_and(|(target, root)| {
-                    target.kind == PROC && target.object.same_hierarchy_mount(root.object)
-                });
-        if !INDEX.contains(&(path, label)) {
-            if same_mount && !link.directory {
-                document.relations.push(link);
+        let summarize = INDEX.contains(&(path, label));
+        let Some(link) = report_link(document.interface_context, (path, label)) else {
+            if summarize {
+                let mut missing = Fact::failure(label, path.into(), io::ErrorKind::NotFound.into());
+                missing.error = Some("Report not exposed in this procfs mount".into());
+                document.facts.push(missing);
             }
             continue;
-        }
-        if !same_mount || link.directory {
-            let mut missing = Fact::failure(label, path.into(), io::ErrorKind::NotFound.into());
-            missing.error = Some("Report not exposed in this procfs mount".into());
-            document.facts.push(missing);
-            continue;
-        }
-        match read_report(&link.target, link.context) {
-            Ok(facts) => document.facts.extend(index_fields(path, label, facts)),
-            Err(error) => document
-                .facts
-                .push(Fact::failure(label, path.into(), error)),
+        };
+        if summarize {
+            match read_report(&link.target, link.context) {
+                Ok(facts) => document.facts.extend(index_fields(path, label, facts)),
+                Err(error) => document
+                    .facts
+                    .push(Fact::failure(label, path.into(), error)),
+            }
         }
         document.relations.push(link);
     }
@@ -848,6 +888,34 @@ mod tests {
         doc.path = "/proc/driver".into();
         doc.interface_context = None;
         assert!(!collect(&mut doc));
+        assert!(doc.relations.is_empty());
+    }
+
+    #[test]
+    fn report_links_check_the_mount_and_never_decode_related_targets() {
+        let mut doc = worker::interface(Path::new("/proc/uptime")).unwrap();
+        doc.relations.clear();
+        let before = doc.facts.len();
+        related_reports(&mut doc, "/proc/uptime");
+        assert_eq!(doc.facts.len(), before);
+        let mut labels = Vec::new();
+        for link in &doc.relations {
+            assert!(link.system && !link.directory);
+            assert_ne!(link.target, doc.path);
+            link.verify_metadata().unwrap();
+            labels.push(link.label.as_str());
+        }
+        assert!(labels.contains(&"CPU activity"));
+        assert!(labels.contains(&"Running kernel"));
+        assert_eq!(labels.len(), 2);
+
+        let source = doc.interface_context.unwrap();
+        assert!(report_link(Some(source), ("/proc/uptime", "Same file")).is_none());
+        assert!(report_link(Some(source), ("/proc", "Directory")).is_none());
+        assert!(report_link(None, KERNEL).is_none());
+        doc.interface_context.as_mut().unwrap().object.mount += 1;
+        doc.relations.clear();
+        related_reports(&mut doc, "/proc/uptime");
         assert!(doc.relations.is_empty());
     }
 
