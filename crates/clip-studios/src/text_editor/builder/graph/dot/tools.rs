@@ -321,7 +321,7 @@ fn routes(ui: &mut Ui, p: &AppPalette, current: &str) -> Option<&'static str> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(4.);
             for &(name, key) in ROUTES {
-                let response = palette::tile(ui, p, name, key == current, |paint, r, ink| {
+                let response = drawing::tile(ui, p, name, key == current, |paint, r, ink| {
                     draw_route(paint, r, key, ink)
                 });
                 if response.clicked() {

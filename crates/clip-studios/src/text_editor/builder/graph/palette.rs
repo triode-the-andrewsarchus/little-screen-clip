@@ -1,7 +1,7 @@
 //! A single symbol picker for the creation toolbar and the selected shape.
 //! The toolbar and inspector share gestures and glyphs across native graph editors.
 use super::*;
-use clip_ui::buttons::{ButtonRole::Secondary, selection_button, toggle};
+use clip_ui::buttons::{ButtonRole::Secondary, toggle};
 use egui::{Color32, Painter};
 
 #[derive(Default)]
@@ -184,7 +184,7 @@ pub(super) fn menu(
                     let active = kind == current || current.is_empty() && kind == shapes[0].1;
                     let response = ui
                         .add_enabled_ui(permitted(kind), |ui| {
-                            tile(ui, p, name, active, |painter, r, ink| {
+                            drawing::tile(ui, p, name, active, |painter, r, ink| {
                                 paint(painter, r, kind, ink)
                             })
                         })
@@ -201,35 +201,6 @@ pub(super) fn menu(
         }
     });
     choice
-}
-
-pub(super) fn tile(
-    ui: &mut Ui,
-    p: &AppPalette,
-    name: &str,
-    active: bool,
-    draw: impl FnOnce(&Painter, Rect, Color32),
-) -> egui::Response {
-    let response = ui.add_sized([80., 65.], selection_button(None, "", active, p));
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, name)
-    });
-    let r = response.rect;
-    let ink = ui
-        .style()
-        .interact_selectable(&response, active)
-        .fg_stroke
-        .color;
-    let glyph = Rect::from_center_size(r.center() - vec2(0., 9.), vec2(36., 24.));
-    draw(ui.painter(), glyph, ink);
-    ui.painter().text(
-        r.center_bottom() - vec2(0., 7.),
-        Align2::CENTER_BOTTOM,
-        name,
-        FontId::proportional(13.),
-        ink,
-    );
-    response
 }
 
 fn curves(p: &Painter, r: Rect, kind: &str, stroke: Stroke) {

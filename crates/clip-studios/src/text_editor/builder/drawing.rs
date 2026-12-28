@@ -9,6 +9,39 @@ pub(super) mod plane;
 mod title;
 pub(super) use title::Title;
 
+/// Shared labeled glyph button for diagram shape and route pickers.
+pub(super) fn tile(
+    ui: &mut Ui,
+    p: &AppPalette,
+    name: &str,
+    active: bool,
+    draw: impl FnOnce(&egui::Painter, Rect, egui::Color32),
+) -> egui::Response {
+    let response = ui.add_sized(
+        [80., 65.],
+        clip_ui::buttons::selection_button(None, "", active, p),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, name)
+    });
+    let r = response.rect;
+    let ink = ui
+        .style()
+        .interact_selectable(&response, active)
+        .fg_stroke
+        .color;
+    let glyph = Rect::from_center_size(r.center() - vec2(0., 9.), vec2(36., 24.));
+    draw(ui.painter(), glyph, ink);
+    ui.painter().text(
+        r.center_bottom() - vec2(0., 7.),
+        Align2::CENTER_BOTTOM,
+        name,
+        FontId::proportional(13.),
+        ink,
+    );
+    response
+}
+
 /// egui sizes arrowheads relative to the line. Keep the drag destination
 /// readable even if a connection spans the full width of the sheet.
 pub(in crate::text_editor) fn drag_arrow(
@@ -215,19 +248,19 @@ pub(super) fn edit_popup<'a>(ui: &Ui, anchor: Rect, open: &'a mut bool) -> egui:
     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
-/// Reserve the work area above the shared controls. Response coordinates
-/// and the visible drawing always use the same rectangle.
-pub(super) fn canvas(ui: &mut Ui, view: &View) -> (Rect, egui::Response) {
-    // The narrow dock can wrap the interaction hint below the board.
+/// Reserve space for the controls below a canvas or a scrollable chart.
+/// A narrow dock can wrap the interaction hint onto a second line.
+pub(super) fn canvas_height(ui: &Ui, view: &View) -> f32 {
     let extra = if view.docked && ui.available_width() < 660. {
         16.
     } else {
         0.
     };
-    let size = vec2(
-        ui.available_width().max(1.),
-        (height(ui, view) - extra).max(100.),
-    );
+    (height(ui, view) - extra).max(100.)
+}
+
+pub(super) fn canvas(ui: &mut Ui, view: &View) -> (Rect, egui::Response) {
+    let size = vec2(ui.available_width().max(1.), canvas_height(ui, view));
     ui.allocate_exact_size(size, Sense::click_and_drag())
 }
 
