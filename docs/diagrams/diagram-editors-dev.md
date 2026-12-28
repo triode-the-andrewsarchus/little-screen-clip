@@ -5,6 +5,20 @@ Files and Workbench share the same `clip-studios` text session. Each tool
 produces an in-memory draft. Disk identity, conflict checks, deferred saves
 and undo remain with the session.
 
+## Workbench routing
+
+Quick Palette discovery runs the bounded snippet detector on its worker.
+File hints use the existing UTF-8 sample from the text check, so a diagram
+button adds no extra file read. The clipboard selection owns the result.
+Recognized diagrams take precedence over the spreadsheet heuristic.
+
+The load worker checks the actual preview with `Format::from_source_path`
+before promoting it to a modal text session. This distinguishes Mermaid
+from Markdown in `.mmd` files and leaves ordinary JSON in the text viewer.
+The session checks a complete file snapshot against the preview before
+enabling edits and preserves the original UTF-8 BOM on save. Workbench
+delegates the close prompt to the modal session. Files owns its tab prompts.
+
 ## Empty files
 
 An explicit diagram format and a whitespace-only draft enable the starter

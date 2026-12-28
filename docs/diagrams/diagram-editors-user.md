@@ -5,9 +5,17 @@ tags: [Diagrams, Mermaid, Excalidraw, Vega, WireViz]
 
 # Build and edit diagrams
 
-Open a standalone diagram in Files and choose **Diagram**. The same tools
-appear when Workbench opens a recognized diagram snippet. For a new project,
-open an empty file with an explicit suffix such as `.mermaid`, `.gv`,
+Open a standalone diagram in Files and choose **Diagram**. In Workbench,
+select the clipboard card for a drawing or its file path. Choose the action
+named for the format, such as **Edit Mermaid** or **Edit Excalidraw**.
+The action may still say **View Text / Code** when the beginning of a file
+is ambiguous. Workbench checks the contents again on open.
+
+For a snippet, **Save** asks where to put the new file. For a file path,
+**Save** updates that file. **Escape** offers to save or discard a changed
+draft. Choose **Keep editing** to go back without losing your changes.
+
+For a new project, open an empty file with an explicit suffix such as `.mermaid`, `.gv`,
 `.vl.json` or `.packetdiag` and choose a starting example. This changes the
 draft. Use **Save As** to make a separate copy.
 

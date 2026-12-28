@@ -658,10 +658,20 @@ impl TextPreviewLoadJob {
                 if require_text && !little_clip_ops::is_text_file(&path) {
                     return Ok(TextPreviewLoadResult::UnsupportedFile);
                 }
-                let failure_path = path.display().to_string();
-                TextPreviewState::from_file(&path, &config)
-                    .map(|state| TextPreviewLoadResult::Preview(Box::new(state)))
-                    .ok_or_else(|| format!("Could not read or prepare text file {failure_path}"))
+                let preview = TextPreviewState::from_file(&path, &config).ok_or_else(|| {
+                    format!("Could not read or prepare text file {}", path.display())
+                })?;
+                // Recheck the loaded source. A palette hint can be incomplete or stale.
+                if little_clip_core::diagram::Format::from_source_path(&path, &preview.content)
+                    .is_some()
+                {
+                    let session = clip_studios::text_editor::TextSession::from_modal_preview(
+                        preview, &config,
+                    )?;
+                    Ok(TextPreviewLoadResult::Editor(Box::new(session)))
+                } else {
+                    Ok(TextPreviewLoadResult::Preview(Box::new(preview)))
+                }
             });
         Self { ticket, receiver }
     }

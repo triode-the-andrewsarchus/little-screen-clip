@@ -44,37 +44,58 @@ pub(crate) struct PaletteDiscovery {
     pub(super) items: Vec<(uuid::Uuid, PaletteItem)>,
 }
 
+#[derive(Default)]
 pub(crate) struct PaletteItem {
     pub(super) file: Option<PathBuf>,
     pub(crate) text_file: Option<PathBuf>,
+    pub(crate) diagram: Option<little_clip_core::diagram::Format>,
     pub(crate) midi: Option<PathBuf>,
     pub(super) audio: Option<PathBuf>,
     pub(super) image_path: Option<PathBuf>,
     pub(crate) image: bool,
 }
 
+/// Borrow source snippets until the user actually opens an editable copy.
+pub(super) fn palette_text(item: &ClipItem) -> Option<std::borrow::Cow<'_, str>> {
+    match &item.payload {
+        ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
+            Some(std::borrow::Cow::Borrowed(text))
+        }
+        _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
+    }
+}
+
 impl PaletteItem {
-    fn discover(item: &ClipItem) -> Self {
+    fn discover(item: &ClipItem) -> Option<Self> {
+        use little_clip_core::diagram::Format;
+
+        let text = palette_text(item);
+        // Large snippets still have a bounded syntax check. Never try them as paths.
+        let snippet = text.as_deref().and_then(Format::from_snippet);
+        if is_large_text_payload(item) {
+            return snippet.map(|format| Self {
+                diagram: Some(format),
+                ..Self::default()
+            });
+        }
         let file = bounded_item_file_path(item);
-        let text = match &item.payload {
-            ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
-                Some(std::borrow::Cow::Borrowed(text.as_str()))
-            }
-            _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
-        };
         let candidate = text
             .as_deref()
             .filter(|text| text.len() <= MAX_FILE_PATH_TEXT_BYTES)
             .map(|text| std::path::Path::new(text.trim()));
-        let text_file = file
+        let (text_file, diagram) = file
             .as_deref()
-            .filter(|path| little_clip_ops::is_text_file(path))
-            .or_else(|| {
-                candidate.filter(|path| {
-                    Some(*path) != file.as_deref() && little_clip_ops::is_text_file(path)
+            .into_iter()
+            .chain(candidate.filter(|path| Some(*path) != file.as_deref()))
+            .find_map(|path| {
+                little_clip_ops::inspect_text_file(path, |sample| {
+                    (
+                        Some(path.to_owned()),
+                        Format::from_source_path(path, sample),
+                    )
                 })
             })
-            .map(std::path::Path::to_owned);
+            .unwrap_or((None, snippet));
         let midi = file
             .as_deref()
             .filter(|path| little_clip_core::file_format::is_midi(path))
@@ -91,14 +112,15 @@ impl PaletteItem {
         let image = (image_path.is_some() || matches!(&item.payload, ClipPayload::Image { .. }))
             && !is_pdf_clip_item(item, file.as_deref())
             && !is_office_document_clip_item(item, file.as_deref());
-        Self {
+        Some(Self {
             file,
+            diagram,
             text_file,
             midi,
             audio: item.audio_path(),
             image_path,
             image,
-        }
+        })
     }
 }
 
@@ -124,8 +146,7 @@ impl PaletteDiscovery {
             can_compare_images,
             items: items
                 .iter()
-                .filter(|item| !is_large_text_payload(item))
-                .map(|item| (item.id, PaletteItem::discover(item)))
+                .filter_map(|item| Some((item.id, PaletteItem::discover(item)?)))
                 .collect(),
         }
     }

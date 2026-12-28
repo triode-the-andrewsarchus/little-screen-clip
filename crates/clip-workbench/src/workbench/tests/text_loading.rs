@@ -383,6 +383,45 @@ fn clipboard_diagrams_open_the_shared_source_editor_and_plain_text_keeps_its_vie
 }
 
 #[test]
+fn palette_and_file_loader_agree_on_diagrams_and_recheck_ambiguous_files() {
+    use little_clip_core::diagram::Format;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut app = test_workbench_app(None, VecDeque::new());
+    let slot = SlotId::LeftHand;
+    for (name, source, format) in [
+        ("plan.mermaid", "", Format::Mermaid),
+        ("build.mmd", "flowchart LR\nA --> B", Format::Mermaid),
+        ("route.dot", "digraph { a -> b }", Format::Graphviz),
+    ] {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, source).unwrap();
+        *Arc::make_mut(&mut app.state).get_mut(slot).unwrap() =
+            Some(ClipItem::from_text(path.to_str().unwrap()));
+        ready_palette_actions(&mut app);
+        let hint = app.palette_item(app.state.get(slot).unwrap()).unwrap();
+        assert_eq!(hint.diagram, Some(format), "{name}");
+        assert_eq!(hint.text_file.as_deref(), Some(path.as_path()));
+        app.open_slot_file_preview(&path, false);
+        wait_for_text_load(&mut app);
+        let Some(ViewerSession::Shared(Studio::Text(session))) = &app.viewer else {
+            panic!("missing editor for {name}");
+        };
+        assert_eq!(session.path(), path);
+        assert!(session.file_source().is_some());
+        assert!(!session.dirty());
+        app.replace_viewer(None);
+    }
+
+    // The user changed the file after the button appeared.
+    let path = scratch.path().join("route.dot");
+    std::fs::write(&path, "unrelated plain text").unwrap();
+    app.start_text_file_load(path);
+    wait_for_text_load(&mut app);
+    assert!(matches!(app.viewer, Some(ViewerSession::Text(_))));
+}
+
+#[test]
 fn replacing_clipboard_source_waits_for_accepted_copy_completion() {
     let mut source = clip_studios::text_editor::TextSession::from_clipboard(
         Arc::new("digraph { a -> b }".into()),

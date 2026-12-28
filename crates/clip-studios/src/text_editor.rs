@@ -91,17 +91,50 @@ struct Editor {
     config: little_clip_core::AppConfig,
     pending: Option<AcceptedWrite<Result<Delivery, String>>>,
 }
+
+const EDITABLE_BYTES: usize = 2 * 1024 * 1024;
+
 impl TextSession {
     pub fn load(path: &Path, config: &little_clip_core::AppConfig) -> Result<Self, String> {
         let preview =
             TextPreviewState::from_file(path, config).ok_or("Could not read text preview")?;
-        let editor = if std::fs::metadata(path).map_err(|e| e.to_string())?.len() <= 2 * 1024 * 1024
-        {
-            let source = FileSource::capture(path)?;
-            let bytes = crate::file_source::read_file_bytes(path, 2 * 1024 * 1024, true, true)
-                .map_err(|e| e.to_string())?;
-            String::from_utf8(bytes).ok().map(|text| {
-                let name = little_clip_core::diagram::Format::from_source_path(path, &text)
+        Self::from_file_preview(preview, config, None)
+    }
+
+    /// Promotes a file preview on its loading worker. The modal session owns
+    /// the save and discard prompt. Tabbed hosts use [`Self::load`] instead.
+    pub fn from_modal_preview(
+        preview: TextPreviewState,
+        config: &little_clip_core::AppConfig,
+    ) -> Result<Self, String> {
+        Self::from_file_preview(preview, config, Some(Default::default()))
+    }
+
+    fn from_file_preview(
+        preview: TextPreviewState,
+        config: &little_clip_core::AppConfig,
+        close: Option<CloseRequest>,
+    ) -> Result<Self, String> {
+        let path = preview.path.as_deref().ok_or("Missing text file path")?;
+        let observed = FileSource::capture(path)?;
+        let format = Format::from_source_path(path, &preview.content);
+        let editor = if observed.observed_size() <= EDITABLE_BYTES as u64 {
+            let (bytes, source) =
+                crate::file_source::read_file_snapshot_with_source(path, EDITABLE_BYTES)
+                    .map_err(|e| e.to_string())?;
+            let text = String::from_utf8(bytes).ok();
+            // Previews can strip the UTF-8 BOM. Keep it in the editable source.
+            let displayed = preview.content.as_str();
+            if observed != source
+                || FileSource::capture(path)? != source
+                || text.as_deref().is_some_and(|raw| {
+                    raw != displayed && raw.strip_prefix('\u{feff}') != Some(displayed)
+                })
+            {
+                return Err("Text changed while opening; open it again.".into());
+            }
+            text.map(|text| {
+                let name = format
                     .and_then(|format| {
                         if format == Format::Excalidraw {
                             Some("excalidraw")
@@ -118,18 +151,9 @@ impl TextSession {
         } else {
             None
         };
-        if let Some(editor) = &editor
-            && Some(FileSource::capture(path)?) != editor.source
-        {
-            return Err("Text changed while opening; open it again.".into());
-        }
-        let source = editor
-            .as_ref()
-            .map_or(preview.content.as_str(), |editor| editor.text.as_str());
-        let format = little_clip_core::diagram::Format::from_source_path(path, source);
         Ok(Self {
             preview,
-            close: None,
+            close,
             mode: if format.is_some() {
                 Mode::Diagram
             } else {
@@ -760,7 +784,7 @@ impl Editor {
         if self.pending.is_some() {
             return;
         }
-        if self.text.len() > 2 * 1024 * 1024 {
+        if self.text.len() > EDITABLE_BYTES {
             self.error = Some("Text exceeds the 2 MiB editor limit.".into());
             return;
         }
@@ -1830,6 +1854,37 @@ mod tests {
         frame(&mut session, &mut close);
         assert!(!session.editor.as_ref().unwrap().save_as);
         assert!(!close);
+    }
+
+    #[test]
+    fn modal_diagrams_keep_the_exact_file_and_reject_a_mismatched_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("route.dot");
+        let original = "\u{feff}digraph { a -> b }\r\n";
+        let replacement = "digraph { a -> c }\n";
+        std::fs::write(&file, original).unwrap();
+        let config = Default::default();
+        let open = || TextPreviewState::from_file(&file, &config).unwrap();
+        let mut session = TextSession::from_modal_preview(open(), &config).unwrap();
+        assert!(session.mode == Mode::Diagram);
+        let editor = session.editor.as_mut().unwrap();
+        assert_eq!(editor.text, original);
+        editor.text = replacement.to_owned();
+        let mut close = false;
+        editor_frame(
+            &Default::default(),
+            &mut session,
+            &mut close,
+            key(Key::Escape, Modifiers::NONE),
+        );
+        assert!(!close);
+        assert!(session.close.as_ref().unwrap().requested);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+
+        let stale = open();
+        std::fs::write(&file, replacement).unwrap();
+        assert!(TextSession::from_modal_preview(stale, &config).is_err());
+        assert!(session.file_source().unwrap().check().is_err());
     }
 
     #[test]

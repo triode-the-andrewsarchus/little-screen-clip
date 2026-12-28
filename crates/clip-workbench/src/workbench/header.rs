@@ -119,15 +119,10 @@ impl WorkbenchApp {
     }
 
     pub(crate) fn render_text_smart_preview_actions(&mut self, ui: &mut egui::Ui) {
-        let first_text_item = self.selected_slots.iter().find_map(|s| {
-            let item = self.state.get(*s)?;
-            match &item.payload {
-                ClipPayload::Text(text) | ClipPayload::Markdown(text) => {
-                    Some(std::borrow::Cow::Borrowed(text.as_str()))
-                }
-                _ => item.to_clipboard_text().map(std::borrow::Cow::Owned),
-            }
-        });
+        let first_text_item = self
+            .selected_slots
+            .iter()
+            .find_map(|slot| background::palette_text(self.state.get(*slot)?));
         if let Some(text) =
             first_text_item.filter(|text| text.len() <= MAX_INLINE_TEXT_ROUTING_BYTES)
         {

@@ -35,6 +35,53 @@ fn palette_banner(
     }
 }
 
+impl WorkbenchApp {
+    fn text_preview_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        slot: SlotId,
+        path: Option<PathBuf>,
+        markdown: bool,
+    ) {
+        let item = self.state.get(slot);
+        let diagram = item.and_then(|item| self.palette_item(item)?.diagram);
+        let (label, icon, hint) = if let Some(format) = diagram {
+            (
+                format!("Edit {}", format.name()),
+                Icon::NodeTree,
+                "Open the graphical editor and its source",
+            )
+        } else if markdown {
+            (
+                "Preview Markdown".into(),
+                Icon::Book,
+                "Open the formatted document and its source",
+            )
+        } else {
+            (
+                "View Text / Code".into(),
+                Icon::Text,
+                "Open text with syntax highlighting, line wrapping and search",
+            )
+        };
+        let button = contextual_palette_action_button(Some(icon), label, &self.ui_palette);
+        let ready = self.palette_ops_job.is_none() && self.text_load_job.is_none();
+        if ui_ext::on_hover_text_with_disabled_reason(
+            ui.add_enabled(ready, button),
+            hint,
+            "Wait for the current preview or action list to finish loading.",
+        )
+        .clicked()
+        {
+            if let Some(path) = path {
+                self.start_text_file_load(path);
+            } else if let Some(text) = item.and_then(ClipItem::to_clipboard_text) {
+                self.start_text_preview_load(text, None);
+            }
+        }
+    }
+}
+
 impl eframe::App for WorkbenchApp {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         if self.tools.art.capturing() {
@@ -179,13 +226,9 @@ impl eframe::App for WorkbenchApp {
             if self.tools.find(ui, &mut self.view, &self.state) {
                 return;
             }
-            ui.visuals_mut().override_text_color = Some(hex_to_c32(&self.ui_palette.colors.text_primary));
-            show_workbench_footer(
-                ui,
-                self.view,
-                &mut self.status_msg,
-                &self.ui_palette,
-            );
+            ui.visuals_mut().override_text_color =
+                Some(hex_to_c32(&self.ui_palette.colors.text_primary));
+            show_workbench_footer(ui, self.view, &mut self.status_msg, &self.ui_palette);
 
             if self.view != WorkbenchView::Palette {
                 self.palette_search_needs_focus = true;
@@ -196,7 +239,8 @@ impl eframe::App for WorkbenchApp {
                     let text_preview_action = self.check_inspector_text_preview();
 
                     // Selected slots banner & shortcuts
-                    let slot_labels: Vec<&str> = self.selected_slots.iter().map(|s| s.label()).collect();
+                    let slot_labels: Vec<&str> =
+                        self.selected_slots.iter().map(|s| s.label()).collect();
                     let first_audio_item = self.selected_slots.iter().find_map(|s| {
                         let item = self.state.get(*s)?;
                         let path = self.palette_item(item)?.audio.clone()?;
@@ -205,7 +249,9 @@ impl eframe::App for WorkbenchApp {
                     let first_image_item = self.selected_slots.iter().find_map(|slot| {
                         let item = self.state.get(*slot)?;
                         let discovery = self.palette_item(item)?;
-                        discovery.image.then(|| (*slot, discovery.image_path.clone()))
+                        discovery
+                            .image
+                            .then(|| (*slot, discovery.image_path.clone()))
                     });
 
                     let mut open_diff_requested = false;
@@ -246,7 +292,13 @@ impl eframe::App for WorkbenchApp {
                                 "Compare Images",
                                 &self.ui_palette,
                             );
-                            if ui.add(diff_btn).on_hover_text("Open interactive visual diff comparing the 2 images").clicked() {
+                            if ui
+                                .add(diff_btn)
+                                .on_hover_text(
+                                    "Open interactive visual diff comparing the 2 images",
+                                )
+                                .clicked()
+                            {
                                 open_diff_requested = true;
                             }
                         }
@@ -255,10 +307,12 @@ impl eframe::App for WorkbenchApp {
                             let item = self.state.get(*slot)?;
                             Some((item, self.palette_item(item)?.file.as_ref()?))
                         });
-                        let first_pdf_item = selected_files.clone()
+                        let first_pdf_item = selected_files
+                            .clone()
                             .find(|(item, path)| is_pdf_clip_item(item, Some(path)))
                             .map(|(_, path)| path.clone());
-                        let first_office_doc_item = selected_files.clone()
+                        let first_office_doc_item = selected_files
+                            .clone()
                             .find(|(item, path)| is_office_document_clip_item(item, Some(path)))
                             .map(|(_, path)| path.clone());
                         let first_spreadsheet_slot = self
@@ -270,7 +324,9 @@ impl eframe::App for WorkbenchApp {
                         });
                         let first_3d_model_item = selected_files
                             .map(|(_, path)| path)
-                            .find(|path| is_3d_model_file(path) || little_clip_scene::is_splat_file(path))
+                            .find(|path| {
+                                is_3d_model_file(path) || little_clip_scene::is_splat_file(path)
+                            })
                             .cloned();
 
                         if let Some(pdf_path) = first_pdf_item {
@@ -280,8 +336,14 @@ impl eframe::App for WorkbenchApp {
                                 "Edit PDF",
                                 &self.ui_palette,
                             );
-                            if ui.add(pdf_btn).on_hover_text("Open PDF Page Editor (Delete / Rotate pages)").clicked() {
-                                self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(PdfEditorState::new(pdf_path).into()))));
+                            if ui
+                                .add(pdf_btn)
+                                .on_hover_text("Open PDF Page Editor (Delete / Rotate pages)")
+                                .clicked()
+                            {
+                                self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(
+                                    PdfEditorState::new(pdf_path).into(),
+                                ))));
                             }
                         }
 
@@ -368,14 +430,24 @@ impl eframe::App for WorkbenchApp {
 
                         if let Some(model_path) = first_3d_model_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
-                            let ext = model_path.extension().and_then(|s| s.to_str()).unwrap_or("3D").to_ascii_uppercase();
+                            let ext = model_path
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("3D")
+                                .to_ascii_uppercase();
                             let btn_text = format!("3D {} Model", ext);
                             let model_btn = contextual_palette_action_button(
                                 Some(Icon::Model3d),
                                 &btn_text,
                                 &self.ui_palette,
                             );
-                            if ui.add(model_btn).on_hover_text("Open interactive 3D orbit viewer (pan, zoom, rotate)").clicked() {
+                            if ui
+                                .add(model_btn)
+                                .on_hover_text(
+                                    "Open interactive 3D orbit viewer (pan, zoom, rotate)",
+                                )
+                                .clicked()
+                            {
                                 self.open_slot_file_preview(&model_path, false);
                             }
                         }
@@ -387,23 +459,7 @@ impl eframe::App for WorkbenchApp {
 
                         if let Some((slot, file_p, is_md)) = text_preview_action {
                             ui.add_space(crate::ui_ext::SPACE_SM);
-                            let (label, txt_icon) = if is_md {
-                                ("Preview Markdown", Icon::Book)
-                            } else {
-                                ("View Text / Code", Icon::Text)
-                            };
-                            let txt_btn = contextual_palette_action_button(
-                                Some(txt_icon),
-                                label,
-                                &self.ui_palette,
-                            );
-                            if ui.add_enabled(self.palette_ops_job.is_none() && self.text_load_job.is_none(), txt_btn).on_hover_text("Open text or Markdown preview (syntax highlighting, line wrapping, search, and editor export)").clicked() {
-                                if let Some(p) = file_p {
-                                    self.start_text_file_load(p);
-                                } else if let Some(txt) = self.state.get(slot).and_then(ClipItem::to_clipboard_text) {
-                                    self.start_text_preview_load(txt, None);
-                                }
-                            }
+                            self.text_preview_button(ui, slot, file_p, is_md);
                         }
                         ui_ext::loading_icon_slot(
                             ui,
@@ -411,7 +467,6 @@ impl eframe::App for WorkbenchApp {
                             self.palette_ops_job.is_some(),
                             "Preparing actions…",
                         );
-
                     });
 
                     if open_diff_requested {
@@ -450,13 +505,14 @@ impl eframe::App for WorkbenchApp {
                             )
                             .labelled_by(find_label.id);
                         let activate_from_audio = response.clicked()
-                            || (response.hovered()
-                                && ctx.input(|i| i.pointer.primary_clicked()));
-                        if audio_region_active && activate_from_audio
-                                && let Some(strip) = &mut self.rolling_audio_strip {
-                                    strip.selected_region = None;
-                                    strip.stop();
-                                }
+                            || (response.hovered() && ctx.input(|i| i.pointer.primary_clicked()));
+                        if audio_region_active
+                            && activate_from_audio
+                            && let Some(strip) = &mut self.rolling_audio_strip
+                        {
+                            strip.selected_region = None;
+                            strip.stop();
+                        }
                         update_palette_search_focus(
                             ctx,
                             &response,
@@ -472,20 +528,24 @@ impl eframe::App for WorkbenchApp {
                         self.selected_action_index = index;
                         self.execute_current_action(ctx);
                     }
-
                 }
                 WorkbenchView::NodeMachine => {
-                    let action = ui.add_enabled_ui(self.daemon_mutation.is_none(), |ui| self.canvas_state.ui(ui, &self.ui_palette, &self.config.workbench)).inner;
+                    let action = ui
+                        .add_enabled_ui(self.daemon_mutation.is_none(), |ui| {
+                            self.canvas_state
+                                .ui(ui, &self.ui_palette, &self.config.workbench)
+                        })
+                        .inner;
                     if let Some(CanvasAction::RunPipeline { yaml }) = action {
                         self.submit_daemon_mutation(
-                            IpcRequest::ExecuteGraphYaml { yaml }, DaemonMutationKind::Pipeline,
+                            IpcRequest::ExecuteGraphYaml { yaml },
+                            DaemonMutationKind::Pipeline,
                         );
                         ctx.request_repaint();
                     }
                 }
                 WorkbenchView::Tools(category) => self.render_tools(ui, category),
                 WorkbenchView::AutoActions => self.render_auto_actions(ui),
-
             }
         });
         self.retire_hidden_rolling_audio();
@@ -666,6 +726,69 @@ impl WorkbenchApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_action_opens_the_editor_for_the_current_snippet() {
+        use crate::workbench_layout_tests::{
+            ready_palette_actions, test_workbench_app, wait_for_text_load,
+        };
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut harness = Harness::builder()
+            .with_size([480.0, 100.0])
+            .with_context_setup(crate::ui_ext::configure_workbench_style)
+            .build_ui_state(
+                |ui, app| {
+                    if let Some((slot, path, markdown)) = app.check_inspector_text_preview() {
+                        app.text_preview_button(ui, slot, path, markdown);
+                    }
+                },
+                test_workbench_app(None, VecDeque::new()),
+            );
+        // Diagrams beyond the path and inline table budgets still get an editor.
+        let chart = format!(
+            "flowchart LR\nA --> B\n%% {}",
+            "x".repeat(MAX_INLINE_TEXT_ROUTING_BYTES)
+        );
+        let drawing = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
+        for (source, label, diagram) in [
+            (chart.as_str(), "Edit Mermaid", true),
+            (drawing, "Edit Excalidraw", true),
+            ("ordinary text", "View Text / Code", false),
+            ("# Notes\n\n- Keep this item", "Preview Markdown", false),
+        ] {
+            let app = harness.state_mut();
+            *Arc::make_mut(&mut app.state)
+                .get_mut(SlotId::LeftHand)
+                .unwrap() = Some(ClipItem::from_text(source));
+            ready_palette_actions(app);
+            harness.run();
+            harness
+                .get_by_role_and_label(egui::Role::Button, label)
+                .click();
+            harness.step();
+            let app = harness.state_mut();
+            assert_eq!(
+                app.inspector_text_preview_cache
+                    .as_ref()
+                    .unwrap()
+                    .spreadsheet_slot,
+                None
+            );
+            wait_for_text_load(app);
+            match (&app.viewer, diagram) {
+                (Some(ViewerSession::Shared(Studio::Text(session))), true) => {
+                    assert_eq!(session.preview.content.as_str(), source);
+                    assert!(session.file_source().is_none());
+                }
+                (Some(ViewerSession::Text(preview)), false) => {
+                    assert_eq!(preview.content.as_str(), source);
+                }
+                _ => panic!("wrong viewer for {label}"),
+            }
+            app.replace_viewer(None);
+        }
+    }
 
     #[test]
     fn palette_with_rolling_audio_height_keeps_search_and_result_space() {

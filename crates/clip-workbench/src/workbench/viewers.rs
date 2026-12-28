@@ -644,8 +644,11 @@ impl WorkbenchApp {
             let Some(item) = self.state.get(*slot) else {
                 return false;
             };
-            if self
-                .palette_item(item)
+            let discovered = self.palette_item(item);
+            if discovered.is_some_and(|item| item.diagram.is_some()) {
+                return false;
+            }
+            if discovered
                 .and_then(|item| item.file.as_deref())
                 .is_some_and(is_spreadsheet_file)
             {
