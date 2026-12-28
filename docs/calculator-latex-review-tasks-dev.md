@@ -21,7 +21,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 5 — Fix Sage worker regressions (`min`/`max`/`len`, `to_set`, variable validation)**
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Restore `min`/`max`/`len` in `OPS`, replace `isinstance(val, sa.Set_object)` in `to_set`, and guard `answer()` sampling with `is_variable(request["variable"])`.
 
-- [ ] **Task 6 — Fix parser & highlighter correctness (`\sin\left(x\right)`, `\Gamma`, `\oint` var mismatch, trailing `\`)**
+- [x] **Task 6 — Fix parser & highlighter correctness (`\sin\left(x\right)`, `\Gamma`, `\oint` var mismatch, trailing `\`)**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Consume `\left`/`\bigl`/`\Bigl`/`\biggl`/`\Biggl` before `parse_sized_delimiter`, distinguish `\Gamma(...)` from ambiguous bare `\Gamma`, and flag mismatched `\oint_{|z|=1} ... dw`.
   - [crates/clip-workbench/src/tools/calculator/latex/highlight.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/highlight.rs): Skip red wrapping on slices ending with an unescaped trailing `\`.
 

@@ -1063,20 +1063,20 @@ impl<'a, 'b> Parser<'a, 'b> {
             return self.maybe_subscripted_var(g.to_owned(), span);
         }
         if cmd == "Gamma" {
-            if self.peek().is_some_and(|t| {
-                matches!(
-                    t.kind,
-                    TokenKind::LParen | TokenKind::LBrace | TokenKind::Command(_)
-                )
-            }) && !self.peek().is_some_and(
-                |t| matches!(&t.kind, TokenKind::Command(c) if c == "left" || c == "right"),
-            ) && self
-                .peek()
-                .is_some_and(|t| matches!(t.kind, TokenKind::LParen | TokenKind::LBrace))
-            {
+            let has_call_arg = self.peek().is_some_and(|t| {
+                matches!(t.kind, TokenKind::LParen | TokenKind::LBrace)
+                    || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
+            });
+            if has_call_arg {
                 return self.parse_named_function_call("Gamma", span);
             }
-            return self.maybe_subscripted_var("gamma".into(), span);
+            self.diag(
+                DiagnosticKind::Ambiguous,
+                span,
+                "Ambiguous '\\Gamma'",
+                Some("Use \\Gamma(x) for the Gamma function or \\gamma for a variable".into()),
+            );
+            return Some(self.atom("gamma"));
         }
         match cmd.as_str() {
             "frac" | "dfrac" | "tfrac" | "cfrac" => self.parse_frac(span),
@@ -1501,7 +1501,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
         let mut args = if self.peek().is_some_and(|t| {
             matches!(t.kind, TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace)
-                || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl"))
+                || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
         }) {
             self.parse_parenthesized_args()?
         } else {
@@ -1552,7 +1552,10 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 Some(args)
             }
-            TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl") => {
+            TokenKind::Command(c)
+                if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl") =>
+            {
+                self.next();
                 let expr = self.parse_sized_delimiter(tok.span)?;
                 Some(vec![expr])
             }
@@ -2073,12 +2076,16 @@ impl<'a, 'b> Parser<'a, 'b> {
             radius,
         } = bounds
         {
-            let diff_var = vars.first().map(String::as_str).unwrap_or(&var);
-            let target_var = if diff_var == var || vars.is_empty() {
-                var.clone()
-            } else {
-                var
-            };
+            if let Some(dv) = vars.first()
+                && dv != &var
+            {
+                self.diag(
+                    DiagnosticKind::Ambiguous,
+                    op_span.clone(),
+                    format!("Contour variable '{var}' does not match differential 'd{dv}'"),
+                    Some(format!("Use \\oint_{{|{dv}|=r}} ... d{dv} or match d{var}")),
+                );
+            }
             let param = pick_fresh_param(&integrand, &center, &radius);
             let t = self.atom(param.clone());
             let i_atom = self.atom("i");
@@ -2088,7 +2095,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             let z_t = self.node("+", vec![center, r_exp.clone()]);
             let dz_dt = self.node("*", vec![i_atom, r_exp]);
             let mut budget = MAX_NODES.saturating_sub(*self.nodes);
-            let Some(sub_body) = subst_ast(&integrand, &target_var, &z_t, &mut budget) else {
+            let Some(sub_body) = subst_ast(&integrand, &var, &z_t, &mut budget) else {
                 self.diag(
                     DiagnosticKind::Unsupported,
                     op_span,

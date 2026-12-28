@@ -161,6 +161,8 @@ mod tests {
             r"\iint_{\color{red}{D}} x \, dx \, dy",
             r"\oint_{\color{red}{C}} z \, dz",
             r"1 {\color{red}{\oplus}} 2",
+            r"\sin\left(x\right)",
+            r"\Gamma\left(5\right)",
         ] {
             let rendered = super::super::render_inline(Format::Math, source, Some([220; 3]))
                 .unwrap_or_else(|e| panic!("mathra failed on '{source}': {e}"));

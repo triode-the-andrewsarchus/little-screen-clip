@@ -273,3 +273,38 @@ fn deep_nesting_and_membership_explosion_hit_shared_budgets() {
         a4.diagnostics
     );
 }
+
+#[test]
+fn sized_delimiters_gamma_contour_var_and_trailing_backslash_cases() {
+    let scope = Scope::default();
+
+    assert_eq!(compile_ok(r"\sin\left(x\right)").source(), "sin(x)");
+    assert_eq!(
+        compile_ok(r"\ln\left(\frac{1}{x}\right)").source(),
+        "ln((1/x))"
+    );
+    assert_eq!(compile_ok(r"\Gamma\left(5\right)").source(), "gamma(5)");
+
+    let bare_gamma = analyze(r"\Gamma + 1", &scope);
+    assert!(bare_gamma.compiled.is_none());
+    assert!(
+        bare_gamma
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous)
+    );
+
+    let contour_mismatch = analyze(r"\oint_{|z|=1} w \, dw", &scope);
+    assert!(contour_mismatch.compiled.is_none());
+    assert!(
+        contour_mismatch
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous)
+    );
+
+    let trailing_bs = analyze(r"1 + \", &scope);
+    assert!(trailing_bs.compiled.is_none());
+    assert!(!trailing_bs.diagnostics.is_empty());
+    assert!(!trailing_bs.display_tex.contains(r"\color{red}{\}"));
+}

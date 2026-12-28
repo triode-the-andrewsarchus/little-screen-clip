@@ -118,6 +118,9 @@ fn has_balanced_delimiters(slice: &str) -> bool {
             } else if i < bytes.len() {
                 let c = slice[i..].chars().next().unwrap();
                 i += c.len_utf8();
+            } else {
+                // An unescaped trailing '\' would escape the closing '}' of \color{red}{...}.
+                return false;
             }
             continue;
         }
