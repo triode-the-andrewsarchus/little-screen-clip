@@ -65,14 +65,16 @@ def exercise(session, root):
     session.click(*session.word("04a-reset", "Resume"))
     session.observe("04b-relationships", ["Related kernel objects", "Browse folder", "Pause"])
     # Drag the link itself without a preliminary click (which would navigate).
-    x, y = session.word("04b-relationships", "Kernel", minimum_y=300, last=True)
+    # The sidebar can start alongside the first reading. Match the singular
+    # link label, distinct from the heading and the interface description.
+    x, y = session.word("04b-relationships", "object")
     private.run_checked([str(session.pointer), "drag", "1280", "800",
                          str(x + 12), str(y), "120", "70"], env=session.env)
     session.observe("04c-drag-cancel", ["Network interface", "Related kernel objects", "Browse folder"])
     protocol = (session.output / "files.log").read_text()
     assert 'offer("text/uri-list")' in protocol, "relationship must offer native file references"
     assert 'set_actions(1)' in protocol, "relationship drag must advertise Copy only"
-    x, y = session.word("04c-drag-cancel", "folder", minimum_y=300)
+    x, y = session.word("04c-drag-cancel", "Browse")
     session.click(x + 15, y)
     session.observe("05-browse-relationship", ["/sys/devices/virtual/net/lo", "queues"])
     session.key("Left", "alt")
