@@ -248,6 +248,7 @@ fn observe_with(
     collector: impl FnOnce(&Path, &AtomicBool, Option<&Document>) -> Result<Document, String>,
 ) -> Result<Arc<Document>, String> {
     let (key, interface) = request_key(path)?;
+    let caller = super::worker::pin_caller_proc(path, &interface)?;
     let fingerprint = observation_identity(&interface).to_vec();
     let entered = Instant::now();
     let (lock, changed) = &*STATE;
@@ -261,7 +262,13 @@ fn observe_with(
             .get(&key)
             .filter(|s| valid(s, &fingerprint, entered, policy))
         {
-            return Ok(compose(interface, &snapshot.document));
+            let document = snapshot.document.clone();
+            drop(state);
+            // A shared observation may have waited while the requested alias changed.
+            if caller.is_some() {
+                super::worker::verify_current(path, &interface)?;
+            }
+            return Ok(compose(interface, &document));
         }
         if !state.loading.contains(&key) {
             break;
@@ -287,7 +294,15 @@ fn observe_with(
         })
         .map(|snapshot| snapshot.document.clone());
     drop(state);
-    let result = collector(path, token, seed.as_deref()).and_then(|mut document| {
+    let target = if caller.is_some() {
+        &interface.path
+    } else {
+        path
+    };
+    let result = collector(target, token, seed.as_deref()).and_then(|mut document| {
+        if caller.is_some() {
+            super::worker::verify_current(path, &interface)?;
+        }
         if !super::identity::same_interface(&document, &interface)
             || !super::identity::same_observation(&document, &interface)
         {
@@ -349,6 +364,60 @@ mod tests {
     use crate::system::{Relation, identity::Namespace, model::Fact};
     use little_clip_core::kernel_interface::{Filesystem, Kind};
     use std::path::PathBuf;
+
+    #[test]
+    fn caller_proc_aliases_dispatch_the_admitted_pid_and_tid() {
+        let root = tempfile::tempdir().unwrap();
+        let alias = root.path().join("task");
+        std::os::unix::fs::symlink("/proc/thread-self", &alias).unwrap();
+        for path in [
+            Path::new("/proc/self"),
+            Path::new("/proc/self/status"),
+            Path::new("/proc/thread-self"),
+            Path::new("/proc/thread-self/status"),
+            &alias,
+        ] {
+            let expected = path.canonicalize().unwrap();
+            let observed = observe_with(
+                path,
+                &AtomicBool::new(false),
+                RefreshPolicy::Manual,
+                |target, _, _| {
+                    assert_eq!(target, expected);
+                    super::super::worker::interface(target)
+                },
+            )
+            .unwrap();
+            assert_eq!(observed.path, expected);
+        }
+    }
+
+    #[test]
+    fn changed_caller_alias_rejects_a_result_for_the_original_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let alias = directory.path().join("task");
+        std::os::unix::fs::symlink("/proc/thread-self/status", &alias).unwrap();
+        let (key, _) = request_key(&alias).unwrap();
+        let result = observe_with(
+            &alias,
+            &AtomicBool::new(false),
+            RefreshPolicy::Manual,
+            |target, _, _| {
+                assert_eq!(target, key.path);
+                std::fs::remove_file(&alias).unwrap();
+                std::os::unix::fs::symlink("/proc/uptime", &alias).unwrap();
+                super::super::worker::interface(target)
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .contains("changed before result acceptance")
+        );
+        let state = STATE.0.lock().unwrap();
+        assert!(!state.loading.contains(&key));
+        assert!(!state.ready.contains_key(&key));
+    }
 
     #[test]
     fn cancelled_collector_cannot_publish_a_successful_snapshot_or_strand_loading() {

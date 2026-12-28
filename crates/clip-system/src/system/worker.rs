@@ -119,6 +119,56 @@ fn reap(children: &mut Vec<ManagedChild>) {
         }
     });
 }
+/// The helper resolves /proc/self and /proc/thread-self in its own process.
+/// Keep the caller's numeric procfs object pinned through the handoff.
+pub(super) fn pin_caller_proc(
+    requested: &Path,
+    admitted: &Document,
+) -> Result<Option<std::fs::File>, String> {
+    if requested == admitted.path
+        || !matches!(
+            admitted.kind,
+            Kind::Kernel {
+                filesystem: kernel_interface::Filesystem::Proc
+            }
+        )
+    {
+        return Ok(None);
+    }
+    let Some(pid) = admitted
+        .path
+        .strip_prefix("/proc")
+        .ok()
+        .and_then(|p| p.iter().next())
+        .filter(|p| p.as_encoded_bytes().iter().all(u8::is_ascii_digit))
+    else {
+        return Ok(None);
+    };
+    // The mounted procfs can use a different PID namespace from getpid().
+    if std::fs::read_link("/proc/self").map_err(|e| e.to_string())? != Path::new(pid) {
+        return Ok(None);
+    }
+    let target = super::proc_reports::pin_proc(&admitted.path).map_err(|e| e.to_string())?;
+    let context = super::identity::ObjectContext::pinned(&target).map_err(|e| e.to_string())?;
+    if !admitted.namespace.known()
+        || admitted.interface_context != Some(context)
+        || admitted.kernel_context.is_none()
+    {
+        return Err("Cannot verify the caller's procfs mount and identity".into());
+    }
+    Ok(Some(target))
+}
+
+pub(super) fn verify_current(path: &Path, document: &Document) -> Result<(), String> {
+    let current = interface(path)?;
+    if !super::identity::same_interface(document, &current)
+        || !super::identity::same_observation(document, &current)
+    {
+        return Err("System object changed before result acceptance".into());
+    }
+    Ok(())
+}
+
 pub(super) fn collect(
     path: &Path,
     token: &AtomicBool,
@@ -158,12 +208,7 @@ fn collect_with(
     let bytes = little_clip_core::file_source::read_file_bytes(&result, 1024 * 1024, true, false)
         .map_err(|e| e.to_string())?;
     let mut document: Document = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    let current = interface(path)?;
-    if !super::identity::same_interface(&document, &current)
-        || !super::identity::same_observation(&document, &current)
-    {
-        return Err("System object changed before result acceptance".into());
-    }
+    verify_current(path, &document)?;
     if let Err(error) = completion {
         document.last_error = Some(error.clone());
         let kind = if error.contains("timed out") {
@@ -673,6 +718,33 @@ mod tests {
     // These fixtures assert process-global admission limits. Each fixture must
     // finish owning/reaping its children before another budget test starts.
     static HELPER_FIXTURES: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn caller_handoff_requires_a_verified_context_and_leaves_other_aliases_alone() {
+        let path = Path::new("/proc/self/status");
+        let admitted = interface(path).unwrap();
+        let mut missing = admitted.clone();
+        missing.namespace.pid = None;
+        assert!(pin_caller_proc(path, &missing).is_err());
+        let mut changed = admitted;
+        changed.interface_context.as_mut().unwrap().object.mount += 1;
+        assert!(pin_caller_proc(path, &changed).is_err());
+
+        let directory = tempfile::tempdir().unwrap();
+        let backing = directory.path().join("ordinary");
+        std::fs::write(&backing, b"fixture").unwrap();
+        for target in [
+            Path::new("/proc/uptime"),
+            Path::new("/proc/self/ns/mnt"),
+            &backing,
+        ] {
+            let alias = directory.path().join("alias");
+            std::os::unix::fs::symlink(target, &alias).unwrap();
+            let admitted = interface(&alias).unwrap();
+            assert!(pin_caller_proc(&alias, &admitted).unwrap().is_none());
+            std::fs::remove_file(&alias).unwrap();
+        }
+    }
 
     #[test]
     fn device_namespace_directories_do_not_inherit_sysfs_schemas_from_their_names() {
