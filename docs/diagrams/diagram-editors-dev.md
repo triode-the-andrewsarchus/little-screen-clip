@@ -43,12 +43,22 @@ image handling independently. Mermaid flowcharts, D2, Graphviz, Lini, TikZ
 and Pikchr use current rendered geometry for picking. A stale picture
 never supplies node coordinates for an edit.
 
+The shared builder switches to one pane at a time if the available width
+is below 760 points or the height is below 344 points. Canvas, inspector,
+rendered output and source share a single selection, draft and undo history.
+Expanding the window restores the split while keeping an open source editor
+active. Character grids and chart designers have their own controls.
+Chart fields still need a visible preview as a drop target.
+
 The shared camera draws an overview when part of the diagram falls
 outside the canvas. Excalidraw and Mermaid flowcharts reuse the last
 accepted preview texture. Structured boards paint the card bounds.
 The camera maps the pointer through the original paper bounds in double
 precision and leaves the zoom unchanged. Capturing input before painting
 keeps the marker and canvas together, including on the release frame.
+An automatic fit tracks the last canvas size. After a resize the camera
+waits for current geometry before fitting again. Zooming, panning or
+choosing 1:1 keeps the manual view until the next Fit.
 
 Mermaid drawing surfaces, including [Git history](mermaid-history-dev.md),
 [service topology](mermaid-topology-dev.md), [block diagrams](mermaid-blocks-dev.md)

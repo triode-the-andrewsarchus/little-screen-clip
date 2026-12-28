@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise XML diagram editors in private Files at 1280 × 800.
 
-Choose --example drawio, bpmn, umlet or umlet-dense and one appearance per fresh output
+Choose --example drawio, compact, bpmn, umlet or umlet-dense and one appearance per fresh output
 directory. The tests use scratch files, the private pointer and native workers.
 Each accepted gesture is followed by a guarded Save and byte-exact Undo.
 """
@@ -17,6 +17,7 @@ from diagram_wireviz_wiring_acceptance import held_drag, save_exact
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance, wait_for,
 )
+from file_manager_columns_acceptance import resize
 
 
 def ready(session, name, *, monochrome=False):
@@ -162,11 +163,32 @@ def dense_umlet(session, path, original):
     undo(session, path, original, "renamed")
 
 
+def compact(session, path, original):
+    resize(session, 656, 460)
+    session.observe("compact", ["Inspect", "Rendered", "Snap"])
+    session.click(346, 364)  # The first rounded box on the fitted canvas.
+    session.click(318, 197)
+    session.observe("inspect", ["Rounded", "Outline", "Apply"])
+    replace_field(session, 180, 274, "Inbox")
+    session.click(311, 274)
+    save_exact(session, path, original.replace(b'value="Source"', b'value="Inbox"'),
+               "compact inspector edits only the selected shape")
+    session.click(404, 198)
+    session.observe("rendered", ["Rendered", "Inbox"])
+    session.click(228, 196)
+    session.observe("edited-canvas", ["Inspect", "Snap"])
+    session.key("z", "ctrl")
+    save_exact(session, path, original, "one Undo from the canvas restores the label")
+    resize(session, 1000, 664)
+    session.observe("expanded", ["Ellipse", "Source", "Preview", "Rendered"])
+
+
 CASES = {
     "drawio": ("release.drawio", drawio),
     "bpmn": ("dispatch.bpmn", bpmn),
     "umlet": ("umlet/class-relations.uxf", umlet),
     "umlet-dense": ("umlet/class-relations.uxf", dense_umlet),
+    "compact": ("pipeline.drawio", compact),
 }
 
 

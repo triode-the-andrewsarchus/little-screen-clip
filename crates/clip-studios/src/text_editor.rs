@@ -874,7 +874,11 @@ impl Editor {
     fn designer_title(&self, format: Format) -> Option<&'static str> {
         let title = builder::title(format, &self.text);
         if format == Format::Mermaid {
-            if self.builder.as_ref().is_some_and(|b| b.source) {
+            if self
+                .builder
+                .as_ref()
+                .is_some_and(|b| b.pane == builder::Pane::Source)
+            {
                 return title.or(Some("Design"));
             }
             if self.mermaid.as_ref().is_some_and(|m| m.show_source) {

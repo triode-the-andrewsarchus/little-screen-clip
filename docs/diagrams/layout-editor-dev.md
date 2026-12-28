@@ -88,8 +88,11 @@ The tests exercise the [release](../examples/diagrams/release.drawio),
 Build Files with `cargo build --locked -p clip-file-manager --features docs`
 and prepare `clip-diagram-worker` and the UMLet companion. Run
 `python3 scripts/diagram_layout_acceptance.py --example drawio --appearance dark --output-dir /tmp/layout-drawio-dark`.
-Repeat with `bpmn`, `umlet` and `umlet-dense` and both appearances in fresh
-directories. The dense case repeats the example class 80 times. It checks
+Repeat with `compact`, `bpmn`, `umlet` and `umlet-dense` and both appearances
+in fresh directories. The compact case selects a shape at 656 × 460, changes
+its label in the inspector and verifies the rendered draft, saved bytes and
+Undo before restoring the split layout.
+The dense case repeats the example class 80 times. It checks
 that the [raster fallback](vector-previews-dev.md) shows the page and that
 the outline can find the last class for a rename.
 The script uses a private Weston and Niri session. It checks preview pixels,

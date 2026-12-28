@@ -44,7 +44,14 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
         k if k.fixed_ratio() => Vec2::splat(23.),
         _ => vec2(34., 21.),
     };
-    let sample = Rect::from_center_size(r.center() - vec2(0., 8.), size);
+    let caption = r.height() >= 50.;
+    let center = if caption {
+        r.center() - vec2(0., 8.)
+    } else {
+        r.center()
+    };
+    let scale = ((r.width() - 8.) / size.x).min(1.);
+    let sample = Rect::from_center_size(center, size * scale);
     symbol(
         &scene,
         sample,
@@ -62,6 +69,9 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
                 Stroke::new(1., ink),
             );
         }
+    }
+    if !caption {
+        return;
     }
     clip_ui::ui_ext::fitted_line(
         Align2::CENTER_CENTER,

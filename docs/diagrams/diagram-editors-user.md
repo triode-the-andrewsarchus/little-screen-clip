@@ -25,12 +25,17 @@ one to start. You can also press Ctrl+F, type part of an example name or a Merma
 header and press Enter for the first match. One **Undo** restores the empty file and
 the full set of examples. Choose **Edit text** to write your own first line.
 
-**Source** shows the highlighted draft beside the drawing. **Edit text** uses
-the full editor. Switch back to the graphical tools after editing. The
+**Source** shows the highlighted draft. **Edit text** uses the full editor.
+Switch back to the graphical tools after editing. The
 renderer runs locally and can keep the previous picture visible while it
 updates. Hover over **Notes** to read compatibility warnings or click it
 to keep them open. A rendering error opens automatically.
 
+- In a small window, editors with a separate inspector give the canvas
+  the full width. Pick an item and choose **Inspect** to change it.
+  Choose **Rendered** to check the result or **Source** to edit the text.
+  Select the editor name to return to the canvas. Enlarge the window to
+  see the tools side by side again.
 - Drag the divider to give either side more room. **Hide preview** expands
   the design surface. Scroll inside a wide grid to reach later columns.
 - A gesture changes the document in memory. Use **Undo**, **Redo** or

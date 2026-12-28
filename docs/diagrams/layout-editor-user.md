@@ -4,6 +4,10 @@ Open a diagram in **Diagram → Layout canvas**. The large drawing is editable.
 **Rendered** shows the result from the format's own preview engine. Check it
 for typography, custom shapes, arrowheads and other styling details.
 
+In a small window, select a shape and open **Inspect** to edit its label,
+size or style. Choose **Layout canvas** to resume drawing. When the shape
+palette shows icons alone, hover a shape to see its name.
+
 On diagrams with many labels, **Rendered** may use a fixed-resolution
 image. Open **Notes** to check. If text looks soft when you zoom in,
 read it on the layout canvas or select the shape in the outline.

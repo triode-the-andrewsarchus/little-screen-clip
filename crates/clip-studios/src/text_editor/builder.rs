@@ -45,6 +45,36 @@ mod validation;
 mod wave;
 mod xy;
 
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+pub(super) enum Pane {
+    #[default]
+    Canvas,
+    Inspect,
+    Rendered,
+    Source,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Arrangement {
+    Preview,
+    Inspector,
+    Tabs,
+}
+
+impl Arrangement {
+    fn for_size(format: Format, available: Vec2) -> Self {
+        // Grids and charts own their controls. The chart preview also
+        // receives fields dragged across from the designer.
+        match format {
+            Format::Vega | Format::VegaLite | Format::Goat | Format::Ditaa | Format::Svgbob => {
+                Self::Preview
+            }
+            _ if available.x < 760. || available.y < 344. => Self::Tabs,
+            _ => Self::Inspector,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Builder {
     revision: Option<Arc<str>>,
@@ -56,7 +86,7 @@ pub(super) struct Builder {
     notices: bool,
     parsing: Option<Task<Result<Design, String>>>,
     design: Option<Result<Design, String>>,
-    pub source: bool,
+    pub(super) pane: Pane,
     pub full: bool,
     tools: ascii::Tools,
     view: canvas::View,
@@ -231,8 +261,17 @@ impl Builder {
         source: &str,
         palette: &AppPalette,
         frame: Option<&crate::diagram_preview::NativeFrame>,
+        preview: &mut crate::diagram_preview::Preview,
     ) -> Option<String> {
         self.handle_escape(ui);
+        match self.pane {
+            Pane::Inspect => return self.inspector(ui, palette, source),
+            Pane::Rendered => {
+                self.rendered(ui, self.format?, source, preview, palette);
+                return None;
+            }
+            Pane::Canvas | Pane::Source => {}
+        }
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
             let page = drawing::plane::Page {
@@ -305,14 +344,15 @@ impl super::Editor {
         title: &str,
     ) {
         let id = self.id;
+        let arrangement = Arrangement::for_size(format, ui.available_size());
         ui.horizontal_wrapped(|ui| {
             self.builder
                 .get_or_insert_default()
-                .toolbar(ui, format, title, preview);
+                .toolbar(ui, format, title, preview, arrangement);
             self.history_ui(ui, id, palette);
         });
         let builder = self.builder.get_or_insert_default();
-        let source = builder.source;
+        let source = builder.pane == Pane::Source;
         if !source {
             builder.sync(ui, format, &self.text);
             if let Some(Err(message)) = &builder.design {
@@ -328,7 +368,7 @@ impl super::Editor {
                         )
                         .clicked()
                     {
-                        builder.source = true;
+                        builder.pane = Pane::Source;
                     }
                 });
                 builder.rendered(ui, format, &self.text, preview, palette);
@@ -336,11 +376,11 @@ impl super::Editor {
             }
         }
         let native = builder.native(format);
-        let frame = builder.native_frame(ui, preview, format, &self.text);
         if builder.busy() {
             ui.disable();
         }
-        let layout = builder.layout(ui, palette, format, &self.text);
+        let layout = builder.layout(ui, palette, arrangement);
+        let frame = builder.native_frame(ui, preview, format, &self.text, layout.right.is_some());
         let mut changed = None;
         StudioPanelLayout::show_region(ui, layout.center, |ui| {
             if source {
@@ -349,13 +389,14 @@ impl super::Editor {
                 let range = builder.reveal.take();
                 self.reveal_source(ui, id, range);
                 self.source_ui(ui, palette, Some(format), id);
-            } else if let Some(edit) =
-                self.builder
-                    .as_mut()
-                    .unwrap()
-                    .show(ui, &self.text, palette, frame.as_ref())
-            {
-                changed = Some(edit);
+            } else {
+                changed = self.builder.as_mut().unwrap().show(
+                    ui,
+                    &self.text,
+                    palette,
+                    frame.as_ref(),
+                    preview,
+                );
             }
         });
         let builder = self.builder.as_mut().unwrap();
@@ -365,8 +406,6 @@ impl super::Editor {
                     .sidebar(ui, format, &self.text, preview, palette, native)
                     .or(changed.take());
             });
-        } else if !native {
-            preview.suspend();
         }
         if native && builder.notes_open(preview) {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| preview.status_ui(ui));
@@ -378,7 +417,7 @@ impl super::Editor {
                 self.apply_graphical_edit(ui.ctx(), id, edit);
             }
         } else if builder.reveal.is_some() {
-            builder.source = true;
+            builder.pane = Pane::Source;
             ui.ctx().request_repaint();
         }
     }
@@ -391,26 +430,40 @@ impl Builder {
         format: Format,
         title: &str,
         preview: &crate::diagram_preview::Preview,
+        arrangement: Arrangement,
     ) {
         ui.strong(format.name());
         ui.separator();
-        ui.selectable_value(&mut self.source, false, title);
-        ui.selectable_value(&mut self.source, true, "Source");
-        if !self.source && matches!(self.design, Some(Err(_))) {
+        let read_only = matches!(self.design, Some(Err(_)));
+        let compact = arrangement == Arrangement::Tabs;
+        if (!compact || read_only) && matches!(self.pane, Pane::Inspect | Pane::Rendered) {
+            self.pane = Pane::Canvas;
+        }
+        ui.selectable_value(&mut self.pane, Pane::Canvas, title);
+        if compact && !read_only {
+            ui.selectable_value(&mut self.pane, Pane::Inspect, "Inspect")
+                .on_hover_text("Edit the selection and browse the outline");
+            ui.selectable_value(&mut self.pane, Pane::Rendered, "Rendered")
+                .on_hover_text("See the rendered draft at full width");
+        }
+        ui.selectable_value(&mut self.pane, Pane::Source, "Source");
+        if self.pane != Pane::Source && read_only {
             return;
         }
         let native = self.native(format);
         if native {
             preview.status_button(ui, &mut self.notices);
         }
-        ui.checkbox(
-            &mut self.full,
-            if native {
-                "Wide canvas"
-            } else {
-                "Hide preview"
-            },
-        );
+        if !compact {
+            ui.checkbox(
+                &mut self.full,
+                if native {
+                    "Wide canvas"
+                } else {
+                    "Hide preview"
+                },
+            );
+        }
         ui.separator();
     }
 
@@ -424,6 +477,7 @@ impl Builder {
         preview: &mut crate::diagram_preview::Preview,
         format: Format,
         source: &str,
+        sidebar: bool,
     ) -> Option<crate::diagram_preview::NativeFrame> {
         if let Some(pixels) = self.checked.take()
             && self.format == Some(format)
@@ -431,18 +485,21 @@ impl Builder {
         {
             preview.accepted(ui.ctx(), format, source, pixels);
         }
-        let inspect_services = !self.source
-            && !self.full
+        let inspect_services = self.pane == Pane::Canvas
+            && self.view.docked
             && format == Format::Mermaid
             && mermaid_family(source) == "architecture-beta";
         if self.native(format) || inspect_services {
             preview.native_frame(ui, format, source)
         } else {
+            if !sidebar && self.pane != Pane::Rendered {
+                preview.suspend();
+            }
             None
         }
     }
     fn native(&self, format: Format) -> bool {
-        !self.source
+        matches!(self.pane, Pane::Canvas | Pane::Inspect)
             && (matches!(format, Format::Pikchr | Format::Symbolator)
                 || matches!(
                     format,
@@ -459,32 +516,12 @@ impl Builder {
         &mut self,
         ui: &mut Ui,
         palette: &AppPalette,
-        format: Format,
-        s: &str,
+        arrangement: Arrangement,
     ) -> crate::shell::StudioPanelRects {
-        let graph = !self.source
-            && (drawing::kind(format, s).is_some()
-                || schema::language(format, s).is_some()
-                || matches!(
-                    format,
-                    Format::Bpmn
-                        | Format::Umlet
-                        | Format::Drawio
-                        | Format::Graphviz
-                        | Format::D2
-                        | Format::Blockdiag
-                        | Format::Actdiag
-                        | Format::Pikchr
-                        | Format::Symbolator
-                        | Format::Tikz
-                        | Format::Structurizr
-                        | Format::Lini
-                        | Format::Plantuml
-                        | Format::Seqdiag
-                )
-                || sequence(format, s));
+        let graph = arrangement != Arrangement::Preview && self.pane != Pane::Source;
+        let compact = arrangement == Arrangement::Tabs;
         let layout = StudioPanelLayout {
-            right: !self.full,
+            right: !compact && !self.full,
             right_width: ui.available_width() * if graph { 0.32 } else { 0.42 },
             ..Default::default()
         }
@@ -497,7 +534,7 @@ impl Builder {
                 "diagram_builder"
             },
         );
-        self.view.docked = graph && layout.right.is_some();
+        self.view.docked = graph && (compact || layout.right.is_some());
         layout
     }
     fn inspector(&mut self, ui: &mut Ui, palette: &AppPalette, s: &str) -> Option<String> {
@@ -512,7 +549,7 @@ impl Builder {
             Design::Layout(plan) => plan.selected(),
             _ => return None,
         };
-        let height = if self.view.docked && !native {
+        let height = if self.view.docked && !native && self.pane != Pane::Inspect {
             (ui.available_height() * 0.49).max(90.)
         } else {
             ui.available_height()
@@ -541,7 +578,7 @@ impl Builder {
                 }
             })
             .inner;
-        if self.view.docked {
+        if self.view.docked && self.pane != Pane::Inspect {
             ui.separator();
         }
         edit
@@ -701,7 +738,7 @@ impl Builder {
             return edit;
         }
         let area = self.rendered(ui, format, source, preview, palette);
-        if !self.source
+        if self.pane == Pane::Canvas
             && let Some(Ok(Design::Chart(chart))) = &self.design
         {
             edit = chart
@@ -800,6 +837,59 @@ mod tests {
             .unwrap_or_else(|e| panic!("{format:?}: {source}\n{e}"));
     }
 
+    fn indexed(format: Format, source: &str) -> Builder {
+        Builder {
+            revision: Some(Arc::from(source)),
+            format: Some(format),
+            design: Some(Ok(Design::parse(format, source).unwrap())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn compact_inspector_shares_selection_and_source_stays_open_after_resize() {
+        let ctx = egui::Context::default();
+        let format = Format::Graphviz;
+        let mut builder = indexed(format, "digraph { a -> b }");
+        let Some(Ok(Design::Graph(graph))) = &mut builder.design else {
+            panic!()
+        };
+        graph.board.selected = Some(1.into());
+        let preview = Default::default();
+        let palette =
+            AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
+        let narrow = vec2(620., 480.);
+        let wide = vec2(1024., 600.);
+        for (size, initial, expected, sidebar) in [
+            (narrow, Pane::Inspect, Pane::Inspect, false),
+            (vec2(1024., 260.), Pane::Rendered, Pane::Rendered, false),
+            (wide, Pane::Rendered, Pane::Canvas, true),
+            (narrow, Pane::Source, Pane::Source, false),
+            (wide, Pane::Source, Pane::Source, true),
+        ] {
+            builder.pane = initial;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            clip_ui::test_support::run_ui(&ctx, input, |ui| {
+                let mode = Arrangement::for_size(format, ui.available_size());
+                ui.horizontal(|ui| builder.toolbar(ui, format, "Graph", &preview, mode));
+                let layout = builder.layout(ui, &palette, mode);
+                assert!(builder.pane == expected);
+                assert_eq!(layout.right.is_some(), sidebar);
+                assert_eq!(builder.view.docked, expected != Pane::Source);
+                let Some(Ok(Design::Graph(graph))) = &builder.design else {
+                    panic!()
+                };
+                assert_eq!(graph.board.selected, Some(1.into()));
+            });
+        }
+        for format in [Format::Vega, Format::VegaLite, Format::Svgbob] {
+            assert!(Arrangement::for_size(format, narrow) == Arrangement::Preview);
+        }
+    }
+
     #[test]
     fn batch_edits_preserve_untouched_utf8_and_the_order_of_coincident_insertions() {
         let s = "x → y\r\n";
@@ -820,17 +910,11 @@ mod tests {
 
     #[test]
     fn an_armed_graph_connection_owns_one_escape_and_an_idle_board_leaves_it_for_the_host() {
-        let format = Format::Graphviz;
-        let source = "digraph { a -> b }";
-        let mut design = Design::parse(format, source).unwrap();
-        let Design::Graph(graph) = &mut design else {
+        let mut builder = indexed(Format::Graphviz, "digraph { a -> b }");
+        let Some(Ok(Design::Graph(graph))) = &mut builder.design else {
             panic!()
         };
         graph.board.connect = Some(0.into());
-        let mut builder = Builder {
-            design: Some(Ok(design)),
-            ..Default::default()
-        };
         let ctx = egui::Context::default();
         for idle in [false, true] {
             let input = clip_ui::test_support::key(egui::Key::Escape, egui::Modifiers::NONE);
@@ -852,12 +936,7 @@ mod tests {
             AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
         for pressed in [true, false] {
             let ctx = egui::Context::default();
-            let mut builder = Builder {
-                revision: Some(Arc::from(source)),
-                format: Some(format),
-                design: Some(Ok(Design::parse(format, source).unwrap())),
-                ..Default::default()
-            };
+            let mut builder = indexed(format, source);
             let mut input = egui::RawInput::default();
             if pressed {
                 input.events.push(Event::PointerButton {
@@ -874,14 +953,12 @@ mod tests {
                 repeat: false,
                 modifiers: Modifiers::NONE,
             });
-            ctx.run_ui(input, |ui| {
+            clip_ui::test_support::run_ui(&ctx, input, |ui| {
                 builder.sync(ui, format, source);
-                let draft = builder.show(ui, source, &palette, None);
+                let draft = builder.show(ui, source, &palette, None, &mut Default::default());
                 assert!(draft.is_none());
                 assert_eq!(ui.input(|i| i.key_pressed(Key::Escape)), !pressed);
-            })
-            .textures_delta
-            .clear();
+            });
         }
     }
 }
