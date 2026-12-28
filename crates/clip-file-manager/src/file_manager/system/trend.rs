@@ -74,7 +74,7 @@ pub(super) fn panel(ui: &mut Ui, comparison: &mut Comparison, palette: &AppPalet
     });
     if stop {
         comparison.trend = None;
-    } else if ui.available_height() > 165.0 {
+    } else {
         trend.chart(ui, colors, low.value, high.value);
     }
 }

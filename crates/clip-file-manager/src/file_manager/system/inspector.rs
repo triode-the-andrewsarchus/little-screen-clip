@@ -287,19 +287,7 @@ impl Inspector {
     fn observation_info(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let doc = &self.document;
         if self.view.namespace {
-            ui.label(format!(
-                "Mount {} · PID {} · network {} · cgroup {} · object generation {} · {}",
-                fmt_ns_id(doc.namespace.mount),
-                fmt_ns_id(doc.namespace.pid),
-                fmt_ns_id(doc.namespace.network),
-                fmt_ns_id(doc.namespace.cgroup),
-                doc.generation,
-                if super::events::available() {
-                    "udev monitoring plus visible revalidation"
-                } else {
-                    "udev unavailable, visible revalidation"
-                }
-            ));
+            namespace_info(ui, doc);
         }
         if self.view.scope == details::Scope::Changes {
             self.view.compare_controls(ui, doc);
@@ -781,8 +769,56 @@ fn relation_row(
     });
     action
 }
-fn fmt_ns_id(id: Option<u64>) -> String {
-    id.map_or_else(|| "—".into(), |value| value.to_string())
+
+fn namespace_info(ui: &mut egui::Ui, doc: &Document) {
+    let view = &doc.namespace;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.;
+        ui.strong("Viewer");
+        for (label, id, scope) in [
+            ("Mount", view.mount, "Mount points and filesystems"),
+            ("PID", view.pid, "Process IDs"),
+            ("Network", view.network, "Interfaces and routes"),
+            (
+                "cgroup",
+                view.cgroup,
+                "Paths in the control group hierarchy",
+            ),
+        ] {
+            let mut pair = egui::text::LayoutJob::default();
+            pair.append(
+                label,
+                0.,
+                egui::TextFormat::simple(
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().weak_text_color(),
+                ),
+            );
+            let value = id.map_or_else(|| "—".into(), |value| value.to_string());
+            pair.append(
+                &value,
+                5.,
+                egui::TextFormat::simple(
+                    egui::TextStyle::Monospace.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                ),
+            );
+            ui.add(egui::Label::new(pair).extend())
+                .on_hover_text(format!(
+                    "{scope} visible to Files. This is the viewer’s namespace ID."
+                ));
+        }
+    });
+    let validation = if super::events::available() {
+        "udev monitoring plus visible revalidation"
+    } else {
+        "udev unavailable, visible revalidation"
+    };
+    ui.label(format!(
+        "Object generation {} · {validation}",
+        doc.generation
+    ))
+    .on_hover_text("A new generation starts a fresh comparison and chart history.");
 }
 
 enum RelationAction {
@@ -1309,6 +1345,12 @@ mod tests {
         let tab = h.get_by_label("Changes 1").rect();
         let stop = h.get_by_label("Stop tracking").rect();
         assert!(stop.bottom() < 356., "{stop:?}");
+        assert!(
+            h.output().shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Text(text) if text.galley.text() == "First reading"
+            )),
+            "The selected reading should still have a plot at minimum height"
+        );
         assert!(h.get_by_label("Compare from now").rect().bottom() <= stop.top());
         h.hover_at(egui::pos2(305., 328.));
         h.event(clip_ui::test_support::scroll(egui::vec2(0., -600.)));
@@ -1327,13 +1369,16 @@ mod tests {
 
     #[test]
     fn changes_align_in_columns_and_preserve_signed_counts_at_narrow_widths() {
-        for width in [360., 520., 1000.] {
+        for width in [360., 520., 640., 1000.] {
             let mut h = inspector_ui(changing_count(), width, WorkbenchAppearance::Dark);
             h.run();
             let before = h.get_by_label("7").rect();
             let now = h.get_by_label("10").rect();
             let delta = h.get_by_label("+3").rect();
             assert!(delta.right() <= width);
+            if width >= 640. {
+                assert!(h.get_by_label("Field").rect().right() < before.left());
+            }
             if width > 420. {
                 assert!(before.right() < now.left() && now.right() < delta.left());
             } else {

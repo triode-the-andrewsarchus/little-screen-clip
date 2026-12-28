@@ -359,7 +359,7 @@ impl View {
 pub(super) use super::overview::local_time;
 
 fn change_header(ui: &mut Ui) -> bool {
-    if ui.available_width() < 660. {
+    if ui.available_width() < 564. {
         return false;
     }
     egui::Frame::NONE
