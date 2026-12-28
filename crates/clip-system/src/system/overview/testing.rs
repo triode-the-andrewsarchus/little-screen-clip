@@ -74,8 +74,8 @@ pub(in crate::system) struct Strip {
     pub labels: Vec<String>,
 }
 
-pub(in crate::system) fn strips(
-    widths: [f32; 3],
+pub(in crate::system) fn strips<const N: usize>(
+    widths: [f32; N],
     paint: impl Fn(&mut egui::Ui, egui::Rect, WorkbenchColors, &little_clip_core::palette::AppPalette),
 ) -> Vec<Strip> {
     strip_frames(widths, 42., paint)
@@ -88,8 +88,8 @@ pub(in crate::system) fn full_strips(doc: &Document, widths: [f32; 3]) -> Vec<St
     })
 }
 
-fn strip_frames(
-    widths: [f32; 3],
+fn strip_frames<const N: usize>(
+    widths: [f32; N],
     height: f32,
     paint: impl Fn(&mut egui::Ui, egui::Rect, WorkbenchColors, &little_clip_core::palette::AppPalette),
 ) -> Vec<Strip> {
@@ -118,6 +118,7 @@ fn strip_frames(
                         rect.contains_rect(s.clip_rect),
                         "Text outside {rect:?} in {appearance:?}"
                     );
+                    assert_eq!(t.galley.rows.len(), 1, "Wrapped text in {rect:?}");
                     Some(t.galley.job.text.clone())
                 })
                 .collect();

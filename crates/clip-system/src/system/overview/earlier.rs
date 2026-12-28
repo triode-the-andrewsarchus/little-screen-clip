@@ -1,7 +1,9 @@
 //! A failed refresh can leave an earlier topology and observations of the same
 //! object. Keep them out of current indicators, links and derived comparisons.
 use super::{
-    Document, Fact, Focus, Section, WorkbenchColors, local_time, peripherals::pairs, visual,
+    Document, Fact, Focus, Section, WorkbenchColors, local_time,
+    peripherals::{cells, pair},
+    visual,
 };
 use crate::system::buses::Topology;
 use egui::{Rect, Ui};
@@ -38,19 +40,17 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
         return false;
     }
     let fields = readings(doc);
-    let labels: Vec<_> = fields
-        .iter()
-        .map(|f| format!("Last · {}", f.label))
-        .collect();
-    pairs(
-        ui,
-        rect,
-        c,
-        labels
-            .iter()
-            .zip(fields)
-            .map(|(label, f)| (label.as_str(), f.display_value())),
-    )
+    cells(ui, rect, c, fields.len(), |ui, rect, index| {
+        let fact = fields[index];
+        pair(
+            ui,
+            rect,
+            c,
+            &format!("Last · {}", fact.label),
+            fact.display_value(),
+        );
+    });
+    !fields.is_empty()
 }
 
 pub(super) fn inspector(

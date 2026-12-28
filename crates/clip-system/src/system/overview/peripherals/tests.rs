@@ -1,6 +1,6 @@
+use super::super::testing::strips;
 use super::*;
 use crate::system::model::Fact;
-use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
 
 #[test]
 fn plain_strips_preserve_units_and_format_only_visible_values() {
@@ -9,7 +9,7 @@ fn plain_strips_preserve_units_and_format_only_visible_values() {
         ("Rate", "5.0 GT/s"),
         ("Size", "1.5 GiB"),
     ];
-    let strips = super::super::testing::strips([190., 330., 500.], |ui, rect, c, _| {
+    let strips = strips([190., 330., 500.], |ui, rect, c, _| {
         assert!(!pairs(ui, rect, c, std::iter::empty::<(&str, &str)>()));
         let mut formatted = 0;
         let values = readings.into_iter().inspect(|_| formatted += 1);
@@ -131,36 +131,32 @@ pub(in crate::system::overview) fn assert_layout(
     strip: fn(&mut Ui, Rect, &Document, WorkbenchColors) -> bool,
     inspector: fn(&mut Ui, &Document, WorkbenchColors, &mut Focus) -> bool,
 ) {
-    for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-        let c = WorkbenchColors::from_palette(&AppPalette::for_appearance(theme));
-        let ctx = egui::Context::default();
-        for width in [46.0, 180.0, 370.0, 670.0] {
-            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(width, 42.0));
-            let output = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-                ctx.root_ui(|ui| assert!(strip(ui, rect, doc, c)));
-            });
-            assert!(!output.shapes.is_empty());
-            for shape in output.shapes {
-                assert!(rect.contains_rect(shape.clip_rect), "{:?}", shape.clip_rect);
-                if let egui::Shape::Text(text) = shape.shape {
-                    assert_eq!(text.galley.rows.len(), 1);
-                }
-            }
-            if width < 180.0 {
-                continue;
-            }
-            clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-                ctx.root_ui(|ui| {
-                    ui.set_width(width);
-                    assert!(inspector(ui, doc, c, &mut Focus::default()));
-                    assert!(
-                        ui.min_rect().width() <= width + 1.0,
-                        "{} width {} exceeded {width}",
-                        doc.path.display(),
-                        ui.min_rect().width()
-                    );
-                });
-            });
+    for frame in strips([46., 180., 370., 670.], |ui, rect, c, _| {
+        assert!(strip(ui, rect, doc, c));
+    }) {
+        assert!(!frame.shapes.is_empty());
+        for shape in frame.shapes {
+            assert!(
+                frame.rect.contains_rect(shape.clip_rect),
+                "{:?}",
+                shape.clip_rect
+            );
         }
+        let width = frame.rect.width();
+        if width < 180.0 {
+            continue;
+        }
+        clip_ui::test_support::run_frame(&egui::Context::default(), Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                ui.set_width(width);
+                assert!(inspector(ui, doc, frame.colors, &mut Focus::default()));
+                assert!(
+                    ui.min_rect().width() <= width + 1.0,
+                    "{} width {} exceeded {width}",
+                    doc.path.display(),
+                    ui.min_rect().width()
+                );
+            });
+        });
     }
 }

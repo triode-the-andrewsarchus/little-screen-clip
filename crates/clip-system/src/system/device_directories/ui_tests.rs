@@ -1,10 +1,11 @@
 //! Exercise the rendered directory controls with owned links and captured snapshots.
 use super::{tests::document, *};
-use crate::system::overview::{self, testing::dashboard};
-use clip_ui::ui_appearance::WorkbenchColors;
-use egui::{Rect, pos2, vec2};
+use crate::system::overview::{
+    self,
+    testing::{dashboard, strips},
+};
+use egui::vec2;
 use egui_kittest::{Harness, kittest::Queryable};
-use little_clip_core::config::WorkbenchAppearance;
 use std::os::unix::fs::symlink;
 
 #[test]
@@ -107,29 +108,13 @@ fn strip_counts_only_registered_input_groups_even_with_many_related_objects() {
         overview::headline(&doc).unwrap(),
         "4 input-device groups · 4 access nodes"
     );
-    for appearance in [WorkbenchAppearance::Light, WorkbenchAppearance::Dark] {
-        let colors = WorkbenchColors::from_palette(&clip_ui::ui_appearance::palette(appearance));
-        for width in [48.0, 206.0, 690.0] {
-            let rect = Rect::from_min_size(pos2(10.0, 12.0), vec2(width, 41.0));
-            let output = clip_ui::test_support::run_frame(
-                &egui::Context::default(),
-                Default::default(),
-                |ctx| {
-                    ctx.root_ui(|ui| assert!(overview::strip(ui, rect, &doc, colors)));
-                },
-            );
-            let mut labels = Vec::new();
-            for shape in output.shapes {
-                if let egui::Shape::Text(text) = shape.shape {
-                    assert!(rect.contains_rect(shape.clip_rect));
-                    assert_eq!(text.galley.rows.len(), 1);
-                    labels.push(text.galley.text().to_owned());
-                }
-            }
-            assert!(labels.iter().any(|s| s.contains("Keypad")), "{labels:?}");
-            if width == 206.0 {
-                assert!(labels.iter().any(|s| s == "+3"), "{labels:?}");
-            }
+    for frame in strips([48., 206., 690.], |ui, rect, c, _| {
+        assert!(overview::strip(ui, rect, &doc, c));
+    }) {
+        let labels = frame.labels;
+        assert!(labels.iter().any(|s| s.contains("Keypad")), "{labels:?}");
+        if frame.rect.width() == 206. {
+            assert!(labels.iter().any(|s| s == "+3"), "{labels:?}");
         }
     }
     doc.topology.as_mut().unwrap().retained = true;

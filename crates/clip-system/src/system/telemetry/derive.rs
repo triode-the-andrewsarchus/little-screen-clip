@@ -990,7 +990,7 @@ mod tests {
     }
     #[test]
     fn power_status_strip_paints_reported_fields_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let document = fixture(
             Family::PowerSupply,
             &[
@@ -1005,38 +1005,15 @@ mod tests {
         );
         let data =
             super::super::assemble(&document, super::super::Kind::Power, &document.path).unwrap();
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let context = egui::Context::default();
-            let output =
-                clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            super::super::ui::paint(
-                                ui,
-                                egui::Rect::from_min_size(
-                                    egui::pos2(10.0, 10.0),
-                                    egui::vec2(1500.0, 52.0),
-                                ),
-                                &data,
-                                clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette),
-                                &palette,
-                                &document,
-                            );
-                        })
-                    });
-                });
-            let text = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+        for frame in strips([180., 600., 1500.], |ui, rect, c, palette| {
+            super::super::ui::paint(ui, rect, &data, c, palette, &document);
+        }) {
+            let text = frame.labels.join("\n");
+            assert!(text.contains("Status: Discharging"), "{text}");
+            if frame.rect.width() < 1500. {
+                continue;
+            }
             for expected in [
-                "Status: Discharging",
                 "Present: Yes",
                 "Online: No",
                 "Kernel health: Good",
