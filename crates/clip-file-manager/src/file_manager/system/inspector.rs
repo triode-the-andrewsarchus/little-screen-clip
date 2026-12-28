@@ -720,6 +720,14 @@ mod tests {
                 );
             harness.run();
             harness.get_by_label("Fixed example");
+            assert!(
+                harness
+                    .query_by_label_contains("Waiting for a comparable reading")
+                    .is_none()
+            );
+            if harness.state().document.path == std::path::Path::new("/proc/meminfo") {
+                harness.get_by_label("Free and available memory · share of total RAM");
+            }
             assert!(harness.query_by_label("Refresh").is_none());
             assert!(harness.query_by_label("Namespace view").is_none());
             harness.get_by_label("Sources").click();

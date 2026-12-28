@@ -327,6 +327,13 @@ fn memory(
 ) {
     let amount = |key| doc.observed_fact(key)?.unsigned_value();
     let total = amount("Total RAM").filter(|n| *n > 0);
+    let show = |ui: &mut Ui, keys: &[&str]| {
+        let amounts: Vec<_> = keys
+            .iter()
+            .filter_map(|&key| Some((key, doc.number(key)?, doc.reading(key)?)))
+            .collect();
+        visual::measures(ui, c, &amounts, total.unwrap_or(0) as f64);
+    };
     visual::panel(ui, c, |ui| {
         let main = |ui: &mut Ui| {
             ui.horizontal_wrapped(|ui| {
@@ -342,7 +349,14 @@ fn memory(
                     doc.reading("Total RAM").unwrap_or("—")
                 ));
             });
-            history.trace(ui, "Available RAM", c, 0.0);
+            if history.since_ms.is_none() && total.is_some() {
+                // Fixed examples and snapshots without a verified lifetime
+                // cannot acquire a second comparable reading.
+                ui.weak("Free and available memory · share of total RAM");
+                show(ui, &["Free RAM", "Available RAM"]);
+            } else {
+                history.trace(ui, "Available RAM", c, 0.0);
+            }
         };
         let balance = |ui: &mut Ui| {
             if let (Some(ram), Some(avail)) = (total, amount("Available RAM"))
@@ -402,13 +416,6 @@ fn memory(
             ui.strong("Memory categories");
             ui.weak("Share of total RAM · categories overlap");
         });
-        let show = |ui: &mut Ui, keys: &[&str]| {
-            let amounts: Vec<_> = keys
-                .iter()
-                .filter_map(|&key| Some((key, doc.number(key)?, doc.reading(key)?)))
-                .collect();
-            visual::measures(ui, c, &amounts, total.unwrap_or(0) as f64);
-        };
         let left = ["Anonymous pages", "Page cache", "Kernel slab", "Free RAM"];
         let right = ["Active pages", "Inactive pages", "Shared memory", "Buffers"];
         if ui.available_width() > 720.0 {
