@@ -9,10 +9,20 @@ from pathlib import Path
 from diagram_mermaid_acceptance import replace_field
 from diagram_wireviz_wiring_acceptance import drag, save_exact
 from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, run_application_acceptance,
+    application_arguments, media_fixture_directory, private, run_application_acceptance,
 )
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
+
+
+def write_text(session, text):
+    private.run_checked(["wtype", "-d", "25", text, "-s", "160"], env=session.env)
+
+
+def find(session, query):
+    session.key("f", "ctrl")
+    write_text(session, query)
+    session.key("Return")
 
 
 def pinned_flow(y):
@@ -596,33 +606,59 @@ CASES = {
 }
 
 
-def main():
+def run_editor_cases(description, scope, cases, visible, *, shot="opened",
+                     return_to_folder=True, prepare=None):
+    """Open an owned example, run its checks, and require exact restoration.
+
+    Map each --example key to (filename, check(session, path)). A prepare
+    callback can adapt the fixture bytes for a case. The original single-edit
+    suite supplies a distinct set of expectations for each gesture.
+    """
     args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--example", choices=CASES, required=True))
+        description, Path("target/debug/clip-file-manager"),
+        lambda parser: parser.add_argument("--example", choices=cases, required=True))
     out, root = media_fixture_directory(args)
-    name, visible, gesture = CASES[args.example]
+    if visible is None:
+        name, visible, gesture = cases[args.example]
+        check = None
+    else:
+        name, check = cases[args.example]
     source = (EXAMPLES / name).read_bytes()
+    if prepare:
+        source = prepare(args.example, source)
     path = root / Path(name).name
     path.write_bytes(source)
 
     def exercise(session, _):
         # The single fixture can gain a preview while the first row settles.
         # Focus the listing and select the first item using the keyboard.
-        session.observe("folder", [], [path.stem, path.suffix[1:], "Text & code"])
+        alternatives = [path.stem, path.suffix[1:], "Text & code"] if check is None else []
+        session.observe("folder", [], alternatives)
         session.click(434, 269)
         session.key("Home")
         session.key("Return")
-        session.observe("designer", visible, timeout_seconds=45)
-        expected = gesture(session, source)
-        assert expected != source
-        save_exact(session, path, expected, "gesture updates the intended source spans")
-        session.observe("saved", visible, timeout_seconds=45)
-        session.key("z", "ctrl")
-        save_exact(session, path, source, "one Undo restores original source bytes")
-        session.observe("undo", visible, timeout_seconds=45)
+        session.observe(shot, visible, timeout_seconds=45)
+        if check is None:
+            expected = gesture(session, source)
+            assert expected != source
+            save_exact(session, path, expected, "gesture updates the intended source spans")
+            session.observe("saved", visible, timeout_seconds=45)
+            session.key("z", "ctrl")
+            save_exact(session, path, source, "one Undo restores original source bytes")
+            session.observe("undo", visible, timeout_seconds=45)
+        else:
+            check(session, path)
+        assert path.read_bytes() == source
+        if return_to_folder:
+            session.key("Escape")
+            session.observe("returned", ["Folder previews"])
 
-    return run_application_acceptance(args, out, root, exercise, f"Diagram designer {args.example}")
+    return run_application_acceptance(args, out, root, exercise, f"{scope} {args.example}")
+
+
+def main():
+    return run_editor_cases(__doc__, "Diagram designer", CASES, None,
+                            shot="designer", return_to_folder=False)
 
 
 if __name__ == "__main__":

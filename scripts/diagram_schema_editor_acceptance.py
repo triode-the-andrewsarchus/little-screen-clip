@@ -1,28 +1,12 @@
 #!/usr/bin/env python3
 """Exercise the schema design surfaces on an isolated 1280×800 Files desktop."""
 
-from pathlib import Path
-
-from diagram_builder_acceptance import EXAMPLES, schema as link_existing_columns
+from diagram_builder_acceptance import (
+    find, run_editor_cases, schema as link_existing_columns, write_text,
+)
 from diagram_mermaid_acceptance import replace_field
 from diagram_timing_acceptance import round_trip
 from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
-from file_manager_acceptance import (
-    application_arguments,
-    media_fixture_directory,
-    private,
-    run_application_acceptance,
-)
-
-
-def write_text(session, text):
-    private.run_checked(["wtype", "-d", "25", text, "-s", "160"], env=session.env)
-
-
-def find(session, query):
-    session.key("f", "ctrl")
-    write_text(session, query)
-    session.key("Return")
 
 
 def classes(session, path):
@@ -260,32 +244,10 @@ CASES = {
 }
 
 
-def main():
-    args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--example", choices=CASES, required=True),
-    )
-    out, root = media_fixture_directory(args)
-    name, operate = CASES[args.example]
-    original = (EXAMPLES / name).read_bytes()
-    if args.example == "isolated":
-        original += b"    class Scratch\n"
-    path = root / name
-    path.write_bytes(original)
-
-    def check(session, _):
-        session.observe("folder", [])
-        session.click(434, 269)
-        session.key("Home")
-        session.key("Return")
-        session.observe("opened", ["Outline", "Connections"], timeout_seconds=45)
-        operate(session, path)
-        assert path.read_bytes() == original
-        session.key("Escape")
-        session.observe("returned", ["Folder previews"])
-
-    return run_application_acceptance(args, out, root, check, f"Schema · {args.example}")
+def prepare(example, source):
+    return source + b"    class Scratch\n" if example == "isolated" else source
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_editor_cases(__doc__, "Schema ·", CASES,
+                                      ["Outline", "Connections"], prepare=prepare))
