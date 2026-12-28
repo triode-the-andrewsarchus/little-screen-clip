@@ -10,7 +10,7 @@ use egui::{Color32, Pos2, Rect, Ui, pos2};
 use little_clip_core::{
     BackgroundJobs,
     geography::basemap::{BasemapAssets, GlobeCamera},
-    jobs::task::Task,
+    jobs::{Pool, task::Task},
     palette::AppPalette,
 };
 use std::{
@@ -22,7 +22,10 @@ use std::{
 };
 
 static SWEEPS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Compute, 1, 2));
+    LazyLock::new(|| BackgroundJobs::shared(Pool::Compute, 1, 2));
+// A receiver's response deadline includes queue time. A sweep can take minutes.
+static LINK_CHECKS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(Pool::Compute, 1, 2));
 
 const BANDS: [(Color32, &str); 4] = [
     (Color32::from_rgb(72, 106, 185), "Below budget"),
@@ -80,7 +83,7 @@ impl Receiver {
             let point = self.point;
             let limit = Duration::from_secs(30);
             self.job = Some(
-                Task::start(&SWEEPS, limit, move |cancel| {
+                Task::start(&LINK_CHECKS, limit, move |cancel| {
                     site.reception(point, &assets, cancel)
                 })
                 .with_response_deadline(limit),
@@ -746,6 +749,36 @@ mod tests {
         }
         let hidden = coverage_mesh(site, egui::TextureId::default(), 360., |_| None);
         assert!(hidden.indices.is_empty());
+    }
+
+    #[test]
+    fn receiver_finishes_while_a_sweep_is_running() {
+        use std::{sync::mpsc, time::Instant};
+
+        let (started, ready) = mpsc::channel();
+        let (release, hold) = mpsc::channel();
+        let _sweep = Task::start_unbounded(&SWEEPS, move |_| {
+            started.send(()).unwrap();
+            let _ = hold.recv();
+        });
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+
+        let assets = Arc::new(BasemapAssets::default());
+        let site = Site {
+            terrain: false,
+            ..Site::default()
+        };
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, rx| rx.update(ui, Some(&assets), site),
+            Receiver::new(site.destination(0., 1000.)),
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while harness.state().path.is_none() {
+            assert!(Instant::now() < deadline, "receiver blocked behind sweep");
+            harness.step();
+        }
+        assert!(matches!(harness.state().path, Some(Ok(_))));
+        release.send(()).unwrap();
     }
 
     #[test]

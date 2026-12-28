@@ -18,7 +18,7 @@ Blue falls below the requested margin. Orange is just above it. Yellow and green
 
 Click the map with **Place on map** off, or choose **Add receiver** under **Point-to-point link** and enter its latitude and longitude. **Fit link** frames both ends. **Remove RX** clears the receiver while keeping the coverage map.
 
-The direct link updates automatically. You can check a path between 1 m and 200 km without calculating a coverage map. The receiver can be outside the colored disk. Its position stays fixed when you move the transmitter. The model uses the exact receiver coordinates, so a direct estimate near a ridge can differ from the closest colored cell.
+The direct link updates automatically, even while a coverage sweep is running. You can check a path between 1 m and 200 km without calculating a coverage map. The receiver can be outside the colored disk. Its position stays fixed when you move the transmitter. The model uses the exact receiver coordinates, so a direct estimate near a ridge can differ from the closest colored cell.
 
 Set **TX height** and **RX height** above the ground at each end. Scroll to **Link budget** to set **TX power**, **TX gain**, **RX gain**, losses, receiver sensitivity and reserve. Both ends use the selected frequency. Read the estimated dBm and margin above the profile. A negative margin means the signal falls short of your requirement. The straight line joins the antenna tips. The terrain trace includes Earth curvature. Long paths beyond the horizon are particularly uncertain.
 
