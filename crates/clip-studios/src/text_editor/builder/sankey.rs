@@ -194,7 +194,14 @@ impl Editor {
 }
 
 impl Surface for Editor {
+    fn owns_escape(&self) -> bool {
+        self.draft.adding
+    }
+
     fn cancel(&mut self) {
+        if self.draft.adding {
+            self.select(self.pick);
+        }
         self.drag = None;
         self.error = None;
     }

@@ -1751,6 +1751,31 @@ pub fn selectable_text_row(
     )
 }
 
+/// Paint a single line of diagram or table text with an ellipsis at the
+/// available width. Long labels remain available to the owning hover target.
+pub fn fitted_line(
+    align: egui::Align2,
+    p: &egui::Painter,
+    rect: Rect,
+    value: &str,
+    size: f32,
+    color: Color32,
+) {
+    if rect.width() < 5. || value.is_empty() {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        value.chars().take(192).collect(),
+        FontId::proportional(size.clamp(7., 60.)),
+        color,
+    );
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let g = p.layout_job(job);
+    p.galley(align.align_size_within_rect(g.size(), rect).min, g, color);
+}
+
 /// Choose an authored color from the supplied swatches or a transparent patch.
 pub fn swatches(ui: &mut egui::Ui, selected: &str, colors: &[&str]) -> Option<String> {
     let mut chosen = None;

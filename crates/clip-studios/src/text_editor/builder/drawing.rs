@@ -23,6 +23,11 @@ pub(super) trait Surface: Send {
     /// Called on a checked proposal and when displaying a fresh native
     /// frame. Cache any diagnostics with this revision's parsed surface.
     fn rendered(&mut self, _geometry: Option<&clip_ui::vectors::svg::Geometry>) {}
+    /// A modal edit, armed connection or similar unfinished action can take
+    /// Escape before the host closes the document. Held drags are automatic.
+    fn owns_escape(&self) -> bool {
+        false
+    }
     fn cancel(&mut self);
     fn selected(&self) -> Option<Pick>;
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String>;
@@ -54,6 +59,14 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             "sankey" | "sankey-beta" => Some(Kind {
                 title: "Sankey flows",
                 parse: sankey::parse,
+            }),
+            "radar-beta" | "radar-beta:" => Some(Kind {
+                title: "Radar chart",
+                parse: radar::parse,
+            }),
+            header if header.eq_ignore_ascii_case("requirementDiagram") => Some(Kind {
+                title: "Requirements",
+                parse: requirements::parse,
             }),
             "gitGraph" | "gitGraph:" => Some(Kind {
                 title: "Git history",
@@ -117,6 +130,21 @@ pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
     response.request_focus();
     ui.input(|i| i.pointer.press_origin())
         .or_else(|| response.interact_pointer_pos())
+}
+
+/// Keep successive arrow presses on a focused drawing. Without this the
+/// neighboring splitter can receive keyboard navigation on the next frame.
+pub(super) fn lock_arrows(ui: &Ui, id: egui::Id) {
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        )
+    });
 }
 
 pub(super) fn scroll_edges(ui: &Ui, response: &egui::Response) {

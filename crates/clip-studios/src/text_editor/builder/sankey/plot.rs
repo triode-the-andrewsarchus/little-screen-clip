@@ -163,12 +163,7 @@ impl Editor {
         if self.draft.adding || !response.has_focus() {
             return None;
         }
-        let arrows = egui::EventFilter {
-            horizontal_arrows: true,
-            vertical_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+        drawing::lock_arrows(ui, response.id);
         let key = ui.input_mut(|input| {
             [
                 Key::ArrowUp,

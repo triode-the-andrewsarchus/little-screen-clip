@@ -262,6 +262,7 @@ impl Graph {
         } else {
             Board::new(cards, wires, vertical)
         };
+        self.board.undirected = !self.directed;
         if matches!(self.flow, Direction::Left | Direction::Up) {
             self.board.mirror(vertical);
         }

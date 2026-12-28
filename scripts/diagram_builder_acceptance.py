@@ -424,7 +424,7 @@ def graph(session, source):
 def link(session, source):
     session.click(590, 201)
     session.observe("matrix", ["From row", "Native renderer"])
-    session.click(344, 305)
+    session.click(646, 305)  # Source row, Preview column
     return source.replace(b"}\n", b"  source -> preview;\n}\n")
 
 

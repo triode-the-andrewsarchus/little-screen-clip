@@ -131,6 +131,7 @@ pub(super) struct View {
     pub focus: Option<String>,
     pub field_focus: Option<Port>,
     pub matrix: bool,
+    matrix_cursor: [usize; 2],
     pub snap: bool,
     pub steps: i8,
     pub docked: bool,
@@ -252,6 +253,7 @@ pub(super) struct Board {
     pub reveal: bool,
     pub moving: bool,
     pub selected: Option<Pick>,
+    pub undirected: bool,
     pub connect: Option<Port>,
 }
 

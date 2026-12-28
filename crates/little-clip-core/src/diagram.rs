@@ -928,13 +928,13 @@ fn mermaid_signature(source: &str) -> bool {
             .is_some_and(|direction| matches!(direction, "LR" | "RL" | "TD" | "TB" | "BT")),
         "pie" => rest.is_empty() || rest.starts_with("title ") || rest.starts_with("showData"),
         "sequenceDiagram" | "classDiagram" | "stateDiagram" | "stateDiagram-v2" | "erDiagram"
-        | "requirementDiagram" | "quadrantChart" | "C4Context" | "C4Container" | "C4Component"
-        | "C4Dynamic" | "C4Deployment" | "gitGraph" => true,
+        | "quadrantChart" | "C4Context" | "C4Container" | "C4Component" | "C4Dynamic"
+        | "C4Deployment" | "gitGraph" => true,
+        h if h.eq_ignore_ascii_case("requirementDiagram") => true,
         "gantt" | "timeline" | "journey" | "mindmap" | "kanban" | "xychart" | "xychart-beta"
         | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta" | "gitGraph:"
-        | "sankey" | "sankey-beta" | "radar-beta" | "treemap-beta" | "zenuml" => {
-            rest.is_empty() || rest.starts_with(';')
-        }
+        | "sankey" | "sankey-beta" | "radar-beta" | "radar-beta:" | "treemap-beta" | "treemap"
+        | "zenuml" => rest.is_empty() || rest.starts_with(';'),
         _ => false,
     }
 }
@@ -1553,6 +1553,9 @@ mod tests {
         for source in [
             "gitGraph:\n  commit",
             "sankey\nFarms,Market,4",
+            "radar-beta:\n  axis a,b,c",
+            "treemap\n  \"Root\"\n    \"Leaf\": 1",
+            "requirementdiagram\n    requirement Link {\n        id: R1\n    }",
             "flowchart LR; A-->B",
             "sequenceDiagram\nAlice->>Bob: Hi",
             "---\ntitle: Example\n---\n%% comment\nflowchart TD\nA-->B",

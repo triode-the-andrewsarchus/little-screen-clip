@@ -65,6 +65,33 @@ pub fn header(source: &str, max_lines: usize) -> Option<Header<'_>> {
     None
 }
 
+/// A document-level title can be absent from individual family models.
+/// Read only the front matter on the indexing worker. A failed or ambiguous
+/// lookup must not allow inserting a second title into the diagram body.
+pub fn frontmatter_title(source: &str) -> Result<Option<String>, String> {
+    use merman_core::preprocess::{
+        parse_frontmatter_yaml_fields_bounded_controlled, split_frontmatter_block,
+    };
+    let input = source.trim_start_matches('\u{feff}');
+    let Some(block) = split_frontmatter_block(input) else {
+        return Ok(None);
+    };
+    let control = OperationControl::new().with_deadline(Duration::from_secs(1));
+    let mut fields = parse_frontmatter_yaml_fields_bounded_controlled(
+        &block.dedented_body,
+        MAX_SOURCE,
+        48,
+        4 * MAX_SOURCE,
+        &control,
+    )
+    .map_err(|e| e.to_string())??;
+    match fields.remove("title") {
+        Some(Value::String(title)) => Ok(Some(title)),
+        Some(_) => Err("Edit this front matter title in Source.".into()),
+        None => Ok(None),
+    }
+}
+
 /// One source-authored flowchart node, excluding synthetic subgraph anchors.
 #[derive(Clone, Debug)]
 pub struct Node {

@@ -55,8 +55,16 @@ impl Slot {
 
 impl Title {
     pub fn read(s: &str, value: Option<String>) -> Self {
-        let text = value.unwrap_or_default();
-        let slot = Slot::locate(s, &text);
+        let metadata = little_clip_core::diagram::mermaid::frontmatter_title(s);
+        let (text, slot) = match metadata {
+            Ok(None) => {
+                let text = value.unwrap_or_default();
+                let slot = Slot::locate(s, &text);
+                (text, slot)
+            }
+            Ok(Some(title)) => (value.filter(|s| !s.is_empty()).unwrap_or(title), None),
+            Err(_) => (value.unwrap_or_default(), None),
+        };
         Self {
             draft: text.clone(),
             text,
@@ -65,7 +73,12 @@ impl Title {
     }
     pub fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, limit: usize) -> Option<String> {
         let heading = if self.text.is_empty() {
-            "+ Title".into()
+            if self.slot.is_some() {
+                "+ Title"
+            } else {
+                "Title in Source"
+            }
+            .into()
         } else {
             short(&self.text, limit)
         };
@@ -116,9 +129,8 @@ mod tests {
     use super::*;
     #[test]
     fn titles_respect_front_matter_comments_and_quoting() {
-        let s =
-            "---\r\ntitle: Metadata\r\n---\r\n%% title Test\r\nxychart-beta\r\n  line [1,2]\r\n";
-        let added = Slot::locate(s, "").unwrap().write(s, "Reviews");
+        let s = "---\r\nconfig: {}\r\n---\r\n%% title Test\r\nxychart-beta\r\n  line [1,2]\r\n";
+        let added = Title::read(s, None).slot.unwrap().write(s, "Reviews");
         assert_eq!(
             added,
             s.replace("  line", "    title \"Reviews\"\r\n  line")
@@ -129,5 +141,20 @@ mod tests {
         assert_eq!(next, added.replace("Reviews", "Calls"));
         assert!(Slot::locate("pie title Total\n    \"Compile\": 32", "Total").is_none());
         assert!(Slot::locate("pie\n    title A\n    title B\n", "B").is_none());
+    }
+
+    #[test]
+    fn metadata_heading_keeps_its_source_and_does_not_offer_a_duplicate() {
+        let s = "\u{feff}---\r\ntitle: 'Comparative: product scorecard'  # preserve\r\n---\r\nradar-beta\r\n  axis a,b,c\r\n";
+        let h = Title::read(s, None);
+        assert_eq!(h.text, "Comparative: product scorecard");
+        assert!(h.slot.is_none());
+        let s = "---\ntitle: Header\n---\nxychart-beta\n    title \"Body\"\n    line [1,2]\n";
+        assert!(Title::read(s, Some("Body".to_owned())).slot.is_none());
+        assert!(
+            Title::read("---\ntitle: 42\n---\npie\n", None)
+                .slot
+                .is_none()
+        );
     }
 }

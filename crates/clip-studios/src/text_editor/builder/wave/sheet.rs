@@ -348,12 +348,7 @@ impl Timing {
         if self.drag.is_some() {
             drawing::scroll_edges(ui, response);
         } else if response.has_focus() {
-            let arrows = egui::EventFilter {
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                ..Default::default()
-            };
-            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
+            drawing::lock_arrows(ui, response.id);
             return self.keys(ui, grid);
         }
         None

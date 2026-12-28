@@ -27,6 +27,8 @@ mod pie;
 mod pikchr;
 mod ports;
 mod quadrant;
+mod radar;
+mod requirements;
 mod sankey;
 mod schedule;
 mod schema;
@@ -137,6 +139,27 @@ impl Builder {
         self.cancel_gesture();
     }
 
+    fn handle_escape(&mut self, ui: &Ui) {
+        // An idle surface leaves Escape for the host. Consume a held
+        // gesture before processing release so it cannot commit an edit.
+        if !ui.is_enabled() || !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return;
+        }
+        let editing = match &self.design {
+            Some(Ok(Design::Drawing(surface))) => surface.owns_escape(),
+            Some(Ok(Design::Graph(graph))) => graph.board.connect.is_some(),
+            Some(Ok(Design::Schema(schema))) => schema.board.connect.is_some(),
+            _ => false,
+        };
+        if ui.input_mut(|i| {
+            (editing || i.pointer.primary_down() || i.pointer.primary_released())
+                && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+        }) {
+            self.cancel_gesture();
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn cancel_gesture(&mut self) {
         self.tools.cancel();
         match &mut self.design {
@@ -198,17 +221,7 @@ impl Builder {
         frame: Option<&crate::diagram_preview::NativeFrame>,
     ) -> Option<String> {
         self.sync(ui, format, source);
-        // The host uses any remaining Escape to close the entire studio.
-        // Cancel a held gesture first, including Escape on the release frame.
-        if ui.is_enabled()
-            && ui.input_mut(|i| {
-                (i.pointer.primary_down() || i.pointer.primary_released())
-                    && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-            })
-        {
-            self.cancel_gesture();
-            ui.ctx().request_repaint();
-        }
+        self.handle_escape(ui);
         let mut edit = None;
         if let Some(Ok(design)) = self.design.as_mut() {
             let page = drawing::plane::Page {
@@ -220,9 +233,6 @@ impl Builder {
                 Design::Drawing(data) => {
                     if let Some(frame) = frame.filter(|f| f.fresh) {
                         data.rendered(frame.geometry.as_deref());
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        data.cancel();
                     }
                     Some(data.show(ui, source, palette, &mut self.view))
                 }
@@ -744,7 +754,32 @@ mod tests {
     }
 
     #[test]
-    fn only_a_held_canvas_gesture_owns_escape() {
+    fn an_armed_graph_connection_owns_one_escape_and_an_idle_board_leaves_it_for_the_host() {
+        let format = Format::Graphviz;
+        let source = "digraph { a -> b }";
+        let mut design = Design::parse(format, source).unwrap();
+        let Design::Graph(graph) = &mut design else {
+            panic!()
+        };
+        graph.board.connect = Some(0.into());
+        let mut builder = Builder {
+            design: Some(Ok(design)),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        for idle in [false, true] {
+            let input = clip_ui::test_support::key(egui::Key::Escape, egui::Modifiers::NONE);
+            let _ = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+                ctx.root_ui(|ui| {
+                    builder.handle_escape(ui);
+                    assert_eq!(ui.input(|i| i.key_pressed(egui::Key::Escape)), idle);
+                })
+            });
+        }
+    }
+
+    #[test]
+    fn a_held_canvas_gesture_owns_escape() {
         use egui::{Event, Key, Modifiers, PointerButton};
         let source = include_str!("../../../../docs/examples/diagrams/changes.mermaid");
         let format = Format::Mermaid;

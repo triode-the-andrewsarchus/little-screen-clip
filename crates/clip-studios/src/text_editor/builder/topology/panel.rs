@@ -5,6 +5,9 @@ use clip_ui::buttons::{
 };
 
 impl Surface for Topology {
+    fn owns_escape(&self) -> bool {
+        self.armed.is_some()
+    }
     fn cancel(&mut self) {
         self.drag = None;
         self.armed = None;
