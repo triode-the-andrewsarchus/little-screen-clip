@@ -93,7 +93,7 @@ fn connector_table(
         connector.description.as_deref(),
         connector
             .show_pincount
-            .then_some((connector.pins.len(), "pins")),
+            .then_some((connector.pins.len(), "pin")),
         connector.background,
         connector.title_background,
         false,
@@ -139,11 +139,7 @@ fn visible_pins<'a>(
 }
 
 fn cable_table(cable: &Cable, index: usize) -> Result<String, String> {
-    let kind = if cable.bundle {
-        "bundle wires"
-    } else {
-        "wires"
-    };
+    let kind = if cable.bundle { "bundled wire" } else { "wire" };
     let mut table = header(
         cable.show_name.then_some(cable.name.as_str()),
         cable.description.as_deref(),
@@ -224,7 +220,8 @@ fn header(
         parts.push(label(name));
     }
     if let Some((count, kind)) = count {
-        parts.push(format!("{count} {kind}"));
+        let suffix = if count == 1 { "" } else { "s" };
+        parts.push(format!("{count} {kind}{suffix}"));
     }
     if !parts.is_empty() {
         write!(table, "<TR><TD BGCOLOR=\"{title}\" ALIGN=\"LEFT\"><FONT COLOR=\"{}\"><B>{}</B></FONT></TD></TR>", foreground(title_color), parts.join(" | ")).unwrap();
@@ -390,6 +387,20 @@ mod tests {
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn table_counts_distinguish_single_wires_from_multiple_cores_and_shields() {
+        let insert = include_str!("../../../../docs/examples/diagrams/insert.wireviz");
+        let table = dot(&wireviz::parse(insert).unwrap()).unwrap();
+        assert!(table.contains("MIX | 3 pins</B>"));
+        assert!(table.contains("W1 | 1 wire</B>"));
+        assert!(table.contains("W2 | 1 wire</B>"));
+
+        let source = "connectors:\n  P: {pincount: 1}\ncables:\n  B: {wirecount: 2, category: bundle}\nconnections:\n  - [{P: 1}, {B: 1}]\n";
+        let table = dot(&wireviz::parse(source).unwrap()).unwrap();
+        assert!(table.contains("P | 1 pin</B>"));
+        assert!(table.contains("B | 2 bundled wires</B>"));
+    }
 
     #[test]
     fn hidden_pins_keep_connected_and_looped_ports_and_simple_rows_stay_selectable() {

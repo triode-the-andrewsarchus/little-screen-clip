@@ -123,7 +123,7 @@ impl WireEditor {
             ui.heading("Explore the harness");
             ui.label("Select a pin or conductor to highlight its electrical path and inspect its mapping.");
             ui.small(format!(
-                "{} connectors · {} cables",
+                "Connectors  {}  ·  Cables  {}",
                 harness.connectors.iter().filter(|c| c.used).count(),
                 harness.cables.iter().filter(|c| c.used).count()
             ));
