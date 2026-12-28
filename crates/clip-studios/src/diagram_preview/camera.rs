@@ -7,6 +7,7 @@ const MIN_SCALE: f64 = 0.001;
 #[derive(Default)]
 pub(crate) struct Camera {
     pub fitted: bool,
+    fitted_size: egui::Vec2,
     manual: bool,
     center: [f64; 2],
     pub(crate) scale: f64,
@@ -24,6 +25,10 @@ impl Camera {
             }
             None => return,
         };
+        self.zoom_to(scale);
+    }
+
+    pub fn zoom_to(&mut self, scale: f64) {
         self.scale = scale.clamp(MIN_SCALE, 16.);
         self.manual = true;
     }
@@ -51,10 +56,16 @@ impl Camera {
         }
     }
 
+    /// A freeform drawing keeps its mapping through edits. Refit when the
+    /// canvas itself changes size, unless the user picked a view.
+    pub fn needs_fit(&self, rect: Rect) -> bool {
+        !self.fitted || (!self.manual && self.fitted_size != rect.size())
+    }
+
     /// Keeps a pending Fit request until its current-source layout arrives.
     /// Stale frames retain the existing camera mapping during replacement.
     pub fn fit_if_ready(&mut self, layout: DrawingLayout, rect: Rect, fresh: bool) {
-        if !self.fitted && (fresh || self.scale < MIN_SCALE) {
+        if self.needs_fit(rect) && (fresh || self.scale < MIN_SCALE) {
             self.fit(layout, rect);
             // A first stale image still needs a finite display mapping. Its
             // temporary fit must not consume the pending current-source fit.
@@ -66,6 +77,7 @@ impl Camera {
     }
     pub fn fit(&mut self, layout: DrawingLayout, rect: Rect) {
         self.manual = false;
+        self.fitted_size = rect.size();
         self.center = [
             layout.origin[0] + layout.size[0] / 2.0,
             layout.origin[1] + layout.size[1] / 2.0,
@@ -119,10 +131,8 @@ impl Camera {
             if scroll != 0.0
                 && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
             {
-                self.manual = true;
                 let before = self.world(pointer, rect);
-                self.scale =
-                    (self.scale * (f64::from(scroll) * 0.003).exp()).clamp(MIN_SCALE, 16.0);
+                self.zoom_to(self.scale * (f64::from(scroll) * 0.003).exp());
                 let after = self.world(pointer, rect);
                 self.center = [
                     self.center[0] + before[0] - after[0],
@@ -245,6 +255,33 @@ mod tests {
         let mapping = camera.image_rect(next, rect);
         camera.fit_if_ready(old, rect, true);
         assert_eq!(camera.image_rect(next, rect), mapping);
+    }
+
+    #[test]
+    fn resized_paper_refits_on_fresh_pixels_and_respects_manual_navigation() {
+        let wide = Rect::from_min_size(Pos2::ZERO, egui::vec2(780., 430.));
+        let narrow = Rect::from_min_size(egui::pos2(42., 17.), egui::vec2(348., 190.));
+        let paper = DrawingLayout {
+            origin: [-80., 30.],
+            size: [500., 240.],
+        };
+        let mut camera = Camera::default();
+        camera.fit(paper, wide);
+        let zoom = camera.scale;
+        camera.fit_if_ready(paper, narrow, false);
+        assert_eq!(camera.scale, zoom);
+        camera.fit_if_ready(paper, narrow, true);
+        assert!(narrow.contains_rect(camera.image_rect(paper, narrow)));
+        camera.fit_if_ready(paper, wide, true);
+        assert_eq!(camera.scale, zoom);
+        camera.pan(egui::vec2(40., 10.));
+        let center = camera.center;
+        camera.fit_if_ready(paper, narrow, true);
+        assert_eq!((camera.scale, camera.center), (zoom, center));
+        camera.fit(paper, narrow);
+        camera.zoom_to(1.);
+        camera.fit_if_ready(paper, wide, true);
+        assert_eq!(camera.zoom_percent(), 100.);
     }
 
     #[test]

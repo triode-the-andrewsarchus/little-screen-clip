@@ -3,6 +3,8 @@
 Choose **Diagram** in a `.excalidraw` file. Press **V** to select, **H**
 to pan, or use the middle mouse button to pan without changing tools.
 Scroll to zoom. The controls below the drawing include **Fit** and **1:1**.
+**Fit** keeps the whole drawing in view when you resize the window.
+Pan, zoom or choose **1:1** to keep your own view through a resize.
 When part of the drawing is out of view, click or drag in the lower-right
 overview to center another part at the same zoom. This also works with a
 drawing tool active.

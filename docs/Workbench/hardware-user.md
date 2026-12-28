@@ -37,6 +37,10 @@ Try the XLR microphone, TRS insert, sensor loom or peripheral power under **New 
 
 Follow the printed wire numbers and **S** for the shield. The board arranges rows to shorten the paths to the pins. Wire IDs, the source and the termination list keep their original order. A break at a crossover means one wire passes over another. Use a splice to make a shared connection explicit.
 
+**Fit** keeps the whole harness visible as the window changes size. Pan,
+zoom or choose **Fit net** to keep a closer view. Choose **Fit** again to
+follow the window size.
+
 ### Review and build
 
 **Wiring** lists the terminations. Select a conductor, choose the starting pin and set **Count** to terminate consecutive cores in a single edit. **Connectors** shows the mating face and rear for a bound part. For an imported connector with a matching type and cavity IDs, **Example housing · unbound** shows neutral contacts. Choose **Review housing**, check the physical end and signal profile, then select **Apply properties** to use that part in the project. For other connectors select **Properties** and **Bind a different housing**. Select a pin and use **Properties** to override its electrical role, including on custom parts. Check cavity IDs, particularly when an imported ID has leading zeros.

@@ -76,7 +76,7 @@ impl Designer {
     fn frame(&mut self, rect: Rect, m: &Model, connected: &HashSet<Endpoint>, fresh: bool) {
         let d = self.overlay.as_ref().unwrap_or(&m.drawing);
         let focus = self.focus.take();
-        if self.camera.fitted && focus.is_none() {
+        if !self.camera.needs_fit(rect) && focus.is_none() {
             return;
         }
         let mut b = match focus {
@@ -104,10 +104,13 @@ impl Designer {
             rect,
             fresh,
         );
-        self.camera.scale = self
-            .camera
-            .scale
-            .min(if focus.is_some() { 2.2 } else { 1.55 });
+        if self.camera.fitted && fresh {
+            if focus.is_some() {
+                self.camera.zoom_to(self.camera.scale.min(2.2));
+            } else {
+                self.camera.scale = self.camera.scale.min(1.55);
+            }
+        }
     }
 }
 

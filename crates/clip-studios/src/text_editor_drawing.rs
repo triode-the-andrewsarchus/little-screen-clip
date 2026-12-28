@@ -315,7 +315,7 @@ impl DrawingEditor {
         fresh: bool,
     ) {
         let ready = self.model.is_some() || self.parse_error.is_some();
-        let fit = !self.camera.fitted;
+        let fit = self.camera.needs_fit(rect);
         self.camera.fit_if_ready(layout, rect, fresh && ready);
         // The renderer returns a tiny, valid image for an empty board. Its
         // padding is not a drawing extent. New strokes start at actual size.

@@ -118,7 +118,7 @@ impl DrawingEditor {
                 .on_hover_text("Actual size")
                 .clicked()
             {
-                self.camera.scale = 1.;
+                self.camera.zoom_to(1.);
             }
             self.layer_controls(ui, palette);
             if ui
