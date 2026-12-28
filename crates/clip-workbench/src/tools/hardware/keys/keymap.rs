@@ -1147,6 +1147,20 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         category: KeyCategory::Media,
     },
     KeycodeSpec {
+        qmk: "KC_WBAK",
+        zmk: "C_AC_BACK",
+        os_code: "BrowserBack",
+        short_label: "Back",
+        category: KeyCategory::Media,
+    },
+    KeycodeSpec {
+        qmk: "KC_WFWD",
+        zmk: "C_AC_FORWARD",
+        os_code: "BrowserForward",
+        short_label: "Fwd",
+        category: KeyCategory::Media,
+    },
+    KeycodeSpec {
         qmk: "KC_BRIU",
         zmk: "C_BRI_UP",
         os_code: "",
@@ -1372,28 +1386,51 @@ pub(in crate::tools::hardware::keys) fn normalize_qmk_alias(tok: &str) -> &str {
         "KC_RCTRL" | "KC_RIGHT_CTRL" => "KC_RCTL",
         "KC_LSHIFT" | "KC_LEFT_SHIFT" => "KC_LSFT",
         "KC_RSHIFT" | "KC_RIGHT_SHIFT" => "KC_RSFT",
-        "KC_LOPT" => "KC_LALT",
-        "KC_ROPT" => "KC_RALT",
-        "KC_LCMD" | "KC_LWIN" => "KC_LGUI",
-        "KC_RCMD" | "KC_RWIN" => "KC_RGUI",
+        "KC_LOPT" | "KC_LEFT_ALT" => "KC_LALT",
+        "KC_ROPT" | "KC_RIGHT_ALT" | "KC_ALGR" => "KC_RALT",
+        "KC_LCMD" | "KC_LWIN" | "KC_LEFT_GUI" => "KC_LGUI",
+        "KC_RCMD" | "KC_RWIN" | "KC_RIGHT_GUI" => "KC_RGUI",
         "KC_GRAVE" => "KC_GRV",
         "KC_MINUS" => "KC_MINS",
         "KC_EQUAL" => "KC_EQL",
-        "KC_LBRACKET" => "KC_LBRC",
-        "KC_RBRACKET" => "KC_RBRC",
+        "KC_LBRACKET" | "KC_LEFT_BRACKET" => "KC_LBRC",
+        "KC_RBRACKET" | "KC_RIGHT_BRACKET" => "KC_RBRC",
         "KC_BSLASH" | "KC_BACKSLASH" => "KC_BSLS",
         "KC_SCOLON" | "KC_SEMICOLON" => "KC_SCLN",
         "KC_QUOTE" => "KC_QUOT",
         "KC_COMMA" => "KC_COMM",
+        "KC_PERIOD" => "KC_DOT",
         "KC_SLASH" => "KC_SLSH",
-        "KC_PGDOWN" | "KC_PAGEDOWN" => "KC_PGDN",
+        "KC_EXCLAIM" => "KC_EXLM",
+        "KC_DOLLAR" => "KC_DLR",
+        "KC_PERCENT" => "KC_PERC",
+        "KC_CIRCUMFLEX" => "KC_CIRC",
+        "KC_AMPERSAND" => "KC_AMPR",
+        "KC_ASTERISK" => "KC_ASTR",
+        "KC_LEFT_PAREN" => "KC_LPRN",
+        "KC_RIGHT_PAREN" => "KC_RPRN",
+        "KC_UNDERSCORE" => "KC_UNDS",
+        "KC_LEFT_CURLY_BRACE" => "KC_LCBR",
+        "KC_RIGHT_CURLY_BRACE" => "KC_RCBR",
+        "KC_COLON" => "KC_COLN",
+        "KC_DOUBLE_QUOTE" => "KC_DQUO",
+        "KC_LEFT_ANGLE_BRACKET" => "KC_LT",
+        "KC_RIGHT_ANGLE_BRACKET" => "KC_GT",
+        "KC_QUESTION" => "KC_QUES",
+        "KC_TILDE" => "KC_TILD",
+        "KC_PGDOWN" | "KC_PAGEDOWN" | "KC_PAGE_DOWN" => "KC_PGDN",
+        "KC_PAGE_UP" => "KC_PGUP",
         "KC_RIGHT" => "KC_RGHT",
-        "KC_PSCREEN" | "KC_PRINTSCREEN" => "KC_PSCR",
-        "KC_SLCK" | "KC_SCROLLLOCK" => "KC_SCRL",
+        "KC_PSCREEN" | "KC_PRINTSCREEN" | "KC_PRINT_SCREEN" => "KC_PSCR",
+        "KC_SLCK" | "KC_SCROLLLOCK" | "KC_SCROLL_LOCK" | "KC_LSCR" | "KC_LOCKING_SCROLL_LOCK" => {
+            "KC_SCRL"
+        }
         "KC_PAUSE" => "KC_PAUS",
-        "KC_NLCK" | "KC_NUMLOCK" => "KC_NUM",
-        "KC_CAPSLOCK" => "KC_CAPS",
+        "KC_NLCK" | "KC_NUMLOCK" | "KC_NUM_LOCK" | "KC_LNUM" | "KC_LOCKING_NUM_LOCK" => "KC_NUM",
+        "KC_CAPSLOCK" | "KC_CAPS_LOCK" | "KC_LCAP" | "KC_LOCKING_CAPS_LOCK" => "KC_CAPS",
         "KC_APPLICATION" | "KC_MENU" => "KC_APP",
+        "KC_WWW_BACK" => "KC_WBAK",
+        "KC_WWW_FORWARD" => "KC_WFWD",
         "KC_KP_0" => "KC_P0",
         "KC_KP_1" => "KC_P1",
         "KC_KP_2" => "KC_P2",
@@ -2319,11 +2356,13 @@ impl KeymapDoc {
                 hit_count: hits.get(code).copied().unwrap_or(0),
             };
         }
+        let shift_held = down.contains("ShiftLeft") || down.contains("ShiftRight");
         match self.effective_binding(layer, index) {
             Binding::SpaceCadet(sc) => {
                 let tap_code = sc.tap_os_code();
                 let hold_codes = mod_os_codes(sc.hold_mod());
-                let tap_held = down.contains(tap_code);
+                let needs_shift = !matches!(sc, SpaceCadetKind::Sent);
+                let tap_held = down.contains(tap_code) && (!needs_shift || shift_held);
                 let hold_held =
                     !hold_codes.is_empty() && hold_codes.iter().all(|m| down.contains(*m));
                 let tap_hits = hits.get(tap_code).copied().unwrap_or(0);
@@ -2368,6 +2407,17 @@ impl KeymapDoc {
                     tap_held: base_held && (mods_held || mod_codes.is_empty()),
                     hold_held: mods_held && !base_held,
                     hit_count: base_code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
+                }
+            }
+            Binding::Key(k) => {
+                let Some(code) = Binding::Key(k.clone()).os_code() else {
+                    return KeyMatch::default();
+                };
+                let shifted = is_shifted_qmk_key(k);
+                KeyMatch {
+                    tap_held: down.contains(code) && (!shifted || shift_held),
+                    hold_held: false,
+                    hit_count: hits.get(code).copied().unwrap_or(0),
                 }
             }
             b => {
@@ -2513,6 +2563,33 @@ impl KeymapDoc {
         let kl = self.three_legends(layer, index, os_layout);
         (kl.primary, kl.hold)
     }
+}
+
+fn is_shifted_qmk_key(qmk: &str) -> bool {
+    matches!(
+        normalize_qmk_alias(qmk),
+        "KC_TILD"
+            | "KC_EXLM"
+            | "KC_AT"
+            | "KC_HASH"
+            | "KC_DLR"
+            | "KC_PERC"
+            | "KC_CIRC"
+            | "KC_AMPR"
+            | "KC_ASTR"
+            | "KC_LPRN"
+            | "KC_RPRN"
+            | "KC_UNDS"
+            | "KC_PLUS"
+            | "KC_LCBR"
+            | "KC_RCBR"
+            | "KC_PIPE"
+            | "KC_COLN"
+            | "KC_DQUO"
+            | "KC_LT"
+            | "KC_GT"
+            | "KC_QUES"
+    )
 }
 
 fn default_fn_binding(k: &KeyGeom) -> Binding {

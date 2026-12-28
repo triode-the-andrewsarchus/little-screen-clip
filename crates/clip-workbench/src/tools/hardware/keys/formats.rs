@@ -169,13 +169,22 @@ fn import_json(
             .layers
             .iter()
             .enumerate()
-            .map(|(li, raw_layer)| Layer {
-                name: format!("Layer {li}"),
-                bindings: raw_layer
+            .map(|(li, raw_layer)| {
+                let mut bindings: Vec<Binding> = raw_layer
                     .iter()
                     .map(|tok| parse_qmk_binding(tok, &HashMap::new()))
-                    .collect(),
-                encoders: Vec::new(),
+                    .collect();
+                if doc.board.id == Some(BoardId::Ergodox)
+                    && parsed.layout.eq_ignore_ascii_case("LAYOUT_ergodox_pretty")
+                    && bindings.len() == 76
+                {
+                    bindings = remap_ergodox_pretty_to_canonical(bindings);
+                }
+                Layer {
+                    name: format!("Layer {li}"),
+                    bindings,
+                    encoders: Vec::new(),
+                }
             })
             .collect();
         doc.resize_layers_to_board();
@@ -610,7 +619,7 @@ fn import_qmk_c(
     let clean = strip_c_comments(text);
     let aliases = collect_c_defines_and_enums(&clean);
 
-    let mut parsed_layers: Vec<Layer> = Vec::new();
+    let mut parsed_slots: Vec<(Option<usize>, Layer)> = Vec::new();
     let mut layout_macro_name = String::new();
     let mut scan = 0;
 
@@ -647,36 +656,82 @@ fn import_qmk_c(
             .rfind(|c| c == ',' || c == '{')
             .map_or(0, |i| i + 1);
         let prefix = clean[lookback_start..start].trim();
-        let layer_name = if let Some(b1) = prefix.find('[')
+        let (layer_slot, layer_name) = if let Some(b1) = prefix.find('[')
             && let Some(b2) = prefix[b1 + 1..].find(']')
         {
-            prefix[b1 + 1..b1 + 1 + b2]
-                .trim()
-                .trim_start_matches('_')
-                .to_owned()
+            let tag = prefix[b1 + 1..b1 + 1 + b2].trim();
+            let slot = aliases
+                .get(tag)
+                .and_then(|v| v.parse::<usize>().ok())
+                .or_else(|| tag.parse::<usize>().ok());
+            (slot, tag.trim_start_matches('_').to_owned())
         } else {
-            format!("Layer {}", parsed_layers.len())
+            (None, format!("Layer {}", parsed_slots.len()))
         };
 
         let inner = &clean[paren_start + 1..paren_end];
         let tokens = split_top_level_args(inner);
         if !tokens.is_empty() {
-            let bindings = tokens
+            let mut bindings: Vec<Binding> = tokens
                 .into_iter()
                 .map(|t| parse_qmk_binding(&t, &aliases))
                 .collect();
-            parsed_layers.push(Layer {
-                name: layer_name,
-                bindings,
-                encoders: Vec::new(),
-            });
+            if macro_id.eq_ignore_ascii_case("LAYOUT_ergodox_pretty") && bindings.len() == 76 {
+                bindings = remap_ergodox_pretty_to_canonical(bindings);
+            }
+            parsed_slots.push((
+                layer_slot,
+                Layer {
+                    name: layer_name,
+                    bindings,
+                    encoders: Vec::new(),
+                },
+            ));
         }
         scan = paren_end + 1;
     }
 
-    if parsed_layers.is_empty() {
+    if parsed_slots.is_empty() {
         return Err("No QMK LAYOUT(...) layer calls found in file.".into());
     }
+
+    let total_layers = parsed_slots
+        .iter()
+        .filter_map(|(s, _)| *s)
+        .max()
+        .map_or(parsed_slots.len(), |m| (m + 1).max(parsed_slots.len()))
+        .min(32);
+    let mut ordered_slots: Vec<Option<Layer>> = vec![None; total_layers];
+    let mut unplaced = Vec::new();
+    for (slot, layer) in parsed_slots {
+        if let Some(idx) = slot.filter(|&i| i < ordered_slots.len())
+            && ordered_slots[idx].is_none()
+        {
+            ordered_slots[idx] = Some(layer);
+        } else {
+            unplaced.push(layer);
+        }
+    }
+    let mut unplaced_iter = unplaced.into_iter();
+    let key_count_hint = ordered_slots
+        .iter()
+        .flatten()
+        .next()
+        .map(|l| l.bindings.len())
+        .unwrap_or(0);
+    let parsed_layers: Vec<Layer> = ordered_slots
+        .into_iter()
+        .enumerate()
+        .map(|(li, maybe)| {
+            maybe
+                .or_else(|| unplaced_iter.next())
+                .unwrap_or_else(|| Layer {
+                    name: format!("Layer {li}"),
+                    bindings: vec![Binding::Trans; key_count_hint],
+                    encoders: Vec::new(),
+                })
+        })
+        .collect();
 
     let key_count = Some(parsed_layers[0].bindings.len());
     let board = resolve_board(
@@ -701,6 +756,34 @@ fn import_qmk_c(
         doc.board.name
     );
     Ok(ImportOutcome::Keymap(doc, msg))
+}
+
+/// Reorders QMK's interleaved row-across-halves `LAYOUT_ergodox_pretty` (76 keys) into canonical
+/// half-by-half `LAYOUT_ergodox` order matching `BoardId::Ergodox`.
+fn remap_ergodox_pretty_to_canonical(pretty: Vec<Binding>) -> Vec<Binding> {
+    const MAP: [usize; 76] = [
+        // Row 0: L (0..7), R (7..14 -> 38..45)
+        0, 1, 2, 3, 4, 5, 6, 38, 39, 40, 41, 42, 43, 44,
+        // Row 1: L (14..21 -> 7..14), R (21..28 -> 45..52)
+        7, 8, 9, 10, 11, 12, 13, 45, 46, 47, 48, 49, 50, 51,
+        // Row 2: L (28..34 -> 14..20), R (34..40 -> 52..58)
+        14, 15, 16, 17, 18, 19, 52, 53, 54, 55, 56, 57,
+        // Row 3: L (40..47 -> 20..27), R (47..54 -> 58..65)
+        20, 21, 22, 23, 24, 25, 26, 58, 59, 60, 61, 62, 63, 64,
+        // Row 4: L (54..59 -> 27..32), R (59..64 -> 65..70)
+        27, 28, 29, 30, 31, 65, 66, 67, 68, 69,
+        // Thumbs top row: L (64..66 -> 32..34), R (66..68 -> 70..72)
+        32, 33, 70, 71, // Thumbs home row outer: L (68 -> 34), R (69 -> 72)
+        34, 72, // Thumbs bottom cluster: L (70..73 -> 35..38), R (73..76 -> 73..76)
+        35, 36, 37, 73, 74, 75,
+    ];
+    let mut out = vec![Binding::Trans; 76];
+    for (src_i, &dst_i) in MAP.iter().enumerate() {
+        if let Some(b) = pretty.get(src_i) {
+            out[dst_i] = b.clone();
+        }
+    }
+    out
 }
 
 fn parse_qmk_c_encoders(clean: &str, aliases: &HashMap<String, String>, doc: &mut KeymapDoc) {
@@ -2870,5 +2953,171 @@ mod tests {
         assert_eq!(from_zmk.conditional_layers.len(), 1);
         assert_eq!(from_zmk.tap_dances.len(), 1);
         assert_eq!(from_zmk.macros.len(), 1);
+    }
+
+    #[test]
+    fn vegadeftwing_ergodox_keymap_c_imports_exports_and_matches_hardware() {
+        let src = r#"
+#include QMK_KEYBOARD_H
+
+enum layer_names {
+    BASE,
+    QWER,
+    FNLR
+};
+
+const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
+
+[BASE] = LAYOUT_ergodox(
+        KC_ESC, KC_1, KC_2, KC_3, KC_4, KC_5, KC_GRV,
+        KC_TAB, KC_QUOT, KC_COMM, KC_DOT, KC_P, KC_Y, KC_BSLS,
+        KC_EQL, KC_A, KC_O, KC_E, KC_U, KC_I,
+        SC_LSPO, KC_SCLN, KC_Q, KC_J, KC_K, KC_X, KC_AMPR,
+        KC_WWW_BACK, KC_WWW_FORWARD, KC_LEFT_ALT, KC_UP, KC_DOWN,
+        KC_LBRC, KC_HOME, KC_INS, KC_SPC, KC_LGUI, KC_DEL,
+
+        OSL(FNLR), KC_6, KC_7, KC_8, KC_9, KC_0, KC_BSPC,
+        KC_PGUP, KC_F, KC_G, KC_C, KC_R, KC_L, KC_SLSH,
+        KC_D, KC_H, KC_T, KC_N, KC_S, KC_MINS,
+        KC_PGDN, KC_B, KC_M, KC_W, KC_V, KC_Z, SC_RSPC,
+        KC_LEFT, KC_RIGHT, KC_RALT, KC_MENU, TT(QWER),
+        KC_END, KC_RBRC, KC_PSCR, KC_RALT, KC_RCTL, KC_ENT
+),
+
+[FNLR] = LAYOUT_ergodox(
+       KC_NO, KC_F1,  KC_F2,  KC_F3,  KC_F4,  KC_F5,  KC_NO,
+       KC_NO, KC_F11, KC_F12, KC_F13,KC_F14, KC_F15,  KC_NO,
+       KC_NO,KC_F21, KC_F22, KC_F23,KC_F24, KC_NO,
+       KC_NO,KC_PAUSE,KC_NO,KC_LSCR,KC_NO,KC_NO,KC_NO,
+          KC_NO,TO(BASE),TO(BASE),TO(BASE),TO(BASE),
+                                       KC_NO,KC_NO,
+                                               KC_NO,
+                               KC_NO,KC_NO,KC_NO,
+       TO(BASE), KC_F6,   KC_F7,  KC_F8,   KC_F9,   KC_F10,  KC_NO,
+       KC_NO, KC_F16,  KC_F17,KC_F18,   KC_F19,  KC_F20,  KC_NO,
+                KC_NO, KC_NO,   KC_NO,    KC_NO,    KC_NO, KC_NO,
+       KC_NO, KC_NO, KC_NO,   KC_NO,    KC_NO,    KC_NO, KC_NO,
+                         KC_NO,KC_NO,  KC_NO,    KC_NO,  KC_NO,
+       KC_NO, KC_NO,
+       KC_NO,
+       KC_NO, KC_RCTL, KC_NO
+),
+
+[QWER] = LAYOUT_ergodox(
+        KC_ESC, KC_1, KC_2, KC_3, KC_4, KC_5, KC_GRV,
+        KC_TAB, KC_Q, KC_W, KC_E, KC_R, KC_T, KC_BSLS,
+        KC_AMPR, KC_A, KC_S, KC_D, KC_F, KC_G,
+        KC_LSFT, KC_Z, KC_X, KC_C, KC_V, KC_B, KC_QUOT,
+        KC_BSLS, KC_LCTL, KC_LGUI, KC_RALT, KC_APP,
+        KC_LBRC, KC_HOME, KC_PGUP, KC_SPC, KC_LSFT, KC_PGDN,
+
+        OSL(FNLR), KC_6, KC_7, KC_8, KC_9, KC_0, KC_BSPC,
+        KC_MINS, KC_Y, KC_U, KC_I, KC_O, KC_P, KC_SLSH,
+        KC_H, KC_J, KC_K, KC_L, KC_SCLN, KC_ENT,
+        KC_EQL, KC_N, KC_M, KC_COMM, KC_DOT, KC_SLSH, KC_RSFT,
+        KC_UP, KC_DOWN, KC_LEFT, KC_RIGHT, TO(BASE),
+        KC_END, KC_INS, KC_DEL, KC_RGHT, KC_ENT, KC_SPC
+),
+
+};
+"#;
+        let fallback = BoardId::Ansi104.build();
+        let ImportOutcome::Keymap(doc, _) = import_auto("keymap.c", src, &fallback).unwrap() else {
+            panic!("expected keymap");
+        };
+        assert_eq!(doc.board.id, Some(BoardId::Ergodox));
+        assert_eq!(doc.board.keys.len(), 76);
+        assert_eq!(doc.layers.len(), 3);
+        assert_eq!(doc.layers[0].name, "BASE");
+        assert_eq!(doc.layers[1].name, "QWER");
+        assert_eq!(doc.layers[2].name, "FNLR");
+
+        for (li, layer) in doc.layers.iter().enumerate() {
+            for (ki, b) in layer.bindings.iter().enumerate() {
+                assert!(
+                    !matches!(b, Binding::Raw { .. }),
+                    "unexpected Raw binding at layer {li} key {ki}: {b:?}"
+                );
+            }
+        }
+
+        // Canonical LAYOUT_ergodox placement checks on BASE
+        assert_eq!(
+            doc.layers[0].bindings[20],
+            Binding::SpaceCadet(SpaceCadetKind::Lspo)
+        );
+        assert_eq!(doc.layers[0].bindings[26], Binding::Key("KC_AMPR".into()));
+        assert_eq!(doc.layers[0].bindings[27], Binding::Key("KC_WBAK".into()));
+        assert_eq!(doc.layers[0].bindings[28], Binding::Key("KC_WFWD".into()));
+        assert_eq!(doc.layers[0].bindings[29], Binding::Key("KC_LALT".into()));
+        assert_eq!(doc.layers[0].bindings[35], Binding::Key("KC_SPC".into()));
+        assert_eq!(doc.layers[0].bindings[36], Binding::Key("KC_LGUI".into()));
+        assert_eq!(doc.layers[0].bindings[37], Binding::Key("KC_DEL".into()));
+        assert_eq!(doc.layers[0].bindings[38], Binding::StickyLayer(2));
+        assert_eq!(doc.layers[0].bindings[40], Binding::Key("KC_7".into()));
+        assert_eq!(
+            doc.layers[0].bindings[64],
+            Binding::SpaceCadet(SpaceCadetKind::Rspc)
+        );
+        assert_eq!(doc.layers[0].bindings[69], Binding::TapToggleLayer(1));
+        assert_eq!(doc.layers[0].bindings[75], Binding::Key("KC_ENT".into()));
+
+        // FNLR layer checks
+        assert_eq!(doc.layers[2].bindings[21], Binding::Key("KC_PAUS".into()));
+        assert_eq!(doc.layers[2].bindings[23], Binding::Key("KC_SCRL".into()));
+        assert_eq!(doc.layers[2].bindings[38], Binding::ToLayer(0));
+
+        // Round-trip QMK C + Vial + SVG exports
+        let exported_c = export_qmk_c(&doc);
+        let ImportOutcome::Keymap(reparsed, _) =
+            import_auto("keymap.c", &exported_c, &fallback).unwrap()
+        else {
+            panic!("expected re-imported QMK C");
+        };
+        assert_eq!(reparsed.layers, doc.layers);
+
+        let vil = super::vial::export_vial(&doc).unwrap();
+        let ImportOutcome::Keymap(from_vil, _) =
+            import_auto("ergodox.vil", &vil, &fallback).unwrap()
+        else {
+            panic!("expected Vial keymap");
+        };
+        assert_eq!(from_vil.board.id, Some(BoardId::Ergodox));
+        assert_eq!(from_vil.layers[0].bindings, doc.layers[0].bindings);
+
+        let svg = super::super::svg::export_svg_cheatsheet(
+            &doc,
+            super::super::layouts::LayoutId::QwertyUs,
+            true,
+        );
+        assert!(svg.contains("Layer 2: FNLR"));
+        assert!(svg.contains("Layer 1: QWER"));
+    }
+
+    #[test]
+    fn layout_ergodox_pretty_remaps_to_canonical_order() {
+        let pretty = r#"
+        const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
+            [0] = LAYOUT_ergodox_pretty(
+                KC_ESC, KC_1, KC_2, KC_3, KC_4, KC_5, KC_GRV,     OSL(2), KC_6, KC_7, KC_8, KC_9, KC_0, KC_BSPC,
+                KC_TAB, KC_QUOT, KC_COMM, KC_DOT, KC_P, KC_Y, KC_BSLS, KC_PGUP, KC_F, KC_G, KC_C, KC_R, KC_L, KC_SLSH,
+                KC_EQL, KC_A, KC_O, KC_E, KC_U, KC_I,             KC_D, KC_H, KC_T, KC_N, KC_S, KC_MINS,
+                SC_LSPO, KC_SCLN, KC_Q, KC_J, KC_K, KC_X, KC_AMPR, KC_PGDN, KC_B, KC_M, KC_W, KC_V, KC_Z, SC_RSPC,
+                KC_WBAK, KC_WFWD, KC_LALT, KC_UP, KC_DOWN,        KC_LEFT, KC_RGHT, KC_RALT, KC_APP, TT(1),
+                                        KC_LBRC, KC_HOME, KC_END, KC_RBRC,
+                                                 KC_INS,  KC_PSCR,
+                               KC_SPC, KC_LGUI, KC_DEL,   KC_RALT, KC_RCTL, KC_ENT
+            )
+        };
+        "#;
+        let fallback = BoardId::Ergodox.build();
+        let ImportOutcome::Keymap(doc, _) = import_auto("keymap.c", pretty, &fallback).unwrap()
+        else {
+            panic!("expected keymap");
+        };
+        assert_eq!(doc.layers[0].bindings[35], Binding::Key("KC_SPC".into()));
+        assert_eq!(doc.layers[0].bindings[38], Binding::StickyLayer(2));
+        assert_eq!(doc.layers[0].bindings[69], Binding::TapToggleLayer(1));
+        assert_eq!(doc.layers[0].bindings[75], Binding::Key("KC_ENT".into()));
     }
 }

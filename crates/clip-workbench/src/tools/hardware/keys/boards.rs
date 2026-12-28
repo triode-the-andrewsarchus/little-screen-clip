@@ -149,7 +149,7 @@ impl BoardId {
             Self::Corne36 => ("crkbd/rev1", "LAYOUT_split_3x5_3"),
             Self::Lily58 => ("lily58/rev1", "LAYOUT"),
             Self::Sofle => ("sofle/rev1", "LAYOUT"),
-            Self::Ergodox => ("ergodox_ez/base", "LAYOUT_ergodox_pretty"),
+            Self::Ergodox => ("ergodox_ez/base", "LAYOUT_ergodox"),
             Self::ZsaVoyager => ("zsa/voyager", "LAYOUT"),
             Self::ZsaMoonlander => ("zsa/moonlander", "LAYOUT_moonlander"),
             Self::DactylManuform4x5 => ("handwired/dactyl_manuform/4x5", "LAYOUT_4x5"),
@@ -2062,13 +2062,12 @@ fn build_sofle() -> Vec<KeyGeom> {
 
 fn ergodox_col_y(c: usize) -> f32 {
     match c {
-        0 => 0.35,
-        1 => 0.35,
-        2 => 0.14,
+        0 => 0.375,
+        1 => 0.375,
+        2 => 0.125,
         3 => 0.0,
-        4 => 0.14,
-        5 => 0.28,
-        _ => 0.28,
+        4 => 0.125,
+        _ => 0.25,
     }
 }
 
@@ -2149,15 +2148,16 @@ fn build_ergodox() -> Vec<KeyGeom> {
         ],
     ];
 
-    for r in 0..5 {
-        let mut ci = 0;
-        for (c, &code) in l_rows[r].iter().enumerate() {
-            let h = if (r == 1 || r == 3) && c == 6 {
-                1.5
+    // Canonical QMK LAYOUT_ergodox order:
+    // Keys 0..32: Left hand rows 0..4 (`matrix [c, r]`)
+    for (r, row) in l_rows.iter().enumerate() {
+        for (c, &code) in row.iter().enumerate() {
+            let (y, h) = if r == 3 && c == 6 {
+                (2.75, 1.5)
             } else {
-                1.0
+                let h = if r == 1 && c == 6 { 1.5 } else { 1.0 };
+                (r as f32 + ergodox_col_y(c), h)
             };
-            let y = r as f32 + ergodox_col_y(c) + if r == 3 && c == 6 { 0.25 } else { 0.0 };
             keys.push(KeyGeom::new(
                 lx_cols[c],
                 y,
@@ -2165,12 +2165,29 @@ fn build_ergodox() -> Vec<KeyGeom> {
                 h,
                 code,
                 spec_to_qmk(code),
+                c as u8,
                 r as u8,
-                ci,
             ));
-            ci += 1;
         }
-        for (c, &code) in r_rows[r].iter().enumerate() {
+    }
+
+    // Keys 32..38: Left thumb cluster (`matrix` per ergodox_ez/info.json, rotated +22°)
+    let (lrx, lry) = (6.5, 5.4);
+    let lt = [
+        (6.5, 4.6, 1.0, 1.0, "ControlLeft", "KC_LCTL", 5_u8, 5_u8),
+        (7.5, 4.6, 1.0, 1.0, "AltLeft", "KC_LALT", 6, 5),
+        (7.5, 5.6, 1.0, 1.0, "Home", "KC_HOME", 4, 5),
+        (5.5, 5.6, 1.0, 2.0, "Space", "KC_SPC", 3, 5),
+        (6.5, 5.6, 1.0, 2.0, "Backspace", "KC_BSPC", 2, 5),
+        (7.5, 6.6, 1.0, 1.0, "End", "KC_END", 1, 5),
+    ];
+    for (x, y, w, h, code, qmk, mr, mc) in lt {
+        keys.push(KeyGeom::new(x, y, w, h, code, qmk, mr, mc).rotated(22.0, lrx, lry));
+    }
+
+    // Keys 38..70: Right hand rows 0..4 (`matrix [7 + col_idx, r]`)
+    for (r, row) in r_rows.iter().enumerate() {
+        for (c, &code) in row.iter().enumerate() {
             let col_idx = if r == 4 {
                 c + 2
             } else if r == 2 {
@@ -2179,14 +2196,12 @@ fn build_ergodox() -> Vec<KeyGeom> {
                 c
             };
             let mirror_c = 6 - col_idx;
-            let h = if (r == 1 || r == 3) && col_idx == 0 {
-                1.5
+            let (y, h) = if r == 3 && col_idx == 0 {
+                (2.75, 1.5)
             } else {
-                1.0
+                let h = if r == 1 && col_idx == 0 { 1.5 } else { 1.0 };
+                (r as f32 + ergodox_col_y(mirror_c), h)
             };
-            let y = r as f32
-                + ergodox_col_y(mirror_c)
-                + if r == 3 && col_idx == 0 { 0.25 } else { 0.0 };
             keys.push(KeyGeom::new(
                 rx_cols[col_idx],
                 y,
@@ -2194,36 +2209,24 @@ fn build_ergodox() -> Vec<KeyGeom> {
                 h,
                 code,
                 spec_to_qmk(code),
-                (r + 7) as u8,
-                c as u8,
+                (7 + col_idx) as u8,
+                r as u8,
             ));
         }
     }
 
-    // Thumb clusters (6 left + 6 right, rotated ±22°)
-    let (lrx, lry) = (7.2, 5.2);
-    let (rrx, rry) = (rx_start + 0.8, 5.2);
-    let lt = [
-        (6.5, 4.4, 1.0, 1.0, "ControlLeft", "KC_LCTL"),
-        (7.5, 4.4, 1.0, 1.0, "AltLeft", "KC_LALT"),
-        (7.5, 5.4, 1.0, 1.0, "Home", "KC_HOME"),
-        (5.5, 5.4, 1.0, 2.0, "Space", "KC_SPC"),
-        (6.5, 5.4, 1.0, 2.0, "Backspace", "KC_BSPC"),
-        (7.5, 6.4, 1.0, 1.0, "End", "KC_END"),
-    ];
+    // Keys 70..76: Right thumb cluster (`matrix` per ergodox_ez/info.json, rotated -22°)
+    let (rrx, rry) = (12.5, 5.4);
     let rt = [
-        (rx_start - 0.5, 4.4, 1.0, 1.0, "AltRight", "KC_RALT"),
-        (rx_start + 0.5, 4.4, 1.0, 1.0, "ControlRight", "KC_RCTL"),
-        (rx_start - 0.5, 5.4, 1.0, 1.0, "PageUp", "KC_PGUP"),
-        (rx_start - 0.5, 6.4, 1.0, 1.0, "PageDown", "KC_PGDN"),
-        (rx_start + 0.5, 5.4, 1.0, 2.0, "Enter", "KC_ENT"),
-        (rx_start + 1.5, 5.4, 1.0, 2.0, "Delete", "KC_DEL"),
+        (10.5, 4.6, 1.0, 1.0, "AltRight", "KC_RALT", 7_u8, 5_u8),
+        (11.5, 4.6, 1.0, 1.0, "ControlRight", "KC_RCTL", 8, 5),
+        (10.5, 5.6, 1.0, 1.0, "PageUp", "KC_PGUP", 9, 5),
+        (10.5, 6.6, 1.0, 1.0, "PageDown", "KC_PGDN", 12, 5),
+        (11.5, 5.6, 1.0, 2.0, "Enter", "KC_ENT", 11, 5),
+        (12.5, 5.6, 1.0, 2.0, "Delete", "KC_DEL", 10, 5),
     ];
-    for (i, (x, y, w, h, code, qmk)) in lt.into_iter().enumerate() {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, 5, i as u8).rotated(22.0, lrx, lry));
-    }
-    for (i, (x, y, w, h, code, qmk)) in rt.into_iter().enumerate() {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, 12, i as u8).rotated(-22.0, rrx, rry));
+    for (x, y, w, h, code, qmk, mr, mc) in rt {
+        keys.push(KeyGeom::new(x, y, w, h, code, qmk, mr, mc).rotated(-22.0, rrx, rry));
     }
     keys
 }

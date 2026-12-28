@@ -219,7 +219,7 @@ impl Tester {
             Binding::MomentaryLayer(_) | Binding::LayerTap { .. } | Binding::LayerMod { .. } => {
                 self.sim_held_keys.insert(idx);
             }
-            Binding::ToggleLayer(l) | Binding::TapToggleLayer(l) => {
+            Binding::ToggleLayer(l) | Binding::TapToggleLayer(l) | Binding::StickyLayer(l) => {
                 if !self.sim_toggled_layers.remove(&l) {
                     self.sim_toggled_layers.insert(l);
                 }
@@ -1314,5 +1314,129 @@ mod tests {
         };
         let mut out = ctx.run_ui(raw.take(), |ui| tester.show(ui));
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn ergodox_shifted_symbols_space_cadet_and_osl_sim_behave_accurately() {
+        let ctx = Context::default();
+        let src = r#"
+enum layer_names { BASE, QWER, FNLR };
+const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
+[BASE] = LAYOUT_ergodox(
+        KC_ESC, KC_1, KC_2, KC_3, KC_4, KC_5, KC_GRV,
+        KC_TAB, KC_QUOT, KC_COMM, KC_DOT, KC_P, KC_Y, KC_BSLS,
+        KC_EQL, KC_A, KC_O, KC_E, KC_U, KC_I,
+        SC_LSPO, KC_SCLN, KC_Q, KC_J, KC_K, KC_X, KC_AMPR,
+        KC_WWW_BACK, KC_WWW_FORWARD, KC_LEFT_ALT, KC_UP, KC_DOWN,
+        KC_LBRC, KC_HOME, KC_INS, KC_SPC, KC_LGUI, KC_DEL,
+        OSL(FNLR), KC_6, KC_7, KC_8, KC_9, KC_0, KC_BSPC,
+        KC_PGUP, KC_F, KC_G, KC_C, KC_R, KC_L, KC_SLSH,
+        KC_D, KC_H, KC_T, KC_N, KC_S, KC_MINS,
+        KC_PGDN, KC_B, KC_M, KC_W, KC_V, KC_Z, SC_RSPC,
+        KC_LEFT, KC_RIGHT, KC_RALT, KC_MENU, TT(QWER),
+        KC_END, KC_RBRC, KC_PSCR, KC_RALT, KC_RCTL, KC_ENT
+),
+[FNLR] = LAYOUT_ergodox(
+       KC_NO, KC_F1, KC_F2, KC_F3, KC_F4, KC_F5, KC_NO,
+       KC_NO, KC_F11, KC_F12, KC_F13, KC_F14, KC_F15, KC_NO,
+       KC_NO, KC_F21, KC_F22, KC_F23, KC_F24, KC_NO,
+       KC_NO, KC_PAUSE, KC_NO, KC_LSCR, KC_NO, KC_NO, KC_NO,
+       KC_NO, TO(BASE), TO(BASE), TO(BASE), TO(BASE),
+       KC_NO, KC_NO, KC_NO, KC_NO, KC_NO, KC_NO,
+       TO(BASE), KC_F6, KC_F7, KC_F8, KC_F9, KC_F10, KC_NO,
+       KC_NO, KC_F16, KC_F17, KC_F18, KC_F19, KC_F20, KC_NO,
+       KC_NO, KC_NO, KC_NO, KC_NO, KC_NO, KC_NO,
+       KC_NO, KC_NO, KC_NO, KC_NO, KC_NO, KC_NO, KC_NO,
+       KC_NO, KC_NO, KC_NO, KC_NO, KC_NO,
+       KC_NO, KC_NO, KC_NO, KC_NO, KC_RCTL, KC_NO
+),
+[QWER] = LAYOUT_ergodox(
+        KC_ESC, KC_1, KC_2, KC_3, KC_4, KC_5, KC_GRV,
+        KC_TAB, KC_Q, KC_W, KC_E, KC_R, KC_T, KC_BSLS,
+        KC_AMPR, KC_A, KC_S, KC_D, KC_F, KC_G,
+        KC_LSFT, KC_Z, KC_X, KC_C, KC_V, KC_B, KC_QUOT,
+        KC_BSLS, KC_LCTL, KC_LGUI, KC_RALT, KC_APP,
+        KC_LBRC, KC_HOME, KC_PGUP, KC_SPC, KC_LSFT, KC_PGDN,
+        OSL(FNLR), KC_6, KC_7, KC_8, KC_9, KC_0, KC_BSPC,
+        KC_MINS, KC_Y, KC_U, KC_I, KC_O, KC_P, KC_SLSH,
+        KC_H, KC_J, KC_K, KC_L, KC_SCLN, KC_ENT,
+        KC_EQL, KC_N, KC_M, KC_COMM, KC_DOT, KC_SLSH, KC_RSFT,
+        KC_UP, KC_DOWN, KC_LEFT, KC_RIGHT, TO(BASE),
+        KC_END, KC_INS, KC_DEL, KC_RGHT, KC_ENT, KC_SPC
+)
+};
+"#;
+        let mut tester = Tester {
+            init_started: true,
+            ..Default::default()
+        };
+        tester.apply_import(&ctx, "VegaDeftwing.c", src);
+        assert_eq!(tester.doc.board.id, Some(BoardId::Ergodox));
+
+        // Unshifted Digit7 lights KC_7 (#40) and NOT KC_AMPR (#26)
+        tester.record("Digit7".into(), true);
+        assert!(
+            tester
+                .doc
+                .match_state(0, 40, &tester.down, &tester.hits)
+                .tap_held
+        );
+        assert!(
+            !tester
+                .doc
+                .match_state(0, 26, &tester.down, &tester.hits)
+                .tap_held
+        );
+        // ShiftLeft + Digit7 highlights KC_AMPR (#26)
+        tester.record("ShiftLeft".into(), true);
+        assert!(
+            tester
+                .doc
+                .match_state(0, 26, &tester.down, &tester.hits)
+                .tap_held
+        );
+        tester.stop();
+
+        // Unshifted Digit9 does not falsely highlight SC_LSPO (#20); ShiftLeft holds it; Shift+9 taps it
+        tester.record("Digit9".into(), true);
+        assert!(
+            !tester
+                .doc
+                .match_state(0, 20, &tester.down, &tester.hits)
+                .tap_held
+        );
+        tester.stop();
+        tester.record("ShiftLeft".into(), true);
+        let m_shift = tester.doc.match_state(0, 20, &tester.down, &tester.hits);
+        assert!(m_shift.hold_held && !m_shift.tap_held);
+        tester.record("Digit9".into(), true);
+        assert!(
+            tester
+                .doc
+                .match_state(0, 20, &tester.down, &tester.hits)
+                .tap_held
+        );
+        tester.stop();
+
+        // Virtual layer sim: click #38 (OSL(FNLR)) -> layer 2; click #38 (TO(BASE)) -> layer 0; click #69 (TT(QWER)) -> layer 1
+        tester.handle_test_layer_click(38);
+        assert_eq!(tester.effective_test_layer().0, 2);
+        tester.handle_test_layer_click(38);
+        assert_eq!(tester.effective_test_layer().0, 0);
+        tester.handle_test_layer_click(69);
+        assert_eq!(tester.effective_test_layer().0, 1);
+        tester.reset_sim_layers();
+        assert_eq!(tester.effective_test_layer().0, 0);
+
+        for mode in [Mode::Test, Mode::Edit] {
+            tester.mode = mode;
+            tester.selected_key = Some(38);
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1100., 800.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw.take(), |ui| tester.show(ui));
+            out.textures_delta.clear();
+        }
     }
 }
