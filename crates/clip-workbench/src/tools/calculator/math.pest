@@ -13,4 +13,4 @@ convert = { "__casette_convert" }
 tuple = { "(" ~ args ~ ")" }
 list = { "[" ~ args ~ "]" }
 args = _{ expression ~ ("," ~ expression)* }
-operator = { "**" | "^" | "*" | "/" | "+" | "-" | "==" | "=" }
+operator = { "**" | "^" | "*" | "/" | "+" | "-" | "==" | "!=" | "<=" | ">=" | "<" | ">" | "=" }

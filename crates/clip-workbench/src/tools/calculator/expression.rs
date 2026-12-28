@@ -33,6 +33,30 @@ fn normalize(input: &str) -> String {
         .replace('−', "-")
 }
 
+const GREEK_VARIABLES: &[&str] = &[
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+    "lambda", "mu", "nu", "xi", "omicron", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi",
+    "omega", "Delta", "Theta", "Lambda", "Xi", "Sigma", "Upsilon", "Phi", "Psi", "Omega",
+];
+
+pub fn is_variable(s: &str) -> bool {
+    if s.is_empty() || s.len() > 16 || !s.is_ascii() {
+        return false;
+    }
+    let prefix_len = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
+    let (base, suffix) = s.split_at(prefix_len);
+    if !suffix.is_empty() && (suffix.len() > 6 || !suffix.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    let valid_base = (base.len() == 1 && base.as_bytes()[0].is_ascii_lowercase())
+        || GREEK_VARIABLES.contains(&base);
+    valid_base
+        && !matches!(
+            s,
+            "pi" | "e" | "i" | "I" | "oo" | "infinity" | "true" | "false"
+        )
+}
+
 impl Scope {
     pub fn preview(&self, input: &str) -> Option<f64> {
         if input.len() > 192 || input.trim().is_empty() {
@@ -101,7 +125,7 @@ impl Scope {
         })
     }
 
-    fn resolve(&self, expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
+    pub(crate) fn resolve(&self, expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
         if *budget == 0 || depth > 36 {
             return Err("Expression or tape reference is too complex.".into());
         }
@@ -220,6 +244,11 @@ fn binary(items: &mut Items, min: u8) -> Result<Expr> {
     while let Some(pair) = items.peek() {
         let (op, prec) = match pair.as_str() {
             "=" | "==" => ("==", 1),
+            "!=" => ("!=", 1),
+            "<=" => ("<=", 1),
+            ">=" => (">=", 1),
+            "<" => ("<", 1),
+            ">" => (">", 1),
             "+" => ("+", 2),
             "-" => ("-", 2),
             "*" => ("*", 3),
@@ -259,9 +288,13 @@ impl Expr {
             (_, []) => name.clone(),
             ("list", _) => format!("[{}]", self.joined()),
             ("neg", [a]) => format!("(-{})", a.source()),
-            ("+" | "-" | "*" | "/" | "^" | "==", [a, b]) => {
+            ("not", [a]) => format!("not({})", a.source()),
+            ("+" | "-" | "*" | "/" | "^" | "==" | "!=" | "<" | "<=" | ">" | ">=", [a, b]) => {
                 format!("({}{}{})", a.source(), name, b.source())
             }
+            ("and" | "or", [a, b]) => format!("{name}({},{})", a.source(), b.source()),
+            ("piecewise", _) => format!("piecewise({})", self.joined()),
+            ("branch", [val, cond]) => format!("branch({},{})", val.source(), cond.source()),
             _ => format!("{}({})", name, self.joined()),
         }
     }
@@ -273,6 +306,22 @@ impl Expr {
             .join(",")
     }
     pub fn variable(&self) -> &str {
+        if self.0 == "limit"
+            && let Some(Self(eq, eq_args)) = self.1.get(1)
+            && eq == "=="
+            && let Some(v) = eq_args.first()
+        {
+            return &v.0;
+        }
+        if self.0 == "piecewise" {
+            for branch in &self.1 {
+                if let Some(cond) = branch.1.get(1)
+                    && let Some(v) = first_variable(cond)
+                {
+                    return v;
+                }
+            }
+        }
         match self.1.get(1) {
             Some(Self(name, args))
                 if matches!(
@@ -291,6 +340,13 @@ impl Expr {
             _ => "x",
         }
     }
+}
+
+fn first_variable(expr: &Expr) -> Option<&str> {
+    if expr.1.is_empty() && is_variable(&expr.0) {
+        return Some(&expr.0);
+    }
+    expr.1.iter().find_map(first_variable)
 }
 
 fn degrees(text: &str) -> String {

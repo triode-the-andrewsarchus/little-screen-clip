@@ -149,4 +149,22 @@ mod tests {
             assert!(svg(source, true, [17; 3]).is_err(), "{source}");
         }
     }
+
+    #[test]
+    fn red_highlighted_ambiguity_patterns_render_cleanly() {
+        for source in [
+            r"{\color{red}{\sin^{-1}}} x",
+            r"{\color{red}{xy}} + 1",
+            r"{\color{red}{\sin a/b}}",
+            r"{\color{red}{f(x)}} + 1",
+            r"{\color{red}{\int}} x^2",
+            r"\iint_{\color{red}{D}} x \, dx \, dy",
+            r"\oint_{\color{red}{C}} z \, dz",
+            r"1 {\color{red}{\oplus}} 2",
+        ] {
+            let rendered = super::super::render_inline(Format::Math, source, Some([220; 3]))
+                .unwrap_or_else(|e| panic!("mathra failed on '{source}': {e}"));
+            assert!(rendered.math.unwrap().valid(), "{source}");
+        }
+    }
 }

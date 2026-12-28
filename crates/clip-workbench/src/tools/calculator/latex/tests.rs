@@ -1,0 +1,193 @@
+use super::*;
+use crate::tools::calculator::check;
+
+fn compile_ok(input: &str) -> Expr {
+    compile(input, &Scope::default())
+        .unwrap_or_else(|e| panic!("Expected Ok for '{input}', got {e:?}"))
+        .expr
+}
+
+fn eval_num(input: &str) -> f64 {
+    let expr = compile_ok(input);
+    check::value(&expr, "", 0.0)
+        .unwrap_or_else(|| panic!("Expected numeric value for '{input}', AST={expr:?}"))
+}
+
+#[test]
+fn auto_detection_distinguishes_latex_from_plain_inputs() {
+    for tex in [
+        r"\frac{1}{2}",
+        r"x^{2} + 1",
+        r"a_{1} + b_{2}",
+        r"$\alpha + \beta$",
+        r"\[ \int_0^1 x\,dx \]",
+        r"\begin{cases} x & x \ge 0 \\ -x & \text{otherwise} \end{cases}",
+        r"plot \frac{\sin x}{x}",
+    ] {
+        assert!(looks_like_latex(tex), "should detect latex: {tex}");
+    }
+    for plain in [
+        "2 + 2",
+        "sin(30°)",
+        "diff sin(x^2) wrt x",
+        "det [1 2; 3 4]",
+        "x^2 + 1",
+    ] {
+        assert!(!looks_like_latex(plain), "should stay plain: {plain}");
+    }
+}
+
+#[test]
+fn greek_variables_subscripts_constants_and_degrees_parse() {
+    let e = compile_ok(r"\alpha + \beta_1 + \theta^2 - \pi");
+    assert_eq!(e.source(), "(((alpha+beta1)+(theta^2))-pi)");
+
+    let deg = eval_num(r"\sin(30^\circ)");
+    assert!((deg - 0.5).abs() < 1e-10, "{deg}");
+
+    let g = compile_ok(r"\Gamma(5)");
+    assert_eq!(g.source(), "gamma(5)");
+
+    let x_sub = compile_ok(r"x_{12} + \Omega_0");
+    assert_eq!(x_sub.source(), "(x12+Omega0)");
+}
+
+#[test]
+fn requested_mathematical_constructs_lower_cleanly() {
+    // Roots, binomial, factorial, sum, prod
+    assert!((eval_num(r"\sqrt[3]{27}") - 3.0).abs() < 1e-10);
+    assert!((eval_num(r"\binom{5}{2}") - 10.0).abs() < 1e-10);
+    assert!((eval_num(r"{5 \choose 2}") - 10.0).abs() < 1e-10);
+    assert!((eval_num(r"\sum_{i=1}^{4} i^2") - 30.0).abs() < 1e-10);
+    assert!((eval_num(r"\prod_{i=1}^{4} i") - 24.0).abs() < 1e-10);
+
+    // Limits including one-sided and infinity
+    assert_eq!(
+        compile_ok(r"\lim_{x \to 0^+} \frac{|x|}{x}").source(),
+        "limit((abs(x)/x),(x==0),+)"
+    );
+    assert_eq!(
+        compile_ok(r"\lim_{x \to 0^-} \frac{|x|}{x}").source(),
+        "limit((abs(x)/x),(x==0),-)"
+    );
+    assert_eq!(
+        compile_ok(r"\lim_{n \to \infty} \frac{1}{n}").source(),
+        "limit((1/n),(n==oo))"
+    );
+
+    // Integrals: 1D, fraction differential, iterated, iint box, iiint box, contour
+    assert_eq!(
+        compile_ok(r"\int_0^1 \frac{dx}{1+x^2}").source(),
+        "integrate((1/(1+(x^2))),x,0,1)"
+    );
+    assert_eq!(
+        compile_ok(r"\int_0^1 \int_0^2 x y \, dy \, dx").source(),
+        "integrate(integrate((x*y),y,0,2),x,0,1)"
+    );
+    assert_eq!(
+        compile_ok(r"\iint_{[0,1]\times[0,2]} (x + y) \, dx \, dy").source(),
+        "integrate(integrate((x+y),x,0,1),y,0,2)"
+    );
+    assert_eq!(
+        compile_ok(r"\iiint_{[0,1]\times[0,1]\times[0,1]} x y z \, dx \, dy \, dz").source(),
+        "integrate(integrate(integrate(((x*y)*z),x,0,1),y,0,1),z,0,1)"
+    );
+    let contour = compile_ok(r"\oint_{|z|=1} \frac{1}{z} \, dz");
+    assert_eq!(contour.0, "integrate");
+    assert_eq!(contour.1[1].0, "t");
+
+    // Piecewise with chained inequality and otherwise
+    let pw = compile_ok(
+        r"\begin{cases} 0 & x < 0 \\ x^2 & 0 \le x < 2 \\ 4 & \text{otherwise} \end{cases}",
+    );
+    assert_eq!(pw.0, "piecewise");
+    assert_eq!(check::value(&pw, "x", -1.0), Some(0.0));
+    assert_eq!(check::value(&pw, "x", 1.5), Some(2.25));
+    assert_eq!(check::value(&pw, "x", 3.0), Some(4.0));
+
+    // Sets, unions, intersections, direct sums, tensor products
+    assert_eq!(
+        compile_ok(r"\{1, 2\} \cup \{2, 3\}").source(),
+        "union(set(1,2),set(2,3))"
+    );
+    assert_eq!(
+        compile_ok(r"\bigcup_{i=1}^{3} \{i, i+1\}").source(),
+        "indexed_union(set(i,(i+1)),i,1,3)"
+    );
+    assert_eq!(
+        compile_ok(r"\bigcap_{i=1}^{2} \{i, i+1\}").source(),
+        "indexed_intersect(set(i,(i+1)),i,1,2)"
+    );
+    assert_eq!(
+        compile_ok(
+            r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \oplus \begin{pmatrix} 5 \end{pmatrix}"
+        )
+        .0,
+        "direct_sum"
+    );
+    assert_eq!(
+        compile_ok(r"\bigoplus_{i=1}^{2} \begin{pmatrix} i \end{pmatrix}").0,
+        "indexed_direct_sum"
+    );
+    assert_eq!(
+        compile_ok(r"\bigotimes_{i=1}^{2} \begin{pmatrix} i & 1 \\ 0 & i \end{pmatrix}").0,
+        "indexed_tensor_product"
+    );
+    assert_eq!(
+        compile_ok(r"\begin{vmatrix} 1 & 2 \\ 3 & 4 \end{vmatrix}").0,
+        "det"
+    );
+}
+
+#[test]
+fn ambiguous_and_underspecified_latex_produces_red_highlights_and_blocks_compile() {
+    let cases = [
+        (r"\sin^{-1} x", r"\sin^{-1}"),
+        (r"xy + 1", "xy"),
+        (r"\sin a/b", r"\sin a/b"),
+        (r"\sin x y", r"\sin x y"),
+        (r"f(x) + 1", "f(x)"),
+        (r"\int x^2", r"\int"),
+        (r"\iint_D x \, dx \, dy", "D"),
+        (r"\oint_C z \, dz", "C"),
+        (r"1 \oplus 2", r"\oplus"),
+        (r"\unknowncmd + 1", r"\unknowncmd"),
+    ];
+    for (src, expected_red) in cases {
+        let analysis = analyze(src, &Scope::default());
+        assert!(
+            !analysis.diagnostics.is_empty(),
+            "expected diagnostic for '{src}'"
+        );
+        assert!(
+            analysis.compiled.is_none(),
+            "ambiguous input '{src}' must not compile"
+        );
+        assert!(
+            analysis.display_tex.contains(r"{\color{red}{"),
+            "expected red color wrapper in '{}' for '{src}'",
+            analysis.display_tex
+        );
+        assert!(
+            analysis.display_tex.contains(expected_red),
+            "expected highlighted slice '{expected_red}' in '{}' for '{src}'",
+            analysis.display_tex
+        );
+        assert!(compile(src, &Scope::default()).is_err());
+    }
+}
+
+#[test]
+fn valid_binding_plot_and_roundtrip_resolve_work() {
+    let mut scope = Scope::default();
+    let bind_a = compile(r"\alpha = \frac{\sqrt{5}+1}{2}", &scope).unwrap();
+    assert_eq!(bind_a.binding.as_deref(), Some("alpha"));
+    scope.vars.insert("alpha".into(), bind_a.expr.source());
+
+    let use_a = compile(r"\alpha^2 - \alpha - 1", &scope).unwrap();
+    let val = check::value(&use_a.expr, "", 0.0).unwrap();
+    assert!(val.abs() < 1e-10, "golden ratio identity gave {val}");
+
+    let plot = compile(r"plot \frac{\sin x}{x}, x=-\pi..\pi", &scope).unwrap();
+    assert_eq!(plot.expr.0, "plot");
+}

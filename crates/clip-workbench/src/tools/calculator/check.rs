@@ -4,29 +4,127 @@ const X: [f64; 6] = [-1.37, -0.43, 0.23, 0.71, 1.31, 2.1];
 const H: f64 = 1e-5;
 
 pub fn value(e: &Expr, var: &str, x: f64) -> Option<f64> {
-    let child = |a| value(a, var, x);
-    let v = match e.1.as_slice() {
-        [] => match e.0.as_str() {
-            "pi" => std::f64::consts::PI,
-            "e" => std::f64::consts::E,
-            s if s == var => x,
-            s => s.parse().ok()?,
-        },
-        [a] => unary(&e.0, child(a)?)?,
-        [a, b] => {
-            let (a, b) = (child(a)?, child(b)?);
-            match e.0.as_str() {
-                "+" => a + b,
-                "-" => a - b,
-                "*" => a * b,
-                "/" => a / b,
-                "^" => a.powf(b),
-                _ => return None,
+    value_with(e, &|s| (s == var).then_some(x))
+}
+
+fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
+    let child = |a| value_with(a, env);
+    let v = match e.0.as_str() {
+        "piecewise" => {
+            for (idx, branch) in e.1.iter().enumerate() {
+                if branch.0 != "branch" || branch.1.len() != 2 {
+                    return None;
+                }
+                let cond = &branch.1[1];
+                let matches = if cond.0 == "otherwise" && cond.1.is_empty() && idx + 1 == e.1.len()
+                {
+                    true
+                } else {
+                    eval_cond(cond, env)?
+                };
+                if matches {
+                    return child(&branch.1[0]);
+                }
+            }
+            return None;
+        }
+        "binomial" if e.1.len() == 2 => {
+            let n = as_small_int(child(&e.1[0])?, 0, 170)?;
+            let k = as_small_int(child(&e.1[1])?, 0, 170)?;
+            if k > n {
+                0.0
+            } else {
+                let k = k.min(n - k);
+                let mut acc = 1.0_f64;
+                for i in 0..k {
+                    acc = acc * (n - i) as f64 / (i + 1) as f64;
+                }
+                acc
             }
         }
-        _ => return None,
+        "sum" | "product" if e.1.len() == 4 => {
+            let body = &e.1[0];
+            let loop_var = &e.1[1];
+            if !loop_var.1.is_empty() {
+                return None;
+            }
+            let lo = as_small_int(child(&e.1[2])?, -10_000, 10_000)?;
+            let hi = as_small_int(child(&e.1[3])?, -10_000, 10_000)?;
+            if hi - lo > 256 {
+                return None;
+            }
+            let is_sum = e.0 == "sum";
+            let mut acc = if is_sum { 0.0 } else { 1.0 };
+            for k in lo..=hi {
+                let v = value_with(body, &|s| {
+                    if s == loop_var.0 {
+                        Some(k as f64)
+                    } else {
+                        env(s)
+                    }
+                })?;
+                if is_sum {
+                    acc += v;
+                } else {
+                    acc *= v;
+                }
+            }
+            acc
+        }
+        _ => match e.1.as_slice() {
+            [] => match e.0.as_str() {
+                "pi" => std::f64::consts::PI,
+                "e" => std::f64::consts::E,
+                s => env(s).or_else(|| s.parse().ok())?,
+            },
+            [a] => unary(&e.0, child(a)?)?,
+            [a, b] => {
+                let (a, b) = (child(a)?, child(b)?);
+                match e.0.as_str() {
+                    "+" => a + b,
+                    "-" => a - b,
+                    "*" => a * b,
+                    "/" => a / b,
+                    "^" => a.powf(b),
+                    "log" => a.log(b),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        },
     };
     v.is_finite().then_some(v)
+}
+
+fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
+    if !v.is_finite() || (v - v.round()).abs() > 1e-10 {
+        return None;
+    }
+    let n = v.round() as i64;
+    (min..=max).contains(&n).then_some(n)
+}
+
+fn eval_cond(cond: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<bool> {
+    match (cond.0.as_str(), cond.1.as_slice()) {
+        ("true", []) => Some(true),
+        ("false", []) => Some(false),
+        ("not", [a]) => Some(!eval_cond(a, env)?),
+        ("and", [a, b]) => Some(eval_cond(a, env)? && eval_cond(b, env)?),
+        ("or", [a, b]) => Some(eval_cond(a, env)? || eval_cond(b, env)?),
+        ("<" | "<=" | ">" | ">=" | "==" | "!=", [a, b]) => {
+            let (a, b) = (value_with(a, env)?, value_with(b, env)?);
+            Some(match cond.0.as_str() {
+                "<" => a < b,
+                "<=" => a <= b,
+                ">" => a > b,
+                ">=" => a >= b,
+                "==" => (a - b).abs() <= 1e-12,
+                "!=" => (a - b).abs() > 1e-12,
+                _ => unreachable!(),
+            })
+        }
+        _ => None,
+    }
 }
 fn unary(op: &str, x: f64) -> Option<f64> {
     Some(match op {
@@ -47,6 +145,19 @@ fn unary(op: &str, x: f64) -> Option<f64> {
         "sinh" => x.sinh(),
         "cosh" => x.cosh(),
         "tanh" => x.tanh(),
+        "sign" | "sgn" => {
+            if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        }
+        "factorial" => {
+            let n = as_small_int(x, 0, 170)?;
+            (1..=n).fold(1.0_f64, |acc, k| acc * k as f64)
+        }
         _ => return None,
     })
 }
