@@ -12,10 +12,7 @@ use std::path::{Path, PathBuf};
 
 impl Storage {
     pub(in crate::system) fn has_layout(&self) -> bool {
-        !self.partitions.is_empty()
-            || self.backing.is_some()
-            || !self.dependencies.is_empty()
-            || !self.holders.is_empty()
+        !self.partitions.is_empty() || !self.dependencies.is_empty() || !self.holders.is_empty()
     }
 }
 
@@ -29,15 +26,6 @@ fn paint_layers(ui: &mut Ui, rect: Rect, storage: &Storage, colors: WorkbenchCol
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if let Some(file) = &storage.backing {
-        layers.push((
-            "Backing file",
-            file.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-        ));
-    }
     if !storage.dependencies.is_empty() {
         layers.push(("Backing devices", names(&storage.dependencies)));
     }

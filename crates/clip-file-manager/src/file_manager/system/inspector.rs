@@ -495,9 +495,13 @@ impl Inspector {
             super::buses::inspector(ui, topology, colors, |ui, node| {
                 if let Some(&index) = links.get(&(&node.label, &node.path)) {
                     presented.insert(index);
-                    if let Some(next) =
-                        relation_row(ui, &self.document.relations[index], false, palette)
-                    {
+                    if let Some(next) = relation_row(
+                        ui,
+                        &self.document,
+                        &self.document.relations[index],
+                        false,
+                        palette,
+                    ) {
                         action = Some(next);
                     }
                 } else {
@@ -560,7 +564,13 @@ impl Inspector {
         }
         for (index, relation) in remaining {
             let row = ui.push_id(("relation", index, &relation.target), |ui| {
-                relation_row(ui, relation, counts[&relation.label] > 1, palette)
+                relation_row(
+                    ui,
+                    &self.document,
+                    relation,
+                    counts[&relation.label] > 1,
+                    palette,
+                )
             });
             if row.inner.is_some() {
                 action = row.inner;
@@ -616,10 +626,17 @@ fn relation_link(
 
 fn relation_row(
     ui: &mut egui::Ui,
+    doc: &Document,
     relation: &Relation,
     repeated: bool,
     palette: &AppPalette,
 ) -> Option<RelationAction> {
+    if let Some(reason) = relation.attachment_warning(doc) {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        ui.colored_label(colors.warning, format!("{reason} · refresh to verify"));
+        details::path_label(ui, &super::super::display_path(&relation.target), true);
+        return None;
+    }
     let plain = ui.input(|i| !i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.command);
     let label = if relation.directory {
         "Browse folder"
@@ -814,6 +831,25 @@ mod tests {
         assert_eq!(fact.observed_ms, 123_000);
         assert!(fact.retained);
         assert_eq!(fact.error.as_deref(), Some("refresh failed"));
+    }
+
+    #[test]
+    fn unverified_backing_is_a_reported_path_without_an_action() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("reported-file");
+        std::fs::write(&path, "fixture").unwrap();
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.path = "/sys/devices/virtual/block/loop7".into();
+        doc.interface_directory = true;
+        doc.title = "Loop device".into();
+        let file = Relation::new("Backing file", path);
+        assert!(file.identity.is_some());
+        doc.relations = vec![file];
+        let mut harness = inspector_ui(Inspector::new(doc), 1050., WorkbenchAppearance::Light);
+        harness.run();
+        harness.get_by_label("Backing identity unavailable · refresh to verify");
+        harness.get_by_label_contains("reported-file");
+        assert!(harness.query_by_label("Reveal in folder").is_none());
     }
 
     #[test]

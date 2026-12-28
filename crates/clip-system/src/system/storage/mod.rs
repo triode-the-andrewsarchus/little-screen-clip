@@ -73,18 +73,13 @@ impl Storage {
             .map(|mount| format!("{} at {}", mount.filesystem, mount.target.display()))
             .collect::<Vec<_>>()
             .join(" · ");
-        let backing = self
-            .backing
-            .as_ref()
-            .map(|path| format!(" · {}", path.display()))
-            .unwrap_or_default();
         let partitions = match self.partitions.len() {
             0 => String::new(),
             1 => " · 1 observed partition".into(),
             count => format!(" · {count} observed partitions"),
         };
         format!(
-            "{} · {capacity}{partitions}{backing}{}",
+            "{} · {capacity}{partitions}{}",
             self.class,
             if mounted.is_empty() {
                 String::new()

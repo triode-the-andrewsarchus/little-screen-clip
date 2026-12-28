@@ -32,6 +32,11 @@ fn count(doc: &Document, coverage: &Fact, key: &str) -> Option<u64> {
 }
 
 pub(in crate::system) fn headline(doc: &Document) -> Option<String> {
+    if let Some(disk) = doc.storage.as_ref().filter(|s| loop_device(s))
+        && doc.verified_backing().is_some()
+    {
+        return Some(disk.summary());
+    }
     let source = coverage(doc)?;
     let matches = count(doc, source, MATCHES)?;
     Some(format!(
@@ -64,8 +69,28 @@ pub(in crate::system) fn strip(
     let Some(storage) = doc.storage.as_ref().filter(|s| loop_device(s)) else {
         return false;
     };
-    let mut cells = vec![("Block device", storage.name.clone(), c.text_primary)];
-    for key in ["Device number", "Disk sequence", "Read only"] {
+    let mut cells = Vec::new();
+    if let Some(link) = doc.verified_backing() {
+        let name = link
+            .backing
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        cells.push(("Backing file", name.into_owned(), c.text_primary));
+        if let Some((start, _)) = extent(doc, storage, link.sequence) {
+            cells.push(("Offset", bytes(start), c.text_primary));
+        }
+    } else if storage.backing.is_some() {
+        let reason = doc.relations.iter().find_map(|r| r.attachment_warning(doc));
+        cells.push((
+            "Loop backing",
+            reason.unwrap_or("Unverified").into(),
+            c.warning,
+        ));
+    } else {
+        cells.push(("Block device", storage.name.clone(), c.text_primary));
+    }
+    for key in ["Disk sequence", "Read only", "Device number"] {
         if let Some(fact) = doc.observed_fact(key) {
             cells.push((key, fact.display_value().to_owned(), c.text_primary));
         }
@@ -100,16 +125,27 @@ pub(in crate::system) fn file(
                     ui.strong(format!("{matches} matching attachments observed"));
                 }
             }
-            visual::measures(
+            for relation in &doc.relations {
+                let Some(link) = relation.loop_association.as_ref().filter(|a| {
+                    a.backing == doc.path && relation.attachment_warning(doc).is_none()
+                }) else {
+                    continue;
+                };
+                ui.horizontal_wrapped(|ui| {
+                    focus.link(ui, doc, &relation.target, &relation.label);
+                    ui.label(format!("Disk sequence · {}", link.sequence));
+                });
+            }
+            visual::metrics(
                 ui,
                 c,
+                focus,
                 &[
-                    ("Block entries", seen as f64, &seen.to_string()),
-                    ("Loop entries", loops as f64, &loops.to_string()),
-                    ("Backing checks", checks as f64, &checks.to_string()),
-                    ("Matches", matches as f64, &matches.to_string()),
+                    ("Block entries", &seen.to_string(), ENTRIES),
+                    ("Loop entries", &loops.to_string(), LOOPS),
+                    ("Backing checks", &checks.to_string(), CHECKS),
+                    ("Matches", &matches.to_string(), MATCHES),
                 ],
-                seen as f64,
             );
             if loops == 0 {
                 ui.label("No loop registrations were visible among the scanned entries.");
@@ -137,19 +173,6 @@ pub(in crate::system) fn file(
         });
         ui.small(format!("This scan checks file identity and disk sequence. It covers up to {MAX_ENTRIES} block entries and {MAX_MATCHES} matches. Attachments can change or be hidden in this view."));
     });
-    for relation in &doc.relations {
-        let Some(link) = relation
-            .loop_association
-            .as_ref()
-            .filter(|a| a.backing == doc.path && a.identity == doc.identity)
-        else {
-            continue;
-        };
-        ui.horizontal_wrapped(|ui| {
-            focus.link(ui, doc, &relation.target, &relation.label);
-            ui.label(format!("Disk sequence · {}", link.sequence));
-        });
-    }
     true
 }
 
@@ -193,13 +216,7 @@ pub(in crate::system) fn device(
     }
     ui.strong("Loop backing");
     if let Some(path) = &storage.backing {
-        let link = doc
-            .relations
-            .iter()
-            .find(|r| r.label == "Backing file" && r.target == *path)
-            .and_then(|r| r.loop_association.as_ref())
-            .filter(|a| a.backing == *path && a.object == storage.disk);
-        if let Some(link) = link {
+        if let Some(link) = doc.verified_backing() {
             focus.link(ui, doc, path, &path.to_string_lossy());
             if let Some((start, end)) = extent(doc, storage, link.sequence) {
                 visual::distribution(
@@ -217,11 +234,11 @@ pub(in crate::system) fn device(
                 ui.small(format!("Backing bytes {start} to {end} (exclusive). The backing file may extend further."));
             }
         } else {
-            ui.label(path.to_string_lossy());
             ui.colored_label(
                 c.warning,
-                "Attachment unverified. Refresh before following the backing link.",
+                "Attachment unverified. Refresh to check the mapping.",
             );
+            ui.label(format!("Reported backing path · {}", path.display()));
         }
     } else if storage.class == "Unattached loop device" {
         ui.label("No backing file was reported and the observed capacity is zero.");

@@ -184,15 +184,6 @@ fn comparison(doc: &Document, (name, measured, reference, query): &Pair) -> Opti
     Some(cell)
 }
 
-impl Fact {
-    pub(in crate::system) fn unsigned_value(&self) -> Option<u64> {
-        match self.semantic {
-            Some(Value::Integer(number)) => u64::try_from(number).ok(),
-            _ => None,
-        }
-    }
-}
-
 impl Document {
     pub(in crate::system) fn comparison_pair(
         &self,

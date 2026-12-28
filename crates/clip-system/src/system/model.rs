@@ -170,6 +170,13 @@ pub struct Fact {
     generation_pending: bool,
 }
 impl Fact {
+    pub(in crate::system) fn unsigned_value(&self) -> Option<u64> {
+        match self.semantic {
+            Some(Value::Integer(number)) => u64::try_from(number).ok(),
+            _ => None,
+        }
+    }
+
     /// Preserve source provenance, including unknown generations from older snapshots.
     pub(super) fn inherit_observation(&mut self, source: &Self) {
         self.observed_ms = source.observed_ms;

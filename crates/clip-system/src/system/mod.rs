@@ -282,7 +282,14 @@ impl Document {
             return Some(data.summary.clone());
         }
         if let Some(storage) = &self.storage {
-            return Some(storage.summary());
+            let summary = storage.summary();
+            return Some(match &storage.backing {
+                None => summary,
+                Some(file) if self.verified_backing().is_some() => {
+                    format!("{summary} · {}", file.display())
+                }
+                Some(_) => format!("Attachment unverified · {summary}"),
+            });
         }
         if let Some(cpu) = &self.cpu {
             return Some(cpu.summary.clone());
