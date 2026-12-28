@@ -31,24 +31,6 @@ impl Draft {
     }
 }
 
-pub(super) fn text_field(
-    ui: &mut Ui,
-    draft: &mut String,
-    hint: &str,
-    focus: &mut bool,
-    width: f32,
-) -> bool {
-    let mut field = egui::TextEdit::singleline(draft)
-        .hint_text(hint)
-        .desired_width(width)
-        .char_limit(4096)
-        .show(ui);
-    if std::mem::take(focus) {
-        clip_ui::ui_ext::focus_text(ui.ctx(), &mut field, draft.chars().count());
-    }
-    field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-}
-
 impl Timing {
     pub(super) fn inspector(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<Edit> {
         ui.horizontal_wrapped(|ui| {
@@ -93,6 +75,7 @@ impl Timing {
                 "Signal name",
                 &mut self.focus_text,
                 142.,
+                4096,
             );
             let changed = self.draft.name != lane.name;
             if action(ui, p, "Rename", changed) || changed && enter {
@@ -223,6 +206,7 @@ impl Timing {
                     "Bus label",
                     &mut self.focus_text,
                     142.,
+                    4096,
                 );
                 let changed = sample.label.as_deref().unwrap_or("") != self.draft.data;
                 if action(ui, p, "Apply", changed) || changed && enter {
@@ -312,7 +296,14 @@ impl Timing {
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Marker");
-            let enter = text_field(ui, &mut self.draft.marker, "ID", &mut self.focus_text, 40.);
+            let enter = text_field(
+                ui,
+                &mut self.draft.marker,
+                "ID",
+                &mut self.focus_text,
+                40.,
+                4096,
+            );
             let id = self.draft.marker.as_bytes();
             let valid = id.len() == 1 && id[0].is_ascii_alphanumeric() && Some(id[0]) != old;
             if action(ui, p, if old.is_some() { "Rename" } else { "Add" }, valid) || valid && enter
@@ -358,6 +349,7 @@ impl Timing {
                 "Link label",
                 &mut self.focus_text,
                 164.,
+                4096,
             );
             let changed = edge.label != self.draft.label || edge.shape != self.draft.shape;
             if action(ui, p, "Apply", changed) || changed && enter {

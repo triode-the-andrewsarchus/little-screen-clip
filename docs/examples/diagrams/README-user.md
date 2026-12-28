@@ -86,6 +86,15 @@ Incomplete or failed inferred renders stay readable text on the little screen.
 Use Copy source to publish edits, or Save As to create a new file in an existing
 directory. Original clipboard bytes are retained until explicitly edited.
 
+## Mermaid layouts
+
+- Connect services by their side ports in [Service topology](services.mermaid).
+  The [topology guide](../../diagrams/mermaid-topology-user.md) covers routing and groups.
+- Move [blocks](blocks.mermaid) and change their spans with the
+  [block grid editor](../../diagrams/mermaid-blocks-user.md).
+- Trace [energy flows](energy.mermaid), edit a quantity and check the balance
+  in the [Sankey editor](../../diagrams/mermaid-sankey-user.md).
+
 ## Branch history
 
 Use [Release branches](changes.mermaid) to try a merge or a cherry-pick

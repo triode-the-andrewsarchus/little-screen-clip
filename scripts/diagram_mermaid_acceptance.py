@@ -67,6 +67,14 @@ def replace_field(session, x, y, text):
     private.run_checked(["wtype", "-d", "26", text, "-s", "180"], env=session.env)
 
 
+def start_example(session, shot, name):
+    """Choose a starter by name, independent of card order and window size."""
+    session.observe(shot, ["New Mermaid"], timeout_seconds=45)
+    session.key("f", "ctrl")
+    private.run_checked(["wtype", "-d", "26", name, "-s", "180"], env=session.env)
+    session.key("Return")
+
+
 def save_exact(session, path, expected, reason):
     session.key("s", "ctrl")
     wait_for(lambda: path.read_bytes() == expected, reason)
@@ -176,12 +184,22 @@ def exercise(session, root):
     assert path.read_bytes() == SOURCE
     assert (root / "b-sequence.mermaid").read_bytes() == SEQUENCE
 
+    session.click(1120, 71)
+    blank = root / "c-empty.mermaid"
+    open_fixture(session, blank.name, "21")
+    start_example(session, "22-examples", "Flowchart")
+    save_exact(session, blank, SOURCE, "keyboard selection starts a flowchart")
+    canvas_observation(session, "23-created", ["Prepare", "Publish"])
+    undo_exact(session, blank, b"", "Undo restores the original empty draft")
+    session.observe("24-examples", ["New Mermaid", "Flowchart", "Journey"])
+
 
 def main():
     args = application_arguments(__doc__, Path("target/debug/clip-file-manager"))
     output, root = media_fixture_directory(args)
     (root / "a-flowchart.mermaid").write_bytes(SOURCE)
     (root / "b-sequence.mermaid").write_bytes(SEQUENCE)
+    (root / "c-empty.mermaid").write_bytes(b"")
     return run_application_acceptance(args, output, root, exercise,
                                       "native Mermaid flowchart canvas and sequence timeline")
 

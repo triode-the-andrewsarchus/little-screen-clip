@@ -257,8 +257,7 @@ impl History {
         p: &AppPalette,
         view: &mut View,
     ) -> Option<String> {
-        let size = vec2(ui.available_width(), drawing::height(ui, view));
-        let (r, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let (r, response) = drawing::canvas(ui, view);
         let world = Rect::from_min_size(
             Pos2::ZERO,
             vec2(self.width(), self.lanes.len() as f32 * ROW),

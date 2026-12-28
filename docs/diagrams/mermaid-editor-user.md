@@ -1,10 +1,25 @@
 # Edit Mermaid diagrams
 
-Open a `.mermaid` file in **Diagram**. Choose an example in an empty draft to try a different diagram type. **Source** shows the text beside the diagram.
+Open a `.mermaid` file in **Diagram**. In an empty draft, hover or Tab
+through the examples to preview them. Click a card to try it, or press
+Ctrl+F, type part of its name and press Enter. **Source** shows the text
+beside the diagram. **Edit text** gives the source the full window.
 
 In charts, Gantt schedules, journeys and timelines, click the diagram
 title to change it or choose **+ Title** to add one. Use Source for
 titles set in front matter or embedded in a declaration.
+
+## Services, blocks and flows
+
+- Use [Service topology](mermaid-topology-user.md) for servers, stores,
+  groups and junctions. Connect two side ports and check the rendered map
+  for overlaps. Try [Services](../examples/diagrams/services.mermaid).
+- Use [Block diagram](mermaid-blocks-user.md) to position objects on a grid.
+  Change how many columns a block occupies or nest a group. Try
+  [Blocks](../examples/diagrams/blocks.mermaid).
+- Use [Energy flows](mermaid-sankey-user.md) to compare incoming and
+  outgoing amounts. Drag a ribbon to change its width or move its endpoint
+  to another node. Try [Energy](../examples/diagrams/energy.mermaid).
 
 ## Branches and commits
 

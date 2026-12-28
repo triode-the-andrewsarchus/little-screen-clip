@@ -85,7 +85,18 @@ impl Pixels {
                 geometry = match format {
                     Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
                     Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
-                    Format::Mermaid => Some(Geometry::from_tree(tree, "graph-0-clip-mermaid-")),
+                    Format::Mermaid => Some(Geometry::with_part_bounds(
+                        tree,
+                        "graph-0-clip-mermaid-",
+                        |group| {
+                            // Merman draws a service title before the icon. A long
+                            // caption must not count as overlapping equipment.
+                            if !group.id().starts_with("graph-0-architecture-service-") {
+                                return None;
+                            }
+                            group.children().last()?.abs_bounding_box()
+                        },
+                    )),
                     Format::Lini => Some(Geometry::with_traces(
                         tree,
                         clip_diagrams::diagram::lini::PREFIX,
@@ -731,6 +742,25 @@ mod tests {
             );
             assert!(pixels.warnings.is_empty());
         }
+    }
+
+    #[test]
+    fn architecture_geometry_tracks_icons_independently_of_their_caption() {
+        let rendered=clip_diagrams::diagram::render_fixture(
+            Format::Mermaid,
+            "architecture-beta\n    service api(server)[A long title on a short icon]\n    service db(database)[Storage]\n    api:R --> L:db\n",
+            None,
+        ).unwrap();
+        let pixels = Pixels::from_rendered(rendered, Format::Mermaid).unwrap();
+        let groups = &pixels.geometry().unwrap().groups;
+        let api = groups["graph-0-architecture-service-api"];
+        let db = groups["graph-0-architecture-service-db"];
+        assert!(api.is_positive() && db.is_positive());
+        assert!(
+            (api.aspect_ratio() - 1.).abs() < 0.2,
+            "icon bounds include the label: {api:?}"
+        );
+        assert!(!api.intersects(db));
     }
 
     #[test]

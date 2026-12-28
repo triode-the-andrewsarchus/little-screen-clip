@@ -1,35 +1,39 @@
-# Native Mermaid flowchart editing
+# Mermaid editing
 
-Edits patch parser-proven original byte ranges, then reparse and verify the
-semantic change before publication. Comments, styles, front matter, unknown
-syntax and exact undo bytes remain owned by the shared text session. The same
-accepted-edit ordering governs Save, Undo and closing. Canvas selection uses
-actual semantic IDs in outlined SVG geometry, not guessed ordinal IDs.
+The shared diagram header reader skips front matter, comments and complete
+directives while keeping byte offsets in the original draft. Clipboard
+recognition and ambiguous `.mmd` paths require a distinctive header.
+Explicit `.mermaid` files also accept an empty draft or unfinished source.
+The [editor catalog](diagram-editors-dev.md) covers dispatch, background
+jobs, guarded saves, the example picker and undo.
 
-Core diagram tests (66), studio editor tests (33), preview revision tests (4),
-syntax registration, both application workers and strict all-target Clippy pass.
-The private native acceptance script exercises selection, edits, connections,
-exact Undo/Save and unsupported-family source editing; actual light/dark GUI
-execution remains pending at this checkpoint.
+## Flowchart geometry and edits
 
-## Native review follow-up
+The editor patches the parser's original byte ranges, then reparses and
+checks the semantic change before publishing a draft. This keeps comments,
+styles, metadata and other unrelated content intact. It resolves picks
+against the exact semantic IDs on the current outlined SVG. If masks or
+filters require raster painting, the bounded outlined tree still supplies
+selection geometry. A pending Fit waits for a fresh frame. A picture from
+an earlier revision cannot accept edits.
 
-- [x] Retain semantic hit geometry when canonical masks/filters require raster
-  painting. The first actual styled-flowchart review exposed missing selection;
-  geometry now comes from the existing bounded outlined tree independently of
-  native paint support. Canonical effects remain visible. Three shared SVG tests
-  and four studio preview tests pass, including masked hit-bound regressions.
-- [x] Repeat the actual light/dark editor scenario after rebuilding this fix.
-  Both native reports pass: `/tmp/little-clip-mermaid-dark-20261113-07/report.json`
-  and `/tmp/little-clip-mermaid-light-20261113-06/report.json`, including real
-  node/edge interaction and exact Undo/Save.
-- [x] Keep an explicit Fit request pending while previous-source geometry is
-  still displayed. The existing camera flag is consumed only by a fresh frame;
-  a stale-to-fresh egui regression passes in the shared editor suite.
-- [x] Repeat one-shot Fit in both rebuilt native themes: dark `final01` and
-  light `final02` under `/tmp/little-clip-mermaid-*-20261113-*/report.json` pass
-  all18 scenario screenshots without retrying Fit.
+## Structured diagrams
 
-The freshness condition raises the existing canvas CCN from 15 to 16. It is the
-required stale/current-source distinction, without a new state owner or
-metric-only helper.
+See [Git history](mermaid-history-dev.md),
+[block layouts](mermaid-blocks-dev.md),
+[service topologies](mermaid-topology-dev.md) and
+[Sankey flows](mermaid-sankey-dev.md) for their models and gestures.
+Changing a structural drawing sends the proposed revision through its
+parser and a native render before installing either the draft or the
+geometry. Source edits remain available for unsupported statements.
+
+The renderer recognizes an `architecture-beta` declaration using the same
+header reader. The iterative service layout needs more work than the
+constrained default even on a seven-service chain, so that family has a
+one-million-unit layout work limit. All other limits and deadlines still
+apply. The preview records icon bounds separately from the service caption
+to distinguish overlapping services from labels that extend past a tile.
+
+Run `scripts/diagram_mermaid_acceptance.py` in both appearances to exercise
+real node selection, labels, links, sequence messages, source edits and the
+blank-file picker. Its save and undo checks compare complete fixture bytes.

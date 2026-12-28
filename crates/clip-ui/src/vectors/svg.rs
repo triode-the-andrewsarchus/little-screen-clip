@@ -78,23 +78,42 @@ impl Geometry {
     /// coordinate system used by [`Scene::paint`]. Geometry remains available
     /// when canonical SVG effects require the caller's raster paint fallback.
     pub fn from_tree(tree: &usvg::Tree, prefix: &str) -> Self {
-        Self::collect(tree, prefix, None)
+        Self::collect(tree, prefix, None, |_| None)
     }
     /// Also retain limited stroke geometry for the requested subset of groups.
     pub fn with_traces(tree: &usvg::Tree, prefix: &str, traced: &str) -> Self {
-        Self::collect(tree, prefix, Some(traced))
+        Self::collect(tree, prefix, Some(traced), |_| None)
     }
-    fn collect(tree: &usvg::Tree, prefix: &str, traced: Option<&str>) -> Self {
+    /// Include extra groups whose visible handle occupies only part of
+    /// the group. Return absolute bounds in SVG coordinates or skip a group.
+    pub fn with_part_bounds(
+        tree: &usvg::Tree,
+        prefix: &str,
+        extra: impl Fn(&usvg::Group) -> Option<usvg::Rect>,
+    ) -> Self {
+        Self::collect(tree, prefix, None, extra)
+    }
+
+    fn collect(
+        tree: &usvg::Tree,
+        prefix: &str,
+        traced: Option<&str>,
+        extra: impl Fn(&usvg::Group) -> Option<usvg::Rect>,
+    ) -> Self {
         let mut groups = HashMap::new();
         let mut traces = HashMap::new();
         let mut remaining = 65_536;
         let mut pending = vec![tree.root()];
         while let Some(group) = pending.pop() {
-            if !group.id().is_empty()
-                && group.id().starts_with(prefix)
-                && let Some(bounds) = group
+            let bounds = if group.id().starts_with(prefix) {
+                group
                     .abs_bounding_box()
                     .or_else(|| group.abs_stroke_bounding_box())
+            } else {
+                extra(group)
+            };
+            if !group.id().is_empty()
+                && let Some(bounds) = bounds
             {
                 if remaining > 0
                     && traced.is_some_and(|p| group.id().starts_with(p))

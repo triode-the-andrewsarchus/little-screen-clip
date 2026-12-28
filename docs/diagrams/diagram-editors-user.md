@@ -11,6 +11,12 @@ open an empty file with an explicit suffix such as `.mermaid`, `.gv`,
 `.vl.json` or `.packetdiag` and choose a starting example. This changes the
 draft. Use **Save As** to make a separate copy.
 
+When several examples are available, hover a card or focus it with Tab to
+preview it. On a narrow window, the cards fill the available space. Click
+one to start. You can also press Ctrl+F, type part of an example name and
+press Enter for the first match. One **Undo** restores the empty file and
+the full set of examples. Choose **Edit text** to write your own first line.
+
 **Source** shows the highlighted draft beside the drawing. **Edit text** uses
 the full editor. Switch back to the graphical tools after editing. The
 renderer runs locally and can keep the previous picture visible while it
@@ -36,7 +42,7 @@ C4 is an option inside PlantUML. The local catalog also includes draw.io.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |

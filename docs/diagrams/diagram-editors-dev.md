@@ -5,6 +5,20 @@ Files and Workbench share the same `clip-studios` text session. Each tool
 produces an in-memory draft. Disk identity, conflict checks, deferred saves
 and undo remain with the session.
 
+## Empty files
+
+An explicit diagram format and a whitespace-only draft enable the starter
+picker in Diagram mode. The original bytes stay in the session until a
+choice is made. The picker yields to an active source editor so selecting
+all and retyping a document cannot cause a mode change. Cards use small
+local illustrations, with the shared harness thumbnails for connectors.
+The highlighted example alone uses the session's cancellable native preview.
+The picker hides obsolete frames, releases the preview on narrow screens
+with multiple cards and reuses the selected preview when opening a drawing.
+A choice clears incompatible editor state and goes through the usual
+graphical undo path. Starter tests parse the examples with their owning
+adapters and check the native preview of each exact source.
+
 ## Source ownership
 
 The design view indexes one immutable revision on the bounded background
@@ -15,9 +29,11 @@ image handling independently. Mermaid flowcharts, Lini, TikZ and Pikchr use curr
 rendered geometry for picking. A stale picture never supplies node coordinates for an
 edit.
 
-The [Git history](mermaid-history-dev.md), [PlantUML activity](plantuml-activity-dev.md)
-and [WaveDrom](wavedrom-editing-dev.md) tools validate a proposed revision
-through the native renderer. The background validation task uses the
+Mermaid drawing surfaces, including [Git history](mermaid-history-dev.md),
+[service topology](mermaid-topology-dev.md), [block diagrams](mermaid-blocks-dev.md)
+and [Sankey flows](mermaid-sankey-dev.md), check each proposed revision
+through the native renderer. [PlantUML activity](plantuml-activity-dev.md)
+and [WaveDrom](wavedrom-editing-dev.md) use the same workflow. The background validation task uses the
 same ten-second budget as a preview. A full queue can retry admission for
 four seconds. The outer timeout covers the entire proposal, including
 admission, and a late result cannot publish over a newer draft. The session
@@ -280,7 +296,14 @@ and Undo on owned fixture copies.
 
 - `scripts/diagram_mermaid_acceptance.py` exercises flowchart labels,
   node creation, connections by click and drag, and sequence editing across
-  source and timeline views.
+  source and timeline views. It also starts a diagram by keyboard, saves
+  it, then restores the exact empty file.
+- `scripts/diagram_topology_acceptance.py` checks ports, junctions,
+  boundaries and resolving collisions on the native service drawing.
+- `scripts/diagram_block_grid_acceptance.py` covers moving blocks,
+  wrapping groups, editing spans and splitting a connection.
+- `scripts/diagram_sankey_acceptance.py` checks flow thickness, balances,
+  rewiring, search and cancellation.
 - `scripts/diagram_history_acceptance.py` checks branch gestures, merge parents
   and the jump to the original statement.
 - `scripts/diagram_activity_acceptance.py` checks nested paths, decisions,

@@ -20,6 +20,9 @@ pub(super) fn drag_arrow(paint: &egui::Painter, from: egui::Pos2, to: egui::Pos2
 }
 
 pub(super) trait Surface: Send {
+    /// Called on a checked proposal and when displaying a fresh native
+    /// frame. Cache any diagnostics with this revision's parsed surface.
+    fn rendered(&mut self, _geometry: Option<&clip_ui::vectors::svg::Geometry>) {}
     fn cancel(&mut self);
     fn selected(&self) -> Option<Pick>;
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String>;
@@ -40,6 +43,18 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
     };
     match f {
         Format::Mermaid => match mermaid_family(s) {
+            "architecture-beta" => Some(Kind {
+                title: "Service topology",
+                parse: topology::parse,
+            }),
+            "block-beta" | "block" => Some(Kind {
+                title: "Block diagram",
+                parse: block_grid::parse,
+            }),
+            "sankey" | "sankey-beta" => Some(Kind {
+                title: "Sankey flows",
+                parse: sankey::parse,
+            }),
             "gitGraph" | "gitGraph:" => Some(Kind {
                 title: "Git history",
                 parse: history::parse,
@@ -69,7 +84,7 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
                 parse: schedule::parse,
             }),
             "stateDiagram" | "stateDiagram-v2" => Some(states),
-            _ => None,
+            _ => architecture::kind(f, s),
         },
         Format::Wavedrom => Some(Kind {
             title: "Wave editor",
@@ -118,6 +133,35 @@ pub(super) fn scroll_edges(ui: &Ui, response: &egui::Response) {
 
 pub(super) fn height(ui: &Ui, view: &View) -> f32 {
     (ui.available_height() - if view.docked { 32. } else { 156. }).max(116.)
+}
+
+/// Editing a selected canvas item stays anchored to its screen bounds.
+/// Clicking controls inside the form should leave the editor open.
+pub(super) fn edit_popup<'a>(ui: &Ui, anchor: Rect, open: &'a mut bool) -> egui::Popup<'a> {
+    egui::Popup::new(
+        ui.scope_id().with("diagram_edit"),
+        ui.ctx().clone(),
+        anchor,
+        ui.layer_id(),
+    )
+    .open_bool(open)
+    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+}
+
+/// Reserve the work area above the shared controls. Response coordinates
+/// and the visible drawing always use the same rectangle.
+pub(super) fn canvas(ui: &mut Ui, view: &View) -> (Rect, egui::Response) {
+    // The narrow dock can wrap the interaction hint below the board.
+    let extra = if view.docked && ui.available_width() < 660. {
+        16.
+    } else {
+        0.
+    };
+    let size = vec2(
+        ui.available_width().max(1.),
+        (height(ui, view) - extra).max(100.),
+    );
+    ui.allocate_exact_size(size, Sense::click_and_drag())
 }
 
 pub(super) struct Inspector<'a> {

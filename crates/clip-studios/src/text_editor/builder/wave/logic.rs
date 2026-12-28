@@ -252,7 +252,7 @@ impl Editor {
             if node.role == Role::Gate {
                 gate_choices(ui, &mut self.name);
             } else {
-                enter = panel::text_field(ui, &mut self.name, "Signal name", &mut false, 146.);
+                enter = text_field(ui, &mut self.name, "Signal name", &mut false, 146., 4096);
             }
             let valid = self.name != node.name && !self.name.trim().is_empty();
             let label = if node.role == Role::Gate {

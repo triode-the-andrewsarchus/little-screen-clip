@@ -25,6 +25,25 @@ pub fn opened_url(output: &egui::PlatformOutput) -> Option<&egui::OpenUrl> {
         })
 }
 
+/// Simulates a complete keystroke, including modifier changes and release.
+pub fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
+    let event = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    egui::RawInput {
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            event(true),
+            event(false),
+        ],
+        ..Default::default()
+    }
+}
+
 /// Simulates a wheel gesture expressed in logical points.
 pub fn scroll(delta: egui::Vec2) -> egui::Event {
     egui::Event::MouseWheel {

@@ -1,16 +1,8 @@
 use super::*;
 use ButtonRole::{Destructive, Secondary};
 
-fn entry(ui: &mut Ui, draft: &mut String, hint: &str, focus: bool) -> bool {
-    let mut text = egui::TextEdit::singleline(draft)
-        .hint_text(hint)
-        .char_limit(180)
-        .desired_width(ui.available_width())
-        .show(ui);
-    if focus {
-        clip_ui::ui_ext::focus_text(ui.ctx(), &mut text, draft.chars().count());
-    }
-    text.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+fn entry(ui: &mut Ui, draft: &mut String, hint: &str, mut focus: bool) -> bool {
+    text_field(ui, draft, hint, &mut focus, ui.available_width(), 180)
 }
 
 fn initial_actions(
@@ -61,15 +53,7 @@ impl Activity {
         }?;
         let anchor = view.scene(ui, r, p).rect(rect);
         let mut open = true;
-        let popup = egui::Popup::new(
-            ui.scope_id().with("activity_form"),
-            ui.ctx().clone(),
-            anchor,
-            ui.layer_id(),
-        )
-        .open_bool(&mut open)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
+        let popup = drawing::edit_popup(ui, anchor, &mut open).show(|ui| {
             ui.set_width(255.);
             let focus = std::mem::take(&mut self.tools.fresh);
             match form {

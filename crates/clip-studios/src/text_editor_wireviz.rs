@@ -255,6 +255,11 @@ impl WireEditor {
         self.start_edit();
     }
 
+    pub(crate) fn start_design(&mut self) {
+        self.designer.active = true;
+        self.drag = None;
+    }
+
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
         ui.horizontal_wrapped(|ui| {
             if self.designer.active {
@@ -299,8 +304,7 @@ impl WireEditor {
                 )
                 .clicked()
             {
-                self.designer.active = true;
-                self.drag = None;
+                self.start_design();
             }
             ui.small("Select to trace · drag pin to core · middle-drag to pan");
         });

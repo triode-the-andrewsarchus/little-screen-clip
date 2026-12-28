@@ -155,7 +155,7 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 ui.label(label);
                 if editable {
-                    submit |= panel::text_field(ui, text, label, &mut self.focus_name, 162.);
+                    submit |= text_field(ui, text, label, &mut self.focus_name, 162., 4096);
                 } else {
                     ui.weak(short(text, 20))
                         .on_hover_text("Formatted value. Edit in Source.");

@@ -15,6 +15,9 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Mermaid, "Kanban", example!("sprint.mermaid")),
     (Mermaid, "Journey", example!("review.mermaid")),
     (Mermaid, "Timeline", example!("release.mermaid")),
+    (Mermaid, "Service topology", example!("services.mermaid")),
+    (Mermaid, "Block diagram", example!("blocks.mermaid")),
+    (Mermaid, "Energy flows", example!("energy.mermaid")),
     (Mermaid, "Git history", example!("changes.mermaid")),
     (Mermaid, "Gantt", example!("build.mermaid")),
     (Mermaid, "States", example!("recorder.mermaid")),
@@ -87,31 +90,48 @@ const STARTERS: &[(Format, &str, &str)] = &[
     ),
     (Wavedrom, "Logic gates", example!("read-enable.wavejson")),
     (Wireviz, "Microphone", example!("mic.wireviz")),
+    (Wireviz, "TRS insert", example!("insert.wireviz")),
+    (Wireviz, "Sensor loom", example!("sensors.wireviz")),
+    (Wireviz, "Peripheral power", example!("power.wireviz")),
 ];
 
-pub(in crate::text_editor) fn choose(ui: &mut Ui, f: Format, p: &AppPalette) -> Option<String> {
-    let mut draft = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Start from an example");
-        for &(_, name, s) in STARTERS.iter().filter(|&&(format, _, _)| format == f) {
-            if action(ui, p, name, true) {
-                draft = Some(s.to_owned());
-            }
-        }
-    });
-    draft
+mod gallery;
+pub(in crate::text_editor) use gallery::Gallery;
+
+pub(in crate::text_editor) fn available(format: Format) -> bool {
+    STARTERS.iter().any(|&(f, _, _)| f == format)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn picker_previews_render_the_exact_starter_sources() {
+        for &(f, name, s) in STARTERS {
+            let preview = clip_diagrams::diagram::render_fixture(f, s, None)
+                .unwrap_or_else(|err| panic!("{} {name}: {err}", f.name()));
+            assert!(preview.width > 0 && preview.height > 0, "{name}");
+        }
+    }
+
+    #[test]
     fn every_starter_has_a_matching_design_surface() {
-        for &(f, _, s) in STARTERS {
+        for &(f, name, s) in STARTERS {
+            assert_eq!(
+                STARTERS
+                    .iter()
+                    .filter(|(other, n, _)| *other == f && *n == name)
+                    .count(),
+                1,
+                "ambiguous keyboard choice: {name}"
+            );
             if title(f, s).is_some() {
                 Design::parse(f, s).unwrap_or_else(|err| panic!("{}: {err}", f.name()));
             } else {
-                assert!(matches!(f, Mermaid | Wireviz | Excalidraw));
+                assert!(
+                    matches!(f, Wireviz | Excalidraw) || (f == Mermaid && name == "Flowchart"),
+                    "{name}"
+                );
             }
         }
     }

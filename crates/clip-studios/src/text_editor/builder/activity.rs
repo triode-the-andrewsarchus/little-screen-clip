@@ -295,8 +295,7 @@ impl Surface for Activity {
             self.tools.reveal = view.manual;
         }
         self.toolbar(ui, p, view);
-        let size = vec2(ui.available_width(), drawing::height(ui, view));
-        let (_, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let (_, response) = drawing::canvas(ui, view);
         let change = self.canvas(ui, s, p, view, response);
         if let Some(error) = self.tools.problem {
             ui.colored_label(ui.visuals().warn_fg_color, error);

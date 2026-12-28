@@ -54,7 +54,7 @@ impl Proposal {
 
 impl Design {
     fn checked_image(
-        &self,
+        &mut self,
         format: Format,
         source: &str,
         cancelled: &std::sync::atomic::AtomicBool,
@@ -63,8 +63,10 @@ impl Design {
             return Ok(None);
         }
         let pixels = Pixels::render(format, source, None, cancelled)?;
-        if let Self::Ports(ports) = self {
-            ports.verify(pixels.geometry())?;
+        match self {
+            Self::Ports(ports) => ports.verify(pixels.geometry())?,
+            Self::Drawing(drawing) => drawing.rendered(pixels.geometry()),
+            _ => (),
         }
         Ok(Some(pixels))
     }
@@ -84,8 +86,9 @@ impl Design {
                 | Format::Blockdiag
         ) || matches!(self,Self::Graph(g) if g.sequence)
             || (format == Format::Plantuml && activity::matches(source))
-            || (format == Format::Mermaid
-                && matches!(mermaid_family(source), "gitGraph" | "gitGraph:"))
+            // Every structural Mermaid surface parses the proposed document.
+            // Confirm the same revision also renders before committing it.
+            || (format == Format::Mermaid && matches!(self, Self::Drawing(_)))
     }
     pub(super) fn index(format: Format, source: Arc<str>) -> IndexTask {
         Task::start(

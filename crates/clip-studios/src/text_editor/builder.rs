@@ -11,6 +11,7 @@ use std::{ops::Range, sync::Arc, time::Duration};
 mod activity;
 mod architecture;
 mod ascii;
+mod block_grid;
 mod blocks;
 mod canvas;
 mod chart;
@@ -26,11 +27,13 @@ mod pie;
 mod pikchr;
 mod ports;
 mod quadrant;
+mod sankey;
 mod schedule;
 mod schema;
 mod slots;
 pub(super) mod starters;
 mod storyboard;
+mod topology;
 mod validation;
 mod wave;
 mod xy;
@@ -215,6 +218,9 @@ impl Builder {
             };
             let draft = match design {
                 Design::Drawing(data) => {
+                    if let Some(frame) = frame.filter(|f| f.fresh) {
+                        data.rendered(frame.geometry.as_deref());
+                    }
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         data.cancel();
                     }
@@ -383,7 +389,11 @@ impl Builder {
         {
             preview.accepted(ui.ctx(), format, source, pixels);
         }
-        if self.native(format) {
+        let inspect_services = !self.source
+            && !self.full
+            && format == Format::Mermaid
+            && mermaid_family(source) == "architecture-beta";
+        if self.native(format) || inspect_services {
             preview.native_frame(ui, format, source)
         } else {
             None
@@ -581,6 +591,25 @@ fn plain(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_alphanumeric() || " _.-?!/".contains(c))
+}
+
+fn text_field(
+    ui: &mut Ui,
+    draft: &mut String,
+    hint: &str,
+    focus: &mut bool,
+    width: f32,
+    limit: usize,
+) -> bool {
+    let mut field = egui::TextEdit::singleline(draft)
+        .hint_text(hint)
+        .desired_width(width)
+        .char_limit(limit)
+        .show(ui);
+    if std::mem::take(focus) {
+        clip_ui::ui_ext::focus_text(ui.ctx(), &mut field, draft.chars().count());
+    }
+    field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
