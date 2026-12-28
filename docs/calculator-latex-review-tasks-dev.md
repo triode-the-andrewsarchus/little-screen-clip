@@ -67,7 +67,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 18 — Replace hardcoded `444.` px toolbar width subtraction**
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Measure or dynamically reserve the toolbar button strip width instead of hardcoding `444.` px while preserving left-to-right Tab order.
 
-- [ ] **Task 19 — Fix plot wheel scroll hijacking and offload heavy plot resampling**
+- [x] **Task 19 — Fix plot wheel scroll hijacking and offload heavy plot resampling**
   - [crates/clip-workbench/src/tools/calculator/plot/scale.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/scale.rs): Require a modifier key or click-to-focus before hijacking mouse-wheel scrolling from the tape `ScrollArea`.
   - [crates/clip-workbench/src/tools/calculator/plot.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot.rs) and [crates/clip-workbench/src/tools/calculator/plot/measure.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/measure.rs): Bound or offload expensive resampling and Simpson integration when plotting complex expressions like `\sum`/`\prod`.
 

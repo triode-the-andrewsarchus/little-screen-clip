@@ -77,7 +77,7 @@ impl Graph {
                 c.area = None;
                 c.bound = bind(&c.expr, &c.variable, &mut c.params);
             }
-            self.sample(self.range);
+            self.request_sample(ui.ctx(), self.range, true);
         }
     }
     pub(super) fn measurements(
@@ -150,7 +150,12 @@ impl Graph {
 }
 fn area(c: &Curve, a: f64, b: f64) -> Option<f64> {
     let f = |x| c.value(x);
-    let coarse = super::super::check::simpson(f, a, b, 128)?;
-    let fine = super::super::check::simpson(f, a, b, 512)?;
+    let (coarse_n, fine_n) = if super::has_loop_op(&c.bound) {
+        (32, 128)
+    } else {
+        (128, 512)
+    };
+    let coarse = super::super::check::simpson(f, a, b, coarse_n)?;
+    let fine = super::super::check::simpson(f, a, b, fine_n)?;
     ((coarse - fine).abs() < 1e-6 * (1. + fine.abs())).then_some(fine)
 }
