@@ -411,9 +411,22 @@ impl DrawingEditor {
             if response.dragged_by(egui::PointerButton::Primary) {
                 self.camera.pan(ui.input(|input| input.pointer.delta()));
             }
-            response.clone().on_hover_cursor(egui::CursorIcon::Grab);
         } else if ready {
             self.interact(ui, response, rect);
+        } else {
+            return;
+        }
+        if let Some(pointer) = response.hover_pos() {
+            let cursor = if self.panning {
+                egui::CursorIcon::Grab
+            } else if self.tool.is_some() {
+                egui::CursorIcon::Crosshair
+            } else if self.handle_drag(self.camera.world(pointer, rect)).is_some() {
+                egui::CursorIcon::Grab
+            } else {
+                egui::CursorIcon::Default
+            };
+            ui.ctx().set_cursor_icon(cursor);
         }
     }
 

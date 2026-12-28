@@ -113,21 +113,11 @@ impl DrawingEditor {
         {
             let gesture = self.pencil.release(gesture);
             self.finish(&model, gesture);
-            if response.double_clicked() {
+            // A click elsewhere immediately before a double-click can make
+            // egui report a triple. Keep any label draft already in progress.
+            if response.double_clicked() || response.triple_clicked() && self.text_draft.is_none() {
                 self.double_click(&model);
             }
-        }
-        if response.hovered() {
-            let cursor = if self.tool.is_some() {
-                egui::CursorIcon::Crosshair
-            } else if pointer
-                .is_some_and(|p| self.handle_drag(self.camera.world(p, rect)).is_some())
-            {
-                egui::CursorIcon::Grab
-            } else {
-                egui::CursorIcon::Default
-            };
-            ui.ctx().set_cursor_icon(cursor);
         }
     }
 
@@ -536,6 +526,45 @@ mod tests {
             );
             assert!(editor.selected.is_empty());
         }
+    }
+
+    #[test]
+    fn double_click_after_a_click_elsewhere_still_opens_the_arrow_caption() {
+        let ctx = egui::Context::default();
+        let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
+        let mut editor = DrawingEditor {
+            model: Some(Arc::new(Scene::parse(source).unwrap())),
+            ..Default::default()
+        };
+        editor.camera.zoom_to(1.);
+        let mut canvas = Rect::NOTHING;
+        let frame = |editor: &mut DrawingEditor, rect: &mut Rect, events| {
+            ui_frame(&ctx, events, |ui| {
+                let (paper, response) =
+                    ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+                *rect = paper;
+                editor.interact(ui, &response, paper);
+            });
+        };
+        frame(&mut editor, &mut canvas, vec![]);
+        let arrow = editor.camera.screen([240., 95.], canvas);
+        for pos in [canvas.center() - egui::vec2(80., 40.), arrow, arrow] {
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(
+                    &mut editor,
+                    &mut canvas,
+                    vec![egui::Event::PointerMoved(pos), click],
+                );
+            }
+        }
+        assert_eq!(editor.selected, ["connection"]);
+        assert!(editor.text_draft.is_some() && editor.text_focus);
     }
 
     #[test]
