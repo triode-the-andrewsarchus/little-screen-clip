@@ -64,7 +64,8 @@ def main():
         unknown = "/sys/kernel/uevent_seqnum"
         if Path(unknown).is_file():
             targets[unknown] = []
-        for name in ("interrupts", "version", "cmdline", "vmstat", "swaps"):
+        for name in ("interrupts", "version", "cmdline", "vmstat", "swaps",
+                     "sys/kernel/ostype", "sys/kernel/osrelease", "sys/kernel/version"):
             if Path(f"/proc/{name}").is_file():
                 targets[f"/proc/{name}"] = []
         for path in (*reports, *TABLES, "/proc/devices", "/proc/filesystems"):

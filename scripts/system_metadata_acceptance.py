@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check metadata-only entries and caller-dependent paths on a private desktop."""
+"""Check protected entries, kernel identity and caller-dependent paths in private Files."""
 from pathlib import Path
 
 from file_manager_acceptance import (
@@ -17,8 +17,13 @@ def exercise(session, root):
     x, y = session.word("03-boot", "Explore", tree=True, minimum_y=215)
     session.click(x + 6, y)
     session.observe("04-reports", ["Processes and kernel reports", "Available RAM",
-                                   "Kernel registrations", "Back in inspector"])
-    session.click(*session.word("04-reports", "Back", minimum_y=90))
+                                   "Kernel registrations", "Running kernel", "Back in inspector"])
+    session.click(*session.word("04-reports", "Running"))
+    session.observe("04a-kernel", ["Running kernel", "Kernel release", "Kernel build", "Machine",
+                                   "Kernel name", "through uname", "Back in inspector"])
+    session.click(*session.word("04a-kernel", "Back", minimum_y=90))
+    session.observe("04b-reports", ["Processes and kernel reports", "Running kernel"])
+    session.click(*session.word("04b-reports", "Back", minimum_y=90))
     session.observe("05-return", ["Kernel boot parameters", "Metadata only"])
     session.key("Escape")
     session.observe("06-folder", ["b-memory", "c-settings"])
@@ -36,7 +41,13 @@ def exercise(session, root):
     session.observe("11-caller", [f"PID {session.process.pid}", "thread counts", "Metadata only",
                                    "Contents were not read", "Inspect"])
     session.key("Escape")
-    session.observe("12-return", ["a-boot", "c-settings", "d-caller", "notes.txt"])
+    session.observe("12-return", ["a-boot", "c-settings", "d-caller"])
+    if (root / "e-release").is_symlink():
+        session.scroll_to_visible("13-release", ["e-release", "Kernel release", "uname", "notes.txt"], attempts=5)
+        session.open_preview_strip("13-release", "e-release")
+        session.observe("14-release", ["Kernel release", "Kernel build", "Machine", "through uname"])
+        session.key("Escape")
+        session.observe("15-final", ["e-release", "notes.txt"])
 
 
 def main():
@@ -46,7 +57,10 @@ def main():
     (root / "b-memory").symlink_to("/proc/vmstat")
     (root / "c-settings").symlink_to("/proc/sys/kernel/hostname")
     (root / "d-caller").symlink_to("/proc/self/status")
-    (root / "notes.txt").write_text("Only metadata is shown for these kernel entries.\n")
+    release = Path("/proc/sys/kernel/osrelease")
+    if release.is_file():
+        (root / "e-release").symlink_to(release)
+    (root / "notes.txt").write_text("These procfs files stay closed during inspection.\n")
     return run_application_acceptance(args, output, root, exercise, "protected procfs entries")
 
 
