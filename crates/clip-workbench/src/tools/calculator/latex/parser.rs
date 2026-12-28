@@ -68,7 +68,8 @@ impl<'a> Parser<'a> {
             tok.span.clone()
         } else {
             let end = self.source.len();
-            end.saturating_sub(1)..end
+            let start = self.source.char_indices().next_back().map_or(0, |(i, _)| i);
+            start..end
         }
     }
 

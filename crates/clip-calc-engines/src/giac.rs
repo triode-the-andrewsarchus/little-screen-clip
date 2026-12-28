@@ -135,7 +135,7 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
                 "indexed_direct_sum" => 32,
                 _ => 64,
             };
-            if b < a || b - a > limit {
+            if b.checked_sub(a).is_none_or(|d| d > limit) {
                 return Err(format!(
                     "Indexed range {a}..{b} is empty or exceeds {limit}"
                 ));

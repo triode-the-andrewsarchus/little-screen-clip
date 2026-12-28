@@ -373,7 +373,12 @@ fn split_plot_command(s: &str) -> Option<PlotSpec<'_>> {
             // Split optional ", var" or " var" before '='
             let split_at = find_last_top_level_char(prefix, ',')
                 .map(|comma| (comma, comma + 1))
-                .or_else(|| prefix.rfind(char::is_whitespace).map(|ws| (ws, ws + 1)));
+                .or_else(|| {
+                    prefix
+                        .char_indices()
+                        .rfind(|(_, c)| c.is_whitespace())
+                        .map(|(ws, c)| (ws, ws + c.len_utf8()))
+                });
             if let Some((body_end, var_start)) = split_at {
                 let body = prefix[..body_end].trim();
                 let var = prefix[var_start..].trim();

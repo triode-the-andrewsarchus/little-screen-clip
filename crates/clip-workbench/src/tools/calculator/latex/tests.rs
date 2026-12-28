@@ -191,3 +191,24 @@ fn valid_binding_plot_and_roundtrip_resolve_work() {
     let plot = compile(r"plot \frac{\sin x}{x}, x=-\pi..\pi", &scope).unwrap();
     assert_eq!(plot.expr.0, "plot");
 }
+
+#[test]
+fn unicode_whitespace_and_multibyte_eof_do_not_panic() {
+    let scope = Scope::default();
+    for plot_src in [
+        "plot \\sin(x)\u{00A0}x=-\\pi..\\pi",
+        "plot \\sin(x)\u{2009}x=0..1",
+    ] {
+        let p = compile(plot_src, &scope).unwrap();
+        assert_eq!(p.expr.0, "plot", "{plot_src}");
+    }
+    for eof_src in ["1 + %π", r"\sin(30°", r"x^2 + \, %π"] {
+        let analysis = analyze(eof_src, &scope);
+        assert!(!analysis.diagnostics.is_empty(), "{eof_src}");
+        assert!(analysis.compiled.is_none(), "{eof_src}");
+        for d in &analysis.diagnostics {
+            assert!(eof_src.is_char_boundary(d.span.start), "{eof_src}");
+            assert!(eof_src.is_char_boundary(d.span.end), "{eof_src}");
+        }
+    }
+}

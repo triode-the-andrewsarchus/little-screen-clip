@@ -468,8 +468,8 @@ impl Calculator {
                         };
                         ui.colored_label(color, RichText::new(label).strong());
                     } else if let Some(lowered) = &compiled_source {
-                        let preview_str = if lowered.len() > 72 {
-                            format!("{}…", &lowered[..72])
+                        let preview_str = if lowered.chars().count() > 72 {
+                            format!("{}…", lowered.chars().take(72).collect::<String>())
                         } else {
                             lowered.clone()
                         };

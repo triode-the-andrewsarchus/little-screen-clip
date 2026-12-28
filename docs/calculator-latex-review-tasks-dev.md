@@ -2,7 +2,7 @@
 
 Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculator LaTeX input implementation on branch `feat/calculator-latex-input`.
 
-- [ ] **Task 1 — Fix UTF-8 slicing panics and `giac` integer overflow**
+- [x] **Task 1 — Fix UTF-8 slicing panics and `giac` integer overflow**
   - [crates/clip-workbench/src/tools/calculator/latex/mod.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/mod.rs): Advance by `ch.len_utf8()` in `split_plot_command` so Unicode whitespace (`\u{00A0}`, `\u{2009}`) never panics.
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Truncate lowered summary by Unicode scalar count instead of raw byte index `&lowered[..72]`.
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Fix `span_or_eof()` to use `char_indices().next_back()` instead of `end.saturating_sub(1)`.
