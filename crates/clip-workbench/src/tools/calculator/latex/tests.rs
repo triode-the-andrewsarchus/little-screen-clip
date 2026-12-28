@@ -218,3 +218,58 @@ fn nested_sums_abort_quickly_within_step_budget() {
     let expr = compile_ok(r"\sum_{i=1}^{256}\sum_{j=1}^{256}\sum_{k=1}^{256} 1");
     assert_eq!(check::value(&expr, "", 0.0), None);
 }
+
+#[test]
+fn deep_nesting_and_membership_explosion_hit_shared_budgets() {
+    let scope = Scope::default();
+
+    let deep_frac = format!("{}1{}", r"\frac{1}{".repeat(150), "}".repeat(150));
+    let a1 = analyze(&deep_frac, &scope);
+    assert!(a1.compiled.is_none());
+    assert!(
+        a1.diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported),
+        "{:?}",
+        a1.diagnostics
+    );
+
+    let deep_parens = format!("{}x{}", "(".repeat(150), ")".repeat(150));
+    let a2 = analyze(&deep_parens, &scope);
+    assert!(a2.compiled.is_none());
+    assert!(
+        a2.diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported),
+        "{:?}",
+        a2.diagnostics
+    );
+
+    let deep_neg = format!(
+        r"\begin{{cases}} 1 & {} x > 0 \\ 0 & \text{{otherwise}} \end{{cases}}",
+        r"\neg ".repeat(150)
+    );
+    let a3 = analyze(&deep_neg, &scope);
+    assert!(a3.compiled.is_none());
+    assert!(
+        a3.diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported),
+        "{:?}",
+        a3.diagnostics
+    );
+
+    let mut nested_mem = "a".to_owned();
+    for _ in 0..8 {
+        nested_mem = format!(r"\sum_{{a \in \{{1,2,3,4\}}}} ({nested_mem})");
+    }
+    let a4 = analyze(&nested_mem, &scope);
+    assert!(a4.compiled.is_none());
+    assert!(
+        a4.diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported),
+        "{:?}",
+        a4.diagnostics
+    );
+}

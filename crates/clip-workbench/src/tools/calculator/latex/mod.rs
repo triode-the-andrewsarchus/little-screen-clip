@@ -282,7 +282,8 @@ fn parse_tex_fragment(
             hint: None,
         });
     }
-    let mut p = parser::Parser::new(src, &lex.tokens, known_vars);
+    let mut nodes = 0usize;
+    let mut p = parser::Parser::new(src, &lex.tokens, known_vars, 0, &mut nodes);
     let expr = p.parse_top_level();
     diagnostics.extend(p.diagnostics);
     expr

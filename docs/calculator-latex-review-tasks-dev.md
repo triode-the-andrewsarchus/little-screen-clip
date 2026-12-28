@@ -12,7 +12,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-workbench/src/tools/calculator/check.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/check.rs): Thread shared `&mut usize` step budget (`4096`) through `value_with` and `eval_cond` so nested `\sum`/`\prod` cannot freeze the UI thread or plotter.
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Store `numeric_val: Option<f64>` in `CachedAnalysis` instead of recomputing every frame, and track `scope_version: u64` so variable rebindings invalidate the cache.
 
-- [ ] **Task 3 — Enforce shared recursion & node budgets across sub-parsers and `subst_ast`**
+- [x] **Task 3 — Enforce shared recursion & node budgets across sub-parsers and `subst_ast`**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Share `(depth, &mut nodes)` across all `Parser` instances, guard `parse_primary`, `parse_unary`, `parse_power`, `parse_braced_expr`, and `parse_bool_not`, bound `subst_ast` against `MAX_NODES`, and remove dead `in_integral_num`.
 
 - [ ] **Task 4 — Guard Woxi indexed ranges and clean up duplicate limit match arms**

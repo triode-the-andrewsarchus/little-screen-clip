@@ -16,22 +16,23 @@ const MAX_NODES: usize = 512;
 
 type ScriptSlice<'a> = Option<(&'a [Token], Range<usize>)>;
 
-pub(super) struct Parser<'a> {
+pub(super) struct Parser<'a, 'b> {
     source: &'a str,
     tokens: &'a [Token],
     pos: usize,
     known_vars: &'a HashMap<String, String>,
     pub diagnostics: Vec<Diagnostic>,
     depth: usize,
-    nodes: usize,
-    in_integral_num: bool,
+    nodes: &'b mut usize,
 }
 
-impl<'a> Parser<'a> {
+impl<'a, 'b> Parser<'a, 'b> {
     pub fn new(
         source: &'a str,
         tokens: &'a [Token],
         known_vars: &'a HashMap<String, String>,
+        depth: usize,
+        nodes: &'b mut usize,
     ) -> Self {
         Self {
             source,
@@ -39,10 +40,35 @@ impl<'a> Parser<'a> {
             pos: 0,
             known_vars,
             diagnostics: Vec::new(),
-            depth: 0,
-            nodes: 0,
-            in_integral_num: false,
+            depth,
+            nodes,
         }
+    }
+
+    fn with_sub<T>(
+        &mut self,
+        tokens: &'a [Token],
+        f: impl FnOnce(&mut Parser<'a, '_>) -> T,
+    ) -> Option<T> {
+        if self.depth + 1 > MAX_DEPTH {
+            self.diag(
+                DiagnosticKind::Unsupported,
+                self.span_or_eof(),
+                "Expression nesting is too deep",
+                None,
+            );
+            return None;
+        }
+        let mut sub = Parser::new(
+            self.source,
+            tokens,
+            self.known_vars,
+            self.depth + 1,
+            self.nodes,
+        );
+        let out = f(&mut sub);
+        self.diagnostics.extend(sub.diagnostics);
+        Some(out)
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -89,8 +115,8 @@ impl<'a> Parser<'a> {
     }
 
     fn node(&mut self, op: impl Into<String>, children: Vec<Expr>) -> Expr {
-        self.nodes += 1;
-        if self.nodes == MAX_NODES + 1 {
+        *self.nodes += 1;
+        if *self.nodes == MAX_NODES + 1 {
             self.diag(
                 DiagnosticKind::Unsupported,
                 self.span_or_eof(),
@@ -116,7 +142,7 @@ impl<'a> Parser<'a> {
             );
             return false;
         }
-        self.nodes <= MAX_NODES
+        *self.nodes <= MAX_NODES
     }
 
     fn leave(&mut self) {
@@ -376,56 +402,68 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Option<Expr> {
-        let mut neg = false;
-        let mut saw_sign = false;
-        while let Some(tok) = self.peek() {
-            match &tok.kind {
-                TokenKind::Plus => {
-                    saw_sign = true;
-                    self.next();
-                }
-                TokenKind::Minus => {
-                    saw_sign = true;
-                    neg = !neg;
-                    self.next();
-                }
-                _ => break,
-            }
+        if !self.enter() {
+            self.leave();
+            return None;
         }
-        let inner = self.parse_power()?;
-        let _ = saw_sign;
-        Some(if neg {
-            self.node("neg", vec![inner])
-        } else {
-            inner
-        })
+        let res = (|| {
+            let mut neg = false;
+            while let Some(tok) = self.peek() {
+                match &tok.kind {
+                    TokenKind::Plus => {
+                        self.next();
+                    }
+                    TokenKind::Minus => {
+                        neg = !neg;
+                        self.next();
+                    }
+                    _ => break,
+                }
+            }
+            let inner = self.parse_power()?;
+            Some(if neg {
+                self.node("neg", vec![inner])
+            } else {
+                inner
+            })
+        })();
+        self.leave();
+        res
     }
 
     fn parse_power(&mut self) -> Option<Expr> {
-        let mut base = self.parse_postfix()?;
-        if let Some(tok) = self.peek()
-            && tok.kind == TokenKind::Caret
-        {
-            self.next();
-            if self.is_degree_script() {
-                self.consume_degree_script();
-                let pi = self.atom("pi");
-                let num = self.node("*", vec![base, pi]);
-                let deg = self.atom("180");
-                return Some(self.node("/", vec![num, deg]));
-            }
-            if self.is_transpose_script() {
-                self.consume_transpose_script();
-                return Some(self.node("transpose", vec![base]));
-            }
-            let is_matrix = is_matrix_ast(&base);
-            let exp = self.parse_script_expr("Expected exponent after '^'")?;
-            if is_matrix && is_minus_one(&exp) {
-                return Some(self.node("inverse", vec![base]));
-            }
-            base = self.node("^", vec![base, exp]);
+        if !self.enter() {
+            self.leave();
+            return None;
         }
-        Some(base)
+        let res = (|| {
+            let mut base = self.parse_postfix()?;
+            if let Some(tok) = self.peek()
+                && tok.kind == TokenKind::Caret
+            {
+                self.next();
+                if self.is_degree_script() {
+                    self.consume_degree_script();
+                    let pi = self.atom("pi");
+                    let num = self.node("*", vec![base, pi]);
+                    let deg = self.atom("180");
+                    return Some(self.node("/", vec![num, deg]));
+                }
+                if self.is_transpose_script() {
+                    self.consume_transpose_script();
+                    return Some(self.node("transpose", vec![base]));
+                }
+                let is_matrix = is_matrix_ast(&base);
+                let exp = self.parse_script_expr("Expected exponent after '^'")?;
+                if is_matrix && is_minus_one(&exp) {
+                    return Some(self.node("inverse", vec![base]));
+                }
+                base = self.node("^", vec![base, exp]);
+            }
+            Some(base)
+        })();
+        self.leave();
+        res
     }
 
     fn parse_postfix(&mut self) -> Option<Expr> {
@@ -554,40 +592,48 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_braced_expr(&mut self) -> Option<Expr> {
-        let open = self.peek()?;
-        if open.kind != TokenKind::LBrace {
+        if !self.enter() {
+            self.leave();
             return None;
         }
-        let open_span = open.span.clone();
-        self.next();
-        if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
-            let sp = open_span.start..self.peek().unwrap().span.end;
+        let res = (|| {
+            let open = self.peek()?;
+            if open.kind != TokenKind::LBrace {
+                return None;
+            }
+            let open_span = open.span.clone();
             self.next();
-            self.diag(DiagnosticKind::Incomplete, sp, "Empty braces '{}'", None);
-            return None;
-        }
-        // Check for {n \choose k}
-        if let Some((n, k)) = self.try_parse_choose(open_span.clone()) {
-            return Some(self.node("binomial", vec![n, k]));
-        }
-        let inner = self.parse_equation();
-        if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
-            self.next();
-        } else {
-            self.diag(
-                DiagnosticKind::Incomplete,
-                open_span,
-                "Unclosed '{'",
-                Some("Add a matching '}'".into()),
-            );
-        }
-        inner
+            if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
+                let sp = open_span.start..self.peek().unwrap().span.end;
+                self.next();
+                self.diag(DiagnosticKind::Incomplete, sp, "Empty braces '{}'", None);
+                return None;
+            }
+            // Check for {n \choose k}
+            if let Some((n, k)) = self.try_parse_choose(open_span.clone()) {
+                return Some(self.node("binomial", vec![n, k]));
+            }
+            let inner = self.parse_equation();
+            if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
+                self.next();
+            } else {
+                self.diag(
+                    DiagnosticKind::Incomplete,
+                    open_span,
+                    "Unclosed '{'",
+                    Some("Add a matching '}'".into()),
+                );
+            }
+            inner
+        })();
+        self.leave();
+        res
     }
 
     fn try_parse_choose(&mut self, open_span: Range<usize>) -> Option<(Expr, Expr)> {
         let saved = self.pos;
         let saved_diags = self.diagnostics.len();
-        let saved_nodes = self.nodes;
+        let saved_nodes = *self.nodes;
         // Look ahead for top-level \choose before matching }
         let mut depth = 0usize;
         let mut choose_pos = None;
@@ -614,13 +660,9 @@ impl<'a> Parser<'a> {
         let _ = end_pos;
         let choose_idx = choose_pos?;
         // Parse tokens[saved..choose_idx] using a sub-parser
-        let mut sub_n = Parser::new(
-            self.source,
-            &self.tokens[saved..choose_idx],
-            self.known_vars,
-        );
-        let n = sub_n.parse_additive();
-        self.diagnostics.extend(sub_n.diagnostics);
+        let n = self
+            .with_sub(&self.tokens[saved..choose_idx], |p| p.parse_additive())
+            .flatten();
         self.pos = choose_idx + 1;
         let k = self.parse_additive();
         if self.peek().is_some_and(|t| t.kind == TokenKind::RBrace) {
@@ -633,11 +675,21 @@ impl<'a> Parser<'a> {
         }
         self.pos = saved;
         self.diagnostics.truncate(saved_diags);
-        self.nodes = saved_nodes;
+        *self.nodes = saved_nodes;
         None
     }
 
     fn parse_primary(&mut self) -> Option<Expr> {
+        if !self.enter() {
+            self.leave();
+            return None;
+        }
+        let res = self.parse_primary_inner();
+        self.leave();
+        res
+    }
+
+    fn parse_primary_inner(&mut self) -> Option<Expr> {
         let tok = self.peek()?.clone();
         match &tok.kind {
             TokenKind::Number(n) => {
@@ -1085,22 +1137,16 @@ impl<'a> Parser<'a> {
         }
 
         // Parse numerator and denominator
-        let mut p_num = Parser::new(self.source, num_tokens, self.known_vars);
-        p_num.in_integral_num = self.in_integral_num;
-        let num = p_num.parse_equation();
-        self.diagnostics.extend(p_num.diagnostics);
-
-        let mut p_den = Parser::new(self.source, den_tokens, self.known_vars);
-        let den = p_den.parse_equation();
-        self.diagnostics.extend(p_den.diagnostics);
+        let num = self.with_sub(num_tokens, |p| p.parse_equation())?;
+        let den = self.with_sub(den_tokens, |p| p.parse_equation())?;
 
         Some(self.node("/", vec![num?, den?]))
     }
 
     fn try_derivative_operator(
         &mut self,
-        num: &[Token],
-        den: &[Token],
+        num: &'a [Token],
+        den: &'a [Token],
     ) -> Option<(String, Option<Expr>)> {
         let (num_is_partial, order) = match num {
             [t] if is_diff_symbol(&t.kind, false) => (false, None),
@@ -1111,12 +1157,16 @@ impl<'a> Parser<'a> {
             {
                 let partial = is_diff_symbol(&t.kind, true);
                 let inner = strip_outer_braces(exp);
-                let mut p = Parser::new(self.source, inner, self.known_vars);
-                let ord = p.parse_equation()?;
-                if !p.diagnostics.is_empty() || !p.at_eof() {
+                let saved_diags = self.diagnostics.len();
+                let ord = self.with_sub(inner, |p| {
+                    let ord = p.parse_equation()?;
+                    (p.diagnostics.is_empty() && p.at_eof()).then_some(ord)
+                })?;
+                if ord.is_none() {
+                    self.diagnostics.truncate(saved_diags);
                     return None;
                 }
-                (partial, Some(ord))
+                (partial, ord)
             }
             _ => return None,
         };
@@ -1148,9 +1198,9 @@ impl<'a> Parser<'a> {
         let (var, exp_slice) = if let Some(v) = den_head {
             (v, rest)
         } else {
-            let mut p = Parser::new(self.source, rest, self.known_vars);
-            let var_name = p.try_consume_var_name()?;
-            (var_name, &rest[p.pos..])
+            let (var_name, consumed) =
+                self.with_sub(rest, |p| (p.try_consume_var_name(), p.pos))?;
+            (var_name?, &rest[consumed..])
         };
         if order.is_none() && exp_slice.is_empty() {
             return Some((var, None));
@@ -1159,11 +1209,17 @@ impl<'a> Parser<'a> {
             && c.kind == TokenKind::Caret
         {
             let inner = strip_outer_braces(exp);
-            let mut p = Parser::new(self.source, inner, self.known_vars);
-            let den_ord = p.parse_equation()?;
-            if p.diagnostics.is_empty() && p.at_eof() && ord.source() == den_ord.source() {
+            let saved_diags = self.diagnostics.len();
+            let den_ord = self.with_sub(inner, |p| {
+                let d = p.parse_equation()?;
+                (p.diagnostics.is_empty() && p.at_eof()).then_some(d)
+            })?;
+            if let Some(den_ord) = den_ord
+                && ord.source() == den_ord.source()
+            {
                 return Some((var, order));
             }
+            self.diagnostics.truncate(saved_diags);
         }
         None
     }
@@ -1242,10 +1298,7 @@ impl<'a> Parser<'a> {
             self.diag(DiagnosticKind::Incomplete, empty_span, empty_msg, None);
             return None;
         }
-        let mut sub = Parser::new(self.source, slice, self.known_vars);
-        let expr = sub.parse_equation();
-        self.diagnostics.extend(sub.diagnostics);
-        expr
+        self.with_sub(slice, |p| p.parse_equation())?
     }
 
     fn parse_sqrt(&mut self, span: Range<usize>) -> Option<Expr> {
@@ -1696,18 +1749,29 @@ impl<'a> Parser<'a> {
                 .iter()
                 .position(|t| matches!(&t.kind, TokenKind::Command(c) if c == "in"))
         {
-            let mut var_p = Parser::new(self.source, &sub_tokens[..in_idx], self.known_vars);
-            let var_name = var_p.try_consume_var_name();
-            if var_p.at_eof()
-                && let Some(var_name) = var_name
-            {
+            let (var_name, at_eof) = self.with_sub(&sub_tokens[..in_idx], |var_p| {
+                let v = var_p.try_consume_var_name();
+                (v, var_p.at_eof())
+            })?;
+            if at_eof && let Some(var_name) = var_name {
                 let items =
                     self.parse_finite_set_elements(&sub_tokens[in_idx + 1..], sub_span.clone())?;
                 let body = self.parse_big_op_body()?;
-                let mapped: Vec<Expr> = items
-                    .into_iter()
-                    .map(|val| subst_ast(&body, &var_name, &val))
-                    .collect();
+                let mut budget = MAX_NODES.saturating_sub(*self.nodes);
+                let mut mapped = Vec::with_capacity(items.len());
+                for val in items {
+                    let Some(subbed) = subst_ast(&body, &var_name, &val, &mut budget) else {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            op_span,
+                            "Expression exceeds complexity budget",
+                            None,
+                        );
+                        return None;
+                    };
+                    mapped.push(subbed);
+                }
+                *self.nodes = MAX_NODES.saturating_sub(budget);
                 let fold_op = match op {
                     "sum" => "+",
                     "product" => "*",
@@ -1723,9 +1787,11 @@ impl<'a> Parser<'a> {
         // Standard: <var> = <lo> and ^<hi>
         let eq_idx = sub_tokens.iter().position(|t| t.kind == TokenKind::Eq);
         let (var_name, lo) = if let Some(idx) = eq_idx {
-            let mut vp = Parser::new(self.source, &sub_tokens[..idx], self.known_vars);
-            let var_name = vp.try_consume_var_name();
-            if !vp.at_eof() || var_name.is_none() {
+            let (var_name, at_eof) = self.with_sub(&sub_tokens[..idx], |vp| {
+                let v = vp.try_consume_var_name();
+                (v, vp.at_eof())
+            })?;
+            if !at_eof || var_name.is_none() {
                 self.diag(
                     DiagnosticKind::Incomplete,
                     sub_span,
@@ -1778,9 +1844,7 @@ impl<'a> Parser<'a> {
         tokens: &'a [Token],
         span: Range<usize>,
     ) -> Option<Vec<Expr>> {
-        let mut p = Parser::new(self.source, tokens, self.known_vars);
-        let expr = p.parse_equation();
-        self.diagnostics.extend(p.diagnostics);
+        let expr = self.with_sub(tokens, |p| p.parse_equation())?;
         let Some(expr) = expr else {
             self.diag(
                 DiagnosticKind::Incomplete,
@@ -1832,8 +1896,11 @@ impl<'a> Parser<'a> {
             );
             return None;
         };
-        let mut vp = Parser::new(self.source, &sub_tokens[..arrow_idx], self.known_vars);
-        let Some(var_name) = vp.try_consume_var_name().filter(|_| vp.at_eof()) else {
+        let (var_name, at_eof) = self.with_sub(&sub_tokens[..arrow_idx], |vp| {
+            let v = vp.try_consume_var_name();
+            (v, vp.at_eof())
+        })?;
+        let Some(var_name) = var_name.filter(|_| at_eof) else {
             self.diag(
                 DiagnosticKind::Incomplete,
                 sub_span,
@@ -2020,7 +2087,17 @@ impl<'a> Parser<'a> {
             let r_exp = self.node("*", vec![radius, exp_it]);
             let z_t = self.node("+", vec![center, r_exp.clone()]);
             let dz_dt = self.node("*", vec![i_atom, r_exp]);
-            let sub_body = subst_ast(&integrand, &target_var, &z_t);
+            let mut budget = MAX_NODES.saturating_sub(*self.nodes);
+            let Some(sub_body) = subst_ast(&integrand, &target_var, &z_t, &mut budget) else {
+                self.diag(
+                    DiagnosticKind::Unsupported,
+                    op_span,
+                    "Expression exceeds complexity budget",
+                    None,
+                );
+                return None;
+            };
+            *self.nodes = MAX_NODES.saturating_sub(budget);
             let full_integrand = self.node("*", vec![sub_body, dz_dt]);
             let zero = self.atom("0");
             let two = self.atom("2");
@@ -2059,17 +2136,25 @@ impl<'a> Parser<'a> {
         let lhs = &tokens[..eq_pos];
         let rhs = &tokens[eq_pos + 1..];
         let inner = strip_abs_delimiters(lhs)?;
-        let mut p_lhs = Parser::new(self.source, inner, self.known_vars);
-        let lhs_expr = p_lhs.parse_equation()?;
-        if !p_lhs.diagnostics.is_empty() || !p_lhs.at_eof() {
+        let saved_diags = self.diagnostics.len();
+        let lhs_expr = self.with_sub(inner, |p| {
+            let e = p.parse_equation()?;
+            (p.diagnostics.is_empty() && p.at_eof()).then_some(e)
+        })?;
+        let Some(lhs_expr) = lhs_expr else {
+            self.diagnostics.truncate(saved_diags);
             return None;
-        }
+        };
         let (var, center) = extract_circle_center(&lhs_expr)?;
-        let mut p_rhs = Parser::new(self.source, rhs, self.known_vars);
-        let radius = p_rhs.parse_equation()?;
-        if !p_rhs.diagnostics.is_empty() || !p_rhs.at_eof() {
+        let saved_diags = self.diagnostics.len();
+        let radius = self.with_sub(rhs, |p| {
+            let r = p.parse_equation()?;
+            (p.diagnostics.is_empty() && p.at_eof()).then_some(r)
+        })?;
+        let Some(radius) = radius else {
+            self.diagnostics.truncate(saved_diags);
             return None;
-        }
+        };
         Some((var, center, radius))
     }
 
@@ -2101,9 +2186,16 @@ impl<'a> Parser<'a> {
         }
         let mut intervals = Vec::with_capacity(dims);
         for part in parts {
-            let mut p = Parser::new(self.source, part, self.known_vars);
-            let expr = p.parse_equation()?;
-            if !p.diagnostics.is_empty() || !p.at_eof() || expr.0 != "list" || expr.1.len() != 2 {
+            let saved_diags = self.diagnostics.len();
+            let expr = self.with_sub(part, |p| {
+                let e = p.parse_equation()?;
+                (p.diagnostics.is_empty() && p.at_eof()).then_some(e)
+            })?;
+            let Some(expr) = expr else {
+                self.diagnostics.truncate(saved_diags);
+                return None;
+            };
+            if expr.0 != "list" || expr.1.len() != 2 {
                 return None;
             }
             let mut args = expr.1.into_iter();
@@ -2119,66 +2211,59 @@ impl<'a> Parser<'a> {
     ) -> Option<(Expr, Vec<String>)> {
         let mut terms: Vec<(&'static str, Expr)> = Vec::new();
         let mut vars: Vec<String> = Vec::new();
-        let prev_flag = self.in_integral_num;
-        self.in_integral_num = true;
 
-        let res = (|| {
-            loop {
-                let sign = if terms.is_empty() {
-                    "+"
-                } else if let Some(tok) = self.peek() {
-                    match tok.kind {
-                        TokenKind::Plus => {
-                            self.next();
-                            "+"
-                        }
-                        TokenKind::Minus => {
-                            self.next();
-                            "-"
-                        }
-                        _ => break,
+        loop {
+            let sign = if terms.is_empty() {
+                "+"
+            } else if let Some(tok) = self.peek() {
+                match tok.kind {
+                    TokenKind::Plus => {
+                        self.next();
+                        "+"
                     }
-                } else {
-                    break;
-                };
-
-                let (term_expr, term_vars) = self.parse_integral_term(dims - vars.len())?;
-                terms.push((sign, term_expr));
-                vars.extend(term_vars);
-                if vars.len() >= dims {
-                    break;
+                    TokenKind::Minus => {
+                        self.next();
+                        "-"
+                    }
+                    _ => break,
                 }
-            }
+            } else {
+                break;
+            };
 
-            let mut acc = terms.first()?.1.clone();
-            for (sign, term) in terms.into_iter().skip(1) {
-                acc = self.node(sign, vec![acc, term]);
+            let (term_expr, term_vars) = self.parse_integral_term(dims - vars.len())?;
+            terms.push((sign, term_expr));
+            vars.extend(term_vars);
+            if vars.len() >= dims {
+                break;
             }
-            while vars.len() < dims && self.peek().is_some() {
-                if let Some(v) = self.try_consume_differential() {
-                    vars.push(v);
+        }
+
+        let mut acc = terms.first()?.1.clone();
+        for (sign, term) in terms.into_iter().skip(1) {
+            acc = self.node(sign, vec![acc, term]);
+        }
+        while vars.len() < dims && self.peek().is_some() {
+            if let Some(v) = self.try_consume_differential() {
+                vars.push(v);
+            } else {
+                break;
+            }
+        }
+        if vars.len() < dims {
+            self.diag(
+                DiagnosticKind::Ambiguous,
+                op_span.clone(),
+                "Integral is missing a differential",
+                Some(if dims == 1 {
+                    "Add a differential such as \\,dx".into()
                 } else {
-                    break;
-                }
-            }
-            if vars.len() < dims {
-                self.diag(
-                    DiagnosticKind::Ambiguous,
-                    op_span.clone(),
-                    "Integral is missing a differential",
-                    Some(if dims == 1 {
-                        "Add a differential such as \\,dx".into()
-                    } else {
-                        format!("Add {dims} differentials such as \\,dx\\,dy")
-                    }),
-                );
-                return None;
-            }
-            Some((acc, vars))
-        })();
-
-        self.in_integral_num = prev_flag;
-        res
+                    format!("Add {dims} differentials such as \\,dx\\,dy")
+                }),
+            );
+            return None;
+        }
+        Some((acc, vars))
     }
 
     fn parse_integral_term(&mut self, needed_diffs: usize) -> Option<(Expr, Vec<String>)> {
@@ -2320,33 +2405,44 @@ impl<'a> Parser<'a> {
     fn try_parse_differential_frac(&mut self, span: Range<usize>) -> Option<(Expr, String)> {
         let saved = self.pos;
         let saved_diags = self.diagnostics.len();
-        let saved_nodes = self.nodes;
+        let saved_nodes = *self.nodes;
         self.next(); // consume \frac
         let Some(num_tokens) = self.read_braced_token_slice(span.clone(), "") else {
             self.pos = saved;
             self.diagnostics.truncate(saved_diags);
-            self.nodes = saved_nodes;
+            *self.nodes = saved_nodes;
             return None;
         };
         let Some(den_tokens) = self.read_braced_token_slice(span, "") else {
             self.pos = saved;
             self.diagnostics.truncate(saved_diags);
-            self.nodes = saved_nodes;
+            *self.nodes = saved_nodes;
             return None;
         };
 
-        let mut p_num = Parser::new(self.source, num_tokens, self.known_vars);
-        let (num_expr, vars) = p_num.parse_integral_term(1)?;
-        if vars.len() != 1 || !p_num.at_eof() {
+        let num_res = self.with_sub(num_tokens, |p| {
+            let pair = p.parse_integral_term(1)?;
+            p.at_eof().then_some(pair)
+        });
+        let Some(Some((num_expr, vars))) = num_res else {
             self.pos = saved;
             self.diagnostics.truncate(saved_diags);
-            self.nodes = saved_nodes;
+            *self.nodes = saved_nodes;
+            return None;
+        };
+        if vars.len() != 1 {
+            self.pos = saved;
+            self.diagnostics.truncate(saved_diags);
+            *self.nodes = saved_nodes;
             return None;
         }
-        let mut p_den = Parser::new(self.source, den_tokens, self.known_vars);
-        let den_expr = p_den.parse_equation()?;
-        self.diagnostics.extend(p_num.diagnostics);
-        self.diagnostics.extend(p_den.diagnostics);
+        let den_res = self.with_sub(den_tokens, |p| p.parse_equation());
+        let Some(Some(den_expr)) = den_res else {
+            self.pos = saved;
+            self.diagnostics.truncate(saved_diags);
+            *self.nodes = saved_nodes;
+            return None;
+        };
         let frac = self.node("/", vec![num_expr, den_expr]);
         Some((frac, vars.into_iter().next().unwrap()))
     }
@@ -2533,11 +2629,8 @@ impl<'a> Parser<'a> {
                 return Some(self.atom("otherwise"));
             }
         }
-        let mut p = Parser::new(self.source, tokens, self.known_vars);
-        let cond = p.parse_bool_or();
-        let at_eof = p.at_eof();
-        let next_pos = p.pos;
-        self.diagnostics.extend(p.diagnostics);
+        let (cond, at_eof, next_pos) =
+            self.with_sub(tokens, |p| (p.parse_bool_or(), p.at_eof(), p.pos))?;
         if !at_eof {
             let sp = tokens[next_pos].span.clone();
             self.diag(
@@ -2578,15 +2671,22 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_bool_not(&mut self) -> Option<Expr> {
-        if self
-            .peek()
-            .is_some_and(|t| matches!(&t.kind, TokenKind::Command(c) if c == "neg" || c == "lnot"))
-        {
-            self.next();
-            let inner = self.parse_bool_not()?;
-            return Some(self.node("not", vec![inner]));
+        if !self.enter() {
+            self.leave();
+            return None;
         }
-        self.parse_chained_comparison()
+        let res = (|| {
+            if self.peek().is_some_and(
+                |t| matches!(&t.kind, TokenKind::Command(c) if c == "neg" || c == "lnot"),
+            ) {
+                self.next();
+                let inner = self.parse_bool_not()?;
+                return Some(self.node("not", vec![inner]));
+            }
+            self.parse_chained_comparison()
+        })();
+        self.leave();
+        res
     }
 
     fn parse_chained_comparison(&mut self) -> Option<Expr> {
@@ -2801,12 +2901,29 @@ fn is_plain_scalar_ast(e: &Expr) -> bool {
     e.0.parse::<f64>().is_ok() || matches!(e.0.as_str(), "pi" | "e" | "i" | "oo")
 }
 
-pub(super) fn subst_ast(expr: &Expr, var: &str, val: &Expr) -> Expr {
-    if expr.1.is_empty() && expr.0 == var {
-        return val.clone();
+pub(super) fn subst_ast(expr: &Expr, var: &str, val: &Expr, budget: &mut usize) -> Option<Expr> {
+    if *budget == 0 {
+        return None;
     }
-    Expr(
-        expr.0.clone(),
-        expr.1.iter().map(|c| subst_ast(c, var, val)).collect(),
-    )
+    *budget -= 1;
+    if expr.1.is_empty() && expr.0 == var {
+        return clone_within_budget(val, budget);
+    }
+    let mut children = Vec::with_capacity(expr.1.len());
+    for c in &expr.1 {
+        children.push(subst_ast(c, var, val, budget)?);
+    }
+    Some(Expr(expr.0.clone(), children))
+}
+
+fn clone_within_budget(expr: &Expr, budget: &mut usize) -> Option<Expr> {
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
+    let mut children = Vec::with_capacity(expr.1.len());
+    for c in &expr.1 {
+        children.push(clone_within_budget(c, budget)?);
+    }
+    Some(Expr(expr.0.clone(), children))
 }
