@@ -33,6 +33,7 @@ pub(super) struct Calculator {
     cached_analysis: Option<CachedAnalysis>,
     scope: Scope,
     scope_version: u64,
+    binding_row: std::collections::HashMap<String, usize>,
     tape: Vec<Row>,
     selected: usize,
     history: Option<usize>,
@@ -82,11 +83,7 @@ impl Row {
             )
     }
     fn primary_result(&self) -> Option<&State> {
-        if self.questionable() || !matches!(self.vote, Vote::Agreed | Vote::Single) {
-            return None;
-        }
-        shared_result(&self.states)
-            .or_else(|| self.states.iter().find(|state| state.answer().is_some()))
+        primary_state(&self.states, self.vote, self.questionable())
     }
     fn status(&self) -> String {
         if self.graph.is_some() {
@@ -181,7 +178,9 @@ impl Row {
         }
         if self.questionable() || self.vote == Vote::Unknown {
             self.comparison_lines(ui);
-        } else if let Some(a) = self.states.iter().find_map(State::answer) {
+        } else if let Some(a) =
+            primary_state(&self.states, self.vote, self.questionable()).and_then(State::answer)
+        {
             ui.horizontal_wrapped(|ui| {
                 if !a.latex.as_deref().is_some_and(|tex| {
                     tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
@@ -206,6 +205,8 @@ impl Row {
 impl Calculator {
     pub(super) fn insert_constant(&mut self, value: String) {
         self.prompt.push_str(&value);
+        self.error = None;
+        self.history = None;
         self.focus = true;
     }
     fn overlay(&self, body: &str) -> Result<(Input, plot::Graph)> {
@@ -294,7 +295,10 @@ impl Calculator {
             if done && !row.questionable() && row.answers().next().is_some() {
                 let source = row.reference();
                 self.scope.refs.insert(idx + 1, source.clone());
-                if let Some(name) = &row.input.binding {
+                if let Some(name) = &row.input.binding
+                    && self.binding_row.get(name).is_none_or(|&prev| idx >= prev)
+                {
+                    self.binding_row.insert(name.clone(), idx);
                     self.scope.vars.insert(name.clone(), source);
                 }
                 self.scope_version = self.scope_version.wrapping_add(1);
@@ -711,6 +715,13 @@ fn format_diagnostics(diags: &[latex::Diagnostic]) -> String {
         .collect::<Vec<_>>()
         .join(" · ")
 }
+fn primary_state(states: &[State], vote: Vote, questionable: bool) -> Option<&State> {
+    if questionable || !matches!(vote, Vote::Agreed | Vote::Single) {
+        return None;
+    }
+    shared_result(states).or_else(|| states.iter().find(|state| state.answer().is_some()))
+}
+
 // Numerical agreement alone does not imply identical clipboard text.
 fn shared_result(states: &[State]) -> Option<&State> {
     let [first, second, third] = states else {
@@ -1165,5 +1176,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn poll_keeps_newer_binding_when_older_row_finishes_last_and_insert_constant_clears_state() {
+        let mut calc = Calculator::default();
+        let (tx_old, rx_old) = tokio::sync::oneshot::channel();
+        let (tx_new, rx_new) = tokio::sync::oneshot::channel();
+        let make_row = |prompt: &str, rx| Row {
+            text: prompt.into(),
+            input: latex::compile(prompt, &calc.scope).unwrap(),
+            graph: None,
+            states: vec![State::Pending(rx)],
+            vote: Vote::Empty,
+            preview: Default::default(),
+        };
+        calc.tape.push(make_row("a = 1", rx_old));
+        calc.tape.push(make_row("a = 2", rx_new));
+
+        let ctx = egui::Context::default();
+        assert!(tx_new.send(Ok(number(2.0))).is_ok());
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| calc.poll(ui));
+        });
+        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+
+        assert!(tx_old.send(Ok(number(1.0))).is_ok());
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| calc.poll(ui));
+        });
+        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+
+        calc.error = Some("stale error".into());
+        calc.history = Some(0);
+        calc.insert_constant("3.14".into());
+        assert_eq!(calc.prompt, "3.14");
+        assert!(calc.error.is_none());
+        assert!(calc.history.is_none());
+        assert!(calc.focus);
     }
 }

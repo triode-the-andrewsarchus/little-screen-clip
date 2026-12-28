@@ -97,7 +97,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 27 — Guard `\\` row breaks in `highlight.rs`**
   - [crates/clip-workbench/src/tools/calculator/latex/highlight.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/highlight.rs): Reject spans containing `\\` in `has_balanced_delimiters` so red highlights cannot break multi-row `cases`/`pmatrix` rendering.
 
-- [ ] **Task 28 — Fix out-of-order binding updates, complex/matrix/set voting, card selection, and `insert_constant`**
+- [x] **Task 28 — Fix out-of-order binding updates, complex/matrix/set voting, card selection, and `insert_constant`**
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs) and [crates/clip-workbench/src/tools/calculator/check.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/check.rs): Prevent older slow rows in `Calculator::poll` from overwriting newer `scope.vars` bindings, support complex/matrix/set equivalence in `check::agree`, render `primary_result()` in `Row::card` when available, and clear `self.error`/`self.history` in `insert_constant`.
 
 ## Round 4 Review Findings
