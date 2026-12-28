@@ -61,6 +61,7 @@ impl LayoutId {
     }
 }
 
+#[cfg(test)]
 pub(super) const MAIN_ANSI: &[&str] = &[
     "Escape _:1 F1 F2 F3 F4 _:0.5 F5 F6 F7 F8 _:0.5 F9 F10 F11 F12",
     "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace:2",
@@ -70,6 +71,7 @@ pub(super) const MAIN_ANSI: &[&str] = &[
     "ControlLeft:1.25 SuperLeft:1.25 AltLeft:1.25 Space:6.25 AltRight:1.25 SuperRight:1.25 ContextMenu:1.25 ControlRight:1.25",
 ];
 
+#[cfg(test)]
 pub(super) const MAIN_ISO: &[&str] = &[
     "Escape _:1 F1 F2 F3 F4 _:0.5 F5 F6 F7 F8 _:0.5 F9 F10 F11 F12",
     "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace:2",
@@ -381,6 +383,8 @@ fn alpha_caption(layout: LayoutId, name: &str) -> Option<&'static str> {
 pub(super) struct Prefs {
     #[serde(default)]
     pub manual_layout: Option<LayoutId>,
+    #[serde(default)]
+    pub manual_board: Option<super::boards::BoardId>,
 }
 
 fn prefs_path() -> Result<std::path::PathBuf, String> {
@@ -681,20 +685,25 @@ mod tests {
             &path,
             Prefs {
                 manual_layout: Some(LayoutId::ColemakDh),
+                manual_board: Some(super::super::boards::BoardId::Corne42),
             },
         )
         .unwrap();
+        let loaded = load_prefs_at(&path).unwrap();
+        assert_eq!(loaded.manual_layout, Some(LayoutId::ColemakDh));
         assert_eq!(
-            load_prefs_at(&path).unwrap().manual_layout,
-            Some(LayoutId::ColemakDh)
+            loaded.manual_board,
+            Some(super::super::boards::BoardId::Corne42)
         );
         save_prefs_at(
             &path,
             Prefs {
                 manual_layout: None,
+                manual_board: None,
             },
         )
         .unwrap();
         assert_eq!(load_prefs_at(&path).unwrap().manual_layout, None);
+        assert_eq!(load_prefs_at(&path).unwrap().manual_board, None);
     }
 }

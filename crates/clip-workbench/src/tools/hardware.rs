@@ -21,6 +21,15 @@ impl State {
         self.keyboard.poll_save(ctx) || self.camera.export.saving()
     }
 
+    pub fn keyboard_drop(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<std::path::PathBuf>,
+        hovered: bool,
+    ) {
+        self.keyboard.handle_drop(ctx, path, hovered);
+    }
+
     pub fn suspend(&mut self) {
         self.keyboard.stop();
         self.camera.stop();
