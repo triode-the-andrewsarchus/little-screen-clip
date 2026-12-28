@@ -206,7 +206,45 @@ pub fn inspector(
             ui.label(&data.summary);
         }
     }
-    for (index, row) in data.series.iter().enumerate() {
+    channels(ui, data, doc, c, focus, comparison, supply);
+    true
+}
+
+/// Compact the supply's instantaneous readings above the per-channel plots.
+/// Individual attribute viewers keep their selected reading and references.
+fn channels(
+    ui: &mut Ui,
+    data: &Telemetry,
+    doc: &Document,
+    c: WorkbenchColors,
+    focus: &mut Focus,
+    comparison: &Comparison,
+    supply: bool,
+) {
+    let meter = |row: &Series| supply && controls::electrical_reading(row);
+    if supply {
+        let values = data
+            .series
+            .iter()
+            .filter(|row| meter(row))
+            .map(|row| {
+                (
+                    row.label.as_str(),
+                    row.current.display.as_str(),
+                    row.label.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        if !values.is_empty() {
+            visual::panel(ui, c, |ui| visual::metrics(ui, c, focus, &values));
+        }
+    }
+    for (index, row) in data
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| !meter(row))
+    {
         ui.push_id((&row.current.source, index), |ui| {
             visual::panel(ui, c, |ui| {
                 measurement(ui, data, row, doc, c, focus);
@@ -220,9 +258,7 @@ pub fn inspector(
             });
         });
     }
-    true
 }
-
 fn measurement(
     ui: &mut Ui,
     data: &Telemetry,
@@ -294,7 +330,7 @@ fn reference_plot(ui: &mut Ui, data: &Telemetry, row: &Series, c: WorkbenchColor
         ui.horizontal_wrapped(|ui| {
             ui.small(scale.caption(&row.current.unit));
             clip_ui::ui_ext::legend_item(ui, c.accent, "Reading");
-            if !row.markers.is_empty() {
+            if row.references().next().is_some() {
                 clip_ui::ui_ext::legend_item(ui, c.text_secondary, "Reference");
             }
         });

@@ -11,6 +11,16 @@ pub(super) struct Scale {
     shared: bool,
 }
 
+impl Series {
+    /// Only observations that can be drawn on this axis get a legend key.
+    pub(in crate::system::telemetry) fn references(&self) -> impl Iterator<Item = f64> + '_ {
+        self.markers
+            .iter()
+            .filter(|marker| marker.unit == self.current.unit)
+            .filter_map(Point::fresh_value)
+    }
+}
+
 impl Scale {
     pub(super) fn for_row(data: &Telemetry, row: &Series) -> Option<Self> {
         let value = row.current.fresh_value()?;
@@ -123,16 +133,12 @@ impl Scale {
                 p.vline(x, bar.y_range(), (1.0, c.border));
             }
         }
-        for marker in &row.markers {
-            if marker.unit == row.current.unit
-                && let Some(value) = marker.fresh_value()
-            {
-                p.vline(
-                    x(value),
-                    bar.y_range().expand(radius * 0.8),
-                    (2.0, c.text_secondary),
-                );
-            }
+        for value in row.references() {
+            p.vline(
+                x(value),
+                bar.y_range().expand(radius * 0.8),
+                (2.0, c.text_secondary),
+            );
         }
         if let Some(value) = row.current.fresh_value() {
             let point = pos2(x(value), bar.center().y);

@@ -1116,6 +1116,7 @@ mod tests {
             .find(|r| r.label == "Energy full/design ratio")
             .unwrap();
         assert_eq!(ratio.current.value, Some(90.0));
+        assert_eq!(ratio.references().count(), 0);
 
         let doc = fixture(
             Family::PowerSupply,
@@ -1192,6 +1193,7 @@ mod tests {
         let energy = rows.iter().find(|row| row.label == "Energy").unwrap();
         assert_eq!(energy.range.unwrap().0, 0.);
         assert_eq!(energy.current.unit, "Wh");
+        assert_eq!(energy.references().count(), 2);
         assert_eq!(
             rows.iter()
                 .find(|row| row.label == "Charge")

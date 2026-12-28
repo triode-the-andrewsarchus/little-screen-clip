@@ -40,6 +40,16 @@ fn context<'a>(data: &Telemetry, doc: &'a Document) -> Vec<(&'static str, &'a st
         .collect()
 }
 
+/// Show instantaneous readings together. A failed, retained or annotated
+/// measurement needs the regular panel to describe its status and references.
+pub(super) fn electrical_reading(row: &super::Series) -> bool {
+    matches!(row.current.unit.as_str(), "V" | "A" | "W" | "°C")
+        && row.current.fresh_value().is_some()
+        && row.markers.is_empty()
+        && row.notes.is_empty()
+        && !row.alarm
+}
+
 /// Group the supply's reported state with its identity. Leave incomplete
 /// readings to the standard panel, which preserves per-value warnings.
 pub(super) fn supply_fields<'a>(
