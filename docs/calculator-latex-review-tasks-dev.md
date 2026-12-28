@@ -35,7 +35,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 
 ## Round 2 Review Findings
 
-- [ ] **Task 9 — Handle dummy `i`/`e` loop variables in `sum`/`product` on Sage and Giac**
+- [x] **Task 9 — Handle dummy `i`/`e` loop variables in `sum`/`product` on Sage and Giac**
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Intercept `sum`/`product` before eager child evaluation so dummy loop variables `i`/`e` are bound as symbolic variables instead of `sa.I`/`sa.e`.
   - [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs): Rename dummy `i`/`e` loop variables in `sum`/`product` (matching [woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs)) so Giac does not treat them as imaginary `i` or `exp(1)`.
 

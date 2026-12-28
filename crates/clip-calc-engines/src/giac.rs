@@ -43,14 +43,44 @@ fn fold_left(fn_name: &str, args: &[String]) -> Result<String> {
         .clone();
     Ok(iter.fold(first, |acc, item| format!("{fn_name}({acc},{item})")))
 }
-fn subst_expr(expr: &Expr, var: &str, val: i64) -> Expr {
+fn subst_expr(expr: &Expr, var: &str, replacement: &str) -> Expr {
     if expr.1.is_empty() && expr.0 == var {
-        return Expr(val.to_string(), vec![]);
+        return Expr(replacement.to_owned(), vec![]);
     }
     Expr(
         expr.0.clone(),
-        expr.1.iter().map(|c| subst_expr(c, var, val)).collect(),
+        expr.1
+            .iter()
+            .map(|c| subst_expr(c, var, replacement))
+            .collect(),
     )
+}
+fn contains_atom(expr: &Expr, target: &str) -> bool {
+    if expr.1.is_empty() {
+        return expr.0 == target;
+    }
+    expr.1.iter().any(|c| contains_atom(c, target))
+}
+fn pick_safe_loop_var(body: &Expr, raw_var: &str) -> String {
+    if !matches!(raw_var, "i" | "e") {
+        return raw_var.to_owned();
+    }
+    for cand in [
+        'k', 'j', 'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    ] {
+        let mut buf = [0u8; 1];
+        let s = cand.encode_utf8(&mut buf);
+        if !contains_atom(body, s) {
+            return s.to_owned();
+        }
+    }
+    for idx in 0..100 {
+        let cand = format!("k{idx}");
+        if !contains_atom(body, &cand) {
+            return cand;
+        }
+    }
+    "loopK0".into()
 }
 fn eval_int_bound(ctx: &Context, expr: &Expr) -> Result<i64> {
     let rendered = render(ctx, expr)?;
@@ -120,6 +150,22 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
             return Ok(format!("limit({f},{var},{point},{d})"));
         }
     }
+    if matches!(op.as_str(), "sum" | "product")
+        && let [body_expr, var_expr, lo_expr, hi_expr] = children.as_slice()
+    {
+        if !var_expr.1.is_empty() || !clip_calc_engines::is_loop_variable(&var_expr.0) {
+            return Err("Expected valid loop variable".into());
+        }
+        let safe_var = pick_safe_loop_var(body_expr, &var_expr.0);
+        let safe_body = if safe_var == var_expr.0 {
+            render(ctx, body_expr)?
+        } else {
+            render(ctx, &subst_expr(body_expr, &var_expr.0, &safe_var))?
+        };
+        let lo = render(ctx, lo_expr)?;
+        let hi = render(ctx, hi_expr)?;
+        return Ok(format!("{op}({safe_body},{safe_var},{lo},{hi})"));
+    }
     match (op.as_str(), children.as_slice()) {
         (
             "indexed_union" | "indexed_intersect" | "indexed_direct_sum" | "indexed_tensor_product",
@@ -140,7 +186,9 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
                     "Indexed range {a}..{b} is empty or exceeds {limit}"
                 ));
             }
-            let expanded: Vec<Expr> = (a..=b).map(|k| subst_expr(body, &var.0, k)).collect();
+            let expanded: Vec<Expr> = (a..=b)
+                .map(|k| subst_expr(body, &var.0, &k.to_string()))
+                .collect();
             let base_op = match op.as_str() {
                 "indexed_union" => "union",
                 "indexed_intersect" => "intersect",

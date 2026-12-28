@@ -77,6 +77,30 @@ def collect_vars(tree, out):
         collect_vars(child, out)
 
 
+def collect_atoms(tree, out):
+    op, children = tree
+    if not children:
+        out.add(op)
+        return
+    for child in children:
+        collect_atoms(child, out)
+
+
+def pick_safe_loop_var(body_tree, raw_var):
+    if raw_var not in ("i", "e"):
+        return raw_var
+    used = set()
+    collect_atoms(body_tree, used)
+    for cand in ("k", "j", "m", "n", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"):
+        if cand not in used:
+            return cand
+    for idx in range(100):
+        cand = f"k{idx}"
+        if cand not in used:
+            return cand
+    return "loopK0"
+
+
 def cond_to_realset(tree, var_name):
     op, children = tree
     if op == "true" and not children:
@@ -247,6 +271,21 @@ def evaluate(tree, quantity=False):
         return eval_piecewise(children)
     if op in ("indexed_union", "indexed_intersect", "indexed_direct_sum", "indexed_tensor_product") and len(children) == 4:
         return eval_indexed(op, children)
+    if op in ("sum", "product") and len(children) == 4:
+        body_tree, var_tree, lo_tree, hi_tree = children
+        if var_tree[1] or not is_loop_variable(var_tree[0]):
+            raise ValueError("Expected valid loop variable")
+        if op not in OPS:
+            raise ValueError(f"Unsupported operation {op}")
+        safe_var = pick_safe_loop_var(body_tree, var_tree[0])
+        if safe_var != var_tree[0]:
+            body_tree = subst_ast(body_tree, var_tree[0], [safe_var, []])
+        return OPS[op](
+            evaluate(body_tree, quantity),
+            sa.SR.var(safe_var),
+            evaluate(lo_tree, quantity),
+            evaluate(hi_tree, quantity),
+        )
     if op == "limit":
         var, point = children[1][1]
         if len(children) == 3 and children[2][0] in ("+", "-"):
