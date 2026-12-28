@@ -224,12 +224,24 @@ def to_matrix(val):
     raise ValueError("Matrix or vector expected")
 
 
+def as_exact_int(val):
+    if isinstance(val, bool):
+        raise ValueError(f"Expected integer bound, got {val}")
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"Expected integer bound, got {val}") from None
+    if not math.isfinite(f) or f != math.trunc(f):
+        raise ValueError(f"Expected integer bound, got {val}")
+    return int(f)
+
+
 def eval_indexed(op, children):
     body, var_tree, lo_tree, hi_tree = children
     if var_tree[1] or not is_loop_variable(var_tree[0]):
         raise ValueError("Expected valid loop variable")
-    lo = int(evaluate(lo_tree))
-    hi = int(evaluate(hi_tree))
+    lo = as_exact_int(evaluate(lo_tree))
+    hi = as_exact_int(evaluate(hi_tree))
     limit = 10 if op == "indexed_tensor_product" else 32 if op == "indexed_direct_sum" else 64
     if hi < lo or hi - lo > limit:
         raise ValueError(f"Indexed range {lo}..{hi} is empty or exceeds {limit}")
@@ -320,8 +332,16 @@ def evaluate(tree, quantity=False):
             evaluate(hi_tree, quantity),
         )
     if op == "limit":
+        if len(children) not in (2, 3):
+            raise ValueError("limit expects 2 or 3 arguments")
+        if children[1][0] != "==" or len(children[1][1]) != 2:
+            raise ValueError("limit expects var == point")
         var, point = children[1][1]
-        if len(children) == 3 and children[2][0] in ("+", "-"):
+        if var[1] or not is_variable(var[0]):
+            raise ValueError("Expected valid limit variable")
+        if len(children) == 3:
+            if children[2][1] or children[2][0] not in ("+", "-"):
+                raise ValueError("Unsupported limit direction")
             return sa.limit(evaluate(children[0]), **{str(evaluate(var)): evaluate(point)}, dir=children[2][0])
         return sa.limit(evaluate(children[0]), **{str(evaluate(var)): evaluate(point)})
     args = [evaluate(item, quantity) for item in children]

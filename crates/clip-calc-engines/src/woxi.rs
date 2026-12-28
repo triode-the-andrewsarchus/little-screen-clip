@@ -341,13 +341,9 @@ impl Wolfram for Expr {
             ("direct_sum", _) if !args.is_empty() => format!(
                 "With[{{dsArgs={{{body}}}}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
             ),
-            ("sum" | "product", [expr, var, lo, hi]) => format!(
-                "{}[{expr},{{{var},{lo},{hi}}}]",
-                if op == "sum" { "Sum" } else { "Product" }
-            ),
             ("sum", [x]) => format!("Total[{x}]"),
             ("derivative" | "diff", [f, x, n]) => format!("D[{f},{{{x},{n}}}]"),
-            ("integrate" | "nintegrate", [f, x, a, b]) => {
+            ("integrate" | "integral" | "nintegrate", [f, x, a, b]) => {
                 format!("{}[{f},{{{x},{a},{b}}}]", function(op)?)
             }
             ("taylor", [f, x, a, n]) => format!("Normal[Series[{f},{{{x},{a},{n}}}]]"),
@@ -364,6 +360,13 @@ fn numeric(code: &str) -> Option<f64> {
         .ok()
         .filter(|v| v.is_finite())
 }
+fn has_wolfram_head(result: &str, head: &str) -> bool {
+    let needle = format!("{head}[");
+    let bytes = result.as_bytes();
+    result
+        .match_indices(&needle)
+        .any(|(idx, _)| idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric())
+}
 fn evaluate(req: Request) -> Result<Value> {
     woxi::clear_state();
     let code = req.expr.wolfram()?;
@@ -373,17 +376,11 @@ fn evaluate(req: Request) -> Result<Value> {
         return Err("Result is too large".into());
     }
     let mut warnings = result.warnings;
-    if [
-        "Integrate[",
-        "Limit[",
-        "Solve[",
-        "Indeterminate",
-        "NIntegrate[",
-        "ComplexInfinity",
-        "D[",
-    ]
-    .iter()
-    .any(|s| result.result.contains(s))
+    if ["Integrate", "Limit", "Solve", "NIntegrate", "D"]
+        .iter()
+        .any(|h| has_wolfram_head(&result.result, h))
+        || result.result.contains("Indeterminate")
+        || result.result.contains("ComplexInfinity")
     {
         // N[an unevaluated integral] can turn a divergent integral into
         // a plausible-looking finite answer. Keep it out of the vote and UI.
@@ -678,5 +675,21 @@ mod tests {
             points: vec![],
         });
         assert!(iu_too_big.is_err());
+
+        let int_4 = req(
+            Expr(
+                "integral".into(),
+                vec![
+                    Expr("x".into(), vec![]),
+                    Expr("x".into(), vec![]),
+                    Expr("0".into(), vec![]),
+                    Expr("1".into(), vec![]),
+                ],
+            ),
+            "x",
+        );
+        assert_eq!(int_4["plain"], "1/2");
+        assert!(has_wolfram_head("D[f[x], x]", "D"));
+        assert!(!has_wolfram_head("GCD[x, y]", "D"));
     }
 }
