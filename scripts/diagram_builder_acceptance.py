@@ -545,7 +545,7 @@ CASES = {
     "tikz": ("native-tikz.tikz", ["Matrix", "Curve"], tikz),
     "tikz-move": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_move),
     "tikz-curve": ("native-tikz.tikz", ["Matrix", "Curve"], tikz_curve),
-    "use-cases": ("use-cases.puml", ["Use cases", "Matrix"], use_cases),
+    "use-cases": ("use-cases.puml", ["Inspect metadata", "Matrix"], use_cases),
     "components": ("components.puml", ["Components", "Matrix"], components),
     "c4": ("containers.puml", ["Element name", "Matrix"], c4),
     "architecture": ("architecture.structurizr", ["Architecture", "Matrix"], architecture),
