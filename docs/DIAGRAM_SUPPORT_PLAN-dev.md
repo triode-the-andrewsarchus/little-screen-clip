@@ -1,5 +1,9 @@
 # Native diagram previews and editing
 
+This plan records the original renderer rollout. For the current editing
+workflows and limitations, see the [graphical editor catalog](diagrams/diagram-editors-user.md)
+and the [implementation and verification guide](diagrams/diagram-editors-dev.md).
+
 Initial branch: `feat/native-diagram-previews` (merged); continuations: `feat/native-diagram-previews-next` (merged), `feat/native-math-previews`; baseline: `native-diagram-previews` at `c9cbf22`.
 
 ## Required outcome

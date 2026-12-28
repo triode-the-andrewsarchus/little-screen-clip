@@ -1,5 +1,9 @@
 # Diagram goal completion audit
 
+This is a historical snapshot. The [editor catalog](diagram-editors-user.md)
+and [implementation guide](diagram-editors-dev.md) describe subsequent work,
+including [Excalidraw text, rotation and resizing](excalidraw-editing-user.md).
+
 Read-only audit on 2026-11-13, at `8e57bd34` plus concurrent working-tree changes.
 Only this audit file is owned by this task. No Cargo, application build, GUI run
 or production edit was performed for the audit. Historical test/GUI claims below
