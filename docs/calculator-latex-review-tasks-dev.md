@@ -18,7 +18,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 4 — Guard Woxi indexed ranges and clean up duplicate limit match arms**
   - [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs): Validate integer bounds and caps (`64` / `32` / `10`) before emitting `Table` expansions, and remove duplicate dead `"limit"` match arms in `woxi.rs` and [giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs).
 
-- [ ] **Task 5 — Fix Sage worker regressions (`min`/`max`/`len`, `to_set`, variable validation)**
+- [x] **Task 5 — Fix Sage worker regressions (`min`/`max`/`len`, `to_set`, variable validation)**
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Restore `min`/`max`/`len` in `OPS`, replace `isinstance(val, sa.Set_object)` in `to_set`, and guard `answer()` sampling with `is_variable(request["variable"])`.
 
 - [ ] **Task 6 — Fix parser & highlighter correctness (`\sin\left(x\right)`, `\Gamma`, `\oint` var mismatch, trailing `\`)**

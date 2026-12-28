@@ -23,6 +23,7 @@ for name in ("sin cos tan sinh cosh tanh arcsin arccos arctan sqrt exp log floor
              "erf gamma mod").split():
     if hasattr(sa, name):
         OPS[name] = getattr(sa, name)
+OPS.update({"min": min, "max": max, "len": len})
 METHODS = {"det", "transpose", "inverse", "rref", "rank", "eigenvalues", "trace", "simplify_full"}
 CONSTANTS = {
     "pi": sa.pi, "e": sa.e, "oo": sa.oo, "infinity": sa.oo, "i": sa.I, "I": sa.I,
@@ -53,6 +54,10 @@ def is_variable(name):
         return False
     valid_base = (len(base) == 1 and "a" <= base <= "z") or base in GREEK_VARIABLES
     return valid_base and name not in CONSTANTS
+
+
+def is_loop_variable(name):
+    return (len(name) == 1 and "a" <= name <= "z") or is_variable(name)
 
 
 def subst_ast(tree, var_name, value_tree):
@@ -145,7 +150,7 @@ def eval_piecewise(branches):
 
 
 def to_set(val):
-    if isinstance(val, sa.Set_object):
+    if hasattr(val, "union") and hasattr(val, "intersection"):
         return val
     if isinstance(val, (list, tuple)):
         return sa.Set(val)
@@ -164,7 +169,7 @@ def to_matrix(val):
 
 def eval_indexed(op, children):
     body, var_tree, lo_tree, hi_tree = children
-    if var_tree[1] or not is_variable(var_tree[0]):
+    if var_tree[1] or not is_loop_variable(var_tree[0]):
         raise ValueError("Expected valid loop variable")
     lo = int(evaluate(lo_tree))
     hi = int(evaluate(hi_tree))
@@ -365,7 +370,7 @@ def answer(request):
         raise ValueError("Result is too large")
     value = number(result)
     samples = []
-    if value is None and hasattr(result, "subs") and request["points"]:
+    if value is None and hasattr(result, "subs") and request["points"] and is_variable(request["variable"]):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
