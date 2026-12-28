@@ -1,24 +1,33 @@
 use super::*;
 use serde_json::Value;
-const FORMATS: &[&str] = &["JSON", "YAML", "TOML", "XML", "CSV"];
-type Conversion = (String, usize, usize, bool);
-type Output = (Value, Result<String>);
-#[derive(Default)]
-pub(super) struct Editor {
-    text: String,
-    from: usize,
-    to: usize,
-    tree: bool,
-    swap: transform::Swap,
-    compact: bool,
-    cache: Cache<Conversion, Output>,
-}
-fn convert((text, from, to, compact): Conversion, _: &AtomicBool) -> Result<Output> {
+mod c;
+mod capn;
+mod conversion;
+mod definition;
+mod protobuf;
+mod schema;
+use conversion::{Output, Request, Side, convert};
+
+const CAPNP: usize = 5;
+const PROTO: usize = 6;
+const C: usize = 7;
+const FORMATS: &[&str] = &[
+    "JSON",
+    "YAML",
+    "TOML",
+    "XML",
+    "CSV",
+    "Cap’n Proto",
+    "Protobuf",
+    "C struct",
+];
+
+fn parse_document(text: &str, from: usize) -> Result<Value> {
     let value: Value = match from {
-        0 => serde_json::from_str(&text).map_err(|e| e.to_string())?,
-        1 => serde_saphyr::from_str(&text).map_err(|e| e.to_string())?,
-        2 => toml::from_str(&text).map_err(|e| e.to_string())?,
-        3 => quick_xml::de::from_str(&text).map_err(|e| e.to_string())?,
+        0 => serde_json::from_str(text).map_err(|e| e.to_string())?,
+        1 => serde_saphyr::from_str(text).map_err(|e| e.to_string())?,
+        2 => toml::from_str(text).map_err(|e| e.to_string())?,
+        3 => quick_xml::de::from_str(text).map_err(|e| e.to_string())?,
         _ => {
             let mut reader = csv::Reader::from_reader(text.as_bytes());
             let headers = reader.headers().map_err(|e| e.to_string())?.clone();
@@ -46,18 +55,25 @@ fn convert((text, from, to, compact): Conversion, _: &AtomicBool) -> Result<Outp
             Value::Array(rows)
         }
     };
-    let out = match to {
-        0 if compact => serde_json::to_string(&value).map_err(|e| e.to_string()),
-        0 => serde_json::to_string_pretty(&value).map_err(|e| e.to_string()),
-        1 => serde_saphyr::to_string(&value).map_err(|e| e.to_string()),
-        2 => toml::to_string_pretty(&value).map_err(|e| e.to_string()),
-        3 => quick_xml::se::to_string_with_root("root", &value).map_err(|e| e.to_string()),
-        _ => to_csv(&value),
-    };
-    Ok((value, out))
+    Ok(value)
+}
+fn write_document(value: &Value, to: usize, compact: bool) -> Result<String> {
+    match to {
+        0 if compact => serde_json::to_string(value).map_err(|e| e.to_string()),
+        0 => serde_json::to_string_pretty(value).map_err(|e| e.to_string()),
+        1 => serde_saphyr::to_string(value).map_err(|e| e.to_string()),
+        2 => toml::to_string_pretty(value).map_err(|e| e.to_string()),
+        3 => quick_xml::se::to_string_with_root("root", value).map_err(|e| e.to_string()),
+        _ => to_csv(value),
+    }
 }
 fn to_csv(v: &Value) -> Result<String> {
-    let rows = v.as_array().ok_or("CSV requires an array of records")?;
+    let rows = if v.is_object() {
+        std::slice::from_ref(v)
+    } else {
+        v.as_array()
+            .ok_or("CSV requires an object or an array of records")?
+    };
     let columns = rows
         .first()
         .and_then(Value::as_object)
@@ -115,97 +131,288 @@ const EXAMPLES: [&str; 5] = [
     "<plant><name>Iris</name><qty>3</qty></plant>",
     "name,qty\nIris,3\nMint,6",
 ];
+const DEFINITIONS: [&str; 3] = [
+    "struct Packet {\n  id @0 :UInt32;\n}",
+    "syntax = \"proto3\";\nmessage Packet {\n  uint32 id = 1;\n}",
+    "#include <stdint.h>\nstruct Packet {\n  uint32_t id;\n};",
+];
+
+impl Side {
+    fn output_len(&self, text: &str) -> usize {
+        if !self.binary() {
+            text.len()
+        } else if self.base64 {
+            text.len() / 4 * 3 - text.bytes().rev().take_while(|b| *b == b'=').count()
+        } else {
+            text.len() / 2
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui, title: &str) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(title);
+            controls(ui, &mut self.format, FORMATS);
+        });
+        if self.format >= CAPNP {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.bytes, false, "Definition");
+                ui.selectable_value(&mut self.bytes, true, "Bytes");
+                if self.bytes {
+                    ui.separator();
+                    ui.selectable_value(&mut self.base64, false, "Hex");
+                    ui.selectable_value(&mut self.base64, true, "Base64");
+                    if self.format == CAPNP {
+                        ui.checkbox(&mut self.packed, "Packed")
+                            .on_hover_text("Cap’n Proto packed stream framing");
+                    }
+                    if self.format == C {
+                        ui.separator();
+                        ui.selectable_value(&mut self.big, false, "Little-endian");
+                        ui.selectable_value(&mut self.big, true, "Big-endian");
+                        ui.checkbox(&mut self.packed, "Packed").on_hover_text(
+                            "Skip all alignment padding. Unchecked uses natural LP64 alignment.",
+                        );
+                    }
+                }
+            });
+        }
+        ui.separator();
+    }
+
+    fn definition_editor(&mut self, ui: &mut Ui, title: &str) {
+        if !self.binary() {
+            return;
+        }
+        ui.push_id(title, |ui| {
+            heading(ui, title, |ui| {
+                view::clear_text(ui, &mut self.definition);
+                copy(ui, "Copy", &self.definition);
+            });
+            editor(
+                ui,
+                &mut self.definition,
+                (ui.available_height() * 0.36).clamp(76., 220.),
+                DEFINITIONS[self.format - CAPNP],
+            );
+        });
+    }
+}
+
+impl Request {
+    fn example(&mut self) {
+        let side = &mut self.from;
+        if side.format < CAPNP {
+            self.text = if self.to.format >= CAPNP {
+                [
+                    r#"{"id":150}"#,
+                    "id: 150",
+                    "id = 150",
+                    "<packet><id>150</id></packet>",
+                    "id\n150",
+                ][side.format]
+                    .into()
+            } else {
+                EXAMPLES[side.format].into()
+            };
+            return;
+        }
+        side.definition = DEFINITIONS[side.format - CAPNP].into();
+        if side.bytes {
+            let bytes: &[u8] = match side.format {
+                CAPNP if side.packed => &[16, 2, 16, 1, 1, 150],
+                CAPNP => &[
+                    0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 150, 0, 0, 0, 0, 0, 0, 0,
+                ],
+                PROTO => &[8, 150, 1],
+                _ if side.big => &[0, 0, 0, 150],
+                _ => &[150, 0, 0, 0],
+            };
+            self.text = side.display_bytes(bytes);
+        }
+    }
+
+    fn guidance(&self) -> Option<&'static str> {
+        if self.to.definition_only() && self.to.format != self.from.format {
+            Some(match self.to.format {
+                C => "Check field order and widths. Strings without a known size become char[64].",
+                CAPNP => {
+                    "Check generated names and widths. Fields use camelCase and fresh ordinals starting at 0."
+                }
+                _ => {
+                    "Check field types and numbers. Tags start at 1 and fixed arrays become repeated fields."
+                }
+            })
+        } else if self.from.definition_only() && self.to.format < CAPNP {
+            Some("Template with placeholder values. Use as input to edit the record.")
+        } else if self.from.format == C || self.to.format == C {
+            Some(
+                "LP64 alignment unless packed. Padding is zeroed on write. char[N] holds UTF-8 up to the first NUL.",
+            )
+        } else if self.from.binary() || self.to.binary() {
+            Some(
+                "One message per conversion. Field names must match. Binary fields use Base64 inside documents.",
+            )
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Editor {
+    request: Request,
+    previous: Option<Request>,
+    tree: bool,
+    cache: Cache<Request, Output>,
+}
+
 impl Editor {
     pub(super) fn show(&mut self, ui: &mut Ui, hand: Option<&str>) {
         ui.columns(2, |cols| {
             let [l, r] = cols else {
                 return;
             };
-            l.horizontal_wrapped(|ui| {
-                ui.strong("From");
-                controls(ui, &mut self.from, FORMATS);
-            });
-            r.horizontal_wrapped(|ui| {
-                ui.strong("To");
-                controls(ui, &mut self.to, FORMATS);
-            });
-            l.separator();
-            r.separator();
-            if let Some((a, b)) = self.swap.source(
-                l,
-                "Source",
-                "Paste a document to format or convert",
-                &mut self.text,
-                [self.from, self.to],
-                hand,
-            ) {
-                self.from = a;
-                self.to = b;
-            }
-            if self.text.trim().is_empty() {
-                let ex = EXAMPLES[self.from];
-                let result = convert(
-                    (ex.into(), self.from, self.to, self.compact),
-                    &AtomicBool::new(false),
-                )
-                .and_then(|(_, v)| v)
-                .unwrap_or_else(|e| e);
-                transform::reference(r, "Document conversion", ex, &result);
+            self.request.from.controls(l, "From");
+            self.request.to.controls(r, "To");
+            self.input(l, hand);
+            self.request.to.definition_editor(r, "Output definition");
+            if self.request.source().trim().is_empty()
+                && !(self.request.from.binary()
+                    && self.request.from.format == PROTO
+                    && !self.request.from.definition.trim().is_empty())
+            {
+                self.reference(r);
                 return;
             }
-            r.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.tree, false, "Output");
-                ui.selectable_value(&mut self.tree, true, "Tree");
-                if !self.tree && self.to == 0 {
-                    ui.checkbox(&mut self.compact, "Minify");
-                }
-            });
-            let key = (
-                self.text.clone(),
-                self.from,
-                self.to,
-                self.compact && self.to == 0,
-            );
-            if let Some((v, out)) = self.cache.get(r, false, key, convert) {
-                if self.tree {
-                    ScrollArea::both()
-                        .id_salt("document")
-                        .show(r, |ui| branch(ui, "Document", v, 0));
-                    return;
-                }
-                match out {
-                    Ok(text) => {
-                        r.horizontal_wrapped(|ui| {
-                            copy(ui, "Copy", text);
-                            if ui
-                                .add_enabled(
-                                    text.len() <= 1_000_000,
-                                    egui::Button::new("Use as input"),
-                                )
-                                .clicked()
-                            {
-                                self.swap
-                                    .replace(&mut self.text, [self.from, self.to], text);
-                                self.from = self.to;
-                            }
-                            ui.weak(format!("{} bytes", text.len()));
-                        });
-                        code(r, text, r.available_height());
-                    }
-                    Err(e) => {
-                        r.colored_label(r.visuals().error_fg_color, e);
-                    }
-                }
-            }
+            self.output(r);
         });
     }
+
+    fn input(&mut self, ui: &mut Ui, hand: Option<&str>) {
+        self.request.from.definition_editor(ui, "Input definition");
+        let from = &self.request.from;
+        let (title, hint) = if from.binary() {
+            (
+                "Bytes",
+                if from.base64 {
+                    "Paste Base64"
+                } else {
+                    "Paste hexadecimal bytes"
+                },
+            )
+        } else if from.definition_only() {
+            ("Definition", DEFINITIONS[from.format - CAPNP])
+        } else {
+            ("Source", "Paste a document to format or convert")
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(title);
+            view::left_hand(ui, hand, self.request.source(), 1_000_000);
+            if ui.button("Example").clicked() {
+                self.previous = Some(self.request.clone());
+                self.request.example();
+            }
+            if ui
+                .add_enabled(
+                    !self.request.source().is_empty(),
+                    egui::Button::new("Clear"),
+                )
+                .clicked()
+            {
+                self.previous = Some(self.request.clone());
+                self.request.source().clear();
+            }
+            if self.previous.is_some()
+                && ui.button("Restore input").clicked()
+                && let Some(prev) = self.previous.take()
+            {
+                self.request = prev;
+            }
+        });
+        editor(ui, self.request.source(), ui.available_height(), hint);
+    }
+
+    fn reference(&mut self, ui: &mut Ui) {
+        let mut example = self.request.clone();
+        example.example();
+        if example.to.binary() && example.to.definition.is_empty() {
+            self.cache.cancel();
+            ui.weak(
+                "Enter the output definition above, then paste one record or load the example.",
+            );
+            return;
+        }
+        let input = if example.from.binary() {
+            format!("{}\n\n{}", example.from.definition, example.text)
+        } else {
+            example.source().clone()
+        };
+        if let Some(out) = self.cache.get(ui, false, example, convert) {
+            let text = match &out.text {
+                Ok(s) | Err(s) => s,
+            };
+            transform::reference(ui, "Example conversion", &input, text);
+        }
+    }
+
+    fn output(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.tree, false, "Output");
+            ui.selectable_value(&mut self.tree, true, "Tree");
+            if !self.tree && self.request.to.format == 0 {
+                ui.checkbox(&mut self.request.compact, "Minify");
+            }
+        });
+        if let Some(msg) = self.request.guidance() {
+            ui.weak(msg);
+        }
+        let Some(out) = self.cache.get(ui, false, self.request.clone(), convert) else {
+            return;
+        };
+        if self.tree {
+            let title = if self.request.from.definition_only() {
+                "Template"
+            } else {
+                "Document"
+            };
+            ScrollArea::both()
+                .id_salt("document")
+                .show(ui, |ui| branch(ui, title, &out.value, 0));
+            return;
+        }
+        match &out.text {
+            Ok(text) => {
+                let n = self.request.to.output_len(text);
+                ui.horizontal_wrapped(|ui| {
+                    copy(ui, "Copy", text);
+                    if ui
+                        .add_enabled(text.len() <= 1_000_000, egui::Button::new("Use as input"))
+                        .clicked()
+                    {
+                        self.previous = Some(self.request.clone());
+                        self.request.use_output(text);
+                    }
+                    if self.request.to.definition_only()
+                        && !self.request.from.definition_only()
+                        && ui.button("Use for bytes").clicked()
+                    {
+                        self.previous = Some(self.request.clone());
+                        self.request.to.definition = text.clone();
+                        self.request.to.bytes = true;
+                    }
+                    ui.weak(format!("{n} bytes"));
+                });
+                if text.is_empty() && self.request.to.binary() {
+                    ui.weak("Empty message · 0 bytes");
+                }
+                code(ui, text, ui.available_height());
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        }
+    }
 }
-#[test]
-fn preserves_csv_quoting() {
-    let (_, csv) = convert(
-        ("name,tags\nAda,\"x,y\"\n".into(), 4, 4, false),
-        &AtomicBool::new(false),
-    )
-    .unwrap();
-    assert!(csv.unwrap().contains("\"x,y\""));
-}
+
+#[cfg(test)]
+mod tests;

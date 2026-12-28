@@ -26,6 +26,11 @@ regex-automata = "0.4"
 serde-saphyr.workspace = true
 toml.workspace = true
 csv = "1.4"
+capnp = { version = "0.27.3", features = ["unaligned"] }
+capnp-compiler = { version = "0.2.3", default-features = false }
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+protox-parse = "0.10"
+heck = "0.5"
 quick-xml = { version = "0.42", features = ["serialize"] }
 base64.workspace = true
 hex = "0.4"

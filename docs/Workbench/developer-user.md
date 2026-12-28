@@ -12,6 +12,14 @@ Enter a pattern and a few test lines. Look at the highlighted matches, then insp
 
 Set the source format and paste a small object such as `{"pier":4,"open":true}`. Resolve any parse error before choosing an output format. Compare how each format represents numbers and booleans.
 
+For **Cap’n Proto**, **Protobuf** or **C struct**, choose **Definition** to translate a type or generate a template. With a document as input, choose a target definition to infer fields from one record. Check the names, order, widths and field numbers before choosing **Use for bytes**. New definitions assign fresh field numbers and may change names or lose defaults and array lengths.
+
+To read bytes, choose **Protobuf → Bytes → Hex** on the left and **JSON** on the right. Press **Example** or enter `message Packet { uint32 id = 1; }` above `08 96 01`. The result is `{"id":150}`. Press **Use as input** to edit the JSON and encode it with the original definition. Change the ID to 1 and look for `0801`. To convert bytes directly, provide both definitions with matching field names.
+
+- **Protobuf** reads one message without a length prefix. **Cap’n Proto** reads a framed message, optionally packed. Use the first message or struct as the root. Paste self-contained definitions without imports. Binary fields inside documents use Base64.
+- **C struct** uses the last struct as the root. Choose the byte order and either natural LP64 alignment or **Packed**. Writes zero the padding. Use `char[N]` for UTF-8 text up to the first NUL and `uint8_t[N]` for raw bytes. Generated C strings default to 64 bytes when no length is known.
+- Use scalar fields, nested records and one-dimensional scalar arrays or lists. Recursive records, unions, pointers, bit-fields, Protobuf maps, enums and `oneof`, and explicit Cap’n Proto defaults are unsupported.
+
 ![Structured data in the Developer section](screen:tool-structured-data)
 
 ## Encode

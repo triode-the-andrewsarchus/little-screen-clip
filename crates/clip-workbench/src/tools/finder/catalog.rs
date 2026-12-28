@@ -52,7 +52,7 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("Events", "Review changes to interfaces, routes and DNS", "history log"),
     ("Wi-Fi", "Wireless network tools · planned", "wifi"),
     ("Regex", "Test a regular expression and preview replacements", "regexp captures pattern"),
-    ("Structured data", "Validate and convert JSON, YAML, XML, TOML and CSV", "format pretty"),
+    ("Structured data", "Convert documents, structure definitions and bytes", "format pretty JSON YAML XML TOML CSV Cap’n Proto capnp protobuf protocol buffers C struct schema binary"),
     ("Encode", "Encode and decode text, Base64 and hex", "escape bytes"),
     ("Hashes", "Calculate or verify a file or text checksum", "sha1 sha256 sha512 sha-1 sha-256 sha-512 md5 digest"),
     ("Timestamp", "Convert Unix time, local dates and UTC", "epoch iso nanoseconds"),
