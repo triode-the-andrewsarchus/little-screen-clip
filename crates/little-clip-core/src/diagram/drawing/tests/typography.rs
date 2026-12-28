@@ -1,6 +1,101 @@
 use super::*;
 
 #[test]
+fn soft_breaks_round_trip_separately_from_the_editable_text() {
+    let mut original = fixture();
+    let label = &mut original["elements"][3];
+    label["text"] = json!("Pack\norder");
+    label["originalText"] = json!("Pack order");
+    let model = Scene::parse(&original.to_string()).unwrap();
+    let info = model.text_info("capture").unwrap().unwrap();
+    assert!(info.wrapped);
+    assert_eq!(info.text, "Pack order");
+
+    let mut content = text_content("Ship  order\nnow", 88., 56.);
+    content.display = "Ship\norder\nnow".into();
+    let changed = apply(
+        &original,
+        Change::Text {
+            id: info.id,
+            content,
+        },
+    );
+    let result = item(&changed, "capture-label");
+    assert_eq!(result["originalText"], "Ship  order\nnow");
+    assert_eq!(result["text"], "Ship\norder\nnow");
+    assert_eq!(item(&changed, "capture"), item(&original, "capture"));
+    assert_eq!(changed["files"], original["files"]);
+    let unwrapped = apply(
+        &original,
+        Change::Text {
+            id: "capture-label".into(),
+            content: text_content("Pack order", 112., 30.),
+        },
+    );
+    assert_eq!(item(&unwrapped, "capture-label")["text"], "Pack order");
+}
+
+#[test]
+fn text_reflow_cannot_drop_words_or_hide_a_different_label() {
+    let mut data = fixture();
+    data["elements"][3]["originalText"] = json!("Another word");
+    let scene = Scene::parse(&data.to_string()).unwrap();
+    assert!(scene.text_info("capture").is_err());
+    let scene = Scene::parse(&fixture().to_string()).unwrap();
+    for display in ["Packorder", "Ship\norder", "Pack\n", "Pack\0order"] {
+        let mut content = text_content("Pack\norder", 80., 60.);
+        content.display = display.into();
+        assert!(
+            scene
+                .apply(Change::Text {
+                    id: "capture-label".into(),
+                    content
+                })
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn wrapping_respects_authored_lines_and_measures_words_in_one_batch() {
+    let scene = Scene::parse(&fixture().to_string()).unwrap();
+    let measured = |runs: &[&str]| {
+        Ok(runs
+            .iter()
+            .map(|s| s.chars().count() as f64 * 20.)
+            .collect())
+    };
+    let font = TextStyle {
+        size: 10.,
+        ..Default::default()
+    };
+    let source = "Review  this\r\n\r\nship";
+    assert_eq!(
+        scene
+            .wrap_label("capture-label", source, &font, measured)
+            .unwrap(),
+        "Review\nthis\r\n\r\nship"
+    );
+    let source = "ship\u{a0}it";
+    assert_eq!(
+        scene
+            .wrap_label("capture", source, &font, measured)
+            .unwrap(),
+        source
+    );
+    assert!(
+        scene
+            .wrap_label("capture", "hello", &font, |_| Ok(Vec::new()))
+            .is_err()
+    );
+    assert!(
+        scene
+            .wrap_label("capture", &"A".repeat(4097), &font, |_| panic!())
+            .is_err()
+    );
+}
+
+#[test]
 fn applying_a_font_with_same_text_updates_once_and_uses_the_new_alignment() {
     let original = fixture();
     let mut font = TextStyle {

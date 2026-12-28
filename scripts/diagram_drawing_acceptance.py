@@ -36,7 +36,8 @@ def open_drawing(session, root):
 
 def exercise(session, root):
     session.ocr_regions = [
-        ("strip-title-face.png", (115, 452, 194, 480)),
+        ("strip-title-face.png", (115, 468, 194, 496)),
+        ("strip-title-shape-apply.png", (110, 355, 197, 391)),
         ("strip-title-apply.png", (110, 339, 197, 375)),
         ("strip-title-bindings.png", (107, 242, 321, 280)),
         ("strip-title-attach.png", (108, 206, 295, 237)),
@@ -65,6 +66,7 @@ def exercise(session, root):
     connectors(session, path)
     objects(session, path)
     typography(session, path)
+    wrapping(session, path)
 
 
 def saved_edit(session, path, shot, panel="Stroke"):
@@ -174,14 +176,14 @@ def typography(session, path):
     session.click(540, 345)
     session.observe("22-text", ["Apply text", "Cancel"])
     private.run_checked(["wtype", "Ready"], env=session.env)
-    session.click(221, 395)
+    session.click(221, 411)
     session.observe("23-fonts", ["Nunito"])
-    session.click(153, 467)
-    session.click(165, 430)
-    session.click(192, 467)
-    session.click(191, 503)
+    session.click(153, 483)
+    session.click(165, 446)
+    session.click(192, 483)
+    session.click(191, 519)
     session.observe("24-placed", ["Ready", "Apply text"])
-    session.click(155, 357)
+    session.click(155, 373)
     labelled = saved_edit(session, path, "25-typography")
     text = labelled["capture-label"]
     assert text["fontFamily"] == 6 and text["fontSize"] == 20
@@ -219,6 +221,39 @@ def typography(session, path):
     for prior in (caption, SOURCE.encode()):
         session.key("z", "ctrl")
         save_exact(session, path, prior, "arrow caption undoes exactly")
+
+
+def wrapping(session, path):
+    session.observe("30-ready", ["Stroke"])
+    original = json.loads(SOURCE)
+    prior = SOURCE.encode()
+    for name, word in [("31-fit", "Review"), ("32-edit", "Resolve")]:
+        session.click(540, 345, delay=0.04)
+        session.click(540, 345)
+        session.observe(name + "-input", ["Wrap", "Apply text"])
+        private.run_checked(["wtype", word + " comments"], env=session.env)
+        if name == "31-fit":
+            session.click(170, 244)  # Wrap
+            session.click(282, 374)  # Fit
+        else:
+            session.key("Return", "ctrl")
+        session.key("s", "ctrl")
+        wait_for(lambda: path.read_bytes() != prior, "wrapped text reaches guarded Save")
+        prior = path.read_bytes()
+        updated = json.loads(prior)
+        label = updated["elements"][3]
+        assert label["originalText"] == word + " comments"
+        assert label["text"] == word + "\ncomments"
+        assert label["fontSize"] == 24 and label["height"] == 60
+        assert updated["elements"][:3] == original["elements"][:3]
+        assert updated["elements"][4:] == original["elements"][4:]
+        assert updated["files"] == original["files"]
+        session.observe(name, ["Stroke", "Undo"])
+        if name == "31-fit":
+            wrapped = prior
+    for expected in (wrapped, SOURCE.encode()):
+        session.key("z", "ctrl")
+        save_exact(session, path, expected, "Undo after Ctrl+Enter restores the drawing")
 
 
 def run_scenario(exercise, scope):

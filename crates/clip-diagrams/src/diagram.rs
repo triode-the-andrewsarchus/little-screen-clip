@@ -14,7 +14,9 @@ pub use dbml::source as dbml_source;
 mod ditaa;
 mod erd;
 mod excalidraw;
-pub use excalidraw::measure_text as measure_drawing_text;
+pub use excalidraw::{
+    measure_text as measure_drawing_text, measure_text_runs as measure_drawing_runs,
+};
 pub mod figure;
 mod fonts;
 mod goat;

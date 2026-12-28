@@ -147,8 +147,40 @@ pub fn measure_text(
     font_size: f64,
     line_height: f64,
 ) -> Result<[f64; 2], String> {
-    if text.chars().count() > 4096
-        || text.contains('\0')
+    if text.chars().count() > 4096 {
+        return Err("Text measurement exceeds the character limit".into());
+    }
+    let widths = measured_lines(text, font_family, font_size, line_height)?;
+    let height = widths.len() as f64 * font_size * line_height;
+    Ok([widths.into_iter().fold(1.0, f64::max), height])
+}
+
+/// Measure independent runs with one copy of the fallback fonts. Synthetic
+/// separators never reach the shaper or count against the source budget.
+pub fn measure_text_runs(
+    runs: &[&str],
+    font_family: i32,
+    font_size: f64,
+) -> Result<Vec<f64>, String> {
+    if runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if runs.len() > 8192
+        || runs.iter().flat_map(|s| s.chars()).take(4097).count() > 4096
+        || runs.iter().any(|s| s.contains(['\r', '\n']))
+    {
+        return Err("Expected bounded, single-line text runs".into());
+    }
+    measured_lines(&runs.join("\n"), font_family, font_size, 1.0)
+}
+
+fn measured_lines(
+    text: &str,
+    font_family: i32,
+    font_size: f64,
+    line_height: f64,
+) -> Result<Vec<f64>, String> {
+    if text.contains('\0')
         || !font_size.is_finite()
         || !(1.0..=512.0).contains(&font_size)
         || !line_height.is_finite()
@@ -156,6 +188,6 @@ pub fn measure_text(
     {
         return Err("Text measurement exceeds the character/font limits".into());
     }
-    super::text::measure_unwrapped(text, font_family, font_size, line_height)
+    super::text::line_advances(text, font_family, font_size, line_height)
         .map_err(|error| format!("Text cannot be measured with the selected bundled font: {error:?}; use Source for unsupported text"))
 }

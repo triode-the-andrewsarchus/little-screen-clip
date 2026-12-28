@@ -1815,12 +1815,12 @@ fn shape_text(
 }
 
 /// Reuse the actual fallback/bidi shaper and its advance calculation for editor bounds.
-pub(super) fn measure_unwrapped(
+pub(super) fn line_advances(
     text: &str,
     family: i32,
     size: f64,
     line_height: f64,
-) -> Result<[f64; 2], LabelError> {
+) -> Result<Vec<f64>, LabelError> {
     let mut loader = FontLoader::default();
     let mut fonts = vec![OfficialFont::load_with_loader(family, text, &mut loader)?];
     let (resolved, _) = layout_with_loader(
@@ -1841,7 +1841,7 @@ pub(super) fn measure_unwrapped(
     if !resolved.missing_codepoints.is_empty() {
         return Err(LabelError::InvalidFont);
     }
-    let mut width: f64 = 1.0;
+    let mut widths = Vec::with_capacity(resolved.lines.len());
     for line in &resolved.lines {
         let mut advance = 0.0;
         for run in &line.runs {
@@ -1854,9 +1854,9 @@ pub(super) fn measure_unwrapped(
                     ShapeDirection::Run { rtl: run.rtl },
                 )?;
         }
-        width = width.max(advance);
+        widths.push(advance);
     }
-    Ok([width, line_count(text) as f64 * size * line_height])
+    Ok(widths)
 }
 
 /// The direction text is shaped in.

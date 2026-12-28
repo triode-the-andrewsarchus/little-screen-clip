@@ -1,6 +1,8 @@
 //! Bounded text transactions over the preserving document record APIs.
 use super::*;
 mod placement;
+mod wrapping;
+const LABEL_FILL: f64 = 0.92;
 
 #[derive(Clone, Debug)]
 pub struct TextCreation {
@@ -37,6 +39,8 @@ pub struct TextInfo {
     pub id: String,
     pub text: String,
     pub font: TextStyle,
+    /// Soft line breaks in the drawing are separate from authored line breaks.
+    pub wrapped: bool,
 }
 
 impl Scene {
@@ -66,7 +70,7 @@ impl Scene {
         let Some(text) = text else {
             return Ok(None);
         };
-        self.text_container(text)?;
+        let owner = self.text_container(text)?;
         let value = &values[text.index];
         let display = value
             .get("text")
@@ -76,15 +80,16 @@ impl Scene {
             .get("originalText")
             .and_then(Value::as_str)
             .unwrap_or(display);
-        if display != original {
-            return Err(invalid(
-                "Wrapped text needs source editing until native reflow is available",
-            ));
+        let wrapped = display != original;
+        if wrapped && !owner.is_some_and(Item::is_shape) {
+            return Err(invalid("Use Source for wrapped text outside a shape."));
         }
+        wrapping::validate(original, display)?;
         Ok(Some(TextInfo {
             id: text.id.clone(),
             text: original.into(),
             font: text_style(value)?,
+            wrapped,
         }))
     }
 
@@ -158,7 +163,11 @@ impl Scene {
         let [width, height] = validate_content(&content)?;
         let font = font.as_ref().unwrap_or(&info.font);
         validate_font(font)?;
-        if info.text == content.original && &info.font == font && !center {
+        if info.text == content.original
+            && info.wrapped == (content.original != content.display)
+            && &info.font == font
+            && !center
+        {
             return Ok(());
         }
         let position =
@@ -361,21 +370,17 @@ fn validate_font(font: &TextStyle) -> Result<(), Error> {
     Ok(())
 }
 fn validate_content(content: &TextContent) -> Result<[f64; 2], Error> {
+    wrapping::validate(&content.original, &content.display)?;
     let width = content.width.as_f64().unwrap_or(f64::NAN);
     let height = content.height.as_f64().unwrap_or(f64::NAN);
-    if content.original != content.display
-        || content.original.chars().count() > 4096
-        || content.original.contains('\0')
-        || !width.is_finite()
+    if !width.is_finite()
         || !height.is_finite()
         || width <= 0.0
         || height <= 0.0
         || width > 16_384.0
         || height > 16_384.0
     {
-        return Err(invalid(
-            "Text needs bounded measured unwrapped content (4096 characters)",
-        ));
+        return Err(invalid("Text dimensions exceed the drawing limits."));
     }
     Ok([width, height])
 }

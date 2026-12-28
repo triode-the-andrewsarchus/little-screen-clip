@@ -16,6 +16,18 @@ as label validation. Preserve authored offsets on untouched axes and
 emit a single transaction for content and style. A caption removal marks
 the text deleted and removes its reciprocal link.
 
+In a shape label, `originalText` holds the typed content and `text` holds
+the display lines. Preserve manual breaks and verify that imported display
+lines can be obtained by inserting breaks or replacing spacing with breaks.
+If they disagree about the words, keep the label in Source.
+
+The Wrap control uses Unicode line break opportunities. The worker measures
+the words and their spacing in one batch with the renderer's bundled faces
+and fallback shaper. It tries the available width first, then compares
+candidate line layouts against the shape's local outline. Measure the
+final display lines again before committing. Fit can reduce the font size
+after wrapping. All of these changes share a single undo step.
+
 ## Turning and resizing
 
 Corner grips and the rotation handle share a single resize plan. The round

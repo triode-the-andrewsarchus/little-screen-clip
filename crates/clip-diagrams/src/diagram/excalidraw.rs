@@ -4,15 +4,7 @@ use excalidraw_render::{
     OutputFormat, RenderRequest, Renderer, ResourceLimits, SceneDocument, Sizing,
 };
 
-/// Measures native unwrapped drawing text on the caller's bounded edit worker.
-pub fn measure_text(
-    text: &str,
-    font_family: i32,
-    font_size: f64,
-    line_height: f64,
-) -> Result<[f64; 2], String> {
-    excalidraw_render::measure_text(text, font_family, font_size, line_height)
-}
+pub use excalidraw_render::{measure_text, measure_text_runs};
 
 pub(super) fn render(source: &str) -> Result<Rendered, String> {
     let scene = SceneDocument::parse(source.trim_start_matches('\u{feff}').as_bytes())
@@ -101,6 +93,22 @@ mod tests {
         assert!(measure_text("Text", 5, f64::INFINITY, 1.25).is_err());
         let unicode = measure_text("Capture 漢字 😀", 5, 24.0, 1.25).unwrap();
         assert!(unicode[0] > 100.0);
+    }
+
+    #[test]
+    fn batched_advances_match_native_text_including_empty_and_fallback_runs() {
+        let words = ["Review", " ", "", "漢字", "😀", "fine", ""];
+        let widths = measure_text_runs(&words, 5, 24.).unwrap();
+        assert_eq!(widths.len(), words.len());
+        for (word, width) in words.into_iter().zip(widths) {
+            if word.is_empty() {
+                assert_eq!(width, 0.);
+            } else {
+                assert_eq!(width, measure_text(word, 5, 24., 1.25).unwrap()[0]);
+            }
+        }
+        assert!(measure_text_runs(&["a\nb"], 5, 24.).is_err());
+        assert!(measure_text_runs(&[&"x".repeat(4096), "y"], 5, 24.).is_err());
     }
 
     #[test]

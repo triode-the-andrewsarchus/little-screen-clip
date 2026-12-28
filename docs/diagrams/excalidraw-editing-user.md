@@ -24,8 +24,15 @@ selection.
   the text and formatting together. **Cancel** discards the draft.
 - Use **Left**, **Center** or **Right** to align a label. A shape label
   also has **Top**, **Middle** and **Bottom** positions. **Fit** centers
-  the label and reduces its font size if needed. If the lettering is too
-  small, enlarge the shape or split the label over two lines.
+  the label and reduces its font size if needed.
+- Turn on **Wrap** to let the label break across lines inside its shape.
+  For example, double-click **Capture** in [Connected shapes](../examples/diagrams/drawing.excalidraw),
+  type `Review comments`, check **Wrap** and choose **Fit**. Both words
+  stay at 24 px on separate lines. Double-click again to edit the phrase.
+  Only breaks you typed appear in the text field.
+- To keep a phrase together, clear **Wrap** and use **Fit**. Enlarge the
+  shape if the letters become too small. Long unbroken words can also
+  need a larger shape.
 - Choose **Remove label** to keep the object and its connections.
 - Select a shape and drag a corner to resize it. Standalone text and images
   keep their proportions. A label belongs to its shape. Clicking either one
@@ -83,7 +90,8 @@ Select a connection and use the handles on its path.
   in each row removes the tip.
 
 Use **Source** for fixed or elbowed routes, custom bindings, rotated
-paths and wrapped labels. Ungroup objects before turning them. Some effects use a raster preview and
+paths and wrapped text outside shapes. Ungroup objects before turning
+them. Some effects use a raster preview and
 disable corner resizing. Changes share the editor's **Undo** and **Redo**.
 **Save** writes the updated drawing.
 

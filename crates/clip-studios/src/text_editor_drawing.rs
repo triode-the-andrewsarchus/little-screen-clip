@@ -505,15 +505,12 @@ impl DrawingEditor {
     fn handle_notice(&self) -> Option<String> {
         let (model, item) = (self.model.as_ref()?, self.single()?);
         if item.is_connector() {
-            return model.route(&item.id).err().map(|e| e.to_string());
+            return model.route(&item.id).err().map(|e| e.message);
         }
         if !self.resize_available {
             return Some("Resize needs native vector artwork. Use Source for this effect.".into());
         }
-        model
-            .resize(&item.id, item.bounds)
-            .err()
-            .map(|e| e.to_string())
+        model.resize(&item.id, item.bounds).err().map(|e| e.message)
     }
 
     fn footer(&self, ui: &mut egui::Ui) {
@@ -528,7 +525,9 @@ impl DrawingEditor {
         if let Some(notice) = &self.text_notice {
             ui.small(notice);
         }
-        if let Some(message) = self.handle_notice() {
+        if let Some(message) = self.handle_notice()
+            && self.text_notice.as_ref() != Some(&message)
+        {
             ui.small(message);
         }
         if crate::ui_ext::debounced_busy(

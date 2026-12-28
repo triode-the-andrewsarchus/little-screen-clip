@@ -52,23 +52,29 @@ impl Scene {
         Ok(())
     }
 
+    pub(super) fn label_shape(&self, id: &str) -> Result<&Item, Error> {
+        let item = self.editable_item(id)?;
+        let owner = if item.kind == Kind::Text {
+            self.text_container(item)?
+        } else {
+            Some(item)
+        };
+        owner
+            .filter(|item| item.is_shape())
+            .ok_or_else(|| invalid("Select a shape label."))
+    }
+
     /// Compute the largest centered size no greater than the requested size.
     /// The caller must measure again at that size before committing.
     pub fn fit_label(&self, id: &str, size: [f64; 2], font: &mut TextStyle) -> Result<(), Error> {
-        let item = self.editable_item(id)?;
-        let container = if item.kind == Kind::Text {
-            self.text_container(item)?
-                .ok_or_else(|| invalid("Select a shape label to fit."))?
-        } else {
-            item
-        };
-        if !container.is_shape() || !size.into_iter().all(|v| v > 0. && v.is_finite()) {
+        let container = self.label_shape(id)?;
+        if !size.into_iter().all(|v| v > 0. && v.is_finite()) {
             return Err(invalid("Choose a shape and nonempty text to fit."));
         }
         let b = container.bounds;
         let radius = container.label_radius(b, center(b.center(), size), size);
-        if radius > 0.92 {
-            font.size = (font.size * 0.92 / radius * 10.).floor() / 10.;
+        if radius > LABEL_FILL {
+            font.size = (font.size * LABEL_FILL / radius * 10.).floor() / 10.;
             if font.size < 1. {
                 return Err(invalid("Enlarge this shape before fitting its label."));
             }
@@ -141,7 +147,7 @@ impl Scene {
     }
 }
 
-fn center(point: [f64; 2], size: [f64; 2]) -> [f64; 2] {
+pub(super) fn center(point: [f64; 2], size: [f64; 2]) -> [f64; 2] {
     [point[0] - size[0] / 2., point[1] - size[1] / 2.]
 }
 

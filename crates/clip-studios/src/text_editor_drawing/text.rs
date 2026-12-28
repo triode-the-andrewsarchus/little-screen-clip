@@ -27,6 +27,7 @@ pub(super) struct TextDraft {
     pub value: String,
     pub font: TextStyle,
     pub fit: bool,
+    pub wrap: bool,
 }
 #[derive(Clone)]
 pub(super) enum Action {
@@ -49,35 +50,58 @@ impl Action {
 }
 
 impl TextDraft {
-    fn measure(&self) -> Result<[f64; 2], String> {
+    fn measure(&self, display: &str) -> Result<[f64; 2], String> {
         clip_diagrams::diagram::measure_drawing_text(
-            &self.value,
+            display,
             self.font.family,
             self.font.size,
             self.font.line_height,
         )
     }
-    fn resolve(mut self, model: &Scene) -> Result<Change, String> {
-        let mut size = self.measure()?;
-        if self.fit {
-            let id = match &self.target {
-                TextTarget::Existing(id) => id,
-                TextTarget::New {
-                    container: Some(id),
-                    ..
-                } => id,
-                _ => return Err("Select a shape label to fit.".into()),
-            };
+    fn layout(&mut self, model: &Scene) -> Result<(String, [f64; 2]), String> {
+        let owner = match &self.target {
+            TextTarget::Existing(id) => Some(id),
+            TextTarget::New { container, .. } => container.as_ref(),
+        };
+        let display = if self.wrap {
             model
-                .fit_label(id, size, &mut self.font)
+                .wrap_label(
+                    owner.ok_or("Select a shape label to wrap.")?,
+                    &self.value,
+                    &self.font,
+                    |runs| {
+                        clip_diagrams::diagram::measure_drawing_runs(
+                            runs,
+                            self.font.family,
+                            self.font.size,
+                        )
+                    },
+                )
+                .map_err(|e| e.message)?
+        } else {
+            self.value.clone()
+        };
+        let mut size = self.measure(&display)?;
+        if self.fit {
+            model
+                .fit_label(
+                    owner.ok_or("Select a shape label to fit.")?,
+                    size,
+                    &mut self.font,
+                )
                 .map_err(|e| e.message)?;
-            size = self.measure()?;
+            size = self.measure(&display)?;
         }
-        let content = TextContent::plain(
-            self.value,
-            excalidraw_number(size[0])?,
-            excalidraw_number(size[1])?,
-        );
+        Ok((display, size))
+    }
+    fn resolve(mut self, model: &Scene) -> Result<Change, String> {
+        let (display, size) = self.layout(model)?;
+        let content = TextContent {
+            original: self.value,
+            display,
+            width: excalidraw_number(size[0])?,
+            height: excalidraw_number(size[1])?,
+        };
         let font = self.font;
         match self.target {
             TextTarget::Existing(id) => Ok(Change::Typeset {
@@ -182,6 +206,7 @@ impl DrawingEditor {
         }
         self.text_draft = Some(TextDraft {
             fit: false,
+            wrap: container.is_some() && self.single().is_some_and(Item::is_shape),
             font,
             target: TextTarget::New {
                 id,
@@ -219,10 +244,11 @@ impl DrawingEditor {
                         value: info.text,
                         font: info.font,
                         fit: false,
+                        wrap: info.wrapped,
                     });
                 }
                 Err(error) => {
-                    self.text_notice = Some(error.to_string());
+                    self.text_notice = Some(error.message);
                 }
                 _ => {}
             }
@@ -280,6 +306,7 @@ mod tests {
             value: value.into(),
             font: TextStyle::default(),
             fit: false,
+            wrap: false,
         }
     }
 
@@ -298,6 +325,15 @@ mod tests {
         assert!(!editor.busy());
         assert_eq!(editor.source.as_deref(), Some(SOURCE));
         assert_eq!(editor.model.as_ref().unwrap().source(), SOURCE);
+    }
+
+    fn text_frame(editor: &mut DrawingEditor, ctx: &egui::Context, input: egui::RawInput) {
+        let _ = clip_ui::test_support::run_frame(ctx, input, |context| {
+            context.root_ui(|ui| {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| editor.text_controls(ui, &AppPalette::default()))
+            });
+        });
     }
 
     fn complete(editor: &mut DrawingEditor) -> Option<Poll> {
@@ -409,13 +445,29 @@ mod tests {
         editor.text_selection = Some("caption".into());
         editor.text_draft = Some(newer.clone());
         let context = egui::Context::default();
-        let _ = clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |context| {
-            context.root_ui(|ui| {
-                egui::CentralPanel::default()
-                    .show(ui, |ui| editor.text_controls(ui, &AppPalette::default()))
-            });
-        });
+        text_frame(&mut editor, &context, Default::default());
         assert!(editor.text_draft.as_ref() == Some(&newer));
+    }
+
+    #[test]
+    fn ctrl_enter_releases_the_label_field_for_drawing_undo() {
+        let mut editor = editor(&draft("Review"));
+        editor.selected = vec!["capture".into()];
+        let model = editor.model.clone().unwrap();
+        let ctx = egui::Context::default();
+        editor.double_click(&model);
+        text_frame(&mut editor, &ctx, Default::default());
+        let field = ctx.memory(|m| m.focused()).unwrap();
+        assert!(egui::TextEdit::load_state(&ctx, field).is_some());
+        text_frame(
+            &mut editor,
+            &ctx,
+            clip_ui::test_support::key(egui::Key::Enter, egui::Modifiers::COMMAND),
+        );
+        assert!(!ctx.memory(|m| m.has_focus(field)));
+        assert!(matches!(complete(&mut editor), Some(Poll::Changed(_))));
+        text_frame(&mut editor, &ctx, Default::default());
+        assert!(editor.text_draft.is_none());
     }
 
     #[test]
@@ -438,6 +490,30 @@ mod tests {
         assert_eq!(content.width.as_f64().unwrap(), expected[0]);
         assert!(model.apply(change).unwrap().is_some());
         assert_eq!(model.source(), source);
+    }
+
+    #[test]
+    fn wrapped_fit_keeps_the_authored_input_and_measures_what_is_rendered() {
+        let model = Scene::parse(SOURCE).unwrap();
+        let mut submitted = draft("Review comments");
+        submitted.wrap = true;
+        submitted.fit = true;
+        let change = submitted.resolve(&model).unwrap();
+        let result = model.apply(change).unwrap().unwrap();
+        let data: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let label = &data["elements"][3];
+        assert_eq!(label["text"], "Review\ncomments");
+        assert_eq!(label["originalText"], "Review comments");
+        assert_eq!(label["fontSize"], 24.);
+        let size =
+            clip_diagrams::diagram::measure_drawing_text("Review\ncomments", 5, 24., 1.25).unwrap();
+        let scene = Scene::parse(&result).unwrap();
+        let info = scene.text_info("capture").unwrap().unwrap();
+        assert!(info.wrapped);
+        assert_eq!(info.text, "Review comments");
+        let b = scene.items[3].bounds;
+        assert_eq!([b.width, b.height], size);
+        assert_eq!(b.center(), scene.items[0].bounds.center());
     }
 
     #[test]

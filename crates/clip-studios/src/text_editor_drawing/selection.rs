@@ -208,7 +208,11 @@ impl DrawingEditor {
         } else if let Some(item) = self.single()
             && model.text_info(&item.id).ok().flatten().is_some()
         {
-            self.text_selection = None;
+            // The first click may already have opened this draft. Retain
+            // its identity so Apply and Cancel do not reopen it next frame.
+            if self.text_draft.is_none() {
+                self.text_selection = None;
+            }
             self.layers_open = false;
             self.text_focus = true;
         }

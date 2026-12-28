@@ -34,7 +34,14 @@ impl TextDraft {
         arrow: bool,
     ) -> Submit {
         ui.separator();
-        crate::ui_ext::section_header(ui, "Text", palette);
+        if bound {
+            crate::ui_ext::section_header_with_action(ui, "Text", palette, |ui| {
+                ui.checkbox(&mut self.wrap, "Wrap")
+                    .on_hover_text("Break lines inside this shape. Line breaks you type are kept.");
+            });
+        } else {
+            crate::ui_ext::section_header(ui, "Text", palette);
+        }
         let id = ui.make_persistent_id(("drawing_text", self.target.id()));
         let shortcut = ui.memory(|m| m.has_focus(id))
             && ui.is_enabled()
@@ -56,6 +63,11 @@ impl TextDraft {
             );
         }
         let mut result = submit(ui, palette, bound, valid, shortcut);
+        if matches!(result, Submit::Commit { .. }) {
+            // The next Undo belongs to the drawing, even if the accepted
+            // edit has not come back from the measurement worker yet.
+            output.response.surrender_focus();
+        }
         ui.add_space(4.);
         font_controls(ui, &mut self.font);
         if !arrow {
@@ -106,7 +118,7 @@ fn submit(
         if bound
             && ui
                 .add_enabled(valid, ButtonRole::Secondary.button("Fit", palette))
-                .on_hover_text("Center and apply, reducing the font size only as needed")
+                .on_hover_text("Center the label and shrink it only if needed. Turn on Wrap to fit longer labels across several lines.")
                 .clicked()
         {
             submit = Submit::Commit { fit: true };
