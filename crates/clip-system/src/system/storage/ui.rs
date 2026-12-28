@@ -430,7 +430,10 @@ pub fn inspector(
         if !storage.partitions.is_empty() {
             partition_map(ui, &map, doc, focus);
         } else if !loop_view && !geometry {
-            ui.label(storage.summary());
+            // The title and capacity row already identify a bare device.
+            if !storage.mounts.is_empty() || storage.capacity != storage.disk_capacity {
+                ui.label(storage.summary());
+            }
             if storage.has_layout() {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
@@ -448,8 +451,6 @@ pub fn inspector(
         ("Logical sector", "Logical sector"),
         ("Physical sector", "Physical sector"),
         ("Device read only", "Read only"),
-        ("Array state", "Array state"),
-        ("RAID level", "RAID level"),
         ("Mapped name", "Mapped name"),
     ]
     .into_iter()

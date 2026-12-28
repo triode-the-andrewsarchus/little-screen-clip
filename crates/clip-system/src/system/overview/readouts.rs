@@ -325,6 +325,10 @@ const GROUPS: &[&[(&str, &str)]] = &[
         ("Degraded RAID roles", "Degraded roles"),
     ],
     &[
+        ("MD member state", "Member state"),
+        ("MD member role", "Role"),
+    ],
+    &[
         ("Controller state", "Controller"),
         ("Storage transport", "Transport"),
         ("Controller queues", "Queues"),

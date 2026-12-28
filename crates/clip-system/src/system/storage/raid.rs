@@ -40,9 +40,9 @@ pub(super) fn collect(document: &mut Document, root: &Path, reads: &mut Reads) {
         })
         .collect::<Vec<_>>()
         .join(" · ");
-    let mut topology = Topology::new("MD RAID members", summary.clone());
+    let mut topology = Topology::new("MD RAID members", summary);
     topology.coverage = coverage;
-    let array = buses::add(&mut topology, document, root.into(), summary, None);
+    let array = buses::add(&mut topology, document, root.into(), "Array".into(), None);
     for member in members {
         let name = member.file_name().unwrap_or_default().to_string_lossy();
         let state = reads.fact(
@@ -159,6 +159,107 @@ mod tests {
                 | "state"
                 | "slot"
         )));
+    }
+
+    #[test]
+    fn array_recovery_and_role_counts_lead_to_their_own_fields() {
+        use crate::system::overview::testing::{full_strips, panel};
+        use egui_kittest::kittest::Queryable;
+        let (_temp, root, mut reads, mut doc) = fixture(2);
+        doc.path = root.clone();
+        doc.interface_directory = true;
+        doc.facts.retain(|f| f.source.starts_with(&root));
+        let mut disk = super::super::tests::storage(&root);
+        disk.name = "md0".into();
+        disk.class = "MD RAID array".into();
+        doc.storage = Some(disk);
+        collect(&mut doc, &root, &mut reads);
+
+        for frame in full_strips(&doc, [146., 328., 720.]) {
+            if frame.rect.width() >= 720. {
+                let text = frame.labels.join(" ");
+                assert!(text.contains("1 of 2 roles degraded"), "{text}");
+                assert!(
+                    text.contains("12.5%") && text.contains("128 / 1024 sectors"),
+                    "{text}"
+                );
+            }
+        }
+        for width in [270., 750.] {
+            let mut h = panel(&doc, width);
+            h.run();
+            h.get_by_label("Degraded");
+            h.get_by_label("Rebuilding onto a spare");
+            h.get_by_label("12.5%");
+            h.get_by_label("Operation fields").click();
+            h.run();
+            assert_eq!(h.state().query, "Recovery/check");
+            h.get_by_label("Inspect Degraded roles · 1").click();
+            h.run();
+            assert_eq!(h.state().query, "Degraded RAID roles");
+        }
+        let disk = doc.storage.as_mut().unwrap();
+        disk.dependencies.push(root.join("disk0"));
+        for frame in full_strips(&doc, [155., 350., 800.]) {
+            if frame.rect.width() >= 800. {
+                let text = frame.labels.join(" ");
+                assert!(text.contains("12.5%") && text.contains("disk0"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn progress_needs_a_valid_pair_and_an_active_operation_in_the_same_observation() {
+        use crate::system::overview::testing::full_strips;
+        let (_temp, root, _, mut doc) = fixture(0);
+        doc.path = root.join("md");
+        doc.interface_directory = true;
+        doc.facts.retain(|f| f.source.starts_with(&root));
+        doc.generation = 3;
+        doc.stamp_fact_generations();
+        for (action, raw, expected) in [
+            ("check", "0 / 23", Some("0%")),
+            ("repair", "27 / 27", Some("100%")),
+            ("recover", "1 / 200", Some("<1%")),
+            ("idle", "128 / 1024", None),
+            ("recover", "none", None),
+            ("recover", "1 / 0", None),
+            ("recover", "5 / 4", None),
+            ("recover", "1 / 2 / 3", None),
+            ("recover", "1 / 10", Some("10%")),
+        ] {
+            for fact in &mut doc.facts {
+                if fact.source.ends_with("sync_action") {
+                    fact.value = Some(action.into());
+                } else if fact.source.ends_with("sync_completed") {
+                    fact.raw = Some(raw.into());
+                }
+            }
+            let frames = full_strips(&doc, [180., 360., 680.]);
+            let text = frames.last().unwrap().labels.join(" ");
+            assert_eq!(text.contains('%'), expected.is_some(), "{text}");
+            if let Some(value) = expected {
+                assert!(text.contains(value), "{text}");
+            }
+        }
+        let index = doc
+            .facts
+            .iter()
+            .position(|f| f.source.ends_with("sync_completed"))
+            .unwrap();
+        for (retained, generation, root) in [
+            (true, 3, "md"),
+            (false, 2, "md"),
+            (false, 3, "different/md"),
+        ] {
+            let field = &mut doc.facts[index];
+            field.retained = retained;
+            field.observed_generation = Some(generation);
+            field.source = doc.path.parent().unwrap().join(root).join("sync_completed");
+            for frame in full_strips(&doc, [180., 360., 680.]) {
+                assert!(!frame.labels.join(" ").contains('%'));
+            }
+        }
     }
 
     #[test]

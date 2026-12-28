@@ -1,4 +1,5 @@
 //! Storage registrations and Btrfs allocations from the accepted observation.
+mod raid;
 use super::{Document, Focus, Outcome, readouts::percentage, visual};
 use crate::system::{
     buses::{Node, registration_name},
@@ -266,14 +267,18 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
     {
         return Some(format!("Btrfs · {label} · allocation by class"));
     }
-    loop_view::headline(doc)
+    raid::Md::new(doc)
+        .map(|md| md.headline())
+        .or_else(|| loop_view::headline(doc))
         .or_else(|| flash::headline(doc))
         .or_else(|| Controller::new(doc).map(|controller| controller.headline()))
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
     let Some(controller) = Controller::new(doc) else {
-        return loop_view::strip(ui, rect, doc, c) || flash::strip(ui, rect, doc, c);
+        return raid::Md::new(doc).is_some_and(|md| md.strip(ui, rect, c))
+            || loop_view::strip(ui, rect, doc, c)
+            || flash::strip(ui, rect, doc, c);
     };
     controller.strip(ui, rect, c);
     true
@@ -286,6 +291,10 @@ pub(super) fn inspector(
     focus: &mut Focus,
 ) -> bool {
     if loop_view::file(ui, doc, c, focus) || flash::ubi_inspector(ui, doc, c, focus) {
+        return true;
+    }
+    if let Some(md) = raid::Md::new(doc) {
+        md.inspector(ui, c, focus);
         return true;
     }
     if let Some(controller) = Controller::new(doc) {
