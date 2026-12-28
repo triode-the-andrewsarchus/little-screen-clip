@@ -860,7 +860,7 @@ pub(super) fn merge_cpu_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 use Format::{Boolean as B, CpuList as C, Integer as I, Scale as S, Text as T};
-type Spec = (&'static str, &'static str, Format);
+pub(super) type Spec = (&'static str, &'static str, Format);
 const USB_DEVICE: &[Spec] = &[
     ("serial", "USB serial number", T),
     ("product", "USB product", T),

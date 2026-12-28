@@ -196,6 +196,14 @@ const POWER: &[(&str, &str, Format)] = &[
     ("disk", "Configured hibernation method", Format::Selection),
 ];
 
+// Check the entry type and mount on the same no-follow handle. A class or
+// bus alias must not accidentally qualify for its target's directory view.
+fn direct_member(mount: super::identity::MountIdentity, path: &Path) -> std::io::Result<bool> {
+    let member = kernel_interface::pin(path, false)?;
+    Ok(member.metadata()?.is_dir()
+        && mount.same_hierarchy_mount(super::identity::MountIdentity::pinned(&member)?))
+}
+
 /// A deeper inventory is for a direct bus, class or device list only. In
 /// particular a member, driver or class alias still belongs to its own schema.
 fn branch(root: &Path, sysfs: &Path) -> Option<(&'static str, &'static str, Role)> {
@@ -239,9 +247,7 @@ fn branch(root: &Path, sysfs: &Path) -> Option<(&'static str, &'static str, Role
     };
     let mount = MountIdentity::directory(anchor).ok()?;
     for path in [root, parent].into_iter().filter(|path| *path != anchor) {
-        if !std::fs::symlink_metadata(path).ok()?.is_dir()
-            || !mount.same_hierarchy_mount(MountIdentity::directory(path).ok()?)
-        {
+        if !direct_member(mount, path).ok()? {
             return None;
         }
     }
@@ -659,6 +665,10 @@ mod tests {
         symlink(&target, class.join("adapter")).unwrap();
         symlink(&target, root.join("alias")).unwrap();
         assert!(branch(&root.join("alias"), &sysfs).is_none());
+        let shortcut = root.join("shortcut");
+        symlink(&bus, &shortcut).unwrap();
+        assert!(branch(&shortcut.join("devices"), &sysfs).is_none());
+        std::fs::remove_file(shortcut).unwrap();
         assert!(branch(&driver, &sysfs).is_none());
         assert!(branch(&class.join("adapter"), &sysfs).is_none());
         assert!(branch(&devices, &temp.path().join("unrelated")).is_none());
