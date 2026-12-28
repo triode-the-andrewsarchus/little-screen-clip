@@ -27,10 +27,7 @@ mod tests {
             "    ╭────────────┐\n○──►│Hello, world├─●\n    └────────────╯\n",
         ] {
             let (svg, warnings) = svg(source).unwrap();
-            assert!(svg.contains("<path"));
-            assert!(!svg.contains("<text"));
-            assert!(!svg.contains("<script"));
-            assert!(warnings.is_empty(), "{warnings:?}");
+            crate::diagram::companion::assert_outlined(&svg, &warnings);
         }
     }
     #[test]

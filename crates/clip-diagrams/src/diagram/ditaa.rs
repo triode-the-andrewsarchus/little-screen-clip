@@ -22,10 +22,7 @@ mod tests {
             "@startditaa --no-shadows, scale=0.7\n+------+\n|cRED A|\n+------+\n@endditaa",
         ] {
             let (svg, warnings) = svg(source).unwrap_or_else(|error| panic!("{source}: {error}"));
-            assert!(svg.contains("<path"));
-            assert!(!svg.contains("<text"));
-            assert!(!svg.contains("<script"));
-            assert!(warnings.is_empty(), "{warnings:?}");
+            crate::diagram::companion::assert_outlined(&svg, &warnings);
         }
     }
 

@@ -101,3 +101,20 @@ pub(super) fn svg(
     }
     String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }
+
+/// The small companion fixtures should stay as inert, outlined artwork.
+#[cfg(test)]
+#[track_caller]
+pub(super) fn assert_outlined(svg: &str, warnings: &[String]) {
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let doc = super::svg_document(svg).unwrap();
+    assert!(doc.descendants().any(|node| {
+        node.has_tag_name("path") && node.attribute("d").is_some_and(|d| !d.trim().is_empty())
+    }));
+    for tag in ["text", "script"] {
+        assert!(
+            !doc.descendants().any(|node| node.has_tag_name(tag)),
+            "unexpected <{tag}>"
+        );
+    }
+}

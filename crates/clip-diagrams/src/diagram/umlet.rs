@@ -28,10 +28,7 @@ mod tests {
             "../../../../docs/examples/diagrams/umlet/class-relations.uxf"
         ))
         .unwrap();
-        assert!(svg.contains("<path"));
-        assert!(!svg.contains("<text"));
-        assert!(!svg.contains("<script"));
-        assert!(warnings.is_empty(), "{warnings:?}");
+        crate::diagram::companion::assert_outlined(&svg, &warnings);
     }
 
     #[test]
