@@ -82,8 +82,20 @@ fn axes(
             plot.min.x = start + 9.0;
         }
     }
-    for y in [plot.top(), plot.center().y, plot.bottom()] {
+    for y in [plot.top(), plot.bottom()] {
         painter.hline(plot.x_range(), y, (1.0, c.border_subtle));
+    }
+    if first == last {
+        let note = painter.layout_no_wrap(
+            "First reading".into(),
+            FontId::proportional(12.0),
+            c.text_secondary,
+        );
+        if note.size().x + 20.0 <= plot.width() {
+            painter.galley(plot.center() - note.size() / 2.0, note, c.text_secondary);
+        }
+    } else {
+        painter.hline(plot.x_range(), plot.center().y, (1.0, c.border_subtle));
     }
     let y = rect.bottom() - 2.0;
     painter.text(
@@ -160,7 +172,8 @@ impl Trend {
                 .get(index + 1)
                 .is_none_or(|next| next.gap_before);
             if self.samples.len() <= 16 || sample.gap_before || ends_run {
-                painter.circle_filled(point, 2.5, c.accent);
+                let radius = if self.samples.len() == 1 { 4.0 } else { 2.5 };
+                painter.circle_filled(point, radius, c.accent);
             }
             if let Some(cursor) = cursor {
                 let dx = (point.x - cursor.x).abs();
@@ -198,6 +211,24 @@ mod tests {
         doc.facts[0].observed_ms = 10_000;
         doc.stamp_fact_generations();
         let mut history = Comparison::start(&doc);
+        let initial = run_frame(&egui::Context::default(), Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let c = WorkbenchColors::from_palette(palette_for_ui(ui));
+                history.trace(ui, "Runnable tasks", c, 0.0);
+            });
+        });
+        assert!(initial.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text == "First reading"
+        )));
+        assert_eq!(
+            initial
+                .shapes
+                .iter()
+                .filter(|s| matches!(s.shape, egui::Shape::Circle(_)))
+                .count(),
+            1
+        );
         history.interrupt();
         for _ in 0..18 {
             let old = doc.clone();
