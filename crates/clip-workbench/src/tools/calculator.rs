@@ -17,8 +17,9 @@ type Result<T> = std::result::Result<T, String>;
 struct CachedAnalysis {
     prompt: String,
     mode: latex::InputMode,
-    scope_gen: usize,
+    scope_version: u64,
     analysis: latex::Analysis,
+    numeric_val: Option<f64>,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub(super) struct Calculator {
     prompt_preview: Preview,
     cached_analysis: Option<CachedAnalysis>,
     scope: Scope,
+    scope_version: u64,
     tape: Vec<Row>,
     selected: usize,
     history: Option<usize>,
@@ -293,6 +295,7 @@ impl Calculator {
                 if let Some(name) = &row.input.binding {
                     self.scope.vars.insert(name.clone(), source);
                 }
+                self.scope_version = self.scope_version.wrapping_add(1);
             }
             if row.pending() {
                 ui.ctx()
@@ -306,21 +309,26 @@ impl Calculator {
         self.history = None;
         self.focus = true;
     }
-    fn current_analysis(&mut self) -> &latex::Analysis {
-        let scope_gen = self.scope.vars.len() + self.scope.refs.entries().len();
+    fn current_analysis(&mut self) -> &CachedAnalysis {
+        let scope_version = self.scope_version;
         let stale = self.cached_analysis.as_ref().is_none_or(|c| {
-            c.prompt != self.prompt || c.mode != self.input_mode || c.scope_gen != scope_gen
+            c.prompt != self.prompt || c.mode != self.input_mode || c.scope_version != scope_version
         });
         if stale {
             let analysis = latex::analyze(&self.prompt, &self.scope);
+            let numeric_val = analysis
+                .compiled
+                .as_ref()
+                .and_then(|c| check::value(&c.expr, "", 0.));
             self.cached_analysis = Some(CachedAnalysis {
                 prompt: self.prompt.clone(),
                 mode: self.input_mode,
-                scope_gen,
+                scope_version,
                 analysis,
+                numeric_val,
             });
         }
-        &self.cached_analysis.as_ref().unwrap().analysis
+        self.cached_analysis.as_ref().unwrap()
     }
     fn mode_label(&self) -> &'static str {
         match self.input_mode {
@@ -419,7 +427,7 @@ impl Calculator {
     fn live_latex_preview(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let format = self.panel.format;
         let mode_label = self.mode_label();
-        let has_diags = !self.current_analysis().diagnostics.is_empty();
+        let has_diags = !self.current_analysis().analysis.diagnostics.is_empty();
         let border = if has_diags {
             ui.visuals().error_fg_color
         } else {
@@ -436,14 +444,11 @@ impl Calculator {
                     .outer_margin(egui::Margin::symmetric(0, 4)),
             )
             .show(ui, |ui| {
-                let analysis = self.current_analysis();
-                let display_tex = analysis.display_tex.clone();
-                let diags = analysis.diagnostics.clone();
-                let compiled_source = analysis.compiled.as_ref().map(|c| c.lowered.clone());
-                let numeric_val = analysis
-                    .compiled
-                    .as_ref()
-                    .and_then(|c| check::value(&c.expr, "", 0.));
+                let cached = self.current_analysis();
+                let display_tex = cached.analysis.display_tex.clone();
+                let diags = cached.analysis.diagnostics.clone();
+                let compiled_source = cached.analysis.compiled.as_ref().map(|c| c.lowered.clone());
+                let numeric_val = cached.numeric_val;
                 let first_kind = diags.first().map(|d| d.kind);
 
                 ui.horizontal_wrapped(|ui| {
@@ -1007,5 +1012,21 @@ mod tests {
         assert_eq!(calc.tape[0].input.expr.0, "piecewise");
         assert_eq!(check::value(&calc.tape[0].input.expr, "x", -2.0), Some(2.0));
         assert_eq!(check::value(&calc.tape[0].input.expr, "x", 3.0), Some(9.0));
+    }
+
+    #[test]
+    fn variable_rebinding_invalidates_cached_numeric_preview() {
+        let mut calc = Calculator {
+            prompt: r"\alpha + 1".into(),
+            ..Default::default()
+        };
+        calc.scope.vars.insert("alpha".into(), "10".into());
+        calc.scope_version = 1;
+        assert_eq!(calc.current_analysis().numeric_val, Some(11.0));
+
+        // Same map length (1), updated value + bumped version.
+        calc.scope.vars.insert("alpha".into(), "25".into());
+        calc.scope_version = 2;
+        assert_eq!(calc.current_analysis().numeric_val, Some(26.0));
     }
 }

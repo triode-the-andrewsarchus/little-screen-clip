@@ -2,13 +2,18 @@
 use super::{expression::Expr, workers::Answer};
 const X: [f64; 6] = [-1.37, -0.43, 0.23, 0.71, 1.31, 2.1];
 const H: f64 = 1e-5;
+const VALUE_BUDGET: usize = 4096;
 
 pub fn value(e: &Expr, var: &str, x: f64) -> Option<f64> {
-    value_with(e, &|s| (s == var).then_some(x))
+    let mut budget = VALUE_BUDGET;
+    value_with(e, &|s| (s == var).then_some(x), &mut budget)
 }
 
-fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
-    let child = |a| value_with(a, env);
+fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -> Option<f64> {
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
     let v = match e.0.as_str() {
         "piecewise" => {
             for (idx, branch) in e.1.iter().enumerate() {
@@ -20,17 +25,17 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
                 {
                     true
                 } else {
-                    eval_cond(cond, env)?
+                    eval_cond(cond, env, budget)?
                 };
                 if matches {
-                    return child(&branch.1[0]);
+                    return value_with(&branch.1[0], env, budget);
                 }
             }
             return None;
         }
         "binomial" if e.1.len() == 2 => {
-            let n = as_small_int(child(&e.1[0])?, 0, 170)?;
-            let k = as_small_int(child(&e.1[1])?, 0, 170)?;
+            let n = as_small_int(value_with(&e.1[0], env, budget)?, 0, 170)?;
+            let k = as_small_int(value_with(&e.1[1], env, budget)?, 0, 170)?;
             if k > n {
                 0.0
             } else {
@@ -48,21 +53,25 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
             if !loop_var.1.is_empty() {
                 return None;
             }
-            let lo = as_small_int(child(&e.1[2])?, -10_000, 10_000)?;
-            let hi = as_small_int(child(&e.1[3])?, -10_000, 10_000)?;
+            let lo = as_small_int(value_with(&e.1[2], env, budget)?, -10_000, 10_000)?;
+            let hi = as_small_int(value_with(&e.1[3], env, budget)?, -10_000, 10_000)?;
             if hi - lo > 256 {
                 return None;
             }
             let is_sum = e.0 == "sum";
             let mut acc = if is_sum { 0.0 } else { 1.0 };
             for k in lo..=hi {
-                let v = value_with(body, &|s| {
-                    if s == loop_var.0 {
-                        Some(k as f64)
-                    } else {
-                        env(s)
-                    }
-                })?;
+                let v = value_with(
+                    body,
+                    &|s| {
+                        if s == loop_var.0 {
+                            Some(k as f64)
+                        } else {
+                            env(s)
+                        }
+                    },
+                    budget,
+                )?;
                 if is_sum {
                     acc += v;
                 } else {
@@ -77,9 +86,9 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
                 "e" => std::f64::consts::E,
                 s => env(s).or_else(|| s.parse().ok())?,
             },
-            [a] => unary(&e.0, child(a)?)?,
+            [a] => unary(&e.0, value_with(a, env, budget)?)?,
             [a, b] => {
-                let (a, b) = (child(a)?, child(b)?);
+                let (a, b) = (value_with(a, env, budget)?, value_with(b, env, budget)?);
                 match e.0.as_str() {
                     "+" => a + b,
                     "-" => a - b,
@@ -104,15 +113,19 @@ fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
     (min..=max).contains(&n).then_some(n)
 }
 
-fn eval_cond(cond: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<bool> {
+fn eval_cond(cond: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -> Option<bool> {
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
     match (cond.0.as_str(), cond.1.as_slice()) {
         ("true", []) => Some(true),
         ("false", []) => Some(false),
-        ("not", [a]) => Some(!eval_cond(a, env)?),
-        ("and", [a, b]) => Some(eval_cond(a, env)? && eval_cond(b, env)?),
-        ("or", [a, b]) => Some(eval_cond(a, env)? || eval_cond(b, env)?),
+        ("not", [a]) => Some(!eval_cond(a, env, budget)?),
+        ("and", [a, b]) => Some(eval_cond(a, env, budget)? && eval_cond(b, env, budget)?),
+        ("or", [a, b]) => Some(eval_cond(a, env, budget)? || eval_cond(b, env, budget)?),
         ("<" | "<=" | ">" | ">=" | "==" | "!=", [a, b]) => {
-            let (a, b) = (value_with(a, env)?, value_with(b, env)?);
+            let (a, b) = (value_with(a, env, budget)?, value_with(b, env, budget)?);
             Some(match cond.0.as_str() {
                 "<" => a < b,
                 "<=" => a <= b,

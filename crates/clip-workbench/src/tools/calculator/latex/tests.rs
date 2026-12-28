@@ -212,3 +212,9 @@ fn unicode_whitespace_and_multibyte_eof_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn nested_sums_abort_quickly_within_step_budget() {
+    let expr = compile_ok(r"\sum_{i=1}^{256}\sum_{j=1}^{256}\sum_{k=1}^{256} 1");
+    assert_eq!(check::value(&expr, "", 0.0), None);
+}

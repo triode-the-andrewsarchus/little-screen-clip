@@ -8,7 +8,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Fix `span_or_eof()` to use `char_indices().next_back()` instead of `end.saturating_sub(1)`.
   - [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs): Use `b.checked_sub(a)` for indexed range bounds.
 
-- [ ] **Task 2 — Bound `check::value` step budget and cache live numeric preview**
+- [x] **Task 2 — Bound `check::value` step budget and cache live numeric preview**
   - [crates/clip-workbench/src/tools/calculator/check.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/check.rs): Thread shared `&mut usize` step budget (`4096`) through `value_with` and `eval_cond` so nested `\sum`/`\prod` cannot freeze the UI thread or plotter.
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Store `numeric_val: Option<f64>` in `CachedAnalysis` instead of recomputing every frame, and track `scope_version: u64` so variable rebindings invalidate the cache.
 
