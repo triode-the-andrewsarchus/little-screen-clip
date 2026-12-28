@@ -78,13 +78,28 @@ pub(in crate::system) fn strips(
     widths: [f32; 3],
     paint: impl Fn(&mut egui::Ui, egui::Rect, WorkbenchColors, &little_clip_core::palette::AppPalette),
 ) -> Vec<Strip> {
+    strip_frames(widths, 42., paint)
+}
+
+/// Exercise the headline, freshness badge and preview together in a full file row.
+pub(in crate::system) fn full_strips(doc: &Document, widths: [f32; 3]) -> Vec<Strip> {
+    strip_frames(widths, 68., |ui, rect, c, palette| {
+        crate::system::strip::paint(ui, rect, doc, c, palette);
+    })
+}
+
+fn strip_frames(
+    widths: [f32; 3],
+    height: f32,
+    paint: impl Fn(&mut egui::Ui, egui::Rect, WorkbenchColors, &little_clip_core::palette::AppPalette),
+) -> Vec<Strip> {
     use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
     let mut strips = Vec::new();
     for appearance in [WorkbenchAppearance::Light, WorkbenchAppearance::Dark] {
         let palette = AppPalette::for_appearance(appearance);
         let colors = WorkbenchColors::from_palette(&palette);
         for width in widths {
-            let rect = egui::Rect::from_min_size(egui::pos2(20., 40.), vec2(width, 42.));
+            let rect = egui::Rect::from_min_size(egui::pos2(20., 40.), vec2(width, height));
             let frame = clip_ui::test_support::run_frame(
                 &egui::Context::default(),
                 Default::default(),

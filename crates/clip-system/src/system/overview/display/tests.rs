@@ -121,5 +121,61 @@ fn render_and_legacy_nodes_link_the_primary_card_without_claiming_its_ports() {
         assert_eq!(view.ports.len(), 1);
         assert!(!headline(&doc).unwrap().contains("connected"));
         assert_layout(&doc, strip, inspector);
+
+        let mut failed = doc.clone();
+        failed.facts.clear();
+        failed.topology = None;
+        failed.last_error = Some("Collector timed out".into());
+        failed.retain_failed_values(&doc);
+        let cached = View::new(&failed).unwrap();
+        let fields = cached.access_fields();
+        assert!(fields.contains(&("Interface", purpose)));
+        assert!(fields.contains(&("Primary card · last seen", "card4")));
+        assert!(cached.ports.is_empty());
+        assert!(
+            !fields
+                .iter()
+                .any(|(_, value)| matches!(*value, "example" | "226:128"))
+        );
+        assert_layout(&failed, strip, inspector);
+    }
+}
+
+#[test]
+fn failed_refresh_keeps_the_display_role_and_one_age_without_replaying_monitor_state() {
+    use crate::system::overview::testing::full_strips;
+
+    let connector = connector();
+    let primary = snapshot(
+        "Display connectors",
+        "card2",
+        &[
+            ("Display interpretation", "Fixture", ""),
+            ("Connection status", "connected", "card2-DP-4/status"),
+            ("Monitor name", "Desk panel", "card2-DP-4/edid"),
+        ],
+    );
+    for (previous, purpose) in [
+        (connector, "Display connector"),
+        (primary, "Graphics and display"),
+    ] {
+        let mut failed = previous.clone();
+        failed.facts.clear();
+        failed.topology = None;
+        failed.last_error = Some("Collector timed out".into());
+        failed.retain_failed_values(&previous);
+        failed.event_revision = crate::system::events::revision();
+        let view = View::new(&failed).unwrap();
+        assert!(view.access_fields().contains(&("Interface", purpose)));
+        assert!(view.ports.is_empty());
+        assert_layout(&failed, strip, inspector);
+        for frame in full_strips(&failed, [310., 510., 760.]) {
+            let labels = frame.labels.join(" ");
+            assert_eq!(labels.matches("Last observation").count(), 1, "{labels}");
+            assert!(
+                !labels.contains("Desk panel") && !labels.contains("connected"),
+                "{labels}"
+            );
+        }
     }
 }

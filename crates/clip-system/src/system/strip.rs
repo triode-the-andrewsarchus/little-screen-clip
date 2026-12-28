@@ -275,7 +275,7 @@ pub(super) fn line(ui: &mut Ui, rect: Rect, text: &str, size: f32, color: Color3
 mod tests {
     use super::*;
     use crate::system::model::{Outcome, Value};
-    use little_clip_core::config::WorkbenchAppearance;
+    use crate::system::overview::testing::full_strips;
 
     #[test]
     fn selected_attribute_prioritizes_the_choice_and_preserves_failure_state() {
@@ -313,27 +313,12 @@ mod tests {
         ]
         .map(|(key, value)| Fact::text(key, value, doc.path.join("stat")))
         .to_vec();
-        for theme in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(theme);
-            let colors = WorkbenchColors::from_palette(&palette);
-            for width in [53.0, 175.0, 545.0] {
-                let rect = Rect::from_min_size(pos2(32.0, 20.0), vec2(width, 68.0));
-                let output = clip_ui::test_support::run_frame(
-                    &egui::Context::default(),
-                    Default::default(),
-                    |ctx| {
-                        ctx.root_ui(|ui| paint(ui, rect, &doc, colors, &palette));
-                    },
-                );
-                let mut words = 0;
-                for shape in output.shapes {
-                    if let egui::Shape::Text(text) = shape.shape {
-                        words += 1;
-                        assert_eq!(text.galley.rows.len(), 1);
-                        assert!(rect.contains_rect(shape.clip_rect));
-                    }
+        for frame in full_strips(&doc, [53., 175., 545.]) {
+            assert!(frame.labels.len() >= 3);
+            for shape in frame.shapes {
+                if let egui::Shape::Text(text) = shape.shape {
+                    assert_eq!(text.galley.rows.len(), 1);
                 }
-                assert!(words >= 3);
             }
         }
     }

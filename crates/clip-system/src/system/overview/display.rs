@@ -102,9 +102,19 @@ impl<'a> View<'a> {
         let tree = doc
             .topology
             .as_ref()
-            .filter(|t| !t.retained && t.heading == "Display connectors")?;
-        let anchor = doc.observed_fact("Display interpretation")?;
-        let mut ports: Vec<_> = if let Some(port) = Port::read(doc, &anchor.source, anchor) {
+            .filter(|t| t.heading == "Display connectors")?;
+        // A failed refresh can preserve the registration for this identity.
+        // Never combine an old port list with fresh status or EDID fields.
+        let anchor = if tree.retained {
+            doc.facts
+                .iter()
+                .find(|f| f.retained && f.label == "Display interpretation")?
+        } else {
+            doc.observed_fact("Display interpretation")?
+        };
+        let mut ports: Vec<_> = if tree.retained {
+            Vec::new()
+        } else if let Some(port) = Port::read(doc, &anchor.source, anchor) {
             // An explicit connector remains meaningful if its card disappeared.
             vec![port]
         } else {
@@ -196,18 +206,34 @@ impl<'a> View<'a> {
                 ("Display control", "Not supported"),
             ],
             Access::Legacy => vec![("Interface", "Legacy DRM control")],
-            _ => return Vec::new(),
+            Access::Primary => vec![
+                ("Interface", "Graphics and display"),
+                ("Current outputs", "Unavailable"),
+            ],
+            Access::Connector => vec![
+                ("Interface", "Display connector"),
+                ("Connection", "Unavailable"),
+            ],
         };
-        if let Some(driver) = self.doc.reading("Graphics driver") {
-            fields.push(("Driver", driver));
-        }
-        if let Some(number) = self.doc.observed_attribute(self.path, "dev") {
-            fields.push(("Device number", number.display_value()));
+        if !self.tree.retained {
+            if let Some(driver) = self.doc.reading("Graphics driver") {
+                fields.push(("Driver", driver));
+            }
+            if let Some(number) = self.doc.observed_attribute(self.path, "dev") {
+                fields.push(("Device number", number.display_value()));
+            }
         }
         fields.extend(
             self.siblings()
                 .filter(|(_, path)| numbered(leaf(path), "card"))
-                .map(|(kind, path)| (kind, leaf(path))),
+                .map(|(kind, path)| {
+                    let label = if self.tree.retained {
+                        "Primary card · last seen"
+                    } else {
+                        kind
+                    };
+                    (label, leaf(path))
+                }),
         );
         fields
     }
@@ -277,6 +303,9 @@ impl<'a> View<'a> {
 
 pub(super) fn headline(doc: &Document) -> Option<String> {
     let view = View::new(doc)?;
+    if view.tree.retained {
+        return Some(format!("{} · {}", leaf(view.path), view.access.title()));
+    }
     if let Some(port) = view.selected() {
         let mut items = vec![leaf(port.path), port.status];
         if let Some(name) = port.identity("Monitor name") {
@@ -309,7 +338,18 @@ pub(super) fn inspector(
     };
     device_scope(ui, doc, view.tree, c, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        if let Some(port) = view.selected() {
+        if view.tree.retained {
+            let values: Vec<_> = view
+                .access_fields()
+                .into_iter()
+                .map(|(label, value)| (label, value, ""))
+                .collect();
+            visual::panel(ui, c, |ui| {
+                ui.heading(leaf(view.path));
+                visual::metrics(ui, c, focus, &values);
+                ui.weak("Refresh to check connected displays. Earlier readings are available in Fields.");
+            });
+        } else if let Some(port) = view.selected() {
             port.details(ui, &view, c, focus);
         } else {
             view.card(ui, c, focus);
@@ -324,7 +364,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
     };
     if let Some(port) = view.selected() {
         port.strip(ui, rect, c);
-    } else if matches!(view.access, Access::Render | Access::Legacy) {
+    } else if view.tree.retained || matches!(view.access, Access::Render | Access::Legacy) {
         return pairs(ui, rect, c, view.access_fields());
     } else if view.ports.is_empty() {
         pair(

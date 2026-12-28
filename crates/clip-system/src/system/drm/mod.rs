@@ -36,7 +36,7 @@ impl Access {
         }
     }
 
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::Connector => "DRM connector",
             Self::Primary => "DRM primary access node",
