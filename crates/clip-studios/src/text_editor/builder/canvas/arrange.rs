@@ -327,6 +327,26 @@ pub(super) fn paths(
         .collect()
 }
 
+// Two horizontal landings separated by a short jog can share one label.
+// Score the whole span as well as each leg. The caption covers the jog and
+// leaves both tips visible. A return path must not borrow space off the line.
+fn label_runs(path: &[Pos2], width: f32) -> impl Iterator<Item = [Pos2; 2]> {
+    let bridge = match path {
+        &[a, b, c, d]
+            if (a.y - d.y).abs() < 10.
+                && (a.x - d.x).abs() >= width + 20.
+                && a.y == b.y
+                && c.y == d.y
+                && b.x == c.x
+                && (a.x - b.x) * (b.x - d.x) >= 0. =>
+        {
+            Some([a, d])
+        }
+        _ => None,
+    };
+    bridge.into_iter().chain(path.array_windows().copied())
+}
+
 // A label is also the edge's click target. Place it once, on the worker,
 // using the same geometry for painting and picking. Prefer clean, straight
 // runs and leave room at both ends for the arrowheads.
@@ -347,7 +367,7 @@ pub(super) fn labels(wires: &[Wire], boxes: &[Rect], paths: &[Vec<Pos2>]) -> Vec
         .map(|(index, (wire, path))| {
             let default = link_label(&wire.label, path)?;
             let mut best = (i32::MAX, default);
-            for pair in path.windows(2) {
+            for pair in label_runs(path, default.width()) {
                 let delta = pair[1] - pair[0];
                 let run = delta.length();
                 if run < 8. {
@@ -388,6 +408,26 @@ pub(super) fn labels(wires: &[Wire], boxes: &[Rect], paths: &[Vec<Pos2>]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_small_jog_between_cards_leaves_both_ends_of_the_association_visible() {
+        let wire = Wire::new(0, 1, "1 places 0..*");
+        let mut path = vec![pos2(0., 0.), pos2(70., 0.), pos2(70., 8.), pos2(142., 8.)];
+        for _ in 0..2 {
+            let label = labels(
+                std::slice::from_ref(&wire),
+                &[],
+                std::slice::from_ref(&path),
+            )[0]
+            .unwrap();
+            assert_eq!(label.center(), pos2(71., 4.));
+            assert!(label.left() > 10. && label.right() < 132.);
+            path.reverse();
+        }
+        path[2].y = 60.;
+        path[3].y = 60.;
+        assert_eq!(label_runs(&path, 100.).count(), 3);
+    }
+
     #[test]
     fn swapped_columns_cross_once_and_keep_their_row_anchors_in_every_direction() {
         let cards = vec![
