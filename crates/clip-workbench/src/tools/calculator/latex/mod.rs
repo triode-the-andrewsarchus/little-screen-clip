@@ -87,9 +87,39 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
     let unwrapped = unwrap_delimiters(trimmed);
     let mut diagnostics = Vec::new();
 
+    if let Some(body) = super::plot::overlay_command(unwrapped) {
+        let (raw_tex, compiled) = match super::plot::overlay_args(body) {
+            Ok((_, func_slice)) => {
+                let raw_tex = func_slice.to_owned();
+                let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
+                let bounds = expr_opt.as_ref().map(default_plot_bounds);
+                let compiled =
+                    finish_plot_analysis(scope, expr_opt, bounds, &mut diagnostics, raw_tex.len());
+                (raw_tex, compiled)
+            }
+            Err(err) => {
+                let raw_tex = body.to_owned();
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Incomplete,
+                    span: 0..raw_tex.len(),
+                    message: err.into(),
+                    hint: None,
+                });
+                (raw_tex, None)
+            }
+        };
+        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
+        return Analysis {
+            raw_tex,
+            display_tex,
+            diagnostics,
+            compiled,
+        };
+    }
+
     if let Some(plot_spec) = split_plot_command(unwrapped) {
         let raw_tex = plot_spec.body.to_owned();
-        let mut expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
+        let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
         let bounds = match plot_spec.bounds {
             Some((var_src, lo_src, hi_src)) => {
                 let mut b_diags = Vec::new();
@@ -108,48 +138,14 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
                 lo.zip(hi)
                     .map(|(a, b)| Expr("list".into(), vec![Expr(var, vec![]), a, b]))
             }
-            None => {
-                let var = expr_opt
-                    .as_ref()
-                    .and_then(infer_plot_var)
-                    .unwrap_or_else(|| "x".into());
-                Some(Expr(
-                    "list".into(),
-                    vec![
-                        Expr(var, vec![]),
-                        Expr("neg".into(), vec![Expr("pi".into(), vec![])]),
-                        Expr("pi".into(), vec![]),
-                    ],
-                ))
-            }
+            None => Some(expr_opt.as_ref().map_or_else(
+                || default_plot_bounds(&Expr("x".into(), vec![])),
+                default_plot_bounds,
+            )),
         };
 
-        let compiled = if diagnostics.is_empty()
-            && let Some(body) = expr_opt.take()
-            && let Some(bounds) = bounds
-        {
-            match scope.resolve(Expr("plot".into(), vec![body, bounds]), &mut 512, 0) {
-                Ok(resolved) => {
-                    let lowered = resolved.source();
-                    Some(Input {
-                        expr: resolved,
-                        binding: None,
-                        lowered,
-                    })
-                }
-                Err(err) => {
-                    diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Unsupported,
-                        span: 0..raw_tex.len(),
-                        message: err,
-                        hint: None,
-                    });
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let compiled =
+            finish_plot_analysis(scope, expr_opt, bounds, &mut diagnostics, raw_tex.len());
 
         let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
         return Analysis {
@@ -347,9 +343,75 @@ fn infer_plot_var(expr: &Expr) -> Option<String> {
     expr.1.iter().find_map(infer_plot_var)
 }
 
+fn default_plot_bounds(expr: &Expr) -> Expr {
+    let var = infer_plot_var(expr).unwrap_or_else(|| "x".into());
+    Expr(
+        "list".into(),
+        vec![
+            Expr(var, vec![]),
+            Expr("neg".into(), vec![Expr("pi".into(), vec![])]),
+            Expr("pi".into(), vec![]),
+        ],
+    )
+}
+
+fn finish_plot_analysis(
+    scope: &Scope,
+    expr_opt: Option<Expr>,
+    bounds: Option<Expr>,
+    diagnostics: &mut Vec<Diagnostic>,
+    raw_len: usize,
+) -> Option<Input> {
+    if !diagnostics.is_empty() {
+        return None;
+    }
+    let body = expr_opt?;
+    let bounds = bounds?;
+    match scope.resolve(Expr("plot".into(), vec![body, bounds]), &mut 512, 0) {
+        Ok(resolved) => {
+            let lowered = resolved.source();
+            Some(Input {
+                expr: resolved,
+                binding: None,
+                lowered,
+            })
+        }
+        Err(err) => {
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Unsupported,
+                span: 0..raw_len,
+                message: err,
+                hint: None,
+            });
+            None
+        }
+    }
+}
+
+fn contains_unescaped(inner: &str, close: &str) -> bool {
+    let bytes = inner.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = inner[start..].find(close) {
+        let pos = start + rel;
+        let mut backslashes = 0usize;
+        let mut idx = pos;
+        while idx > 0 && bytes[idx - 1] == b'\\' {
+            backslashes += 1;
+            idx -= 1;
+        }
+        if backslashes % 2 == 0 {
+            return true;
+        }
+        start = pos + close.len();
+    }
+    false
+}
+
 fn unwrap_delimiters(s: &str) -> &str {
     for (open, close) in [("$$", "$$"), ("$", "$"), (r"\[", r"\]"), (r"\(", r"\)")] {
-        if let Some(inner) = s.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+        if let Some(inner) = s.strip_prefix(open).and_then(|r| r.strip_suffix(close))
+            && !contains_unescaped(inner, close)
+        {
             return inner.trim();
         }
     }
@@ -361,12 +423,43 @@ struct PlotSpec<'a> {
     bounds: Option<(&'a str, &'a str, &'a str)>,
 }
 
+fn closing_paren_at_end(s: &str) -> bool {
+    if !s.starts_with('(') || !s.ends_with(')') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1 == s.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn split_plot_command(s: &str) -> Option<PlotSpec<'_>> {
-    let rest = s
-        .strip_prefix("plot ")
-        .or_else(|| s.strip_prefix("PLOT "))
-        .or_else(|| s.strip_prefix("plot\t"))?
-        .trim();
+    if !s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("plot")) {
+        return None;
+    }
+    let after = &s[4..];
+    let trimmed_after = after.trim_start();
+    let rest = if let Some(inner) = trimmed_after
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .filter(|_| closing_paren_at_end(trimmed_after))
+    {
+        inner.trim()
+    } else if after.starts_with([' ', '\t']) {
+        after.trim()
+    } else {
+        return None;
+    };
     if let Some(dot_idx) = find_top_level_pattern(rest, "..") {
         let hi = rest[dot_idx + 2..].trim();
         let before = &rest[..dot_idx];
@@ -401,11 +494,15 @@ fn split_plot_command(s: &str) -> Option<PlotSpec<'_>> {
 }
 
 fn split_solve_command(s: &str) -> Option<(&str, Option<&str>)> {
-    let rest = s
-        .strip_prefix("solve ")
-        .or_else(|| s.strip_prefix("SOLVE "))?
-        .trim();
-    if let Some(for_idx) = find_last_top_level_pattern(rest, " for ") {
+    if !s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("solve")) {
+        return None;
+    }
+    let after = &s[5..];
+    if !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = after.trim();
+    if let Some(for_idx) = find_last_top_level_pattern_ascii_ci(rest, " for ") {
         let eq = rest[..for_idx].trim();
         let var = rest[for_idx + 5..].trim();
         if !eq.is_empty() && !var.is_empty() {
@@ -436,7 +533,7 @@ fn find_top_level_pattern(s: &str, pat: &str) -> Option<usize> {
     None
 }
 
-fn find_last_top_level_pattern(s: &str, pat: &str) -> Option<usize> {
+fn find_last_top_level_pattern_ascii_ci(s: &str, pat: &str) -> Option<usize> {
     let mut brace = 0usize;
     let mut paren = 0usize;
     let mut bracket = 0usize;
@@ -449,7 +546,13 @@ fn find_last_top_level_pattern(s: &str, pat: &str) -> Option<usize> {
             ')' => paren = paren.saturating_sub(1),
             '[' => bracket += 1,
             ']' => bracket = bracket.saturating_sub(1),
-            _ if brace == 0 && paren == 0 && bracket == 0 && s[i..].starts_with(pat) => {
+            _ if brace == 0
+                && paren == 0
+                && bracket == 0
+                && s[i..]
+                    .get(..pat.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(pat)) =>
+            {
                 found = Some(i);
             }
             _ => {}

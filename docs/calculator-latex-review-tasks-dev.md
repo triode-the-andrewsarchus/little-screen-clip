@@ -85,7 +85,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 23 — Fix `cases` parenthesized boolean conditions, non-final `otherwise`, and row spacing**
   - [crates/clip-workbench/src/tools/calculator/latex/environments.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/environments.rs): Support parenthesized boolean groups (`(x < 0 \lor x > 1)`, `\lnot (x < 0)`), diagnose non-final `otherwise` rows in `parse_cases`, and skip optional row-spacing brackets like `\\[4pt]` in `split_env_rows`.
 
-- [ ] **Task 24 — Align `onplot`, `"Use result"` follow-ups, and command/delimiter splitting with LaTeX mode**
+- [x] **Task 24 — Align `onplot`, `"Use result"` follow-ups, and command/delimiter splitting with LaTeX mode**
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs) and [crates/clip-workbench/src/tools/calculator/latex/mod.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/mod.rs): Recognize `onplot` in live LaTeX analysis so `onplot \frac{x^2}{2}` previews cleanly, emit LaTeX-compatible follow-ups when `input_mode == Latex`, make `split_plot_command`/`split_solve_command` case-insensitive (and accept `plot(...)`), and avoid stripping outer `$` across multiple `$a$ + $b$` segments in `unwrap_delimiters`.
 
 - [ ] **Task 25 — Fix bare-pipe `|...|` implicit multiplication and nested-bar detection**

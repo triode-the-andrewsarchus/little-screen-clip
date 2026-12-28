@@ -430,3 +430,35 @@ fn cases_parenthesized_booleans_row_spacing_and_non_final_otherwise() {
         DiagnosticKind::Unsupported,
     );
 }
+
+#[test]
+fn onplot_command_splitting_and_delimiters_align_with_latex_mode() {
+    let a = analyze(r"onplot \frac{x^2}{2}", &Scope::default());
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    assert_eq!(a.raw_tex, r"\frac{x^2}{2}");
+    assert_eq!(
+        a.compiled.unwrap().expr.source(),
+        "plot(((x^2)/2),[x,(-pi),pi])"
+    );
+
+    let a2 = analyze(r"onplot #1, \sin(x)", &Scope::default());
+    assert!(a2.diagnostics.is_empty(), "{:?}", a2.diagnostics);
+    assert_eq!(a2.raw_tex, r"\sin(x)");
+
+    assert_eq!(
+        compile_ok(r"Plot \frac{x^2}{2}, x=-2..2").source(),
+        "plot(((x^2)/2),[x,(-2),2])"
+    );
+    assert_eq!(
+        compile_ok(r"plot(\sin(x), x=-\pi..\pi)").source(),
+        "plot(sin(x),[x,(-pi),pi])"
+    );
+    assert_eq!(
+        compile_ok(r"Solve x^2 - 1 = 0 FOR x").source(),
+        "solve((((x^2)-1)==0),x)"
+    );
+
+    let multi_dollar = analyze("$a$ + $b$", &Scope::default());
+    assert_eq!(multi_dollar.raw_tex, "$a$ + $b$");
+    assert!(multi_dollar.compiled.is_none());
+}

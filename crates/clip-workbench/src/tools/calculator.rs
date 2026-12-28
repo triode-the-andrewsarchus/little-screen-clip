@@ -638,7 +638,7 @@ impl Calculator {
             }
         });
         if self.followup == Some(id) {
-            next = followup(ui, id, row.input.expr.variable()).or(next);
+            next = followup(ui, id, row.input.expr.variable(), self.input_mode).or(next);
         }
         if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
@@ -734,23 +734,75 @@ fn shared_result(states: &[State]) -> Option<&State> {
     )
 }
 
-fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
+#[derive(Clone, Copy)]
+enum FollowupAction {
+    InsertReference,
+    Factor,
+    Plot,
+    Differentiate,
+    Integrate,
+}
+
+fn format_latex_var(variable: &str) -> String {
+    const GREEK: &[&str] = &[
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu", "nu", "xi", "omicron", "rho", "sigma", "tau", "upsilon", "phi", "chi",
+        "psi", "omega", "Delta", "Theta", "Lambda", "Xi", "Sigma", "Upsilon", "Phi", "Psi",
+        "Omega",
+    ];
+    let digit_idx = variable.find(|c: char| c.is_ascii_digit());
+    let (base, sub) = match digit_idx {
+        Some(i) => (&variable[..i], Some(&variable[i..])),
+        None => (variable, None),
+    };
+    let base_tex = if GREEK.contains(&base) {
+        format!("\\{base}")
+    } else {
+        base.to_owned()
+    };
+    match sub {
+        Some(s) => format!("{base_tex}_{{{s}}}"),
+        None => base_tex,
+    }
+}
+
+fn format_followup(
+    id: usize,
+    variable: &str,
+    mode: latex::InputMode,
+    action: FollowupAction,
+) -> String {
+    if mode == latex::InputMode::Latex {
+        let var = format_latex_var(variable);
+        return match action {
+            FollowupAction::InsertReference => format!("#{id}"),
+            FollowupAction::Factor => format!("factor(#{id})"),
+            FollowupAction::Plot => format!("plot #{id}, {var}=-\\pi..\\pi"),
+            FollowupAction::Differentiate => format!("\\frac{{d}}{{d {var}}}\\left(#{id}\\right)"),
+            FollowupAction::Integrate => format!("\\int #{id}\\,d {var}"),
+        };
+    }
+    match action {
+        FollowupAction::InsertReference => format!("#{id}"),
+        FollowupAction::Factor => format!("factor #{id}"),
+        FollowupAction::Plot => format!("plot #{id}, {variable}=-pi..pi"),
+        FollowupAction::Differentiate => format!("diff #{id} wrt {variable}"),
+        FollowupAction::Integrate => format!("integral #{id} wrt {variable}"),
+    }
+}
+
+fn followup(ui: &mut Ui, id: usize, variable: &str, mode: latex::InputMode) -> Option<String> {
     let mut next = None;
     ui.horizontal_wrapped(|ui| {
-        for (label, prefix) in [
-            ("Insert reference", ""),
-            ("Factor", "factor "),
-            ("Plot", "plot "),
-            ("Differentiate", "diff "),
-            ("Integrate", "integral "),
+        for (label, action) in [
+            ("Insert reference", FollowupAction::InsertReference),
+            ("Factor", FollowupAction::Factor),
+            ("Plot", FollowupAction::Plot),
+            ("Differentiate", FollowupAction::Differentiate),
+            ("Integrate", FollowupAction::Integrate),
         ] {
             if ui.button(label).clicked() {
-                let suffix = match prefix {
-                    "plot " => format!(", {variable}=-pi..pi"),
-                    "diff " | "integral " => format!(" wrt {variable}"),
-                    _ => String::new(),
-                };
-                next = Some(format!("{prefix}#{id}{suffix}"));
+                next = Some(format_followup(id, variable, mode, action));
             }
         }
     });
@@ -1092,5 +1144,26 @@ mod tests {
         });
         assert_eq!(calc.prompt, r"\frac{1}{2}");
         assert!(calc.error.is_none());
+    }
+
+    #[test]
+    fn latex_mode_followups_compile_cleanly_including_greek_subscripts() {
+        let mut scope = Scope::default();
+        scope.refs.insert(1, "(alpha1^2+1)".into());
+        for var in ["x", "x1", "alpha", "alpha1"] {
+            for action in [
+                FollowupAction::InsertReference,
+                FollowupAction::Factor,
+                FollowupAction::Plot,
+                FollowupAction::Differentiate,
+                FollowupAction::Integrate,
+            ] {
+                let cmd = format_followup(1, var, latex::InputMode::Latex, action);
+                assert!(
+                    latex::compile(&cmd, &scope).is_ok(),
+                    "failed to compile follow-up '{cmd}' for var '{var}'"
+                );
+            }
+        }
     }
 }
