@@ -62,8 +62,41 @@ def is_loop_variable(name):
 
 def subst_ast(tree, var_name, value_tree):
     op, children = tree
-    if not children and op == var_name:
-        return value_tree
+    if not children:
+        return value_tree if op == var_name else tree
+    if op in (
+        "sum", "product", "indexed_union", "indexed_intersect",
+        "indexed_direct_sum", "indexed_tensor_product",
+    ) and len(children) == 4 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+    if op in ("integrate", "integral", "nintegrate"):
+        if len(children) == 2 and children[1] == [var_name, []]:
+            return tree
+        if len(children) == 4 and children[1] == [var_name, []]:
+            return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+        if (
+            len(children) == 2
+            and children[1][0] == "list"
+            and len(children[1][1]) == 3
+            and children[1][1][0] == [var_name, []]
+        ):
+            lst = children[1][1]
+            return [op, [children[0], ["list", [lst[0], subst_ast(lst[1], var_name, value_tree), subst_ast(lst[2], var_name, value_tree)]]]]
+    if op == "plot" and len(children) == 2 and children[1][0] == "list" and len(children[1][1]) == 3 and children[1][1][0] == [var_name, []]:
+        lst = children[1][1]
+        return [op, [children[0], ["list", [lst[0], subst_ast(lst[1], var_name, value_tree), subst_ast(lst[2], var_name, value_tree)]]]]
+    if op in ("diff", "derivative"):
+        if len(children) == 2 and children[1] == [var_name, []]:
+            return tree
+        if len(children) == 3 and children[1] == [var_name, []]:
+            return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree)]]
+    if op == "limit" and len(children) >= 2 and children[1][0] == "==" and len(children[1][1]) == 2 and children[1][1][0] == [var_name, []]:
+        eq = children[1][1]
+        return [op, [children[0], ["==", [eq[0], subst_ast(eq[1], var_name, value_tree)]], *[subst_ast(c, var_name, value_tree) for c in children[2:]]]]
+    if op == "solve" and len(children) == 2 and children[1] == [var_name, []]:
+        return tree
+    if op == "taylor" and len(children) == 4 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
     return [op, [subst_ast(child, var_name, value_tree) for child in children]]
 
 

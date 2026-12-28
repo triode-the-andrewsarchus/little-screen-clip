@@ -1929,8 +1929,116 @@ pub(super) fn subst_ast(expr: &Expr, var: &str, val: &Expr, budget: &mut usize) 
         return None;
     }
     *budget -= 1;
-    if expr.1.is_empty() && expr.0 == var {
-        return clone_within_budget(val, budget);
+    if expr.1.is_empty() {
+        return if expr.0 == var {
+            clone_within_budget(val, budget)
+        } else {
+            Some(expr.clone())
+        };
+    }
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        (
+            "sum"
+            | "product"
+            | "indexed_union"
+            | "indexed_intersect"
+            | "indexed_direct_sum"
+            | "indexed_tensor_product",
+            [body, v, lo, hi],
+        ) if v.1.is_empty() && v.0 == var => {
+            return Some(Expr(
+                expr.0.clone(),
+                vec![
+                    clone_within_budget(body, budget)?,
+                    clone_within_budget(v, budget)?,
+                    subst_ast(lo, var, val, budget)?,
+                    subst_ast(hi, var, val, budget)?,
+                ],
+            ));
+        }
+        ("integrate" | "integral" | "nintegrate", [_, v]) if v.1.is_empty() && v.0 == var => {
+            return clone_within_budget(expr, budget);
+        }
+        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi])
+            if v.1.is_empty() && v.0 == var =>
+        {
+            return Some(Expr(
+                expr.0.clone(),
+                vec![
+                    clone_within_budget(body, budget)?,
+                    clone_within_budget(v, budget)?,
+                    subst_ast(lo, var, val, budget)?,
+                    subst_ast(hi, var, val, budget)?,
+                ],
+            ));
+        }
+        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
+            if list.0 == "list"
+                && list.1.len() == 3
+                && list.1[0].1.is_empty()
+                && list.1[0].0 == var =>
+        {
+            return Some(Expr(
+                expr.0.clone(),
+                vec![
+                    clone_within_budget(body, budget)?,
+                    Expr(
+                        list.0.clone(),
+                        vec![
+                            clone_within_budget(&list.1[0], budget)?,
+                            subst_ast(&list.1[1], var, val, budget)?,
+                            subst_ast(&list.1[2], var, val, budget)?,
+                        ],
+                    ),
+                ],
+            ));
+        }
+        ("diff" | "derivative", [_, v]) if v.1.is_empty() && v.0 == var => {
+            return clone_within_budget(expr, budget);
+        }
+        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() && v.0 == var => {
+            return Some(Expr(
+                expr.0.clone(),
+                vec![
+                    clone_within_budget(body, budget)?,
+                    clone_within_budget(v, budget)?,
+                    subst_ast(order, var, val, budget)?,
+                ],
+            ));
+        }
+        ("limit", [body, eq, rest @ ..])
+            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() && eq.1[0].0 == var =>
+        {
+            let mut out = vec![
+                clone_within_budget(body, budget)?,
+                Expr(
+                    eq.0.clone(),
+                    vec![
+                        clone_within_budget(&eq.1[0], budget)?,
+                        subst_ast(&eq.1[1], var, val, budget)?,
+                    ],
+                ),
+            ];
+            for c in rest {
+                out.push(subst_ast(c, var, val, budget)?);
+            }
+            return Some(Expr(expr.0.clone(), out));
+        }
+        ("solve", [_, v]) if v.1.is_empty() && v.0 == var => {
+            return clone_within_budget(expr, budget);
+        }
+        ("taylor", [body, v, pt, order]) if v.1.is_empty() && v.0 == var => {
+            return Some(Expr(
+                expr.0.clone(),
+                vec![
+                    clone_within_budget(body, budget)?,
+                    clone_within_budget(v, budget)?,
+                    subst_ast(pt, var, val, budget)?,
+                    subst_ast(order, var, val, budget)?,
+                ],
+            ));
+        }
+        _ => {}
     }
     let mut children = Vec::with_capacity(expr.1.len());
     for c in &expr.1 {

@@ -99,8 +99,107 @@ fn wolfram_piecewise(branches: &[Expr]) -> Result<String> {
     })
 }
 fn subst_expr(expr: &Expr, var: &str, replacement: &str) -> Expr {
-    if expr.1.is_empty() && expr.0 == var {
-        return Expr(replacement.to_owned(), vec![]);
+    if expr.1.is_empty() {
+        return if expr.0 == var {
+            Expr(replacement.to_owned(), vec![])
+        } else {
+            expr.clone()
+        };
+    }
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        (
+            "sum"
+            | "product"
+            | "indexed_union"
+            | "indexed_intersect"
+            | "indexed_direct_sum"
+            | "indexed_tensor_product",
+            [body, v, lo, hi],
+        ) if v.1.is_empty() && v.0 == var => {
+            return Expr(
+                expr.0.clone(),
+                vec![
+                    body.clone(),
+                    v.clone(),
+                    subst_expr(lo, var, replacement),
+                    subst_expr(hi, var, replacement),
+                ],
+            );
+        }
+        ("integrate" | "integral" | "nintegrate", [body, v]) if v.1.is_empty() && v.0 == var => {
+            return expr.clone();
+        }
+        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi])
+            if v.1.is_empty() && v.0 == var =>
+        {
+            return Expr(
+                expr.0.clone(),
+                vec![
+                    body.clone(),
+                    v.clone(),
+                    subst_expr(lo, var, replacement),
+                    subst_expr(hi, var, replacement),
+                ],
+            );
+        }
+        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
+            if list.0 == "list"
+                && list.1.len() == 3
+                && list.1[0].1.is_empty()
+                && list.1[0].0 == var =>
+        {
+            return Expr(
+                expr.0.clone(),
+                vec![
+                    body.clone(),
+                    Expr(
+                        list.0.clone(),
+                        vec![
+                            list.1[0].clone(),
+                            subst_expr(&list.1[1], var, replacement),
+                            subst_expr(&list.1[2], var, replacement),
+                        ],
+                    ),
+                ],
+            );
+        }
+        ("diff" | "derivative", [body, v]) if v.1.is_empty() && v.0 == var => {
+            return expr.clone();
+        }
+        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() && v.0 == var => {
+            return Expr(
+                expr.0.clone(),
+                vec![body.clone(), v.clone(), subst_expr(order, var, replacement)],
+            );
+        }
+        ("limit", [body, eq, rest @ ..])
+            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() && eq.1[0].0 == var =>
+        {
+            let mut out = vec![
+                body.clone(),
+                Expr(
+                    eq.0.clone(),
+                    vec![eq.1[0].clone(), subst_expr(&eq.1[1], var, replacement)],
+                ),
+            ];
+            out.extend(rest.iter().map(|c| subst_expr(c, var, replacement)));
+            return Expr(expr.0.clone(), out);
+        }
+        ("solve", [eq, v]) if v.1.is_empty() && v.0 == var => {
+            return expr.clone();
+        }
+        ("taylor", [body, v, pt, order]) if v.1.is_empty() && v.0 == var => {
+            return Expr(
+                expr.0.clone(),
+                vec![
+                    body.clone(),
+                    v.clone(),
+                    subst_expr(pt, var, replacement),
+                    subst_expr(order, var, replacement),
+                ],
+            );
+        }
+        _ => {}
     }
     Expr(
         expr.0.clone(),
@@ -465,6 +564,29 @@ mod tests {
             ],
         );
         assert_eq!(req(iu, "x")["plain"], "{1, 2, 3}");
+
+        // Shadowing: \bigcup_{i=1}^2 { \sum_{i=1}^3 i } must stay {6}, not substitute inner loop i
+        let iu_shadow = Expr(
+            "indexed_union".into(),
+            vec![
+                Expr(
+                    "set".into(),
+                    vec![Expr(
+                        "sum".into(),
+                        vec![
+                            Expr("i".into(), vec![]),
+                            Expr("i".into(), vec![]),
+                            Expr("1".into(), vec![]),
+                            Expr("3".into(), vec![]),
+                        ],
+                    )],
+                ),
+                Expr("i".into(), vec![]),
+                Expr("1".into(), vec![]),
+                Expr("2".into(), vec![]),
+            ],
+        );
+        assert_eq!(req(iu_shadow, "x")["plain"], "{6}");
 
         // Direct sum & tensor product
         let m1 = Expr(

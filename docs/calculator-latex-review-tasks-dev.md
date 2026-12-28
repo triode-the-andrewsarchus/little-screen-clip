@@ -45,7 +45,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 11 — Fix `plot::measure::bind` for `piecewise`, `sum`, and `product`**
   - [crates/clip-workbench/src/tools/calculator/plot/measure.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/measure.rs): Do not bind reserved atoms (`otherwise`, `true`, `false`) or bound loop variables in `sum`/`product` as numeric slider parameters.
 
-- [ ] **Task 12 — Respect variable shadowing in AST substitution**
+- [x] **Task 12 — Respect variable shadowing in AST substitution**
   - [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs), [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs), [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py), and [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Stop `subst_expr` / `subst_ast` from substituting into inner binders that re-bind the same variable name.
 
 - [ ] **Task 13 — Extract non-`x` variables in `Expr::variable()`**

@@ -307,4 +307,8 @@ fn sized_delimiters_gamma_contour_var_and_trailing_backslash_cases() {
     assert!(trailing_bs.compiled.is_none());
     assert!(!trailing_bs.diagnostics.is_empty());
     assert!(!trailing_bs.display_tex.contains(r"\color{red}{\}"));
+
+    let shadow_mem = compile_ok(r"\sum_{i \in \{1, 2\}} (i + \sum_{i=1}^3 i)");
+    assert_eq!(shadow_mem.source(), "((1+sum(i,i,1,3))+(2+sum(i,i,1,3)))");
+    assert!((check::value(&shadow_mem, "", 0.0).unwrap() - 15.0).abs() < 1e-12);
 }
