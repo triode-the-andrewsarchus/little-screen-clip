@@ -211,6 +211,10 @@ A chart starts with a single point marked **First reading**. Choose **Track** wh
 
 Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. **Difference** shows the signed change for comparable readings. A change from 45% to 50% is +5 percentage points (pp). Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
 
+**Namespace view** shows the mount, PID, network and cgroup namespace IDs that Files uses to observe the system. These can differ from a selected process’s own namespaces. A new object generation starts a fresh comparison and clears the chart history.
+
+In a short window, scroll past the chart to reach the fields. Filtering brings the matches into view. Clear the filter to return to the chart.
+
 Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings.
 
 On a virtual console screen, **Capture console snapshot** requests the currently visible screen once. It can contain private text. Use **Clear snapshot** to dismiss it. The inspector highlights the cursor when it knows the grid and captured that cell. The snapshot never refreshes automatically.
