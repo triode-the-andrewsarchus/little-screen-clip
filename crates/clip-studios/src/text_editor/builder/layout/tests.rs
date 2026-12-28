@@ -11,6 +11,33 @@ const UML: &str =
 const ALL: [(Format, &str); 3] = [(Bpmn, ORDER), (Drawio, DRAW), (Umlet, UML)];
 
 #[test]
+fn shape_palettes_stay_in_one_row_at_fractional_split_widths() {
+    let palette = AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
+    for (format, source) in ALL {
+        let mut layout = Layout::parse(format, source).unwrap();
+        let ctx = egui::Context::default();
+        clip_ui::test_support::run_ui(&ctx, Default::default(), |ui| {
+            for (index, (title, _)) in kind::groups(format).iter().enumerate() {
+                layout.tools.group = index;
+                for width in [341.3, 416.75, 615.5, 722.1, 725.36, 733.92, 941.] {
+                    let row = ui
+                        .scope(|ui| {
+                            ui.set_width(width);
+                            layout.palette(ui, &palette);
+                        })
+                        .response
+                        .rect;
+                    assert!(
+                        row.height() <= 56.,
+                        "{format:?} {title} at {width}: {row:?}"
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[test]
 fn unlabeled_umlet_shapes_keep_their_geometry_and_gain_a_label() {
     let s = "<diagram><element><id>UMLClass</id><coordinates><x>20</x><y>10</y><w>80</w><h>40</h></coordinates><panel_attributes/></element></diagram>";
     let layout = Layout::parse(Format::Umlet, s).unwrap();

@@ -219,13 +219,15 @@ impl Layout {
         edit
     }
 
-    fn palette(&mut self, ui: &mut Ui, p: &AppPalette) {
+    pub(super) fn palette(&mut self, ui: &mut Ui, p: &AppPalette) {
         let short = ui.available_height() < 222.;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5., 4.);
             let items = kind::groups(self.format)[self.tools.group].1;
             let gap = ui.spacing().item_spacing.x;
-            let w = ((ui.available_width() + gap) / items.len() as f32 - gap).clamp(32., 103.);
+            // Leave one gap of slack for egui's per-tile rounding at a
+            // fractional divider position. Wrapping shifts the whole page.
+            let w = (ui.available_width() / items.len() as f32 - gap).clamp(32., 103.);
             let h = if short || w < 54. { 36. } else { 56. };
             for &kind in items {
                 let (r, response) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
