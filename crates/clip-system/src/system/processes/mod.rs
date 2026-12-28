@@ -1104,19 +1104,7 @@ mod tests {
     }
     #[test]
     fn terminal_numbers_decode_high_minor_bits_without_losing_sign_bits() {
-        let mut stat = stat::Stat {
-            pid: 42,
-            start: 100,
-            name: "fixture".into(),
-            state: 'S',
-            threads: Some(1),
-            activity: Default::default(),
-            parent: 1,
-            group: 42,
-            session: 42,
-            tty: 0,
-            foreground: 42,
-        };
+        let mut stat = process_fixture().stat;
         let minor = 0xabcde;
         stat.tty = (136 << 8) | (minor & 255) | ((minor & !255) << 12);
         assert!(tty_matches(

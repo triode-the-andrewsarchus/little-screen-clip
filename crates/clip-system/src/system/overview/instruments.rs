@@ -5,7 +5,7 @@ mod radio;
 use super::{Document, Fact, Focus, Value, proportion, visual};
 use crate::system::{
     proc_reports,
-    strip::{draw_fields, line, map_panel},
+    strip::{line, map_panel},
 };
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{Rect, Sense, Ui, vec2};
@@ -140,16 +140,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
             &[("Current profile", PROFILE), ("Alternatives", CHOICES)],
         ),
     };
-    let cells: Vec<_> = fields
-        .into_iter()
-        .map(|(name, value)| (name, value, c.text_primary))
-        .collect();
-    if cells.is_empty() {
-        return false;
-    }
-    map_panel(ui, rect, c, None);
-    draw_fields(ui, rect.shrink2(vec2(7.0, 1.0)), &cells, c);
-    true
+    super::peripherals::pairs(ui, rect, c, fields)
 }
 
 pub(super) fn inspector(

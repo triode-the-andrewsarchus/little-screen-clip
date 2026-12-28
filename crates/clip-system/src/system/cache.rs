@@ -27,6 +27,7 @@ impl RefreshPolicy {
         }
     }
 }
+#[derive(Clone)]
 struct Snapshot {
     document: Arc<Document>,
     received: Instant,
@@ -282,44 +283,33 @@ fn observe_with(
             .0;
     }
     state.loading.insert(key.clone());
-    let previous = state
-        .ready
-        .get(&key)
-        .map(|snapshot| snapshot.document.clone());
-    let seed = state
-        .ready
-        .get(&key)
+    let previous = state.ready.get(&key).cloned();
+    drop(state);
+    // Rechecking the mounted object can involve filesystem I/O. A previous
+    // snapshot remains pinned by its Arc while other keys use the cache.
+    let seed = previous
+        .as_ref()
         .filter(|snapshot| {
             policy != RefreshPolicy::Manual && reusable_static(snapshot, &fingerprint)
         })
-        .map(|snapshot| snapshot.document.clone());
-    drop(state);
+        .map(|snapshot| snapshot.document.as_ref());
+    let previous = previous.as_ref().map(|snapshot| snapshot.document.as_ref());
     let target = if caller.is_some() {
         &interface.path
     } else {
         path
     };
-    let result = collector(target, token, seed.as_deref()).and_then(|mut document| {
+    let result = collector(target, token, seed).and_then(|document| {
         if caller.is_some() {
             super::worker::verify_current(path, &interface)?;
         }
-        if !super::identity::same_interface(&document, &interface)
-            || !super::identity::same_observation(&document, &interface)
-        {
-            Err("Object changed after request admission".into())
-        } else {
-            if let Some(previous) = &previous {
-                interval(&mut document, previous);
-                document.retain_failed_values(previous);
-            }
-            Ok(Arc::new(document))
-        }
+        accept(&interface, document, previous)
     });
     let result = result.or_else(|error| {
         let retained = if token.load(Ordering::Relaxed) {
             None
         } else {
-            previous.as_ref().and_then(|old| {
+            previous.and_then(|old| {
                 request_key(path)
                     .ok()
                     .and_then(|(_, current)| retained_failure(current, old, &error))
@@ -327,6 +317,36 @@ fn observe_with(
         };
         retained.ok_or(error)
     });
+    let observation = finish(key, policy, token, result)?;
+    Ok(compose(interface, &observation))
+}
+
+fn accept(
+    interface: &Document,
+    mut document: Document,
+    previous: Option<&Document>,
+) -> Result<Arc<Document>, String> {
+    if !super::identity::same_interface(&document, interface)
+        || !super::identity::same_observation(&document, interface)
+    {
+        return Err("Object changed after request admission".into());
+    }
+    if let Some(previous) = previous {
+        interval(&mut document, previous);
+        document.retain_failed_values(previous);
+    }
+    Ok(Arc::new(document))
+}
+
+/// All completions retire the loading key and wake coalesced requests. Only a
+/// successful, uncancelled result can replace the last accepted observation.
+fn finish(
+    key: Key,
+    policy: RefreshPolicy,
+    token: &AtomicBool,
+    result: Result<Arc<Document>, String>,
+) -> Result<Arc<Document>, String> {
+    let (lock, changed) = &*STATE;
     let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
     state.loading.remove(&key);
     let result = if token.load(Ordering::Relaxed) {
@@ -355,7 +375,7 @@ fn observe_with(
         }
     }
     changed.notify_all();
-    result.map(|observation| compose(interface, &observation))
+    result
 }
 
 #[cfg(test)]

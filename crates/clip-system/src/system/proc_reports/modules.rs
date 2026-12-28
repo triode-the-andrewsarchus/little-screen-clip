@@ -26,6 +26,28 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
+/// The dependencies column uses a trailing comma and an optional marker
+/// for permanent modules. Neither the marker nor the dash names a client.
+fn parse_users(list: &str) -> io::Result<(Vec<String>, bool)> {
+    let mut users = Vec::new();
+    if list == "-" {
+        return Ok((users, false));
+    }
+    let mut permanent = false;
+    let mut seen = BTreeSet::new();
+    for user in list.strip_suffix(',').unwrap_or(list).split(',') {
+        if !seen.insert(user) {
+            return Err(invalid());
+        }
+        match user {
+            "[permanent]" => permanent = true,
+            _ if valid_name(user) => users.push(user.to_owned()),
+            _ => return Err(invalid()),
+        }
+    }
+    Ok((users, permanent))
+}
+
 impl LoadedModule {
     pub(in crate::system) fn sysfs(&self) -> PathBuf {
         Path::new("/sys/module").join(&self.name)
@@ -46,17 +68,7 @@ impl LoadedModule {
         if !valid_name(name) || !matches!(state, "Live" | "Loading" | "Unloading") {
             return Err(invalid());
         }
-        let mut users = Vec::new();
-        let mut permanent = false;
-        if clients != "-" {
-            for user in clients.trim_end_matches(',').split(',') {
-                match user {
-                    "[permanent]" => permanent = true,
-                    _ if valid_name(user) => users.push(user.to_owned()),
-                    _ => return Err(invalid()),
-                }
-            }
-        }
+        let (users, permanent) = parse_users(clients)?;
         let row = Self {
             name: name.to_owned(),
             bytes: size,
@@ -198,11 +210,30 @@ mod tests {
         assert_eq!(decode("").unwrap()[0].display_value(), "0");
     }
     #[test]
+    fn truncated_inventory_reports_the_count_and_size_of_visible_modules_only() {
+        let text: String = (0..LIMIT + 4)
+            .map(|i| format!("module{i} 256 0 - Live 0x0\n"))
+            .collect();
+        let facts = decode(&text).unwrap();
+        assert_eq!(facts[0].display_value(), LIMIT.to_string());
+        assert_eq!(
+            facts[1].semantic,
+            Some(Value::Integer((LIMIT * 256) as i128))
+        );
+        assert_eq!(
+            facts.last().unwrap().outcome,
+            crate::system::model::Outcome::Truncated
+        );
+    }
+
+    #[test]
     fn malformed_records_cannot_become_lookup_paths_or_wrapped_totals() {
         for line in [
             "../root 1 2 - Live",
             ".. 1 2 - Live",
             "mod 1 2 a/b, Live",
+            "mod 1 2 a,, Live",
+            "mod 1 2 a,a, Live",
             "foo 2 0 -",
             "bad 1 2 - xx",
             "mod 1 -2 - Live",
