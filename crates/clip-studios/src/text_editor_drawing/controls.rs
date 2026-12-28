@@ -267,7 +267,8 @@ impl DrawingEditor {
     }
     fn selection_actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if self.tool.is_none() && !self.panning && !self.selected.is_empty() {
-            ui.add_space(8.0);
+            self.angle_controls(ui, palette);
+            ui.add_space(4.0);
             crate::ui_ext::section_header(ui, "Actions", palette);
             ui.horizontal(|ui| {
                 if ui
@@ -295,4 +296,88 @@ impl DrawingEditor {
             });
         }
     }
+
+    fn angle_controls(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let Some(item) = self.single().filter(|item| item.can_rotate()) else {
+            return;
+        };
+        let Some(model) = &self.model else {
+            return;
+        };
+        if model.resize(&item.id, item.bounds).is_err() {
+            return;
+        }
+        let angle = match &self.gesture {
+            Some(Gesture::Resize { current, .. }) => current.angle,
+            _ => item.bounds.angle,
+        };
+        let degrees = angle.to_degrees().rem_euclid(360.);
+        ui.add_space(2.);
+        let next = ui
+            .horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.label("Angle");
+                let mut next = angle_entry(ui, &item.id, degrees);
+                let fill = WorkbenchColors::from_palette(palette).raised;
+                for (icon, delta, hint) in [
+                    (Icon::RotateCcw, -90., "Rotate left 90°"),
+                    (Icon::RotateCw, 90., "Rotate right 90°"),
+                ] {
+                    if ui
+                        .add(clip_ui::ui_ext::icon_button(icon, 15., fill, None, palette))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        next = Some(degrees + delta);
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        degrees != 0.,
+                        clip_ui::buttons::ButtonRole::Secondary
+                            .button("0°", palette)
+                            .compact(),
+                    )
+                    .on_hover_text("Reset rotation")
+                    .clicked()
+                {
+                    next = Some(0.);
+                }
+                next
+            })
+            .inner;
+        if let Some(degrees) = next {
+            let bounds = resize::turned(item.bounds, degrees);
+            if bounds != item.bounds {
+                self.queue(Change::Resize {
+                    id: item.id.clone(),
+                    bounds,
+                });
+            }
+        }
+    }
+}
+
+fn angle_entry(ui: &mut egui::Ui, id: &str, current: f64) -> Option<f64> {
+    let key = ui.make_persistent_id(("drawing_angle", id, current.to_bits()));
+    let mut degrees = ui
+        .data_mut(|d| d.remove_temp::<f64>(key))
+        .unwrap_or(current);
+    let response = ui
+        .add(
+            egui::DragValue::new(&mut degrees)
+                .range(-360.0..=360.0)
+                .speed(0.5)
+                .max_decimals(2)
+                .suffix("°")
+                .update_while_editing(false),
+        )
+        .on_hover_text(
+            "Enter degrees or drag the round handle. Hold Shift on the canvas for 15° steps.",
+        );
+    if response.dragged() {
+        ui.data_mut(|d| d.insert_temp(key, degrees));
+        return None;
+    }
+    (response.changed() || response.drag_stopped()).then_some(degrees)
 }

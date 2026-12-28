@@ -1,5 +1,6 @@
 use super::*;
 mod layers;
+mod rotation;
 mod typography;
 
 fn fixture() -> Value {

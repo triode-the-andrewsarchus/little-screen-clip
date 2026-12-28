@@ -11,8 +11,7 @@ pub(super) enum Gesture {
         id: String,
         original: Bounds,
         current: Bounds,
-        corner: usize,
-        proportional: bool,
+        grip: resize::Grip,
         grab: [f64; 2],
     },
     Move {
@@ -33,24 +32,19 @@ pub(super) enum Gesture {
     },
 }
 impl Gesture {
-    fn update(&mut self, model: &Scene, point: [f64; 2], scale: f64, free: bool) {
+    fn update(&mut self, model: &Scene, point: [f64; 2], scale: f64, free: bool, shift: bool) {
         let spacing = 1.5 / scale;
         match self {
             Self::Path(d) => d.update(model, point, scale, free),
             Self::Resize {
                 original,
                 current,
-                corner,
-                proportional,
+                grip,
                 grab,
                 ..
             } => {
-                *current = super::resize::resized(
-                    *original,
-                    [point[0] + grab[0], point[1] + grab[1]],
-                    *corner,
-                    *proportional,
-                )
+                let target = [point[0] + grab[0], point[1] + grab[1]];
+                *current = grip.adjust(*original, target, shift);
             }
             Self::Move { current, .. } | Self::Marquee { current, .. } => *current = point,
             Self::Draw {
@@ -100,11 +94,17 @@ impl DrawingEditor {
         if let Some(pointer) = pointer
             && let Some(gesture) = &mut self.gesture
         {
-            let alt = ui.input(|i| i.modifiers.alt);
+            let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
             let point =
                 self.snapping
                     .align(self.camera.world(pointer, rect), self.camera.scale, alt);
-            gesture.update(&model, point, self.camera.scale, self.free_arrow || alt);
+            gesture.update(
+                &model,
+                point,
+                self.camera.scale,
+                self.free_arrow || alt,
+                shift,
+            );
             self.pencil
                 .update(ui.ctx(), gesture, self.camera.scale, alt);
         }
@@ -207,18 +207,8 @@ impl DrawingEditor {
             self.gesture = Some(Gesture::Path(Box::new(path::RouteDrag::new(point))));
             return;
         }
-        if let Some((id, original, corner, proportional)) = self.resize_handle(model, point) {
-            self.gesture = Some(Gesture::Resize {
-                id,
-                original,
-                current: original,
-                corner,
-                proportional,
-                grab: {
-                    let anchor = super::resize::corners(original)[corner];
-                    [anchor[0] - point[0], anchor[1] - point[1]]
-                },
-            });
+        if let Some(handle) = self.resize_handle(model, point) {
+            self.gesture = Some(handle);
             return;
         }
         if self.tool == Some(Kind::Text) {

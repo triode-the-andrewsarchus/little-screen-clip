@@ -43,7 +43,7 @@ impl Scene {
         }
         let path = PATH_KINDS.contains(&kind);
         let mut shape = Element::new(kind, Profile::V0_18_1, id.into(), timestamp().into())?;
-        set_bounds(&mut shape, bounds)?;
+        set_bounds(&mut shape, bounds, None)?;
         style.apply(&mut shape)?;
         shape.set_raw(
             "seed",
@@ -383,15 +383,26 @@ pub(super) fn set_position(shape: &mut Element, position: [f64; 2]) -> Result<()
     Ok(())
 }
 
-pub(super) fn set_bounds(shape: &mut Element, bounds: Bounds) -> Result<(), Error> {
-    for (key, value) in [
-        (element::X, bounds.x),
-        (element::Y, bounds.y),
-        (element::WIDTH, bounds.width),
-        (element::HEIGHT, bounds.height),
-        (element::ANGLE, bounds.angle),
-    ] {
-        shape.set(key, Number::from_f64(value)?)?;
+/// Patching an existing box must leave the spelling of unchanged coordinates
+/// alone, including missing defaults and integer-valued positions.
+pub(super) fn set_bounds(
+    shape: &mut Element,
+    bounds: Bounds,
+    old: Option<Bounds>,
+) -> Result<(), Error> {
+    let fields = |b: Bounds| [b.x, b.y, b.width, b.height, b.angle];
+    let prior = old.map(fields);
+    let keys = [
+        element::X,
+        element::Y,
+        element::WIDTH,
+        element::HEIGHT,
+        element::ANGLE,
+    ];
+    for (i, (key, value)) in keys.into_iter().zip(fields(bounds)).enumerate() {
+        if prior.is_none_or(|v| v[i] != value) {
+            shape.set(key, Number::from_f64(value)?)?;
+        }
     }
     Ok(())
 }

@@ -101,8 +101,8 @@ impl Scene {
     }
 
     pub(super) fn text_container(&self, text: &Item) -> Result<Option<&Item>, Error> {
-        if text.locked || text.bounds.angle != 0.0 {
-            return Err(invalid("Locked or rotated text needs source editing"));
+        if text.locked {
+            return Err(invalid("Locked text needs source editing"));
         }
         let values = elements(&self.document)?;
         let Some(id) = values[text.index]
@@ -116,6 +116,11 @@ impl Scene {
             .ok_or_else(|| invalid("Invalid text container binding"))?;
         let container = self.editable_item(id)?;
         self.label_target(container)?;
+        if text.bounds.angle != 0. && text.bounds.angle != container.bounds.angle {
+            return Err(invalid(
+                "The label and its container use different angles. Check them in Source.",
+            ));
+        }
         let reciprocal = values[container.index]
             .get("boundElements")
             .and_then(Value::as_array)
@@ -191,7 +196,12 @@ impl Scene {
         creation: TextCreation,
     ) -> Result<(), Error> {
         let container = self.validate_creation(&creation)?;
-        let shape = creation.element()?;
+        let mut shape = creation.element()?;
+        if let Some(owner) = container
+            && owner.bounds.angle != 0.
+        {
+            shape.set(element::ANGLE, Number::from_f64(owner.bounds.angle)?)?;
+        }
         append(document, shape)?;
         if let Some(container) = container {
             edit(document, container.index, |shape| {

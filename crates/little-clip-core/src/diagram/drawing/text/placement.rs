@@ -8,7 +8,7 @@ impl TextStyle {
         self.vertical = VerticalAlign::Middle;
     }
 
-    fn anchor(&self) -> [f64; 2] {
+    pub(in crate::diagram::drawing) fn anchor(&self) -> [f64; 2] {
         let x = match self.align {
             TextAlign::Center => 0.5,
             TextAlign::Right => 1.,
@@ -47,9 +47,7 @@ impl Scene {
         if container.kind == Kind::Arrow {
             self.route(&container.id)?;
         } else if !container.is_shape() {
-            return Err(invalid(
-                "Choose an unrotated shape or an editable arrow for a label.",
-            ));
+            return Err(invalid("Choose a shape or an editable arrow for a label."));
         }
         Ok(())
     }
@@ -96,10 +94,10 @@ impl Scene {
         let near_edge =
             |space: f64, factor: f64| space * 0.5 + (factor - 0.5) * (space - 12.).max(0.);
         let requested = [
-            b.x + near_edge(b.width - size[0], x),
-            b.y + near_edge(b.height - size[1], y),
+            near_edge(b.width - size[0], x),
+            near_edge(b.height - size[1], y),
         ];
-        inside(item, requested, size)
+        inside(item, b.child_origin(requested, size), size)
     }
 
     pub(super) fn replacement_position(
@@ -112,25 +110,31 @@ impl Scene {
     ) -> Result<[f64; 2], Error> {
         let b = item.bounds;
         let [fx, fy] = old.anchor();
-        let mut pos = [
-            b.x + (b.width - size[0]) * fx,
-            b.y + (b.height - size[1]) * fy,
-        ];
+        let origin = |bounds: Bounds| {
+            bounds.child_origin([(b.width - size[0]) * fx, (b.height - size[1]) * fy], size)
+        };
         let Some(container) = self.text_container(item)? else {
-            return Ok(pos);
+            return Ok(origin(b));
         };
         if container.kind == Kind::Arrow || recenter {
             return self.label_position(&container.id, size, font);
         }
+        let parent = container.bounds;
+        let pos = origin(Bounds {
+            angle: parent.angle,
+            ..b
+        });
         if font.align != old.align || font.vertical != old.vertical {
-            let aligned = self.label_position(&container.id, size, font)?;
+            let mut offsets = parent.child_offset(pos, size);
+            let aligned =
+                parent.child_offset(self.label_position(&container.id, size, font)?, size);
             if font.align != old.align {
-                pos[0] = aligned[0];
+                offsets[0] = aligned[0];
             }
             if font.vertical != old.vertical {
-                pos[1] = aligned[1];
+                offsets[1] = aligned[1];
             }
-            return inside(container, pos, size);
+            return inside(container, parent.child_origin(offsets, size), size);
         }
         container.check_label(container.bounds, pos, size)?;
         Ok(pos)

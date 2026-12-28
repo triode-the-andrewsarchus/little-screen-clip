@@ -16,6 +16,24 @@ as label validation. Preserve authored offsets on untouched axes and
 emit a single transaction for content and style. A caption removal marks
 the text deleted and removes its reciprocal link.
 
+## Turning and resizing
+
+Corner grips and the rotation handle share a single resize plan. The round
+handle stays 30 screen points off the top edge in the local frame. Rotate
+about the box center. A corner drag maps the pointer to the original local
+axes and shifts the center by half the change to keep the opposite corner
+stationary. Map the retained SVG through the inverse old orientation,
+new scale and new orientation about the export-relative center.
+
+A shape label stores a box around its own center. Convert that center to
+parent coordinates to preserve the authored offset and alignment. The
+native renderer uses the parent angle even when a label stores zero.
+Validate the transformed label and attached routes before modifying any
+element. A centered connection on a turned box uses the ray toward its
+nearest bend or the opposite end. Preserve its gap, the untouched endpoint
+and binding metadata. Keep the rotation and any adjusted label position
+in one version update per element. Refuse ambiguous or fixed bindings.
+
 ## Editing a connection
 
 `Route` uses world coordinates. The committed path uses the first vertex
@@ -97,7 +115,7 @@ Give each run a fresh `--output-dir`.
   grouped duplication, ungrouping, dragging in the layer list, applying
   a different typeface and bending a connection by its caption.
 - `scripts/diagram_text_resize_acceptance.py` checks text creation and
-  editing, rejected label recovery, held artwork and corner resizing
+  editing, rejected label recovery, held artwork, corner resizing and a turn with an attached label
   with nonzero drawing origins, embedded images and unknown properties.
 
 Both scenarios run in a private display with owned files and require

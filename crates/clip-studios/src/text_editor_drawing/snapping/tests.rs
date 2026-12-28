@@ -108,8 +108,10 @@ fn corner_respects_grab_offset_and_does_not_distort_an_image_or_a_pen_stroke() {
         id: "review".into(),
         original: b,
         current: b,
-        corner: 1,
-        proportional,
+        grip: resize::Grip::Corner {
+            index: 1,
+            proportional,
+        },
         grab: [2., -3.],
     };
     let mut snap = Snapping {

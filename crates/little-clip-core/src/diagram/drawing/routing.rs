@@ -240,9 +240,7 @@ impl Scene {
             }
             let item = self.editable_item(target)?;
             if add && !item.is_shape() {
-                return Err(invalid(
-                    "Attach to an unrotated rectangle, diamond or ellipse.",
-                ));
+                return Err(invalid("Attach to a rectangle, diamond or ellipse."));
             }
             edit(document, item.index, |shape| {
                 update_reference(shape, id, add)

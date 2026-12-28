@@ -7,6 +7,7 @@ edit is saved and undone to exact authored bytes; the original fixture ends inta
 """
 from contextlib import contextmanager
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -29,10 +30,10 @@ def element(document, identity):
     return next(value for value in document["elements"] if value.get("id") == identity)
 
 
-def painted_bounds(path, color):
+def painted_bounds(path, color, top=280):
     """Measure actual flat authored fill, excluding toolbar and source words."""
     with Image.open(path).convert("RGB") as image:
-        points = [(x, y) for y in range(280, image.height - 50)
+        points = [(x, y) for y in range(top, image.height - 50)
                   for x in range(100, image.width - 20)
                   if all(abs(a - b) <= 3 for a, b in zip(image.getpixel((x, y)), color))]
     assert len(points) > 1500, f"authored {color} artwork must be visible"
@@ -306,7 +307,48 @@ def resize_cropped_image(session, path, blue):
     changed = element(resized, "embedded-image")
     assert abs(changed["width"] / changed["height"] - image["width"] / image["height"]) < 1e-8
     assert abs((changed["width"] - image["width"]) * scale - 24) < 5
-    undo_exact(session, path, screen, SOURCE, "19-image-resize-undone", outside_image=strips)
+    return undo_exact(session, path, screen, SOURCE, "19-image-resize-undone", outside_image=strips)
+
+
+def vertical_artwork(path, original):
+    """Measure the actual rotated ellipse and the dark letters inside its fill."""
+    x0, y0, x1, y1 = original
+    x, y = (x0 + x1) // 2, (y0 + y1) // 2
+    w, h = x1 - x0, y1 - y0
+    target = (x - h // 2, y - w // 2, x + h // 2, y + w // 2)
+    actual = painted_bounds(path, GREEN, top=206)
+    assert all(abs(a - b) < 5 for a, b in zip(target, actual)), (target, actual)
+    with Image.open(path).convert("RGB") as image:
+        ink = [(u, v) for u in range(x - 50, x + 50) for v in range(y - 97, y + 97)
+               if max(image.getpixel((u, v))) < 110]
+    xs, ys = zip(*ink)
+    assert max(ys) - min(ys) > 100 and max(xs) - min(xs) < 70, "the bound label must turn too"
+
+
+def rotate_box(session, path, blue, green):
+    _, screen = mapping(blue)
+    x, y = (green[0] + green[2]) // 2, (green[1] + green[3]) // 2
+    session.click(x, y)
+    session.observe("20-rotation-ring", ["Stroke", "Explore"])
+    start = (x, green[1] - 31)
+    end = (x + y - start[1], y)
+    with held_drag(session, start, end, "21-turn-held", path, SOURCE):
+        vertical_artwork(session.output / "21-turn-held.png", green)
+    _, result = save_document(session, path,
+        lambda doc: element(doc, "explore")["angle"] != 0,
+        "Turning the container and caption saves one change")
+    box = element(result, "explore")
+    assert abs(math.degrees(box["angle"]) - 90) < 2
+    assert element(result, "explore-label")["angle"] == box["angle"]
+    assert element(result, "capture") == element(ORIGINAL, "capture")
+    arrow = element(result, "connection")
+    assert (arrow["x"], arrow["y"]) == (322, 175)
+    dx, dy = arrow["points"][-1]
+    # A centered binding still faces the opposite end after a quarter turn.
+    assert abs(arrow["x"] + dx - 473) < 1 and abs(dy) < 1
+    session.observe("22-turned", ["Stroke", "Explore"])
+    vertical_artwork(session.output / "22-turned.png", green)
+    undo_exact(session, path, screen, SOURCE, "23-turn-undone")
 
 
 def exercise(session, root):
@@ -329,7 +371,8 @@ def exercise(session, root):
     blue, green = artwork(session, "13-original-confirmed")
     resize_box(session, path, blue, green)
     blue, _ = artwork(session, "16-original-confirmed")
-    resize_cropped_image(session, path, blue)
+    blue, green = resize_cropped_image(session, path, blue)
+    rotate_box(session, path, blue, green)
     assert path.read_bytes() == SOURCE
 
 

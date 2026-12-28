@@ -2,7 +2,7 @@
 //! (Venom-a, MIT). See little-clip-render/third_party/excalidraw-rs-LICENSE.txt.
 //! Compute neighbors once for the captured gesture. Only the final corrected
 //! pointer enters the existing preview and edit path.
-use super::{Camera, Color32, Gesture, Item, Kind, Rect, Scene, distance};
+use super::{Camera, Color32, Gesture, Item, Kind, Rect, Scene, distance, resize};
 use std::collections::{HashMap, HashSet};
 
 mod paint;
@@ -71,9 +71,12 @@ impl Around {
             Gesture::Resize {
                 id,
                 original,
-                corner,
+                grip:
+                    resize::Grip::Corner {
+                        index: corner,
+                        proportional: false,
+                    },
                 grab,
-                proportional: false,
                 ..
             } => {
                 let anchor = super::resize::corners(*original)[*corner];

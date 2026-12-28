@@ -31,6 +31,22 @@ selection.
   keep their proportions. A label belongs to its shape. Clicking either one
   selects the shape, and moving the shape carries the label with it.
 
+## Turn an object
+
+Select one shape, standalone text item or image. Drag the round handle above
+it. Hold **Shift** to snap to 15° steps. The number beside the handle shows
+the current angle. **Esc** cancels a drag.
+
+For a precise angle, scroll to **Angle** in the inspector. Enter degrees
+and press **Enter**. The two curved arrows turn the selection a quarter
+turn left or right. **0°** resets its orientation.
+
+Try turning the green oval in the [text and image drawing](../examples/diagrams/drawing-text-resize.excalidraw).
+The label turns with the oval. A centered connection meets the edge facing
+the next point of the arrow. Drag a corner to resize along the rotated
+edges while the opposite corner stays put. **Undo** restores the object,
+its label and the attached end of the arrow together.
+
 ## Sketch a shape with the pencil
 
 Choose **Pencil** (**P**) and enable **Hold for shapes**. Draw a
@@ -67,7 +83,7 @@ Select a connection and use the handles on its path.
   in each row removes the tip.
 
 Use **Source** for fixed or elbowed routes, custom bindings, rotated
-containers and wrapped labels. Some effects use a raster preview and
+paths and wrapped labels. Ungroup objects before turning them. Some effects use a raster preview and
 disable corner resizing. Changes share the editor's **Undo** and **Redo**.
 **Save** writes the updated drawing.
 
