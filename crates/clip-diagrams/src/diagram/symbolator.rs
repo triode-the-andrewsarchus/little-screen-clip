@@ -1,7 +1,7 @@
 //! Real Symbolator HDL interface extraction and canonical symbol rendering.
 mod sources;
 
-const EXTRACTION_WARNING: &str = "Symbolator extracts declared interfaces; it does not compile or elaborate HDL, resolve external libraries, or validate implementation behavior";
+const EXTRACTION_WARNING: &str = "Symbolator reads interface declarations. It does not compile or elaborate HDL, load external libraries or check how the design behaves.";
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let (pages, warnings) = pages(source)?;

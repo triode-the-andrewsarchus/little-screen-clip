@@ -53,11 +53,10 @@ pub(super) fn svg(source: &str, lite: bool) -> Result<(String, Vec<String>), Str
     )?;
     let mut warnings = chart.warnings;
     warnings.extend(limitations);
+    warnings
+        .push("Static chart previews ignore pointer events, tooltips and input bindings.".into());
     warnings.push(
-        "Static chart preview: pointer events, tooltips and input bindings are inactive".into(),
-    );
-    warnings.push(
-        "Chart layout uses Vega's headless text-width estimates; labels use bundled fonts".into(),
+        "Vega estimates text widths. Label positions may shift with the bundled fonts.".into(),
     );
     Ok((svg, warnings))
 }

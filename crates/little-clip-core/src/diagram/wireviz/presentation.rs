@@ -130,7 +130,7 @@ fn omissions(root: &Mapping, warnings: &mut Vec<String>) {
         .iter()
         .any(|attrs| omitted.iter().any(|key| attrs.get_str(key).is_some()))
     {
-        warnings.push("Some component metadata and bill-of-materials rows are retained in source but not displayed".into());
+        warnings.push("The drawing omits some part details and bill-of-materials rows. The source keeps them.".into());
     }
     if components.iter().any(|attrs| {
         attrs.iter().any(|(key, _)| {

@@ -98,7 +98,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
         warnings.push("Authored presentation settings, relationship names and referential actions remain available in source; edge symbols retain explicit optional endpoints. Nullable-column inference is not added to unmarked operators.".into());
     }
     if tables.nodes.iter().any(|table| !table.records.is_empty()) {
-        warnings.push("Records are displayed as authored sample values and never executed. Numeric/boolean forms, row shape and required values are checked; date normalization and custom SQL types retain their source spelling without SQL-engine validation.".into());
+        warnings.push("Sample records are never executed. The editor checks row length, required values, numbers and booleans. Dates and custom SQL types stay as written without database validation.".into());
     }
     Ok((svg, warnings))
 }

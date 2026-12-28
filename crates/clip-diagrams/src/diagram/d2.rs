@@ -27,7 +27,7 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
     )?;
     let config = config.unwrap_or_default();
     if config.isometric == Some(true) {
-        return Err("Isometric D2 previews are not available yet; use a flat layout".into());
+        return Err("Turn off isometric layout to preview this D2 diagram.".into());
     }
     let sketch = config.sketch.unwrap_or(false);
     let options = d2_rs_render::RenderOptions {
@@ -98,14 +98,16 @@ fn rasterize(
 fn preview_warnings(warnings: &[String]) -> Vec<String> {
     warnings
         .iter()
-        .filter_map(|warning| {
-            if warning == "Sequence layout uses the in-process d2sequence adapter." {
-                None // Implementation identity is not a user-visible limitation.
-            } else if warning.ends_with("parity is pending.") {
+        .filter_map(|warning| match warning.as_str() {
+            // The sequence adapter reports its name even on a clean render.
+            "Sequence layout uses the in-process d2sequence adapter." => None,
+            text if text.starts_with("ELK source Random provider") => Some(
+                "With a zero seed, the ELK random layout can move shapes between previews.".into(),
+            ),
+            text if text.starts_with("ELK source") || text.ends_with("parity is pending.") => {
                 Some("This D2 layout may differ from the reference renderer.".into())
-            } else {
-                Some(warning.clone())
             }
+            _ => Some(warning.clone()),
         })
         .collect()
 }
@@ -260,13 +262,14 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("in-process"))
         );
-        let dagre = render("a -> b").unwrap();
-        assert!(
-            dagre
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("may differ"))
-        );
+        for source in [
+            "a -> b",
+            "vars: { d2-config: { layout-engine: elk } }\na -> b",
+        ] {
+            let layout = render(source).unwrap();
+            assert!(layout.warnings.iter().any(|w| w.contains("may differ")));
+            assert!(!layout.warnings.iter().any(|w| w.contains("qualification")));
+        }
     }
 
     #[test]
