@@ -82,6 +82,7 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Seqdiag, "Nested calls", example!("orders.seqdiag")),
     (Structurizr, "Work stages", example!("stages.structurizr")),
     (Tikz, "Pipeline", example!("native-tikz.tikz")),
+    (Tikz, "Radii", example!("gauges.tikz")),
     (Pikchr, "Flow", example!("pipeline.pikchr")),
     (Pikchr, "Batch", example!("batch.pikchr")),
     (Dbml, "Tables", example!("schema.dbml")),
@@ -94,7 +95,17 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Rackdiag, "Server", example!("server.rackdiag")),
     (Bytefield, "Packet", example!("packet.bytefield")),
     (Symbolator, "Verilog", example!("module.symbolator.v")),
+    (
+        Symbolator,
+        "Stream adapter",
+        example!("stream.symbolator.v"),
+    ),
     (Symbolator, "VHDL", example!("entity.symbolator.vhdl")),
+    (
+        Symbolator,
+        "Audio interfaces",
+        example!("codec.symbolator.vhdl"),
+    ),
     (
         Symbolator,
         "VHDL component",

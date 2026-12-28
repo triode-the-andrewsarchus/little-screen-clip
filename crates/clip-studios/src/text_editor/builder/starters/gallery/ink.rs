@@ -38,6 +38,20 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
             art.bar(50., 21., 20., 19., 3);
             art.bar(72., 21., 25., 19., 0);
         }
+        "Radii" => {
+            for (x, rx, ry, tone) in [(18., 12., 12., 1), (54., 18., 9., 3), (91., 11., 11., 2)] {
+                let center = art.point(x, 19.);
+                let radius = vec2(rx, ry) * scale;
+                let color = art.tones[tone];
+                paint.add(Shape::ellipse_filled(
+                    center,
+                    radius,
+                    color.gamma_multiply(0.2),
+                ));
+                paint.add(Shape::ellipse_stroke(center, radius, (1.5, color)));
+                art.path(&[[x - 6., 38.], [x + 6., 38.]], tone);
+            }
+        }
         "Pie" => art.pie(),
         "Product comparison" => art.radar(),
         "Network" => art.network(),
@@ -87,7 +101,9 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         "States" | "Decision" | "Order routing" => art.states(),
         "Activity" | "Dispatch" => art.activity(),
         "C4" | "C4 model" | "Use cases" => art.actor(name == "Use cases"),
-        "Verilog" | "VHDL component" | "VHDL" => art.ports(name),
+        "Verilog" | "VHDL component" | "VHDL" | "Stream adapter" | "Audio interfaces" => {
+            art.ports(name)
+        }
         "Microphone" | "TRS insert" | "Sensor loom" | "Peripheral power" => art.wiring(ui, name),
         "Sequence" | "Request" | "Nested calls" => art.messages(name == "Nested calls"),
         "Serial transfer" | "Logic gates" => art.waves(name == "Logic gates"),
@@ -327,11 +343,12 @@ impl KeyArt<'_> {
     fn ports(&self, name: &str) {
         let tone = match name {
             "VHDL component" => 3,
-            "VHDL" => 2,
+            "VHDL" | "Audio interfaces" => 2,
+            "Stream adapter" => 0,
             _ => 1,
         };
         self.bar(30., 3., 48., 38., tone);
-        if name != "VHDL component" {
+        if !matches!(name, "VHDL component" | "Audio interfaces") {
             self.path(&[[30., 6.], [36., 10.], [30., 14.]], tone);
         }
         for y in [10., 22., 34.] {
@@ -345,6 +362,8 @@ impl KeyArt<'_> {
         let text = match name {
             "VHDL component" => "16",
             "VHDL" => "8",
+            "Stream adapter" => "RX/TX",
+            "Audio interfaces" => "PCM",
             _ => "W",
         };
         self.paint.text(
