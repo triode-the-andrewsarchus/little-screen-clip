@@ -16,6 +16,14 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn defer_close(&mut self) -> bool {
+        self.keyboard.defer_close()
+    }
+
+    pub(super) fn confirm_keyboard_change(&mut self, ctx: &egui::Context) {
+        self.keyboard.confirm_change(ctx);
+    }
+
     pub fn poll_saves(&mut self, ctx: &egui::Context) -> bool {
         self.camera.export.poll(ctx);
         self.keyboard.poll_save(ctx) || self.camera.export.saving()

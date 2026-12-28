@@ -5,6 +5,8 @@ mod formats;
 mod keymap;
 mod layouts;
 mod render;
+mod session;
+use session::{Change, Export, Exported, Loading};
 mod svg;
 mod vial;
 
@@ -70,7 +72,9 @@ pub(super) struct Tester {
 
     mode: Mode,
     doc: KeymapDoc,
-    doc_modified: bool,
+    imported: bool,
+    saved_revision: u64,
+    pending: Option<Change>,
     active_layer: usize,
     selected_key: Option<usize>,
     history: History,
@@ -80,12 +84,12 @@ pub(super) struct Tester {
     heatmap: bool,
     all_layers: bool,
     sim_layers: bool,
-    sim_held_keys: BTreeSet<usize>,
+    sim_held_keys: BTreeMap<usize, u8>,
     sim_toggled_layers: BTreeSet<u8>,
     drag_from: Option<usize>,
 
-    io_job: Option<Task<Result<Option<(String, String)>, String>>>,
-    export_writer: Writer<PathBuf>,
+    io_job: Option<Loading>,
+    export_writer: Writer<Option<Exported>>,
     io_notice: Option<String>,
     io_error: Option<String>,
     hovered_drop: bool,
@@ -109,7 +113,9 @@ impl Default for Tester {
             storage_error: None,
             mode: Mode::Test,
             doc: KeymapDoc::default_for(BoardId::Ansi104.build()),
-            doc_modified: false,
+            imported: false,
+            saved_revision: 0,
+            pending: None,
             active_layer: 0,
             selected_key: None,
             history: History::default(),
@@ -119,7 +125,7 @@ impl Default for Tester {
             heatmap: false,
             all_layers: false,
             sim_layers: true,
-            sim_held_keys: BTreeSet::new(),
+            sim_held_keys: BTreeMap::new(),
             sim_toggled_layers: BTreeSet::new(),
             drag_from: None,
             io_job: None,
@@ -147,39 +153,24 @@ impl Tester {
             .unwrap_or(LayoutId::QwertyUs)
     }
 
-    fn sync_default_board_with_layout(&mut self) {
-        if self.doc_modified || self.prefs.manual_board.is_some() {
-            return;
-        }
-        let target = if self.active_layout().is_iso() {
+    fn default_board(&self) -> BoardId {
+        if self.active_layout().is_iso() {
             BoardId::Iso105
         } else {
             BoardId::Ansi104
-        };
-        if self.doc.board.id != Some(target) {
-            self.doc = KeymapDoc::default_for(target.build());
-            self.active_layer = 0;
-            self.selected_key = None;
         }
     }
 
-    fn select_board(&mut self, next: Option<BoardId>, ctx: &Context) {
-        self.edited_prefs = true;
-        self.prefs.manual_board = next;
-        let id = next.unwrap_or(if self.active_layout().is_iso() {
-            BoardId::Iso105
-        } else {
-            BoardId::Ansi104
-        });
-        self.doc = KeymapDoc::default_for(id.build());
-        self.doc_modified = false;
-        self.active_layer = 0;
-        self.selected_key = None;
-        self.editor.selected_combo = None;
-        self.editor.picking_combo_keys = false;
-        self.reset_sim_layers();
-        self.history.clear();
-        self.save_prefs(ctx);
+    fn sync_default_board_with_layout(&mut self) {
+        let target = self.default_board();
+        if !self.imported
+            && !self.dirty()
+            && self.prefs.manual_board.is_none()
+            && self.doc.board.id != Some(target)
+            && self.io_job.is_none()
+        {
+            self.replace_document(KeymapDoc::default_for(target.build()), false);
+        }
     }
 
     fn reset_sim_layers(&mut self) {
@@ -187,37 +178,35 @@ impl Tester {
         self.sim_toggled_layers.clear();
     }
 
-    fn effective_test_layer(&self) -> (usize, Option<String>) {
+    fn active_layers(&self) -> (Vec<usize>, Option<String>) {
         if self.mode != Mode::Test || !self.sim_layers {
-            return (self.active_layer, None);
+            return (vec![self.active_layer, 0], None);
         }
-        let mut held_layers = BTreeSet::new();
-        for &ki in &self.sim_held_keys {
-            match self.doc.binding_at(self.active_layer, ki) {
-                Binding::MomentaryLayer(l)
-                | Binding::LayerTap { layer: l, .. }
-                | Binding::LayerMod { layer: l, .. } => {
-                    held_layers.insert(*l);
-                }
-                _ => {}
-            }
-        }
+        let held = self.sim_held_keys.values().copied().collect();
         self.doc
-            .resolve_effective_layer(self.active_layer, &held_layers, &self.sim_toggled_layers)
+            .resolve_active_layers(self.active_layer, &held, &self.sim_toggled_layers)
+    }
+
+    #[cfg(test)]
+    fn effective_test_layer(&self) -> (usize, Option<String>) {
+        let (layers, why) = self.active_layers();
+        (layers[0], why)
     }
 
     fn handle_test_layer_click(&mut self, idx: usize) {
         if !self.sim_layers {
             return;
         }
-        if self.sim_held_keys.remove(&idx) {
+        if self.sim_held_keys.remove(&idx).is_some() {
             return;
         }
-        let (eff_layer, _) = self.effective_test_layer();
-        let binding = self.doc.binding_at(eff_layer, idx).clone();
+        let (layers, _) = self.active_layers();
+        let binding = self.doc.effective_binding_on_layers(&layers, idx).clone();
         match binding {
-            Binding::MomentaryLayer(_) | Binding::LayerTap { .. } | Binding::LayerMod { .. } => {
-                self.sim_held_keys.insert(idx);
+            Binding::MomentaryLayer(layer)
+            | Binding::LayerTap { layer, .. }
+            | Binding::LayerMod { layer, .. } => {
+                self.sim_held_keys.insert(idx, layer);
             }
             Binding::ToggleLayer(l) | Binding::TapToggleLayer(l) | Binding::StickyLayer(l) => {
                 if !self.sim_toggled_layers.remove(&l) {
@@ -237,13 +226,20 @@ impl Tester {
         if from >= count || to >= count || from == to {
             return;
         }
+        let bindings = &self.doc.layers[self.active_layer].bindings;
+        let assignments = &self.doc.custom_assigns;
+        if bindings[from] == bindings[to] && assignments.get(&from) == assignments.get(&to) {
+            return;
+        }
         self.history.push(&self.doc);
-        self.doc_modified = true;
+
         if copy {
             let b = self.doc.layers[self.active_layer].bindings[from].clone();
             self.doc.layers[self.active_layer].bindings[to] = b;
             if let Some(a) = self.doc.custom_assigns.get(&from).cloned() {
                 self.doc.custom_assigns.insert(to, a);
+            } else {
+                self.doc.custom_assigns.remove(&to);
             }
             self.io_notice = Some(format!("Copied key #{from} → #{to}"));
         } else {
@@ -265,163 +261,6 @@ impl Tester {
         self.storage_error = None;
         let prefs = self.prefs;
         self.writer.start(ctx, move || layouts::save_prefs(prefs));
-    }
-
-    fn apply_import(&mut self, ctx: &Context, filename: &str, text: &str) {
-        self.io_error = None;
-        match import_auto(filename, text, &self.doc.board) {
-            Ok(ImportOutcome::Keymap(doc, msg)) => {
-                self.prefs.manual_board = doc.board.id;
-                self.edited_prefs = true;
-                self.doc = doc;
-                self.doc_modified = true;
-                self.active_layer = 0;
-                self.selected_key = None;
-                self.editor.selected_combo = None;
-                self.editor.picking_combo_keys = false;
-                self.reset_sim_layers();
-                self.history.clear();
-                self.show_combos = true;
-                self.io_notice = Some(msg);
-                self.save_prefs(ctx);
-            }
-            Ok(ImportOutcome::BoardOnly(board, msg)) => {
-                self.doc = KeymapDoc::default_for(board);
-                self.doc_modified = true;
-                self.active_layer = 0;
-                self.selected_key = None;
-                self.editor.selected_combo = None;
-                self.editor.picking_combo_keys = false;
-                self.reset_sim_layers();
-                self.history.clear();
-                self.io_notice = Some(msg);
-            }
-            Ok(ImportOutcome::CustomAssignments(assigns, board_id, name, msg)) => {
-                if let Some(id) = board_id
-                    && self.doc.board.id != Some(id)
-                {
-                    self.doc = KeymapDoc::default_for(id.build());
-                    self.prefs.manual_board = Some(id);
-                    self.edited_prefs = true;
-                    self.save_prefs(ctx);
-                }
-                self.history.push(&self.doc);
-                let count = self.doc.board.keys.len();
-                for (idx, assign) in assigns {
-                    if idx < count {
-                        self.doc.custom_assigns.insert(idx, assign);
-                    }
-                }
-                if let Some(n) = name {
-                    self.doc.name = n;
-                }
-                self.doc_modified = true;
-                self.io_notice = Some(msg);
-            }
-            Err(e) => self.io_error = Some(e),
-        }
-    }
-
-    pub(super) fn handle_drop(&mut self, ctx: &Context, path: Option<PathBuf>, hovered: bool) {
-        self.hovered_drop = hovered;
-        let Some(path) = path else { return };
-        if self.io_job.is_some() {
-            return;
-        }
-        self.io_error = None;
-        self.io_notice = None;
-        let ctx = ctx.clone();
-        self.io_job = Some(Task::start_unbounded(&STORAGE, move |_| {
-            let bytes = read_file_snapshot(&path, 2 * 1024 * 1024).map_err(|e| e.to_string())?;
-            let text = String::from_utf8(bytes)
-                .map_err(|_| "Configuration file is not valid UTF-8.".to_owned())?;
-            let name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("drop.json")
-                .to_owned();
-            ctx.request_repaint();
-            Ok(Some((name, text)))
-        }));
-    }
-
-    fn start_load_dialog(&mut self, ctx: &Context) {
-        if self.io_job.is_some() {
-            return;
-        }
-        self.io_error = None;
-        self.io_notice = None;
-        let ctx = ctx.clone();
-        self.io_job = Some(Task::start_unbounded(&STORAGE, move |cancel| {
-            let Some(path) = choose_file(
-                &[
-                    "--title=Load QMK, Vial, ZMK, KLE, or Custom Keyboard Config",
-                    "--file-filter=Keyboard configs (*.json *.vil *.keymap *.c *.h *.dtsi) | *.json *.vil *.keymap *.c *.h *.dtsi",
-                    "--file-filter=All files | *",
-                ],
-                cancel,
-            )?
-            else {
-                ctx.request_repaint();
-                return Ok(None);
-            };
-            let bytes = read_file_snapshot(&path, 2 * 1024 * 1024).map_err(|e| e.to_string())?;
-            let text = String::from_utf8(bytes)
-                .map_err(|_| "Configuration file is not valid UTF-8.".to_owned())?;
-            let name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("config.json")
-                .to_owned();
-            ctx.request_repaint();
-            Ok(Some((name, text)))
-        }));
-    }
-
-    fn start_export(
-        &mut self,
-        ctx: &Context,
-        title: &'static str,
-        filename: String,
-        suffix: &'static str,
-        payload: Result<String, String>,
-    ) {
-        self.io_error = None;
-        self.io_notice = None;
-        let content = match payload {
-            Ok(c) => c,
-            Err(e) => {
-                self.io_error = Some(e);
-                return;
-            }
-        };
-        self.export_writer.start(ctx, move || {
-            let cancel = AtomicBool::new(false);
-            let Some(mut path) = choose_file(
-                &[
-                    "--save",
-                    "--confirm-overwrite",
-                    &format!("--title={title}"),
-                    &format!("--filename={filename}"),
-                ],
-                &cancel,
-            )?
-            else {
-                return Err("Export cancelled".into());
-            };
-            if !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case(suffix))
-            {
-                path.as_mut_os_string().push(format!(".{suffix}"));
-            }
-            let dir = create_content_directory(path.parent().ok_or("Missing folder")?)
-                .map_err(|e| e.to_string())?;
-            write_new_file_in(&path, &dir, |out| {
-                out.write_all(content.as_bytes()).map_err(|e| e.to_string())
-            })?;
-            Ok(path)
-        });
     }
 
     fn poll_state(&mut self, ctx: &Context) {
@@ -448,10 +287,14 @@ impl Tester {
                                 Ok(p) => {
                                     self.prefs = p;
                                     if let Some(board_id) = p.manual_board
-                                        && !self.doc_modified
+                                        && !self.imported
+                                        && !self.dirty()
+                                        && self.io_job.is_none()
                                     {
-                                        self.doc = KeymapDoc::default_for(board_id.build());
-                                        self.active_layer = 0;
+                                        self.replace_document(
+                                            KeymapDoc::default_for(board_id.build()),
+                                            false,
+                                        );
                                     }
                                 }
                                 Err(e) => self.storage_error = Some(e),
@@ -477,27 +320,7 @@ impl Tester {
                 ctx.request_repaint_after(Duration::from_millis(25));
             }
         }
-        if let Some(job) = &self.io_job {
-            if let Some(res) = job.poll() {
-                self.io_job = None;
-                match res {
-                    Ok(Ok(Some((name, text)))) => self.apply_import(ctx, &name, &text),
-                    Ok(Ok(None)) => {}
-                    Ok(Err(e)) => self.io_error = Some(e),
-                    Err(e) => self.io_error = Some(e.to_string()),
-                }
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(25));
-            }
-        }
-    }
-
-    pub(super) fn poll_save(&mut self, ctx: &Context) -> bool {
-        self.writer.poll(ctx);
-        if let Some(path) = self.export_writer.poll(ctx) {
-            self.io_notice = Some(format!("Saved {}", path.display()));
-        }
-        self.writer.busy() || self.export_writer.busy()
+        self.poll_import(ctx);
     }
 
     fn record(&mut self, key: String, pressed: bool) {
@@ -506,13 +329,21 @@ impl Tester {
                 && let Some(idx) = self.selected_key
                 && idx < self.doc.board.keys.len()
             {
-                self.history.push(&self.doc);
-                self.doc_modified = true;
                 if let Some(spec) = os_to_spec(&key) {
-                    self.doc.layers[self.active_layer].bindings[idx] =
-                        Binding::Key(spec.qmk.to_owned());
-                } else {
-                    self.doc.custom_assigns.entry(idx).or_default().code = Some(key.clone());
+                    let next = Binding::Key(spec.qmk.to_owned());
+                    if self.doc.binding_at(self.active_layer, idx) != &next {
+                        self.history.push(&self.doc);
+                        self.doc.layers[self.active_layer].bindings[idx] = next;
+                    }
+                } else if self
+                    .doc
+                    .custom_assigns
+                    .get(&idx)
+                    .and_then(|a| a.code.as_ref())
+                    != Some(&key)
+                {
+                    self.history.push(&self.doc);
+                    self.doc.custom_assigns.entry(idx).or_default().code = Some(key);
                 }
                 if self.editor.auto_advance && idx + 1 < self.doc.board.keys.len() {
                     self.selected_key = Some(idx + 1);
@@ -554,6 +385,7 @@ impl Tester {
         self.collect_keys();
         if self.mode == Mode::Edit
             && self.capture.is_none()
+            && self.pending.is_none()
             && !ui.ctx().egui_wants_keyboard_input()
         {
             let undo = ui.input(|i| {
@@ -563,10 +395,10 @@ impl Tester {
                 (i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::Z))
                     || (i.modifiers.command && i.key_pressed(egui::Key::Y))
             });
-            if undo && self.history.undo(&mut self.doc) {
-                self.doc_modified = true;
-            } else if redo && self.history.redo(&mut self.doc) {
-                self.doc_modified = true;
+            if undo {
+                self.history.undo(&mut self.doc);
+            } else if redo {
+                self.history.redo(&mut self.doc);
             }
         }
 
@@ -578,53 +410,32 @@ impl Tester {
 
     fn board_picker(&mut self, ui: &mut Ui) {
         ui.label("Board");
-        let selected_text = if self.prefs.manual_board.is_none() && self.doc.board.id.is_some() {
+        let selected_text = if !self.imported && self.prefs.manual_board.is_none() {
             format!("Auto ({})", self.doc.board.name)
         } else {
             self.doc.board.name.clone()
         };
-        let mut next_board = if self.doc.board.id.is_none() {
-            None
-        } else {
-            Some(self.prefs.manual_board)
-        };
+        let mut next = None;
         egui::ComboBox::from_id_salt("keyboard_physical_board")
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                let mut auto_clicked = false;
-                if ui
-                    .selectable_label(
-                        self.prefs.manual_board.is_none() && !self.doc_modified,
-                        "Auto (ANSI / ISO)",
-                    )
-                    .clicked()
-                {
-                    auto_clicked = true;
-                }
-                if auto_clicked {
-                    next_board = Some(None);
+                let auto = !self.imported && self.prefs.manual_board.is_none();
+                if ui.selectable_label(auto, "Auto (ANSI / ISO)").clicked() && !auto {
+                    next = Some(None);
                 }
                 for &cat in BoardCategory::ALL {
                     ui.separator();
                     ui.weak(cat.label());
                     for &id in ALL_BOARDS.iter().filter(|id| id.category() == cat) {
-                        let checked = self.doc.board.id == Some(id)
-                            && (self.prefs.manual_board == Some(id) || self.doc_modified);
-                        if ui.selectable_label(checked, id.label()).clicked() {
-                            next_board = Some(Some(id));
+                        let checked = !auto && self.doc.board.id == Some(id);
+                        if ui.selectable_label(checked, id.label()).clicked() && !checked {
+                            next = Some(Some(id));
                         }
                     }
                 }
             });
-        if let Some(choice) = next_board
-            && (choice != self.prefs.manual_board || self.doc_modified)
-            && choice
-                != Some(BoardId::Ansi104)
-                    .filter(|_| self.prefs.manual_board.is_none() && self.doc.board.id.is_none())
-        {
-            if choice != self.prefs.manual_board {
-                self.select_board(choice, ui.ctx());
-            }
+        if let Some(id) = next {
+            self.request_change(ui.ctx(), Change::Board(id), self.history.revision());
         }
     }
 
@@ -672,19 +483,23 @@ impl Tester {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, height: f32) {
-        let top = ui.cursor().top();
+    fn set_mode(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.stop();
+            self.editor.picking_combo_keys = false;
+            self.drag_from = None;
+            self.reset_sim_layers();
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            let prev_mode = self.mode;
-            ui.selectable_value(&mut self.mode, Mode::Test, "Test");
-            ui.selectable_value(&mut self.mode, Mode::Edit, "Edit QMK/ZMK");
-            if self.mode != prev_mode {
-                self.stop();
-                self.editor.picking_combo_keys = false;
-                self.drag_from = None;
-                if self.mode == Mode::Edit {
-                    self.reset_sim_layers();
-                }
+            if ui.selectable_label(self.mode == Mode::Test, "Test").clicked() {
+                self.set_mode(Mode::Test);
+            }
+            if ui.selectable_label(self.mode == Mode::Edit, "Edit QMK/ZMK").clicked() {
+                self.set_mode(Mode::Edit);
             }
             ui.separator();
 
@@ -709,8 +524,10 @@ impl Tester {
                 }
                 ui.checkbox(&mut self.heatmap, "Heatmap")
                     .on_hover_text("Color keycaps by press frequency");
-                ui.checkbox(&mut self.sim_layers, "Sim layers")
-                    .on_hover_text("Click MO/LT/TG/TO layer keys on the board to preview layers and tri-layers");
+                if ui.checkbox(&mut self.sim_layers, "Sim layers")
+                    .on_hover_text("Click MO/LT/TG/TO layer keys on the board to preview layers and tri-layers").changed() {
+                    self.reset_sim_layers();
+                }
             } else {
                 if ui
                     .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
@@ -718,7 +535,6 @@ impl Tester {
                     .clicked()
                 {
                     self.history.undo(&mut self.doc);
-                    self.doc_modified = true;
                 }
                 if ui
                     .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
@@ -726,7 +542,6 @@ impl Tester {
                     .clicked()
                 {
                     self.history.redo(&mut self.doc);
-                    self.doc_modified = true;
                 }
             }
 
@@ -744,89 +559,46 @@ impl Tester {
             }
 
             ui.separator();
-            if ui
-                .add_enabled(self.io_job.is_none(), egui::Button::new("Load…"))
-                .on_hover_text("Load QMK (keymap.json / keymap.c / info.json), Vial (.vil), ZMK (.keymap), KLE (.json), or custom tester layout")
-                .clicked()
-            {
-                self.start_load_dialog(ui.ctx());
-            }
+            self.file_menu(ui);
+        });
+    }
+
+    fn file_menu(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(self.io_job.is_none(), egui::Button::new("Load…"))
+            .on_hover_text("Load QMK, Vial, ZMK, KLE or custom tester layouts")
+            .clicked()
+        {
+            self.load(ui.ctx(), None);
+        }
+        ui.add_enabled_ui(!self.export_writer.busy(), |ui| {
             ui.menu_button("Export", |ui| {
-                let slug = self.doc.board.qmk_name.replace('/', "_");
-                if ui.button("Vial layout (.vil)").clicked() {
-                    ui.close();
-                    let payload = export_vial(&self.doc);
-                    self.start_export(
-                        ui.ctx(),
-                        "Export Vial .vil",
-                        format!("{slug}.vil"),
-                        "vil",
-                        payload,
-                    );
-                }
-                if ui.button("Cheat-sheet (.svg)").clicked() {
-                    ui.close();
-                    let payload = Ok(export_svg_cheatsheet(
-                        &self.doc,
-                        self.active_layout(),
-                        self.show_combos,
-                    ));
-                    self.start_export(
-                        ui.ctx(),
-                        "Export SVG Cheat-sheet",
-                        format!("{slug}_cheatsheet.svg"),
-                        "svg",
-                        payload,
-                    );
-                }
-                ui.separator();
-                if ui.button("QMK keymap.json").clicked() {
-                    ui.close();
-                    let payload = export_qmk_json(&self.doc);
-                    self.start_export(
-                        ui.ctx(),
-                        "Export QMK keymap.json",
-                        format!("{slug}_keymap.json"),
-                        "json",
-                        payload,
-                    );
-                }
-                if ui.button("QMK keymap.c").clicked() {
-                    ui.close();
-                    let payload = Ok(export_qmk_c(&self.doc));
-                    self.start_export(
-                        ui.ctx(),
-                        "Export QMK keymap.c",
-                        "keymap.c".into(),
-                        "c",
-                        payload,
-                    );
-                }
-                if ui.button("ZMK .keymap").clicked() {
-                    ui.close();
-                    let payload = Ok(export_zmk_keymap(&self.doc));
-                    self.start_export(
-                        ui.ctx(),
-                        "Export ZMK .keymap",
-                        format!("{slug}.keymap"),
-                        "keymap",
-                        payload,
-                    );
-                }
-                if ui.button("Custom tester layout (.json)").clicked() {
-                    ui.close();
-                    let payload = export_custom_json(&self.doc);
-                    self.start_export(
-                        ui.ctx(),
-                        "Export Custom Tester Layout",
-                        format!("{slug}_tester.json"),
-                        "json",
-                        payload,
-                    );
+                for (label, format) in [
+                    ("Custom tester layout (.json)", Export::Custom),
+                    ("Cheat-sheet (.svg)", Export::Svg),
+                    ("Vial layout (.vil)", Export::Vial),
+                    ("QMK keymap.json", Export::QmkJson),
+                    ("QMK keymap.c", Export::QmkC),
+                    ("ZMK .keymap", Export::Zmk),
+                ] {
+                    let needs_backup = matches!(format, Export::Vial) && self.doc.vial.is_none();
+                    if ui
+                        .add_enabled(!needs_backup, egui::Button::new(label))
+                        .on_disabled_hover_text("Load a .vil backup from your device first.")
+                        .clicked()
+                    {
+                        ui.close();
+                        self.start_export(ui.ctx(), format);
+                    }
                 }
             });
         });
+        if self.dirty() {
+            ui.weak("Unsaved edits");
+        }
+    }
 
+    fn status_and_layers(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} tested", self.hits.len()));
             ui.label(format!(
@@ -877,7 +649,14 @@ impl Tester {
             &mut self.history,
             self.mode,
         );
-        let (effective_layer, tri_reason) = self.effective_test_layer();
+    }
+
+    fn simulation_status(
+        &mut self,
+        ui: &mut Ui,
+        effective_layer: usize,
+        tri_reason: Option<String>,
+    ) {
         if self.mode == Mode::Test
             && self.sim_layers
             && (effective_layer != self.active_layer
@@ -902,21 +681,21 @@ impl Tester {
             });
         }
         ui.add_space(6.);
+    }
 
+    fn controls(&mut self, ui: &mut Ui, height: f32) {
+        let top = ui.cursor().top();
+        self.toolbar(ui);
+        self.status_and_layers(ui);
+        let (layers, tri_reason) = self.active_layers();
+        self.simulation_status(ui, layers[0], tri_reason);
         let layout = self.active_layout();
-        let canvas_budget = if self.mode == Mode::Edit {
-            (height - (ui.cursor().top() - top) - 290.).max(180.)
-        } else {
-            (height - (ui.cursor().top() - top) - 58.).max(180.)
-        };
-        let display_layer = if self.mode == Mode::Test {
-            effective_layer
-        } else {
-            self.active_layer
-        };
+        let footer = if self.mode == Mode::Edit { 290. } else { 58. };
+        let canvas_budget = (height - (ui.cursor().top() - top) - footer).max(180.);
         let render_state = RenderState {
             doc: &self.doc,
-            active_layer: display_layer,
+            active_layer: layers[0],
+            layers: &layers,
             os_layout: layout,
             mode: self.mode,
             selected: self.selected_key,
@@ -936,59 +715,10 @@ impl Tester {
             draw_board(ui, &render_state, canvas_budget, &mut self.drag_from)
         };
         if let Some(action) = board_action {
-            match action {
-                BoardAction::ClickKey(idx) => {
-                    if self.mode == Mode::Edit
-                        && self.editor.picking_combo_keys
-                        && let Some(ci) = self.editor.selected_combo
-                        && ci < self.doc.combos.len()
-                    {
-                        self.history.push(&self.doc);
-                        self.doc_modified = true;
-                        let keys = &mut self.doc.combos[ci].keys;
-                        if let Some(pos) = keys.iter().position(|&k| k == idx) {
-                            keys.remove(pos);
-                        } else {
-                            keys.push(idx);
-                        }
-                    } else if self.mode == Mode::Edit {
-                        self.selected_key = Some(idx);
-                    } else {
-                        self.handle_test_layer_click(idx);
-                    }
-                }
-                BoardAction::ClickCombo(ci) => {
-                    self.mode = Mode::Edit;
-                    self.editor.right_pane = RightPane::Combos;
-                    self.editor.selected_combo = Some(ci);
-                }
-                BoardAction::SwapKeys { from, to, copy } => {
-                    self.apply_key_swap(from, to, copy);
-                }
-                BoardAction::SelectLayerKey { layer, key } => {
-                    self.active_layer = layer;
-                    if self.mode == Mode::Edit {
-                        self.selected_key = Some(key);
-                        self.all_layers = false;
-                    } else {
-                        self.handle_test_layer_click(key);
-                    }
-                }
-            }
+            self.handle_board_action(action);
         }
-
         if self.mode == Mode::Edit {
             ui.add_space(10.);
-            let before = (
-                self.doc.layers.clone(),
-                self.doc.combos.clone(),
-                self.doc.hold_taps.clone(),
-                self.doc.overrides.clone(),
-                self.doc.conditional_layers.clone(),
-                self.doc.tap_dances.clone(),
-                self.doc.macros.clone(),
-                self.doc.custom_assigns.clone(),
-            );
             if show_editor(
                 ui,
                 &mut self.editor,
@@ -998,63 +728,101 @@ impl Tester {
                 self.listening_assign,
                 &mut self.history,
             ) {
-                if self.listening_assign {
-                    self.stop();
-                } else {
-                    self.stop();
+                let start = !self.listening_assign;
+                self.stop();
+                if start {
                     key_test::start(ui.ctx());
                     self.capture = Some(ui.ctx().clone());
                     self.listening_assign = true;
                 }
             }
-            if (
-                &self.doc.layers,
-                &self.doc.combos,
-                &self.doc.hold_taps,
-                &self.doc.overrides,
-                &self.doc.conditional_layers,
-                &self.doc.tap_dances,
-                &self.doc.macros,
-                &self.doc.custom_assigns,
-            ) != (
-                &before.0, &before.1, &before.2, &before.3, &before.4, &before.5, &before.6,
-                &before.7,
-            ) {
-                self.doc_modified = true;
-            }
         } else {
             ui.add_space(10.);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Held");
-                if self.down.is_empty() {
-                    ui.weak("—");
+            self.show_test_keys(ui, layout, &layers);
+        }
+    }
+
+    fn handle_board_action(&mut self, action: BoardAction) {
+        match action {
+            BoardAction::ClickKey(idx) => {
+                if self.mode == Mode::Edit
+                    && self.editor.picking_combo_keys
+                    && let Some(ci) = self.editor.selected_combo
+                    && ci < self.doc.combos.len()
+                {
+                    self.history.push(&self.doc);
+
+                    let keys = &mut self.doc.combos[ci].keys;
+                    if let Some(pos) = keys.iter().position(|&k| k == idx) {
+                        keys.remove(pos);
+                    } else {
+                        keys.push(idx);
+                    }
+                } else if self.mode == Mode::Edit {
+                    self.selected_key = Some(idx);
+                } else {
+                    self.handle_test_layer_click(idx);
                 }
-                for name in &self.down {
-                    ui.strong(format!("{} ({name})", caption(layout, name)));
-                }
-            });
-            let active_layer = display_layer;
-            let extra = self
-                .hits
-                .keys()
-                .filter(|name| {
-                    let on_keys = (0..self.doc.board.keys.len()).any(|i| {
-                        let single = BTreeSet::from([(*name).clone()]);
-                        let m = self.doc.match_state(active_layer, i, &single, &self.hits);
-                        m.tap_held || m.hold_held
-                    });
-                    let on_combos = self
-                        .doc
-                        .combos
-                        .iter()
-                        .any(|c| c.output.os_code() == Some(name.as_str()));
-                    !on_keys && !on_combos
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            if !extra.is_empty() {
-                ui.label(format!("Other keys   {}", extra.join("   ")));
             }
+            BoardAction::ClickCombo(ci) => {
+                self.set_mode(Mode::Edit);
+                self.editor.right_pane = RightPane::Combos;
+                self.editor.selected_combo = Some(ci);
+            }
+            BoardAction::SwapKeys {
+                layer,
+                from,
+                to,
+                copy,
+            } => {
+                self.active_layer = layer;
+                self.apply_key_swap(from, to, copy);
+            }
+            BoardAction::SelectLayerKey { layer, key } => {
+                self.active_layer = layer;
+                if self.mode == Mode::Edit {
+                    self.selected_key = Some(key);
+                    self.all_layers = false;
+                } else {
+                    self.handle_test_layer_click(key);
+                }
+            }
+        }
+    }
+
+    fn show_test_keys(&self, ui: &mut Ui, layout: LayoutId, layers: &[usize]) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Held");
+            if self.down.is_empty() {
+                ui.weak("—");
+            }
+            for name in &self.down {
+                ui.strong(format!("{} ({name})", caption(layout, name)));
+            }
+        });
+
+        let extra = self
+            .hits
+            .keys()
+            .filter(|name| {
+                let single = BTreeSet::from([(*name).clone()]);
+                let on_keys = (0..self.doc.board.keys.len()).any(|i| {
+                    let m = self
+                        .doc
+                        .match_state_on_layers(layers, i, &single, &self.hits);
+                    m.tap_held || m.hold_held
+                });
+                let on_combos = self
+                    .doc
+                    .combos
+                    .iter()
+                    .any(|c| c.output.os_code() == Some(name.as_str()));
+                !on_keys && !on_combos
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if !extra.is_empty() {
+            ui.label(format!("Other keys   {}", extra.join("   ")));
         }
     }
 }
@@ -1109,7 +877,7 @@ mod tests {
                     init_started: true,
                     mode,
                     doc: KeymapDoc::default_for(board_id.build()),
-                    doc_modified: true,
+                    imported: true,
                     selected_key: Some(0),
                     ..Default::default()
                 };
@@ -1220,7 +988,8 @@ mod tests {
             encoders: Vec::new(),
         });
         doc.layers[0].bindings[37] = Binding::MomentaryLayer(1);
-        doc.layers[0].bindings[40] = Binding::MomentaryLayer(2);
+        doc.layers[0].bindings[40] = Binding::Key("KC_A".into());
+        doc.layers[1].bindings[0] = Binding::Key("KC_X".into());
         doc.layers[1].bindings[40] = Binding::MomentaryLayer(2);
         doc.conditional_layers.push(ConditionalLayer {
             name: "adjust".into(),
@@ -1231,7 +1000,7 @@ mod tests {
         let mut tester = Tester {
             init_started: true,
             doc,
-            doc_modified: true,
+            imported: true,
             ..Default::default()
         };
         tester.handle_test_layer_click(37);
@@ -1241,7 +1010,15 @@ mod tests {
             tester.effective_test_layer(),
             (3, Some("L1+L2 → L3".into()))
         );
-        tester.reset_sim_layers();
+        let (layers, _) = tester.active_layers();
+        assert_eq!(layers, [3, 2, 1, 0]);
+        assert_eq!(
+            tester.doc.effective_os_code_on_layers(&layers, 0),
+            Some("KeyX")
+        );
+        tester.handle_test_layer_click(37);
+        assert_eq!(tester.effective_test_layer(), (2, None));
+        tester.handle_test_layer_click(40);
         assert_eq!(tester.effective_test_layer(), (0, None));
     }
 
@@ -1251,7 +1028,7 @@ mod tests {
             init_started: true,
             mode: Mode::Edit,
             doc: KeymapDoc::default_for(BoardId::Corne42.build()),
-            doc_modified: true,
+            imported: true,
             ..Default::default()
         };
         let orig_0 = tester.doc.layers[0].bindings[0].clone();
@@ -1301,7 +1078,7 @@ mod tests {
         let mut tester = Tester {
             init_started: true,
             doc,
-            doc_modified: true,
+            imported: true,
             heatmap: true,
             all_layers: true,
             ..Default::default()

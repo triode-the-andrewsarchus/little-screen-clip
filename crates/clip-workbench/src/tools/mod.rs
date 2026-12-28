@@ -137,6 +137,7 @@ impl Tools {
             self.time.tick(root);
         }
         self.sampler.close_bar(root);
+        self.hardware.confirm_keyboard_change(root.ctx());
     }
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
@@ -165,7 +166,7 @@ impl Tools {
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.request_repaint_after(Duration::from_millis(25));
-        } else if self.sampler.defer_close() {
+        } else if self.sampler.defer_close() || self.hardware.defer_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         } else if !requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

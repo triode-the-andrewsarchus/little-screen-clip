@@ -419,46 +419,40 @@ pub(super) fn parse_layout_hint(layout: &str, variant: &str) -> Option<LayoutId>
     if l.is_empty() {
         return None;
     }
+    // A named variant takes precedence over the country (e.g. us / colemak_dh).
+    use LayoutId::*;
     let combined = format!("{l} {v}");
-    if combined.contains("colemak_dh")
-        || combined.contains("colemak-dh")
-        || combined.contains("colemak dh")
-    {
-        return Some(LayoutId::ColemakDh);
+    for (id, needle) in [
+        (ColemakDh, "colemak_dh"),
+        (ColemakDh, "colemak-dh"),
+        (ColemakDh, "colemak dh"),
+        (Colemak, "colemak"),
+        (Dvorak, "dvorak"),
+        (Workman, "workman"),
+    ] {
+        if combined.contains(needle) {
+            return Some(id);
+        }
     }
-    if combined.contains("colemak") {
-        return Some(LayoutId::Colemak);
+    let locale = |codes: &[&str], names: &[&str]| {
+        codes.contains(&l.as_str()) || names.iter().any(|name| l.contains(name))
+    };
+    if locale(&["fr"], &["french"]) || combined.contains("azerty") {
+        Some(AzertyFr)
+    } else if locale(&["de", "ch", "at"], &["german"]) || combined.contains("qwertz") {
+        Some(QwertzDe)
+    } else if locale(&["es"], &["spanish"]) {
+        Some(SpanishEs)
+    } else if locale(
+        &["se", "no", "dk", "fi"],
+        &["swedish", "norwegian", "danish", "finnish"],
+    ) {
+        Some(Nordic)
+    } else if locale(&["gb", "uk"], &["(uk", "british"]) {
+        Some(QwertyUk)
+    } else {
+        locale(&["us"], &["english"]).then_some(QwertyUs)
     }
-    if combined.contains("dvorak") {
-        return Some(LayoutId::Dvorak);
-    }
-    if combined.contains("workman") {
-        return Some(LayoutId::Workman);
-    }
-    if l == "fr" || l.contains("french") || combined.contains("azerty") {
-        return Some(LayoutId::AzertyFr);
-    }
-    if l == "de" || l == "ch" || l == "at" || l.contains("german") || combined.contains("qwertz") {
-        return Some(LayoutId::QwertzDe);
-    }
-    if l == "es" || l.contains("spanish") {
-        return Some(LayoutId::SpanishEs);
-    }
-    if matches!(l.as_str(), "se" | "no" | "dk" | "fi")
-        || l.contains("swedish")
-        || l.contains("norwegian")
-        || l.contains("danish")
-        || l.contains("finnish")
-    {
-        return Some(LayoutId::Nordic);
-    }
-    if l == "gb" || l == "uk" || l.contains("(uk") || l.contains("british") {
-        return Some(LayoutId::QwertyUk);
-    }
-    if l == "us" || l.contains("english") {
-        return Some(LayoutId::QwertyUs);
-    }
-    None
 }
 
 pub(super) fn parse_sway_inputs(json: &str) -> Option<(LayoutId, String)> {

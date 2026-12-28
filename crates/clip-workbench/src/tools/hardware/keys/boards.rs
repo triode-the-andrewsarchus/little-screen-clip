@@ -2,6 +2,10 @@
 //! contoured Dactyl/Kinesis, and IBM Model M / PC-122 keyboards.
 use serde::{Deserialize, Serialize};
 
+mod matrix;
+
+use matrix::verified_matrix;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) enum BoardId {
     Ansi104,
@@ -157,7 +161,7 @@ impl BoardId {
             Self::Ergodox => ("ergodox_ez/base", "LAYOUT_ergodox"),
             Self::ZsaVoyager => ("zsa/voyager", "LAYOUT"),
             Self::ZsaMoonlander => ("zsa/moonlander", "LAYOUT_moonlander"),
-            Self::DactylManuform4x5 => ("handwired/dactyl_manuform/4x5", "LAYOUT_4x5"),
+            Self::DactylManuform4x5 => ("handwired/dactyl_manuform/4x5", "LAYOUT"),
             Self::DactylManuform5x6 => ("handwired/dactyl_manuform/5x6", "LAYOUT_5x6"),
             Self::DactylManuform6x6 => ("handwired/dactyl_manuform/6x6", "LAYOUT_6x6"),
             Self::KinesisAdvantage2 => ("kinesis/kint36", "LAYOUT"),
@@ -166,95 +170,78 @@ impl BoardId {
     }
 
     pub fn guess_from_hint(hint: &str, key_count: Option<usize>) -> Option<Self> {
-        let h = hint.to_ascii_lowercase();
-        if h.contains("pc122") || h.contains("122") || h.contains("model_m") || h.contains("m122") {
-            return Some(Self::Pc122);
-        }
-        if h.contains("voyager") {
-            return Some(Self::ZsaVoyager);
-        }
-        if h.contains("moonlander") {
-            return Some(Self::ZsaMoonlander);
-        }
-        if h.contains("ergodox") {
-            return Some(Self::Ergodox);
-        }
-        if h.contains("lily58") {
-            return Some(Self::Lily58);
-        }
-        if h.contains("sofle") {
-            return Some(Self::Sofle);
-        }
-        if h.contains("ferris")
-            || h.contains("sweep")
-            || h.contains("3x5_2")
-            || h.contains("cantor")
-            || h.contains("totem")
+        use BoardId::*;
+        // Match complete words and family names in firmware paths and filenames.
+        let normalized = hint
+            .to_ascii_lowercase()
+            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '%', " ");
+        let tokens: Vec<_> = normalized.split_whitespace().collect();
+        if tokens
+            .iter()
+            .any(|word| matches!(*word, "totem" | "cantor"))
         {
-            return Some(Self::FerrisSweep);
+            return None;
         }
-        if h.contains("crkbd") || h.contains("corne") {
-            return Some(if key_count == Some(34) {
-                Self::FerrisSweep
-            } else if key_count == Some(36) || h.contains("3x5") {
-                Self::Corne36
-            } else {
-                Self::Corne42
-            });
+        let hint = format!(" {} ", tokens.join(" "));
+        let aliases: &[(Self, &[&str])] = &[
+            (Pc122, &["pc122", "m122", "model m 122"]),
+            (ZsaVoyager, &["voyager"]),
+            (ZsaMoonlander, &["moonlander"]),
+            (Ergodox, &["ergodox"]),
+            (Lily58, &["lily58"]),
+            (Sofle, &["sofle"]),
+            (FerrisSweep, &["ferris sweep", "sweep", "split 3x5 2"]),
+            (Corne42, &["corne 42", "corne 3x6", "split 3x6 3"]),
+            (
+                Corne36,
+                &["corne 36", "corne 3x5", "crkbd 3x5", "split 3x5 3"],
+            ),
+            (DactylManuform4x5, &["dactyl manuform 4x5", "dactyl 4x5"]),
+            (DactylManuform5x6, &["dactyl manuform 5x6", "dactyl 5x6"]),
+            (DactylManuform6x6, &["dactyl manuform 6x6", "dactyl 6x6"]),
+            (
+                KinesisAdvantage360,
+                &["adv360", "advantage360", "advantage 360"],
+            ),
+            (KinesisAdvantage2, &["kint36", "advantage2", "advantage 2"]),
+            (AliceArisu, &["alice", "arisu"]),
+            (Planck4x12, &["planck", "ortho 4x12"]),
+            (TklIso, &["tkl iso", "tenkeyless iso"]),
+            (Compact75, &["compact75", "75%", "75 ansi"]),
+            (Compact65, &["compact65", "65%", "65 ansi"]),
+            (Ansi60, &["ansi60", "60%", "60 ansi"]),
+            (Iso105, &["iso105", "fullsize iso", "generic iso"]),
+            (Ansi104, &["ansi104", "fullsize ansi", "generic ansi"]),
+        ];
+        let families: &[(&[&str], &[Self])] = &[
+            (&["corne", "crkbd"], &[Corne42, Corne36]),
+            (
+                &["dactyl"],
+                &[DactylManuform5x6, DactylManuform4x5, DactylManuform6x6],
+            ),
+            (&["tkl", "tenkeyless"], &[TklAnsi, TklIso]),
+            (&["fullsize"], &[Ansi104, Iso105]),
+            (
+                &["kinesis", "advantage"],
+                &[KinesisAdvantage2, KinesisAdvantage360],
+            ),
+        ];
+        let matches = |words: &[&str]| words.iter().any(|word| hint.contains(&format!(" {word} ")));
+        let compatible = |id: Self| key_count.is_none_or(|count| id.build().keys.len() == count);
+        if let Some((id, _)) = aliases.iter().find(|(_, words)| matches(words)) {
+            return compatible(*id).then_some(*id);
         }
-        if h.contains("dactyl") {
-            if h.contains("4x5") || key_count == Some(46) {
-                return Some(Self::DactylManuform4x5);
-            }
-            if h.contains("6x6") || key_count == Some(76) {
-                return Some(Self::DactylManuform6x6);
-            }
-            return Some(Self::DactylManuform5x6);
-        }
-        if h.contains("adv360") || h.contains("advantage360") || h.contains("360") {
-            return Some(Self::KinesisAdvantage360);
-        }
-        if h.contains("kinesis") || h.contains("advantage") || h.contains("kint") {
-            return Some(if key_count == Some(76) {
-                Self::KinesisAdvantage360
-            } else {
-                Self::KinesisAdvantage2
-            });
-        }
-        if h.contains("alice") || h.contains("arisu") {
-            return Some(Self::AliceArisu);
-        }
-        if h.contains("planck") || h.contains("4x12") || h.contains("ortho_4x12") {
-            return Some(Self::Planck4x12);
-        }
-        if h.contains("tkl") || h.contains("tenkeyless") {
-            return Some(if h.contains("iso") || key_count == Some(88) {
-                Self::TklIso
-            } else {
-                Self::TklAnsi
-            });
-        }
-        if h.contains("75") {
-            return Some(Self::Compact75);
-        }
-        if h.contains("65") {
-            return Some(Self::Compact65);
-        }
-        if h.contains("60") {
-            return Some(Self::Ansi60);
-        }
-        if h.contains("iso") {
-            return Some(Self::Iso105);
-        }
-        if h.contains("ansi") || h.contains("fullsize") || h.contains("104") {
-            return Some(Self::Ansi104);
-        }
-        key_count.and_then(|n| {
-            ALL_BOARDS
-                .iter()
-                .copied()
-                .find(|id| id.build().keys.len() == n)
-        })
+        families
+            .iter()
+            .find(|(words, _)| matches(words))?
+            .1
+            .iter()
+            .copied()
+            .find(|&id| compatible(id))
+    }
+
+    pub fn has_verified_matrix(self) -> bool {
+        matches!(self, Self::Ergodox | Self::FerrisSweep) || verified_matrix(self).is_some()
     }
 
     pub fn build(self) -> BoardDef {
@@ -285,6 +272,12 @@ impl BoardId {
         };
         for (i, k) in keys.iter_mut().enumerate() {
             k.index = i;
+            k.matrix = match self {
+                Self::Ergodox | Self::FerrisSweep => k.matrix,
+                _ => verified_matrix(self)
+                    .and_then(|matrix| matrix.get(i))
+                    .copied(),
+            };
         }
         let (qmk_name, qmk_layout) = self.qmk_info();
         BoardDef::from_keys(
@@ -315,7 +308,7 @@ pub(in crate::tools::hardware::keys) struct KeyGeom {
 }
 
 impl KeyGeom {
-    fn new(x: f32, y: f32, w: f32, h: f32, code: &str, qmk: &str, row: u8, col: u8) -> Self {
+    fn new(x: f32, y: f32, w: f32, h: f32, code: &str, qmk: &str, matrix: [u8; 2]) -> Self {
         Self {
             index: 0,
             x,
@@ -329,18 +322,13 @@ impl KeyGeom {
             encoder: false,
             default_code: code.to_owned(),
             default_qmk: qmk.to_owned(),
-            matrix: Some([row, col]),
+            matrix: Some(matrix),
         }
     }
 
     pub fn custom(
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        r: f32,
-        rx: f32,
-        ry: f32,
+        [x, y, w, h]: [f32; 4],
+        [r, rx, ry]: [f32; 3],
         default_code: String,
         default_qmk: String,
         matrix: Option<[u8; 2]>,
@@ -634,8 +622,7 @@ fn push_row(out: &mut Vec<KeyGeom>, y: f32, row: u8, mut x: f32, specs: &[(&str,
             h,
             token,
             spec_to_qmk(token),
-            row,
-            col,
+            [row, col],
         ));
         x += w;
         col = col.saturating_add(1);
@@ -694,8 +681,7 @@ fn push_main_60_rows(out: &mut Vec<KeyGeom>, y0: f32, x0: f32, row0: u8, iso: bo
             1.0,
             "Enter",
             "KC_ENT",
-            row0 + 1,
-            13,
+            [row0 + 1, 13],
         );
         enter.iso_enter = true;
         out.push(enter);
@@ -1214,8 +1200,7 @@ fn build_pc122() -> Vec<KeyGeom> {
                 1.0,
                 name,
                 spec_to_qmk(name),
-                row_idx as u8,
-                col,
+                [row_idx as u8, col],
             ));
             x += 1.0;
             col += 1;
@@ -1232,8 +1217,8 @@ fn build_pc122() -> Vec<KeyGeom> {
     for (i, (a, b)) in left_block.into_iter().enumerate() {
         let y = 2.5 + i as f32;
         let row = (i + 2) as u8;
-        keys.push(KeyGeom::new(0.0, y, 1.0, 1.0, a, spec_to_qmk(a), row, 0));
-        keys.push(KeyGeom::new(1.0, y, 1.0, 1.0, b, spec_to_qmk(b), row, 1));
+        keys.push(KeyGeom::new(0.0, y, 1.0, 1.0, a, spec_to_qmk(a), [row, 0]));
+        keys.push(KeyGeom::new(1.0, y, 1.0, 1.0, b, spec_to_qmk(b), [row, 1]));
     }
     // Main 15u block shifted right to x=2.5, y=2.5 (with split LShift + IntlBackslash + 5-key bottom).
     push_row(
@@ -1391,9 +1376,33 @@ fn build_pc122() -> Vec<KeyGeom> {
             ("NumpadSubtract", 1.0),
         ],
     );
-    keys.push(KeyGeom::new(21.5, 4.5, 1.0, 1.0, "Numpad4", "KC_P4", 4, 18));
-    keys.push(KeyGeom::new(22.5, 4.5, 1.0, 1.0, "Numpad5", "KC_P5", 4, 19));
-    keys.push(KeyGeom::new(23.5, 4.5, 1.0, 1.0, "Numpad6", "KC_P6", 4, 20));
+    keys.push(KeyGeom::new(
+        21.5,
+        4.5,
+        1.0,
+        1.0,
+        "Numpad4",
+        "KC_P4",
+        [4, 18],
+    ));
+    keys.push(KeyGeom::new(
+        22.5,
+        4.5,
+        1.0,
+        1.0,
+        "Numpad5",
+        "KC_P5",
+        [4, 19],
+    ));
+    keys.push(KeyGeom::new(
+        23.5,
+        4.5,
+        1.0,
+        1.0,
+        "Numpad6",
+        "KC_P6",
+        [4, 20],
+    ));
     keys.push(KeyGeom::new(
         24.5,
         4.5,
@@ -1401,8 +1410,7 @@ fn build_pc122() -> Vec<KeyGeom> {
         1.0,
         "NumpadAdd",
         "KC_PPLS",
-        4,
-        21,
+        [4, 21],
     ));
     push_row(
         &mut keys,
@@ -1442,7 +1450,7 @@ fn build_alice_arisu() -> Vec<KeyGeom> {
         for (i, &(tok, w)) in specs.iter().enumerate() {
             if tok != "_" {
                 out.push(
-                    KeyGeom::new(x, y, w, 1.0, tok, spec_to_qmk(tok), row, i as u8)
+                    KeyGeom::new(x, y, w, 1.0, tok, spec_to_qmk(tok), [row, i as u8])
                         .rotated(r, rx, ry),
                 );
             }
@@ -1713,8 +1721,7 @@ fn build_planck() -> Vec<KeyGeom> {
                 1.0,
                 code,
                 spec_to_qmk(code),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
     }
@@ -1733,18 +1740,14 @@ fn col_stagger_6(col: usize) -> f32 {
 
 fn push_split_col_rows(
     out: &mut Vec<KeyGeom>,
-    cols: usize,
-    rows: usize,
-    right_x: f32,
-    y_offset: f32,
+    [right_x, y_offset]: [f32; 2],
     stagger: impl Fn(usize) -> f32,
     left_rows: &[&[&str]],
     right_rows: &[&[&str]],
 ) {
-    for r in 0..rows {
-        for c in 0..cols {
+    for (r, (left, right)) in left_rows.iter().zip(right_rows).enumerate() {
+        for (c, &code) in left.iter().enumerate() {
             let y = y_offset + r as f32 + stagger(c);
-            let code = left_rows[r][c];
             out.push(KeyGeom::new(
                 c as f32,
                 y,
@@ -1752,14 +1755,12 @@ fn push_split_col_rows(
                 1.0,
                 code,
                 spec_to_qmk(code),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
-        for c in 0..cols {
-            let mirror = cols - 1 - c;
+        for (c, &code) in right.iter().enumerate() {
+            let mirror = right.len() - 1 - c;
             let y = y_offset + r as f32 + stagger(mirror);
-            let code = right_rows[r][c];
             out.push(KeyGeom::new(
                 right_x + c as f32,
                 y,
@@ -1767,8 +1768,7 @@ fn push_split_col_rows(
                 1.0,
                 code,
                 spec_to_qmk(code),
-                (r + rows + 1) as u8,
-                mirror as u8,
+                [(r + left_rows.len() + 1) as u8, mirror as u8],
             ));
         }
     }
@@ -1776,7 +1776,6 @@ fn push_split_col_rows(
 
 fn build_corne(six_col: bool) -> Vec<KeyGeom> {
     let mut keys = Vec::new();
-    let cols = if six_col { 6 } else { 5 };
     let right_x = if six_col { 9.2 } else { 8.2 };
 
     let l6: &[&[&str]] = &[
@@ -1805,10 +1804,7 @@ fn build_corne(six_col: bool) -> Vec<KeyGeom> {
     };
     push_split_col_rows(
         &mut keys,
-        cols,
-        3,
-        right_x,
-        0.0,
+        [right_x, 0.0],
         stag,
         if six_col { l6 } else { l5 },
         if six_col { r6 } else { r5 },
@@ -1829,7 +1825,7 @@ fn build_corne(six_col: bool) -> Vec<KeyGeom> {
     ];
     for (i, (x, y, w, h, rot, code, qmk)) in l_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 3, (3 + i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [3, (3 + i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -1838,7 +1834,7 @@ fn build_corne(six_col: bool) -> Vec<KeyGeom> {
     }
     for (i, (x, y, w, h, rot, code, qmk)) in r_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 7, (5 - i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [7, (5 - i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -1868,7 +1864,7 @@ fn build_lily58() -> Vec<KeyGeom> {
         &["KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote"],
     ];
     let right_x = 9.6;
-    push_split_col_rows(&mut keys, 6, 3, right_x, 0.0, col_stagger_6, l_rows, r_rows);
+    push_split_col_rows(&mut keys, [right_x, 0.0], col_stagger_6, l_rows, r_rows);
 
     // Row 3: 6 left + inner left + inner right + 6 right
     let l3 = ["ShiftLeft", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB"];
@@ -1880,8 +1876,7 @@ fn build_lily58() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            3,
-            c as u8,
+            [3, c as u8],
         ));
     }
     keys.push(KeyGeom::new(
@@ -1891,8 +1886,7 @@ fn build_lily58() -> Vec<KeyGeom> {
         1.0,
         "BracketLeft",
         "KC_LBRC",
-        3,
-        6,
+        [3, 6],
     ));
     keys.push(KeyGeom::new(
         right_x - 1.0,
@@ -1901,8 +1895,7 @@ fn build_lily58() -> Vec<KeyGeom> {
         1.0,
         "BracketRight",
         "KC_RBRC",
-        8,
-        6,
+        [8, 6],
     ));
     let r3 = ["KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight"];
     for (c, &code) in r3.iter().enumerate() {
@@ -1913,8 +1906,7 @@ fn build_lily58() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            8,
-            (5 - c) as u8,
+            [8, (5 - c) as u8],
         ));
     }
 
@@ -1949,7 +1941,7 @@ fn build_lily58() -> Vec<KeyGeom> {
     ];
     for (i, (x, y, w, h, rot, code, qmk)) in l_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 4, (2 + i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [4, (2 + i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -1958,7 +1950,7 @@ fn build_lily58() -> Vec<KeyGeom> {
     }
     for (i, (x, y, w, h, rot, code, qmk)) in r_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 9, (5 - i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [9, (5 - i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -1988,7 +1980,7 @@ fn build_sofle() -> Vec<KeyGeom> {
         &["KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote"],
     ];
     let right_x = 9.8;
-    push_split_col_rows(&mut keys, 6, 3, right_x, 0.0, col_stagger_6, l_rows, r_rows);
+    push_split_col_rows(&mut keys, [right_x, 0.0], col_stagger_6, l_rows, r_rows);
 
     let l3 = ["ShiftLeft", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB"];
     for (c, &code) in l3.iter().enumerate() {
@@ -1999,11 +1991,10 @@ fn build_sofle() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            3,
-            c as u8,
+            [3, c as u8],
         ));
     }
-    let mut enc_l = KeyGeom::new(6.15, 3.1, 1.0, 1.0, "AudioVolumeMute", "KC_MUTE", 4, 0);
+    let mut enc_l = KeyGeom::new(6.15, 3.1, 1.0, 1.0, "AudioVolumeMute", "KC_MUTE", [4, 0]);
     enc_l.encoder = true;
     keys.push(enc_l);
     let mut enc_r = KeyGeom::new(
@@ -2013,8 +2004,7 @@ fn build_sofle() -> Vec<KeyGeom> {
         1.0,
         "AudioVolumeMute",
         "KC_MUTE",
-        9,
-        0,
+        [9, 0],
     );
     enc_r.encoder = true;
     keys.push(enc_r);
@@ -2027,8 +2017,7 @@ fn build_sofle() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            8,
-            (5 - c) as u8,
+            [8, (5 - c) as u8],
         ));
     }
 
@@ -2057,7 +2046,7 @@ fn build_sofle() -> Vec<KeyGeom> {
     ];
     for (i, (x, y, w, h, rot, code, qmk)) in l_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 4, (1 + i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [4, (1 + i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -2066,7 +2055,7 @@ fn build_sofle() -> Vec<KeyGeom> {
     }
     for (i, (x, y, w, h, rot, code, qmk)) in r_thumbs.into_iter().enumerate() {
         keys.push(
-            KeyGeom::new(x, y, w, h, code, qmk, 9, (5 - i) as u8).rotated(
+            KeyGeom::new(x, y, w, h, code, qmk, [9, (5 - i) as u8]).rotated(
                 rot,
                 x + w * 0.5,
                 y + h * 0.5,
@@ -2088,21 +2077,7 @@ fn ergodox_col_y(c: usize) -> f32 {
 }
 
 fn build_ergodox() -> Vec<KeyGeom> {
-    let mut keys = Vec::new();
-    let lx_cols = [0.0_f32, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
-    let rx_start = 11.5_f32;
-    let rx_cols = [
-        rx_start,
-        rx_start + 1.0,
-        rx_start + 2.0,
-        rx_start + 3.0,
-        rx_start + 4.0,
-        rx_start + 5.0,
-        rx_start + 6.0,
-    ];
-    let lw = [1.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
-    let rw = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5];
-
+    let left_columns = [0.0, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
     let l_rows: &[&[&str]] = &[
         &[
             "Equal", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Escape",
@@ -2164,85 +2139,68 @@ fn build_ergodox() -> Vec<KeyGeom> {
         ],
     ];
 
-    // Canonical QMK LAYOUT_ergodox order:
-    // Keys 0..32: Left hand rows 0..4 (`matrix [c, r]`)
-    for (r, row) in l_rows.iter().enumerate() {
-        for (c, &code) in row.iter().enumerate() {
-            let (y, h) = if r == 3 && c == 6 {
-                (2.75, 1.5)
-            } else {
-                let h = if r == 1 && c == 6 { 1.5 } else { 1.0 };
-                (r as f32 + ergodox_col_y(c), h)
-            };
-            keys.push(KeyGeom::new(
-                lx_cols[c],
-                y,
-                lw[c],
-                h,
-                code,
-                spec_to_qmk(code),
-                c as u8,
-                r as u8,
-            ));
-        }
-    }
-
-    // Keys 32..38: Left thumb cluster (`matrix` per ergodox_ez/info.json, rotated +22°)
-    let (lrx, lry) = (6.5, 5.4);
-    let lt = [
-        (6.5, 4.6, 1.0, 1.0, "ControlLeft", "KC_LCTL", 5_u8, 5_u8),
-        (7.5, 4.6, 1.0, 1.0, "AltLeft", "KC_LALT", 6, 5),
-        (7.5, 5.6, 1.0, 1.0, "Home", "KC_HOME", 4, 5),
-        (5.5, 5.6, 1.0, 2.0, "Space", "KC_SPC", 3, 5),
-        (6.5, 5.6, 1.0, 2.0, "Backspace", "KC_BSPC", 2, 5),
-        (7.5, 6.6, 1.0, 1.0, "End", "KC_END", 1, 5),
+    // Thumb positions and matrix rows in canonical QMK LAYOUT_ergodox order.
+    // The thumb column is 5 on each half.
+    let left_thumbs = [
+        (6.5, 4.6, 1.0, "ControlLeft", 5),
+        (7.5, 4.6, 1.0, "AltLeft", 6),
+        (7.5, 5.6, 1.0, "Home", 4),
+        (5.5, 5.6, 2.0, "Space", 3),
+        (6.5, 5.6, 2.0, "Backspace", 2),
+        (7.5, 6.6, 1.0, "End", 1),
     ];
-    for (x, y, w, h, code, qmk, mr, mc) in lt {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, mr, mc).rotated(22.0, lrx, lry));
-    }
-
-    // Keys 38..70: Right hand rows 0..4 (`matrix [7 + col_idx, r]`)
-    for (r, row) in r_rows.iter().enumerate() {
-        for (c, &code) in row.iter().enumerate() {
-            let col_idx = if r == 4 {
-                c + 2
-            } else if r == 2 {
-                c + 1
-            } else {
-                c
-            };
-            let mirror_c = 6 - col_idx;
-            let (y, h) = if r == 3 && col_idx == 0 {
-                (2.75, 1.5)
-            } else {
-                let h = if r == 1 && col_idx == 0 { 1.5 } else { 1.0 };
-                (r as f32 + ergodox_col_y(mirror_c), h)
-            };
-            keys.push(KeyGeom::new(
-                rx_cols[col_idx],
-                y,
-                rw[col_idx],
-                h,
-                code,
-                spec_to_qmk(code),
-                (7 + col_idx) as u8,
-                r as u8,
-            ));
-        }
-    }
-
-    // Keys 70..76: Right thumb cluster (`matrix` per ergodox_ez/info.json, rotated -22°)
-    let (rrx, rry) = (12.5, 5.4);
-    let rt = [
-        (10.5, 4.6, 1.0, 1.0, "AltRight", "KC_RALT", 7_u8, 5_u8),
-        (11.5, 4.6, 1.0, 1.0, "ControlRight", "KC_RCTL", 8, 5),
-        (10.5, 5.6, 1.0, 1.0, "PageUp", "KC_PGUP", 9, 5),
-        (10.5, 6.6, 1.0, 1.0, "PageDown", "KC_PGDN", 12, 5),
-        (11.5, 5.6, 1.0, 2.0, "Enter", "KC_ENT", 11, 5),
-        (12.5, 5.6, 1.0, 2.0, "Delete", "KC_DEL", 10, 5),
+    let right_thumbs = [
+        (10.5, 4.6, 1.0, "AltRight", 7),
+        (11.5, 4.6, 1.0, "ControlRight", 8),
+        (10.5, 5.6, 1.0, "PageUp", 9),
+        (10.5, 6.6, 1.0, "PageDown", 12),
+        (11.5, 5.6, 2.0, "Enter", 11),
+        (12.5, 5.6, 2.0, "Delete", 10),
     ];
-    for (x, y, w, h, code, qmk, mr, mc) in rt {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, mr, mc).rotated(-22.0, rrx, rry));
+
+    let mut keys = Vec::new();
+    let halves = [
+        (l_rows, [0; 5], left_thumbs),
+        (r_rows, [0, 0, 1, 0, 2], right_thumbs),
+    ];
+    // QMK takes the left rows and thumbs before the right rows and thumbs.
+    for (half, (rows, first_columns, thumbs)) in halves.into_iter().enumerate() {
+        let right = half == 1;
+        for (row_index, (row, first_col)) in rows.iter().zip(first_columns).enumerate() {
+            for (offset, &code) in row.iter().enumerate() {
+                let col = offset + first_col;
+                let from_outer_edge = if right { 6 - col } else { col };
+                let x = if right {
+                    11.5 + col as f32
+                } else {
+                    left_columns[col]
+                };
+                let width = if from_outer_edge == 0 { 1.5 } else { 1.0 };
+                let baseline = row_index as f32 + ergodox_col_y(from_outer_edge);
+                let (y, height) = match (row_index, from_outer_edge) {
+                    (1, 6) => (baseline, 1.5),
+                    (3, 6) => (2.75, 1.5),
+                    _ => (baseline, 1.0),
+                };
+                let matrix = [(half * 7 + col) as u8, row_index as u8];
+                keys.push(KeyGeom::new(
+                    x,
+                    y,
+                    width,
+                    height,
+                    code,
+                    spec_to_qmk(code),
+                    matrix,
+                ));
+            }
+        }
+        let (rotation, rx) = if right { (-22.0, 12.5) } else { (22.0, 6.5) };
+        for (x, y, height, code, matrix_row) in thumbs {
+            keys.push(
+                KeyGeom::new(x, y, 1.0, height, code, spec_to_qmk(code), [matrix_row, 5])
+                    .rotated(rotation, rx, 5.4),
+            );
+        }
     }
     keys
 }
@@ -2262,7 +2220,7 @@ fn build_voyager() -> Vec<KeyGeom> {
         &["KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight"],
     ];
     let right_x = 9.0;
-    push_split_col_rows(&mut keys, 6, 4, right_x, 0.0, col_stagger_6, l_rows, r_rows);
+    push_split_col_rows(&mut keys, [right_x, 0.0], col_stagger_6, l_rows, r_rows);
     let thumbs = [
         (5.05, 4.35, 1.0, 1.25, 10.0, "Space", "KC_SPC", 4, 4),
         (6.18, 4.55, 1.0, 1.25, 20.0, "Tab", "KC_TAB", 4, 5),
@@ -2290,7 +2248,11 @@ fn build_voyager() -> Vec<KeyGeom> {
         ),
     ];
     for (x, y, w, h, rot, code, qmk, r, c) in thumbs {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, r, c).rotated(rot, x + w * 0.5, y + h * 0.5));
+        keys.push(KeyGeom::new(x, y, w, h, code, qmk, [r, c]).rotated(
+            rot,
+            x + w * 0.5,
+            y + h * 0.5,
+        ));
     }
     keys
 }
@@ -2340,10 +2302,9 @@ fn build_moonlander() -> Vec<KeyGeom> {
             "Quote",
         ],
     ];
-    for r in 0..3 {
-        for c in 0..7 {
+    for (r, (left, right)) in l_rows.iter().zip(r_rows).enumerate() {
+        for (c, &lc) in left.iter().enumerate() {
             let y = r as f32 + ergodox_col_y(c);
-            let lc = l_rows[r][c];
             keys.push(KeyGeom::new(
                 c as f32,
                 y,
@@ -2351,13 +2312,11 @@ fn build_moonlander() -> Vec<KeyGeom> {
                 1.0,
                 lc,
                 spec_to_qmk(lc),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
-        for c in 0..7 {
+        for (c, &rc) in right.iter().enumerate() {
             let y = r as f32 + ergodox_col_y(6 - c);
-            let rc = r_rows[r][c];
             keys.push(KeyGeom::new(
                 right_x + c as f32,
                 y,
@@ -2365,8 +2324,7 @@ fn build_moonlander() -> Vec<KeyGeom> {
                 1.0,
                 rc,
                 spec_to_qmk(rc),
-                (r + 6) as u8,
-                c as u8,
+                [(r + 6) as u8, c as u8],
             ));
         }
     }
@@ -2380,8 +2338,7 @@ fn build_moonlander() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            3,
-            c as u8,
+            [3, c as u8],
         ));
     }
     for (c, &code) in r3.iter().enumerate() {
@@ -2392,8 +2349,7 @@ fn build_moonlander() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            9,
-            c as u8,
+            [9, c as u8],
         ));
     }
     let l4 = [
@@ -2418,8 +2374,7 @@ fn build_moonlander() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            4,
-            c as u8,
+            [4, c as u8],
         ));
     }
     for (c, &code) in r4.iter().enumerate() {
@@ -2430,8 +2385,7 @@ fn build_moonlander() -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            10,
-            c as u8,
+            [10, c as u8],
         ));
     }
     // 4-key thumb piano per half (3 angled thumb keys + 1 inner red key)
@@ -2456,14 +2410,14 @@ fn build_moonlander() -> Vec<KeyGeom> {
         ),
     ];
     for (i, (x, y, w, h, rot, code, qmk)) in lt.into_iter().enumerate() {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, 5, i as u8).rotated(
+        keys.push(KeyGeom::new(x, y, w, h, code, qmk, [5, i as u8]).rotated(
             rot,
             x + w * 0.5,
             y + h * 0.5,
         ));
     }
     for (i, (x, y, w, h, rot, code, qmk)) in rt.into_iter().enumerate() {
-        keys.push(KeyGeom::new(x, y, w, h, code, qmk, 11, i as u8).rotated(
+        keys.push(KeyGeom::new(x, y, w, h, code, qmk, [11, i as u8]).rotated(
             rot,
             x + w * 0.5,
             y + h * 0.5,
@@ -2502,14 +2456,14 @@ fn add_6_key_thumb_wells(
         (rx_r - 0.85, ry - 0.1, 1.0, 1.5, "Enter", "KC_ENT"),
     ];
     for (i, (x, y, w, h, code, qmk)) in lt.into_iter().enumerate() {
-        out.push(KeyGeom::new(x, y, w, h, code, qmk, row_l, i as u8).rotated(18.0, rx_l, ry + 0.3));
+        out.push(
+            KeyGeom::new(x, y, w, h, code, qmk, [row_l, i as u8]).rotated(18.0, rx_l, ry + 0.3),
+        );
     }
     for (i, (x, y, w, h, code, qmk)) in rt.into_iter().enumerate() {
-        out.push(KeyGeom::new(x, y, w, h, code, qmk, row_r, i as u8).rotated(
-            -18.0,
-            rx_r,
-            ry + 0.3,
-        ));
+        out.push(
+            KeyGeom::new(x, y, w, h, code, qmk, [row_r, i as u8]).rotated(-18.0, rx_r, ry + 0.3),
+        );
     }
 }
 
@@ -2536,8 +2490,7 @@ fn build_ferris_sweep() -> Vec<KeyGeom> {
                 1.0,
                 code,
                 spec_to_qmk(code),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
         for c in 0..5 {
@@ -2549,8 +2502,7 @@ fn build_ferris_sweep() -> Vec<KeyGeom> {
                 1.0,
                 code,
                 spec_to_qmk(code),
-                (r + 4) as u8,
-                c as u8,
+                [(r + 4) as u8, c as u8],
             ));
         }
     }
@@ -2561,7 +2513,7 @@ fn build_ferris_sweep() -> Vec<KeyGeom> {
         (7.5, 3.75, "Enter", "KC_ENT", 7, 1),
     ];
     for (x, y, code, qmk, mr, mc) in thumbs {
-        keys.push(KeyGeom::new(x, y, 1.0, 1.0, code, qmk, mr, mc));
+        keys.push(KeyGeom::new(x, y, 1.0, 1.0, code, qmk, [mr, mc]));
     }
     keys
 }
@@ -2610,10 +2562,9 @@ fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
         (4, 6) => (l6_4, r6_4),
         _ => (l6_5, r6_5),
     };
-    for r in 0..main_rows {
-        for c in 0..cols {
+    for (r, (left, right)) in l_src.iter().zip(r_src).enumerate() {
+        for (c, &lc) in left.iter().enumerate() {
             let y = r as f32 + dactyl_stagger(c, cols);
-            let lc = l_src[r][c];
             keys.push(KeyGeom::new(
                 c as f32,
                 y,
@@ -2621,14 +2572,12 @@ fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
                 1.0,
                 lc,
                 spec_to_qmk(lc),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
-        for c in 0..cols {
+        for (c, &rc) in right.iter().enumerate() {
             let mirror = cols - 1 - c;
             let y = r as f32 + dactyl_stagger(mirror, cols);
-            let rc = r_src[r][c];
             keys.push(KeyGeom::new(
                 right_x + c as f32,
                 y,
@@ -2636,8 +2585,7 @@ fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
                 1.0,
                 rc,
                 spec_to_qmk(rc),
-                (r + main_rows + 2) as u8,
-                c as u8,
+                [(r + main_rows + 2) as u8, c as u8],
             ));
         }
     }
@@ -2656,8 +2604,7 @@ fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            main_rows as u8,
-            (1 + i) as u8,
+            [main_rows as u8, (1 + i) as u8],
         ));
     }
     for (i, (x, code)) in r_bot.into_iter().enumerate() {
@@ -2668,8 +2615,7 @@ fn build_dactyl(main_rows: usize, cols: usize) -> Vec<KeyGeom> {
             1.0,
             code,
             spec_to_qmk(code),
-            (main_rows * 2 + 2) as u8,
-            (2 + i) as u8,
+            [(main_rows * 2 + 2) as u8, (2 + i) as u8],
         ));
     }
     let rx_l = cols as f32 - 0.2;
@@ -2709,8 +2655,7 @@ fn build_kinesis_adv2() -> Vec<KeyGeom> {
             0.75,
             c,
             spec_to_qmk(c),
-            0,
-            i as u8,
+            [0, i as u8],
         ));
     }
     for (i, &c) in rf.iter().enumerate() {
@@ -2721,8 +2666,7 @@ fn build_kinesis_adv2() -> Vec<KeyGeom> {
             0.75,
             c,
             spec_to_qmk(c),
-            6,
-            i as u8,
+            [6, i as u8],
         ));
     }
     let l_rows: &[&[&str]] = &[
@@ -2737,7 +2681,7 @@ fn build_kinesis_adv2() -> Vec<KeyGeom> {
         &["KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote"],
         &["KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight"],
     ];
-    push_split_col_rows(&mut keys, 6, 4, right_x, 1.1, col_stagger_6, l_rows, r_rows);
+    push_split_col_rows(&mut keys, [right_x, 1.1], col_stagger_6, l_rows, r_rows);
     let l_bot = ["Backquote", "IntlBackslash", "ArrowLeft", "ArrowRight"];
     let r_bot = ["ArrowUp", "ArrowDown", "BracketLeft", "BracketRight"];
     for (i, &c) in l_bot.iter().enumerate() {
@@ -2748,8 +2692,7 @@ fn build_kinesis_adv2() -> Vec<KeyGeom> {
             1.0,
             c,
             spec_to_qmk(c),
-            5,
-            (1 + i) as u8,
+            [5, (1 + i) as u8],
         ));
     }
     for (i, &c) in r_bot.iter().enumerate() {
@@ -2760,11 +2703,28 @@ fn build_kinesis_adv2() -> Vec<KeyGeom> {
             1.0,
             c,
             spec_to_qmk(c),
-            11,
-            (1 + i) as u8,
+            [11, (1 + i) as u8],
         ));
     }
-    add_6_key_thumb_wells(&mut keys, 6.6, 6.55, right_x - 1.6, 5, 12);
+    // The thumb clusters have three 1u switches in a column beside two
+    // taller switches. Keep the kint36 LAYOUT order here.
+    let thumb_switches = [
+        (5.25, 6.0, 1.0, "ControlLeft"),
+        (6.25, 6.0, 1.0, "AltLeft"),
+        (12.6, 6.0, 1.0, "SuperRight"),
+        (13.6, 6.0, 1.0, "ControlRight"),
+        (6.25, 7.0, 1.0, "Home"),
+        (12.6, 7.0, 1.0, "PageUp"),
+        (4.25, 7.0, 2.0, "Backspace"),
+        (5.25, 7.0, 2.0, "Delete"),
+        (6.25, 8.0, 1.0, "End"),
+        (12.6, 8.0, 1.0, "PageDown"),
+        (13.6, 7.0, 2.0, "Enter"),
+        (14.6, 7.0, 2.0, "Space"),
+    ];
+    for (x, y, h, code) in thumb_switches {
+        keys.push(KeyGeom::new(x, y, 1.0, h, code, spec_to_qmk(code), [0, 0]));
+    }
     keys
 }
 
@@ -2801,9 +2761,8 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
             "Quote",
         ],
     ];
-    for r in 0..3 {
-        for c in 0..7 {
-            let lc = l_rows[r][c];
+    for (r, (left, right)) in l_rows.iter().zip(r_rows).enumerate() {
+        for (c, &lc) in left.iter().enumerate() {
             keys.push(KeyGeom::new(
                 c as f32,
                 r as f32 + ergodox_col_y(c),
@@ -2811,12 +2770,10 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
                 1.0,
                 lc,
                 spec_to_qmk(lc),
-                r as u8,
-                c as u8,
+                [r as u8, c as u8],
             ));
         }
-        for c in 0..7 {
-            let rc = r_rows[r][c];
+        for (c, &rc) in right.iter().enumerate() {
             keys.push(KeyGeom::new(
                 right_x + c as f32,
                 r as f32 + ergodox_col_y(6 - c),
@@ -2824,8 +2781,7 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
                 1.0,
                 rc,
                 spec_to_qmk(rc),
-                (r + 6) as u8,
-                c as u8,
+                [(r + 6) as u8, c as u8],
             ));
         }
     }
@@ -2839,8 +2795,7 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
             1.0,
             lc,
             spec_to_qmk(lc),
-            3,
-            c as u8,
+            [3, c as u8],
         ));
     }
     for (c, &rc) in r3.iter().enumerate() {
@@ -2851,8 +2806,7 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
             1.0,
             rc,
             spec_to_qmk(rc),
-            9,
-            (c + 1) as u8,
+            [9, (c + 1) as u8],
         ));
     }
     let l4 = [
@@ -2877,8 +2831,7 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
             1.0,
             lc,
             spec_to_qmk(lc),
-            4,
-            c as u8,
+            [4, c as u8],
         ));
     }
     for (c, &rc) in r4.iter().enumerate() {
@@ -2889,8 +2842,7 @@ fn build_kinesis_360() -> Vec<KeyGeom> {
             1.0,
             rc,
             spec_to_qmk(rc),
-            10,
-            (c + 2) as u8,
+            [10, (c + 2) as u8],
         ));
     }
     add_6_key_thumb_wells(&mut keys, 7.4, 5.85, right_x - 0.4, 5, 11);
@@ -2953,6 +2905,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_verified_boards_supply_unique_firmware_addresses() {
+        use std::collections::BTreeSet;
+        for id in ALL_BOARDS {
+            let board = id.build();
+            let addresses: BTreeSet<_> = board.keys.iter().filter_map(|key| key.matrix).collect();
+            let expected = if id.has_verified_matrix() {
+                board.keys.len()
+            } else {
+                0
+            };
+            assert_eq!(addresses.len(), expected, "{id:?}");
+        }
+        let lily = BoardId::Lily58.build();
+        for (index, address) in [
+            (6, [5, 5]),
+            (42, [4, 5]),
+            (43, [9, 5]),
+            (50, [4, 1]),
+            (57, [9, 1]),
+        ] {
+            assert_eq!(lily.keys[index].matrix, Some(address));
+        }
+        assert_eq!(BoardId::Corne36.build().keys[0].matrix, Some([0, 1]));
+        assert_eq!(BoardId::Planck4x12.build().keys[39].matrix, Some([7, 3]));
+    }
+
+    #[test]
+    fn unrelated_numbers_and_conflicting_key_counts_are_not_board_hints() {
+        for hint in [
+            "totem",
+            "totem-corne",
+            "cantor",
+            "profile_360_122_75_65_60",
+            "sofleish",
+        ] {
+            assert_eq!(BoardId::guess_from_hint(hint, None), None, "{hint}");
+        }
+        assert_eq!(BoardId::guess_from_hint("Totem", Some(38)), None);
+        assert_eq!(BoardId::guess_from_hint("corne", Some(34)), None);
+        assert_eq!(BoardId::guess_from_hint("sofle", Some(58)), None);
     }
 
     #[test]

@@ -5,7 +5,9 @@ use super::{
     layouts::LayoutId,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod layer_edits;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) enum Dialect {
@@ -1817,9 +1819,10 @@ impl SpaceCadetKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) enum Binding {
     Key(String),
+    #[default]
     Trans,
     None,
     MomentaryLayer(u8),
@@ -1859,12 +1862,6 @@ pub(in crate::tools::hardware::keys) enum Binding {
         zmk: String,
         label: String,
     },
-}
-
-impl Default for Binding {
-    fn default() -> Self {
-        Self::Trans
-    }
 }
 
 impl Binding {
@@ -2272,6 +2269,45 @@ pub(in crate::tools::hardware::keys) struct KeyMatch {
     pub hit_count: usize,
 }
 
+impl KeyMatch {
+    fn from_code(
+        code: Option<&str>,
+        down: &BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> Self {
+        Self {
+            tap_held: code.is_some_and(|c| down.contains(c)),
+            hold_held: false,
+            hit_count: code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
+        }
+    }
+
+    /// Combo outputs and physical bindings require the same modifiers for a match.
+    fn from_output(
+        binding: &Binding,
+        down: &BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> Self {
+        let mut state = Self::from_code(binding.os_code(), down, hits);
+        let needs_shift = match binding {
+            Binding::Key(k) => is_shifted_qmk_key(k),
+            Binding::SpaceCadet(sc) => !matches!(sc, SpaceCadetKind::Sent),
+            Binding::Modified { modifier, .. } => {
+                let mods = mod_os_codes(modifier);
+                let active = mods.iter().all(|m| down.contains(*m));
+                state.hold_held = active && !mods.is_empty() && !state.tap_held;
+                state.tap_held &= active;
+                false
+            }
+            _ => false,
+        };
+        if needs_shift {
+            state.tap_held &= down.contains("ShiftLeft") || down.contains("ShiftRight");
+        }
+        state
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) struct KeymapDoc {
     pub name: String,
@@ -2291,6 +2327,22 @@ pub(in crate::tools::hardware::keys) struct KeymapDoc {
     #[serde(default)]
     pub macros: Vec<MacroDef>,
     pub preferred_dialect: Dialect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vial: Option<super::vial::VialSource>,
+}
+
+impl Combo {
+    pub fn visible_on(&self, layer: usize) -> bool {
+        self.keys.len() >= 2 && (self.layers.is_empty() || self.layers.contains(&(layer as u8)))
+    }
+
+    pub fn caption(&self, layout: LayoutId) -> String {
+        let (label, modifier) = self.output.short_labels(layout);
+        match modifier {
+            Some(prefix) => format!("{prefix}·{label}"),
+            None => label,
+        }
+    }
 }
 
 impl KeymapDoc {
@@ -2325,7 +2377,7 @@ impl KeymapDoc {
             let fn_bindings = board
                 .keys
                 .iter()
-                .map(|k| default_fn_binding(k))
+                .map(default_fn_binding)
                 .collect::<Vec<_>>();
             layers.push(Layer {
                 name: "Lower / Fn".into(),
@@ -2345,65 +2397,48 @@ impl KeymapDoc {
             tap_dances: Vec::new(),
             macros: Vec::new(),
             preferred_dialect: Dialect::Qmk,
+            vial: None,
         }
     }
 
-    pub fn resize_layers_to_board(&mut self) {
-        let count = self.board.keys.len();
-        let enc_count = self.board.encoder_indices().len();
-        for layer in &mut self.layers {
-            if layer.bindings.len() < count {
-                layer.bindings.resize(count, Binding::Trans);
-            } else if layer.bindings.len() > count {
-                layer.bindings.truncate(count);
-            }
-            if layer.encoders.len() < enc_count {
-                layer.encoders.resize(enc_count, EncoderBinding::default());
-            } else if layer.encoders.len() > enc_count {
-                layer.encoders.truncate(enc_count);
-            }
-        }
-        for combo in &mut self.combos {
-            combo.keys.retain(|&idx| idx < count);
-        }
-        if self.layers.is_empty() {
-            *self = Self::default_for(self.board.clone());
-        }
-    }
-
-    pub fn resolve_effective_layer(
+    /// Returns active layers in lookup order, with highest-priority layers first.
+    pub fn resolve_active_layers(
         &self,
         base_layer: usize,
-        held_layers: &std::collections::BTreeSet<u8>,
-        toggled_layers: &std::collections::BTreeSet<u8>,
-    ) -> (usize, Option<String>) {
-        let mut active = std::collections::BTreeSet::new();
-        active.insert(base_layer as u8);
-        active.extend(held_layers.iter().copied());
-        active.extend(toggled_layers.iter().copied());
-        let mut via: Option<String> = None;
-        for cond in &self.conditional_layers {
-            if !cond.if_layers.is_empty()
+        held_layers: &BTreeSet<u8>,
+        toggled_layers: &BTreeSet<u8>,
+    ) -> (Vec<usize>, Option<String>) {
+        let valid = |layer: &u8| usize::from(*layer) < self.layers.len();
+        let mut active = held_layers
+            .union(toggled_layers)
+            .copied()
+            .chain(u8::try_from(base_layer))
+            .filter(valid)
+            .collect::<BTreeSet<_>>();
+        let mut rule = None::<&ConditionalLayer>;
+        while let Some(cond) = self.conditional_layers.iter().find(|cond| {
+            valid(&cond.then_layer)
+                && !active.contains(&cond.then_layer)
+                && !cond.if_layers.is_empty()
                 && cond.if_layers.iter().all(|l| active.contains(l))
-                && (cond.then_layer as usize) < self.layers.len()
-            {
-                active.insert(cond.then_layer);
-                let parts = cond
-                    .if_layers
-                    .iter()
-                    .map(|l| format!("L{l}"))
-                    .collect::<Vec<_>>()
-                    .join("+");
-                via = Some(format!("{parts} → L{}", cond.then_layer));
+        }) {
+            active.insert(cond.then_layer);
+            if rule.is_none_or(|previous| cond.then_layer > previous.then_layer) {
+                rule = Some(cond);
             }
         }
-        let highest = active
-            .into_iter()
-            .map(usize::from)
-            .filter(|&l| l < self.layers.len())
-            .max()
-            .unwrap_or(0);
-        (highest, via)
+        // The default layer remains available as the final transparent fallback.
+        active.insert(0);
+        let via = rule.map(|cond| {
+            let parts = cond
+                .if_layers
+                .iter()
+                .map(|l| format!("L{l}"))
+                .collect::<Vec<_>>()
+                .join("+");
+            format!("{parts} → L{}", cond.then_layer)
+        });
+        (active.into_iter().rev().map(usize::from).collect(), via)
     }
 
     pub fn binding_at(&self, layer: usize, index: usize) -> &Binding {
@@ -2413,167 +2448,126 @@ impl KeymapDoc {
             .unwrap_or(&Binding::Trans)
     }
 
-    pub fn effective_binding(&self, layer: usize, index: usize) -> &Binding {
-        let b = self.binding_at(layer, index);
-        if matches!(b, Binding::Trans) && layer > 0 {
-            return self.binding_at(0, index);
-        }
-        b
+    pub fn effective_binding_on_layers(&self, layers: &[usize], index: usize) -> &Binding {
+        layers
+            .iter()
+            .map(|&layer| self.binding_at(layer, index))
+            .find(|binding| !matches!(binding, Binding::Trans))
+            .unwrap_or(&Binding::Trans)
     }
 
     /// Resolves the physical OS key code for testing a key at `(layer, index)`.
     /// Explicit custom assignment overrides keymap binding; `KC_TRNS` falls through to Layer 0.
+    #[cfg(test)]
     pub fn effective_os_code(&self, layer: usize, index: usize) -> Option<String> {
-        if let Some(code) = self
-            .custom_assigns
+        self.effective_os_code_on_layers(&[layer, 0], index)
+            .map(str::to_owned)
+    }
+
+    pub fn effective_os_code_on_layers(&self, layers: &[usize], index: usize) -> Option<&str> {
+        self.custom_os_code(index)
+            .or_else(|| self.effective_binding_on_layers(layers, index).os_code())
+    }
+
+    fn custom_os_code(&self, index: usize) -> Option<&str> {
+        self.custom_assigns
             .get(&index)
-            .and_then(|c| c.code.as_ref())
-            && !code.trim().is_empty()
-        {
-            return Some(code.clone());
-        }
-        self.effective_binding(layer, index)
-            .os_code()
-            .map(ToOwned::to_owned)
+            .and_then(|assignment| assignment.code.as_deref())
+            .filter(|code| !code.trim().is_empty())
     }
 
     /// Evaluates tap, hold, and chord highlights for key `index` given held/hit OS keys.
+    #[cfg(test)]
     pub fn match_state(
         &self,
         layer: usize,
         index: usize,
-        down: &std::collections::BTreeSet<String>,
+        down: &BTreeSet<String>,
         hits: &BTreeMap<String, usize>,
     ) -> KeyMatch {
-        if let Some(code) = self
-            .custom_assigns
-            .get(&index)
-            .and_then(|c| c.code.as_ref())
-            && !code.trim().is_empty()
-        {
-            return KeyMatch {
-                tap_held: down.contains(code),
-                hold_held: false,
-                hit_count: hits.get(code).copied().unwrap_or(0),
-            };
-        }
-        let shift_held = down.contains("ShiftLeft") || down.contains("ShiftRight");
-        match self.effective_binding(layer, index) {
-            Binding::SpaceCadet(sc) => {
-                let tap_code = sc.tap_os_code();
-                let hold_codes = mod_os_codes(sc.hold_mod());
-                let needs_shift = !matches!(sc, SpaceCadetKind::Sent);
-                let tap_held = down.contains(tap_code) && (!needs_shift || shift_held);
-                let hold_held =
-                    !hold_codes.is_empty() && hold_codes.iter().all(|m| down.contains(*m));
-                let tap_hits = hits.get(tap_code).copied().unwrap_or(0);
-                let hold_hits: usize = hold_codes
-                    .iter()
-                    .map(|m| hits.get(*m).copied().unwrap_or(0))
-                    .sum();
-                KeyMatch {
-                    tap_held,
-                    hold_held,
-                    hit_count: tap_hits + hold_hits,
-                }
-            }
-            Binding::ModTap { modifier, tap, .. } => {
-                let tap_code = qmk_to_spec(tap)
-                    .map(|s| s.os_code)
-                    .filter(|s| !s.is_empty());
-                let hold_codes = mod_os_codes(modifier);
-                let tap_held = tap_code.is_some_and(|c| down.contains(c));
-                let hold_held =
-                    !hold_codes.is_empty() && hold_codes.iter().all(|m| down.contains(*m));
-                let tap_hits = tap_code.and_then(|c| hits.get(c).copied()).unwrap_or(0);
-                let hold_hits: usize = hold_codes
-                    .iter()
-                    .map(|m| hits.get(*m).copied().unwrap_or(0))
-                    .sum();
-                KeyMatch {
-                    tap_held,
-                    hold_held,
-                    hit_count: tap_hits + hold_hits,
-                }
-            }
-            Binding::Modified { modifier, key } => {
-                let base_code = qmk_to_spec(key)
-                    .map(|s| s.os_code)
-                    .filter(|s| !s.is_empty());
-                let mod_codes = mod_os_codes(modifier);
-                let base_held = base_code.is_some_and(|c| down.contains(c));
-                let mods_held =
-                    !mod_codes.is_empty() && mod_codes.iter().all(|m| down.contains(*m));
-                KeyMatch {
-                    tap_held: base_held && (mods_held || mod_codes.is_empty()),
-                    hold_held: mods_held && !base_held,
-                    hit_count: base_code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
-                }
-            }
-            Binding::Key(k) => {
-                let Some(code) = Binding::Key(k.clone()).os_code() else {
-                    return KeyMatch::default();
-                };
-                let shifted = is_shifted_qmk_key(k);
-                KeyMatch {
-                    tap_held: down.contains(code) && (!shifted || shift_held),
-                    hold_held: false,
-                    hit_count: hits.get(code).copied().unwrap_or(0),
-                }
-            }
-            b => {
-                let Some(code) = b.os_code() else {
-                    return KeyMatch::default();
-                };
-                KeyMatch {
-                    tap_held: down.contains(code),
-                    hold_held: false,
-                    hit_count: hits.get(code).copied().unwrap_or(0),
-                }
-            }
-        }
+        self.match_state_on_layers(&[layer, 0], index, down, hits)
     }
 
+    pub fn match_state_on_layers(
+        &self,
+        layers: &[usize],
+        index: usize,
+        down: &BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> KeyMatch {
+        if let Some(code) = self.custom_os_code(index) {
+            return KeyMatch::from_code(Some(code), down, hits);
+        }
+        let binding = self.effective_binding_on_layers(layers, index);
+        let mut state = KeyMatch::from_output(binding, down, hits);
+        let hold = match binding {
+            Binding::SpaceCadet(sc) => sc.hold_mod(),
+            Binding::ModTap { modifier, .. } => modifier,
+            _ => return state,
+        };
+        let modifiers = mod_os_codes(hold);
+        state.hold_held = !modifiers.is_empty() && modifiers.iter().all(|m| down.contains(*m));
+        state.hit_count += modifiers.iter().filter_map(|m| hits.get(*m)).sum::<usize>();
+        state
+    }
+
+    #[cfg(test)]
     pub fn combo_active(
         &self,
         combo: &Combo,
         active_layer: usize,
-        down: &std::collections::BTreeSet<String>,
+        down: &BTreeSet<String>,
         hits: &BTreeMap<String, usize>,
     ) -> (bool, usize) {
+        self.combo_active_on_layers(combo, &[active_layer, 0], down, hits)
+    }
+
+    pub fn combo_active_on_layers(
+        &self,
+        combo: &Combo,
+        layers: &[usize],
+        down: &BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> (bool, usize) {
+        let active_layer = layers.first().copied().unwrap_or(0);
         if !combo.layers.is_empty() && !combo.layers.contains(&(active_layer as u8)) {
             return (false, 0);
         }
         let all_keys_held = !combo.keys.is_empty()
             && combo.keys.iter().all(|&ki| {
-                self.effective_os_code(active_layer, ki)
-                    .is_some_and(|c| down.contains(&c))
+                self.effective_os_code_on_layers(layers, ki)
+                    .is_some_and(|c| down.contains(c))
             });
-        let (out_held, out_hits) = match &combo.output {
-            Binding::Modified { modifier, key } => {
-                let base = qmk_to_spec(key)
-                    .map(|s| s.os_code)
-                    .filter(|s| !s.is_empty());
-                let mods = mod_os_codes(modifier);
-                let held = base.is_some_and(|c| down.contains(c))
-                    && mods.iter().all(|m| down.contains(*m));
-                let h = base.and_then(|c| hits.get(c).copied()).unwrap_or(0);
-                (held, h)
-            }
-            _ => {
-                let code = combo.output.os_code();
-                (
-                    code.is_some_and(|c| down.contains(c)),
-                    code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
-                )
-            }
-        };
-        (all_keys_held || out_held, out_hits)
+        let output = KeyMatch::from_output(&combo.output, down, hits);
+        (all_keys_held || output.tap_held, output.hit_count)
+    }
+
+    pub fn layer_heading(&self, index: usize) -> String {
+        let title = format!("Layer {index}: {}", self.layers[index].name);
+        if let Some(rule) = self
+            .conditional_layers
+            .iter()
+            .find(|rule| rule.then_layer as usize == index)
+        {
+            let inputs = rule.if_layers.iter().map(u8::to_string).collect::<Vec<_>>();
+            format!("{title}  [tri: {}]", inputs.join("+"))
+        } else {
+            title
+        }
     }
 
     pub fn three_legends(&self, layer: usize, index: usize, os_layout: LayoutId) -> KeyLegends {
-        let b = self.binding_at(layer, index);
-        let eff = self.effective_binding(layer, index);
+        self.three_legends_on_layers(&[layer, 0], index, os_layout)
+    }
+
+    pub fn three_legends_on_layers(
+        &self,
+        layers: &[usize],
+        index: usize,
+        os_layout: LayoutId,
+    ) -> KeyLegends {
+        let layer = layers.first().copied().unwrap_or(0);
+        let eff = self.effective_binding_on_layers(layers, index);
         let top_right = match eff {
             Binding::GraveEsc => Some("`~".into()),
             Binding::TapDance(td_name) => self
@@ -2602,32 +2596,10 @@ impl KeymapDoc {
             _ => None,
         };
 
-        if matches!(b, Binding::Trans) && layer > 0 {
-            let base = self.binding_at(0, index);
-            if !matches!(base, Binding::Trans) {
-                let (p, sub) = base.short_labels(os_layout);
-                if let Some(custom) = self
-                    .custom_assigns
-                    .get(&index)
-                    .and_then(|c| c.label.as_ref())
-                    && !custom.is_empty()
-                {
-                    return KeyLegends {
-                        primary: custom.clone(),
-                        hold: Some("▽".into()),
-                        top_right,
-                    };
-                }
-                return KeyLegends {
-                    primary: p,
-                    hold: sub.or_else(|| Some("▽".into())),
-                    top_right,
-                };
-            }
-        }
-
-        let (primary, mut hold) = b.short_labels(os_layout);
-        if let Binding::TapDance(td_name) = b
+        let falls_through = matches!(self.binding_at(layer, index), Binding::Trans)
+            && !matches!(eff, Binding::Trans);
+        let (mut primary, mut hold) = eff.short_labels(os_layout);
+        if let Binding::TapDance(td_name) = eff
             && let Some(def) = self
                 .tap_dances
                 .iter()
@@ -2642,11 +2614,13 @@ impl KeymapDoc {
             .and_then(|c| c.label.as_ref())
             && !custom.is_empty()
         {
-            return KeyLegends {
-                primary: custom.clone(),
-                hold,
-                top_right,
-            };
+            primary.clone_from(custom);
+            if falls_through {
+                hold = None;
+            }
+        }
+        if falls_through && hold.is_none() {
+            hold = Some("▽".into());
         }
         KeyLegends {
             primary,
@@ -2723,8 +2697,8 @@ fn default_fn_binding(k: &KeyGeom) -> Binding {
     }
 }
 
-#[derive(Clone, PartialEq)]
 struct Snapshot {
+    name: String,
     layers: Vec<Layer>,
     custom_assigns: BTreeMap<usize, CustomAssign>,
     combos: Vec<Combo>,
@@ -2738,6 +2712,7 @@ struct Snapshot {
 impl Snapshot {
     fn capture(doc: &KeymapDoc) -> Self {
         Self {
+            name: doc.name.clone(),
             layers: doc.layers.clone(),
             custom_assigns: doc.custom_assigns.clone(),
             combos: doc.combos.clone(),
@@ -2749,52 +2724,74 @@ impl Snapshot {
         }
     }
 
-    fn apply(self, doc: &mut KeymapDoc) {
-        doc.layers = self.layers;
-        doc.custom_assigns = self.custom_assigns;
-        doc.combos = self.combos;
-        doc.hold_taps = self.hold_taps;
-        doc.overrides = self.overrides;
-        doc.conditional_layers = self.conditional_layers;
-        doc.tap_dances = self.tap_dances;
-        doc.macros = self.macros;
+    fn swap_with(&mut self, doc: &mut KeymapDoc) {
+        use std::mem::swap;
+
+        swap(&mut doc.name, &mut self.name);
+        swap(&mut doc.layers, &mut self.layers);
+        swap(&mut doc.custom_assigns, &mut self.custom_assigns);
+        swap(&mut doc.combos, &mut self.combos);
+        swap(&mut doc.hold_taps, &mut self.hold_taps);
+        swap(&mut doc.overrides, &mut self.overrides);
+        swap(&mut doc.conditional_layers, &mut self.conditional_layers);
+        swap(&mut doc.tap_dances, &mut self.tap_dances);
+        swap(&mut doc.macros, &mut self.macros);
     }
 }
 
 #[derive(Default)]
 pub(in crate::tools::hardware::keys) struct History {
-    past: Vec<Snapshot>,
-    future: Vec<Snapshot>,
+    board: Option<BoardDef>,
+    past: Vec<(u64, Snapshot)>,
+    future: Vec<(u64, Snapshot)>,
+    revision: u64,
+    state_revision: u64,
 }
 
 impl History {
     pub fn push(&mut self, doc: &KeymapDoc) {
-        let snap = Snapshot::capture(doc);
-        if self.past.last() == Some(&snap) {
-            return;
+        self.push_snapshot(&doc.board, Snapshot::capture(doc));
+    }
+
+    fn push_snapshot(&mut self, board: &BoardDef, snapshot: Snapshot) {
+        if self.board.as_ref() != Some(board) {
+            self.past.clear();
+            self.board = Some(board.clone());
         }
-        self.past.push(snap);
+        self.past.push((self.state_revision, snapshot));
         if self.past.len() > 64 {
             self.past.remove(0);
         }
         self.future.clear();
+        self.revision += 1;
+        self.state_revision = self.revision;
     }
 
     pub fn undo(&mut self, doc: &mut KeymapDoc) -> bool {
-        let Some(prev) = self.past.pop() else {
+        if self.board.as_ref() != Some(&doc.board) {
+            return false;
+        }
+        let Some((revision, mut prev)) = self.past.pop() else {
             return false;
         };
-        self.future.push(Snapshot::capture(doc));
-        prev.apply(doc);
+        prev.swap_with(doc);
+        self.future.push((self.state_revision, prev));
+        self.revision += 1;
+        self.state_revision = revision;
         true
     }
 
     pub fn redo(&mut self, doc: &mut KeymapDoc) -> bool {
-        let Some(next) = self.future.pop() else {
+        if self.board.as_ref() != Some(&doc.board) {
+            return false;
+        }
+        let Some((revision, mut next)) = self.future.pop() else {
             return false;
         };
-        self.past.push(Snapshot::capture(doc));
-        next.apply(doc);
+        next.swap_with(doc);
+        self.past.push((self.state_revision, next));
+        self.revision += 1;
+        self.state_revision = revision;
         true
     }
 
@@ -2807,15 +2804,26 @@ impl History {
     }
 
     pub fn clear(&mut self) {
+        self.board = None;
         self.past.clear();
         self.future.clear();
+        self.revision += 1;
+        self.state_revision = self.revision;
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn state_revision(&self) -> u64 {
+        self.state_revision
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::hardware::keys::boards::ALL_BOARDS;
+    use crate::tools::hardware::keys::boards::{ALL_BOARDS, BoardId};
 
     #[test]
     fn every_board_default_key_resolves_in_catalog() {
@@ -2846,7 +2854,7 @@ mod tests {
 
     #[test]
     fn history_undo_redo_and_layer_fallthrough_work() {
-        let board = super::super::boards::BoardId::Corne42.build();
+        let board = BoardId::Corne42.build();
         let mut doc = KeymapDoc::default_for(board);
         let mut hist = History::default();
         assert_eq!(doc.effective_os_code(1, 0).as_deref(), Some("Tab"));
@@ -2870,5 +2878,90 @@ mod tests {
         assert_eq!(doc.effective_os_code(0, 0).as_deref(), Some("Tab"));
         assert!(hist.redo(&mut doc));
         assert_eq!(doc.effective_os_code(0, 0).as_deref(), Some("F13"));
+    }
+
+    #[test]
+    fn history_tracks_state_identity_and_refuses_snapshots_from_another_board() {
+        let mut doc = KeymapDoc::default_for(BoardId::FerrisSweep.build());
+        let mut history = History::default();
+        let initial = history.state_revision();
+        let initial_name = doc.name.clone();
+        history.push(&doc);
+        doc.name = "Renamed".into();
+        let edited = history.state_revision();
+        assert_ne!(initial, edited);
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.name, initial_name);
+        assert_eq!(history.state_revision(), initial);
+        assert!(history.revision() > edited);
+        assert!(history.redo(&mut doc));
+        assert_eq!(history.state_revision(), edited);
+        assert_eq!(doc.name, "Renamed");
+
+        let mut larger = KeymapDoc::default_for(BoardId::Ansi104.build());
+        let revision = history.revision();
+        assert!(!history.undo(&mut larger));
+        assert_eq!(history.revision(), revision);
+        assert_eq!(larger.layers[0].bindings.len(), larger.board.keys.len());
+        assert!(history.undo(&mut doc));
+        assert!(!history.redo(&mut larger));
+    }
+
+    #[test]
+    fn simulated_transparency_keeps_intermediate_bindings_and_conditional_layers() {
+        let mut doc = KeymapDoc::default_for(BoardId::FerrisSweep.build());
+        let key_count = doc.board.keys.len();
+        doc.layers.resize_with(5, || Layer {
+            bindings: vec![Binding::Trans; key_count],
+            ..Default::default()
+        });
+        doc.layers[1].bindings[0] = Binding::mod_tap("LCTL", "KC_ESC");
+        doc.conditional_layers = vec![
+            ConditionalLayer {
+                name: "last".into(),
+                if_layers: vec![3],
+                then_layer: 4,
+            },
+            ConditionalLayer {
+                name: "first".into(),
+                if_layers: vec![1, 2],
+                then_layer: 3,
+            },
+        ];
+        let (active, rule) =
+            doc.resolve_active_layers(0, &BTreeSet::from([1]), &BTreeSet::from([2]));
+        assert_eq!(active, [4, 3, 2, 1, 0]);
+        assert_eq!(rule.as_deref(), Some("L3 → L4"));
+        assert_eq!(doc.effective_os_code_on_layers(&active, 0), Some("Escape"));
+        let legends = doc.three_legends_on_layers(&active, 0, LayoutId::QwertyUs);
+        assert_eq!(legends.primary, "Esc");
+        assert_eq!(legends.hold.as_deref(), Some("Ctrl"));
+        let down = BTreeSet::from(["ControlLeft".into(), "Escape".into()]);
+        let hits = BTreeMap::from([("Escape".into(), 1)]);
+        let pressed = doc.match_state_on_layers(&active, 0, &down, &hits);
+        assert_eq!(
+            pressed,
+            KeyMatch {
+                tap_held: true,
+                hold_held: true,
+                hit_count: 1
+            }
+        );
+        let combo = Combo {
+            name: "test".into(),
+            keys: vec![0],
+            output: Binding::None,
+            layers: vec![4],
+            timeout_ms: None,
+        };
+        assert!(doc.combo_active_on_layers(&combo, &active, &down, &hits).0);
+
+        doc.layers[3].bindings[0] = Binding::None;
+        assert_eq!(doc.effective_binding_on_layers(&active, 0), &Binding::None);
+        assert_eq!(
+            doc.match_state_on_layers(&active, 0, &down, &hits),
+            KeyMatch::default()
+        );
+        assert!(!doc.combo_active_on_layers(&combo, &active, &down, &hits).0);
     }
 }

@@ -5,9 +5,11 @@
 //! and a summary footer for tri-layers and key overrides.
 
 use super::{
-    keymap::{Binding, KeymapDoc},
+    boards::KeyGeom,
+    keymap::{Binding, KeyLegends, KeymapDoc},
     layouts::LayoutId,
 };
+use quick_xml::escape::escape as xml_escape;
 use std::fmt::Write;
 
 const UNIT: f32 = 44.0;
@@ -113,22 +115,12 @@ pub(in crate::tools::hardware::keys) fn export_svg_cheatsheet(
             svg,
             "<rect x=\"{card_x:.1}\" y=\"{cur_y:.1}\" width=\"{card_w:.1}\" height=\"{layer_block_h:.1}\" rx=\"8\" fill=\"#181d25\" stroke=\"#2b3442\" stroke-width=\"1\"/>"
         );
-        let tri_note = doc
-            .conditional_layers
-            .iter()
-            .find(|c| c.then_layer as usize == li)
-            .map(|c| {
-                let lhs: Vec<String> = c.if_layers.iter().map(u8::to_string).collect();
-                format!("  [tri: {}]", lhs.join("+"))
-            })
-            .unwrap_or_default();
         let _ = writeln!(
             svg,
-            "<text x=\"{:.1}\" y=\"{:.1}\" class=\"layer-hdr\">Layer {li}: {}{}</text>",
+            "<text x=\"{:.1}\" y=\"{:.1}\" class=\"layer-hdr\">{}</text>",
             card_x + 14.0,
             cur_y + 18.0,
-            xml_escape(&layer.name),
-            xml_escape(&tri_note)
+            xml_escape(doc.layer_heading(li))
         );
 
         let ox = card_x + (card_w - board_w) * 0.5 - doc.board.bounds[0] * UNIT;
@@ -196,41 +188,12 @@ pub(in crate::tools::hardware::keys) fn export_svg_cheatsheet(
                 );
             }
 
-            let legs = doc.three_legends(li, k.index, os_layout);
-            let rot_attr = if k.r.abs() > 0.1 {
-                format!(" transform=\"rotate({:.1} {cx:.1} {cy:.1})\"", k.r)
-            } else {
-                String::new()
-            };
-            let pri_y = if legs.hold.is_some() {
-                cy - k.h * UNIT * 0.11
-            } else {
-                cy
-            };
-            if !legs.primary.is_empty() {
-                let _ = writeln!(
-                    svg,
-                    "<text x=\"{cx:.1}\" y=\"{pri_y:.1}\" class=\"pri\"{rot_attr}>{}</text>",
-                    xml_escape(&legs.primary)
-                );
-            }
-            if let Some(hold) = &legs.hold {
-                let _ = writeln!(
-                    svg,
-                    "<text x=\"{cx:.1}\" y=\"{:.1}\" class=\"hold\"{rot_attr}>{}</text>",
-                    cy + k.h * UNIT * 0.25,
-                    xml_escape(hold)
-                );
-            }
-            if let Some(tr) = &legs.top_right {
-                let _ = writeln!(
-                    svg,
-                    "<text x=\"{:.1}\" y=\"{:.1}\" class=\"topr\"{rot_attr}>{}</text>",
-                    cx + k.w * UNIT * 0.38,
-                    cy - k.h * UNIT * 0.29,
-                    xml_escape(tr)
-                );
-            }
+            paint_svg_legends(
+                &mut svg,
+                k,
+                (cx, cy),
+                doc.three_legends(li, k.index, os_layout),
+            );
         }
 
         if show_combos && !doc.combos.is_empty() {
@@ -256,6 +219,38 @@ pub(in crate::tools::hardware::keys) fn export_svg_cheatsheet(
     svg
 }
 
+fn paint_svg_legends(svg: &mut String, key: &KeyGeom, (cx, cy): (f32, f32), legends: KeyLegends) {
+    let rotation = if key.r.abs() > 0.1 {
+        format!(" transform=\"rotate({:.1} {cx:.1} {cy:.1})\"", key.r)
+    } else {
+        String::new()
+    };
+    let h = key.h * UNIT;
+    let primary_y = if legends.hold.is_some() {
+        cy - h * 0.11
+    } else {
+        cy
+    };
+    for (class, text, x, y) in [
+        ("pri", Some(legends.primary), cx, primary_y),
+        ("hold", legends.hold, cx, cy + h * 0.25),
+        (
+            "topr",
+            legends.top_right,
+            cx + key.w * UNIT * 0.38,
+            cy - h * 0.29,
+        ),
+    ] {
+        if let Some(text) = text.filter(|t| !t.is_empty()) {
+            let _ = writeln!(
+                svg,
+                "<text x=\"{x:.1}\" y=\"{y:.1}\" class=\"{class}\"{rotation}>{}</text>",
+                xml_escape(&text)
+            );
+        }
+    }
+}
+
 fn paint_svg_combos(
     svg: &mut String,
     doc: &KeymapDoc,
@@ -265,9 +260,7 @@ fn paint_svg_combos(
 ) {
     let mut placed: Vec<(f32, f32)> = Vec::new();
     for combo in &doc.combos {
-        if combo.keys.len() < 2
-            || (!combo.layers.is_empty() && !combo.layers.contains(&(layer as u8)))
-        {
+        if !combo.visible_on(layer) {
             continue;
         }
         let pts: Vec<(f32, f32)> = combo
@@ -283,10 +276,13 @@ fn paint_svg_combos(
             .fold((0.0_f32, 0.0_f32), |a, b| (a.0 + b.0, a.1 + b.1));
         let mx = sx / pts.len() as f32;
         let mut my = sy / pts.len() as f32;
-        while placed
-            .iter()
-            .any(|&(px, py)| ((px - mx).hypot(py - my)) < 22.0)
-        {
+        for _ in 0..placed.len() * 2 {
+            if !placed
+                .iter()
+                .any(|&(px, py)| (px - mx).hypot(py - my) < 22.0)
+            {
+                break;
+            }
             my += 18.0;
         }
         placed.push((mx, my));
@@ -296,11 +292,7 @@ fn paint_svg_combos(
                 "<line x1=\"{px:.1}\" y1=\"{py:.1}\" x2=\"{mx:.1}\" y2=\"{my:.1}\" stroke=\"#58a6ff\" stroke-width=\"1.2\" stroke-opacity=\"0.7\"/>"
             );
         }
-        let (out_lbl, out_sub) = combo.output.short_labels(os_layout);
-        let pill = match out_sub {
-            Some(s) => format!("{s}·{out_lbl}"),
-            None => out_lbl,
-        };
+        let pill = combo.caption(os_layout);
         let pw = (pill.chars().count().max(2) as f32 * 5.8 + 10.0).max(24.0);
         let ph = 15.0;
         let _ = writeln!(
@@ -339,21 +331,6 @@ fn key_palette(binding: &Binding, layer: usize) -> (&'static str, &'static str) 
         | Binding::KeyToggle(_) => ("#272538", "#5b5183"),
         _ => ("#242c38", "#3b4658"),
     }
-}
-
-fn xml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

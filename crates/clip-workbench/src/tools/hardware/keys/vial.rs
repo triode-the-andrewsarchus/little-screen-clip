@@ -5,15 +5,35 @@
 //! macros (`macro`), and combos (`combo`).
 
 use super::{
-    boards::{BoardDef, BoardId},
-    formats::{ImportOutcome, parse_qmk_binding, resolve_board, stem_name},
+    boards::{BoardDef, BoardId, KeyGeom},
+    formats::{ImportOutcome, parse_qmk_binding, stem_name},
     keymap::{
         Binding, Combo, Dialect, EncoderBinding, KeyOverride, KeymapDoc, Layer, MacroDef,
         MacroStep, TapDanceDef,
     },
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+mod codes;
+
+type Address = [u8; 2];
+type Matrix<'a> = BTreeMap<Address, &'a Value>;
+
+/// Retains the device's original backup, including firmware-only features and
+/// fixed slot counts. Re-export updates only mapped keys and encoder bindings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct VialSource {
+    backup: Value,
+    key_positions: Vec<Option<Address>>,
+    encoder_positions: Vec<usize>,
+}
+
+struct DeviceLayout<'a> {
+    matrices: Vec<Matrix<'a>>,
+    encoders: Vec<Vec<&'a [Value]>>,
+}
 
 pub(in crate::tools::hardware::keys) fn is_vial_payload(
     filename: &str,
@@ -43,116 +63,16 @@ pub(in crate::tools::hardware::keys) fn import_vial(
     val: &Value,
     current_board: &BoardDef,
 ) -> Result<ImportOutcome, String> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| "Expected Vial JSON object.".to_owned())?;
-    let layout_layers = obj
-        .get("layout")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "Vial file missing `layout` matrix array.".to_owned())?;
-    if layout_layers.is_empty() {
-        return Err("Vial `layout` array is empty.".into());
-    }
-
-    // Extract matrix coordinates from layer 0 (skip `-1` / null holes) to count physical keys.
-    let first_matrix = parse_matrix_layer(&layout_layers[0])?;
-    let active_coords: Vec<(u8, u8)> = first_matrix
-        .iter()
-        .enumerate()
-        .flat_map(|(r, row)| {
-            row.iter()
-                .enumerate()
-                .filter_map(move |(c, cell)| cell.as_ref().map(|_| (r as u8, c as u8)))
-        })
-        .collect();
-
-    let key_count = (!active_coords.is_empty()).then_some(active_coords.len());
-    let board = resolve_board(filename, key_count, current_board);
-    let aliases = HashMap::new();
-
-    // Use matrix [row, col] alignment when every key in the target board matches non-hole cells.
-    let can_use_matrix = !board.keys.is_empty()
-        && board.keys.iter().all(|k| {
-            k.matrix.is_some_and(|[r, c]| {
-                first_matrix
-                    .get(r as usize)
-                    .and_then(|row| row.get(c as usize))
-                    .is_some_and(Option::is_some)
-            })
-        });
-
-    let enc_layers = obj
-        .get("encoder_layout")
-        .and_then(|v| v.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-
-    let mut layers = Vec::with_capacity(layout_layers.len());
-    for (li, raw_layer) in layout_layers.iter().enumerate() {
-        let matrix = parse_matrix_layer(raw_layer)?;
-        let mut bindings = Vec::with_capacity(board.keys.len());
-        if can_use_matrix {
-            for k in &board.keys {
-                let [r, c] = k.matrix.unwrap_or([0, 0]);
-                let tok = matrix
-                    .get(r as usize)
-                    .and_then(|row| row.get(c as usize))
-                    .and_then(|cell| cell.as_deref())
-                    .unwrap_or("KC_TRNS");
-                bindings.push(parse_vial_token(tok, &aliases));
-            }
-        } else {
-            let flat: Vec<&str> = matrix
-                .iter()
-                .flat_map(|row| row.iter().filter_map(|cell| cell.as_deref()))
-                .collect();
-            for ki in 0..board.keys.len() {
-                let tok = flat.get(ki).copied().unwrap_or("KC_TRNS");
-                bindings.push(parse_vial_token(tok, &aliases));
-            }
-        }
-
-        let encoders = enc_layers
-            .get(li)
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .map(|pair| {
-                        let items = pair.as_array();
-                        let ccw = items
-                            .and_then(|a| a.first())
-                            .and_then(|v| v.as_str())
-                            .map_or(Binding::Trans, |s| parse_vial_token(s, &aliases));
-                        let cw = items
-                            .and_then(|a| a.get(1))
-                            .and_then(|v| v.as_str())
-                            .map_or(Binding::Trans, |s| parse_vial_token(s, &aliases));
-                        EncoderBinding { cw, ccw }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        layers.push(Layer {
-            name: format!("Layer {li}"),
-            bindings,
-            encoders,
-        });
-    }
-
-    let tap_dances = parse_vial_tap_dances(obj.get("tap_dance"), &aliases);
-    let macros = parse_vial_macros(obj.get("macro"));
-    let overrides = parse_vial_overrides(obj.get("key_override"), &aliases);
-
-    let mut doc = KeymapDoc::default_for(board);
-    doc.name = stem_name(filename);
-    doc.preferred_dialect = Dialect::Qmk;
-    doc.layers = layers;
-    doc.tap_dances = tap_dances;
-    doc.macros = macros;
-    doc.overrides = overrides;
-    doc.combos = parse_vial_combos(obj.get("combo"), &aliases, &doc);
-    doc.resize_layers_to_board();
+    let device = DeviceLayout::parse(val)?;
+    let name = stem_name(filename);
+    let board = select_geometry(&name, current_board, &device);
+    let mut doc = build_doc(board, &device, val);
+    doc.name = name;
+    doc.vial = Some(VialSource {
+        backup: val.clone(),
+        key_positions: doc.board.keys.iter().map(|key| key.matrix).collect(),
+        encoder_positions: doc.board.encoder_indices(),
+    });
 
     let msg = format!(
         "Loaded Vial keymap ({} layers · {} combos · {} overrides · {})",
@@ -161,35 +81,269 @@ pub(in crate::tools::hardware::keys) fn import_vial(
         doc.overrides.len(),
         doc.board.name
     );
-    Ok(ImportOutcome::Keymap(doc, msg))
+    Ok(ImportOutcome::Keymap(Box::new(doc), msg))
 }
 
-fn parse_matrix_layer(val: &Value) -> Result<Vec<Vec<Option<String>>>, String> {
-    let rows = val
-        .as_array()
-        .ok_or_else(|| "Vial layer is not a row matrix array.".to_owned())?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        let cols = row
+impl<'a> DeviceLayout<'a> {
+    fn parse(backup: &'a Value) -> Result<Self, String> {
+        let layers = backup["layout"]
             .as_array()
-            .ok_or_else(|| "Vial matrix row is not an array.".to_owned())?;
-        let mut r_out = Vec::with_capacity(cols.len());
-        for cell in cols {
-            if cell.is_null() || cell.as_i64() == Some(-1) {
-                r_out.push(None);
-            } else if let Some(s) = cell.as_str() {
-                if s == "-1" || s.is_empty() {
-                    r_out.push(None);
-                } else {
-                    r_out.push(Some(s.to_owned()));
+            .ok_or("Vial file is missing its `layout` matrix.")?;
+        if !(1..=super::formats::MAX_IMPORT_LAYERS).contains(&layers.len()) {
+            return Err("Vial files must have between 1 and 32 layers.".into());
+        }
+        let (rows, cols) = dimensions(&layers[0])?;
+        let matrices = layers
+            .iter()
+            .map(|layer| parse_matrix_layer(layer, rows, cols))
+            .collect::<Result<Vec<_>, _>>()?;
+        let coordinates = matrices[0].keys();
+        if !matrices
+            .iter()
+            .all(|matrix| matrix.keys().eq(coordinates.clone()))
+        {
+            return Err("Vial layers have different populated matrix addresses.".into());
+        }
+
+        let encoders = parse_encoders(backup.get("encoder_layout"), layers.len())?;
+        let width = matrices[0].len() + encoders[0].len();
+        super::formats::validate_import_binding_budget(layers.len(), width)?;
+        Ok(Self { matrices, encoders })
+    }
+
+    fn addresses(&self) -> impl Iterator<Item = Address> + '_ {
+        self.matrices[0].keys().copied()
+    }
+
+    fn encoder_count(&self) -> usize {
+        self.encoders[0].len()
+    }
+}
+
+fn dimensions(layer: &Value) -> Result<(usize, usize), String> {
+    let rows = layer.as_array().ok_or("Expected a Vial row matrix.")?;
+    let cols = rows.first().and_then(Value::as_array).map_or(0, Vec::len);
+    if !(1..=256).contains(&rows.len()) || !(1..=256).contains(&cols) {
+        return Err("Invalid Vial matrix dimensions.".into());
+    }
+    Ok((rows.len(), cols))
+}
+
+fn parse_matrix_layer(layer: &Value, rows: usize, cols: usize) -> Result<Matrix<'_>, String> {
+    let matrix = layer
+        .as_array()
+        .filter(|matrix| matrix.len() == rows)
+        .ok_or("Vial layers must share the same matrix dimensions.")?;
+    let mut addresses = Matrix::new();
+    for (r, row) in matrix.iter().enumerate() {
+        let row = row
+            .as_array()
+            .filter(|row| row.len() == cols)
+            .ok_or("A Vial matrix row has the wrong width.")?;
+        for (c, code) in row.iter().enumerate() {
+            match code {
+                Value::Null => {}
+                _ if is_hole(code) => {}
+                _ if is_keycode(code) => {
+                    if addresses.len() == 512 {
+                        return Err("Vial layers may contain up to 512 populated switches.".into());
+                    }
+                    addresses.insert([r as u8, c as u8], code);
                 }
-            } else {
-                r_out.push(Some("KC_NO".to_owned()));
+                _ => return Err(format!("Invalid Vial keycode at row {r}, column {c}.")),
             }
         }
-        out.push(r_out);
     }
-    Ok(out)
+    Ok(addresses)
+}
+
+fn is_hole(value: &Value) -> bool {
+    value.as_i64() == Some(-1) || value.as_str() == Some("-1")
+}
+
+fn is_keycode(value: &Value) -> bool {
+    value.as_str().is_some_and(is_keycode_token)
+        || value
+            .as_u64()
+            .is_some_and(|code| u16::try_from(code).is_ok())
+}
+
+fn is_keycode_token(code: &str) -> bool {
+    let code = code.trim();
+    if code.is_empty() || code.len() > 256 {
+        return false;
+    }
+    code.split(['(', ')', ',', '|'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .all(|part| {
+            if let Some(hex) = part.strip_prefix("0x") {
+                u16::from_str_radix(hex, 16).is_ok()
+            } else if part.starts_with(|c: char| c.is_ascii_digit()) {
+                part.parse::<u16>().is_ok()
+            } else {
+                part.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            }
+        })
+        && code.chars().any(|c| c.is_ascii_alphanumeric())
+}
+
+fn parse_encoders(value: Option<&Value>, layers: usize) -> Result<Vec<Vec<&[Value]>>, String> {
+    let Some(value) = value else {
+        return Ok(vec![Vec::new(); layers]);
+    };
+    let encoder_layers = value
+        .as_array()
+        .filter(|v| v.len() == layers)
+        .ok_or("Vial encoder layers must match the number of key layers.")?;
+    let slots = encoder_layers[0].as_array().map_or(0, Vec::len);
+    if slots > 256 {
+        return Err("A Vial layout may have up to 256 encoder slots.".into());
+    }
+    encoder_layers
+        .iter()
+        .map(|layer| {
+            let encoders = layer
+                .as_array()
+                .filter(|encoders| encoders.len() == slots)
+                .ok_or("Vial layers have different encoder counts.")?;
+            encoders
+                .iter()
+                .map(|encoder| {
+                    encoder
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .filter(|pair| {
+                            pair.len() == 2
+                                && pair.iter().all(|code| is_hole(code) || is_keycode(code))
+                        })
+                        .ok_or_else(|| {
+                            "A Vial encoder requires clockwise and counterclockwise keycodes."
+                                .into()
+                        })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn select_geometry(name: &str, current: &BoardDef, device: &DeviceLayout<'_>) -> BoardDef {
+    let addresses: BTreeSet<_> = device.addresses().collect();
+    let matches = |board: &BoardDef| {
+        board_addresses(board).is_ok_and(|coords| coords == addresses)
+            && board.encoder_indices().len() == device.encoder_count()
+    };
+    if let Some(id) =
+        BoardId::guess_from_hint(name, Some(addresses.len())).filter(|id| id.has_verified_matrix())
+    {
+        let board = id.build();
+        if matches(&board) {
+            return board;
+        }
+    }
+    if current.id.is_none() && matches(current) {
+        return current.clone();
+    }
+
+    // A Vial save contains electrical positions, not keycap geometry. Display
+    // the actual matrix unless there is a matching, explicitly named definition.
+    let mut keys = device
+        .addresses()
+        .map(|[r, c]| {
+            KeyGeom::custom(
+                [f32::from(c), f32::from(r), 1., 1.],
+                [0.; 3],
+                format!("Matrix {r},{c}"),
+                "KC_NO".into(),
+                Some([r, c]),
+            )
+        })
+        .collect::<Vec<_>>();
+    let encoder_y = keys.iter().map(|key| key.y).fold(0., f32::max) + 1.5;
+    for e in 0..device.encoder_count() {
+        let mut key = KeyGeom::custom(
+            [e as f32, encoder_y, 1., 1.],
+            [0.; 3],
+            format!("Encoder {e}"),
+            "KC_NO".into(),
+            None,
+        );
+        key.encoder = true;
+        keys.push(key);
+    }
+    BoardDef::from_keys(
+        None,
+        "Vial switch matrix".into(),
+        String::new(),
+        String::new(),
+        keys,
+    )
+}
+
+fn board_addresses(board: &BoardDef) -> Result<BTreeSet<Address>, String> {
+    let mut addresses = BTreeSet::new();
+    for key in &board.keys {
+        match key.matrix {
+            Some(address) if addresses.insert(address) => {}
+            Some([r, c]) => return Err(format!("Two keys use Vial matrix address {r},{c}.")),
+            None if key.encoder => {}
+            None => return Err(format!("Key {} has no Vial matrix address.", key.index + 1)),
+        }
+    }
+    Ok(addresses)
+}
+
+fn build_doc(board: BoardDef, device: &DeviceLayout<'_>, backup: &Value) -> KeymapDoc {
+    let aliases = HashMap::new();
+    let layers = device
+        .matrices
+        .iter()
+        .zip(&device.encoders)
+        .enumerate()
+        .map(|(i, (matrix, encoders))| Layer {
+            name: format!("Layer {i}"),
+            bindings: board
+                .keys
+                .iter()
+                .map(|key| {
+                    key.matrix
+                        .and_then(|address| matrix.get(&address))
+                        .map_or(Binding::None, |code| binding_from_code(code, &aliases))
+                })
+                .collect(),
+            encoders: encoders
+                .iter()
+                .map(|pair| EncoderBinding {
+                    cw: binding_from_code(&pair[0], &aliases),
+                    ccw: binding_from_code(&pair[1], &aliases),
+                })
+                .collect(),
+        })
+        .collect();
+    let mut doc = KeymapDoc::default_for(board);
+    doc.preferred_dialect = Dialect::Qmk;
+    doc.layers = layers;
+    doc.tap_dances = parse_vial_tap_dances(backup.get("tap_dance"), &aliases);
+    doc.macros = parse_vial_macros(backup.get("macro"));
+    doc.overrides = parse_vial_overrides(backup.get("key_override"), &aliases);
+    doc.combos = parse_vial_combos(backup.get("combo"), &aliases, &doc);
+    doc
+}
+
+fn binding_from_code(code: &Value, aliases: &HashMap<String, String>) -> Binding {
+    match code {
+        _ if is_hole(code) => Binding::None,
+        Value::String(token) => parse_vial_token(token, aliases),
+        _ => {
+            let qmk = format!("0x{:04x}", code.as_u64().unwrap_or(0));
+            Binding::Raw {
+                label: qmk.clone(),
+                qmk,
+                zmk: "&none".into(),
+            }
+        }
+    }
 }
 
 fn parse_vial_token(tok: &str, aliases: &HashMap<String, String>) -> Binding {
@@ -200,6 +354,16 @@ fn parse_vial_token(tok: &str, aliases: &HashMap<String, String>) -> Binding {
         && !rest.is_empty()
     {
         return Binding::Macro(format!("M{rest}"));
+    }
+    if let Some(rest) = t
+        .strip_prefix("TD(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        && let Ok(slot) = rest.parse::<u8>()
+    {
+        return Binding::TapDance(format!("TD{slot}"));
+    }
+    if let Some(binding) = codes::parse_numeric_modifier(t) {
+        return binding;
     }
     parse_qmk_binding(t, aliases)
 }
@@ -236,7 +400,7 @@ fn parse_vial_tap_dances(
             .get(4)
             .and_then(|v| v.as_u64())
             .unwrap_or(200)
-            .clamp(50, 1000) as u16;
+            .min(u16::MAX.into()) as u16;
         if on_tap == Binding::None
             && on_hold == Binding::None
             && on_double_tap == Binding::None
@@ -293,7 +457,7 @@ fn parse_vial_macros(val: Option<&Value>) -> Vec<MacroDef> {
                 }
                 "delay" => {
                     if let Some(ms) = pair.get(1).and_then(|v| v.as_u64()) {
-                        steps.push(MacroStep::DelayMs(ms.min(10_000) as u16));
+                        steps.push(MacroStep::DelayMs(ms.min(u16::MAX.into()) as u16));
                     }
                 }
                 _ => {}
@@ -388,12 +552,17 @@ fn parse_vial_combos(
                 continue;
             }
             let b = parse_vial_token(tok, aliases);
-            if let Some(ki) = base.iter().position(|kb| kb == &b) {
-                keys.push(ki);
-            } else if let Some(os) = b.os_code()
-                && let Some(ki) = doc.board.keys.iter().position(|k| k.default_code == os)
+            let mut matches = base
+                .iter()
+                .enumerate()
+                .filter(|(_, binding)| *binding == &b);
+            if let Some((key, _)) = matches.next()
+                && matches.next().is_none()
             {
-                keys.push(ki);
+                keys.push(key);
+            } else {
+                keys.clear();
+                break;
             }
         }
         if keys.len() >= 2 {
@@ -410,158 +579,215 @@ fn parse_vial_combos(
 }
 
 pub(in crate::tools::hardware::keys) fn export_vial(doc: &KeymapDoc) -> Result<String, String> {
-    let has_full_matrix =
-        !doc.board.keys.is_empty() && doc.board.keys.iter().all(|k| k.matrix.is_some());
-    let (rows, cols) = if has_full_matrix {
-        let mut max_r = 0_usize;
-        let mut max_c = 0_usize;
-        for k in &doc.board.keys {
-            let [r, c] = k.matrix.unwrap_or([0, 0]);
-            max_r = max_r.max(r as usize);
-            max_c = max_c.max(c as usize);
-        }
-        (max_r + 1, max_c + 1)
-    } else {
-        (1, doc.board.keys.len().max(1))
-    };
+    let source = doc
+        .vial
+        .as_ref()
+        .ok_or("Open a device backup saved by Vial before exporting a Vial keymap.")?;
+    let backup = &source.backup;
+    validate_backup_metadata(backup)?;
+    let device = DeviceLayout::parse(backup)?;
+    if device
+        .encoders
+        .iter()
+        .flatten()
+        .flat_map(|pair| pair.iter())
+        .any(is_hole)
+    {
+        return Err("Vial cannot restore an encoder map with missing slots. Use a backup with continuous encoder indexes.".into());
+    }
+    let addresses = board_addresses(&doc.board)?;
+    if addresses.into_iter().ne(device.addresses())
+        || doc.board.encoder_indices().len() != device.encoder_count()
+        || source.encoder_positions != doc.board.encoder_indices()
+        || doc
+            .board
+            .keys
+            .iter()
+            .map(|key| key.matrix)
+            .ne(source.key_positions.iter().copied())
+    {
+        return Err(
+            "The board no longer matches the Vial backup's matrix or encoder positions.".into(),
+        );
+    }
+    if doc.layers.len() != device.matrices.len() {
+        return Err("Keep the Vial backup's layer count. Edit the existing layer slots.".into());
+    }
 
-    let layout: Vec<Value> = doc
+    let original = build_doc(doc.board.clone(), &device, backup);
+    validate_unsupported_edits(doc, &original)?;
+    let mut output = backup.clone();
+    for (i, ((layer, matrix), encoders)) in doc
         .layers
         .iter()
-        .map(|layer| {
-            let mut grid: Vec<Vec<Value>> = vec![vec![json!(-1); cols]; rows];
-            for (ki, _key) in doc.board.keys.iter().enumerate() {
-                let code = layer
-                    .bindings
-                    .get(ki)
-                    .map_or_else(|| "KC_NO".into(), Binding::to_qmk);
-                let (r, c) = if has_full_matrix {
-                    let [mr, mc] = doc.board.keys[ki].matrix.unwrap_or([0, 0]);
-                    (mr as usize, mc as usize)
-                } else {
-                    (0, ki)
-                };
-                if r < rows && c < cols {
-                    grid[r][c] = json!(code);
-                }
-            }
-            Value::Array(grid.into_iter().map(Value::Array).collect())
-        })
-        .collect();
-
-    let encoder_layout: Vec<Value> = doc
-        .layers
-        .iter()
-        .map(|layer| {
-            Value::Array(
-                layer
-                    .encoders
-                    .iter()
-                    .map(|enc| json!([enc.ccw.to_qmk(), enc.cw.to_qmk()]))
-                    .collect(),
-            )
-        })
-        .collect();
-
-    let macros: Vec<Value> = doc
-        .macros
-        .iter()
-        .map(|m| {
-            Value::Array(
-                m.steps
-                    .iter()
-                    .map(|s| match s {
-                        MacroStep::Text(t) => json!(["text", t]),
-                        MacroStep::Tap(k) => json!(["tap", k]),
-                        MacroStep::Down(k) => json!(["down", k]),
-                        MacroStep::Up(k) => json!(["up", k]),
-                        MacroStep::DelayMs(ms) => json!(["delay", ms]),
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
-
-    let tap_dance: Vec<Value> = doc
-        .tap_dances
-        .iter()
-        .map(|td| {
-            json!([
-                td.on_tap.to_qmk(),
-                td.on_hold.to_qmk(),
-                td.on_double_tap.to_qmk(),
-                td.on_tap_hold.to_qmk(),
-                td.tapping_term_ms,
-            ])
-        })
-        .collect();
-
-    let base = doc
-        .layers
-        .first()
-        .map(|l| l.bindings.as_slice())
-        .unwrap_or(&[]);
-    let combos: Vec<Value> = doc
-        .combos
-        .iter()
-        .filter(|c| c.keys.len() >= 2)
-        .map(|c| {
-            let k = |slot: usize| -> String {
-                c.keys
-                    .get(slot)
-                    .and_then(|&ki| base.get(ki))
-                    .map_or_else(|| "KC_NO".into(), Binding::to_qmk)
-            };
-            json!([k(0), k(1), k(2), k(3), c.output.to_qmk()])
-        })
-        .collect();
-
-    let key_override: Vec<Value> = doc
-        .overrides
-        .iter()
-        .map(|ov| {
-            let mask = qmk_label_to_mod_mask(&ov.trigger_mod);
-            let layers_mask: u32 = if ov.layers.is_empty() {
-                0xFFFF
-            } else {
-                ov.layers
-                    .iter()
-                    .filter(|&&l| l < 16)
-                    .fold(0_u32, |acc, &l| acc | (1 << l))
-            };
-            json!({
-                "trigger": ov.trigger_key,
-                "replacement": ov.replacement.to_qmk(),
-                "layers": layers_mask,
-                "trigger_mods": mask,
-                "negative_mod_mask": 0,
-                "suppressed_mods": mask,
-                "options": 0x8F,
-            })
-        })
-        .collect();
-
-    let uid = board_vial_uid(doc.board.id);
-    let payload = json!({
-        "version": 1,
-        "uid": uid,
-        "layout": layout,
-        "encoder_layout": encoder_layout,
-        "macro": macros,
-        "tap_dance": tap_dance,
-        "combo": combos,
-        "key_override": key_override,
-    });
-    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+        .zip(&device.matrices)
+        .zip(&device.encoders)
+        .enumerate()
+    {
+        write_layer(doc, i, layer, matrix, encoders, &mut output)?;
+    }
+    serde_json::to_string_pretty(&output).map_err(|e| e.to_string())
 }
 
-fn board_vial_uid(id: Option<BoardId>) -> u64 {
-    match id {
-        Some(BoardId::Corne42) => 0x5649_414C_4352_3432,
-        Some(BoardId::Sofle) => 0x5649_414C_534F_464C,
-        Some(BoardId::Lily58) => 0x5649_414C_4C49_4C59,
-        _ => 0x5649_414C_0000_0001,
+fn validate_unsupported_edits(doc: &KeymapDoc, original: &KeymapDoc) -> Result<(), String> {
+    if doc.macros != original.macros
+        || doc.tap_dances != original.tap_dances
+        || doc.overrides != original.overrides
+        || doc.combos != original.combos
+        || !doc.custom_assigns.is_empty()
+        || !doc.hold_taps.is_empty()
+        || !doc.conditional_layers.is_empty()
+    {
+        return Err("The Vial export supports editing keys and encoders. Edit macros, dances, overrides, combos and other features in Vial.".into());
     }
+    Ok(())
+}
+
+fn write_layer(
+    doc: &KeymapDoc,
+    i: usize,
+    layer: &Layer,
+    matrix: &Matrix<'_>,
+    encoders: &[&[Value]],
+    output: &mut Value,
+) -> Result<(), String> {
+    if layer.bindings.len() != doc.board.keys.len() || layer.encoders.len() != encoders.len() {
+        return Err(format!("Layer {i} no longer matches the Vial backup."));
+    }
+    for (key, binding) in doc.board.keys.iter().zip(&layer.bindings) {
+        if let Some([r, c]) = key.matrix {
+            let code = matrix[&[r, c]];
+            output["layout"][i][usize::from(r)][usize::from(c)] =
+                edited_code(binding, code, doc)
+                    .map_err(|e| format!("Layer {i}, matrix {r},{c}: {e}"))?;
+        } else if binding != &Binding::None {
+            return Err(format!(
+                "Layer {i}, encoder {} has no press switch in the Vial backup.",
+                key.default_code
+            ));
+        }
+    }
+    for (e, (binding, pair)) in layer.encoders.iter().zip(encoders).enumerate() {
+        for (d, (binding, code)) in [&binding.cw, &binding.ccw]
+            .into_iter()
+            .zip(*pair)
+            .enumerate()
+        {
+            output["encoder_layout"][i][e][d] = edited_code(binding, code, doc)
+                .map_err(|error| format!("Layer {i}, encoder {e}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn edited_code(binding: &Binding, original: &Value, doc: &KeymapDoc) -> Result<Value, String> {
+    if binding == &binding_from_code(original, &HashMap::new()) {
+        return Ok(original.clone());
+    }
+    codes::encode(binding, doc).map(|code| json!(code))
+}
+
+fn validate_backup_metadata(backup: &Value) -> Result<(), String> {
+    if backup["version"].as_u64() != Some(1)
+        || backup["uid"].as_u64().is_none()
+        || !backup.get("encoder_layout").is_some_and(Value::is_array)
+        || !backup["layout_options"]
+            .as_i64()
+            .is_some_and(|n| n == -1 || u32::try_from(n).is_ok())
+    {
+        return Err("This backup lacks Vial's original device UID or layout settings. Save a new backup in Vial.".into());
+    }
+    validate_auxiliary_data(backup)
+}
+
+fn validate_auxiliary_data(backup: &Value) -> Result<(), String> {
+    for (field, valid) in [
+        ("tap_dance", valid_tap_dance as fn(&Value) -> bool),
+        ("combo", |v| {
+            v.as_array()
+                .is_some_and(|a| a.len() == 5 && a.iter().all(is_keycode))
+        }),
+        ("key_override", valid_override),
+        ("alt_repeat_key", |v| {
+            valid_key_action(v, &["keycode", "alt_keycode"], &["allowed_mods", "options"])
+        }),
+        ("macro", valid_macro),
+    ] {
+        let Some(data) = backup.get(field) else {
+            continue;
+        };
+        let entries = data
+            .as_array()
+            .ok_or_else(|| format!("Invalid Vial {field} data."))?;
+        if entries.len() > 256 || !entries.iter().all(valid) {
+            let name = field.replace('_', " ");
+            return Err(format!(
+                "Invalid Vial {name} slots. Save a new backup in Vial."
+            ));
+        }
+    }
+    if !backup.get("settings").is_none_or(|settings| {
+        settings.as_object().is_some_and(|map| {
+            map.iter().all(|(key, value)| {
+                key.parse::<u16>().is_ok()
+                    && value.as_u64().is_some_and(|n| u32::try_from(n).is_ok())
+            })
+        })
+    }) {
+        return Err("Invalid Vial firmware settings. Save a new backup in Vial.".into());
+    }
+    Ok(())
+}
+
+fn valid_key_action(value: &Value, keycodes: &[&str], flags: &[&str]) -> bool {
+    keycodes
+        .iter()
+        .all(|key| value.get(*key).is_some_and(is_keycode))
+        && flags.iter().all(|key| {
+            value[*key]
+                .as_u64()
+                .is_some_and(|n| u8::try_from(n).is_ok())
+        })
+}
+
+fn valid_override(value: &Value) -> bool {
+    value["layers"]
+        .as_u64()
+        .is_some_and(|n| u16::try_from(n).is_ok())
+        && valid_key_action(
+            value,
+            &["trigger", "replacement"],
+            &[
+                "trigger_mods",
+                "negative_mod_mask",
+                "suppressed_mods",
+                "options",
+            ],
+        )
+}
+
+fn valid_tap_dance(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| {
+        a.len() == 5
+            && a[..4].iter().all(is_keycode)
+            && a[4].as_u64().is_some_and(|n| u16::try_from(n).is_ok())
+    })
+}
+
+fn valid_macro(v: &Value) -> bool {
+    v.as_array().is_some_and(|actions| {
+        actions.iter().all(|action| {
+            let Some(items) = action.as_array() else {
+                return false;
+            };
+            match items.first().and_then(Value::as_str) {
+                Some("text") => items.len() == 2 && items[1].is_string(),
+                Some("tap" | "down" | "up") => items.len() > 1 && items[1..].iter().all(is_keycode),
+                Some("delay") => items.len() == 2 && items[1].as_u64().is_some_and(|n| n <= 65_024),
+                _ => false,
+            }
+        })
+    })
 }
 
 fn qmk_mod_mask_to_label(mask: u8) -> &'static str {
@@ -586,91 +812,5 @@ fn qmk_mod_mask_to_label(mask: u8) -> &'static str {
     }
 }
 
-fn qmk_label_to_mod_mask(label: &str) -> u8 {
-    match label {
-        "LCTL" => 0x01,
-        "LSFT" => 0x02,
-        "LALT" => 0x04,
-        "LGUI" => 0x08,
-        "RCTL" => 0x10,
-        "RSFT" => 0x20,
-        "RALT" => 0x40,
-        "RGUI" => 0x80,
-        "LCS" => 0x03,
-        "LCA" => 0x05,
-        "LSA" => 0x06,
-        "MEH" => 0x07,
-        "HYPR" => 0x0F,
-        _ => 0x02,
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tools::hardware::keys::formats::import_auto;
-
-    #[test]
-    fn vial_vil_roundtrips_matrix_encoders_dances_macros_combos_overrides() {
-        let board = BoardId::Sofle.build();
-        let mut doc = KeymapDoc::default_for(board.clone());
-        doc.layers[0].encoders[0] = EncoderBinding {
-            cw: Binding::Key("KC_VOLU".into()),
-            ccw: Binding::Key("KC_VOLD".into()),
-        };
-        doc.layers[0].bindings[0] = Binding::Macro("M0".into());
-        doc.macros.push(MacroDef {
-            name: "M0".into(),
-            steps: vec![
-                MacroStep::Text("hello".into()),
-                MacroStep::Tap("KC_ENT".into()),
-            ],
-        });
-        doc.tap_dances.push(TapDanceDef {
-            name: "TD0".into(),
-            on_tap: Binding::Key("KC_Q".into()),
-            on_hold: Binding::Key("KC_ESC".into()),
-            on_double_tap: Binding::Key("KC_TAB".into()),
-            on_tap_hold: Binding::None,
-            tapping_term_ms: 185,
-        });
-        doc.overrides.push(KeyOverride {
-            name: "shift_bspc".into(),
-            trigger_mod: "LSFT".into(),
-            trigger_key: "KC_BSPC".into(),
-            replacement: Binding::Key("KC_DEL".into()),
-            layers: vec![],
-        });
-        doc.combos.push(Combo {
-            name: "jk_esc".into(),
-            keys: vec![20, 21],
-            output: Binding::Key("KC_ESC".into()),
-            layers: vec![],
-            timeout_ms: None,
-        });
-
-        let vil = export_vial(&doc).unwrap();
-        let ImportOutcome::Keymap(reloaded, _) = import_auto("sofle.vil", &vil, &board).unwrap()
-        else {
-            panic!("expected Vial keymap");
-        };
-        assert_eq!(reloaded.board.id, Some(BoardId::Sofle));
-        assert_eq!(reloaded.layers[0].bindings[0], Binding::Macro("M0".into()));
-        assert_eq!(reloaded.layers[0].encoders[0], doc.layers[0].encoders[0]);
-        assert_eq!(reloaded.macros.len(), 1);
-        assert_eq!(reloaded.macros[0].steps, doc.macros[0].steps);
-        assert_eq!(reloaded.tap_dances.len(), 1);
-        assert_eq!(reloaded.tap_dances[0].tapping_term_ms, 185);
-        assert_eq!(
-            reloaded.tap_dances[0].on_hold,
-            Binding::Key("KC_ESC".into())
-        );
-        assert_eq!(reloaded.overrides.len(), 1);
-        assert_eq!(
-            reloaded.overrides[0].replacement,
-            Binding::Key("KC_DEL".into())
-        );
-        assert_eq!(reloaded.combos.len(), 1);
-        assert_eq!(reloaded.combos[0].keys, vec![20, 21]);
-    }
-}
+mod tests;
