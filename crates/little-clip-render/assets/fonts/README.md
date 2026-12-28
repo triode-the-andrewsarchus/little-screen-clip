@@ -25,7 +25,7 @@ License is `NotoEmoji-OFL.txt` (SIL OFL 1.1).
 
 Together the bundled assets add about 16.6 MiB to each executable using them.
 They follow the normal Latin fonts in the proportional and monospace families
-to keep those metrics stable. Desktop eframe 0.37 can also find system fonts
+to keep those metrics stable. Desktop eframe can also find system fonts
 for missing glyphs, including installed color emoji fonts. The available glyphs
 depend on the system font inventory.
 

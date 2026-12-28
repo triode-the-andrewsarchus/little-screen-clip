@@ -1,6 +1,6 @@
 use super::*;
 
-// Panels store their sizes under the parent Ui scope in egui 0.37.
+// Panels store their sizes under the parent Ui scope.
 pub(super) fn remember_panel_id(ui: &egui::Ui, salt: &'static str) {
     let id = ui.scope_id().with_salt(egui::IdSalt::new(salt));
     let key = egui::Id::unique(("constellation_test_panel", salt));

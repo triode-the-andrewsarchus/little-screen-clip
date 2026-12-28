@@ -7,7 +7,7 @@ The library is unmodified. Its default image-loading and text-layout features
 are disabled; the application already owns bounded image admission and native
 drawing glyph outlines. No example font or artwork is imported.
 
-The shared UI runtime uses this dependency with eframe 0.37
+The shared UI runtime uses this dependency with eframe 0.38.1
 and its Glow renderer. The private desktop probe validates native vector drawing,
 ordinary egui painting after the callback, zoom/pan, resize and resource cleanup
 on the same context. Context ownership stays with each desktop application.
