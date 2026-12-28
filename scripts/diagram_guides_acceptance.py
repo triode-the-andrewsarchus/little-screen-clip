@@ -74,26 +74,30 @@ def pencil(session, path):
     drag(session, (399, 534), (573, 544))
     verify_stroke(session, path, "09-quick", "freedraw")
 
-    for name in ("10-box", "11-ink"):
-        session.click(591, 515)
-        session.key("p")
-        override = None
-        with held_drag(session, (399, 534), (573, 544)):
-            for point in ((579, 630), (401, 624), (399, 536)):
-                with session.hover(*point):
-                    time.sleep(.15)
-            # The application explicitly waits for a pause before classifying.
-            time.sleep(.8)
-            session.observe(name + "-suggested", ["Release for rectangle"],
-                            preserve_pointer=True, timeout_seconds=5)
-            assert path.read_bytes() == SOURCE
-            if name == "11-ink":
-                override = subprocess.Popen(
-                    ["wtype", "-M", "alt", "-s", "1450", "-m", "alt"], env=session.env)
-                time.sleep(.25)
-        if override is not None:
-            assert override.wait(timeout=5) == 0
-        verify_stroke(session, path, name, "freedraw" if override else "rectangle")
+    paused_loop(session, path, "10-box", "rectangle")
+    paused_loop(session, path, "11-ink", "freedraw")
+
+
+def paused_loop(session, path, name, expected):
+    session.click(591, 515)
+    session.key("p")
+    override = None
+    with held_drag(session, (399, 534), (573, 544)):
+        for point in ((579, 630), (401, 624), (399, 536)):
+            with session.hover(*point):
+                time.sleep(.15)
+        # The application explicitly waits for a pause before classifying.
+        time.sleep(.8)
+        session.observe(name + "-suggested", ["Release for rectangle"],
+                        preserve_pointer=True, timeout_seconds=5)
+        assert path.read_bytes() == SOURCE
+        if expected == "freedraw":
+            override = subprocess.Popen(
+                ["wtype", "-M", "alt", "-s", "1450", "-m", "alt"], env=session.env)
+            time.sleep(.25)
+    if override is not None:
+        assert override.wait(timeout=5) == 0
+    verify_stroke(session, path, name, expected)
 
 
 def verify_stroke(session, path, name, kind):

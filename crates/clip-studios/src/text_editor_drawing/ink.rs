@@ -18,6 +18,35 @@ pub(super) struct Pencil {
 }
 
 impl Pencil {
+    pub(super) fn options(
+        &mut self,
+        ui: &mut egui::Ui,
+        active: Option<&Gesture>,
+        palette: &super::AppPalette,
+    ) {
+        ui.checkbox(&mut self.enabled, "Hold for shapes")
+            .on_hover_text(
+                "Pause to turn a stroke into a rectangle, diamond, oval, line or arrow.",
+            );
+        if self.enabled {
+            if let Some(Gesture::Draw { kind, .. }) = self.feedback(active)
+                && *kind != Kind::Freedraw
+            {
+                let link = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).link;
+                let shape = kind.as_str();
+                ui.colored_label(
+                    link,
+                    format!("Release for {shape}. Hold Alt to keep the ink."),
+                );
+            } else {
+                ui.weak(
+                    "Pause at the end. Release to accept the shape or hold Alt to keep the ink.",
+                );
+            }
+        }
+        ui.add_space(6.);
+    }
+
     pub(super) fn reset(&mut self) {
         self.count = 0;
         self.deadline = None;

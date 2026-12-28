@@ -160,18 +160,7 @@ impl DrawingEditor {
             }
             self.path_controls(ui, palette);
             if self.tool == Some(Kind::Freedraw) {
-                ui.checkbox(&mut self.pencil.enabled,"Hold for shapes")
-                    .on_hover_text("Pause to turn a stroke into a rectangle, diamond, oval, line or arrow.");
-                if self.pencil.enabled {
-                    if let Some(Gesture::Draw{kind,..})=self.pencil.feedback(self.gesture.as_ref())
-                        && *kind!=Kind::Freedraw {
-                        ui.colored_label(WorkbenchColors::from_palette(palette).link,format!(
-                            "Release for {}. Hold Alt to keep the ink.",kind.as_str()));
-                    } else {
-                        ui.weak("Pause at the end. Release to accept the shape or hold Alt to keep the ink.");
-                    }
-                }
-                ui.add_space(6.);
+                self.pencil.options(ui, self.gesture.as_ref(), palette);
             }
             if arrow {
                 let mut attach = !self.free_arrow;
