@@ -3,8 +3,9 @@
 use super::{
     boards::{ALL_BOARDS, BoardDef, BoardId, KeyGeom},
     keymap::{
-        Binding, CustomAssign, Dialect, KEYCODES, KeymapDoc, Layer, normalize_qmk_alias,
-        normalize_zmk_alias, os_to_spec, qmk_to_spec, zmk_mod_to_qmk, zmk_to_spec,
+        Binding, Combo, CustomAssign, Dialect, KEYCODES, KeymapDoc, Layer, SpaceCadetKind,
+        normalize_qmk_alias, normalize_zmk_alias, os_to_spec, qmk_to_spec, zmk_mod_to_qmk,
+        zmk_to_spec,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -92,6 +93,8 @@ struct CustomFullSchema {
     assignments: Option<BTreeMap<String, serde_json::Value>>,
     #[serde(default)]
     layers: Option<Vec<Layer>>,
+    #[serde(default)]
+    combos: Option<Vec<Combo>>,
 }
 
 fn import_json(
@@ -242,6 +245,7 @@ fn import_custom_json(
         doc.name = parsed.name.unwrap_or_else(|| doc.board.name.clone());
         doc.layers = layers;
         doc.custom_assigns = assigns;
+        doc.combos = parsed.combos.unwrap_or_default();
         doc.preferred_dialect = Dialect::Tester;
         doc.resize_layers_to_board();
         let msg = format!(
@@ -663,15 +667,97 @@ fn import_qmk_c(
         board,
         layers: parsed_layers,
         custom_assigns: BTreeMap::new(),
+        combos: Vec::new(),
         preferred_dialect: Dialect::Qmk,
     };
+    doc.combos = parse_qmk_c_combos(&clean, &aliases, &doc);
     doc.resize_layers_to_board();
     let msg = format!(
-        "Loaded QMK C keymap ({} layers · {})",
+        "Loaded QMK C keymap ({} layers · {} combos · {})",
         doc.layers.len(),
+        doc.combos.len(),
         doc.board.name
     );
     Ok(ImportOutcome::Keymap(doc, msg))
+}
+
+fn parse_qmk_c_combos(
+    clean: &str,
+    aliases: &HashMap<String, String>,
+    doc: &KeymapDoc,
+) -> Vec<Combo> {
+    // 1) Collect `const uint16_t PROGMEM <name>[] = { ... COMBO_END };` arrays.
+    let mut arrays: HashMap<String, Vec<String>> = HashMap::new();
+    let mut pos = 0;
+    while let Some(rel) = clean[pos..].find("COMBO_END") {
+        let end_tok = pos + rel;
+        let Some(open_brace) = clean[..end_tok].rfind('{') else {
+            pos = end_tok + 9;
+            continue;
+        };
+        let header = &clean[..open_brace];
+        if let Some(brack) = header.rfind('[') {
+            let before = header[..brack].trim_end();
+            let name = before
+                .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !name.is_empty() {
+                let items = split_top_level_args(&clean[open_brace + 1..end_tok]);
+                arrays.insert(name.to_owned(), items);
+            }
+        }
+        pos = end_tok + 9;
+    }
+
+    // 2) Collect `COMBO(arr_name, output)` entries.
+    let mut combos = Vec::new();
+    let mut cpos = 0;
+    let base_bindings = doc
+        .layers
+        .first()
+        .map(|l| l.bindings.as_slice())
+        .unwrap_or(&[]);
+    while let Some(rel) = clean[cpos..].find("COMBO(") {
+        let start = cpos + rel;
+        let prev_char = clean[..start].chars().next_back();
+        if prev_char.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            cpos = start + 6;
+            continue;
+        }
+        let Some(close) = matching_paren(clean, start + 5) else {
+            break;
+        };
+        let args = split_top_level_args(&clean[start + 6..close]);
+        if args.len() == 2 {
+            let arr_name = args[0].trim();
+            if let Some(trigger_tokens) = arrays.get(arr_name) {
+                let mut key_indices = Vec::new();
+                for tok in trigger_tokens {
+                    let b = parse_qmk_binding(tok, aliases);
+                    if let Some(idx) = base_bindings.iter().position(|kb| kb == &b) {
+                        key_indices.push(idx);
+                    } else if let Some(os) = b.os_code()
+                        && let Some(idx) = doc.board.keys.iter().position(|k| k.default_code == os)
+                    {
+                        key_indices.push(idx);
+                    }
+                }
+                if key_indices.len() >= 2 {
+                    combos.push(Combo {
+                        name: arr_name.trim_end_matches("_combo").to_owned(),
+                        keys: key_indices,
+                        output: parse_qmk_binding(&args[1], aliases),
+                        layers: Vec::new(),
+                        timeout_ms: None,
+                    });
+                }
+            }
+        }
+        cpos = close + 1;
+    }
+    combos
 }
 
 fn matching_paren(s: &str, open_idx: usize) -> Option<usize> {
@@ -827,26 +913,65 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
                     return Binding::StickyMod(m.to_owned());
                 }
             }
-            "C" | "LCTL" | "S" | "LSFT" | "A" | "LALT" | "G" | "LGUI" | "RCTL" | "RSFT"
-            | "RALT" | "RGUI"
-                if args.len() == 1 && !args[0].contains('(') =>
-            {
-                let modifier = match op.to_ascii_uppercase().as_str() {
-                    "C" | "LCTL" => "LCTL",
-                    "S" | "LSFT" => "LSFT",
-                    "A" | "LALT" => "LALT",
-                    "G" | "LGUI" => "LGUI",
-                    "RCTL" => "RCTL",
-                    "RSFT" => "RSFT",
-                    "RALT" => "RALT",
-                    _ => "RGUI",
-                };
-                return Binding::Modified {
-                    modifier: modifier.into(),
-                    key: normalize_qmk_key(&args[0], aliases),
+            "TD" if args.len() == 1 => {
+                return Binding::TapDance(args[0].trim().to_owned());
+            }
+            "MEH_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "MEH".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
                 };
             }
-            _ => {}
+            "HYPR_T" | "ALL_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "HYPR".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "C_S_T" | "LCS_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LCS".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "LCA_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LCA".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "LSA_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LSA".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "LSG_T" | "SGUI_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LSG".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "LCG_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LCG".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            "LAG_T" if args.len() == 1 => {
+                return Binding::ModTap {
+                    modifier: "LAG".into(),
+                    tap: normalize_qmk_key(&args[0], aliases),
+                };
+            }
+            _ => {
+                if let Some((modifier, key)) = unwrap_qmk_mods(resolved, aliases) {
+                    return Binding::Modified {
+                        modifier: modifier.to_owned(),
+                        key,
+                    };
+                }
+            }
         }
         return Binding::Raw {
             qmk: resolved.to_owned(),
@@ -856,6 +981,17 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
     }
 
     let norm = normalize_qmk_alias(resolved);
+    match norm {
+        "SC_LSPO" => return Binding::SpaceCadet(SpaceCadetKind::Lspo),
+        "SC_RSPC" => return Binding::SpaceCadet(SpaceCadetKind::Rspc),
+        "SC_LCPO" => return Binding::SpaceCadet(SpaceCadetKind::Lcpo),
+        "SC_RCPC" => return Binding::SpaceCadet(SpaceCadetKind::Rcpc),
+        "SC_LAPO" => return Binding::SpaceCadet(SpaceCadetKind::Lapo),
+        "SC_RAPC" => return Binding::SpaceCadet(SpaceCadetKind::Rapc),
+        "SC_SENT" => return Binding::SpaceCadet(SpaceCadetKind::Sent),
+        "QK_GESC" => return Binding::GraveEsc,
+        _ => {}
+    }
     if qmk_to_spec(norm).is_some() {
         return Binding::Key(norm.to_owned());
     }
@@ -864,6 +1000,79 @@ pub(in crate::tools::hardware::keys) fn parse_qmk_binding(
         zmk: "&none".into(),
         label: compact_raw_label(resolved),
     }
+}
+
+fn mod_mask_bit(op: &str) -> Option<u8> {
+    match op.to_ascii_uppercase().as_str() {
+        "C" | "LCTL" => Some(0b0001),
+        "S" | "LSFT" => Some(0b0010),
+        "A" | "LALT" | "LOPT" => Some(0b0100),
+        "G" | "LGUI" | "LCMD" | "LWIN" => Some(0b1000),
+        "LCS" | "C_S" => Some(0b0011),
+        "LCA" => Some(0b0101),
+        "LSA" => Some(0b0110),
+        "LCG" => Some(0b1001),
+        "LSG" | "SGUI" => Some(0b1010),
+        "LAG" => Some(0b1100),
+        "MEH" => Some(0b0111),
+        "HYPR" | "ALL" => Some(0b1111),
+        _ => None,
+    }
+}
+
+fn unwrap_qmk_mods(
+    expr: &str,
+    aliases: &HashMap<String, String>,
+) -> Option<(&'static str, String)> {
+    // Handle single right-side wrappers (`RCTL`, `RSFT`, `RALT`, `RGUI`) directly.
+    if let Some((op, inner)) = split_call(expr)
+        && !inner.contains('(')
+    {
+        let right = match op.to_ascii_uppercase().as_str() {
+            "RCTL" => Some("RCTL"),
+            "RSFT" => Some("RSFT"),
+            "RALT" | "ROPT" => Some("RALT"),
+            "RGUI" | "RCMD" | "RWIN" => Some("RGUI"),
+            _ => None,
+        };
+        if let Some(m) = right {
+            return Some((m, normalize_qmk_key(inner, aliases)));
+        }
+    }
+
+    let mut mask = 0_u8;
+    let mut cur = expr.trim();
+    let mut depth = 0;
+    while let Some((op, inner)) = split_call(cur) {
+        let Some(bit) = mod_mask_bit(op) else {
+            break;
+        };
+        mask |= bit;
+        cur = inner.trim();
+        depth += 1;
+        if depth > 4 {
+            return None;
+        }
+    }
+    if depth == 0 || cur.contains('(') {
+        return None;
+    }
+    let modifier = match mask {
+        0b0001 => "LCTL",
+        0b0010 => "LSFT",
+        0b0100 => "LALT",
+        0b1000 => "LGUI",
+        0b0011 => "LCS",
+        0b0101 => "LCA",
+        0b0110 => "LSA",
+        0b1001 => "LCG",
+        0b1010 => "LSG",
+        0b1100 => "LAG",
+        0b0111 => "MEH",
+        0b1111 => "HYPR",
+        _ => return None,
+    };
+    Some((modifier, normalize_qmk_key(cur, aliases)))
 }
 
 fn split_call(s: &str) -> Option<(&str, &str)> {
@@ -897,18 +1106,39 @@ fn normalize_qmk_mod(raw: &str) -> Option<&'static str> {
 // ZMK .keymap devicetree parser
 // ---------------------------------------------------------------------------
 
+fn extract_dt_block_with_compatible<'a>(clean: &'a str, compat: &str) -> Option<&'a str> {
+    let needle = format!("\"{compat}\"");
+    let pos = clean.find(&needle)?;
+    let open = clean[..pos].rfind('{')?;
+    let mut depth = 0_usize;
+    for (off, ch) in clean[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&clean[open + 1..open + off]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn import_zmk(
     filename: &str,
     text: &str,
     current_board: &BoardDef,
 ) -> Result<ImportOutcome, String> {
     let clean = strip_c_comments(text);
+    let keymap_scope = extract_dt_block_with_compatible(&clean, "zmk,keymap").unwrap_or(&clean);
     let mut layers = Vec::new();
     let mut scan = 0;
 
-    while let Some(rel) = clean[scan..].find("bindings") {
+    while let Some(rel) = keymap_scope[scan..].find("bindings") {
         let pos = scan + rel;
-        let after = clean[pos + "bindings".len()..].trim_start();
+        let after = keymap_scope[pos + "bindings".len()..].trim_start();
         let Some(after_eq) = after.strip_prefix('=') else {
             scan = pos + 8;
             continue;
@@ -918,14 +1148,14 @@ fn import_zmk(
             scan = pos + 8;
             continue;
         }
-        let open_abs = clean.len() - after_eq_trim.len();
-        let Some(close_rel) = clean[open_abs + 1..].find('>') else {
+        let open_abs = keymap_scope.len() - after_eq_trim.len();
+        let Some(close_rel) = keymap_scope[open_abs + 1..].find('>') else {
             return Err("Unclosed `bindings = < ... >` block in ZMK keymap.".into());
         };
-        let body = &clean[open_abs + 1..open_abs + 1 + close_rel];
+        let body = &keymap_scope[open_abs + 1..open_abs + 1 + close_rel];
 
         // Extract enclosing layer node header (`name { display-name = "..."; ... bindings = <`)
-        let prefix = &clean[..pos];
+        let prefix = &keymap_scope[..pos];
         let mut node_name = format!("Layer {}", layers.len());
         let mut display_name = None;
         if let Some(brace) = prefix.rfind('{') {
@@ -967,6 +1197,10 @@ fn import_zmk(
         return Err("No ZMK `bindings = < ... >` layers found in file.".into());
     }
 
+    let combos = extract_dt_block_with_compatible(&clean, "zmk,combos")
+        .map(parse_zmk_combos)
+        .unwrap_or_default();
+
     let key_count = Some(layers[0].bindings.len());
     let board = resolve_board(filename, key_count, current_board);
     let mut doc = KeymapDoc {
@@ -974,15 +1208,103 @@ fn import_zmk(
         board,
         layers,
         custom_assigns: BTreeMap::new(),
+        combos,
         preferred_dialect: Dialect::Zmk,
     };
     doc.resize_layers_to_board();
     let msg = format!(
-        "Loaded ZMK keymap ({} layers · {})",
+        "Loaded ZMK keymap ({} layers · {} combos · {})",
         doc.layers.len(),
+        doc.combos.len(),
         doc.board.name
     );
     Ok(ImportOutcome::Keymap(doc, msg))
+}
+
+fn parse_zmk_combos(scope: &str) -> Vec<Combo> {
+    let mut out = Vec::new();
+    let mut scan = 0;
+    while let Some(rel) = scope[scan..].find('{') {
+        let open = scan + rel;
+        let header = scope[scan..open]
+            .rsplit([';', '}'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        let mut depth = 0_usize;
+        let mut close = None;
+        for (off, ch) in scope[open..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + off);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = close else { break };
+        let body = &scope[open + 1..end];
+        let keys = parse_dt_int_prop(body, "key-positions")
+            .into_iter()
+            .map(|v| v as usize)
+            .collect::<Vec<_>>();
+        let bindings = extract_dt_angle_prop(body, "bindings")
+            .map(parse_zmk_bindings_stream)
+            .unwrap_or_default();
+        if keys.len() >= 2
+            && let Some(output) = bindings.into_iter().next()
+        {
+            let layers = parse_dt_int_prop(body, "layers")
+                .into_iter()
+                .map(|v| v as u8)
+                .collect();
+            let timeout_ms = parse_dt_int_prop(body, "timeout-ms")
+                .first()
+                .map(|&v| v as u16);
+            let name = header
+                .split_once(':')
+                .map_or(header, |(a, _)| a)
+                .trim()
+                .trim_start_matches("combo_")
+                .to_owned();
+            out.push(Combo {
+                name: if name.is_empty() {
+                    format!("combo_{}", out.len())
+                } else {
+                    name
+                },
+                keys,
+                output,
+                layers,
+                timeout_ms,
+            });
+        }
+        scan = end + 1;
+    }
+    out
+}
+
+fn extract_dt_angle_prop<'a>(body: &'a str, prop: &str) -> Option<&'a str> {
+    let pos = body.find(prop)?;
+    let after = body[pos + prop.len()..].trim_start();
+    let eq = after.strip_prefix('=')?.trim_start();
+    let open = eq.strip_prefix('<')?;
+    let end = open.find('>')?;
+    Some(&open[..end])
+}
+
+fn parse_dt_int_prop(body: &str, prop: &str) -> Vec<u32> {
+    extract_dt_angle_prop(body, prop)
+        .map(|s| {
+            s.split_ascii_whitespace()
+                .filter_map(|t| t.parse::<u32>().ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_zmk_bindings_stream(body: &str) -> Vec<Binding> {
@@ -1016,6 +1338,15 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
         "&bootloader" => Binding::Key("QK_BOOT".into()),
         "&sys_reset" => Binding::Key("QK_RBT".into()),
         "&caps_word" => Binding::Key("CW_TOGG".into()),
+        "&gresc" => Binding::GraveEsc,
+        "&key_repeat" => Binding::Key("QK_REP".into()),
+        "&mkp" | "&mmv" | "&msc" if !args.is_empty() => {
+            if let Some(spec) = zmk_to_spec(&args[0]) {
+                Binding::Key(spec.qmk.to_owned())
+            } else {
+                raw_zmk(&raw)
+            }
+        }
         "&mo" => args
             .first()
             .and_then(|s| s.parse::<u8>().ok())
@@ -1042,33 +1373,30 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
                 raw_zmk(&raw)
             }
         }
-        "&mt" if args.len() >= 2 => Binding::ModTap {
-            modifier: zmk_mod_to_qmk(&args[0]).to_owned(),
-            tap: z_to_qmk(&args[1]),
-        },
+        "&mt" if args.len() >= 2 => {
+            let m = zmk_mod_to_qmk(&args[0]);
+            let t = normalize_zmk_alias(&args[1]);
+            match (m, t) {
+                ("LSFT", "LPAR") => Binding::SpaceCadet(SpaceCadetKind::Lspo),
+                ("RSFT", "RPAR") => Binding::SpaceCadet(SpaceCadetKind::Rspc),
+                ("LCTL", "LPAR") => Binding::SpaceCadet(SpaceCadetKind::Lcpo),
+                ("RCTL", "RPAR") => Binding::SpaceCadet(SpaceCadetKind::Rcpc),
+                ("LALT", "LPAR") => Binding::SpaceCadet(SpaceCadetKind::Lapo),
+                ("RALT", "RPAR") => Binding::SpaceCadet(SpaceCadetKind::Rapc),
+                _ => Binding::ModTap {
+                    modifier: m.to_owned(),
+                    tap: z_to_qmk(&args[1]),
+                },
+            }
+        }
         "&sk" if !args.is_empty() => Binding::StickyMod(zmk_mod_to_qmk(&args[0]).to_owned()),
         "&kp" if !args.is_empty() => {
             let arg = &args[0];
-            if let Some((prefix, inner)) = split_call(arg)
-                && !inner.contains('(')
-            {
-                let modifier = match prefix.to_ascii_uppercase().as_str() {
-                    "LC" => Some("LCTL"),
-                    "LS" => Some("LSFT"),
-                    "LA" => Some("LALT"),
-                    "LG" => Some("LGUI"),
-                    "RC" => Some("RCTL"),
-                    "RS" => Some("RSFT"),
-                    "RA" => Some("RALT"),
-                    "RG" => Some("RGUI"),
-                    _ => None,
+            if let Some((modifier, key)) = unwrap_zmk_mods(arg, &z_to_qmk) {
+                return Binding::Modified {
+                    modifier: modifier.to_owned(),
+                    key,
                 };
-                if let Some(m) = modifier {
-                    return Binding::Modified {
-                        modifier: m.into(),
-                        key: z_to_qmk(inner),
-                    };
-                }
             }
             if let Some(spec) = zmk_to_spec(arg) {
                 Binding::Key(spec.qmk.to_owned())
@@ -1077,8 +1405,9 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
             }
         }
         _ => {
-            // Treat 2-arg custom hold-tap like `&hm LCTRL A` cleanly if arg 0 is a modifier.
-            if args.len() == 2 && zmk_mod_to_qmk(&args[0]) != normalize_zmk_alias(&args[0]) {
+            if let Some(td) = op.strip_prefix("&td_") {
+                Binding::TapDance(td.to_owned())
+            } else if args.len() == 2 && zmk_mod_to_qmk(&args[0]) != normalize_zmk_alias(&args[0]) {
                 Binding::ModTap {
                     modifier: zmk_mod_to_qmk(&args[0]).to_owned(),
                     tap: z_to_qmk(&args[1]),
@@ -1088,6 +1417,61 @@ fn parse_zmk_behavior(tokens: Vec<String>) -> Binding {
             }
         }
     }
+}
+
+fn unwrap_zmk_mods(arg: &str, z_to_qmk: &dyn Fn(&str) -> String) -> Option<(&'static str, String)> {
+    if let Some((prefix, inner)) = split_call(arg)
+        && !inner.contains('(')
+    {
+        let right = match prefix.to_ascii_uppercase().as_str() {
+            "RC" => Some("RCTL"),
+            "RS" => Some("RSFT"),
+            "RA" => Some("RALT"),
+            "RG" => Some("RGUI"),
+            _ => None,
+        };
+        if let Some(m) = right {
+            return Some((m, z_to_qmk(inner)));
+        }
+    }
+    let mut mask = 0_u8;
+    let mut cur = arg.trim();
+    let mut depth = 0;
+    while let Some((prefix, inner)) = split_call(cur) {
+        let bit = match prefix.to_ascii_uppercase().as_str() {
+            "LC" => Some(0b0001),
+            "LS" => Some(0b0010),
+            "LA" => Some(0b0100),
+            "LG" => Some(0b1000),
+            _ => None,
+        };
+        let Some(bit) = bit else { break };
+        mask |= bit;
+        cur = inner.trim();
+        depth += 1;
+        if depth > 4 {
+            return None;
+        }
+    }
+    if depth == 0 || cur.contains('(') {
+        return None;
+    }
+    let modifier = match mask {
+        0b0001 => "LCTL",
+        0b0010 => "LSFT",
+        0b0100 => "LALT",
+        0b1000 => "LGUI",
+        0b0011 => "LCS",
+        0b0101 => "LCA",
+        0b0110 => "LSA",
+        0b1001 => "LCG",
+        0b1010 => "LSG",
+        0b1100 => "LAG",
+        0b0111 => "MEH",
+        0b1111 => "HYPR",
+        _ => return None,
+    };
+    Some((modifier, z_to_qmk(cur)))
 }
 
 fn raw_zmk(raw: &str) -> Binding {
@@ -1200,6 +1584,41 @@ pub(in crate::tools::hardware::keys) fn export_qmk_c(doc: &KeymapDoc) -> String 
         out.push_str("    ),\n");
     }
     out.push_str("};\n");
+    let valid_combos: Vec<(usize, &Combo)> = doc
+        .combos
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.keys.len() >= 2)
+        .collect();
+    if !valid_combos.is_empty() {
+        out.push('\n');
+        let base = doc
+            .layers
+            .first()
+            .map(|l| l.bindings.as_slice())
+            .unwrap_or(&[]);
+        for &(ci, combo) in &valid_combos {
+            let ident = sanitize_c_ident(&combo.name, ci).to_ascii_lowercase();
+            let elems: Vec<String> = combo
+                .keys
+                .iter()
+                .map(|&ki| base.get(ki).map_or_else(|| "KC_NO".into(), Binding::to_qmk))
+                .collect();
+            out.push_str(&format!(
+                "const uint16_t PROGMEM {ident}_combo[] = {{ {}, COMBO_END }};\n",
+                elems.join(", ")
+            ));
+        }
+        out.push_str("combo_t key_combos[] = {\n");
+        for &(ci, combo) in &valid_combos {
+            let ident = sanitize_c_ident(&combo.name, ci).to_ascii_lowercase();
+            out.push_str(&format!(
+                "    COMBO({ident}_combo, {}),\n",
+                combo.output.to_qmk()
+            ));
+        }
+        out.push_str("};\n");
+    }
     out
 }
 
@@ -1209,7 +1628,41 @@ pub(in crate::tools::hardware::keys) fn export_zmk_keymap(doc: &KeymapDoc) -> St
     out.push_str("#include <dt-bindings/zmk/keys.h>\n");
     out.push_str("#include <dt-bindings/zmk/bt.h>\n");
     out.push_str("#include <dt-bindings/zmk/outputs.h>\n\n");
-    out.push_str("/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n\n");
+    out.push_str("/ {\n");
+    let valid_combos: Vec<(usize, &Combo)> = doc
+        .combos
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.keys.len() >= 2)
+        .collect();
+    if !valid_combos.is_empty() {
+        out.push_str("    combos {\n        compatible = \"zmk,combos\";\n");
+        for (ci, combo) in valid_combos {
+            let node = format!(
+                "combo_{}",
+                sanitize_dts_ident(&combo.name, ci).trim_end_matches("_layer")
+            );
+            let pos_list: Vec<String> = combo.keys.iter().map(|k| k.to_string()).collect();
+            out.push_str(&format!("        {node} {{\n"));
+            if let Some(ms) = combo.timeout_ms {
+                out.push_str(&format!("            timeout-ms = <{ms}>;\n"));
+            }
+            out.push_str(&format!(
+                "            key-positions = <{}>;\n",
+                pos_list.join(" ")
+            ));
+            if !combo.layers.is_empty() {
+                let ls: Vec<String> = combo.layers.iter().map(|l| l.to_string()).collect();
+                out.push_str(&format!("            layers = <{}>;\n", ls.join(" ")));
+            }
+            out.push_str(&format!(
+                "            bindings = <{}>;\n        }};\n",
+                combo.output.to_zmk()
+            ));
+        }
+        out.push_str("    };\n\n");
+    }
+    out.push_str("    keymap {\n        compatible = \"zmk,keymap\";\n\n");
     for (i, layer) in doc.layers.iter().enumerate() {
         let node = sanitize_dts_ident(&layer.name, i);
         out.push_str(&format!("        {node} {{\n"));
@@ -1241,6 +1694,8 @@ struct CustomExport<'a> {
     board: Option<BoardId>,
     keys: Vec<CustomExportKey<'a>>,
     layers: &'a [Layer],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    combos: &'a Vec<Combo>,
 }
 
 pub(in crate::tools::hardware::keys) fn export_custom_json(
@@ -1261,6 +1716,7 @@ pub(in crate::tools::hardware::keys) fn export_custom_json(
         board: doc.board.id,
         keys,
         layers: &doc.layers,
+        combos: &doc.combos,
     };
     serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
 }
@@ -1475,5 +1931,81 @@ mod tests {
         assert_eq!(assigns2[&5].label.as_deref(), Some("Go"));
 
         assert!(import_auto("bad.json", "{broken", &fallback).is_err());
+    }
+
+    #[test]
+    fn space_cadet_chords_and_combos_roundtrip_qmk_and_zmk() {
+        let board = BoardId::Corne42.build();
+        let mut doc = KeymapDoc::default_for(board.clone());
+        doc.layers[0].bindings[24] = Binding::SpaceCadet(SpaceCadetKind::Lspo);
+        doc.layers[0].bindings[35] = Binding::SpaceCadet(SpaceCadetKind::Rspc);
+        doc.layers[0].bindings[0] = Binding::GraveEsc;
+        doc.layers[0].bindings[1] = Binding::Modified {
+            modifier: "LCS".into(),
+            key: "KC_TAB".into(),
+        };
+        doc.layers[0].bindings[2] = Binding::Modified {
+            modifier: "HYPR".into(),
+            key: "KC_SPC".into(),
+        };
+        doc.layers[0].bindings[3] = Binding::ModTap {
+            modifier: "MEH".into(),
+            tap: "KC_E".into(),
+        };
+        doc.combos.push(Combo {
+            name: "jk_esc".into(),
+            keys: vec![19, 20],
+            output: Binding::Key("KC_ESC".into()),
+            layers: vec![],
+            timeout_ms: Some(50),
+        });
+
+        let c_code = export_qmk_c(&doc);
+        let ImportOutcome::Keymap(from_c, _) = import_auto("corne.c", &c_code, &board).unwrap()
+        else {
+            panic!("expected QMK C keymap");
+        };
+        assert_eq!(
+            from_c.layers[0].bindings[24],
+            Binding::SpaceCadet(SpaceCadetKind::Lspo)
+        );
+        assert_eq!(from_c.layers[0].bindings[0], Binding::GraveEsc);
+        assert_eq!(from_c.layers[0].bindings[1], doc.layers[0].bindings[1]);
+        assert_eq!(from_c.layers[0].bindings[2], doc.layers[0].bindings[2]);
+        assert_eq!(from_c.layers[0].bindings[3], doc.layers[0].bindings[3]);
+        assert_eq!(from_c.combos.len(), 1);
+        assert_eq!(from_c.combos[0].keys, vec![19, 20]);
+        assert_eq!(from_c.combos[0].output, Binding::Key("KC_ESC".into()));
+
+        // Nested C(S(...)) parses directly into LCS chord.
+        assert_eq!(
+            parse_qmk_binding("C(S(KC_Z))", &HashMap::new()),
+            Binding::Modified {
+                modifier: "LCS".into(),
+                key: "KC_Z".into()
+            }
+        );
+
+        let zmk_code = export_zmk_keymap(&doc);
+        let ImportOutcome::Keymap(from_zmk, _) =
+            import_auto("corne.keymap", &zmk_code, &board).unwrap()
+        else {
+            panic!("expected ZMK keymap");
+        };
+        assert_eq!(from_zmk.layers.len(), 2);
+        assert_eq!(
+            from_zmk.layers[0].bindings[24],
+            Binding::SpaceCadet(SpaceCadetKind::Lspo)
+        );
+        assert_eq!(
+            from_zmk.layers[0].bindings[35],
+            Binding::SpaceCadet(SpaceCadetKind::Rspc)
+        );
+        assert_eq!(from_zmk.layers[0].bindings[0], Binding::GraveEsc);
+        assert_eq!(from_zmk.layers[0].bindings[1], doc.layers[0].bindings[1]);
+        assert_eq!(from_zmk.layers[0].bindings[2], doc.layers[0].bindings[2]);
+        assert_eq!(from_zmk.combos.len(), 1);
+        assert_eq!(from_zmk.combos[0].keys, vec![19, 20]);
+        assert_eq!(from_zmk.combos[0].timeout_ms, Some(50));
     }
 }

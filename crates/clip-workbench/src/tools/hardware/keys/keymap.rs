@@ -36,6 +36,7 @@ pub(in crate::tools::hardware::keys) enum KeyCategory {
     Function,
     Numpad,
     Media,
+    Mouse,
     System,
 }
 
@@ -50,6 +51,7 @@ impl KeyCategory {
         Self::Function,
         Self::Numpad,
         Self::Media,
+        Self::Mouse,
         Self::System,
     ];
 
@@ -64,6 +66,7 @@ impl KeyCategory {
             Self::Function => "Fn",
             Self::Numpad => "Pad",
             Self::Media => "Media",
+            Self::Mouse => "Mouse",
             Self::System => "Sys",
         }
     }
@@ -88,7 +91,37 @@ pub(in crate::tools::hardware::keys) const MODIFIERS: &[(&str, &str, &str, &str)
     ("RSFT", "MOD_RSFT", "RSHIFT", "RSft"),
     ("RALT", "MOD_RALT", "RALT", "RAlt"),
     ("RGUI", "MOD_RGUI", "RGUI", "RGui"),
+    ("LCS", "MOD_LCTL | MOD_LSFT", "LC(LSHIFT)", "C+S"),
+    ("LCA", "MOD_LCTL | MOD_LALT", "LC(LALT)", "C+A"),
+    ("LSA", "MOD_LSFT | MOD_LALT", "LS(LALT)", "S+A"),
+    ("LSG", "MOD_LSFT | MOD_LGUI", "LS(LGUI)", "S+G"),
+    ("LCG", "MOD_LCTL | MOD_LGUI", "LC(LGUI)", "C+G"),
+    ("LAG", "MOD_LALT | MOD_LGUI", "LA(LGUI)", "A+G"),
+    ("MEH", "MOD_MEH", "LC(LS(LALT))", "Meh"),
+    ("HYPR", "MOD_HYPR", "LC(LS(LA(LGUI)))", "Hypr"),
 ];
+
+pub(in crate::tools::hardware::keys) fn mod_os_codes(modifier: &str) -> &'static [&'static str] {
+    match modifier.to_ascii_uppercase().as_str() {
+        "LCTL" | "LCTRL" => &["ControlLeft"],
+        "LSFT" | "LSHIFT" => &["ShiftLeft"],
+        "LALT" => &["AltLeft"],
+        "LGUI" => &["SuperLeft"],
+        "RCTL" | "RCTRL" => &["ControlRight"],
+        "RSFT" | "RSHIFT" => &["ShiftRight"],
+        "RALT" => &["AltRight"],
+        "RGUI" => &["SuperRight"],
+        "LCS" => &["ControlLeft", "ShiftLeft"],
+        "LCA" => &["ControlLeft", "AltLeft"],
+        "LSA" => &["ShiftLeft", "AltLeft"],
+        "LSG" => &["ShiftLeft", "SuperLeft"],
+        "LCG" => &["ControlLeft", "SuperLeft"],
+        "LAG" => &["AltLeft", "SuperLeft"],
+        "MEH" => &["ControlLeft", "ShiftLeft", "AltLeft"],
+        "HYPR" => &["ControlLeft", "ShiftLeft", "AltLeft", "SuperLeft"],
+        _ => &[],
+    }
+}
 
 pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
     // Alpha
@@ -1137,6 +1170,84 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         short_label: "Bri−",
         category: KeyCategory::Media,
     },
+    // Mouse keys
+    KeycodeSpec {
+        qmk: "MS_UP",
+        zmk: "MOVE_UP",
+        os_code: "",
+        short_label: "M↑",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_DOWN",
+        zmk: "MOVE_DOWN",
+        os_code: "",
+        short_label: "M↓",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_LEFT",
+        zmk: "MOVE_LEFT",
+        os_code: "",
+        short_label: "M←",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_RGHT",
+        zmk: "MOVE_RIGHT",
+        os_code: "",
+        short_label: "M→",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_BTN1",
+        zmk: "LCLK",
+        os_code: "",
+        short_label: "MB1",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_BTN2",
+        zmk: "RCLK",
+        os_code: "",
+        short_label: "MB2",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_BTN3",
+        zmk: "MCLK",
+        os_code: "",
+        short_label: "MB3",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_WHLU",
+        zmk: "SCRL_UP",
+        os_code: "",
+        short_label: "Wh↑",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_WHLD",
+        zmk: "SCRL_DOWN",
+        os_code: "",
+        short_label: "Wh↓",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_WHLL",
+        zmk: "SCRL_LEFT",
+        os_code: "",
+        short_label: "Wh←",
+        category: KeyCategory::Mouse,
+    },
+    KeycodeSpec {
+        qmk: "MS_WHLR",
+        zmk: "SCRL_RIGHT",
+        os_code: "",
+        short_label: "Wh→",
+        category: KeyCategory::Mouse,
+    },
     // System (QMK & ZMK control codes)
     KeycodeSpec {
         qmk: "QK_BOOT",
@@ -1157,6 +1268,27 @@ pub(in crate::tools::hardware::keys) const KEYCODES: &[KeycodeSpec] = &[
         zmk: "CAPS_WORD",
         os_code: "",
         short_label: "CapsW",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "QK_REP",
+        zmk: "KEY_REPEAT",
+        os_code: "",
+        short_label: "Rep",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "QK_AREP",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "ARep",
+        category: KeyCategory::System,
+    },
+    KeycodeSpec {
+        qmk: "QK_LEAD",
+        zmk: "NONE",
+        os_code: "",
+        short_label: "Lead",
         category: KeyCategory::System,
     },
     KeycodeSpec {
@@ -1226,6 +1358,25 @@ pub(in crate::tools::hardware::keys) fn normalize_qmk_alias(tok: &str) -> &str {
         "KC_MEDIA_STOP" => "KC_MSTP",
         "KC_MEDIA_NEXT_TRACK" => "KC_MNXT",
         "KC_MEDIA_PREV_TRACK" => "KC_MPRV",
+        "KC_GESC" | "GRESC" => "QK_GESC",
+        "KC_LSPO" => "SC_LSPO",
+        "KC_RSPC" => "SC_RSPC",
+        "KC_LCPO" => "SC_LCPO",
+        "KC_RCPC" => "SC_RCPC",
+        "KC_LAPO" => "SC_LAPO",
+        "KC_RAPC" => "SC_RAPC",
+        "KC_SFTENT" => "SC_SENT",
+        "KC_MS_U" | "KC_MS_UP" => "MS_UP",
+        "KC_MS_D" | "KC_MS_DOWN" => "MS_DOWN",
+        "KC_MS_L" | "KC_MS_LEFT" => "MS_LEFT",
+        "KC_MS_R" | "KC_MS_RIGHT" => "MS_RGHT",
+        "KC_BTN1" => "MS_BTN1",
+        "KC_BTN2" => "MS_BTN2",
+        "KC_BTN3" => "MS_BTN3",
+        "KC_WH_U" => "MS_WHLU",
+        "KC_WH_D" => "MS_WHLD",
+        "KC_WH_L" => "MS_WHLL",
+        "KC_WH_R" => "MS_WHLR",
         "RESET" => "QK_BOOT",
         other => other,
     }
@@ -1343,21 +1494,123 @@ fn qmk_mod_fn_prefix(mod_tok: &str) -> &str {
         "RSFT" => "RSFT",
         "RALT" => "RALT",
         "RGUI" => "RGUI",
+        "LCS" => "LCS",
+        "LCA" => "LCA",
+        "LSA" => "LSA",
+        "LSG" => "LSG",
+        "LCG" => "LCG",
+        "LAG" => "LAG",
+        "MEH" => "MEH",
+        "HYPR" => "HYPR",
         _ => "LCTL",
     }
 }
 
-fn zmk_mod_fn_prefix(mod_tok: &str) -> &str {
+fn wrap_zmk_mods(mod_tok: &str, key: &str) -> String {
     match mod_tok.to_ascii_uppercase().as_str() {
-        "LCTL" | "LCTRL" => "LC",
-        "LSFT" | "LSHIFT" => "LS",
-        "LALT" => "LA",
-        "LGUI" => "LG",
-        "RCTL" | "RCTRL" => "RC",
-        "RSFT" | "RSHIFT" => "RS",
-        "RALT" => "RA",
-        "RGUI" => "RG",
-        _ => "LC",
+        "LCTL" | "LCTRL" => format!("LC({key})"),
+        "LSFT" | "LSHIFT" => format!("LS({key})"),
+        "LALT" => format!("LA({key})"),
+        "LGUI" => format!("LG({key})"),
+        "RCTL" | "RCTRL" => format!("RC({key})"),
+        "RSFT" | "RSHIFT" => format!("RS({key})"),
+        "RALT" => format!("RA({key})"),
+        "RGUI" => format!("RG({key})"),
+        "LCS" => format!("LC(LS({key}))"),
+        "LCA" => format!("LC(LA({key}))"),
+        "LSA" => format!("LS(LA({key}))"),
+        "LSG" => format!("LS(LG({key}))"),
+        "LCG" => format!("LC(LG({key}))"),
+        "LAG" => format!("LA(LG({key}))"),
+        "MEH" => format!("LC(LS(LA({key})))"),
+        "HYPR" => format!("LC(LS(LA(LG({key}))))"),
+        _ => format!("LC({key})"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) enum SpaceCadetKind {
+    Lspo,
+    Rspc,
+    Lcpo,
+    Rcpc,
+    Lapo,
+    Rapc,
+    Sent,
+}
+
+impl SpaceCadetKind {
+    pub const ALL: &[Self] = &[
+        Self::Lspo,
+        Self::Rspc,
+        Self::Lcpo,
+        Self::Rcpc,
+        Self::Lapo,
+        Self::Rapc,
+        Self::Sent,
+    ];
+
+    pub fn qmk(self) -> &'static str {
+        match self {
+            Self::Lspo => "SC_LSPO",
+            Self::Rspc => "SC_RSPC",
+            Self::Lcpo => "SC_LCPO",
+            Self::Rcpc => "SC_RCPC",
+            Self::Lapo => "SC_LAPO",
+            Self::Rapc => "SC_RAPC",
+            Self::Sent => "SC_SENT",
+        }
+    }
+
+    pub fn zmk(self) -> &'static str {
+        match self {
+            Self::Lspo => "&mt LSHIFT LPAR",
+            Self::Rspc => "&mt RSHIFT RPAR",
+            Self::Lcpo => "&mt LCTRL LPAR",
+            Self::Rcpc => "&mt RCTRL RPAR",
+            Self::Lapo => "&mt LALT LPAR",
+            Self::Rapc => "&mt RALT RPAR",
+            Self::Sent => "&mt RSHIFT RET",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lspo => "LSPO  LSft / (",
+            Self::Rspc => "RSPC  RSft / )",
+            Self::Lcpo => "LCPO  LCtl / (",
+            Self::Rcpc => "RCPC  RCtl / )",
+            Self::Lapo => "LAPO  LAlt / (",
+            Self::Rapc => "RAPC  RAlt / )",
+            Self::Sent => "SENT  RSft / Enter",
+        }
+    }
+
+    pub fn tap_label(self) -> &'static str {
+        match self {
+            Self::Lspo | Self::Lcpo | Self::Lapo => "(",
+            Self::Rspc | Self::Rcpc | Self::Rapc => ")",
+            Self::Sent => "Enter",
+        }
+    }
+
+    pub fn hold_mod(self) -> &'static str {
+        match self {
+            Self::Lspo => "LSFT",
+            Self::Rspc | Self::Sent => "RSFT",
+            Self::Lcpo => "LCTL",
+            Self::Rcpc => "RCTL",
+            Self::Lapo => "LALT",
+            Self::Rapc => "RALT",
+        }
+    }
+
+    pub fn tap_os_code(self) -> &'static str {
+        match self {
+            Self::Lspo | Self::Lcpo | Self::Lapo => "Digit9",
+            Self::Rspc | Self::Rcpc | Self::Rapc => "Digit0",
+            Self::Sent => "Enter",
+        }
     }
 }
 
@@ -1383,6 +1636,9 @@ pub(in crate::tools::hardware::keys) enum Binding {
         key: String,
     },
     StickyMod(String),
+    SpaceCadet(SpaceCadetKind),
+    GraveEsc,
+    TapDance(String),
     Raw {
         qmk: String,
         zmk: String,
@@ -1410,6 +1666,9 @@ impl Binding {
             Self::ModTap { .. } => "Mod-Tap",
             Self::Modified { .. } => "Modified",
             Self::StickyMod(_) => "Sticky Mod",
+            Self::SpaceCadet(_) => "Space Cadet",
+            Self::GraveEsc => "Grave Esc",
+            Self::TapDance(_) => "Tap Dance",
             Self::Raw { .. } => "Raw / Custom",
         }
     }
@@ -1427,11 +1686,18 @@ impl Binding {
                 format!("LT({layer}, {})", normalize_qmk_alias(tap))
             }
             Self::ModTap { modifier, tap } => {
-                format!(
-                    "MT({}, {})",
-                    qmk_mod_to_mod_flag(modifier),
-                    normalize_qmk_alias(tap)
-                )
+                let norm_tap = normalize_qmk_alias(tap);
+                match modifier.to_ascii_uppercase().as_str() {
+                    "LCS" => format!("C_S_T({norm_tap})"),
+                    "LCA" => format!("LCA_T({norm_tap})"),
+                    "LSA" => format!("LSA_T({norm_tap})"),
+                    "LSG" => format!("LSG_T({norm_tap})"),
+                    "LCG" => format!("LCG_T({norm_tap})"),
+                    "LAG" => format!("LAG_T({norm_tap})"),
+                    "MEH" => format!("MEH_T({norm_tap})"),
+                    "HYPR" => format!("HYPR_T({norm_tap})"),
+                    _ => format!("MT({}, {norm_tap})", qmk_mod_to_mod_flag(modifier)),
+                }
             }
             Self::Modified { modifier, key } => {
                 format!(
@@ -1441,6 +1707,9 @@ impl Binding {
                 )
             }
             Self::StickyMod(m) => format!("OSM({})", qmk_mod_to_mod_flag(m)),
+            Self::SpaceCadet(sc) => sc.qmk().into(),
+            Self::GraveEsc => "QK_GESC".into(),
+            Self::TapDance(name) => format!("TD({name})"),
             Self::Raw { qmk, .. } => qmk.clone(),
         }
     }
@@ -1449,18 +1718,31 @@ impl Binding {
         match self {
             Self::Key(k) => {
                 let norm = normalize_qmk_alias(k);
-                if norm == "QK_BOOT" {
-                    "&bootloader".into()
-                } else if norm == "QK_RBT" {
-                    "&sys_reset".into()
-                } else if norm == "CW_TOGG" {
-                    "&caps_word".into()
-                } else if norm == "EE_CLR" {
-                    "&bt BT_CLR".into()
-                } else if let Some(spec) = qmk_to_spec(norm) {
-                    format!("&kp {}", spec.zmk)
-                } else {
-                    format!("&kp {}", norm.trim_start_matches("KC_"))
+                match norm {
+                    "QK_BOOT" => "&bootloader".into(),
+                    "QK_RBT" => "&sys_reset".into(),
+                    "CW_TOGG" => "&caps_word".into(),
+                    "QK_REP" => "&key_repeat".into(),
+                    "EE_CLR" => "&bt BT_CLR".into(),
+                    "MS_BTN1" | "MS_BTN2" | "MS_BTN3" => {
+                        let z = qmk_to_spec(norm).map_or("LCLK", |s| s.zmk);
+                        format!("&mkp {z}")
+                    }
+                    "MS_UP" | "MS_DOWN" | "MS_LEFT" | "MS_RGHT" => {
+                        let z = qmk_to_spec(norm).map_or("MOVE_UP", |s| s.zmk);
+                        format!("&mmv {z}")
+                    }
+                    "MS_WHLU" | "MS_WHLD" | "MS_WHLL" | "MS_WHLR" => {
+                        let z = qmk_to_spec(norm).map_or("SCRL_UP", |s| s.zmk);
+                        format!("&msc {z}")
+                    }
+                    _ => {
+                        if let Some(spec) = qmk_to_spec(norm) {
+                            format!("&kp {}", spec.zmk)
+                        } else {
+                            format!("&kp {}", norm.trim_start_matches("KC_"))
+                        }
+                    }
                 }
             }
             Self::Trans => "&trans".into(),
@@ -1479,9 +1761,12 @@ impl Binding {
             }
             Self::Modified { modifier, key } => {
                 let z = qmk_to_spec(key).map_or(key.as_str(), |s| s.zmk);
-                format!("&kp {}({z})", zmk_mod_fn_prefix(modifier))
+                format!("&kp {}", wrap_zmk_mods(modifier, z))
             }
             Self::StickyMod(m) => format!("&sk {}", qmk_mod_to_zmk(m)),
+            Self::SpaceCadet(sc) => sc.zmk().into(),
+            Self::GraveEsc => "&gresc".into(),
+            Self::TapDance(name) => format!("&td_{}", name.to_ascii_lowercase()),
             Self::Raw { zmk, .. } => zmk.clone(),
         }
     }
@@ -1494,6 +1779,9 @@ impl Binding {
             | Self::Modified { key: k, .. } => {
                 qmk_to_spec(k).map(|s| s.os_code).filter(|s| !s.is_empty())
             }
+            Self::SpaceCadet(sc) => Some(sc.tap_os_code()),
+            Self::GraveEsc => Some("Escape"),
+            Self::StickyMod(m) => mod_os_codes(m).first().copied(),
             _ => None,
         }
     }
@@ -1505,7 +1793,10 @@ impl Binding {
                     if !spec.os_code.is_empty()
                         && !matches!(
                             spec.category,
-                            KeyCategory::Numpad | KeyCategory::Media | KeyCategory::System
+                            KeyCategory::Numpad
+                                | KeyCategory::Media
+                                | KeyCategory::Mouse
+                                | KeyCategory::System
                         )
                     {
                         let mapped = os_layout.caption(spec.os_code);
@@ -1554,9 +1845,15 @@ impl Binding {
             }
             Self::Modified { modifier, key } => {
                 let (p, _) = Self::Key(key.clone()).short_labels(os_layout);
-                (format!("{}+{p}", mod_short_label(modifier)), None)
+                (p, Some(mod_short_label(modifier).to_owned()))
             }
             Self::StickyMod(m) => (format!("SK {}", mod_short_label(m)), None),
+            Self::SpaceCadet(sc) => (
+                sc.tap_label().into(),
+                Some(mod_short_label(sc.hold_mod()).to_owned()),
+            ),
+            Self::GraveEsc => ("Esc".into(), Some("`~".into())),
+            Self::TapDance(name) => (name.clone(), Some("TD".into())),
             Self::Raw { label, qmk, zmk } => {
                 let s = if !label.is_empty() {
                     label.clone()
@@ -1585,12 +1882,32 @@ pub(in crate::tools::hardware::keys) struct Layer {
     pub bindings: Vec<Binding>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::tools::hardware::keys) struct Combo {
+    pub name: String,
+    pub keys: Vec<usize>,
+    pub output: Binding,
+    #[serde(default)]
+    pub layers: Vec<u8>,
+    #[serde(default)]
+    pub timeout_ms: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::tools::hardware::keys) struct KeyMatch {
+    pub tap_held: bool,
+    pub hold_held: bool,
+    pub hit_count: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(in crate::tools::hardware::keys) struct KeymapDoc {
     pub name: String,
     pub board: BoardDef,
     pub layers: Vec<Layer>,
     pub custom_assigns: BTreeMap<usize, CustomAssign>,
+    #[serde(default)]
+    pub combos: Vec<Combo>,
     pub preferred_dialect: Dialect,
 }
 
@@ -1627,6 +1944,7 @@ impl KeymapDoc {
             board,
             layers,
             custom_assigns: BTreeMap::new(),
+            combos: Vec::new(),
             preferred_dialect: Dialect::Qmk,
         }
     }
@@ -1640,6 +1958,9 @@ impl KeymapDoc {
                 layer.bindings.truncate(count);
             }
         }
+        for combo in &mut self.combos {
+            combo.keys.retain(|&idx| idx < count);
+        }
         if self.layers.is_empty() {
             *self = Self::default_for(self.board.clone());
         }
@@ -1650,6 +1971,14 @@ impl KeymapDoc {
             .get(layer)
             .and_then(|l| l.bindings.get(index))
             .unwrap_or(&Binding::Trans)
+    }
+
+    pub fn effective_binding(&self, layer: usize, index: usize) -> &Binding {
+        let b = self.binding_at(layer, index);
+        if matches!(b, Binding::Trans) && layer > 0 {
+            return self.binding_at(0, index);
+        }
+        b
     }
 
     /// Resolves the physical OS key code for testing a key at `(layer, index)`.
@@ -1663,11 +1992,130 @@ impl KeymapDoc {
         {
             return Some(code.clone());
         }
-        let b = self.binding_at(layer, index);
-        if matches!(b, Binding::Trans) && layer > 0 {
-            return self.binding_at(0, index).os_code().map(ToOwned::to_owned);
+        self.effective_binding(layer, index)
+            .os_code()
+            .map(ToOwned::to_owned)
+    }
+
+    /// Evaluates tap, hold, and chord highlights for key `index` given held/hit OS keys.
+    pub fn match_state(
+        &self,
+        layer: usize,
+        index: usize,
+        down: &std::collections::BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> KeyMatch {
+        if let Some(code) = self
+            .custom_assigns
+            .get(&index)
+            .and_then(|c| c.code.as_ref())
+            && !code.trim().is_empty()
+        {
+            return KeyMatch {
+                tap_held: down.contains(code),
+                hold_held: false,
+                hit_count: hits.get(code).copied().unwrap_or(0),
+            };
         }
-        b.os_code().map(ToOwned::to_owned)
+        match self.effective_binding(layer, index) {
+            Binding::SpaceCadet(sc) => {
+                let tap_code = sc.tap_os_code();
+                let hold_codes = mod_os_codes(sc.hold_mod());
+                let tap_held = down.contains(tap_code);
+                let hold_held =
+                    !hold_codes.is_empty() && hold_codes.iter().all(|m| down.contains(*m));
+                let tap_hits = hits.get(tap_code).copied().unwrap_or(0);
+                let hold_hits: usize = hold_codes
+                    .iter()
+                    .map(|m| hits.get(*m).copied().unwrap_or(0))
+                    .sum();
+                KeyMatch {
+                    tap_held,
+                    hold_held,
+                    hit_count: tap_hits + hold_hits,
+                }
+            }
+            Binding::ModTap { modifier, tap } => {
+                let tap_code = qmk_to_spec(tap)
+                    .map(|s| s.os_code)
+                    .filter(|s| !s.is_empty());
+                let hold_codes = mod_os_codes(modifier);
+                let tap_held = tap_code.is_some_and(|c| down.contains(c));
+                let hold_held =
+                    !hold_codes.is_empty() && hold_codes.iter().all(|m| down.contains(*m));
+                let tap_hits = tap_code.and_then(|c| hits.get(c).copied()).unwrap_or(0);
+                let hold_hits: usize = hold_codes
+                    .iter()
+                    .map(|m| hits.get(*m).copied().unwrap_or(0))
+                    .sum();
+                KeyMatch {
+                    tap_held,
+                    hold_held,
+                    hit_count: tap_hits + hold_hits,
+                }
+            }
+            Binding::Modified { modifier, key } => {
+                let base_code = qmk_to_spec(key)
+                    .map(|s| s.os_code)
+                    .filter(|s| !s.is_empty());
+                let mod_codes = mod_os_codes(modifier);
+                let base_held = base_code.is_some_and(|c| down.contains(c));
+                let mods_held =
+                    !mod_codes.is_empty() && mod_codes.iter().all(|m| down.contains(*m));
+                KeyMatch {
+                    tap_held: base_held && (mods_held || mod_codes.is_empty()),
+                    hold_held: mods_held && !base_held,
+                    hit_count: base_code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
+                }
+            }
+            b => {
+                let Some(code) = b.os_code() else {
+                    return KeyMatch::default();
+                };
+                KeyMatch {
+                    tap_held: down.contains(code),
+                    hold_held: false,
+                    hit_count: hits.get(code).copied().unwrap_or(0),
+                }
+            }
+        }
+    }
+
+    pub fn combo_active(
+        &self,
+        combo: &Combo,
+        active_layer: usize,
+        down: &std::collections::BTreeSet<String>,
+        hits: &BTreeMap<String, usize>,
+    ) -> (bool, usize) {
+        if !combo.layers.is_empty() && !combo.layers.contains(&(active_layer as u8)) {
+            return (false, 0);
+        }
+        let all_keys_held = !combo.keys.is_empty()
+            && combo.keys.iter().all(|&ki| {
+                self.effective_os_code(active_layer, ki)
+                    .is_some_and(|c| down.contains(&c))
+            });
+        let (out_held, out_hits) = match &combo.output {
+            Binding::Modified { modifier, key } => {
+                let base = qmk_to_spec(key)
+                    .map(|s| s.os_code)
+                    .filter(|s| !s.is_empty());
+                let mods = mod_os_codes(modifier);
+                let held = base.is_some_and(|c| down.contains(c))
+                    && mods.iter().all(|m| down.contains(*m));
+                let h = base.and_then(|c| hits.get(c).copied()).unwrap_or(0);
+                (held, h)
+            }
+            _ => {
+                let code = combo.output.os_code();
+                (
+                    code.is_some_and(|c| down.contains(c)),
+                    code.and_then(|c| hits.get(c).copied()).unwrap_or(0),
+                )
+            }
+        };
+        (all_keys_held || out_held, out_hits)
     }
 
     pub fn legends(
@@ -1735,7 +2183,7 @@ fn default_fn_binding(k: &KeyGeom) -> Binding {
     }
 }
 
-type Snapshot = (Vec<Layer>, BTreeMap<usize, CustomAssign>);
+type Snapshot = (Vec<Layer>, BTreeMap<usize, CustomAssign>, Vec<Combo>);
 
 #[derive(Default)]
 pub(in crate::tools::hardware::keys) struct History {
@@ -1745,7 +2193,11 @@ pub(in crate::tools::hardware::keys) struct History {
 
 impl History {
     pub fn push(&mut self, doc: &KeymapDoc) {
-        let snap = (doc.layers.clone(), doc.custom_assigns.clone());
+        let snap = (
+            doc.layers.clone(),
+            doc.custom_assigns.clone(),
+            doc.combos.clone(),
+        );
         if self.past.last() == Some(&snap) {
             return;
         }
@@ -1760,10 +2212,14 @@ impl History {
         let Some(prev) = self.past.pop() else {
             return false;
         };
-        self.future
-            .push((doc.layers.clone(), doc.custom_assigns.clone()));
+        self.future.push((
+            doc.layers.clone(),
+            doc.custom_assigns.clone(),
+            doc.combos.clone(),
+        ));
         doc.layers = prev.0;
         doc.custom_assigns = prev.1;
+        doc.combos = prev.2;
         true
     }
 
@@ -1771,10 +2227,14 @@ impl History {
         let Some(next) = self.future.pop() else {
             return false;
         };
-        self.past
-            .push((doc.layers.clone(), doc.custom_assigns.clone()));
+        self.past.push((
+            doc.layers.clone(),
+            doc.custom_assigns.clone(),
+            doc.combos.clone(),
+        ));
         doc.layers = next.0;
         doc.custom_assigns = next.1;
+        doc.combos = next.2;
         true
     }
 

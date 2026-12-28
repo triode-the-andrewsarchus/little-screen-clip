@@ -3,10 +3,14 @@
 #[allow(dead_code)]
 mod boards;
 #[allow(dead_code)]
+mod editor;
+#[allow(dead_code)]
 mod formats;
 #[allow(dead_code)]
 mod keymap;
 mod layouts;
+#[allow(dead_code)]
+mod render;
 
 use crate::tools::settings::{STORAGE, Writer};
 use egui::{Align2, Context, FontId, Rect, Sense, StrokeKind, Ui, pos2, vec2};
