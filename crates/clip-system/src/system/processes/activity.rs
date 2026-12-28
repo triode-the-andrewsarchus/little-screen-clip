@@ -187,7 +187,9 @@ fn descriptor_counts(
     if truncated || missed > 0 {
         for fact in &mut facts {
             fact.outcome = Outcome::Truncated;
-            fact.value = Some(format!("≥{}", fact.display_value()));
+            if let Some(value) = &mut fact.value {
+                value.insert(0, '≥');
+            }
         }
         facts[0].error = Some(format!(
             "Checked up to {FD_LIMIT} entries · {missed} inaccessible or gone"
