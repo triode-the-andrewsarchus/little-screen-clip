@@ -59,7 +59,7 @@ and draw.io. C4 models open in the PlantUML and Mermaid editors.
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
-| Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Move, copy and resize boxes on a character grid, connect them and edit labels. Ditaa also has shape and color controls. |
+| Ditaa `.ditaa`, GoAT `.goat`, Svgbob `.svgbob` | Move, copy and resize boxes on a character grid. Reroute arrows and edit labels. Ditaa also has shape and color controls. |
 | Pikchr `.pikchr` | Place and resize shapes on the native drawing, reorder automatic flows and connect shapes with editable routes. |
 | RackDiag `.rackdiag` | Fit equipment into one or more racks. Drag devices between them and check free units, current and weight. |
 | PacketDiag `.packetdiag` | Place fields on a bit ruler, drag boundaries or split a field into two. |
@@ -252,6 +252,16 @@ The editor follows simple connections and redraws them around occupied cells.
 Use **Cells only** to leave the lines where they are, including at shared
 walls and complex junctions.
 
+Click the arrow between **Source** and **Native renderer**. A pair of
+rings marks its ends. Drag the right ring onto **Preview**. The grid
+shows a possible route while the button is down. Press Esc to cancel
+or release to replace the route in one undo step.
+
+- Use the line samples to change the arrowheads. **R** reverses a one-way
+  arrow. **Delete** removes the selected connection and leaves the boxes.
+  In Ditaa, **Dashed** changes the stroke.
+- Endpoint editing needs a single clear path between separate boxes.
+  Shift-drag selects individual cells in a crossing or a fork.
 - Drag on empty space to select a rectangle. Shift-drag starts a new
   selection even inside a box. Use **Copy on drag** or hold Alt and drag
   to keep the original. **Delete** clears the selection.

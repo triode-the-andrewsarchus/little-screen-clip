@@ -35,6 +35,7 @@ pub(super) struct Tools {
     text: String,
     drag: Option<Drag>,
     selected: Option<Area>,
+    link: Option<Cell>,
     level: i8,
     fit: Option<(Vec2, f32)>,
     copy: bool,
@@ -56,6 +57,7 @@ enum Drag {
     Marquee(Cell),
     Move(Area, Cell, bool),
     Resize(Area),
+    Endpoint(Cell),
 }
 
 pub(super) struct Grid {
@@ -65,6 +67,7 @@ pub(super) struct Grid {
     width: usize,
     symbols: Symbols,
     boxes: Vec<Area>,
+    links: Vec<connect::Run>,
     fills: Vec<(Area, Color32)>,
 }
 fn content(format: Format, s: &str) -> Result<Range<usize>, String> {
@@ -110,9 +113,11 @@ impl Grid {
             width,
             symbols,
             boxes: vec![],
+            links: vec![],
             fills: vec![],
         };
         grid.boxes = grid.enclosures();
+        grid.links = grid.connections();
         if format == Format::Ditaa {
             grid.fills = grid
                 .boxes

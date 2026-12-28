@@ -239,3 +239,117 @@ fn one_row_nudges_round_trip_adjacent_elbows() {
         assert_eq!(s.matches('>').count(), 2, "{s}");
     }
 }
+
+#[test]
+fn selectable_links_require_the_same_unbroken_path_from_both_boxes() {
+    for (format, source) in [(Format::Svgbob, FLOW), (Format::Goat, GOAT)] {
+        let grid = Grid::parse(format, source).unwrap();
+        assert_eq!(grid.links.len(), 2);
+        for link in &grid.links {
+            assert_eq!(link.tips, [false, true]);
+            for &pt in &link.points {
+                assert_eq!(grid.link_at(pt).unwrap().ends(), link.ends());
+            }
+        }
+    }
+    let crossing = "+---+       +---+\n| A +---+-->| B |\n+---+   |   +---+\n        v\n";
+    for broken in [
+        FLOW.replace("----->", "->--->"),
+        FLOW.replace("----->", "----  "),
+        crossing.into(),
+    ] {
+        assert!(
+            Grid::parse(Format::Svgbob, &broken)
+                .unwrap()
+                .links
+                .is_empty(),
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn reverse_and_remove_repair_both_walls_without_touching_neighbors() {
+    for (format, source, was, reverse, remove) in [
+        (Format::Svgbob, FLOW, "+----->|", "|<-----+", "|      |"),
+        (Format::Goat, GOAT, "├────►│", "│◄────┤", "│     │"),
+    ] {
+        let grid = Grid::parse(format, source).unwrap();
+        let link = grid.link_at((15, 1)).unwrap();
+        let redraw = grid.restyle(link, [true, false], false);
+        let reversed = grid.apply(source, &redraw.stamp);
+        assert_eq!(reversed, source.replacen(was, reverse, 1));
+        let next = Grid::parse(format, &reversed).unwrap();
+        let link = next.link_at(redraw.link.unwrap()).unwrap();
+        assert_eq!(link.tips, [true, false]);
+        let restored = next.apply(&reversed, &next.restyle(link, [false, true], false).stamp);
+        assert_eq!(restored, source);
+        let removed = next.apply(&reversed, &next.unlink(link).stamp);
+        assert_eq!(removed, source.replacen(was, remove, 1));
+        super::super::tests::render(format, &reversed);
+        super::super::tests::render(format, &removed);
+    }
+}
+
+#[test]
+fn ditaa_connections_preserve_wrappers_labels_and_newlines() {
+    let body = include_str!("../../../../../../docs/examples/diagrams/pipeline.ditaa");
+    let text = format!("@startditaa\r\n{}@endditaa\r\n", body.replace('\n', "\r\n"));
+    let grid = Grid::parse(Format::Ditaa, &text).unwrap();
+    assert_eq!(grid.links.len(), 3);
+    let line = grid.link_at((17, 1)).unwrap();
+    let patch = grid.restyle(line, [true, true], true);
+    let edited = grid.apply(&text, &patch.stamp);
+    assert_eq!(edited, text.replacen("---->", "<===>", 1));
+    super::super::tests::render(Format::Ditaa, &edited);
+}
+
+#[test]
+fn reattaching_either_end_keeps_the_opposite_port_and_adjacent_link() {
+    let grid = Grid::parse(Format::Svgbob, FLOW).unwrap();
+    for (at, target, fixed) in [((17, 1), (48, 1), (12, 1)), ((37, 1), (5, 1), (42, 1))] {
+        let wire = grid.link_at(at).unwrap();
+        let plan = grid.rewire(wire, at, target);
+        assert_eq!(plan.warning(false), None);
+        let edited = grid.apply(FLOW, &plan.stamp);
+        assert!(edited.contains("Native renderer"), "{edited}");
+        assert_eq!(edited.matches("----->").count(), 1, "{edited}");
+        let check = Grid::parse(Format::Svgbob, &edited).unwrap();
+        let changed = check.link_at(fixed).expect("unchanged port");
+        assert!(changed.points.len() > 25, "{edited}");
+        assert_eq!(check.links.len(), 2, "{edited}");
+        assert_eq!(changed.tips, [false, true], "{edited}");
+        super::super::tests::render(Format::Svgbob, &edited);
+    }
+    let link = grid.link_at((17, 1)).unwrap();
+    for target in [(0, 1), (20, 25)] {
+        let blocked = grid.rewire(link, (17, 1), target);
+        assert!(blocked.warning(true).is_some());
+        assert!(blocked.stamp.is_empty());
+    }
+}
+
+#[test]
+fn deleting_the_receiving_box_repairs_the_remaining_outlet() {
+    let grid = Grid::parse(Format::Goat, GOAT).unwrap();
+    let box_area = grid.box_at((22, 1)).unwrap();
+    let remove = grid.linked(box_area, Plan::preview(box_area.erase(), None));
+    assert_eq!(remove.warning(false), None);
+    let edited = grid.apply(GOAT, &remove.stamp);
+    assert!(edited.contains("│ Source │     "), "{edited}");
+    assert!(edited.contains("│ Preview ├──●"), "{edited}");
+}
+
+#[test]
+fn turning_a_mixed_ditaa_arrow_does_not_rewrite_its_middle() {
+    let grid = Grid::parse(
+        Format::Ditaa,
+        "+---+     +---+\n| A |--=->| B |\n+---+     +---+",
+    )
+    .unwrap();
+    let link = grid.link_at((7, 1)).unwrap();
+    let change = grid.restyle(link, [true, false], link.dashed);
+    for column in 6..=8 {
+        assert!(!change.stamp.contains_key(&(column, 1)));
+    }
+}

@@ -156,6 +156,12 @@ a shared 4096-cell budget per gesture update. Existing strokes are cleared
 only in the preview until every replacement path is available. Shared
 borders and ambiguous junctions require an explicit cell edit.
 
+To offer a connection for direct editing, the index must trace it from
+both boxes and find the same cells in reverse order. The selected end
+can move to another independent box while its opposite port stays fixed.
+The grid previews a replacement path against the vacated cells. A style
+change keeps the route and its interior characters when changing tips.
+
 The rack grows up from unit one. Mermaid packets and WaveDrom registers
 share bit grid projection, hit testing and drag gestures. The Mermaid
 adapter reads packet configuration from the same parse as the field ranges
@@ -340,6 +346,11 @@ and Undo on owned fixture copies.
   and logic connections.
 - `scripts/diagram_harness_acceptance.py` checks conductor selection, clear
   routes, blocked moves and project metadata.
+- `scripts/diagram_character_acceptance.py` checks direction, endpoint
+  drags, cancellation and stroke patterns on the grid and rendered output.
+  Use `--example svgbob`, `--example goat` or `--example ditaa`.
+- `scripts/diagram_schema_editor_acceptance.py` covers declarations,
+  members, cross-table keys, endpoint picking and relationship editing.
 - `scripts/diagram_builder_acceptance.py --help` lists the cases available
   with `--example`. For Symbolator use `symbolator`, `symbolator-swap`,
   `symbolator-split` and `symbolator-section` to check both kinds of drag,

@@ -26,7 +26,9 @@ impl Sheet {
 
 impl Tools {
     pub fn show(&mut self, ui: &mut Ui, grid: &Grid, s: &str, p: &AppPalette) -> Option<String> {
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if (self.tool != Tool::Select || self.selected.is_some() || self.link.is_some())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
             self.switch(Tool::Select);
         }
         let mut next = self.toolbar(ui, grid, p);
@@ -75,7 +77,10 @@ impl Tools {
                     })
                     .filter(|pt| visible.contains(*pt))
                     .filter(|_| {
-                        response.hovered() || self.drag.is_some() || response.drag_stopped()
+                        response.hovered()
+                            || response.clicked_by(Primary)
+                            || self.drag.is_some()
+                            || response.drag_stopped_by(Primary)
                     })
                     .map(|pt| sheet.cell(pt));
                 if self.drag.is_some() {
@@ -105,17 +110,28 @@ impl Tools {
         }
         self.note = None;
         self.selected = plan.target;
+        self.link = plan.link;
         self.copy = false;
         (!plan.stamp.is_empty()).then(|| grid.apply(s, &plan.stamp))
     }
     fn keys(&mut self, ui: &Ui, response: &Response, grid: &Grid) -> Option<Plan> {
-        let area = self.selected?;
         if self.tool != Tool::Select
             || !response.has_focus() && ui.memory(|m| m.focused().is_some())
         {
             return None;
         }
-        if ui.input(|i| i.key_pressed(Key::Delete)) {
+        let delete = ui.input(|i| i.key_pressed(Key::Delete));
+        if let Some(link) = self.link.and_then(|pt| grid.link_at(pt)) {
+            return if delete {
+                Some(grid.unlink(link))
+            } else if ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::R)) {
+                Some(grid.restyle(link, [link.tips[1], link.tips[0]], link.dashed))
+            } else {
+                None
+            };
+        }
+        let area = self.selected?;
+        if delete {
             return Some(self.change(grid, area, Plan::preview(area.erase(), None)));
         }
         let n = ui.input(|i| if i.modifiers.shift { 5 } else { 1 });
@@ -154,6 +170,7 @@ impl Tools {
         };
         if response.double_clicked_by(Primary)
             && self.tool == Tool::Select
+            && grid.link_at(at).is_none()
             && let Some(label) = grid.label_at(at)
         {
             self.switch(Tool::Text);
@@ -201,9 +218,14 @@ impl Tools {
             .selected
             .filter(|a| a.contains(pt))
             .or_else(|| grid.box_at(pt));
-        block.map_or(Drag::Marquee(pt), |a| {
-            Drag::Move(a, pt, self.copy || mods.alt)
-        })
+        if let Some(a) = block {
+            return Drag::Move(a, pt, self.copy || mods.alt);
+        }
+        if grid.link_at(pt).is_some() {
+            Drag::Endpoint(pt)
+        } else {
+            Drag::Marquee(pt)
+        }
     }
     pub(super) fn change(&self, grid: &Grid, area: Area, plan: Plan) -> Plan {
         if self.cells_only {
@@ -223,6 +245,19 @@ impl Tools {
     fn plan(&self, grid: &Grid, drag: Drag, pt: Cell) -> Plan {
         match drag {
             Drag::Draw(start) => self.draw(grid, start, pt),
+            Drag::Endpoint(start) => {
+                let Some(link) = grid.link_at(start) else {
+                    return Plan::default();
+                };
+                if pt == start || !link.ends().contains(&start) {
+                    Plan {
+                        link: Some(start),
+                        ..Default::default()
+                    }
+                } else {
+                    grid.rewire(link, start, pt)
+                }
+            }
             Drag::Marquee(start) => {
                 Plan::preview(Stamp::new(), (start != pt).then(|| Area::new(start, pt)))
             }
@@ -242,10 +277,13 @@ impl Tools {
                 ui.colored_label(ui.visuals().warn_fg_color, message);
             } else {
                 ui.small(match (self.tool, self.selected) {
+                    (Tool::Select, _) if self.link.is_some() => {
+                        "Drag either end onto a box  ·  R reverses  ·  Delete removes the connection"
+                    }
                     (Tool::Select, Some(_)) => {
                         "Drag corner to resize  ·  Arrow keys nudge  ·  Delete clears"
                     }
-                    (Tool::Select, _) => "Drag on the grid to select  ·  Shift-drag within boxes",
+                    (Tool::Select, _) => "Drag to select cells  ·  Shift-drag within boxes or across links",
                     (Tool::Box, _) => "Drag opposite corners  ·  Esc to cancel",
                     (Tool::Arrow | Tool::Line, _) => "Drag between cells or from box to box",
                     _ => "Esc returns to Select",
@@ -296,6 +334,9 @@ impl Sheet {
             );
         }
         self.glyphs(&ink, grid, show, plan, ui.visuals(), accent);
+        if tools.tool == Tool::Select {
+            self.connection(&ink, grid, tools, pt, plan, accent);
+        }
         if let Some(a) = selected {
             let frame = self.area(a);
             ink.rect_stroke(frame, 2., Stroke::new(1.5, accent), StrokeKind::Inside);
@@ -308,6 +349,35 @@ impl Sheet {
             }
         }
     }
+    fn connection(
+        &self,
+        ink: &egui::Painter,
+        grid: &Grid,
+        tools: &Tools,
+        pt: Option<Cell>,
+        plan: &Plan,
+        accent: Color32,
+    ) {
+        if !plan.stamp.is_empty() || tools.selected.is_some() {
+            return;
+        }
+        let selected = tools.link.and_then(|p| grid.link_at(p));
+        let Some(link) = selected.or_else(|| pt.and_then(|p| grid.link_at(p))) else {
+            return;
+        };
+        let center = |cell| self.origin(cell) + self.step * 0.5;
+        let path: Vec<_> = link.points.iter().copied().map(center).collect();
+        let width = self.step.x.clamp(5., 10.);
+        ink.add(egui::Shape::line(
+            path,
+            Stroke::new(width, accent.gamma_multiply(0.25)),
+        ));
+        for end in link.ends() {
+            let stroke = if selected.is_some() { 2. } else { 1. };
+            ink.circle_stroke(center(end), width * 0.56, Stroke::new(stroke, accent));
+        }
+    }
+
     fn glyphs(
         &self,
         ink: &egui::Painter,
@@ -397,6 +467,7 @@ impl Tools {
             {
                 CursorIcon::Move
             }
+            Tool::Select if grid.link_at(pt).is_some() => CursorIcon::PointingHand,
             Tool::Text => CursorIcon::Text,
             _ => CursorIcon::Crosshair,
         }

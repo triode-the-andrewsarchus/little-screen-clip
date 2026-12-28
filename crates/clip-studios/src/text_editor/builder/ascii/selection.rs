@@ -67,6 +67,7 @@ impl Area {
 pub(super) struct Plan {
     pub stamp: Stamp,
     pub target: Option<Area>,
+    pub link: Option<Cell>,
     pub conflicts: Vec<Cell>,
     pub error: Option<&'static str>,
 }

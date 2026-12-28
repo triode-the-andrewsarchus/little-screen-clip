@@ -16,6 +16,7 @@ impl Tools {
         self.replace = false;
         self.text.clear();
         self.selected = None;
+        self.link = None;
         self.focus_label = tool == Tool::Text;
     }
     pub(super) fn toolbar(&mut self, ui: &mut Ui, grid: &Grid, p: &AppPalette) -> Option<Plan> {
@@ -87,8 +88,11 @@ impl Tools {
         edit
     }
     fn selection_controls(&mut self, ui: &mut Ui, p: &AppPalette, grid: &Grid) -> Option<Plan> {
+        if let Some(link) = self.link.and_then(|p| grid.link_at(p)) {
+            return grid.link_controls(ui, p, link);
+        }
         let Some(area) = self.selected else {
-            ui.small("Click a box or drag a selection  ·  Double-click a label to edit");
+            ui.small("Select a box or connection  ·  Double-click a label to edit");
             return None;
         };
         ui.strong(format!("{} × {}", area.width(), area.height()));
@@ -153,6 +157,31 @@ fn ditaa_controls(ui: &mut Ui, shape: &mut usize, tint: &mut Option<usize>) {
 }
 
 impl Grid {
+    fn link_controls(&self, ui: &mut Ui, p: &AppPalette, link: &connect::Run) -> Option<Plan> {
+        ui.strong("Connection");
+        let mut tips = link.tips;
+        for (ends, sample, help) in [
+            ([false, false], "────", "Plain line"),
+            ([false, true], "───►", "Arrow toward the second end"),
+            ([true, false], "◄───", "Arrow toward the first end"),
+            ([true, true], "◄──►", "Arrows at both ends"),
+        ] {
+            ui.selectable_value(&mut tips, ends, egui::RichText::new(sample).monospace())
+                .on_hover_text(help);
+        }
+        let mut dashed = link.dashed;
+        if self.format == Format::Ditaa {
+            toggle(ui, &mut dashed, "Dashed");
+        }
+        if ui
+            .add(ButtonRole::Destructive.button("Delete", p).compact())
+            .clicked()
+        {
+            return Some(self.unlink(link));
+        }
+        (tips != link.tips || dashed != link.dashed).then(|| self.restyle(link, tips, dashed))
+    }
+
     /// Locate actual tokens on the interior rows, never reflow other text.
     pub(super) fn token(&self, area: Area, keys: &[&str]) -> Option<(usize, Area)> {
         for y in area.top + 1..area.bottom {

@@ -2,6 +2,7 @@
 //! shared walls require an explicit cell edit. Redraw simple paths on empty
 //! cells, retaining the original two ports and the direction of each arrow.
 use super::*;
+mod links;
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet},
@@ -110,13 +111,13 @@ impl Side {
 }
 
 #[derive(Debug)]
-struct Run {
+pub(super) struct Run {
     side: Side,
     port: usize,
-    points: Vec<Cell>,
+    pub(super) points: Vec<Cell>,
     arrival: Side,
-    tips: [bool; 2],
-    dashed: bool,
+    pub(super) tips: [bool; 2],
+    pub(super) dashed: bool,
 }
 fn tip(c: char) -> bool {
     "<>◄►◀▶^v▲▼".contains(c)
@@ -169,7 +170,14 @@ impl Grid {
         let Some(wall) = side.opposite().step(outer).filter(|pt| area.contains(*pt)) else {
             return;
         };
-        let ch = match (self.symbols, self.at(wall), side) {
+        let ch = match (
+            self.symbols,
+            plan.stamp
+                .get(&wall)
+                .copied()
+                .unwrap_or_else(|| self.at(wall)),
+            side,
+        ) {
             (Symbols::Unicode, '─', North) => '┴',
             (Symbols::Unicode, '─', South) => '┬',
             (Symbols::Unicode, '│', East) => '├',
@@ -231,21 +239,23 @@ impl Grid {
         }
         None
     }
+    fn departures(&self, area: Area) -> impl Iterator<Item = (Side, usize, Cell)> {
+        [East, South, West, North]
+            .into_iter()
+            .flat_map(move |side| {
+                side.rim(area).enumerate().filter_map(move |(port, pt)| {
+                    let start = side.step(pt)?;
+                    side.stroke(self.at(start)).then_some((side, port, start))
+                })
+            })
+    }
     fn runs(&self, area: Area) -> Option<Vec<Run>> {
         let mut wires = vec![];
-        for side in [East, South, West, North] {
-            for (port, pt) in side.rim(area).enumerate() {
-                let Some(start) = side.step(pt) else {
-                    continue;
-                };
-                if !side.stroke(self.at(start)) {
-                    continue;
-                }
-                if wires.len() >= 16 {
-                    return None;
-                }
-                wires.push(self.trace(start, side, port)?);
+        for (side, port, start) in self.departures(area) {
+            if wires.len() >= 16 {
+                return None;
             }
+            wires.push(self.trace(start, side, port)?);
         }
         Some(wires)
     }
@@ -276,7 +286,14 @@ impl Grid {
         for pt in cleared {
             plan.stamp.entry(pt).or_insert(' ');
         }
-        let Some(next) = plan.target else { return plan };
+        let Some(next) = plan.target else {
+            for run in runs {
+                if let Some(&end) = run.points.last() {
+                    self.detach(&mut plan, end, run.arrival.opposite());
+                }
+            }
+            return plan;
+        };
         let mut budget = 4096;
         for run in runs {
             let free = |pt| {
