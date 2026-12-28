@@ -46,6 +46,7 @@ def prepare(fonts):
     packet_shapes = importlib.import_module('packetdiag.noderenderers')
     packet_shapes.setup(packet_shapes)
     svg.setup(svg)
+    annotated = semantic_svg(svg)
     noderenderer.init_renderers = denied
     imagedraw.init_imagedrawers = denied
     plugins.load = denied
@@ -79,8 +80,13 @@ def prepare(fonts):
         tree = parser.parse_string(request['source'].lstrip('\ufeff'))
         check_tree(tree)
         model = builder.ScreenNodeBuilder.build(tree)
+        interactive = request['targets'] and flavor in ('actdiag', 'blockdiag')
+        if interactive:
+            imagedraw.install_imagedrawer('svg', annotated)
         drawing = drawer.DiagramDraw('SVG', model, None, fontmap=FontMap(),
                                      nodoctype=True, code=None)
+        if interactive:
+            mark_targets(drawing, flavor == 'actdiag')
         drawing.draw()
         return drawing.save()
 

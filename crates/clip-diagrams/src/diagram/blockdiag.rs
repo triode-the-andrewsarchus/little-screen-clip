@@ -2,7 +2,11 @@
 
 mod sources;
 
-const BOOTSTRAP: &str = include_str!("blockdiag/bootstrap.py");
+const BOOTSTRAP: &str = concat!(
+    include_str!("blockdiag/artwork.py"),
+    "\n",
+    include_str!("blockdiag/bootstrap.py"),
+);
 const FLAVORS: [&str; 6] = [
     "blockdiag",
     "seqdiag",
@@ -13,28 +17,23 @@ const FLAVORS: [&str; 6] = [
 ];
 
 pub(super) fn svg(flavor: &str, source: &str) -> Result<(String, Vec<String>), String> {
+    render(flavor, source, matches!(flavor, "actdiag" | "blockdiag"))
+}
+
+fn render(flavor: &str, source: &str, targets: bool) -> Result<(String, Vec<String>), String> {
     if !FLAVORS.contains(&flavor) {
         return Err("Unknown BlockDiag family language".into());
     }
     if source.len() > super::MAX_SOURCE || source.trim().is_empty() {
         return Err("BlockDiag source is empty or exceeds the preview budget".into());
     }
-    let (svg, mut warnings) = super::python::Program {
+    let (svg, warnings) = super::python::Program {
         name: "BlockDiag",
         modules: sources::SOURCES,
         adapter: BOOTSTRAP,
     }
-    .call(serde_json::json!({"flavor": flavor, "source": source}))?;
-    let (svg, limitations) = super::compose_svg(
-        [svg],
-        super::fonts::metric_fonts(),
-        "Arimo",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )?;
-    warnings.extend(limitations);
-    warnings.truncate(16);
-    Ok((svg, warnings))
+    .call(serde_json::json!({"flavor": flavor, "source": source, "targets": targets}))?;
+    super::python::compose([svg], warnings)
 }
 
 #[cfg(test)]
@@ -78,6 +77,42 @@ mod tests {
             assert!(!svg.contains("<image"), "{flavor}");
             assert!(warnings.is_empty(), "{flavor}: {warnings:?}");
             super::super::rasterize_svg(svg, true, super::super::ImagePolicy::Block).unwrap();
+        }
+    }
+
+    #[test]
+    fn semantic_groups_preserve_plain_raster_crossings_and_authored_text() {
+        use super::super::{ImagePolicy, rasterize_svg, tests::unique_svg_ids};
+        let crossed = r#"blockdiag {
+            "π2" -> b -> c, d;
+            b -> f -> d;
+            a -> e -> f;
+            e -> c [label = "invalid", style = dashed];
+            group { label = "Anonymous"; a; b; }
+        }"#;
+        for (flavor, source) in [EXAMPLES[0], EXAMPLES[2], ("blockdiag", crossed)] {
+            let (original, _) = render(flavor, source, false).unwrap();
+            let (tagged, _) = svg(flavor, source).unwrap();
+            let tree = roxmltree::Document::parse(&tagged).unwrap();
+            let ids = unique_svg_ids(&tree);
+            for kind in ["node-", "edge-"] {
+                let prefix = format!("graph-0-bd-{kind}");
+                assert!(
+                    ids.iter().any(|id| id.starts_with(&prefix)),
+                    "{flavor} {ids:?}"
+                );
+            }
+            let container = match flavor {
+                "actdiag" => "graph-0-bd-frame",
+                _ if source == crossed => "graph-0-bd-owner-",
+                _ => "graph-0-bd-area-",
+            };
+            assert!(ids.iter().any(|id| id.starts_with(container)), "{ids:?}");
+            let pixels = |s| rasterize_svg(s, true, ImagePolicy::Block).unwrap().png;
+            assert!(
+                pixels(tagged) == pixels(original),
+                "grouping altered {flavor}"
+            );
         }
     }
 

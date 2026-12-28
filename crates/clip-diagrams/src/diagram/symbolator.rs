@@ -4,17 +4,8 @@ mod sources;
 const EXTRACTION_WARNING: &str = "Symbolator extracts declared interfaces; it does not compile or elaborate HDL, resolve external libraries, or validate implementation behavior";
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
-    let (pages, mut warnings) = pages(source)?;
-    let (svg, limitations) = super::compose_svg(
-        pages,
-        super::fonts::metric_fonts(),
-        "Arimo",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )?;
-    warnings.extend(limitations);
-    warnings.truncate(16);
-    Ok((svg, warnings))
+    let (pages, warnings) = pages(source)?;
+    super::python::compose(pages, warnings)
 }
 
 fn pages(source: &str) -> Result<(Vec<String>, Vec<String>), String> {

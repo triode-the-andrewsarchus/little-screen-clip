@@ -3,6 +3,24 @@ use base64::Engine;
 use little_clip_core::CommandRequest;
 use std::{sync::LazyLock, time::Duration};
 
+/// Retain the same metric faces, content bounds and warning budget as
+/// the corresponding in-memory Python layout pass.
+pub(super) fn compose(
+    pages: impl IntoIterator<Item = String>,
+    mut warnings: Vec<String>,
+) -> Result<(String, Vec<String>), String> {
+    let (svg, limitations) = super::compose_svg(
+        pages,
+        super::fonts::metric_fonts(),
+        "Arimo",
+        super::ImagePolicy::Block,
+        super::ViewportPolicy::FitContent,
+    )?;
+    warnings.extend(limitations);
+    warnings.truncate(16);
+    Ok((svg, warnings))
+}
+
 pub(super) struct Program<'a> {
     pub name: &'a str,
     pub modules: &'a [(&'a str, bool, &'a str)],
