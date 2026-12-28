@@ -3,14 +3,14 @@
 from pathlib import Path
 
 from diagram_builder_acceptance import EXAMPLES
-from diagram_mermaid_acceptance import replace_field
+from diagram_mermaid_acceptance import replace_field, start_example
 from diagram_wireviz_wiring_acceptance import drag, held_drag, save_exact
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance,
 )
 
 
-def round_trip(session, path, name, expected, visible):
+def round_trip(session, path, name, expected, visible, restored=("Rendered", "Source")):
     source = path.read_bytes()
     assert expected != source, name
     # Save may be requested while worker-side validation is outstanding.
@@ -18,7 +18,7 @@ def round_trip(session, path, name, expected, visible):
     session.observe(name, visible)
     session.key("z", "ctrl")
     save_exact(session, path, source, f"one Undo restores every original byte after {name}")
-    session.observe(f"{name}-undone", ["Rendered", "Source"])
+    session.observe(f"{name}-undone", restored)
 
 
 def timing(session, path):
@@ -94,29 +94,38 @@ def logic(session, path):
 
 
 CASES = {
-    "timing": ("spi.json5", ["Controller", "Phase"], timing),
-    "register": ("control-register.wavejson", ["Register", "Attribute"], register),
-    "logic": ("read-enable.wavejson", ["Probe", "request"], logic),
+    "timing": ("Serial transfer", "spi.json5", ["Controller", "Phase"], timing),
+    "register": ("Control register", "control-register.wavejson", ["Register", "Attribute"], register),
+    "logic": ("Logic gates", "read-enable.wavejson", ["Probe", "request"], logic),
 }
 
 
 def main():
-    args = application_arguments(
-        __doc__, Path("target/debug/clip-file-manager"),
-        lambda parser: parser.add_argument("--figure", choices=CASES, default="timing"),
-    )
+    def configure(parser):
+        parser.add_argument("--figure", choices=CASES, default="timing")
+        parser.add_argument("--starter", action="store_true")
+
+    args = application_arguments(__doc__, Path("target/debug/clip-file-manager"), configure)
     output, root = media_fixture_directory(args)
-    filename, visible, gestures = CASES[args.figure]
-    path = root / filename
-    path.write_bytes((EXAMPLES / filename).read_bytes())
+    title, filename, visible, gestures = CASES[args.figure]
+    source = (EXAMPLES / filename).read_bytes()
+    # The ordinary timing example is detected from its JSON5 contents.
+    # A blank file needs the explicit WaveDrom suffix.
+    path = root / ("empty.wavejson" if args.starter else filename)
+    path.write_bytes(b"" if args.starter else source)
 
     def exercise(session, _):
         session.observe("folder", [])
         session.click(430, 265)
         session.key("Home")
         session.key("Return")
-        session.observe("opened", ["Rendered", *visible], timeout_seconds=45)
-        gestures(session, path)
+        if args.starter:
+            gallery = "New WaveDrom"
+            start_example(session, "blank", title, gallery)
+            round_trip(session, path, "started", source, ["Rendered", *visible], [gallery])
+        else:
+            session.observe("opened", ["Rendered", *visible], timeout_seconds=45)
+            gestures(session, path)
         session.key("Escape")
         session.observe("folder-return", ["Folder previews"])
 

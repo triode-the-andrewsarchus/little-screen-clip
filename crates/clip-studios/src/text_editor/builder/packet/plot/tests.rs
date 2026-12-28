@@ -139,9 +139,14 @@ fn the_pointer_releases_exactly_one_resize_and_focus_survives_navigation() {
     assert!(frame(&mut editor, moved).0.is_none());
     assert_eq!(editor.drag, Some(Drag::Resize(20)));
     assert_eq!(editor.doc.source, DATAGRAM);
-    // A rapid pointer move may arrive before the next frame. The primary
-    // release still fixes the exact chosen boundary.
-    let up = raw(vec![button(20, false), Event::PointerMoved(point(30))]);
+    // An entire second click can arrive on this same canvas before the
+    // next frame. It cannot replace the divider drag or change its endpoint.
+    let up = raw(vec![
+        button(20, false),
+        Event::PointerMoved(point(30)),
+        button(30, true),
+        button(30, false),
+    ]);
     assert!(matches!(frame(&mut editor, up).0, Some(Edit::Boundary(20))));
     assert!(
         frame(&mut editor, key(Key::ArrowRight, Modifiers::NONE))

@@ -49,9 +49,12 @@ prevents deletion.
 
 [Register editing](../../crates/little-clip-core/src/diagram/wavejson/register.rs)
 uses half-open bit ranges, low field first. Display rows and flips are
-invertible transforms. Moving a divider redistributes the width of its
-two neighbors. Splitting retains the low field's original object. The
-configured width, when present, bounds additions and individual resizes.
+invertible transforms. The [bit grid](../../crates/clip-studios/src/text_editor/builder/bit_grid.rs)
+maps wrapped fragments and divider hits for both register maps and
+[Mermaid packets](mermaid-packet-user.md). Moving a divider redistributes
+the width of its two neighbors. Splitting retains the low field's original
+object. The configured width, when present, bounds additions and individual
+resizes.
 
 [Assignment editing](../../crates/little-clip-core/src/diagram/wavejson/logic.rs)
 indexes each operand by tree path. The studio reuses the common graph board.
@@ -72,6 +75,8 @@ Run the focused model and native input tests, then exercise Files with the
 [private desktop script](../../scripts/diagram_timing_acceptance.py).
 Use a fresh output directory for each run. The script copies repository
 examples, captures the editor, checks exact saved bytes and undoes each edit.
+The second run starts with an empty `.wavejson` file, chooses the example
+by name and verifies that one Undo restores the empty file.
 
 ```sh
 cargo test --locked -p little-clip-core --lib -- diagram::wavejson
@@ -84,6 +89,8 @@ do
     do
         python3 scripts/diagram_timing_acceptance.py --appearance "$theme" \
             --figure "$figure" --output-dir "$out/$figure-$theme"
+        python3 scripts/diagram_timing_acceptance.py --appearance "$theme" \
+            --figure "$figure" --starter --output-dir "$out/$figure-$theme-blank"
     done
 done
 ```
