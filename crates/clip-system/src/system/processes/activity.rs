@@ -161,23 +161,39 @@ fn descriptors(root: &Path) -> io::Result<Vec<Fact>> {
             missed += 1;
         }
     }
-    let count = counts.iter().sum();
+    Ok(descriptor_counts(&path, counts, truncated, missed))
+}
+
+fn descriptor_counts(
+    path: &Path,
+    counts: [u64; FD_NAMES.len()],
+    truncated: bool,
+    missed: usize,
+) -> Vec<Fact> {
     let origin = "descriptor metadata sample";
-    let mut total = Fact::counter("Open descriptors", count, &path, origin);
+    let mut facts = vec![Fact::counter(
+        "Open descriptors",
+        counts.iter().sum(),
+        path,
+        origin,
+    )];
+    for (label, n) in FD_NAMES.into_iter().zip(counts) {
+        if n > 0 {
+            facts.push(Fact::counter(label, n, path, origin));
+        }
+    }
+    // Every category is a lower bound when any entry was skipped. A partial
+    // sample must never become a point on a trend or a comparable change.
     if truncated || missed > 0 {
-        total.value = Some(format!("≥{count}"));
-        total.outcome = Outcome::Truncated;
-        total.error = Some(format!(
+        for fact in &mut facts {
+            fact.outcome = Outcome::Truncated;
+            fact.value = Some(format!("≥{}", fact.display_value()));
+        }
+        facts[0].error = Some(format!(
             "Checked up to {FD_LIMIT} entries · {missed} inaccessible or gone"
         ));
     }
-    let mut facts = vec![total];
-    for (label, n) in FD_NAMES.into_iter().zip(counts) {
-        if n > 0 {
-            facts.push(Fact::counter(label, n, &path, origin));
-        }
-    }
-    Ok(facts)
+    facts
 }
 
 /// The kernel's list can change during the read and covers only this thread.
@@ -337,6 +353,35 @@ mod tests {
             }
             crate::system::cache::interval(&mut invalid, &old);
             assert!(invalid.observed_fact("CPU usage").is_none());
+        }
+    }
+
+    #[test]
+    fn partial_counts_stay_visible_but_out_of_changes_and_tracking() {
+        use crate::system::overview::Comparison;
+        let mut doc = snapshot(35., 4., 3.);
+        let path = doc.path.join("fd");
+        doc.facts = descriptor_counts(&path, [45, 0, 18, 2, 1, 0], false, 0);
+        doc.stamp_fact_generations();
+        let mut comparison = Comparison::start(&doc);
+        let socket = doc.facts.iter().position(|f| f.label == "Sockets").unwrap();
+        assert!(comparison.numeric_rows.contains(&socket));
+        comparison.track(&doc, socket);
+        for (capped, missed) in [(true, 0), (false, 2)] {
+            let mut partial = doc.clone();
+            partial.facts = descriptor_counts(&path, [21, 0, 1, 2, 1, 0], capped, missed);
+            partial.stamp_fact_generations();
+            assert_eq!(partial.facts[socket].display_value(), "≥1");
+            assert!(
+                partial
+                    .facts
+                    .iter()
+                    .all(|f| f.outcome == Outcome::Truncated)
+            );
+            comparison.refresh(&doc, &partial);
+            assert!(comparison.earlier.is_empty());
+            assert!(comparison.numeric_rows.is_empty());
+            assert!(comparison.trend.as_ref().unwrap().unavailable);
         }
     }
 

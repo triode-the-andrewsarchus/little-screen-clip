@@ -151,9 +151,9 @@ fn resources(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus)
         return;
     };
     visual::panel(ui, c, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("Open descriptors");
-            if total.outcome == Outcome::Observed && !total.retained {
+            if !total.retained && total.value.is_some() {
                 ui.strong(total.display_value());
             } else {
                 ui.colored_label(c.warning, total.outcome.to_string());
@@ -162,13 +162,22 @@ fn resources(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus)
         let rows: Vec<_> = doc
             .facts
             .iter()
-            .filter(|f| f.origin == "descriptor metadata sample" && f.label != total.label)
-            .filter_map(|f| Some((f.label.as_str(), doc.number(&f.label)?, f.display_value())))
+            .filter(|f| {
+                f.origin == "descriptor metadata sample" && f.label != total.label && !f.retained
+            })
+            .filter_map(|f| match f.semantic {
+                Some(Value::Integer(n))
+                    if matches!(f.outcome, Outcome::Observed | Outcome::Truncated) =>
+                {
+                    Some((f.label.as_str(), n as f64, f.display_value()))
+                }
+                _ => None,
+            })
             .collect();
         let peak = rows.iter().map(|r| r.1).fold(0.0, f64::max);
         visual::measures(ui, c, &rows, peak);
         if total.outcome == Outcome::Truncated {
-            ui.weak("Partial sample · up to 128 entries checked");
+            ui.colored_label(c.warning, "Partial sample · counts are lower bounds");
         }
         if ui.small_button("Descriptor fields").clicked() {
             focus.query = "descriptor".into();

@@ -76,20 +76,14 @@ impl BlockRecord {
     fn summary(&self) -> String {
         match &self.metric {
             BlockMetric::Capacity(size) => format_size(*size),
-            BlockMetric::Io(io) => match io.per_second {
-                Some((r, w)) => format!(
-                    "{}/s read · {}/s written · {} in flight",
-                    format_size(r),
-                    format_size(w),
-                    io.pending
-                ),
-                None => format!(
-                    "{} read · {} written · {} in flight",
-                    format_size(io.read_bytes),
-                    format_size(io.written_bytes),
-                    io.pending
-                ),
-            },
+            // Field comparisons use counters throughout the observation. Rates
+            // are an additional reading shown by the chart and row detail.
+            BlockMetric::Io(io) => format!(
+                "{} read · {} written · {} in flight",
+                format_size(io.read_bytes),
+                format_size(io.written_bytes),
+                io.pending
+            ),
         }
     }
 }
@@ -230,7 +224,6 @@ pub(super) fn interval(doc: &mut Document, old: &Document) {
         };
         if let (BlockMetric::Io(current), BlockMetric::Io(old)) = (&mut row.metric, &prev.metric) {
             current.per_second = current.rates(old);
-            fact.value = Some(row.summary());
         }
     }
 }
@@ -288,10 +281,40 @@ mod tests {
         let mut doc = retained_provenance_fixture();
         doc.path = IO.into();
         doc.facts = decode(IO, TEXT).unwrap();
+        doc.stamp_fact_generations();
         let mut rel = Relation::new("clock fixture", "/proc/uptime".into());
         rel.target = "/sys/dev/block/8:0".into();
         doc.relations = vec![rel];
         doc
+    }
+
+    fn rates(fact: &Fact) -> Option<(u64, u64)> {
+        let Value::Block(row) = fact.semantic.as_ref()? else {
+            return None;
+        };
+        let BlockMetric::Io(io) = &row.metric else {
+            return None;
+        };
+        io.per_second
+    }
+
+    #[test]
+    fn an_idle_disk_does_not_change_just_because_a_second_sample_arrived() {
+        let old = sample();
+        let mut current = old.clone();
+        let mut changes = crate::system::overview::Comparison::start(&old);
+        let Some(Value::Block(row)) = &mut current.facts[1].semantic else {
+            unreachable!()
+        };
+        let BlockMetric::Io(io) = &mut row.metric else {
+            unreachable!()
+        };
+        io.sample_ms += 1000;
+        interval(&mut current, &old);
+        changes.refresh(&old, &current);
+        assert_eq!(rates(&current.facts[1]), Some((0, 0)));
+        assert_eq!(changes.compared, current.facts.len());
+        assert!(changes.earlier.is_empty());
     }
 
     #[test]
@@ -306,15 +329,17 @@ mod tests {
                 io.read_bytes += 32768;
                 io.written_bytes += 8192;
                 io.pending = 0; // a gauge may legitimately decrease
+                f.value = Some(row.summary());
             }
         }
         let mut valid = current.clone();
         interval(&mut valid, &old);
         assert_eq!(
             valid.facts[1].display_value(),
-            "16.0 KiB/s read · 4.0 KiB/s written · 0 in flight"
+            "37.0 KiB read · 43.0 KiB written · 0 in flight"
         );
-        assert!(!valid.facts[2].display_value().contains("/s"));
+        assert_eq!(rates(&valid.facts[1]), Some((16384, 4096)));
+        assert!(rates(&valid.facts[2]).is_none());
         for index in 0..8 {
             let mut invalid = current.clone();
             let Some(Value::Block(row)) = &mut invalid.facts[1].semantic else {
@@ -334,7 +359,7 @@ mod tests {
                 _ => invalid.relations.clear(),
             }
             interval(&mut invalid, &old);
-            assert!(!invalid.facts[1].display_value().contains("/s"));
+            assert!(rates(&invalid.facts[1]).is_none());
         }
     }
 }
