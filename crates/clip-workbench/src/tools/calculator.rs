@@ -363,6 +363,7 @@ impl Calculator {
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if self.focus
                 || (self.tape.is_empty()
+                    && !self.panel.open
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.memory(|m| m.focused().is_none()))
             {

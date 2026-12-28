@@ -73,16 +73,27 @@ impl Format {
         }
     }
     pub fn decimal(self, a: &Answer) -> Option<String> {
+        if !a.warning.is_empty() {
+            return None;
+        }
         if self.style == Style::Auto {
             return a.approximation.clone();
         }
         if let Some(roots) = &a.roots {
+            let values = roots
+                .iter()
+                .map(|&x| self.render(x))
+                .collect::<Vec<_>>()
+                .join(", ");
             return Some(
-                roots
-                    .iter()
-                    .map(|&x| self.render(x))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                match a
+                    .approximation
+                    .as_deref()
+                    .and_then(|s| s.split_once(" ∈ {"))
+                {
+                    Some((var, _)) => format!("{var} ∈ {{{values}}}"),
+                    None => values,
+                },
             );
         }
         a.value
@@ -276,27 +287,30 @@ impl Panel {
             }
         });
         let q = self.search.to_lowercase();
-        ScrollArea::vertical().max_height(165.).show(ui, |ui| {
-            let mut line = |s: &str, a: &str| {
-                if format!("{s} {a}").to_lowercase().contains(&q)
-                    && ui.selectable_label(false, format!("{s}   {a}")).clicked()
-                {
-                    pick = Some(s.to_owned())
+        ScrollArea::vertical()
+            .id_salt("calculator_history_scroll")
+            .max_height(165.)
+            .show(ui, |ui| {
+                let mut line = |s: &str, a: &str| {
+                    if format!("{s} {a}").to_lowercase().contains(&q)
+                        && ui.selectable_label(false, format!("{s}   {a}")).clicked()
+                    {
+                        pick = Some(s.to_owned())
+                    }
+                };
+                if self.enabled {
+                    for (s, a) in self.saved.rows.iter().rev() {
+                        line(s, a)
+                    }
+                } else {
+                    for row in tape.iter().rev() {
+                        line(
+                            &row.text,
+                            row.answers().next().map_or("", |a| a.plain.as_str()),
+                        );
+                    }
                 }
-            };
-            if self.enabled {
-                for (s, a) in self.saved.rows.iter().rev() {
-                    line(s, a)
-                }
-            } else {
-                for row in tape.iter().rev() {
-                    line(
-                        &row.text,
-                        row.answers().next().map_or("", |a| a.plain.as_str()),
-                    );
-                }
-            }
-        });
+            });
         pick
     }
     pub fn show(&mut self, ui: &mut Ui, tape: &[Row]) -> Option<String> {
@@ -344,7 +358,7 @@ impl Panel {
     }
     fn plane(&mut self, ui: &mut Ui) {
         let mut result = None;
-        let submitted = |ui: &Ui, edit: egui::Response| {
+        let submitted = |ui: &Ui, edit: &egui::Response| {
             edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
         };
         ui.horizontal_wrapped(|ui| {
@@ -366,9 +380,13 @@ impl Panel {
                     .char_limit(1024)
                     .hint_text(hint),
             );
-            if ui.button("Draw").clicked() || submitted(ui, r) {
+            let plane_enter = submitted(ui, &r);
+            if ui.button("Draw").clicked() || plane_enter {
                 self.points.clear();
                 result = Some(plane_data(&self.plane, self.roots));
+                if plane_enter {
+                    r.request_focus();
+                }
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -376,10 +394,15 @@ impl Panel {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.transform)
                     .desired_width(215.)
+                    .char_limit(1024)
                     .hint_text("z^2 + i"),
             );
-            if ui.button("Apply").clicked() || submitted(ui, edit) {
+            let transform_enter = submitted(ui, &edit);
+            if ui.button("Apply").clicked() || transform_enter {
                 result = Some(transform(&self.points, &self.transform));
+                if transform_enter {
+                    edit.request_focus();
+                }
             }
         });
         if let Some(result) = result {
@@ -465,30 +488,33 @@ fn plane_data(text: &str, roots: bool) -> Result<Vec<Complex64>> {
 fn constants(ui: &mut Ui, query: &mut String) -> Option<String> {
     ui.add(egui::TextEdit::singleline(query).hint_text("Search name or unit"));
     let mut pick = None;
-    ScrollArea::vertical().max_height(175.).show(ui, |ui| {
-        for (name, v) in [
-            ("Pi", "pi"),
-            ("Euler’s number", "e"),
-            ("Golden ratio", "((1+sqrt(5))/2)"),
-            ("Speed of light · m/s", "299792458"),
-            ("Planck constant · J s", "6.62607015e-34"),
-            ("Boltzmann constant · J/K", "1.380649e-23"),
-            ("Elementary charge · C", "1.602176634e-19"),
-            ("Avogadro constant · 1/mol", "6.02214076e23"),
-            ("Standard gravity · m/s²", "9.80665"),
-            ("Standard atmosphere · Pa", "101325"),
-            ("Inch · m", "0.0254"),
-            ("One horsepower · W", "745.69987158227"),
-        ] {
-            if name.to_lowercase().contains(&query.to_lowercase())
-                && ui
-                    .selectable_label(false, format!("{name}   {v}"))
-                    .clicked()
-            {
-                pick = Some(v.into());
+    ScrollArea::vertical()
+        .id_salt("calculator_constants_scroll")
+        .max_height(175.)
+        .show(ui, |ui| {
+            for (name, v) in [
+                ("Pi", "pi"),
+                ("Euler’s number", "e"),
+                ("Golden ratio", "((1+sqrt(5))/2)"),
+                ("Speed of light · m/s", "299792458"),
+                ("Planck constant · J s", "6.62607015e-34"),
+                ("Boltzmann constant · J/K", "1.380649e-23"),
+                ("Elementary charge · C", "1.602176634e-19"),
+                ("Avogadro constant · 1/mol", "6.02214076e23"),
+                ("Standard gravity · m/s²", "9.80665"),
+                ("Standard atmosphere · Pa", "101325"),
+                ("Inch · m", "0.0254"),
+                ("One horsepower · W", "745.69987158227"),
+            ] {
+                if name.to_lowercase().contains(&query.to_lowercase())
+                    && ui
+                        .selectable_label(false, format!("{name}   {v}"))
+                        .clicked()
+                {
+                    pick = Some(v.into());
+                }
             }
-        }
-    });
+        });
     pick
 }
 
@@ -515,10 +541,20 @@ fn complex_value(e: &super::expression::Expr, z: Complex64) -> Option<Complex64>
         ("z", []) => z,
         ("i", []) => Complex64::i(),
         ("pi", []) => std::f64::consts::PI.into(),
+        ("e", []) => std::f64::consts::E.into(),
         (s, []) => s.parse::<f64>().ok()?.into(),
         ("neg", [x]) => -*x,
         ("conj", [x]) => x.conj(),
         ("exp", [x]) => x.exp(),
+        ("sin", [x]) => x.sin(),
+        ("cos", [x]) => x.cos(),
+        ("tan", [x]) => x.tan(),
+        ("sinh", [x]) => x.sinh(),
+        ("cosh", [x]) => x.cosh(),
+        ("tanh", [x]) => x.tanh(),
+        ("sqrt", [x]) => x.sqrt(),
+        ("ln" | "log", [x]) => x.ln(),
+        ("abs", [x]) => Complex64::new(x.norm(), 0.0),
         ("+", [a, b]) => a + b,
         ("-", [a, b]) => a - b,
         ("*", [a, b]) => a * b,
@@ -565,4 +601,36 @@ fn record_queues_history_write_without_ui_thread_disk_io() {
     assert!(panel.user_modified);
     assert_eq!(panel.saved.rows.len(), 1);
     assert_eq!(panel.saved.rows[0].0, "1 + 1");
+}
+
+#[test]
+fn complex_transform_supports_elementary_funcs_and_format_decimal_respects_warning_and_roots() {
+    let pts = [Complex64::new(3.0, 4.0)];
+    let abs_out = transform(&pts, "abs(z)").unwrap();
+    assert!((abs_out[0].re - 5.0).abs() < 1e-12 && abs_out[0].im.abs() < 1e-12);
+
+    let euler = transform(&[Complex64::new(1.0, 0.0)], "e^(i*pi)*z").unwrap();
+    assert!((euler[0] + Complex64::new(1.0, 0.0)).norm() < 1e-12);
+
+    let sin_out = transform(&[Complex64::new(0.5, 0.25)], "sin(z)").unwrap();
+    assert!((sin_out[0] - Complex64::new(0.5, 0.25).sin()).norm() < 1e-12);
+
+    let fmt = Format {
+        style: Style::Decimal,
+        digits: 2,
+    };
+    let mut warn_ans: Answer = serde_json::from_value(serde_json::json!({
+        "plain": "x",
+        "value": 1.5,
+        "warning": "No conclusive result"
+    }))
+    .unwrap();
+    assert_eq!(fmt.decimal(&warn_ans), None);
+    warn_ans.warning.clear();
+    warn_ans.approximation = Some("theta ∈ {1.5, -2.25}".into());
+    warn_ans.roots = Some(vec![-2.25, 1.5]);
+    assert_eq!(
+        fmt.decimal(&warn_ans).as_deref(),
+        Some("theta ∈ {-2.25, 1.50}")
+    );
 }

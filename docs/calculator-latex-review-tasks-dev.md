@@ -71,7 +71,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-workbench/src/tools/calculator/plot/scale.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/scale.rs): Require a modifier key or click-to-focus before hijacking mouse-wheel scrolling from the tape `ScrollArea`.
   - [crates/clip-workbench/src/tools/calculator/plot.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot.rs) and [crates/clip-workbench/src/tools/calculator/plot/measure.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot/measure.rs): Bound or offload expensive resampling and Simpson integration when plotting complex expressions like `\sum`/`\prod`.
 
-- [ ] **Task 20 — Polish Tools panel rough edges**
+- [x] **Task 20 — Polish Tools panel rough edges**
   - [crates/clip-workbench/src/tools/calculator/panel.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/panel.rs): Support `e`, `sin`, `cos`, `sqrt`, `abs`, and `ln` plus `char_limit` in Complex Plane transforms; honor `a.warning` and preserve `x ∈ { ... }` root formatting in `Format::decimal`; prevent empty-tape autofocus from stealing focus on Enter in Complex Plane inputs; add `id_salt` to History and Constants `ScrollArea`s.
 
 ## Round 3 Review Findings
