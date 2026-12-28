@@ -40,6 +40,7 @@ pub(super) struct Calculator {
     error: Option<String>,
     focus: bool,
     scroll_to_latest: bool,
+    toolbar_controls_width: f32,
 }
 struct Row {
     text: String,
@@ -347,8 +348,12 @@ impl Calculator {
     }
     fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
-            let input_width =
-                (ui.available_width() - 444.).clamp(60., ui.available_width().max(60.));
+            let reserved = if self.toolbar_controls_width > 0.0 {
+                self.toolbar_controls_width + ui.spacing().item_spacing.x
+            } else {
+                340.0
+            };
+            let input_width = (ui.available_width() - reserved).max(60.0);
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
@@ -371,24 +376,33 @@ impl Calculator {
             if edit.has_focus() && !self.tape.is_empty() {
                 self.recall(ui)
             }
-            let calculate = ui
-                .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
-                .clicked();
-            let mode_btn = ui
-                .add(egui::Button::new(self.mode_label()).min_size(egui::vec2(56., 0.)))
-                .on_hover_text("Input mode: Auto detects LaTeX, or force LaTeX / Plain");
-            if mode_btn.clicked() {
-                self.cycle_input_mode();
+            let mut calculate = false;
+            let mut clear_clicked = false;
+            let controls = ui.horizontal(|ui| {
+                calculate = ui
+                    .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
+                    .clicked();
+                let mode_btn = ui
+                    .add(egui::Button::new(self.mode_label()).min_size(egui::vec2(56., 0.)))
+                    .on_hover_text("Input mode: Auto detects LaTeX, or force LaTeX / Plain");
+                if mode_btn.clicked() {
+                    self.cycle_input_mode();
+                }
+                if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
+                    self.syntax_open = false;
+                }
+                if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
+                    self.panel.open = false;
+                }
+                clear_clicked = ui
+                    .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
+                    .clicked();
+            });
+            let measured = controls.response.rect.width();
+            if (measured - self.toolbar_controls_width).abs() > 1.0 {
+                self.toolbar_controls_width = measured;
+                ui.ctx().request_repaint();
             }
-            if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
-                self.syntax_open = false;
-            }
-            if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
-                self.panel.open = false;
-            }
-            let clear_clicked = ui
-                .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
-                .clicked();
             if calculate || enter {
                 self.error = self.submit().err();
                 edit.request_focus();
@@ -397,6 +411,7 @@ impl Calculator {
                 *self = Self {
                     panel: std::mem::take(&mut self.panel),
                     input_mode: self.input_mode,
+                    toolbar_controls_width: self.toolbar_controls_width,
                     ..Default::default()
                 };
                 edit.request_focus();

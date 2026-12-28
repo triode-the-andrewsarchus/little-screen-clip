@@ -64,7 +64,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 17 — Move `panel.rs` history file I/O off the UI thread**
   - [crates/clip-workbench/src/tools/calculator/panel.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/panel.rs): Offload `calculator-history.json` load and writes to bounded background jobs instead of blocking the UI thread.
 
-- [ ] **Task 18 — Replace hardcoded `444.` px toolbar width subtraction**
+- [x] **Task 18 — Replace hardcoded `444.` px toolbar width subtraction**
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Measure or dynamically reserve the toolbar button strip width instead of hardcoding `444.` px while preserving left-to-right Tab order.
 
 - [ ] **Task 19 — Fix plot wheel scroll hijacking and offload heavy plot resampling**
