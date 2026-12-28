@@ -88,7 +88,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 24 — Align `onplot`, `"Use result"` follow-ups, and command/delimiter splitting with LaTeX mode**
   - [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs) and [crates/clip-workbench/src/tools/calculator/latex/mod.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/mod.rs): Recognize `onplot` in live LaTeX analysis so `onplot \frac{x^2}{2}` previews cleanly, emit LaTeX-compatible follow-ups when `input_mode == Latex`, make `split_plot_command`/`split_solve_command` case-insensitive (and accept `plot(...)`), and avoid stripping outer `$` across multiple `$a$ + $b$` segments in `unwrap_delimiters`.
 
-- [ ] **Task 25 — Fix bare-pipe `|...|` implicit multiplication and nested-bar detection**
+- [x] **Task 25 — Fix bare-pipe `|...|` implicit multiplication and nested-bar detection**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Include `TokenKind::Pipe` in `starts_implicit_factor` (`2|\alpha|`, `|\alpha||\beta|`) and fix nested bare `|` ambiguity detection (`||x| - 1|` vs adjacent `|a||b|`).
 
 - [ ] **Task 26 — Fix function/operator parser hints, empty args, `\log^2_2`, and membership diagnostics**

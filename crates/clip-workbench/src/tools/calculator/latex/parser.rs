@@ -23,6 +23,7 @@ pub(super) struct Parser<'a, 'b> {
     known_vars: &'a HashMap<String, String>,
     pub diagnostics: Vec<Diagnostic>,
     depth: usize,
+    in_pipe_abs: bool,
     pub(super) nodes: &'b mut usize,
 }
 
@@ -41,6 +42,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             known_vars,
             diagnostics: Vec::new(),
             depth,
+            in_pipe_abs: false,
             nodes,
         }
     }
@@ -354,6 +356,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             | TokenKind::LBracket
             | TokenKind::LBrace
             | TokenKind::SetLBrace => true,
+            TokenKind::Pipe if !self.in_pipe_abs => true,
             TokenKind::Text { macro_name, body } => {
                 !(macro_name == "text"
                     && matches!(
@@ -1071,19 +1074,20 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn parse_pipe_abs(&mut self, open_span: Range<usize>) -> Option<Expr> {
-        // Detect ambiguous nested bare bars like |a|b|c| (another bare '|' inside)
+        let prev_in_pipe_abs = self.in_pipe_abs;
+        if prev_in_pipe_abs {
+            self.diag(
+                DiagnosticKind::Ambiguous,
+                open_span.clone(),
+                "Ambiguous nested '|' absolute value delimiters",
+                Some("Use \\left|...\\right| for nested absolute values".into()),
+            );
+        }
+        self.in_pipe_abs = true;
         let inner = self.parse_additive();
+        self.in_pipe_abs = prev_in_pipe_abs;
         if self.peek().is_some_and(|t| t.kind == TokenKind::Pipe) {
-            let close_span = self.peek().unwrap().span.clone();
             self.next();
-            if self.peek().is_some_and(|t| t.kind == TokenKind::Pipe) {
-                self.diag(
-                    DiagnosticKind::Ambiguous,
-                    open_span.start..close_span.end,
-                    "Ambiguous nested '|' absolute value delimiters",
-                    Some("Use \\left|...\\right| for nested absolute values".into()),
-                );
-            }
             return inner.map(|e| self.node("abs", vec![e]));
         }
         self.diag(

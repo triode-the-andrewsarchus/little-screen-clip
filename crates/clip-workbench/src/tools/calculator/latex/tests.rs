@@ -462,3 +462,18 @@ fn onplot_command_splitting_and_delimiters_align_with_latex_mode() {
     assert_eq!(multi_dollar.raw_tex, "$a$ + $b$");
     assert!(multi_dollar.compiled.is_none());
 }
+
+#[test]
+fn bare_pipe_implicit_multiplication_and_nested_bar_detection() {
+    assert_eq!(compile_ok(r"2|\alpha|").source(), "(2*abs(alpha))");
+    assert_eq!(
+        compile_ok(r"|\alpha||\beta|").source(),
+        "(abs(alpha)*abs(beta))"
+    );
+    assert_eq!(
+        compile_ok(r"\left|\left|x\right| - 1\right|").source(),
+        "abs((abs(x)-1))"
+    );
+    assert_diag(r"||x| - 1|", DiagnosticKind::Ambiguous);
+    assert_diag(r"|1 + |x||", DiagnosticKind::Ambiguous);
+}
