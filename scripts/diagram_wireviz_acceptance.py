@@ -3,9 +3,10 @@
 import hashlib
 from pathlib import Path
 from PIL import Image
-import ui_acceptance_capture as private
 
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
+from file_manager_acceptance import (
+    application_arguments, media_fixture_directory, run_application_acceptance, wait_for, write_text,
+)
 from text_strip_acceptance import hover_observation
 
 
@@ -39,10 +40,11 @@ def graphical_edits(session, root):
     x, y = session.word("04-source-preview", "RETURN", tree=True, minimum_y=300)
     session.click(x + 8, y)
     session.observe("07-selected-pin", ["Pin label", "Electrical path"])
-    _, y = session.word("07-selected-pin", "label", minimum_y=300)
-    session.click(1030, y + 24)
+    # The editable value in the inspector precedes the harness artwork.
+    x, y = session.word("07-selected-pin", "RETURN", minimum_y=200)
+    session.click(x + 8, y)
     session.key("a", "ctrl")
-    private.run_checked(["wtype", "GROUND"], env=session.env)
+    write_text(session, "GROUND")
     session.key("Return")
     session.key("s", "ctrl")
     changed = SOURCE.replace("pinlabels: [RETURN, POWER, DATA]", "pinlabels: [GROUND, POWER, DATA]", 1).replace("INPUT: RETURN", "INPUT: '01'")
@@ -55,7 +57,8 @@ def graphical_edits(session, root):
     x, y = session.word("09-label-undo", "Supply", minimum_y=300)
     session.click(x + 8, y)
     session.observe("10-selected-wire", ["Wire color", "Electrical path"])
-    session.click(1085, 462)  # Visible blue swatch; white text is unreliable in OCR.
+    x, y = session.word("10-selected-wire", "BU", minimum_y=200)
+    session.click(x + 5, y)
     session.key("s", "ctrl")
     changed = SOURCE.replace("colors: [BK, RD, GNYE]", "colors: [BK, BU, GNYE]")
     wait_for(lambda: path.read_text() == changed, "native conductor color edit save")
@@ -63,9 +66,10 @@ def graphical_edits(session, root):
     session.key("z", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_text() == SOURCE, "conductor edit undo restores exact source bytes")
-    private.run_checked([str(session.pointer), "scroll", "1280", "800", "500", "450", "-1000"], env=session.env)
+    session.scroll(500, 450, -1000)
     session.observe("12-native-zoom", ["1600%", "Harness explorer"])
-    session.click(248, 260)  # Visible Fit control in the stable harness toolbar.
+    x, y = session.word("12-native-zoom", "Fit", tree=True)
+    session.click(x + 6, y)
     rendered_observation(session, "13-fit", ["RETURN", "Supply", "Signal"])
 
 
@@ -94,6 +98,9 @@ def exercise(session, root):
     x, y = session.word("05-folder-return", "d-harness.md")
     session.click(x + 20, y)
     session.key("Return")
+    # Lines cross the full-window OCR runs. Isolate the middle column
+    # in the fixed Markdown viewport so the conductor names remain legible.
+    session.ocr_regions = [("loom-ocr.png", (623, 375, 722, 602))]
     rendered_observation(session, "06-markdown-preview", ["Harness overview", "RETURN", "POWER", "DATA", "Ground", "Supply", "Signal"])
     after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
     assert before == after, "passive rendering must not rewrite harness source"

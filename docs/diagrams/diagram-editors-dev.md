@@ -336,6 +336,13 @@ for the semantic model tests. The acceptance scripts below take
 They launch Files in the private Weston/Niri harness and check saved bytes
 and Undo on owned fixture copies.
 
+- `scripts/diagram_strip_acceptance.py` checks WaveDrom and Mermaid rows
+  and the fallback for invalid input. `scripts/diagram_schema_acceptance.py`
+  checks the enlarged preview against its original strip, then opens the
+  diagram and its Markdown example. To isolate a family, pass an option
+  such as `--family tikz`.
+- `scripts/diagram_wireviz_acceptance.py` checks the harness strip, pin
+  names, shield references, conductor colors, zoom and the Markdown view.
 - `scripts/diagram_mermaid_acceptance.py` exercises flowchart labels,
   node creation, connections by click and drag, and sequence editing across
   source and timeline views. It also starts a diagram by keyboard, saves
