@@ -2,7 +2,10 @@
 
 Choose **Kanban**, **Journey** or **Timeline** in a blank Mermaid diagram.
 If the file contains only a diagram header, name the first column or section
-and press Enter. **Rendered** shows the Mermaid output alongside your changes.
+and press Enter. **Rendered** shows the Mermaid output. In a small window,
+select a card, step or period and open **Inspect** for its details. Return
+to the board with **Kanban**, **Journey** or **Timeline**. The compact
+toolbar opens forms for adding items and sections.
 
 ## Kanban
 

@@ -160,7 +160,10 @@ impl Board {
         let mut edit = None;
         let group = self.current();
         let item = Entry::Item(group);
-        let compact = ui.available_width() < 600.;
+        // Keep room for all six journey ratings when a short window switches
+        // from the split inspector to a wider, full-width canvas.
+        let compact = ui.available_width() < 660.
+            || self.kind == Kind::Journey && drawing::canvas_height(ui, view) < 376.;
         ui.horizontal_wrapped(|ui| {
             if let Some(title) = &mut self.title {
                 edit = title.show(ui, s, p, 21);

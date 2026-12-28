@@ -65,15 +65,18 @@ def journey(session, path, source):
 
     resize(session, 645, 605)
     session.observe("07-compact", ["Review design", "Open file"])
-    session.click(224, 540)  # The whole 0–5 scale fits the short dock.
+    session.click(224, 540)  # The whole 0–5 scale fits the compact canvas.
     checked(session, path, "08-zero", source.replace(b"Open file: 5", b"Open file: 0"), "Open file")
 
+    # The wide split inspector leaves a narrower, horizontally scrolling plot.
+    resize(session, 816, 605)
+    session.observe("08-split", ["People", "Open file", "Score"])
     session.click(177, 339)
     session.key("Right")
     session.key("Right")
     session.observe("09-scroll", ["Post comment"])
     session.click(119, 541)  # The pinned scale covers a different task.
-    session.click(325, 461)  # Lower edge of the visible face at 4.
+    session.click(442, 434)  # Lower edge of the visible face at 4.
     session.key("Insert")
     session.observe("10-append", ["Share", "Cancel"])
     enter(session, "Close")
@@ -120,7 +123,11 @@ def blank(session, path, source):
 
 def narrow(session, path, source):
     resize(session, 645, 605)
-    session.observe("02-narrow", ["Add card", "Priority"])
+    session.observe("02-narrow", ["Add card", "Inspect", "Backlog"])
+    session.click(287, 196)
+    session.observe("02-inspect", ["Write guide", "Priority"])
+    session.click(215, 196)
+    session.observe("02-canvas", ["Add card", "Backlog"])
     session.click(147, 238)
     session.observe("03-compact", ["Backlog", "Cancel"])
     enter(session, "Test")
