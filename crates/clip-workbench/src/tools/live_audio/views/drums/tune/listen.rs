@@ -155,7 +155,7 @@ mod tests {
             continuous: true,
         });
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        clip_ui::test_support::run_ui(&ctx, Default::default(), |ui| {
             let id = ui.make_persistent_id(("tune-balance", SNARE));
             ui.data_mut(|data| data.insert_temp(id, false));
             drums.inspector(ui, &Setup::default(), 440.);

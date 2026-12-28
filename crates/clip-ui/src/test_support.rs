@@ -66,6 +66,16 @@ pub fn run_frame(
     output
 }
 
+/// Run a root UI in a headless pass. Like [`run_frame`], retain the
+/// painted shapes and platform output without leaving texture uploads pending.
+pub fn run_ui(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    mut draw: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    run_frame(ctx, input, |ctx| ctx.root_ui(&mut draw))
+}
+
 /// Runs a headless pass and captures texture uploads for image assertions.
 pub fn run_frame_with_uploads(
     ctx: &egui::Context,
