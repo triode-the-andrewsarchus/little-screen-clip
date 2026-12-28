@@ -6,6 +6,7 @@ use clip_diagrams::diagram::tikz::color;
 use egui::{Color32, Pos2};
 use std::collections::HashMap;
 
+mod anchors;
 mod edit;
 mod options;
 mod panel;

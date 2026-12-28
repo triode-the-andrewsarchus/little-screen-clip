@@ -162,3 +162,46 @@ fn each_drawing_tool_uses_the_current_insertion_point() {
     assert!(link.contains(r"(source) -- node[above] {Review} (preview)"));
     render(Tikz, &link);
 }
+
+#[test]
+fn a_reconnected_path_keeps_the_other_anchor_arrow_options_and_math() {
+    let pic = read(NATIVE);
+    let moved = pic.attach(NATIVE, 5, 1, 1, None).unwrap();
+    assert_eq!(moved, NATIVE.replace("(source.south)", "(layout.south)"));
+    let explicit = pic.attach(NATIVE, 5, 1, 1, Some("south west")).unwrap();
+    assert_eq!(
+        explicit,
+        NATIVE.replace("(source.south)", "(layout.south west)")
+    );
+    assert_eq!(read(&explicit).items[5].text(&explicit), "$x^2+y^2=r^2$");
+    render(Tikz, &explicit);
+    let auto = pic.attach(NATIVE, 5, 0, 2, Some("")).unwrap();
+    assert_eq!(auto, NATIVE.replace("(preview.south)", "(preview)"));
+    render(Tikz, &auto);
+}
+
+#[test]
+fn the_reference_patch_does_not_capture_padding_or_a_different_declaration() {
+    let source = NATIVE.replace("(source.south)", "(  source.south  )");
+    let pic = read(&source);
+    let edited = pic.attach(&source, 5, 1, 1, None).unwrap();
+    assert_eq!(edited, source.replace("source.south", "layout.south"));
+    assert!(pic.attach(&source, 5, 1, 2, None).is_none());
+    assert!(pic.attach(&source, 5, 1, 6, None).is_none());
+    assert!(pic.attach(&source, 5, 1, 0, Some("unknown")).is_none());
+    assert!(pic.attach(&source, 6, 1, 1, None).is_none());
+    assert!(pic.attach(&source, 5, 1, 0, Some("south")).is_none());
+}
+
+#[test]
+fn computed_coordinates_and_unknown_nodes_have_no_direct_end_handles() {
+    let source = NATIVE.replace("(source.south)", "(missing.south)");
+    let pic = read(&source);
+    assert!(pic.attach(&source, 5, 1, 1, None).is_none());
+    let source = NATIVE.replace(
+        "(source) -- (layout)",
+        "(source) -- ($(0,1)+(2,0)$) -- (layout)",
+    );
+    let pic = read(&source);
+    assert!(pic.attach(&source, 3, 0, 2, None).is_none());
+}

@@ -180,18 +180,7 @@ impl Picture {
         }
         let mut edit = self.form.caption(ui, s, panel.palette, item);
         if item.kind == Command::Connect {
-            let [a, b] = [&item.refs[0], &item.refs[1]];
-            let symbol = match item.options.arrow(s) {
-                Arrow::Forward => "→",
-                Arrow::Reverse => "←",
-                Arrow::Both => "↔",
-                Arrow::Line => "—",
-            };
-            ui.label(format!(
-                "{}  {symbol}  {}",
-                &s[a.span.clone()],
-                &s[b.span.clone()]
-            ));
+            edit = self.endpoints_ui(ui, s, i).or(edit);
         }
         if item.kind != Command::Coordinate {
             ui.separator();

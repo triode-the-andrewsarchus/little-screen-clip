@@ -13,7 +13,10 @@ impl Picture {
             let item = &self.items[i];
             plane.mark(paint, i, Stroke::new(2., ink));
             if self.input.tool == Tool::Select {
-                let positions = plane.handles(item);
+                let positions = self
+                    .grips(plane, i)
+                    .map(Vec::from)
+                    .unwrap_or_else(|| plane.handles(item));
                 if item.kind == Command::Curve && positions.len() == 4 {
                     controls(paint, &positions, ink);
                 }
@@ -51,6 +54,9 @@ impl Picture {
             }
             Some(Drag::Move(i, start, part)) => {
                 self.movement(plane, paint, i, part, p - start, snap)
+            }
+            Some(Drag::Attach(i, slot, fixed)) => {
+                self.attachment(plane, paint, p, (i, slot), fixed, stroke);
             }
             Some(Drag::Bend(i)) => {
                 if let Some((a, b, angle)) = self.bow(s, plane, i, p) {
@@ -91,6 +97,42 @@ impl Picture {
             }
             _ => {}
         }
+    }
+
+    fn attachment(
+        &self,
+        plane: &Plane<'_>,
+        paint: &Painter,
+        p: Pos2,
+        (i, slot): (usize, usize),
+        fixed: Pos2,
+        stroke: Stroke,
+    ) {
+        let Some(target) = self.landing(plane, i, slot, p) else {
+            paint.extend(egui::Shape::dashed_line(&[fixed, p], stroke, 5., 4.));
+            return;
+        };
+        let end = target.point;
+        paint.rect_stroke(target.rect.expand(4.), 4., stroke, StrokeKind::Outside);
+        paint.extend(egui::Shape::dashed_line(&[fixed, end], stroke, 5., 4.));
+        paint.circle(end, 5., Color32::WHITE, stroke);
+        let anchor = if target.anchor.is_empty() {
+            "Auto"
+        } else {
+            target.anchor
+        };
+        let caption = format!(
+            "{} · {anchor}",
+            short(self.items[target.index].name().unwrap_or_default(), 16)
+        );
+        let galley = paint.layout_no_wrap(caption, FontId::proportional(13.), stroke.color);
+        let rect = clip_ui::ui_ext::clamp_overlay_rect(
+            p + vec2(12., 18.),
+            galley.size() + vec2(16., 10.),
+            paint.clip_rect(),
+        );
+        paint.rect(rect, 4., Color32::WHITE, stroke, StrokeKind::Inside);
+        paint.galley(rect.min + vec2(8., 5.), galley, stroke.color);
     }
 
     fn movement(
@@ -154,7 +196,7 @@ impl Picture {
                         "Drag an endpoint or a control handle to reshape the curve"
                     }
                     (Tool::Select, Some(Command::Connect)) => {
-                        "Drag the connection to set the bend  ·  Esc to cancel"
+                        "Drag a ring to reconnect  ·  Drag the line to bend  ·  Esc cancels"
                     }
                     (Tool::Select, _) => {
                         "Drag to move or bend  ·  Scroll to zoom  ·  Middle-drag to pan"

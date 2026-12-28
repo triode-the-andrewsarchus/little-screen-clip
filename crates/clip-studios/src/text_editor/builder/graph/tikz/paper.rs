@@ -13,6 +13,7 @@ pub(in crate::text_editor::builder::graph) enum Drag {
     Draw(Pos2),
     Join(usize),
     Bend(usize),
+    Attach(usize, usize, Pos2),
 }
 
 fn snap_cm(delta: Vec2, snap: bool) -> Vec2 {
@@ -110,6 +111,15 @@ impl Picture {
     }
 
     fn press(&mut self, s: &str, plane: &Plane<'_>, hit: Option<usize>, pt: Pos2, clicked: bool) {
+        if let Some(i) = self.selected
+            && let Some(ends) = self.grips(plane, i)
+            && let Some(slot) = ends.iter().position(|p| p.distance(pt) <= 10.)
+        {
+            if !clicked {
+                self.input.drag = Some(Drag::Attach(i, slot, ends[1 - slot]));
+            }
+            return;
+        }
         if !clicked
             && let Some(i) = self.selected
             && let Some(handle) = plane
@@ -167,6 +177,12 @@ impl Picture {
                 let item = &self.items[i];
                 let delta = snap_cm((pt - start) / plane.unit / item.mapping?.scale, snap);
                 let next = item.shifted(s, delta, part)?;
+                self.request(view);
+                Some(next)
+            }
+            Drag::Attach(i, slot, _) => {
+                let target = self.landing(plane, i, slot, pt)?;
+                let next = self.attach(s, i, slot, target.index, Some(target.anchor))?;
                 self.request(view);
                 Some(next)
             }

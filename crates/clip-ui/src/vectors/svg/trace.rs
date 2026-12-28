@@ -15,6 +15,36 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// Put drag handles just inside the longest open stroke, clear of the
+    /// node and arrowhead. A renderer may emit the path backwards and keep
+    /// the caption, arrowheads and shaft in separate SVG groups.
+    pub fn connection_handles<'a>(
+        traces: impl IntoIterator<Item = &'a Self>,
+        screen: impl Fn(Pos2) -> Pos2,
+        first_node: Option<Pos2>,
+    ) -> Option<[Pos2; 2]> {
+        let path = traces
+            .into_iter()
+            .flat_map(|t| &t.strokes)
+            .filter(|p| p.len() > 1 && p.first() != p.last())
+            .max_by(|a, b| {
+                let span = |p: &[Pos2]| p[0].distance_sq(p[p.len() - 1]);
+                span(a).total_cmp(&span(b))
+            })?;
+        let (mut a, mut b) = (screen(path[0]), screen(*path.last()?));
+        let length = a.distance(b);
+        if length < 26. {
+            return None;
+        }
+        let inset = (length * 0.14).min(8.);
+        a = toward(a, path.iter().copied().map(&screen), inset);
+        b = toward(b, path.iter().rev().copied().map(&screen), inset);
+        if first_node.is_some_and(|start| start.distance_sq(a) > start.distance_sq(b)) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        Some([a, b])
+    }
+
     /// Follow the same worker-flattened geometry used for pointer picking.
     pub fn highlight(
         &self,
@@ -182,10 +212,29 @@ impl Trace {
     }
 }
 
+fn toward(end: Pos2, mut path: impl Iterator<Item = Pos2>, inset: f32) -> Pos2 {
+    let point = path.find(|pt| pt.distance(end) >= inset).unwrap_or(end);
+    end + (point - end).normalized() * inset
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::vectors::svg::Geometry;
+    #[test]
+    fn handles_follow_the_shaft_and_the_authored_endpoint_order() {
+        let trace = Trace {
+            strokes: vec![
+                vec![pos2(105., 8.), pos2(70., 8.), pos2(20., 8.)],
+                vec![Pos2::ZERO, pos2(400., 100.), Pos2::ZERO],
+                vec![pos2(107., 8.), pos2(103., 11.)],
+            ],
+            ..Default::default()
+        };
+        let pair = Trace::connection_handles([&trace], |p| p * 2., Some(Pos2::ZERO)).unwrap();
+        assert_eq!(pair, [pos2(48., 16.), pos2(202., 16.)]);
+        assert!(Trace::connection_handles([&trace], |p| p * 0.25, None).is_none());
+    }
     #[test]
     fn highlights_preserve_a_native_caption_and_both_visible_ends() {
         let mut trace = Trace::default();
