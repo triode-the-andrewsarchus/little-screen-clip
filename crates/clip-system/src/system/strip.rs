@@ -28,7 +28,8 @@ pub fn paint(
     } else if let Some(data) = &doc.storage
         && data.has_layout()
     {
-        storage::paint(ui, body, data, palette);
+        let track = super::flash::ui::partition_strip(ui, body, doc, data, colors);
+        storage::paint(ui, track, data, palette);
     } else if let Some(data) = &doc.cpu {
         cpu::paint(ui, body, data, colors, palette, doc);
     } else if let Some(data) = &doc.telemetry

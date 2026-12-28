@@ -1,4 +1,7 @@
 //! MTD geometry and UBI allocation metadata; no flash payloads or scans.
+#[cfg(any(test, feature = "ui"))]
+pub(super) mod ui;
+
 use super::{
     Document, Relation,
     attributes::{self, Context},
@@ -513,6 +516,7 @@ fn add_volume(
 
 #[cfg(test)]
 mod tests {
+    mod views;
     use super::*;
     use std::{collections::BTreeMap, os::unix::fs::symlink};
     struct Fixture {
@@ -907,6 +911,11 @@ mod tests {
         alias.path = "/dev/another-name".into();
         assert_eq!(Key::for_document(&document), Key::for_document(&alias));
         assert_eq!(document.storage.as_ref().unwrap().capacity, Some(8192));
+        document.generation = 50;
+        document.stamp_fact_generations();
+        let headline = ui::headline(&document).unwrap();
+        assert!(headline.starts_with("Read-only interface"));
+        assert!(headline.contains("mtd3 · rootfs"));
     }
     #[test]
     fn block_access_aliases_resolve_to_geometry_without_payload_reads() {

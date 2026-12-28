@@ -103,6 +103,48 @@ impl<'a> DiskMap<'a> {
         }
     }
 
+    fn header(&self, ui: &mut Ui, doc: &Document, focus: &mut Focus, geometry_shown: bool) {
+        let storage = self.storage;
+        let (title, label) = match storage.layout {
+            Layout::Flash => ("Flash partition layout", "Flash capacity"),
+            Layout::Block => ("Storage topology", "Disk capacity"),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(title);
+            self.device_name(ui, doc, focus, &storage.disk);
+        });
+        if storage.retained {
+            ui.colored_label(self.c.warning, "Last observed layout");
+        }
+        ui.horizontal_wrapped(|ui| {
+            // The flash panel gives the selected object's size. Keep the
+            // parent's capacity alongside a partition's share of that parent.
+            if !geometry_shown || storage.partitions.iter().any(|p| p.selected) {
+                let capacity = storage
+                    .disk_capacity
+                    .map(bytes)
+                    .unwrap_or_else(|| "Unavailable".into());
+                ui.label(format!("{label}  {capacity}"));
+            }
+            if let Some(number) = doc.observed_raw("Partition number") {
+                ui.strong(format!("Partition number  {number}"));
+            }
+            let color = if storage.coverage == Outcome::Observed {
+                self.c.text_secondary
+            } else {
+                self.c.warning
+            };
+            ui.colored_label(
+                color,
+                format!(
+                    "Partition inventory  {} · {}",
+                    storage.partitions.len(),
+                    storage.coverage
+                ),
+            );
+        });
+    }
+
     fn draw(&self, ui: &mut Ui, rect: Rect, focus: Option<usize>) -> Option<usize> {
         let painter = map_panel(ui, rect, self.c, None)?;
         let detailed = focus.is_some();
@@ -117,7 +159,11 @@ impl<'a> DiskMap<'a> {
             line(
                 ui,
                 Rect::from_min_max(rect.min, pos2(rect.right(), captions.top())),
-                "Disk scale unavailable",
+                if self.storage.layout == Layout::Flash {
+                    "Flash scale unavailable"
+                } else {
+                    "Disk scale unavailable"
+                },
                 12.0,
                 self.c.text_secondary,
             );
@@ -305,8 +351,13 @@ fn partition_map(ui: &mut Ui, map: &DiskMap<'_>, doc: &Document, focus: &mut Foc
         ui.ctx().request_repaint();
         index = next;
     }
-    if map.storage.disk_capacity.is_some_and(|n| n > 0) {
-        ui.weak("The top bar shows disk offsets to scale. Gaps indicate unobserved ranges. Choose a label for details.");
+    let (medium, share_label) = match map.storage.layout {
+        Layout::Flash => ("flash", "Share of flash"),
+        Layout::Block => ("disk", "Share of disk"),
+    };
+    let capacity = map.storage.disk_capacity.filter(|&n| n > 0);
+    if capacity.is_some() {
+        ui.weak(format!("The top bar shows {medium} offsets to scale. Gaps indicate unobserved ranges. Choose a label for details."));
     }
     let p = &parts[index];
     ui.separator();
@@ -328,17 +379,13 @@ fn partition_map(ui: &mut Ui, map: &DiskMap<'_>, doc: &Document, focus: &mut Foc
     });
     let start = partition_offset(p.start);
     let size = bytes(p.bytes);
-    let share = map
-        .storage
-        .disk_capacity
-        .filter(|&n| n > 0)
-        .map(|n| percentage(p.bytes as f64 / n as f64));
+    let share = capacity.map(|n| percentage(p.bytes as f64 / n as f64));
     let mut metrics = vec![
         ("Start offset", start.as_str(), ""),
         ("Size", size.as_str(), ""),
     ];
     if let Some(share) = &share {
-        metrics.push(("Share of disk", share.as_str(), ""));
+        metrics.push((share_label, share.as_str(), ""));
     }
     visual::metrics(ui, map.c, focus, &metrics);
     if let Some(uuid) = &p.uuid {
@@ -375,47 +422,14 @@ pub fn inspector(
 ) {
     let map = DiskMap::new(storage, palette);
     let c = map.c;
+    let flash = storage.layout == Layout::Flash;
+    let geometry = flash && crate::system::flash::ui::mtd_inspector(ui, doc, storage, c, focus);
     visual::panel(ui, c, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(if storage.layout == Layout::Flash {
-                "Flash partition layout"
-            } else {
-                "Storage topology"
-            });
-            map.device_name(ui, doc, focus, &storage.disk);
-        });
-        if storage.retained {
-            ui.colored_label(c.warning, "Last observed layout");
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "Disk capacity  {}",
-                storage
-                    .disk_capacity
-                    .map(bytes)
-                    .unwrap_or_else(|| "Unavailable".into())
-            ));
-            if let Some(number) = doc.observed_raw("Partition number") {
-                ui.strong(format!("Partition number  {number}"));
-            }
-            let color = if storage.coverage == Outcome::Observed {
-                c.text_secondary
-            } else {
-                c.warning
-            };
-            ui.colored_label(
-                color,
-                format!(
-                    "Partition inventory  {} · {}",
-                    storage.partitions.len(),
-                    storage.coverage
-                ),
-            );
-        });
+        map.header(ui, doc, focus, geometry);
         let loop_view = super::loops::view::device(ui, doc, storage, c, focus);
         if !storage.partitions.is_empty() {
             partition_map(ui, &map, doc, focus);
-        } else if !loop_view {
+        } else if !loop_view && !geometry {
             ui.label(storage.summary());
             if storage.has_layout() {
                 let (rect, _) =
