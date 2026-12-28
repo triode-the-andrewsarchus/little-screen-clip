@@ -80,18 +80,20 @@ impl Syntax {
         }
     }
 
-    fn element(&self, s: &str, row: &Statement, m: &Captures<'_>) -> Element {
+    fn element(&self, s: &str, row: &Statement) -> Option<Element> {
+        let text = &s[row.head.clone()];
+        let m = self.declaration.captures(text)?;
         if self.language.uml() {
-            return plant::element(row, m);
+            return plant::is_declaration(text, &m).then(|| plant::element(row, &m));
         }
         let kind = &m["kind"];
-        let name = m.name("label").or_else(|| m.name("reference")).unwrap();
+        let name = m.name("label").or_else(|| m.name("reference"))?;
         let at = row.head.start;
         let mut fields = self.fields(s, at + m.get(0).unwrap().end(), row.head.end, kind);
         if kind.ends_with("Instance") {
             fields.reference = Some(span(name, at));
         }
-        Element {
+        Some(Element {
             kind: kind.into(),
             name: name.as_str().into(),
             id: m.name("id").map(|id| id.as_str().into()),
@@ -100,7 +102,7 @@ impl Syntax {
             header: row.head.clone(),
             body: row.body.clone(),
             parent: None,
-        }
+        })
     }
 }
 
@@ -278,25 +280,19 @@ impl Index {
             let text = &s[row.head.clone()];
             if let Some(edge) = syntax.relation.captures(text) {
                 pending.push((row, edge));
-            } else if let Some(m) = syntax.declaration.captures(text) {
-                if language.uml() && !plant::is_declaration(text, &m) {
-                    continue;
-                }
-                let mut item = syntax.element(s, row, &m);
+            } else if let Some(mut item) = syntax.element(s, row) {
                 item.parent = owner(&index.elements, row.head.start);
                 index.add(item)?;
             } else if text.contains("->") || text.starts_with("Rel") || text.contains(" = ") {
                 index.omitted += 1;
             }
         }
-        if language == Workspace {
-            index.resolve_instances(s);
-        }
         for (row, m) in pending {
             index.connect(s, syntax, row, m)?;
         }
         if language == Workspace {
             index.check_rows(s)?;
+            index.resolve_instances(s);
         }
         Ok(index)
     }
