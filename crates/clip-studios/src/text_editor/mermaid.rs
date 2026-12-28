@@ -59,7 +59,7 @@ struct Update {
     source: Arc<str>,
     model: Arc<Model>,
     changed: bool,
-    proof: Option<(Target, bool)>,
+    proof: Option<(Target, Option<Change>)>,
 }
 struct Accepted {
     changes: Vec<Change>,
@@ -77,7 +77,8 @@ pub(super) struct MermaidEditor {
     error: Option<String>,
     parse_error: Option<String>,
     selected: Option<Target>,
-    delete_proved: bool,
+    removal: Option<Change>,
+    preview_bypass: bool,
     link: Option<Link>,
     drag: Option<(Link, egui::Pos2)>,
     placing: bool,
@@ -108,7 +109,8 @@ impl Default for MermaidEditor {
             error: None,
             parse_error: None,
             selected: None,
-            delete_proved: false,
+            removal: None,
+            preview_bypass: false,
             link: None,
             drag: None,
             placing: false,
@@ -170,7 +172,7 @@ impl MermaidEditor {
             self.selected = None;
             self.reveal = None;
             self.edit_label = false;
-            self.delete_proved = false;
+            self.removal = None;
             self.cancel();
             self.reveal_on_canvas = false;
             self.parse_error = None;
@@ -209,7 +211,7 @@ impl MermaidEditor {
                         self.proof_due = None;
                     }
                     if self.selected.as_ref() == Some(&target) {
-                        self.delete_proved = proved;
+                        self.removal = proved;
                     }
                 }
                 if changed {
@@ -217,7 +219,6 @@ impl MermaidEditor {
                         self.after_edit(&request.changes);
                     }
                     self.error = None;
-                    self.delete_proved = false;
                     self.select(self.selected.clone());
                     ctx.request_repaint();
                     return Some(GraphicalUpdate::Changed(update.source.to_string()));
@@ -270,7 +271,7 @@ impl MermaidEditor {
                 BackgroundJobs::global(),
                 Duration::from_secs(3),
                 move |_| {
-                    let proved = model.editable.can_delete(&target);
+                    let proved = model.editable.checked_removal(&target);
                     Ok(Update {
                         source,
                         model,
@@ -326,7 +327,7 @@ impl MermaidEditor {
                     self.reveal_on_canvas = true;
                     self.selected = Some(Target::Node(id.clone()));
                 }
-                Change::Reconnect { from, to, .. } => {
+                Change::Reconnect { from, to, .. } | Change::Bypass { from, to, .. } => {
                     self.selected = self.model.as_ref().and_then(|model| {
                         model
                             .editable
@@ -362,7 +363,8 @@ impl MermaidEditor {
         self.reset_scroll = true;
         self.selected = target;
         self.proof_due = self.selected.clone();
-        self.delete_proved = false;
+        self.removal = None;
+        self.preview_bypass = false;
         self.label.clear();
         if let (Some(model), Some(target)) = (&self.model, &self.selected) {
             self.label = match target {
@@ -480,10 +482,14 @@ impl MermaidEditor {
         );
         self.focus = Some(response.id);
         self.canvas(ui, rect, &response, frame.as_ref(), fresh, palette);
+        let previewed = std::mem::take(&mut self.preview_bypass);
         if let Some(right) = layout.right {
             crate::shell::StudioPanelLayout::show_region(ui, right, |ui| {
                 ui.add_enabled_ui(current, |ui| self.inspector(ui, palette));
             });
+        }
+        if self.preview_bypass != previewed {
+            ui.ctx().request_repaint();
         }
         if has_notices {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| {
@@ -616,11 +622,10 @@ impl MermaidEditor {
             self.camera.pan(response.drag_delta());
         }
         if response.has_focus()
-            && self.delete_proved
-            && let Some(target) = self.selected.clone()
+            && let Some(Change::Delete(target)) = &self.removal
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
         {
-            self.queue(Change::Delete(target));
+            self.queue(Change::Delete(target.clone()));
         }
         if response.clicked() && !response.drag_stopped() {
             response.request_focus();
@@ -765,11 +770,30 @@ impl MermaidEditor {
                     self.link = Some(Link::New(id.clone()));
                 }
             }
-            if ui.add_enabled(self.delete_proved, ButtonRole::Destructive.button("Delete", palette)).on_disabled_hover_text("Delete is available for standalone declarations that can be removed without changing other items. Remove connected nodes or compound statements in Source.").clicked() {
-                self.queue(Change::Delete(target));
-            }
+            self.removal_button(ui, palette);
         } else {
             ui.small("Select a node or relationship to inspect it.");
+        }
+    }
+
+    fn removal_button(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let clicked = if let Some(Change::Bypass { id, from, to }) = &self.removal {
+            ui.horizontal(|ui| {
+                let response = ui.add(ButtonRole::Destructive.button("Bypass step", palette));
+                let path = ui.add(egui::Label::new(format!("{from} → {to}")).truncate());
+                self.preview_bypass = response.hovered() || path.hovered() || response.has_focus();
+                response
+                    .on_hover_text(format!("Remove {id} and join {from} directly to {to}."))
+                    .clicked()
+            })
+            .inner
+        } else {
+            ui.add_enabled(self.removal.is_some(), ButtonRole::Destructive.button("Delete", palette))
+                .on_disabled_hover_text("Use Source for branches, shared statements or links that cannot be joined without losing labels or styles.")
+                .clicked()
+        };
+        if clicked && let Some(change) = self.removal.clone() {
+            self.queue(change);
         }
     }
 }
@@ -985,9 +1009,9 @@ mod tests {
             ..Default::default()
         };
         editor.select(Some(Target::Node("alpha".into())));
-        editor.delete_proved = true;
+        editor.removal = Some(Change::Delete(Target::Node("alpha".into())));
         editor.poll(&egui::Context::default(), "flowchart LR\nalpha[Newer]\n");
-        assert!(!editor.delete_proved);
+        assert!(editor.removal.is_none());
         assert!(editor.selected.is_none());
     }
 }

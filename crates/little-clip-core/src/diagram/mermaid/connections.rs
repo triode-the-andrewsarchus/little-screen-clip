@@ -79,20 +79,8 @@ impl Editable {
             &self.source[op], to.id
         ))?;
         let expected = meaning(&sample)?;
-        let new = next["nodes"].as_array_mut().ok_or("Missing nodes")?;
-        let index = new
-            .iter()
-            .position(|n| n["id"] == id)
-            .ok_or("Missing inserted step")?;
-        if new.remove(index) != expected["nodes"][0] {
+        if remove_step(next, id)? != expected["nodes"][0] {
             return Err("The inserted step conflicts with another declaration.".into());
-        }
-        if let Some(groups) = next["subgraphs"].as_array_mut() {
-            for group in groups {
-                if let Some(members) = group["nodes"].as_array_mut() {
-                    members.retain(|n| n != id);
-                }
-            }
         }
         let links = next["edges"].as_array_mut().ok_or("Missing connections")?;
         if links.len() != self.edges.len() + 1 || links.remove(i + 1) != expected["edges"][0] {
@@ -103,6 +91,24 @@ impl Editable {
         before["edges"][i]["to"] = id.into();
         Ok(())
     }
+}
+
+/// Compare the two models on either side of an insertion or a bypass, including
+/// the membership of every other node in nested subgraphs.
+pub(super) fn remove_step(model: &mut Value, id: &str) -> Result<Value, String> {
+    if let Some(groups) = model["subgraphs"].as_array_mut() {
+        for group in groups {
+            if let Some(members) = group["nodes"].as_array_mut() {
+                members.retain(|n| n != id);
+            }
+        }
+    }
+    let nodes = model["nodes"].as_array_mut().ok_or("Missing nodes")?;
+    let index = nodes
+        .iter()
+        .position(|n| n["id"] == id)
+        .ok_or("Missing step")?;
+    Ok(nodes.remove(index))
 }
 
 #[cfg(test)]
@@ -148,6 +154,10 @@ mod tests {
         let edited = insert(s, 0).unwrap();
         let m = Editable::parse(&edited).unwrap();
         assert!(m.flow.subgraphs[0].nodes.contains(&"gate".into()));
+        let removal = m.checked_removal(&Target::Node("gate".into())).unwrap();
+        assert!(matches!(removal, Change::Bypass { .. }));
+        assert!(m.apply(s, removal.clone()).is_err());
+        assert_eq!(m.apply(&edited, removal).unwrap(), s);
     }
 
     #[test]

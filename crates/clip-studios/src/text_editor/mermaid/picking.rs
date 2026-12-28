@@ -108,7 +108,22 @@ impl MermaidEditor {
     ) {
         let selected = self.selected.as_ref();
         let targets = [selected, hover.filter(|p| Some(*p) != selected)];
-        for target in targets.into_iter().flatten() {
+        let mut route = Vec::new();
+        if self.preview_bypass
+            && let Some(Change::Bypass { id, from, to }) = &self.removal
+            && let Some(model) = &self.model
+        {
+            route.extend([Target::Node(from.clone()), Target::Node(to.clone())]);
+            route.extend(
+                model
+                    .editable
+                    .edges
+                    .iter()
+                    .filter(|edge| edge.from == *id || edge.to == *id)
+                    .map(|edge| Target::Edge(edge.id.clone())),
+            );
+        }
+        for target in targets.into_iter().flatten().chain(&route) {
             let matching = parts.iter().filter(|p| p.target == target);
             let caption = matching
                 .clone()

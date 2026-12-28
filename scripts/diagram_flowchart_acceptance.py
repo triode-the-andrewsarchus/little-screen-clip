@@ -19,8 +19,7 @@ def paper(path):
         return screenshot.crop((105, 245, 888, 699)).convert("RGB")
 
 
-def edit(session, path, name, replacement):
-    expected = DATA.replace(ARROW, replacement)
+def edit(session, path, name, expected):
     assert expected != DATA
     save_exact(session, path, expected, f"{name} affects only the selected segment")
     # Saving can finish before layout. Compare the drawing itself, without
@@ -48,25 +47,49 @@ def exercise(session, path):
     session.click(*LABEL)
     session.observe("04-link", ["Reverse", "Line 12"])
     session.click(1034, 394)  # Thick arrow sample
-    edit(session, path, "05-thick", b"check ==>|Yes| pack")
+    edit(session, path, "05-thick", DATA.replace(ARROW, b"check ==>|Yes| pack"))
 
     session.click(*LABEL)
     session.observe("06-selected", ["Reverse"])
     session.click(1136, 429)
-    edit(session, path, "07-reverse", b"pack -->|Yes| check")
+    edit(session, path, "07-reverse", DATA.replace(ARROW, b"pack -->|Yes| check"))
 
     session.click(*LABEL)
     session.observe("08-handles", ["Reverse"])
     with held_drag(session, (460, 444), (650, 445)):
         session.observe("09-retargeting", ["Flowchart editor"], preserve_pointer=True)
         assert path.read_bytes() == DATA
-    edit(session, path, "10-shipped", b"check -->|Yes| ship")
+    edit(session, path, "10-shipped", DATA.replace(ARROW, b"check -->|Yes| ship"))
 
     replace_field(session, 1020, 234, "Inspect")
     with held_drag(session, (1000, 270), LABEL):
         session.observe("11-pending", ["Insert on this arrow"], preserve_pointer=True)
         assert path.read_bytes() == DATA
-    edit(session, path, "12-inserted", b'check -->|Yes| node_1{"Inspect"} --> pack')
+    edit(session, path, "12-inserted", DATA.replace(ARROW, b'check -->|Yes| node_1{"Inspect"} --> pack'))
+
+    session.click(522, 444)  # Pack order
+    session.observe("13-middle", ["Shape", "Pack order", "ship"])
+    before = paper(session.output / "13-middle.png")
+
+    def highlighted():
+        shot = session.output / "route-hover.png"
+        session.capture_text("route-hover", shot, [])
+        differences = ImageChops.difference(before, paper(shot))
+        # Both neighbors must light up. A focus change in the sidebar is insufficient.
+        return all(differences.crop(box).getbbox() for box in [
+            (170, 150, 306, 310), (493, 180, 616, 225),
+        ])
+
+    with session.hover(948, 632):
+        wait_for(highlighted, "pending route highlights the decision and shipment")
+        session.observe("14-route", ["Flowchart editor"], preserve_pointer=True)
+        assert path.read_bytes() == DATA
+    session.click(948, 632)
+    session.observe("15-connected", ["Reverse", "ship"])
+    joined = (DATA.replace(ARROW, b"check -->|Yes| ship")
+              .replace(b'    pack["Pack order"]\n', b"")
+              .replace(b"    pack --> ship\n", b""))
+    edit(session, path, "16-bypassed", joined)
 
 
 if __name__ == "__main__":

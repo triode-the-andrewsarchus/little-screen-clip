@@ -17,6 +17,16 @@ filters require raster painting, the bounded outlined tree still supplies
 selection geometry. A pending Fit waits for a fresh frame. A picture from
 an earlier revision cannot accept edits.
 
+The selection worker checks a removal against the current source. A node
+with exactly one incoming and one outgoing edge can offer **Bypass step**
+when the endpoints are distinct and have no direct link. The edit splices
+an inline chain or moves the surviving endpoint declaration into the kept
+statement. It preserves a label on either side. The discarded edge must
+match the parser's model of its bare operator. The edited model must match
+the original after removing the step, its memberships and that one edge
+and updating the retained endpoints. A stale selection loses its proof.
+The Delete key never implicitly reconnects a route.
+
 ## State machines
 
 Mermaid and PlantUML share the editable board, adjacency matrix and

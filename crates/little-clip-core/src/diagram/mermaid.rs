@@ -4,6 +4,7 @@
 //! changes authored byte ranges or appends ordinary Mermaid statements, then
 //! reparses and verifies the complete semantic delta before publishing text.
 //! Other Mermaid tools can use the same bounded capture for source spans.
+mod bypass;
 mod connections;
 mod formatting;
 pub use formatting::Connector;
@@ -203,6 +204,12 @@ pub enum Change {
         from: String,
         to: String,
     },
+    /// Remove a single intermediate step, leaving one link between its neighbors.
+    Bypass {
+        id: String,
+        from: String,
+        to: String,
+    },
     Delete(Target),
 }
 
@@ -217,6 +224,16 @@ struct Occurrence {
     id: String,
     span: Range<usize>,
     label: Option<Label>,
+}
+
+impl Occurrence {
+    fn declaration(&self) -> Range<usize> {
+        self.span.start
+            ..self
+                .label
+                .as_ref()
+                .map_or(self.span.end, |label| label.span.end)
+    }
 }
 
 /// One immutable source generation and its authoritative native parser facts.
@@ -379,6 +396,7 @@ impl Editable {
                 shape,
             } => self.insert_step(edge, id, label, *shape),
             Change::Reconnect { edge, from, to } => self.reconnect(edge, from, to),
+            Change::Bypass { id, from, to } => self.bypass(id, from, to),
             Change::Connect { from, to, label } => self.connect(from, to, label),
             Change::Delete(target) => {
                 let range = self.deletion_range(target)?;
@@ -509,13 +527,8 @@ impl Editable {
                     .iter()
                     .find(|item| item.id == *id)
                     .ok_or("Node has no editable source occurrence")?;
-                self.standalone_range(
-                    occurrence.span.start,
-                    occurrence
-                        .label
-                        .as_ref()
-                        .map_or(occurrence.span.end, |label| label.span.end),
-                )
+                let declaration = occurrence.declaration();
+                self.standalone_range(declaration.start, declaration.end)
             }
             Target::Edge(id) => self.edge_deletion_range(id),
         }
@@ -621,6 +634,7 @@ impl Editable {
                 before["edges"][i]["from"] = from.clone().into();
                 before["edges"][i]["to"] = to.clone().into();
             }
+            Change::Bypass { id, from, to } => self.verify_bypass(id, from, to, &mut before)?,
         }
         if before != next {
             return Err("This gesture would change other labels, styles, groups or relationships; edit it in Source".into());

@@ -73,9 +73,16 @@ the direction of a simple flowchart. Mermaid positions the steps.
    its label, then choose **Apply label**. Select **Line** to inspect
    the declaration in Source.
 
-The editor checks that a deletion preserves the rest of the graph.
-Use Source for connected node removal, structured labels and links that
-share a declaration or have ambiguous endpoints.
+To remove a middle step, select **Pack order**. Hover over **Bypass step**
+to highlight the two links and their endpoints. The button shows which
+steps will connect. Click it to send the **Yes** branch directly from
+**In stock?** to **Ship**. The new arrow is selected. One **Undo**
+restores the step and both links.
+
+Bypass works on a single route through a step, including steps inserted
+into a chain. It keeps the label and stroke of the retained link. If the
+step branches, both links have labels or a style would move to another
+link, use **Source**. **Delete** still removes an independent declaration.
 
 ## Sequences
 

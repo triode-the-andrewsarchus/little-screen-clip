@@ -69,7 +69,7 @@ impl Editable {
                 let item = self
                     .definition(id)
                     .or_else(|| self.occurrences.iter().find(|n| n.id == *id))?;
-                Some(item.span.start..item.label.as_ref().map_or(item.span.end, |l| l.span.end))
+                Some(item.declaration())
             }
             Target::Edge(id) => self.operator(id),
         }
@@ -127,10 +127,7 @@ impl Editable {
         pairs.next().is_none().then_some(first)
     }
     fn operator_span(&self, from: &Occurrence, to: &Occurrence) -> Option<Range<usize>> {
-        let start = from
-            .label
-            .as_ref()
-            .map_or(from.span.end, |label| label.span.end);
+        let start = from.declaration().end;
         let between = self.source.get(start..to.span.start)?;
         if between.contains(['\n', '\r']) {
             return None;
