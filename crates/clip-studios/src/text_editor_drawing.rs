@@ -336,9 +336,6 @@ impl DrawingEditor {
         self.focus = Some(response.id);
         let frame = preview.native_frame(ui, Format::Excalidraw, source);
         let painter = ui.painter_at(rect);
-        if response.clicked() {
-            response.request_focus();
-        }
         painter.rect_filled(rect, 4.0, Color32::WHITE);
         self.resize_available = frame.as_ref().is_some_and(|frame| frame.vector.is_some());
         if let Some(frame) = frame {
@@ -357,12 +354,12 @@ impl DrawingEditor {
                 self.ghost = None;
                 self.retained_move = None;
             }
-            if !map.as_ref().is_some_and(|m| m.captured) {
+            // The draft can cover a bend or extend beyond the committed label.
+            // Only show and hit-test handles that belong to the visible artwork.
+            let draft = self.text_frame(ui.ctx(), ready);
+            if draft.is_none() && !map.as_ref().is_some_and(|m| m.captured) {
                 self.canvas_input(ui, &response, rect, ready);
             }
-            // Keep the camera, overview and hit tests on the committed scene.
-            // A draft may extend the board in either direction.
-            let draft = self.text_frame(ui.ctx(), ready);
             let art = draft.as_ref().unwrap_or(&frame);
             let image = self.camera.image_rect(art.layout, rect);
             let motion = self.vector_motion(ui.ctx(), art.layout.origin);
@@ -382,7 +379,9 @@ impl DrawingEditor {
                 "drawing_canvas_updating",
                 palette,
             );
-            self.paint_feedback(&painter, rect, palette);
+            if draft.is_none() {
+                self.paint_feedback(&painter, rect, palette);
+            }
             if let Some(map) = map {
                 map.artwork(&painter, &self.camera, rect, palette, frame.texture);
             }
@@ -407,6 +406,9 @@ impl DrawingEditor {
         rect: Rect,
         ready: bool,
     ) {
+        if response.clicked() {
+            response.request_focus();
+        }
         if self.panning {
             if response.dragged_by(egui::PointerButton::Primary) {
                 self.camera.pan(ui.input(|input| input.pointer.delta()));

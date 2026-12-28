@@ -222,6 +222,8 @@ def pinned_connections(session, path):
 def arrow_caption(session, path, source=SOURCE, prefix="", hint="Drag the label"):
     session.observe(prefix + "26-arrow-input", ["Apply text"])
     write_text(session, "Sync")
+    session.observe(prefix + "26-arrow-preview", ["Text preview"])
+    assert path.read_text() == source
     session.key("Return", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_text() != source, "arrow caption reaches guarded Save")
@@ -229,6 +231,11 @@ def arrow_caption(session, path, source=SOURCE, prefix="", hint="Drag the label"
     label = json.loads(caption)["elements"][-1]
     assert label["containerId"] == "connection" and label["text"] == "Sync"
     session.observe(prefix + "27-caption", [hint])
+    # Compare the caption interior, clear of the committed selection border.
+    area = (725, 316, 803, 360)
+    assert label_pixels(session, prefix + "26-arrow-preview", area) == label_pixels(
+        session, prefix + "27-caption", area
+    ), "arrow and midpoint handle must leave the draft caption readable"
     session.click(749, 570)
     with held_drag(session, (744, 342), (763, 459)):
         session.observe(prefix + "28-caption-drag", [hint], preserve_pointer=True)
@@ -253,10 +260,10 @@ def arrow_caption(session, path, source=SOURCE, prefix="", hint="Drag the label"
         save_exact(session, path, prior, "arrow caption undoes exactly")
 
 
-def label_pixels(session, shot):
-    # Inside the blue card, clear of its outline and selection handles.
+def label_pixels(session, shot, area=(423, 281, 650, 400)):
+    # Default to the inside of the blue card, clear of the selection handles.
     with Image.open(session.output / f"{shot}.png") as image:
-        return image.convert("RGB").crop((423, 281, 650, 400)).tobytes()
+        return image.convert("RGB").crop(area).tobytes()
 
 
 def type_label(session, name, word):

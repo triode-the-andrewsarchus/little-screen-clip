@@ -23,8 +23,9 @@ selection.
 - Double-click a shape to add or edit its label. **T** creates standalone
   text at the next click. Type in the sidebar, pick a font, then drag the
   size value or choose a preset. Pause typing to preview the label on
-  the drawing. If the words do not fit, the drawing keeps the old label
-  and shows a message below it.
+  the drawing. The selection handles disappear during the preview.
+  Apply or cancel the text to use them again. If the words do not fit,
+  the drawing keeps the old label and shows a message below it.
 - Choose **Apply text** or press **Ctrl+Enter** to accept the text and
   formatting in one undo step. **Cancel** restores the original label.
   **Save** writes only applied changes.
