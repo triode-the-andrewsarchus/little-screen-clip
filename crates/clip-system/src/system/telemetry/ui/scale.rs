@@ -57,11 +57,51 @@ impl Scale {
         } else {
             "Display span"
         };
-        format!(
-            "{kind}  {} – {} {unit}",
-            decimal(self.low),
-            decimal(self.high)
-        )
+        format!("{kind} {}–{} {unit}", decimal(self.low), decimal(self.high))
+    }
+
+    /// A shared span can cover just a few degrees. A bare rail would make
+    /// similar readings look like opposite ends of a device's operating range.
+    pub(super) fn compact(
+        self,
+        ui: &Ui,
+        rect: Rect,
+        row: &Series,
+        reading: &str,
+        c: WorkbenchColors,
+    ) -> bool {
+        let (text, plot) = rect.split_top_bottom_at_fraction(0.55);
+        let legend = ui.painter().layout_no_wrap(
+            self.caption(&row.current.unit),
+            egui::FontId::proportional(11.5),
+            c.text_secondary,
+        );
+        let reading = if self.shared && row.current.label == "Input" {
+            &row.current.display
+        } else {
+            reading
+        };
+        let value = ui.painter().layout_no_wrap(
+            reading.to_owned(),
+            egui::FontId::proportional(13.0),
+            c.text_primary,
+        );
+        if value.size().x + 8.0 + legend.size().x > text.width() {
+            return false;
+        }
+        let p = ui.painter().with_clip_rect(text.intersect(ui.clip_rect()));
+        p.galley(
+            text.left_center() - vec2(0.0, value.size().y * 0.5),
+            value,
+            c.text_primary,
+        );
+        p.galley(
+            text.right_center() - vec2(legend.size().x, legend.size().y * 0.5),
+            legend,
+            c.text_secondary,
+        );
+        self.draw(ui, plot, row, c);
+        true
     }
 
     pub(super) fn draw(self, ui: &Ui, rect: Rect, row: &Series, c: WorkbenchColors) {
@@ -120,4 +160,39 @@ pub(super) fn distance(current: &Point, marker: &Point) -> Option<String> {
         decimal(delta.abs()),
         current.unit
     ))
+}
+
+#[test]
+fn compact_sensor_rails_require_a_visible_span_with_units() {
+    use crate::system::{
+        attributes, collector::registered_fixture, overview::testing::strips, telemetry,
+    };
+    let values = [
+        ("name", "k10temp"),
+        ("temp1_input", "86125"),
+        ("temp2_input", "83250"),
+        ("temp3_input", "83000"),
+    ];
+    let (_temp, root, mut reads, mut doc) = registered_fixture("hwmon", "hwmon0", &values);
+    let context = attributes::Context::discover(&root);
+    for (name, _) in values {
+        reads.observe(&mut doc, &root, &attributes::rule(&context, name).unwrap());
+    }
+    let data = telemetry::assemble(&doc, Kind::Hwmon, &root).unwrap();
+    for frame in strips([138., 750., 915.], |ui, rect, c, palette| {
+        telemetry::paint(ui, rect, &data, c, palette, &doc);
+    }) {
+        let expected = if frame.rect.width() < 200. { 0 } else { 3 };
+        let spans = frame
+            .labels
+            .iter()
+            .filter(|text| text.as_str() == "Channel span 83–86.125 °C")
+            .count();
+        let markers = frame.shapes.iter().filter(|s| {
+            matches!(&s.shape, egui::Shape::Circle(circle) if circle.fill == frame.colors.accent)
+        }).count();
+        assert!(frame.labels.iter().any(|text| text.contains("86.125 °C")));
+        assert_eq!(spans, expected, "{:?}", frame.labels);
+        assert_eq!(markers, spans);
+    }
 }

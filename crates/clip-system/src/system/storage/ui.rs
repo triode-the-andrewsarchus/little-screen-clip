@@ -290,6 +290,17 @@ pub fn paint(ui: &mut Ui, rect: Rect, storage: &Storage, palette: &AppPalette) {
     }
 }
 
+/// Keep adjacent starts distinct even when the intervening extent is tiny.
+fn partition_offset(start: u64) -> String {
+    if start != 0 && start.is_multiple_of(1 << 20) {
+        format!("{} MiB", start >> 20)
+    } else if start != 0 && start.is_multiple_of(1 << 10) {
+        format!("{} KiB", start >> 10)
+    } else {
+        format!("{start} B")
+    }
+}
+
 fn partition_map(ui: &mut Ui, map: &DiskMap<'_>, doc: &Document, focus: &mut Focus) {
     let parts = &map.storage.partitions;
     let id = ui.make_persistent_id(("view-partition", &map.storage.disk, &map.storage.name));
@@ -327,7 +338,7 @@ fn partition_map(ui: &mut Ui, map: &DiskMap<'_>, doc: &Document, focus: &mut Foc
             ui.label(label);
         }
     });
-    let start = bytes(p.start);
+    let start = partition_offset(p.start);
     let size = bytes(p.bytes);
     let share = map
         .storage
@@ -434,7 +445,7 @@ pub fn inspector(
         identity,
         ("Logical sector", "Logical sector"),
         ("Physical sector", "Physical sector"),
-        ("Read only", "Read only"),
+        ("Device read only", "Read only"),
         ("Array state", "Array state"),
         ("RAID level", "RAID level"),
         ("Mapped name", "Mapped name"),
@@ -492,6 +503,15 @@ mod tests {
         }
         layout.partitions[1].mounts.push("/example/mount".into());
         layout
+    }
+
+    #[test]
+    fn start_offsets_never_round_adjacent_partitions_to_the_same_position() {
+        assert_eq!(partition_offset(2049 << 20), "2049 MiB");
+        assert_eq!(partition_offset(2065 << 20), "2065 MiB");
+        assert_eq!(partition_offset(2052 << 10), "2052 KiB");
+        assert_eq!(partition_offset(1536), "1536 B");
+        assert_eq!(partition_offset(0), "0 B");
     }
 
     #[test]

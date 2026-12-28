@@ -278,11 +278,5 @@ impl IoSample {
             ],
             self.reads.max(self.writes) as f64,
         );
-        ui.label(format!(
-            "{} read · {} written · {} in flight",
-            format_size(self.read_bytes),
-            format_size(self.written_bytes),
-            self.pending
-        ));
     }
 }

@@ -82,16 +82,9 @@ impl Instrument {
             Self::Profile => ("Platform profile", "Profile provider"),
             Self::Radio => return radio::title(doc),
             Self::Runtime => {
-                let root = if doc.interface_directory {
-                    Some(doc.path.as_path())
-                } else {
-                    doc.path.parent()
-                };
-                let device = root
-                    .and_then(|r| r.parent()?.file_name())
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                return format!("Runtime power · {device}");
+                return runtime_owner(doc)
+                    .map(|device| format!("Runtime power · {device}"))
+                    .unwrap_or_else(|| "Runtime power".into());
             }
         };
         let name = doc
@@ -209,7 +202,44 @@ fn duration(fact: &Fact) -> Option<(f64, String)> {
     Some((*value, display))
 }
 
+fn runtime_owner(doc: &Document) -> Option<&str> {
+    let power = if doc.interface_directory {
+        doc.path.as_path()
+    } else {
+        doc.path.parent()?
+    };
+    power.parent()?.file_name()?.to_str()
+}
+
+fn runtime_meaning(fact: &Fact) -> Option<&'static str> {
+    if fact.retained || fact.outcome != super::Outcome::Observed {
+        return None;
+    }
+    Some(match (fact.label.as_str(), fact.display_value()) {
+        (POLICY, "auto") => "Driver may suspend when idle",
+        (POLICY, "on") => "Runtime suspend prevented",
+        (STATE, "unsupported") => "Runtime power management disabled",
+        (STATE, "error") => "Runtime power management error",
+        (STATE, "active") => "Device active",
+        (STATE, "suspended") => "Device suspended",
+        (STATE, "resuming") => "Returning from suspend",
+        (STATE, "suspending") => "Entering suspend",
+        ("Autosuspend delay", _) => match &fact.semantic {
+            Some(Value::Measurement { value, .. }) if *value < 0. => "Autosuspend prevented",
+            _ => "Idle delay before autosuspend",
+        },
+        _ => return None,
+    })
+}
+
 fn runtime_strip(doc: &Document) -> Fields {
+    if let Some(meaning) = doc.selected_fact().and_then(runtime_meaning) {
+        let mut fields = vec![("Meaning", meaning.into())];
+        if let Some(name) = runtime_owner(doc) {
+            fields.push(("Device", name.into()));
+        }
+        return fields;
+    }
     if let Some(fact) = doc
         .selected_fact()
         .filter(|f| !f.retained && f.outcome == super::Outcome::Observed)
@@ -243,6 +273,13 @@ fn runtime_strip(doc: &Document) -> Fields {
 }
 
 fn runtime(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
+    if let Some(meaning) = doc.selected_fact().and_then(runtime_meaning) {
+        ui.label(meaning);
+        if let Some(parent) = doc.path.parent() {
+            focus.link(ui, doc, parent, "Inspect runtime power policy and counters");
+        }
+        return;
+    }
     readings(
         ui,
         doc,
@@ -256,7 +293,10 @@ fn runtime(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
         ],
     );
     if doc.reading(STATE) == Some("unsupported") {
-        ui.colored_label(c.warning, "Runtime power management is unsupported for this device. The policy can still be listed.");
+        ui.colored_label(
+            c.warning,
+            "Runtime power management is disabled. The policy can still be listed.",
+        );
     }
     if let Some((active, suspended)) = doc
         .comparison_pair(ACTIVE, SUSPENDED)
@@ -345,6 +385,28 @@ fn profile(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
 mod tests {
     use super::*;
     use crate::system::retained_provenance_fixture;
+
+    #[test]
+    fn selected_runtime_settings_explain_policy_without_inferring_activity() {
+        let mut doc = retained_provenance_fixture();
+        doc.path = "/sys/devices/input0/power/control".into();
+        doc.facts = vec![Fact::text(POLICY, "auto", doc.path.clone())];
+        let fields = runtime_strip(&doc);
+        assert_eq!(fields[0].1, "Driver may suspend when idle");
+        assert_eq!(fields[1].1, "input0");
+        doc.facts[0].retained = true;
+        assert!(runtime_meaning(&doc.facts[0]).is_none());
+        let mut delay = Fact::text(
+            "Autosuspend delay",
+            "-1 ms",
+            "/test/power/autosuspend_delay_ms".into(),
+        );
+        delay.semantic = Some(Value::Measurement {
+            value: -1.,
+            unit: "ms".into(),
+        });
+        assert_eq!(runtime_meaning(&delay), Some("Autosuspend prevented"));
+    }
 
     #[test]
     fn runtime_conversions_accept_only_nonnegative_milliseconds() {

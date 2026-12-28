@@ -15,6 +15,7 @@ const LIMIT: usize = 512;
 
 #[derive(Clone, Copy)]
 pub(in crate::system) struct Shares {
+    busy: f64,
     pub user: f64,
     pub kernel: f64,
     pub wait: f64,
@@ -24,23 +25,36 @@ pub(in crate::system) struct Shares {
 
 impl Shares {
     pub fn from_ticks(ticks: &[u64; 8]) -> Option<Self> {
-        let [user, nice, system, idle, wait, irq, softirq, stolen] = ticks.map(|n| n as f64);
-        let total: f64 = ticks.iter().map(|&n| n as f64).sum();
-        if total == 0.0 {
+        // Combine ticks before scaling. Adding rounded user and kernel
+        // percentages can put a fully busy CPU on either side of 100%.
+        let [user, nice, system, idle, wait, irq, softirq, stolen] = ticks.map(u128::from);
+        let user = user + nice;
+        let kernel = system + irq + softirq;
+        let busy = user + kernel;
+        let total = busy + idle + wait + stolen;
+        if total == 0 {
             return None;
         }
-        let scale = 100.0 / total;
+        let percent = |part: u128| {
+            if part == total {
+                100.0
+            } else {
+                // One non-busy tick can be below floating-point resolution.
+                ((part * 100) as f64 / total as f64).min(100.0_f64.next_down())
+            }
+        };
         Some(Self {
-            user: (user + nice) * scale,
-            kernel: (system + irq + softirq) * scale,
-            wait: wait * scale,
-            stolen: stolen * scale,
-            idle: idle * scale,
+            busy: percent(busy),
+            user: percent(user),
+            kernel: percent(kernel),
+            wait: percent(wait),
+            stolen: percent(stolen),
+            idle: percent(idle),
         })
     }
 
     pub fn busy(self) -> f64 {
-        self.user + self.kernel
+        self.busy
     }
 }
 
@@ -212,6 +226,34 @@ pub(super) fn interval(doc: &mut Document, old: &Document) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fully_busy_cpus_reach_one_hundred_percent() {
+        assert!(Shares::from_ticks(&[0; 8]).is_none());
+        for ticks in [
+            [1, 0, 5, 0, 0, 0, 0, 0],
+            [u64::MAX, 1, u64::MAX, 0, 0, 1, 1, 0],
+        ] {
+            let shares = Shares::from_ticks(&ticks).unwrap();
+            assert_eq!(shares.busy(), 100.0);
+            #[cfg(feature = "ui")]
+            assert_eq!(
+                crate::system::overview::readouts::percentage(shares.busy() / 100.0),
+                "100%"
+            );
+        }
+        for counter in [3, 4, 7] {
+            let mut ticks = [u64::MAX, 0, 5, 0, 0, 0, 0, 0];
+            ticks[counter] = 1;
+            let busy = Shares::from_ticks(&ticks).unwrap().busy();
+            assert!(busy > 99.0 && busy < 100.0);
+            #[cfg(feature = "ui")]
+            assert_eq!(
+                crate::system::overview::readouts::percentage(busy / 100.0),
+                ">99%"
+            );
+        }
+    }
 
     #[test]
     fn late_aggregate_has_a_separate_slot_and_hidden_rows_still_require_valid_ticks() {

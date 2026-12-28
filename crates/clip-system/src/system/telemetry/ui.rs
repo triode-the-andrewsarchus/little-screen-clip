@@ -98,11 +98,7 @@ fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c
     } else {
         let (name, rest) = body.split_top_bottom_at_fraction(0.37);
         line(ui, name, &label, 11.5, color);
-        if let Some(scale) = scale {
-            let (value, plot) = rest.split_top_bottom_at_fraction(0.55);
-            line(ui, value, &display, 13.0, c.text_primary);
-            scale.draw(ui, plot, row, c);
-        } else {
+        if !scale.is_some_and(|scale| scale.compact(ui, rest, row, &display, c)) {
             line(ui, rest, &display, 15.0, c.text_primary);
         }
     }

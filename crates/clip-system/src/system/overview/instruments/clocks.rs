@@ -97,7 +97,7 @@ pub(super) fn rtc_strip(
     if let Some(date) = calendar.date {
         items.push(("RTC date", date.to_owned()));
     }
-    items.extend(fields(doc, &[("System time at boot", BOOT)]));
+    items.extend(fields(doc, &[("Set system time at boot", BOOT)]));
     if let Some(alarm) = doc.observed_raw("Wake alarm") {
         let display = if alarm.is_empty() {
             "None reported".into()
@@ -141,7 +141,7 @@ pub(super) fn rtc(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut F
         focus,
         &[
             (EPOCH, EPOCH),
-            ("System time at boot", BOOT),
+            (BOOT, BOOT),
             ("Adjustment · ppb", "RTC clock adjustment (ppb)"),
         ],
     );
