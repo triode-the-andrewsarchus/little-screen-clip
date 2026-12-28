@@ -126,11 +126,33 @@ impl Scope {
     }
 
     pub(crate) fn resolve(&self, expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
+        self.resolve_with_bound(expr, &[], budget, depth)
+    }
+
+    fn resolve_slot(
+        &self,
+        slot: &mut Expr,
+        bound: &[String],
+        budget: &mut usize,
+        depth: usize,
+    ) -> Result<()> {
+        let taken = std::mem::replace(slot, Expr(String::new(), vec![]));
+        *slot = self.resolve_with_bound(taken, bound, budget, depth)?;
+        Ok(())
+    }
+
+    fn resolve_with_bound(
+        &self,
+        expr: Expr,
+        bound: &[String],
+        budget: &mut usize,
+        depth: usize,
+    ) -> Result<Expr> {
         if *budget == 0 || depth > 36 {
             return Err("Expression or tape reference is too complex.".into());
         }
         *budget -= 1;
-        let Expr(op, args) = expr;
+        let Expr(op, mut args) = expr;
         let reference = op
             .strip_prefix("__casette_tape_refs[")
             .and_then(|n| n.trim_end_matches(']').parse::<usize>().ok());
@@ -146,17 +168,99 @@ impl Scope {
         } else {
             reference
         };
+        let is_bound = bound.iter().any(|b| b == &op);
         let source = reference
             .and_then(|i| self.refs.entries().get(&i))
-            .or_else(|| self.vars.get(&op));
+            .or_else(|| (!is_bound).then(|| self.vars.get(&op)).flatten());
         if args.is_empty()
             && let Some(text) = source
         {
             return Self::default().resolve(parse(text)?, budget, depth + 1);
         }
+
+        let with_bound = |var_name: &str| {
+            let mut next = bound.to_vec();
+            next.push(var_name.to_owned());
+            next
+        };
+
+        match (op.as_str(), args.as_mut_slice()) {
+            (
+                "sum"
+                | "product"
+                | "indexed_union"
+                | "indexed_intersect"
+                | "indexed_direct_sum"
+                | "indexed_tensor_product",
+                [body, var, lo, hi],
+            ) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(lo, bound, budget, depth + 1)?;
+                self.resolve_slot(hi, bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("integrate" | "integral" | "nintegrate", [body, var]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("integrate" | "integral" | "nintegrate", [body, var, lo, hi]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(lo, bound, budget, depth + 1)?;
+                self.resolve_slot(hi, bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
+                if list.0 == "list" && list.1.len() == 3 && list.1[0].1.is_empty() =>
+            {
+                let inner = with_bound(&list.1[0].0);
+                self.resolve_slot(&mut list.1[1], bound, budget, depth + 1)?;
+                self.resolve_slot(&mut list.1[2], bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("diff" | "derivative", [body, var]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("diff" | "derivative", [body, var, order]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(order, bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("limit", [body, eq, rest @ ..])
+                if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() =>
+            {
+                let inner = with_bound(&eq.1[0].0);
+                self.resolve_slot(&mut eq.1[1], bound, budget, depth + 1)?;
+                for extra in rest {
+                    self.resolve_slot(extra, bound, budget, depth + 1)?;
+                }
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("solve", [eq, var]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(eq, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("taylor", [body, var, pt, order]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(pt, bound, budget, depth + 1)?;
+                self.resolve_slot(order, bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            _ => {}
+        }
+
         let children = args
             .into_iter()
-            .map(|e| self.resolve(e, budget, depth + 1))
+            .map(|e| self.resolve_with_bound(e, bound, budget, depth + 1))
             .collect::<Result<Vec<_>>>()?;
         Ok(Expr(op, children))
     }
@@ -454,4 +558,63 @@ fn is_variable_matches_greek_subscripts_and_reserved_exclusions() {
             "expected invalid variable {invalid:?}"
         );
     }
+}
+
+#[test]
+fn scope_resolve_respects_bound_variables() {
+    let mut scope = Scope::default();
+    scope.vars.insert("x".into(), "5".into());
+    scope.vars.insert("n".into(), "10".into());
+
+    assert_eq!(
+        super::latex::compile(r"\int_0^n x \, dx", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "integrate(x,x,0,10)"
+    );
+    assert_eq!(
+        super::latex::compile(r"\sum_{n=1}^n n^2", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "sum((n^2),n,1,10)"
+    );
+    assert_eq!(
+        super::latex::compile(r"x + \sum_{x=1}^3 x", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "(5+sum(x,x,1,3))"
+    );
+    assert_eq!(
+        super::latex::compile(r"\lim_{x \to n} (x + n)", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "limit((x+10),(x==10))"
+    );
+    assert_eq!(
+        super::latex::compile(r"\frac{d}{dx}(x^2 + n)", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "diff(((x^2)+10),x)"
+    );
+    assert_eq!(
+        scope
+            .compile("solve x^2 - n = 0 for x")
+            .unwrap()
+            .expr
+            .source(),
+        "solve((((x^2)-10)==0),x)"
+    );
+    assert_eq!(
+        scope
+            .compile("plot sin(x) + n, x=-pi..pi")
+            .unwrap()
+            .expr
+            .source(),
+        "plot((sin(x)+10),[x,(-pi),pi])"
+    );
 }

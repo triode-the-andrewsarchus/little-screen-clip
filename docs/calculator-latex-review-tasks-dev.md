@@ -39,7 +39,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Intercept `sum`/`product` before eager child evaluation so dummy loop variables `i`/`e` are bound as symbolic variables instead of `sa.I`/`sa.e`.
   - [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs): Rename dummy `i`/`e` loop variables in `sum`/`product` (matching [woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs)) so Giac does not treat them as imaginary `i` or `exp(1)`.
 
-- [ ] **Task 10 — Respect bound variables in `Scope::resolve`**
+- [x] **Task 10 — Respect bound variables in `Scope::resolve`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Track shadowed binder names in `Scope::resolve` for `integrate`/`integral`/`nintegrate`, `sum`/`product`, `indexed_*`, `limit`, `diff`/`derivative`, `solve`, and `plot` so user-defined variables (e.g. `x = 5`) do not overwrite bound variables.
 
 - [ ] **Task 11 — Fix `plot::measure::bind` for `piecewise`, `sum`, and `product`**
