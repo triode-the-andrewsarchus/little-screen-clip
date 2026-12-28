@@ -70,19 +70,26 @@ def report_reads(lines, path, expected):
     return observed
 
 
+def content_access(lines, path):
+    """Find opens and reads of the selected object, including directory descendants."""
+    canonical = str(Path(path).resolve())
+    opens = [line for line in lines if "openat(" in line and canonical in line and "O_PATH" not in line]
+    target = re.escape(canonical)
+    if path in DIRECTORIES:
+        # Only the selected directory may be listed, even if listing is denied.
+        opens = [line for line in opens if "O_DIRECTORY" not in line or f'"{canonical}"' not in line]
+        target += r"(?:/[^>]+)?"
+    # strace appends a nested descriptor such as <char 1:3> to device paths.
+    read = re.compile(r"read\(\d+<" + target + r"(?:<[^>]+>)?>")
+    return opens, [line for line in lines if read.search(line)]
+
+
 def check_trace(trace, path, expected):
     lines = trace.read_text().splitlines()
-    canonical = str(Path(path).resolve())
-    reads = [line for line in lines if re.search(r"read\(\d+<" + re.escape(canonical) + r"(?:<[^>]+>)?>", line)]
-    opens = [line for line in lines if "openat(" in line and canonical in line and "O_PATH" not in line]
+    opens, reads = content_access(lines, path)
     observed = report_reads(lines, path, expected)
     if path in expected or path == "/sys/class/net/lo/operstate":
         assert reads, f"Allowed collector did not observe {path}"
-    elif path in DIRECTORIES:
-        # Listing the selected directory is allowed. Files below it must stay closed.
-        opens = [line for line in opens if "O_DIRECTORY" not in line]
-        reads.extend(line for line in lines if "read(" in line and f"<{canonical}/" in line)
-        assert not opens and not reads, f"Directory payload access at {path}: {opens + reads}"
     elif path not in ("/proc", "/proc/pressure"):
         assert not opens and not reads, f"Forbidden content access to {path}: {opens + reads}"
     return {"path": path, "content_reads": len(reads), "content_opens": len(opens),
