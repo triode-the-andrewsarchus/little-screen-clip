@@ -119,7 +119,7 @@ impl Node {
     }
 }
 
-impl Tools {
+impl palette::Create {
     pub(in crate::text_editor::builder::graph) fn relation(
         &self,
         a: &str,

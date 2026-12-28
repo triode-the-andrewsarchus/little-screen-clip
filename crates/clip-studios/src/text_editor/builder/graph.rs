@@ -3,6 +3,8 @@ mod artwork;
 mod block;
 mod d2;
 mod dot;
+mod inspector;
+mod palette;
 mod properties;
 mod sequence;
 mod surface;
@@ -47,6 +49,7 @@ struct Link {
 pub(super) struct Graph {
     format: Format,
     native: artwork::Input,
+    create: palette::Create,
     d2: d2::Tools,
     dot: Option<Box<dot::Editor>>,
     regions: Option<Box<block::Regions>>,
@@ -64,6 +67,7 @@ pub(super) struct Graph {
     nodes: Vec<Node>,
     links: Vec<Link>,
     name: String,
+    filter: String,
     message: String,
     reply: bool,
     start: Option<usize>,
@@ -77,6 +81,7 @@ impl Graph {
             format,
             sequence,
             native: Default::default(),
+            create: Default::default(),
             d2: Default::default(),
             dot: None,
             regions: None,
@@ -93,6 +98,7 @@ impl Graph {
             nodes: vec![],
             links: vec![],
             name: String::new(),
+            filter: String::new(),
             message: if sequence { "Message" } else { "" }.into(),
             reply: false,
             start: None,

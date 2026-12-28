@@ -8,13 +8,30 @@ use clip_diagrams::diagram::d2_source::{self, Part, Statement, Value};
 mod edit;
 mod members;
 mod native;
-mod palette;
+pub(super) use native::Native;
 mod panel;
 mod paths;
 mod tools;
 use edit::quoted_text;
 pub(super) use edit::valid;
-pub(super) use palette::CHOICES;
+pub(super) const CHOICES: &[(&str, &str)] = &[
+    ("Box", "rectangle"),
+    ("Decision", "diamond"),
+    ("Storage", "cylinder"),
+    ("Person", "person"),
+    ("Group", "package"),
+    ("Page", "page"),
+    ("Step", "step"),
+    ("Hexagon", "hexagon"),
+    ("Table", "sql_table"),
+    ("Class", "class"),
+    ("Ellipse", "oval"),
+    ("Input", "parallelogram"),
+    ("Circle", "circle"),
+    ("Queue", "queue"),
+    ("Callout", "callout"),
+    ("Report", "document"),
+];
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -30,11 +47,7 @@ pub(super) struct Tools {
     constraints: std::collections::HashMap<String, Option<Range<usize>>>,
     pub omitted: usize,
     pub groups: Vec<bool>,
-    shape: &'static str,
-    filter: String,
     pub member_key: String,
-    pub arrow: Arrow,
-    pub dashed: bool,
     edges: Vec<Edge>,
     pub field_name: String,
     pub field_type: String,

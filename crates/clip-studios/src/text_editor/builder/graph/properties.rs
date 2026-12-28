@@ -192,13 +192,12 @@ impl Properties {
     }
 }
 
-fn shape(item: &Node, s: &str) -> Shape {
-    let shape = Properties::text(s, &item.effective().shape);
-    match shape {
+pub(super) fn shape(kind: &str) -> Shape {
+    match kind {
         "diamond" | "minidiamond" => Shape::Diamond,
         "oval" | "ellipse" | "circle" => Shape::Ellipse,
         "cylinder" | "database" | "flowchart.database" => Shape::Storage,
-        "note" | "document" | "file" => Shape::File,
+        "note" | "document" | "file" | "page" => Shape::File,
         "roundedbox" | "ovalbox" | "stadium" | "flowchart.terminator" => Shape::Round,
         "person" | "actor" => Shape::Actor,
         "beginpoint" => Shape::Start,
@@ -212,8 +211,8 @@ impl Node {
     }
     pub(super) fn card(&self, s: &str) -> Card {
         let mut card = Card::new(&self.name);
-        card.shape = shape(self, s);
         let style = self.effective();
+        card.shape = shape(Properties::text(s, &style.shape));
         card.color = Color32::from_hex(Properties::text(s, &style.fill)).ok();
         card.stroke = Color32::from_hex(Properties::text(s, &style.stroke)).ok();
         card.detail = if !self.id.eq_ignore_ascii_case(&self.name) {
@@ -304,14 +303,21 @@ impl Graph {
             D2 => d2::CHOICES,
             Blockdiag | Actdiag => &[
                 ("Box", "box"),
-                ("Round", "roundedbox"),
+                ("Rounded", "roundedbox"),
+                ("Decision", "diamond"),
                 ("Storage", "flowchart.database"),
-                ("Document", "note"),
-                ("Actor", "actor"),
                 ("Start", "beginpoint"),
                 ("End", "endpoint"),
-                ("Decision", "diamond"),
+                ("Input", "flowchart.input"),
+                ("Note", "note"),
+                ("Actor", "actor"),
+                ("Mail", "mail"),
+                ("Circle", "circle"),
                 ("Ellipse", "ellipse"),
+                ("Loop in", "flowchart.loopin"),
+                ("Loop out", "flowchart.loopout"),
+                ("Terminator", "flowchart.terminator"),
+                ("Square", "square"),
             ],
             _ => &[],
         }
@@ -341,7 +347,7 @@ impl Graph {
                 let word = flow.dot().to_owned();
                 (word.clone(), format!("  rankdir={word};"))
             }
-            Blockdiag => {
+            Blockdiag | Actdiag => {
                 let word = if flow == Direction::Down {
                     "portrait"
                 } else {
@@ -412,5 +418,16 @@ impl Graph {
             entries.push((&props.style, "style", &styles));
         }
         props.update(s, &entries)
+    }
+}
+
+impl Arrow {
+    // Ports follow the direction of travel even for an authored reverse arrow.
+    pub(super) fn connection_mark(self) -> &'static str {
+        match self {
+            Self::Line => "—",
+            Self::Both => "↔",
+            _ => "→",
+        }
     }
 }

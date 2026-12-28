@@ -6,6 +6,11 @@ use blocks::{Document, Entry, content, value};
 use egui::Color32;
 use std::collections::HashMap;
 mod edit;
+mod inspector;
+mod links;
+mod native;
+mod tools;
+pub(super) use native::target;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -27,6 +32,7 @@ enum Origin {
 
 struct Area {
     key: String,
+    token: Option<Range<usize>>,
     title: String,
     section: Option<usize>,
     parent: Option<usize>,
@@ -39,9 +45,23 @@ pub(super) struct Regions {
     owners: Vec<Owner>,
     pub active: Option<usize>,
     lanes: bool,
+    native: artwork::Names,
+}
+
+pub(super) fn valid(text: &str) -> bool {
+    d2::valid(text) && !text.contains(['"', '\\'])
 }
 
 impl Regions {
+    pub(super) fn has_areas(&self) -> bool {
+        !self.areas.is_empty()
+    }
+
+    pub(super) fn target_name(&self, node: usize) -> Option<&str> {
+        let area = node.checked_sub(self.owners.len())?;
+        self.areas.get(area).map(|a| a.title.as_str())
+    }
+
     fn read(s: &str, f: Format) -> Result<Self, String> {
         let doc = Document::read(s)?;
         let lanes = f == Format::Actdiag;
@@ -55,9 +75,8 @@ impl Regions {
                 .heading
                 .terms
                 .get(1)
-                .map(|r| value(s, r.clone()))
-                .unwrap_or_default()
-                .to_owned();
+                .map(|r| native::literal(&s[r.clone()]))
+                .unwrap_or_default();
             let title = doc
                 .property(s, i, "label")
                 .map(|r| value(s, r).to_owned())
@@ -71,6 +90,7 @@ impl Regions {
             let color = doc.property(s, i, "color");
             areas.push(Area {
                 key,
+                token: sec.heading.terms.get(1).cloned(),
                 title,
                 color,
                 section: Some(i),
@@ -83,16 +103,19 @@ impl Regions {
             lanes,
             owners: vec![],
             active: None,
+            native: Default::default(),
         })
     }
 
-    fn named(&mut self, key: &str) -> usize {
+    fn named(&mut self, s: &str, span: Range<usize>) -> usize {
+        let key = native::literal(&s[span.clone()]);
         if let Some(id) = self.areas.iter().position(|a| a.key == key) {
             return id;
         }
         self.areas.push(Area {
-            key: key.to_owned(),
-            title: key.trim_matches(['"', '\'']).into(),
+            title: key.clone(),
+            key,
+            token: Some(span),
             color: None,
             section: None,
             parent: None,
@@ -129,12 +152,18 @@ impl Regions {
             let parent = g
                 .links
                 .iter()
-                .filter(|l| l.to == i)
-                .map(|l| l.from)
+                // ActDiag uses the textual pair, independent of the drawn arrow.
+                .map(|l| l.arrow.endpoints(l.from, l.to))
+                .filter_map(|(first, last)| (last == i).then_some(first))
                 .filter(|&n| self.owners[n].area.is_some())
                 .min();
             self.owners[i].area = parent.and_then(|n| self.owners[n].area).or(Some(0));
         }
+    }
+
+    fn member_count(&self, area: usize) -> usize {
+        let immediate = self.owners.iter().filter(|m| m.area == Some(area)).count();
+        immediate + self.areas.iter().filter(|a| a.parent == Some(area)).count()
     }
 
     pub fn decorate(
@@ -155,7 +184,7 @@ impl Regions {
         for (j, area) in self.areas.iter().enumerate() {
             let mut card = Card::new(&area.title);
             card.section = true;
-            let count = self.owners.iter().filter(|m| m.area == Some(j)).count();
+            let count = self.member_count(j);
             card.detail = if count == 0 {
                 "Empty".into()
             } else {
@@ -258,7 +287,7 @@ impl Index<'_> {
             self.describe(e, &ids[0], props);
         }
         if let Some(r) = &group {
-            area = Some(m.named(value(s, r.clone())));
+            area = Some(m.named(s, r.clone()));
         }
         let origin = if edge || ids[0].len() > 1 {
             Origin::Shared
@@ -273,7 +302,7 @@ impl Index<'_> {
 
     fn global(&mut self, key: &str, token: Range<usize>) {
         match key {
-            "orientation" if self.graph.format == Format::Blockdiag => {
+            "orientation" => {
                 self.graph.flow = if value(self.source, token.clone()) == "portrait" {
                     Direction::Down
                 } else {
@@ -307,14 +336,19 @@ impl Index<'_> {
         for (pos, r) in e.terms.iter().enumerate() {
             let id = &self.source[r.clone()];
             if pos % 2 == 0 {
-                let i = self.graph.index(id);
+                let key = native::literal(id);
+                let i = match self.graph.nodes.iter().position(|n| n.key == key) {
+                    Some(i) => i,
+                    None => self.graph.index(id),
+                };
                 if i == 64 {
                     return Err("Design view fits 64 nodes.".into());
                 }
                 let node = &mut self.graph.nodes[i];
+                node.key = key;
                 if node.line.is_none() && node.inherited.append.is_none() {
                     node.inherited = self.defaults.clone();
-                    node.name = value(self.source, r.clone()).to_owned();
+                    node.name = node.key.clone();
                 }
                 if pos == 0 || e.term(self.source, pos - 1) != Some(",") {
                     ids.push(vec![i]);
@@ -384,7 +418,16 @@ pub(super) fn parse(f: Format, s: &str) -> Result<Graph, String> {
         index.entry(&mut model, k)?;
     }
     let mut g = index.graph;
+    if let Some(span) = index.defaults.shape {
+        let shape = value(s, span);
+        g.create.shape = g
+            .shapes()
+            .iter()
+            .find(|(_, token)| *token == shape)
+            .map_or("box", |(_, token)| token);
+    }
     model.inherit_lanes(&g);
+    model.index_artwork(&g);
     g.regions = Some(Box::new(model));
     g.decorate(s)?;
     Ok(g)

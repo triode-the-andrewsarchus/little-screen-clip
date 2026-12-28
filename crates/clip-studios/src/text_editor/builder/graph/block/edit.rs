@@ -1,5 +1,18 @@
 use super::*;
 
+impl Area {
+    // Copy the identifier's authored quoting and escaping. Inserting the
+    // unquoted display key into another double-quoted literal is unsafe.
+    fn spelling(&self, s: &str) -> Option<String> {
+        let raw = &s[self.token.clone()?];
+        Some(if raw.starts_with(['"', '\'']) {
+            raw.to_owned()
+        } else {
+            format!("\"{raw}\"")
+        })
+    }
+}
+
 impl Regions {
     pub(super) fn kind(&self) -> &'static str {
         if self.lanes { "lane" } else { "group" }
@@ -18,7 +31,10 @@ impl Regions {
         let area = &self.areas[i];
         match area.section {
             Some(k) => self.doc.sections[k].insertion(s, text),
-            None => root.insertion(s, &format!("group \"{}\" {{ {text} }}", area.key)),
+            None => {
+                let id = area.spelling(s).expect("attribute-backed group");
+                root.insertion(s, &format!("group {id} {{ {text} }}"))
+            }
         }
     }
 
@@ -69,10 +85,9 @@ impl Regions {
             Origin::Declaration(k) => Ok(self.membership(s, id, *k, target)),
             Origin::Attribute(span) => {
                 let key = target
-                    .map(|i| &self.areas[i].key)
-                    .filter(|v| !v.is_empty())
+                    .and_then(|i| self.areas[i].spelling(s))
                     .ok_or("A group attribute needs a named group.")?;
-                Ok(replace(s, span.clone(), &format!("\"{key}\"")))
+                Ok(replace(s, span.clone(), &key))
             }
         }
     }
@@ -83,9 +98,20 @@ impl Regions {
             .map(|n| format!("{tag}{n}"))
             .find(|k| !s.contains(k))
             .unwrap();
-        let body = format!("{tag} {key} {{\n  label = \"{}\";\n}}", title.trim());
-        let new = self.doc.sections.len() - 1;
-        (new, patches(s, vec![self.append(s, None, &body)]))
+        let nl = newline(s);
+        let body = format!("{tag} {key} {{{nl}  label = \"{}\";{nl}}}", title.trim());
+        let parent = self
+            .active
+            .filter(|&i| !self.lanes && self.areas[i].section.is_some());
+        let edit = self.append(s, parent, &body);
+        let new = self
+            .doc
+            .sections
+            .iter()
+            .skip(1)
+            .take_while(|section| section.heading.span.start < edit.0.start)
+            .count();
+        (new, patches(s, vec![edit]))
     }
 
     pub(super) fn sibling(&self, i: usize, offset: isize) -> Option<usize> {
@@ -117,7 +143,7 @@ impl Regions {
         let clear = |r: Range<usize>| s[r].chars().all(|c| c.is_whitespace() || c == ';');
         for entry in self.doc.entries.iter().filter(|e| e.owner == key) {
             if !clear(cursor..entry.span.start)
-                || !matches!(entry.assignment(s)?.0, "label" | "color")
+                || !matches!(entry.assignment(s)?.0, "label" | "color" | "shape")
             {
                 return None;
             }

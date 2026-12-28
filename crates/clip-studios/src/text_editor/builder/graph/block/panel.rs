@@ -1,7 +1,6 @@
 use super::*;
 use crate::text_editor::FILLS;
 use canvas::View;
-use clip_ui::buttons::toggle;
 
 impl Regions {
     pub(in crate::text_editor::builder::graph) fn lookup(&self, id: &str) -> Option<Pick> {
@@ -23,22 +22,35 @@ impl Regions {
         g: &Graph,
         v: &mut View,
     ) -> Option<String> {
-        let label = if self.lanes { "Add lane" } else { "Add group" };
+        let label = if self.lanes {
+            "Add lane"
+        } else if self.active.is_some_and(|i| self.areas[i].section.is_some()) {
+            "Add subgroup"
+        } else {
+            "Add group"
+        };
         if ui
             .add_enabled(
-                self.areas.len() < 32 && plain(&g.name),
+                self.areas.len() < 32 && valid(&g.name) && (self.lanes || !g.nodes.is_empty()),
                 ButtonRole::Secondary.button(label, p).compact(),
             )
-            .on_disabled_hover_text("Enter a name in the field on the left")
+            .on_disabled_hover_text(if self.areas.len() >= 32 {
+                "Edit larger groups in Source."
+            } else if !self.lanes && g.nodes.is_empty() {
+                "Create a node before adding a group."
+            } else {
+                "Enter a name in the field on the left."
+            })
             .clicked()
         {
             let (i, text) = self.create(s, &g.name);
             v.focus = Some(format!("#area{i}"));
+            // The native engine omits empty containers. Show the new target
+            // immediately so nodes can be added or assigned to it.
+            v.schematic = true;
+            v.matrix = false;
+            v.reset();
             return Some(text);
-        }
-        if !self.areas.is_empty() && !v.matrix {
-            toggle(ui, &mut v.moving, "Assign")
-                .on_hover_text("Drag a node anywhere inside its new group or lane");
         }
         None
     }
@@ -83,17 +95,23 @@ impl Regions {
         (chosen != before).then_some(chosen)
     }
 
-    fn list(&self, ui: &mut Ui, nodes: &[Node], area: Option<usize>) -> Option<Pick> {
+    fn list(
+        &self,
+        ui: &mut Ui,
+        nodes: &[Node],
+        area: Option<usize>,
+        filter: &str,
+        indent: f32,
+    ) -> Option<Pick> {
         let mut pick = None;
-        for (i, node) in nodes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.owners[*i].area == area)
-        {
+        for (i, node) in nodes.iter().enumerate().filter(|(i, n)| {
+            self.owners[*i].area == area
+                && (filter.is_empty()
+                    || n.name.to_lowercase().contains(filter)
+                    || n.id.to_lowercase().contains(filter))
+        }) {
             ui.horizontal(|ui| {
-                if area.is_some() {
-                    ui.add_space(12.);
-                }
+                ui.add_space(indent);
                 if ui.selectable_label(false, short(&node.name, 26)).clicked() {
                     pick = Some(Pick::from(i));
                 }
@@ -109,19 +127,60 @@ impl Regions {
         &self,
         ui: &mut Ui,
         nodes: &[Node],
+        filter: &str,
     ) -> Option<Pick> {
-        let mut pick = self.list(ui, nodes, None);
+        let mut pick = self.list(ui, nodes, None, filter, 0.);
         for (j, a) in self.areas.iter().enumerate() {
             ui.separator();
-            if ui
-                .selectable_label(false, egui::RichText::new(short(&a.title, 28)).strong())
-                .clicked()
-            {
-                pick = Some(Pick::from(j + nodes.len()));
-            }
-            pick = self.list(ui, nodes, Some(j)).or(pick);
+            let depth = std::iter::successors(a.parent, |&k| self.areas[k].parent)
+                .count()
+                .min(5);
+            let inset = depth as f32 * 12.;
+            ui.horizontal(|ui| {
+                ui.add_space(inset);
+                let label = egui::RichText::new(short(&a.title, 28)).strong();
+                if ui
+                    .selectable_label(false, label)
+                    .on_hover_text(&a.title)
+                    .clicked()
+                {
+                    pick = Some(Pick::from(j + nodes.len()));
+                }
+            });
+            pick = self.list(ui, nodes, Some(j), filter, inset + 12.).or(pick);
         }
         pick
+    }
+
+    fn members(&self, ui: &mut Ui, nodes: &[Node], i: usize) -> Option<Pick> {
+        let mut pick = None;
+        let mut area_link = |ui: &mut Ui, j: usize, label: &str| {
+            let title = &self.areas[j].title;
+            if ui
+                .selectable_label(false, format!("{label}    {}", short(title, 24)))
+                .on_hover_text(title)
+                .clicked()
+            {
+                pick = Some(Pick::from(nodes.len() + j));
+            }
+        };
+        if let Some(j) = self.areas[i].parent {
+            area_link(ui, j, "Parent");
+        }
+        ui.strong("Members");
+        for (j, area) in self.areas.iter().enumerate() {
+            if area.parent == Some(i) {
+                area_link(ui, j, "Group");
+            }
+        }
+        if self.member_count(i) == 0 {
+            ui.weak(if self.lanes {
+                "Empty lanes appear in Artwork once they have a task."
+            } else {
+                "This group is empty."
+            });
+        }
+        self.list(ui, nodes, Some(i), "", 12.).or(pick)
     }
 
     fn order(
@@ -186,42 +245,37 @@ impl Graph {
             palette: p,
             source: s,
             view,
-            reveal,
+            ..
         } = panel;
+        let title = self.regions.as_ref()?.areas[i].title.clone();
+        let rename = self.title_form(ui, p, false, &title);
         let m = self.regions.as_ref()?;
         let a = &m.areas[i];
         let mut selected = Some(i);
-        let mut edit = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(if m.lanes { "Lane" } else { "Group" });
-            if !a.key.is_empty() {
-                ui.monospace(short(&a.key, 16));
-            }
-            if let Some(k) = a.section {
-                show_source(ui, p, s, m.doc.sections[k].heading.span.clone(), reveal);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if surface::commit_label(ui, p, &mut self.rename, &a.title) {
-                edit = Some(m.set(s, i, "label", self.rename.trim()));
-            }
-        });
-        if let Some(color) = drawing::paint_picker(ui, "Fill", Properties::text(s, &a.color), FILLS)
+        let mut edit = rename.then(|| m.set(s, i, "label", self.rename.trim()));
+        let style = a.section.and_then(|k| m.doc.property(s, k, "shape"));
+        let outline = Properties::text(s, &style).eq_ignore_ascii_case("line");
+        if !m.lanes {
+            ui.horizontal(|ui| {
+                ui.label("Group");
+                let mut line = outline;
+                ui.selectable_value(&mut line, false, "Filled");
+                ui.selectable_value(&mut line, true, "Outline");
+                if line != outline {
+                    edit = Some(m.set(s, i, "shape", if line { "line" } else { "box" }));
+                }
+            });
+        }
+        let channel = if outline { "Line" } else { "Fill" };
+        if let Some(color) =
+            drawing::paint_picker(ui, channel, Properties::text(s, &a.color), FILLS)
         {
             edit = Some(m.set(s, i, "color", &color));
         }
         edit = m.order(ui, p, s, i, &mut selected).or(edit);
         ui.separator();
-        ui.strong("Members");
-        let pick = m.list(ui, &self.nodes, Some(i));
-        if !m.owners.iter().any(|o| o.area == Some(i)) {
-            ui.weak(if m.lanes {
-                "Empty lanes appear in Rendered once they have a task."
-            } else {
-                "This group is empty."
-            });
-        }
-        ui.small("Add a node here or drag an existing node to this heading.");
+        let pick = m.members(ui, &self.nodes, i);
+        ui.small("Add here or use Assign to drag a node into this area.");
         if let Some(pick) = pick {
             self.focus(Some(pick));
             self.board.reveal = true;

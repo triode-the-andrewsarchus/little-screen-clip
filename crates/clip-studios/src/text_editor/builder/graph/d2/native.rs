@@ -2,22 +2,15 @@
 //! uses for output. Never depend on SVG order or displayed labels.
 use super::*;
 use d2_source::{Names, Target};
-use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Default)]
-pub(super) struct Native(HashMap<String, Option<Pick>>);
+pub(in crate::text_editor::builder::graph) struct Native(artwork::Names);
 
 impl Native {
     fn put(&mut self, target: Target<'_>, pick: Pick) {
-        match self.0.entry(target.key()) {
-            Entry::Vacant(v) => {
-                v.insert(Some(pick));
-            }
-            Entry::Occupied(mut v) => {
-                v.insert(None);
-            }
-        }
+        self.0.put(target.key(), pick);
     }
+
     pub(super) fn index(g: &Graph, source: &str) -> Option<Self> {
         let mut names = Names::default();
         let mut index = Self::default();
@@ -51,8 +44,8 @@ impl Native {
         }
         Some(index)
     }
-    pub(super) fn group(g: &Graph, key: &str) -> Option<Pick> {
-        g.d2.native.0.get(key).copied().flatten()
+    pub(in crate::text_editor::builder::graph) fn group(g: &Graph, key: &str) -> Option<Pick> {
+        g.d2.native.0.pick(key)
     }
 }
 
@@ -108,7 +101,7 @@ mod tests {
     }
     #[test]
     fn every_palette_symbol_can_be_created_and_selected_in_the_native_drawing() {
-        let mut tools = Tools::default();
+        let mut tools = palette::Create::default();
         let mut source = String::new();
         for (i, &(name, shape)) in CHOICES.iter().enumerate() {
             tools.shape = shape;

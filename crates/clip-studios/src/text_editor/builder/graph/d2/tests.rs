@@ -115,8 +115,8 @@ fn dotted_quoted_keys_and_parent_paths_keep_their_scope() {
     assert_eq!(g.nodes[1].id, r#"outer."a.b""#);
     assert_eq!(g.links[0].to, 4);
     g.message = "Returns".into();
-    g.d2.arrow = Arrow::Both;
-    g.d2.dashed = true;
+    g.create.arrow = Arrow::Both;
+    g.create.dashed = true;
     let edited = g.connect(s, 1, 3);
     assert!(
         edited.ends_with("outer.\"a.b\" <-> outer.a.b: \"Returns\" { style.stroke-dash: 4 }\n")

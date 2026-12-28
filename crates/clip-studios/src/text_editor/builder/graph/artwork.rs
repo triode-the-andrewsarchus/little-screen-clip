@@ -7,6 +7,23 @@ use clip_ui::buttons::toggle;
 use clip_ui::vectors::svg::{Geometry, Trace};
 use egui::{Color32, CursorIcon, Key, Painter, Pos2, Response, emath::RectTransform};
 
+/// Fail closed when several source objects would address one SVG group.
+#[derive(Default)]
+pub(super) struct Names(std::collections::HashMap<String, Option<Pick>>);
+
+impl Names {
+    pub fn put(&mut self, name: String, target: Pick) {
+        self.0
+            .entry(name)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(target));
+    }
+
+    pub fn pick(&self, name: &str) -> Option<Pick> {
+        self.0.get(name).copied().flatten()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Input {
     pub hover: Option<Pick>,
@@ -31,6 +48,7 @@ struct Target<'a> {
     pick: Pick,
     bounds: Rect,
     path: Option<&'a Trace>,
+    caption: Option<Rect>,
     container: bool,
 }
 
@@ -50,6 +68,11 @@ impl Graph {
             view.schematic = true;
         }
         ui.add_space(5.);
+        let layout = match self.format {
+            Format::Actdiag => "Lanes",
+            Format::Blockdiag => "Structure",
+            _ => "Ports",
+        };
         let old = (view.schematic, view.matrix);
         let mut mode = old;
         let mut edit = None;
@@ -58,12 +81,12 @@ impl Graph {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.selectable_value(&mut mode, (false, false), "Artwork")
                     .on_hover_text("Edit directly on the native layout")
-                    .on_disabled_hover_text(
-                        "Unresolved artwork IDs require editing in Ports or Matrix",
-                    );
+                    .on_disabled_hover_text(format!(
+                        "Use {layout} or Matrix when artwork targets are ambiguous."
+                    ));
             });
-            ui.selectable_value(&mut mode, (true, false), "Ports")
-                .on_hover_text("Connect individual rows and inspect the source structure");
+            ui.selectable_value(&mut mode, (true, false), layout)
+                .on_hover_text("Inspect source structure and work with empty groups");
             ui.selectable_value(&mut mode, (false, true), "Matrix")
                 .on_hover_text("Inspect and create links cell by cell");
             if !mode.1 {
@@ -71,7 +94,7 @@ impl Graph {
                 ui.separator();
                 if groups {
                     toggle(ui, &mut view.moving, "Assign")
-                        .on_hover_text("Drag a node into or out of a group");
+                        .on_hover_text("Drag a node into another group or lane");
                 } else {
                     view.moving = false;
                 }
@@ -105,12 +128,17 @@ impl Graph {
                     }
                     _ => false,
                 };
-                Some(Target {
+                let mut target = Target {
                     pick,
                     bounds,
                     path,
+                    caption: None,
                     container,
-                })
+                };
+                if self.regions.is_some() {
+                    target.include_labels(geo, name);
+                }
+                Some(target)
             })
             .collect()
     }
@@ -196,7 +224,7 @@ impl Graph {
         } else {
             self.gesture(ui, view, &sheet, &response, hover)
         };
-        sheet.feedback(ui, &self.board, self.native.drag, hover, pointer);
+        sheet.feedback(ui, self, page.palette, pointer);
         if let Some(handles) = handles {
             sheet.grips(ui, pointer, handles, self.native.handle);
         }
@@ -204,13 +232,19 @@ impl Graph {
     }
 
     fn handles(&self, sheet: &Artwork<'_>) -> Option<Handles> {
-        if self.format != Format::D2 || self.board.moving || self.board.connect.is_some() {
+        if self.board.moving || self.board.connect.is_some() {
             return None;
         }
         let Pick::Link(edge) = self.board.selected? else {
             return None;
         };
         let path = sheet.target(self.board.selected)?.path?;
+        if self.regions.is_some() {
+            return self.block_handles(sheet, edge, path);
+        }
+        if self.format != Format::D2 {
+            return None;
+        }
         // Native D2 emits the authored order even for a reverse arrow.
         // Multi-stroke sketch paths can be disjoint. Offer the inspector there.
         let [line] = path.strokes.as_slice() else {
@@ -221,6 +255,30 @@ impl Graph {
             edge,
             ends,
             enabled: self.editable_ends(edge),
+        })
+    }
+
+    fn block_handles(&self, sheet: &Artwork<'_>, edge: usize, trace: &Trace) -> Option<Handles> {
+        let link = &self.links[edge];
+        link.line.as_ref()?;
+        let (left, right) = link.arrow.endpoints(link.from, link.to);
+        // The BlockDiag crossing filter splits routes into several pieces
+        // and can reverse individual segments. Pick the stroke point closest
+        // to each authored endpoint instead of trusting SVG command order.
+        let endpoint = |node: usize| {
+            let center = sheet.target(Some(Pick::from(node)))?.bounds.center();
+            trace
+                .strokes
+                .iter()
+                .flatten()
+                .min_by(|a, b| a.distance_sq(center).total_cmp(&b.distance_sq(center)))
+                .map(|p| sheet.map * *p)
+        };
+        let ends = [endpoint(left)?, endpoint(right)?];
+        (ends[0].distance(ends[1]) > 20.).then_some(Handles {
+            edge,
+            ends,
+            enabled: [true; 2],
         })
     }
 
@@ -256,7 +314,8 @@ impl Graph {
     fn fallback(&mut self, view: &mut View) -> Option<Gesture> {
         self.cancel();
         self.native.unavailable = true;
-        self.note = Some("The native drawing has no reliable targets. Use Ports or Matrix.".into());
+        self.note =
+            Some("This drawing has no reliable targets. Showing source structure instead.".into());
         view.schematic = true;
         view.reset();
         None
@@ -270,7 +329,7 @@ impl Graph {
         response: &Response,
         hover: Option<Pick>,
     ) -> Option<Gesture> {
-        let extra = if self.format == Format::D2 {
+        let extra = if self.format == Format::D2 || self.regions.is_some() {
             &[Key::F2, Key::Enter, Key::C, Key::Home, Key::Delete][..]
         } else {
             &[Key::F2, Key::Enter, Key::Home][..]
@@ -298,8 +357,8 @@ impl Graph {
         let from = self.native.drag.take()?;
         let at = drawing::drag_position(ui, response).filter(|pt| response.rect.contains(*pt))?;
         self.board.cancel();
-        if view.moving {
-            return Some(Gesture::Move(from.node, Vec2::ZERO, paper.container(at)));
+        if let Some(area) = paper.assignment(at, hover, view.moving) {
+            return Some(Gesture::Move(from.node, Vec2::ZERO, area));
         }
         let to = paper.regular(hover)?;
         (from != to).then_some(Gesture::Join(from, to))
@@ -358,6 +417,27 @@ impl Handles {
     }
 }
 
+impl Target<'_> {
+    fn include_labels(&mut self, geo: &Geometry, name: &str) {
+        if let Some(id) = name.strip_prefix("graph-0-bd-edge-") {
+            self.caption = geo.groups.get(&format!("graph-0-bd-caption-{id}")).copied();
+            if let Some(box_) = self.caption {
+                self.bounds = self.bounds.union(box_);
+            }
+        } else if self.container {
+            if let Some(frame) = geo.groups.get("graph-0-bd-frame") {
+                self.caption = Some(self.bounds);
+                self.bounds.max.y = frame.max.y;
+            } else if let Some(id) = name.strip_prefix("graph-0-bd-area-")
+                && let Some(title) = geo.groups.get(&format!("graph-0-bd-title-{id}"))
+            {
+                self.caption = Some(*title);
+                self.bounds = self.bounds.union(*title);
+            }
+        }
+    }
+}
+
 struct Artwork<'a> {
     masked_labels: bool,
     targets: Vec<Target<'a>>,
@@ -400,6 +480,25 @@ impl Artwork<'_> {
             .map(|(id, _)| id)
     }
 
+    /// A drop on a named lane or group heading is explicit. Dropping into
+    /// the body, or outside to ungroup, requires Assign so a missed link
+    /// can't accidentally move a node.
+    fn assignment(&self, at: Pos2, hover: Option<Pick>, moving: bool) -> Option<Option<usize>> {
+        if moving {
+            return Some(self.container(at));
+        }
+        let Pick::Port(port) = hover? else {
+            return None;
+        };
+        if port.node < self.count {
+            return None;
+        }
+        let title = self.target(hover)?.caption?;
+        title
+            .contains(self.map.inverse() * at)
+            .then_some(Some(port.node))
+    }
+
     fn hit(&self, at: Pos2) -> Option<Pick> {
         let point = self.map.inverse() * at;
         let scale = self.map.scale().x;
@@ -420,6 +519,9 @@ impl Artwork<'_> {
         }
         let wire = candidates
             .filter_map(|t| {
+                if t.caption.is_some_and(|r| r.contains(point)) {
+                    return Some((t.pick, 0.));
+                }
                 let distance = t.path?.distance(point) * scale;
                 (distance < 7.).then_some((t.pick, distance))
             })
@@ -502,9 +604,10 @@ impl Artwork<'_> {
         let stroke = Stroke::new(if active { 2.2 } else { 1.4 }, self.ink);
         if let Some(path) = target.path {
             let caption = match path.fills.as_slice() {
-                [gap] if self.masked_labels => Some(self.map.transform_rect(*gap).expand(1.)),
-                _ => None,
-            };
+                [gap] if self.masked_labels => Some(*gap),
+                _ => target.caption,
+            }
+            .map(|gap| self.map.transform_rect(gap).expand(1.));
             path.highlight_avoiding(&self.paint, stroke, |p| self.map * p, caption);
         } else {
             let fill = self.ink.gamma_multiply(if active { 0.085 } else { 0.035 });
@@ -514,42 +617,94 @@ impl Artwork<'_> {
         }
     }
 
-    fn feedback(
-        &self,
-        ui: &Ui,
-        board: &Board,
-        drag: Option<Port>,
-        hover: Option<Pick>,
-        pointer: Option<Pos2>,
-    ) {
-        if let Some(target) = self.target(board.selected) {
+    fn feedback(&self, ui: &Ui, g: &Graph, p: &AppPalette, pointer: Option<Pos2>) {
+        if let Some(target) = self.target(g.board.selected) {
             self.mark(target, true);
         }
         let Some(pt) = pointer else { return };
-        let drop = if board.moving && drag.is_some() {
-            self.container(pt).map(Pick::from)
-        } else {
-            hover
-        };
-        if let Some(target) = self.target(drop)
-            && drop != board.selected
+        let hover = g.native.hover;
+        if let Some(from) = g.native.drag
+            && let Some(area) = self.assignment(pt, hover, g.board.moving)
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            self.drop_badge(g, p, from, area, pt);
+            return;
+        }
+        if let Some(target) = self.target(hover)
+            && hover != g.board.selected
         {
             self.mark(target, false);
         }
-        let mut cursor = if hover.is_some() {
+        let cursor = if let Some(port) = g.native.drag.or(g.board.connect) {
+            self.pending_arrow(port, hover, pt);
+            CursorIcon::Crosshair
+        } else if hover.is_some() {
             CursorIcon::PointingHand
         } else {
             CursorIcon::Grab
         };
-        if let Some(p) = drag.or(board.connect)
-            && let Some(start) = self.target(Some(Pick::Port(p)))
+        ui.ctx().set_cursor_icon(cursor);
+    }
+
+    fn pending_arrow(&self, from: Port, hover: Option<Pick>, pt: Pos2) {
+        let Some(start) = self.target(Some(Pick::Port(from))) else {
+            return;
+        };
+        let source = self.map.transform_rect(start.bounds);
+        let mut origin = source.center();
+        let mut end = pt;
+        if let Some(port) = self.regular(hover)
+            && let Some(target) = self.target(Some(Pick::Port(port)))
+            && port != from
         {
-            cursor = CursorIcon::Crosshair;
-            let origin = self.map * start.bounds.center();
-            if origin.distance(pt) > 1. {
-                drag_arrow(&self.paint, origin, pt, Stroke::new(1.9, self.ink));
+            let dest = self.map.transform_rect(target.bounds);
+            if !dest.intersects(source) {
+                let direction = (dest.center() - origin).normalized();
+                end = dest.intersects_ray_from_center(-direction);
             }
         }
-        ui.ctx().set_cursor_icon(cursor);
+        if !source.contains(end) {
+            origin = source.intersects_ray_from_center((end - origin).normalized());
+        } else if !start.container {
+            return;
+        }
+        if origin.distance(end) > 1. {
+            drag_arrow(&self.paint, origin, end, Stroke::new(1.9, self.ink));
+        }
+    }
+
+    fn drop_badge(&self, g: &Graph, p: &AppPalette, from: Port, area: Option<usize>, pt: Pos2) {
+        if let Some(target) = self.target(area.map(Pick::from)) {
+            self.mark(target, true);
+        }
+        let Some(node) = g.nodes.get(from.node) else {
+            return;
+        };
+        let root = match g.format {
+            Format::Actdiag => "Automatic",
+            Format::Blockdiag => "Ungrouped",
+            _ => "Root",
+        };
+        let title = area
+            .and_then(|id| {
+                g.nodes
+                    .get(id)
+                    .map(|n| n.name.as_str())
+                    .or_else(|| g.regions.as_ref()?.target_name(id))
+            })
+            .unwrap_or(root);
+        clip_ui::ui_ext::CanvasBadge {
+            heading: &format!("Move {}", short(&node.name, 28)),
+            value: Some(&short(title, 28)),
+            accent: Some(self.ink),
+        }
+        .paint(
+            &self.paint,
+            pt + egui::vec2(13., -13.),
+            egui::Align2::LEFT_BOTTOM,
+            self.paint.clip_rect(),
+            256.,
+            p,
+        );
     }
 }

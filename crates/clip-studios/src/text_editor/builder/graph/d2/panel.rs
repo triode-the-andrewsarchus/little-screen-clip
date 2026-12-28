@@ -1,7 +1,7 @@
 //! The inspector is keyed by the selected source object, even when the
 //! native renderer has reordered its rows, nodes and connection paths.
 use super::*;
-use clip_ui::buttons::ButtonRole::{Destructive, Secondary};
+use clip_ui::buttons::ButtonRole::Destructive;
 use drawing::Inspector;
 
 impl Graph {
@@ -30,18 +30,7 @@ impl Graph {
             }
             Pick::Link(i) => ("Connection", Some(self.links[i].range.clone())),
         };
-        let leave = ui
-            .horizontal_wrapped(|ui| {
-                ui.strong(heading);
-                if let Some(span) = range {
-                    panel.line(ui, span);
-                }
-                ui.add(Secondary.button("Outline", panel.palette).compact())
-                    .clicked()
-            })
-            .inner;
-        if leave {
-            self.focus(None);
+        if self.inspector_heading(ui, &mut panel, heading, range) {
             return None;
         }
         match pick {
@@ -52,14 +41,7 @@ impl Graph {
     }
 
     fn directory(&mut self, ui: &mut Ui) {
-        outline_heading(ui, "node", self.nodes.len(), self.links.len());
-        ui.add(
-            egui::TextEdit::singleline(&mut self.d2.filter)
-                .hint_text("Find node, field or connection")
-                .desired_width(f32::INFINITY)
-                .char_limit(96),
-        );
-        let filter = self.d2.filter.trim().to_lowercase();
+        let filter = self.directory_filter(ui, "Find node, field or connection");
         let matches = |text: &str| filter.is_empty() || text.to_lowercase().contains(&filter);
         let mut pick = None;
         for (i, n) in self.nodes.iter().enumerate() {
@@ -83,14 +65,7 @@ impl Graph {
                 }
             }
         }
-        if !self.links.is_empty() {
-            ui.separator();
-            self.paths(ui, &filter, &mut pick);
-        }
-        if let Some(item) = pick {
-            self.focus(Some(item));
-            self.board.reveal = true;
-        }
+        self.finish_directory(ui, &filter, pick);
     }
 
     fn directory_node(&self, ui: &mut Ui, i: usize) -> bool {
@@ -119,54 +94,6 @@ impl Graph {
         picked
     }
 
-    fn paths(&self, ui: &mut Ui, filter: &str, pick: &mut Option<Pick>) {
-        for (i, link) in self.links.iter().enumerate() {
-            let [a, b] = link.ports().map(|p| self.endpoint_title(p));
-            let symbol = link.arrow.connection_mark();
-            let long = format!("{a} {symbol} {b}  {}", link.label);
-            if !filter.is_empty() && !long.to_lowercase().contains(filter) {
-                continue;
-            }
-            let label = format!("{} {symbol} {}", short(&a, 15), short(&b, 15));
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(false, label)
-                    .on_hover_text(long)
-                    .clicked()
-                {
-                    *pick = Some(Pick::Link(i));
-                }
-                if !link.label.is_empty() {
-                    ui.weak(short(&link.label, 10));
-                }
-            });
-        }
-    }
-
-    fn title_form(&mut self, ui: &mut Ui, p: &AppPalette, locked: bool, current: &str) -> bool {
-        if locked {
-            self.native.rename_focus = false;
-            ui.weak("Edit this formatted or computed label in Source.");
-            return false;
-        }
-        ui.horizontal_wrapped(|ui| {
-            let width = (ui.available_width() - 80.).clamp(96., 276.);
-            let enter = text_field(
-                ui,
-                &mut self.rename,
-                "Label",
-                &mut self.native.rename_focus,
-                width,
-                240,
-            );
-            let clear =
-                self.rename.trim().is_empty() && matches!(self.board.selected, Some(Pick::Link(_)));
-            let valid = (clear || edit::valid(&self.rename)) && self.rename.trim() != current;
-            action(ui, p, "Apply", valid) || valid && enter
-        })
-        .inner
-    }
-
     fn node_panel(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>, i: usize) -> Option<String> {
         let p = panel.palette;
         let s = panel.source;
@@ -189,7 +116,7 @@ impl Graph {
             };
             if self.d2.locked(&node.props.shape) {
                 ui.weak("Computed shape");
-            } else if let Some(kind) = palette::picker(ui, p, current, allowed)
+            } else if let Some(kind) = palette::picker(ui, p, CHOICES, current, allowed)
                 && kind != current
             {
                 edit = self.reshape(s, i, kind);
@@ -262,21 +189,12 @@ impl Graph {
         }
         if self.links[i].operator.is_none() {
             ui.weak("Change indexed connections in Source to keep the other links intact.");
-        } else if self.d2.edges[i].shared {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add(Secondary.button("Split chain", p).compact())
-                    .clicked()
-                {
-                    edit = self.split(s, i);
-                    if edit.is_none() {
-                        self.note = Some(
-                            "Split a chain on a line of its own without a trailing comment.".into(),
-                        );
-                    }
-                }
-                ui.weak("Shared caption and style");
-            });
+        } else if self.d2.edges[i].shared && super::super::inspector::split_button(ui, p) {
+            edit = self.split(s, i);
+            if edit.is_none() {
+                self.note =
+                    Some("Split a chain on a line of its own without a trailing comment.".into());
+            }
         }
         edit = self.connection_controls(ui, p, s, i).or(edit);
         if edit.is_some() {
@@ -295,18 +213,8 @@ impl Graph {
         let mut edit = None;
         let edge = &self.d2.edges[i];
         let link = &self.links[i];
-        let [a, b] = link.ports();
-        let (left, right) = link.arrow.endpoints(a, b);
-        let enabled = self.editable_ends(i);
-        let labels = match link.arrow {
-            Arrow::Forward => ["From", "To"],
-            Arrow::Reverse => ["To", "From"],
-            Arrow::Line | Arrow::Both => ["End A", "End B"],
-        };
-        for (side, port) in [left, right].into_iter().enumerate() {
-            if let Some(pick) = self.endpoint_picker(ui, port, labels[side], enabled[side]) {
-                edit = self.rewire(s, i, side, pick);
-            }
+        if let Some((side, pick)) = self.endpoint_fields(ui, i, self.editable_ends(i)) {
+            edit = self.rewire(s, i, side, pick);
         }
         ui.horizontal_wrapped(|ui| {
             let mut arrow = link.arrow;
@@ -335,43 +243,5 @@ impl Graph {
             edit = Some(edge.stroke(s, link, &color));
         }
         edit
-    }
-
-    fn endpoint_picker(&self, ui: &mut Ui, port: Port, label: &str, enabled: bool) -> Option<Port> {
-        let mut result = None;
-        ui.add_enabled_ui(enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_sized([55., 20.], egui::Label::new(label));
-                let width = (ui.available_width() - 6.).clamp(108., 267.);
-                egui::ComboBox::from_id_salt(("d2_end", label))
-                    .width(width)
-                    .selected_text(short(&self.endpoint_title(port), 28))
-                    .show_ui(ui, |ui| {
-                        for (node, n) in self.nodes.iter().enumerate() {
-                            let options =
-                                std::iter::once(None).chain((0..n.members.len()).map(Some));
-                            for row in options {
-                                let item = Port { node, row };
-                                let label = if let Some(i) = row {
-                                    format!("    {}", n.members[i].key)
-                                } else {
-                                    n.name.clone()
-                                };
-                                if ui
-                                    .selectable_label(item == port, short(&label, 32))
-                                    .on_hover_text(&self.endpoint(item).id)
-                                    .clicked()
-                                    && item != port
-                                {
-                                    result = Some(item);
-                                }
-                            }
-                        }
-                    });
-            });
-        })
-        .response
-        .on_disabled_hover_text("Split the chain or edit indexed connections in Source");
-        result
     }
 }

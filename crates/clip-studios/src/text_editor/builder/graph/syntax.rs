@@ -17,9 +17,15 @@ impl Graph {
     }
     pub(super) fn declare(&self, id: &str, name: &str) -> String {
         match self.format {
-            Graphviz | Blockdiag | Actdiag => format!("  {id} [label=\"{name}\"];"),
+            Graphviz | Blockdiag | Actdiag => {
+                let suffix = match self.create.shape {
+                    "" => String::new(),
+                    shape => format!(", shape={shape}"),
+                };
+                format!("  {id} [label=\"{name}\"{suffix}];")
+            }
             Lini => format!("|box#{id}| \"{name}\""),
-            D2 => self.d2.declare(id, name),
+            D2 => self.create.declare(id, name),
             Tikz => format!(
                 "  \\node[draw,rounded corners] ({id}) at ({},0) {{{name}}};",
                 self.nodes.len() as f32 * 3.5
@@ -42,12 +48,27 @@ impl Graph {
         let dash = if self.reply { "--" } else { "-" };
         match self.format {
             Graphviz if !self.directed => format!("  {a} -- {b};"),
-            Graphviz | Blockdiag | Actdiag => format!("  {a} -> {b};"),
+            Graphviz => format!("  {a} -> {b};"),
+            Blockdiag | Actdiag => {
+                let mut attrs = vec![];
+                if !label.is_empty() {
+                    attrs.push(format!("label=\"{label}\""));
+                }
+                if self.create.dashed {
+                    attrs.push("style=dashed".to_owned());
+                }
+                let suffix = if attrs.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", attrs.join(", "))
+                };
+                format!("  {a} {} {b}{suffix};", self.create.arrow.token())
+            }
             Seqdiag => format!("  {a} {dash}> {b} [label = \"{label}\"];"),
             Mermaid => format!("    {a}{dash}>>{b}: {label}"),
             Plantuml => format!("{a} {dash}> {b}: {label}"),
             Tikz => format!("  \\draw[->] ({a}) -- ({b});"),
-            D2 => self.d2.relation(a, b, label),
+            D2 => self.create.relation(a, b, label),
             _ => format!("{a} -> {b}"),
         }
     }

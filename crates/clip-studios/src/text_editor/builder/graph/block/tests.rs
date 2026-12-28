@@ -122,3 +122,178 @@ fn add_inside_an_empty_group_and_edit_attribute_backed_membership() {
     assert_eq!(g.regions.unwrap().owners[rx].area, Some(0));
     render(Blockdiag, &draft);
 }
+
+#[test]
+fn native_geometry_resolves_unicode_reverse_and_nested_membership() {
+    use clip_diagrams::diagram::{render_fixture, retained};
+    use clip_ui::vectors::svg::Geometry;
+    let anon = r#"blockdiag { group { "é"; } "é" <- b; c -> b; }"#;
+    for (format, source) in [(Blockdiag, PIPE), (Actdiag, REVIEW), (Blockdiag, anon)] {
+        let g = parse(format, source).unwrap();
+        let drawing = render_fixture(format, source, None).unwrap();
+        let svg = retained::prepare_preview(&drawing.svg).unwrap();
+        let geo = Geometry::with_traces(&svg.tree, "graph-0-bd-", "graph-0-bd-edge-");
+        let mut resolved = std::collections::HashSet::new();
+        for name in geo.groups.keys() {
+            if let Some(target) = native::target(&g, name) {
+                if matches!(target, Pick::Link(_)) {
+                    assert!(!geo.traces[name].strokes.is_empty());
+                }
+                assert!(resolved.insert(target));
+            }
+        }
+        assert_eq!(
+            resolved.len(),
+            g.nodes.len() + g.links.len() + g.regions.as_ref().unwrap().areas.len(),
+            "{source} {:?}",
+            geo.groups
+        );
+    }
+}
+
+#[test]
+fn split_fanout_preserves_exact_suffix_and_inline_comments() {
+    let s = "blockdiag {\r\n  a, b -> c -> d [ label='Out', color=\"#226688\" ]; // keep\r\n}";
+    let g = parse(Blockdiag, s).unwrap();
+    let split = g.regions.unwrap().split(s, &g.links[0]).unwrap();
+    let attr = " [ label='Out', color=\"#226688\" ]";
+    assert_eq!(
+        split,
+        s.replace(
+            "a, b -> c -> d",
+            &format!("a -> c{attr};\r\n  b -> c{attr};\r\n  c -> d")
+        )
+    );
+    let g = parse(Blockdiag, &split).unwrap();
+    assert!(g.links.iter().all(|l| l.line.is_some()));
+    render(Blockdiag, &split);
+    let commented = s.replace(" -> c", " /* retained */ -> c");
+    let g = parse(Blockdiag, &commented).unwrap();
+    assert!(g.regions.unwrap().split(&commented, &g.links[0]).is_err());
+}
+
+#[test]
+fn reattach_or_remove_never_deletes_an_implicit_endpoint_or_moves_a_member() {
+    let s = "actdiag { lane Team { a <- b [color=red]; c; } lane Other { d; } }";
+    let g = parse(Actdiag, s).unwrap();
+    assert!(g.reattach(s, 0, 0, 3).is_err());
+    let moved = g.reattach(s, 0, 0, 2).unwrap();
+    assert_eq!(moved, s.replace("a <-", "a; c <-"));
+    let removed = g.regions.unwrap().remove_link(s, &g.links[0]).unwrap();
+    assert_eq!(removed, s.replace("a <- b [color=red]", "a; b"));
+    render(Actdiag, &moved);
+    render(Actdiag, &removed);
+}
+
+#[test]
+fn insert_mid_chain_keeps_flow_operators_comments_attrs_and_lanes() {
+    let mut g = parse(Actdiag, REVIEW).unwrap();
+    g.create.shape = "diamond";
+    g.name = "Approved?".into();
+    let (_, next) = g.insert_step(REVIEW, 1).unwrap();
+    assert_eq!(
+        next,
+        REVIEW
+            .replace("review -> publish", "review -> step1 -> publish")
+            .replace(
+                "    review;",
+                "    review;\n    step1 [label=\"Approved?\", shape=diamond];"
+            )
+    );
+    render(Actdiag, &next);
+}
+
+#[test]
+fn every_picker_shape_and_link_option_is_supported_by_both_engines() {
+    for format in [Blockdiag, Actdiag] {
+        let start = if format == Actdiag {
+            "actdiag {"
+        } else {
+            "blockdiag {"
+        };
+        let mut g = parse(format, &format!("{start}}}")).unwrap();
+        let mut s = String::from(start);
+        let shapes = g.shapes();
+        for (i, &(name, kind)) in shapes.iter().enumerate() {
+            g.create.shape = kind;
+            s.push_str(&g.declare(&format!("n{i}"), name));
+        }
+        g.create.dashed = true;
+        g.message = "Ask: OK?".into();
+        for (i, arrow) in [Arrow::Forward, Arrow::Reverse, Arrow::Both, Arrow::Line]
+            .into_iter()
+            .enumerate()
+        {
+            g.create.arrow = arrow;
+            s.push_str(&g.relation(&format!("n{i}"), &format!("n{}", i + 1)));
+        }
+        s.push('}');
+        let parsed = parse(format, &s).unwrap();
+        assert_eq!(parsed.nodes.len(), shapes.len());
+        assert!(
+            parsed
+                .links
+                .iter()
+                .all(|l| l.props.dashed(&s) && l.label == "Ask: OK?")
+        );
+        render(format, &s);
+    }
+}
+
+#[test]
+fn reverse_arrows_still_follow_the_authored_actdiag_parent_and_default_shape() {
+    let s = "actdiag { default_shape = diamond; lane One { other; } lane Two { a; } a <- b; }";
+    let g = parse(Actdiag, s).unwrap();
+    let node = g.nodes.iter().position(|n| n.id == "b").unwrap();
+    let model = g.regions.as_ref().unwrap();
+    assert_eq!(model.owners[node].area, Some(1));
+    assert!(matches!(model.owners[node].origin, Origin::Inferred));
+    assert_eq!(g.create.shape, "diamond");
+    render(Actdiag, s);
+}
+
+#[test]
+fn node_deletion_matches_identifiers_and_protects_shared_declarations() {
+    let s = "actdiag { a; act [label='a']; b; b; c, d; e /* retain */ [label='abc']; }";
+    let g = parse(Actdiag, s).unwrap();
+    let range = g.removable(s, 0).unwrap();
+    assert_eq!(&s[range], "a;");
+    for id in ["b", "c", "d", "e"] {
+        let i = g.nodes.iter().position(|n| n.id == id).unwrap();
+        assert!(g.removable(s, i).is_none(), "{id}");
+    }
+    let alone = "blockdiag { a; }";
+    assert!(
+        parse(Blockdiag, alone)
+            .unwrap()
+            .removable(alone, 0)
+            .is_none()
+    );
+}
+
+#[test]
+fn nested_groups_insert_in_document_order_and_preserve_escaped_keys() {
+    let s = "blockdiag {\r\n  group root {\r\n    a;\r\n  }\r\n  group 'R\"D' { b; }\r\n  c [group=root];\r\n}\r\n";
+    let mut g = parse(Blockdiag, s).unwrap();
+    let next = g.assign(s, 2, Some(1)).unwrap();
+    assert_eq!(next, s.replace("group=root", "group='R\"D'"));
+    let m = g.regions.as_mut().unwrap();
+    m.active = Some(0);
+    let (new, draft) = m.create(s, "QA");
+    assert_eq!(new, 1);
+    assert!(draft.contains("    group group1 {\r\n      label = \"QA\";\r\n    }"));
+    let mut g = parse(Blockdiag, &draft).unwrap();
+    let moved = g.assign(&draft, 0, Some(new)).unwrap();
+    let m = parse(Blockdiag, &moved).unwrap().regions.unwrap();
+    assert_eq!(m.areas[new].parent, Some(0));
+    let outlined = m.set(&moved, new, "shape", "line");
+    render(Blockdiag, &outlined);
+}
+
+#[test]
+fn splitting_stops_before_multiplying_large_attribute_lists() {
+    let suffix = "a".repeat(60_000);
+    let s = format!("blockdiag {{ a, b, c, d, e -> output [label='{suffix}']; }}");
+    let g = parse(Blockdiag, &s).unwrap();
+    assert!(g.regions.unwrap().split(&s, &g.links[0]).is_err());
+}
