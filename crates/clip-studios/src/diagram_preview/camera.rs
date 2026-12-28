@@ -110,7 +110,7 @@ impl Camera {
     }
     pub fn input(&mut self, ui: &egui::Ui, response: &egui::Response, rect: Rect) {
         if response.hovered() {
-            let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
+            let scroll = clip_ui::ui_ext::wheel_delta_including_start(ui.ctx()).y;
             if scroll != 0.0
                 && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
             {
@@ -134,6 +134,41 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_first_wheel_delta_zooms_around_the_pointer() {
+        let context = egui::Context::default();
+        let point = egui::pos2(160., 195.);
+        let bounds = Rect::from_min_size(Pos2::ZERO, egui::vec2(500., 350.));
+        let mut camera = Camera {
+            scale: 1.,
+            ..Default::default()
+        };
+        let world = camera.world(point, bounds);
+        let mut wheel = clip_ui::test_support::scroll(egui::vec2(0., -150.));
+        if let egui::Event::MouseWheel { phase, .. } = &mut wheel {
+            *phase = egui::TouchPhase::Start;
+        }
+        for events in [vec![egui::Event::PointerMoved(point)], vec![wheel]] {
+            let input = egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            };
+            let _ = clip_ui::test_support::run_frame(&context, input, |ctx| {
+                ctx.root_ui(|ui| {
+                    let response = ui.interact(
+                        bounds,
+                        ui.scope_id().with("camera"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    camera.input(ui, &response, bounds);
+                });
+            });
+        }
+        assert!((camera.scale - (-0.45f64).exp()).abs() < 1e-10);
+        assert!(camera.screen(world, bounds).distance(point) < 0.001);
+    }
+
     #[test]
     fn changed_auto_layout_and_resized_viewports_follow_fit_until_navigated() {
         let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(500., 300.));
