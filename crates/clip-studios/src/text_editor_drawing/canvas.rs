@@ -619,6 +619,33 @@ mod tests {
     }
 
     #[test]
+    fn empty_drawing_fits_at_actual_size_without_overriding_explicit_zoom() {
+        let mut editor = DrawingEditor::default();
+        let paper = Rect::from_min_size(Pos2::ZERO, egui::vec2(830., 480.));
+        let image = DrawingLayout {
+            origin: [-10.; 2],
+            size: [20.; 2],
+        };
+        editor.fit_drawing(image, paper, true);
+        assert!(!editor.camera.fitted);
+        let source = r#"{"type":"excalidraw","version":2,"elements":[]}"#;
+        editor.model = Some(Arc::new(Scene::parse(source).unwrap()));
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(
+            editor
+                .camera
+                .world(paper.center() + egui::vec2(120., 50.), paper),
+            [120., 50.]
+        );
+        editor.camera.scale = 2.;
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(editor.camera.zoom_percent(), 200.);
+        editor.camera.fitted = false;
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(editor.camera.zoom_percent(), 100.);
+    }
+
+    #[test]
     fn drawing_camera_keeps_source_precision_and_round_trips_large_origins() {
         let mut camera = Camera::default();
         let rect = Rect::from_min_size(egui::pos2(20.0, 30.0), egui::vec2(900.0, 500.0));

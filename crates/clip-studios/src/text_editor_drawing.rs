@@ -293,6 +293,22 @@ impl DrawingEditor {
         }
     }
 
+    fn fit_drawing(
+        &mut self,
+        layout: little_clip_render::diagram::DrawingLayout,
+        rect: Rect,
+        fresh: bool,
+    ) {
+        let ready = self.model.is_some() || self.parse_error.is_some();
+        let fit = !self.camera.fitted;
+        self.camera.fit_if_ready(layout, rect, fresh && ready);
+        // The renderer returns a tiny, valid image for an empty board. Its
+        // padding is not a drawing extent. New strokes start at actual size.
+        if fit && self.camera.fitted && self.model.as_ref().is_some_and(|m| m.items.is_empty()) {
+            self.camera.scale = 1.;
+        }
+    }
+
     fn canvas_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -311,7 +327,10 @@ impl DrawingEditor {
         painter.rect_filled(rect, 4.0, Color32::WHITE);
         self.resize_available = frame.as_ref().is_some_and(|frame| frame.vector.is_some());
         if let Some(frame) = frame {
-            self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
+            if response.double_clicked_by(egui::PointerButton::Middle) {
+                self.camera.fitted = false;
+            }
+            self.fit_drawing(frame.layout, rect, frame.fresh);
             self.camera.input(ui, &response, rect);
             let image = self.camera.image_rect(frame.layout, rect);
             let tint = Color32::WHITE;
@@ -342,10 +361,6 @@ impl DrawingEditor {
                 palette,
             );
             self.paint_feedback(&painter, rect, palette);
-            if response.double_clicked_by(egui::PointerButton::Middle) {
-                self.camera.fitted = false;
-                self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
-            }
         } else {
             crate::diagram_preview::paint_updating_badge(
                 &painter,

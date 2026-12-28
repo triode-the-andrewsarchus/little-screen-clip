@@ -3,6 +3,8 @@
 Choose **Diagram** in a `.excalidraw` file. Press **V** to select, **H**
 to pan, or use the middle mouse button to pan without changing tools.
 Scroll to zoom. The controls below the drawing include **Fit** and **1:1**.
+In an empty file, **Blank whiteboard** starts at 100% so the first drag
+uses the size you draw. Choose **Connected shapes** for an editable example.
 Open **Notes** to check compatibility warnings.
 
 ## Place and label a shape
