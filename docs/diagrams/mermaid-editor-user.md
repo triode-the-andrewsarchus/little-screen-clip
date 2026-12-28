@@ -50,8 +50,9 @@ guide](mermaid-packet-user.md) explains how to work across row boundaries.
 
 Try [Order routing](../examples/diagrams/fulfillment.mermaid). The canvas
 shows the actual Mermaid drawing. Scroll to zoom, middle-drag to pan and
-choose **Fit** to see the whole graph. **Layout** changes the direction
-of a simple flowchart. Mermaid positions the steps.
+choose **Fit** to see the whole graph. When zoomed in, click or drag
+in the lower-right overview to jump to another step. **Layout** changes
+the direction of a simple flowchart. Mermaid positions the steps.
 
 1. Select the **Yes** arrow after **In stock?**. Either the line or its
    label works. Choose a stroke sample to change the line and arrowheads.

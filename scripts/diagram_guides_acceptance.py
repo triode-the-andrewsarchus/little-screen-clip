@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Excalidraw alignment, spacing, pencil shapes, override and one-step Undo.
+"""Check Excalidraw alignment, pencil shapes, overview navigation and Undo.
 
 Run the rebuilt Files in both appearances with distinct --output-dir values.
 The fixture, compositor, input and all saved output belong to this private run.
@@ -30,11 +30,11 @@ ORIGINAL_AREA = (760, 555, 880, 630)
 ALIGNED_AREA = (802, 390, 932, 455)
 
 
-def observe(session, name, area, *, held=False):
+def observe(session, name, area, *, held=False, color=YELLOW, minimum=4600):
     def drawing_ready():
         session.observe(name, [], preserve_pointer=held)
-        return artwork(session.output / f"{name}.png", YELLOW, 4600, area)
-    wait_for(drawing_ready, "Review is filled in the expected part of the drawing")
+        return artwork(session.output / f"{name}.png", color, minimum, area)
+    wait_for(drawing_ready, f"expected card fill in {name}")
 
 
 def save(session, path, name, *, aligned):
@@ -121,6 +121,25 @@ def verify_stroke(session, path, name, kind):
     observe(session, name + "-undone", ORIGINAL_AREA)
 
 
+def navigate(session, path):
+    # Center a different card without changing tools or adding a rectangle.
+    center = (490, 348, 892, 612)
+    pitch = (208, 235, 255)
+    publish = (178, 242, 187)
+    session.click(636, 523)
+    session.scroll(464, 420, -670)
+    observe(session, "12-zoom", center, color=pitch, minimum=64000)
+    session.key("r")
+    session.click(1149, 669)
+    observe(session, "13-publish", center, color=publish, minimum=64000)
+    with held_drag(session, (1144, 681), (1028, 666)):
+        observe(session, "14-navigating", center, color=pitch, minimum=64000, held=True)
+    observe(session, "15-pitch", center, color=pitch, minimum=64000)
+    save_exact(session, path, SOURCE, "navigation cannot draw a rectangle")
+    session.observe("16-navigated", ["Stroke"])
+    assert path.read_bytes() == SOURCE
+
+
 def exercise(session, root):
     path = root / "a-publishing.excalidraw"
     session.observe("00-folder", [])
@@ -164,6 +183,7 @@ def exercise(session, root):
         observe(session, "07-cancelled", ORIGINAL_AREA, held=True)
     save_exact(session, path, SOURCE, "Escape leaves the original drawing intact")
     pencil(session, path)
+    navigate(session, path)
 
 
 def main():
@@ -171,7 +191,7 @@ def main():
     output, root = media_fixture_directory(args)
     (root / "a-publishing.excalidraw").write_bytes(SOURCE)
     return run_application_acceptance(args, output, root, exercise,
-        "snap guides, label coordinates, pencil recognition, ink override and one Undo")
+        "spacing, ink override, recognized shapes, Undo and overview navigation")
 
 
 if __name__ == "__main__":

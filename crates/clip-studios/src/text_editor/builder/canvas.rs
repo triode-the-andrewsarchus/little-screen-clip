@@ -201,12 +201,18 @@ impl View {
             self.manual = true;
         }
     }
-    pub fn update_rect(&mut self, ui: &Ui, response: &egui::Response, bounds: Rect) {
+    pub fn update_rect(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        bounds: Rect,
+    ) -> DrawingLayout {
         let layout = DrawingLayout {
             origin: [bounds.min.x.into(), bounds.min.y.into()],
             size: [bounds.width().into(), bounds.height().into()],
         };
         self.update(ui, response, layout, 1.35);
+        layout
     }
     pub fn scene(&self, ui: &Ui, r: Rect, p: &AppPalette) -> Scene<'_> {
         Scene {
@@ -394,40 +400,6 @@ impl Board {
         view.reveal(bounds, r);
     }
 
-    fn navigate(
-        ui: &mut Ui,
-        view: &mut View,
-        r: Rect,
-        bounds: Rect,
-    ) -> Option<egui::emath::RectTransform> {
-        let scale = view.camera.scale as f32;
-        if !view.manual
-            || r.width() < 360.
-            || r.height() < 160.
-            || (r.width() >= bounds.width() * scale && r.height() >= bounds.height() * scale)
-        {
-            return None;
-        }
-        let fit = (126. / bounds.width()).min(78. / bounds.height());
-        let size = bounds.size() * fit;
-        let region = Rect::from_min_size(r.max - vec2(14., 14.) - size, size);
-        let map = egui::emath::RectTransform::from_to(bounds, region);
-        let response = ui
-            .interact(
-                region.expand(5.),
-                ui.scope_id().with("canvas_navigator"),
-                Sense::click_and_drag(),
-            )
-            .on_hover_cursor(egui::CursorIcon::Crosshair)
-            .on_hover_text("Click or drag to pan to this part of the diagram");
-        if (response.clicked() || response.dragged())
-            && let Some(pt) = response.interact_pointer_pos()
-        {
-            let world = map.inverse().transform_pos_clamped(pt);
-            view.pan(r.center() - view.camera.screen([world.x.into(), world.y.into()], r));
-        }
-        Some(map)
-    }
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -464,12 +436,14 @@ impl Board {
             return (None, response);
         }
         let bounds = self.bounds();
-        view.update_rect(ui, &response, bounds);
+        let layout = view.update_rect(ui, &response, bounds);
         self.reveal_selection(view, r);
-        let navigator = Self::navigate(ui, view, r, bounds);
+        let navigator = view.camera.overview(ui, r, layout);
+        let navigating = navigator.as_ref().is_some_and(|m| m.captured);
+        view.manual |= navigating;
         let hit = |pt| self.pick(world(&view.camera, pt, r), view.camera.scale as f32);
         let pt = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
-        let hover = pt.filter(|pt| r.contains(*pt)).and_then(hit);
+        let hover = pt.filter(|pt| !navigating && r.contains(*pt)).and_then(hit);
         let origin = ui.input(|i| i.pointer.press_origin());
         if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
             // An event field can still own keyboard focus on drag-start.
@@ -482,7 +456,11 @@ impl Board {
                 _ => None,
             });
         }
-        let event = self.gesture(ui, &response, view, hover);
+        let event = if navigating {
+            None
+        } else {
+            self.gesture(ui, &response, view, hover)
+        };
         let scene = paint::Scene {
             camera: &view.camera,
             r,
@@ -492,7 +470,12 @@ impl Board {
         self.draw(&scene, hover, pt, origin);
         self.hover_hint(&response, hover);
         if let Some(map) = navigator {
-            self.minimap(&scene, map);
+            map.paint(&scene.paint, scene.camera, r, &colors, |paint, region| {
+                let transform = egui::emath::RectTransform::from_to(bounds, region);
+                for &rect in &self.boxes {
+                    paint.rect_filled(transform.transform_rect(rect), 1., colors.text_muted);
+                }
+            });
         }
         (event, response)
     }

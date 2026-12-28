@@ -336,23 +336,22 @@ impl DrawingEditor {
             }
             self.fit_drawing(frame.layout, rect, frame.fresh);
             self.camera.input(ui, &response, rect);
-            let image = self.camera.image_rect(frame.layout, rect);
-            let tint = Color32::WHITE;
-            let ready = frame.fresh && self.model.is_some() && !self.busy();
-            if frame.fresh && !self.busy() {
+            let map = self
+                .gesture
+                .is_none()
+                .then(|| self.camera.overview(ui, rect, frame.layout))
+                .flatten();
+            let ready = frame.fresh && !self.busy();
+            if ready {
                 self.ghost = None;
                 self.retained_move = None;
             }
-            if self.panning {
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    self.camera.pan(ui.input(|input| input.pointer.delta()));
-                }
-                response.clone().on_hover_cursor(egui::CursorIcon::Grab);
-            } else if ready {
-                self.interact(ui, &response, rect);
+            if !map.as_ref().is_some_and(|m| m.captured) {
+                self.canvas_input(ui, &response, rect, ready);
             }
+            let image = self.camera.image_rect(frame.layout, rect);
             let motion = self.vector_motion(ui.ctx(), frame.layout.origin);
-            if let Some(error) = frame.paint(ui, rect, image, motion, tint) {
+            if let Some(error) = frame.paint(ui, rect, image, motion, Color32::WHITE) {
                 self.parse_error = Some(error);
             }
             crate::diagram_preview::paint_updating_badge(
@@ -365,6 +364,9 @@ impl DrawingEditor {
                 palette,
             );
             self.paint_feedback(&painter, rect, palette);
+            if let Some(map) = map {
+                map.artwork(&painter, &self.camera, rect, palette, frame.texture);
+            }
         } else {
             crate::diagram_preview::paint_updating_badge(
                 &painter,
@@ -377,6 +379,23 @@ impl DrawingEditor {
             );
         }
         self.keyboard(ui, &response);
+    }
+
+    fn canvas_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        rect: Rect,
+        ready: bool,
+    ) {
+        if self.panning {
+            if response.dragged_by(egui::PointerButton::Primary) {
+                self.camera.pan(ui.input(|input| input.pointer.delta()));
+            }
+            response.clone().on_hover_cursor(egui::CursorIcon::Grab);
+        } else if ready {
+            self.interact(ui, response, rect);
+        }
     }
 
     fn vector_motion(

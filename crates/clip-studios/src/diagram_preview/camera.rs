@@ -1,4 +1,5 @@
 //! Shared pan/zoom mapping for native diagram canvases.
+mod overview;
 use egui::{Pos2, Rect};
 use little_clip_render::diagram::DrawingLayout;
 const MIN_SCALE: f64 = 0.001;

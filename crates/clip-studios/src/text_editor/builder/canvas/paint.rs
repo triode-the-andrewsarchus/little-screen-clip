@@ -472,31 +472,6 @@ impl Board {
             drag_arrow(&scene.paint, center, pt, Stroke::new(2., accent));
         }
     }
-    pub(super) fn minimap(&self, scene: &Scene, map: egui::emath::RectTransform) {
-        let r = map.to().expand(5.);
-        let camera = Rect::from_two_pos(
-            world(scene.camera, scene.r.min, scene.r),
-            world(scene.camera, scene.r.max, scene.r),
-        );
-        scene.paint.rect(
-            r,
-            5.,
-            scene.colors.panel,
-            Stroke::new(1., scene.colors.border),
-            StrokeKind::Inside,
-        );
-        for &rect in &self.boxes {
-            scene
-                .paint
-                .rect_filled(map.transform_rect(rect), 1., scene.colors.text_muted);
-        }
-        scene.paint.rect_stroke(
-            map.transform_rect(camera).intersect(r),
-            1.,
-            Stroke::new(1.5, scene.colors.accent),
-            StrokeKind::Inside,
-        );
-    }
 }
 
 impl Shape {

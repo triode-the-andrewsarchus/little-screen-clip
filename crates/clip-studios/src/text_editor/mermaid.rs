@@ -526,6 +526,9 @@ impl MermaidEditor {
             self.camera.reveal(bounds, rect);
         }
         self.camera.input(ui, response, rect);
+        let map = (!self.placing && self.drag.is_none())
+            .then(|| self.camera.overview(ui, rect, frame.layout))
+            .flatten();
         let image = self.camera.image_rect(frame.layout, rect);
         self.paint_notice = frame.paint(ui, rect, image, Default::default(), Color32::WHITE);
         crate::diagram_preview::paint_updating_badge(
@@ -540,13 +543,31 @@ impl MermaidEditor {
         if !ready {
             self.placing = false;
             self.drag = None;
-            return;
+        } else if let Some(model) = model.as_deref()
+            && !map.as_ref().is_some_and(|m| m.captured)
+        {
+            self.canvas_tools(ui, response, rect, model, &hits, palette);
         }
+        if let Some(map) = map {
+            map.artwork(&painter, &self.camera, rect, palette, frame.texture);
+        }
+    }
+
+    fn canvas_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        rect: Rect,
+        model: &Model,
+        hits: &[Part<'_>],
+        palette: &AppPalette,
+    ) {
+        let painter = ui.painter_at(rect);
         let accent = crate::hex_to_c32(&palette.harmonies.base);
         let pick = |position| {
             let point = self.camera.world(position, rect);
             hit(
-                &hits,
+                hits,
                 egui::pos2(point[0] as f32, point[1] as f32),
                 (6.0 / self.camera.scale) as f32,
             )
@@ -555,13 +576,10 @@ impl MermaidEditor {
             ui.input(|i| clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.interact_pos()));
         let hover = pointer
             .filter(|p| {
-                ready
-                    && rect.contains(*p)
-                    && (response.hovered() || self.drag.is_some() || self.placing)
+                rect.contains(*p) && (response.hovered() || self.drag.is_some() || self.placing)
             })
             .and_then(pick);
-        let Some(model) = &model else { return };
-        let handles = self.handles(model, &hits, rect);
+        let handles = self.handles(model, hits, rect);
         if self.placing {
             self.drop_step(ui, model, rect, hover.as_ref(), palette);
         } else {
@@ -576,7 +594,7 @@ impl MermaidEditor {
             );
             self.canvas_input(ui, response, &hover);
         }
-        self.highlight(&painter, rect, accent, hover.as_ref(), &hits);
+        self.highlight(&painter, rect, accent, hover.as_ref(), hits);
         if let Some(handles) = handles
             && self.drag.is_none()
         {

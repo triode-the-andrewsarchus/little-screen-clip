@@ -25,9 +25,16 @@ The design view indexes one immutable revision on the bounded background
 queue. A revision change drops the task and the index together. The controls
 become available after the replacement arrives. Hiding a session cancels
 pending indexing. The preview uses its existing worker, debounce and stale
-image handling independently. Mermaid flowcharts, Graphviz, Lini, TikZ and Pikchr use current
-rendered geometry for picking. A stale picture never supplies node coordinates for an
-edit.
+image handling independently. Mermaid flowcharts, D2, Graphviz, Lini, TikZ
+and Pikchr use current rendered geometry for picking. A stale picture
+never supplies node coordinates for an edit.
+
+The shared camera draws an overview when part of the diagram falls
+outside the canvas. Excalidraw and Mermaid flowcharts reuse the last
+accepted preview texture. Structured boards paint the card bounds.
+The camera maps the pointer through the original paper bounds in double
+precision and leaves the zoom unchanged. Capturing input before painting
+keeps the marker and canvas together, including on the release frame.
 
 Mermaid drawing surfaces, including [Git history](mermaid-history-dev.md),
 [service topology](mermaid-topology-dev.md), [block diagrams](mermaid-blocks-dev.md)
