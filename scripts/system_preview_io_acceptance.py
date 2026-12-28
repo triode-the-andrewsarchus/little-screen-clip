@@ -67,6 +67,8 @@ def main():
         reports = ["/proc/meminfo", "/proc/loadavg", *pressure]
         targets = {"/dev/null": [], "/proc/uptime": ["/proc/uptime"], "/proc/sys/kernel/hostname": [],
                    "/sys/class/net/lo/operstate": []}
+        if Path("/dev/vfio/vfio").is_char_device():
+            targets["/dev/vfio/vfio"] = []
         unknown = "/sys/kernel/uevent_seqnum"
         if Path(unknown).is_file():
             targets[unknown] = []

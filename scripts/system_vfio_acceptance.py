@@ -35,7 +35,9 @@ def exercise(session, root):
     if (root / 'c-control').is_symlink():
         x, y = session.word('06-final-folder', 'c-control')
         session.click(x + 32, y + 55)
-        session.observe('07-control-inspector', ['VFIO', 'Access node', 'Permissions', 'Owner', 'no device opened'])
+        session.observe('07-control-inspector', ['VFIO', 'Character device', 'Sysfs registration',
+                                                 'VM assignment', 'Access node', 'Permissions',
+                                                 'Owner', 'no device opened'])
         session.key('Escape')
         session.observe('08-control-return', ['a-group', 'b-member', 'c-control'])
 
