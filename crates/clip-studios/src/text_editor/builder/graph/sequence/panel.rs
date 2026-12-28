@@ -10,7 +10,7 @@ impl Graph {
     ) -> Option<String> {
         let (target, edit) = if let Some(i) = self.selected {
             (Drag::Message(i), self.message_panel(ui, &mut panel, i))
-        } else if let Some(i) = self.start {
+        } else if let Some(i) = self.selected_node {
             (Drag::Participant(i), self.person_panel(ui, &mut panel, i))
         } else if let Some(i) = self.lanes.selected_team {
             (Drag::Team(i), self.team_panel(ui, &mut panel, i))
@@ -32,9 +32,25 @@ impl Graph {
             units(self.nodes.len(), "participant"),
             units(self.links.len(), "message")
         ));
+        field(
+            ui,
+            &mut self.filter,
+            "Find a participant, message or note",
+            f32::INFINITY,
+        );
+        let query = self.filter.trim().to_lowercase();
+        let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
+        let participants: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|n| matches(&n.name) || matches(&n.id))
+            .collect();
         let mut target = None;
         for &i in &self.lanes.order {
             let n = &self.nodes[i];
+            if !participants[i] {
+                continue;
+            }
             ui.horizontal(|ui| {
                 let count = self
                     .links
@@ -48,17 +64,49 @@ impl Graph {
             });
         }
         ui.separator();
+        if let Some(row) = self.find_rows(ui, s, &participants, matches) {
+            target = Some(row);
+        }
+        if let Some(target) = target {
+            self.pick_event(s, Some(target));
+            self.lanes.reveal = Some(target);
+        }
+    }
+
+    fn find_rows(
+        &self,
+        ui: &mut Ui,
+        s: &str,
+        participants: &[bool],
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<Drag> {
+        let mut target = None;
         for event in &self.lanes.events {
             match *event {
                 Event::Message(i) => {
                     let e = &self.links[i];
-                    let caption = if e.label.is_empty() {
-                        format!("{} → {}", self.nodes[e.from].name, self.nodes[e.to].name)
-                    } else {
-                        e.label.clone()
-                    };
+                    let meta = &self.lanes.messages[i];
+                    let note = meta
+                        .note
+                        .as_ref()
+                        .map_or("", |r| blocks::value(s, r.clone()));
+                    let a = &self.nodes[e.from];
+                    let b = &self.nodes[e.to];
+                    if !(participants[e.from]
+                        || participants[e.to]
+                        || matches(&e.label)
+                        || matches(note))
+                    {
+                        continue;
+                    }
+                    let ends = format!("{} → {}", short(&a.name, 32), short(&b.name, 32));
+                    let caption = if e.label.is_empty() { &ends } else { &e.label };
                     if ui
-                        .selectable_label(false, format!("{:02}   {}", i + 1, short(&caption, 28)))
+                        .selectable_label(false, format!("{:02}   {}", i + 1, short(caption, 28)))
+                        .on_hover_text(
+                            format!("{ends}\n{}\n{}", short(&e.label, 120), short(note, 120))
+                                .trim(),
+                        )
                         .clicked()
                     {
                         target = Some(Drag::Message(i));
@@ -67,6 +115,7 @@ impl Graph {
                 Event::Band(i) => {
                     let b = &self.lanes.bands[i];
                     if b.kind != BandKind::End
+                        && matches(&b.title)
                         && ui
                             .selectable_label(
                                 false,
@@ -79,10 +128,7 @@ impl Graph {
                 }
             }
         }
-        if let Some(target) = target {
-            self.pick_event(s, Some(target));
-            self.lanes.reveal = Some(target);
-        }
+        target
     }
 
     fn band_panel(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>, i: usize) -> Option<String> {
@@ -98,7 +144,14 @@ impl Graph {
         });
         ui.label(short(&band.title, 100));
         if let Some(r) = &band.body
-            && edit_label(ui, panel.palette, &mut self.rename, &s[r.clone()])
+            && edit_label(
+                ui,
+                panel.palette,
+                &mut self.rename,
+                &s[r.clone()],
+                &mut self.native.rename_focus,
+                false,
+            )
         {
             if self.format == Format::Seqdiag
                 && band.kind == BandKind::Begin
@@ -138,7 +191,14 @@ impl Graph {
                 panel.line(ui, r.clone());
             }
         });
-        if panel.rename(ui, &mut self.rename, &n.name) {
+        if edit_label(
+            ui,
+            p,
+            &mut self.rename,
+            &n.name,
+            &mut self.native.rename_focus,
+            true,
+        ) {
             return self.participant_name(i, s);
         }
         if self.format != Format::Mermaid
@@ -149,6 +209,7 @@ impl Graph {
         }
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
+            self.send_control(ui, i, panel.view);
             if self.lanes.teams.is_empty() {
                 for (label, step) in [("Left", -1), ("Right", 1)] {
                     let other = i.checked_add_signed(step).filter(|&v| v < self.nodes.len());
@@ -180,12 +241,6 @@ impl Graph {
                     format!("note over {}: {}", n.id, self.message)
                 };
                 edit = Some(insert(s, self.end, &text));
-            }
-            if ui
-                .add(ButtonRole::Secondary.button("Cancel", p).compact())
-                .clicked()
-            {
-                self.pick_event(s, None);
             }
         });
         if let Some(draft) = self.team_controls(ui, panel, i) {
@@ -240,6 +295,20 @@ impl Graph {
                 _ => {}
             }
             panel.line(ui, e.range.clone());
+            if let Some(mate) = meta.mate {
+                let target = if mate > i { "Return" } else { "Call" };
+                if ui
+                    .add(
+                        ButtonRole::Secondary
+                            .button(format!("{target} #{}", mate + 1), panel.palette)
+                            .compact(),
+                    )
+                    .on_hover_text(&self.links[mate].label)
+                    .clicked()
+                {
+                    panel.view.focus = Some(Drag::Message(mate).key());
+                }
+            }
             if e.line.is_some() && e.activation.is_none() {
                 clip_ui::buttons::toggle(ui, &mut self.lanes.grouping, "Wrap")
                     .on_hover_text("Put a range of messages in a loop or alternative");
@@ -251,7 +320,14 @@ impl Graph {
         if let Some(draft) = self.endpoints(ui, s, i) {
             return Some(draft);
         }
-        if edit_label(ui, panel.palette, &mut self.rename, &e.label) {
+        if edit_label(
+            ui,
+            panel.palette,
+            &mut self.rename,
+            &e.label,
+            &mut self.native.rename_focus,
+            false,
+        ) {
             return self.label_message(s, i, &self.rename);
         }
         if let Some(draft) = self.message_options(ui, panel, i) {
@@ -271,8 +347,8 @@ impl Graph {
                 return Some(replace(s, r, ""));
             }
             ui.weak(match self.lanes.messages[i].kind {
-                Delivery::Return => "This return uses the call's return label.",
-                Delivery::Call => "The call and its return share one statement.",
+                Delivery::Return => "This edits the return label only. The endpoints and color also apply to the call.",
+                Delivery::Call => "Use Inside to add a message before the return. Press P to visit the return.",
                 _ => "This statement also controls other messages. Change its structure in Source.",
             });
             return None;
@@ -282,8 +358,7 @@ impl Graph {
 
     fn endpoints(&self, ui: &mut Ui, s: &str, i: usize) -> Option<String> {
         let e = &self.links[i];
-        let m = &self.lanes.messages[i];
-        if m.ends.is_none() || m.kind != Delivery::Plain || e.activation.is_some() {
+        if self.editable_ends_for_message(i).is_none() {
             ui.label(format!(
                 "{} → {}",
                 short(&self.nodes[e.from].name, 19),
@@ -383,7 +458,7 @@ impl Graph {
                 .on_hover_text("Use the message field to reply immediately after this message")
                 .clicked()
             {
-                edit = self.message_at(s, e.to, e.from, line.end, true);
+                edit = self.message_at(s, e.to, e.from, Position::After(i), true);
                 panel.view.focus = Some(Drag::Message(i + 1).key());
             }
             if ui
@@ -441,17 +516,29 @@ impl Graph {
     }
 }
 
-fn edit_label(ui: &mut Ui, p: &AppPalette, value: &mut String, current: &str) -> bool {
+fn edit_label(
+    ui: &mut Ui,
+    p: &AppPalette,
+    value: &mut String,
+    current: &str,
+    focus: &mut bool,
+    name: bool,
+) -> bool {
     ui.horizontal_wrapped(|ui| {
-        let response = ui.add(
-            egui::TextEdit::singleline(value)
-                .desired_width(174.)
-                .hint_text("Label")
-                .char_limit(200),
+        let enter = text_field(
+            ui,
+            value,
+            if name { "Display name" } else { "Label" },
+            focus,
+            174.,
+            if name { 80 } else { 200 },
         );
-        let valid = valid_text(value) && value != current;
-        action(ui, p, "Apply", valid)
-            || valid && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        let valid = (if name {
+            plain(value)
+        } else {
+            valid_text(value)
+        }) && value.trim() != current;
+        action(ui, p, if name { "Rename" } else { "Apply" }, valid) || valid && enter
     })
     .inner
 }
@@ -501,7 +588,14 @@ impl Graph {
             ui.strong("Participant group");
             panel.line(ui, sec.heading.span.clone());
         });
-        if panel.rename(ui, &mut self.rename, &team.name) {
+        if edit_label(
+            ui,
+            panel.palette,
+            &mut self.rename,
+            &team.name,
+            &mut self.native.rename_focus,
+            true,
+        ) {
             return Some(doc.set(s, team.section, "label", &self.rename));
         }
         if let Some(color) =

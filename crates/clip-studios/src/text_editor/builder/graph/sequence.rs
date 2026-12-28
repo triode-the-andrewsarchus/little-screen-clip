@@ -6,6 +6,9 @@ use canvas::View;
 use egui::{Color32, Pos2};
 
 mod edit;
+mod gestures;
+mod timing;
+use timing::Position;
 pub(super) mod notation;
 mod paint;
 mod panel;
@@ -57,6 +60,7 @@ enum Delivery {
 #[derive(Default)]
 struct Message {
     ends: Option<[Range<usize>; 2]>,
+    mate: Option<usize>,
     kind: Delivery,
     note: Option<Range<usize>>,
     asynchronous: bool,
@@ -75,7 +79,10 @@ pub(super) struct Lanes {
     bands: Vec<Band>,
     messages: Vec<Message>,
     activations: Vec<Activity>,
-    pub(super) drag: Option<Drag>,
+    drag: Option<Drag>,
+    handle: Option<(usize, usize)>,
+    insertion: Position,
+    return_text: String,
     actor: bool,
     actors: Vec<usize>,
     teams: Vec<Team>,
@@ -100,6 +107,12 @@ pub(super) enum Drag {
 }
 
 impl Lanes {
+    pub(super) fn cancel(&mut self) {
+        self.drag = None;
+        self.handle = None;
+        self.insertion = Position::End;
+    }
+
     fn band(&mut self, band: Band) {
         self.events.push(Event::Band(self.bands.len()));
         self.bands.push(band);
@@ -157,7 +170,8 @@ impl Graph {
     }
 
     fn pick_event(&mut self, s: &str, d: Option<Drag>) {
-        self.start = None;
+        self.selected_node = None;
+        self.board.cancel();
         self.selected = None;
         self.lanes.selected_band = None;
         self.lanes.selected_team = None;
@@ -167,7 +181,7 @@ impl Graph {
         self.note = None;
         match d {
             Some(Drag::Participant(i)) => {
-                self.start = Some(i);
+                self.selected_node = Some(i);
                 self.rename = self.nodes[i].name.clone();
                 self.board.selected = Some(Pick::from(i));
             }
@@ -238,7 +252,7 @@ impl Graph {
             self.lanes.reveal = Some(target);
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.lanes.drag = None;
+            self.lanes.cancel();
             self.pick_event(s, None);
         }
         ui.add_space(6.);
@@ -255,33 +269,65 @@ impl Graph {
             .auto_shrink([false, false])
             .show(ui, |ui| self.timeline(ui, s, p, v, height))
             .inner;
+        self.sequence_status(ui, v);
+        gesture.or(edit)
+    }
+
+    fn sequence_status(&self, ui: &mut Ui, v: &View) {
         if let Some(note) = &self.note {
             ui.colored_label(ui.visuals().warn_fg_color, note);
+        } else if !valid_text(&self.message)
+            || self.lanes.paired && !valid_text(&self.lanes.return_text)
+        {
+            ui.small("Use a single line without double quotes, semicolons, backslashes or %%.");
         } else if v.moving {
             ui.small("Drag a participant header to change column order · Turn off Order to send messages");
-        } else if let Some(i) = self.start {
+        } else if let Some(Port { node: i, .. }) = self.board.connect {
             ui.small(format!(
-                "From {} · Select a receiver or press Esc",
+                "From {} · Choose a receiver with the mouse or arrow keys and Enter · Esc cancels",
                 short(&self.nodes[i].name, 26)
             ));
+        } else if let Some(i) = self.selected {
+            if self.insertion_choices(i).is_empty() {
+                ui.small("Shared statement   ·   Use Source to edit its structure");
+            } else if self.lanes.messages[i].mate.is_some() {
+                ui.small("P to jump between call and return   ·   + to continue   ·   F2 to edit");
+            } else if self.links[i].activation.is_some() {
+                ui.small(
+                    "This message controls an activation   ·   + to continue   ·   F2 to edit",
+                );
+            } else {
+                ui.small("Drag an end circle to reconnect   ·   + to continue   ·   Drag a row to reorder");
+            }
         } else {
             ui.small(
-                "Drag between participants to send · Drag a message to reorder · Click to inspect",
+                "Drag headers to send   ·   Drag a row to reorder   ·   C to send   ·   F2 to edit",
             );
         }
-        gesture.or(edit)
     }
 
     fn composer(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, v: &mut View) -> Option<String> {
         let mut edit = None;
+        let compact = ui.available_width() < 650.;
         ui.horizontal_wrapped(|ui| {
-            field(ui, &mut self.name, "Participant", 150.);
-            if action(
+            if compact {
+                ui.spacing_mut().item_spacing.x = 4.;
+            }
+            let (label, width) = if compact {
+                ("Add", (ui.available_width() - 192.).clamp(88., 175.))
+            } else {
+                ("Add participant", 150.)
+            };
+            let enter = text_field(
                 ui,
-                p,
-                "Add participant",
-                plain(&self.name) && self.nodes.len() < 64,
-            ) {
+                &mut self.name,
+                "Participant",
+                &mut self.native.name_focus,
+                width,
+                80,
+            );
+            let valid = plain(&self.name) && self.nodes.len() < 64;
+            if action(ui, p, label, valid) || enter && valid {
                 let statement = self.statement(s);
                 let declaration = if self.lanes.actor {
                     statement.replacen("participant ", "actor ", 1)
@@ -302,89 +348,39 @@ impl Graph {
             {
                 self.pick_event(s, None);
             }
-            if let Some(delta) = View::scale_controls(ui, p) {
-                v.steps = if delta == 0 {
-                    0
-                } else {
-                    (v.steps + delta).clamp(-3, 5)
-                };
+            if !compact {
+                self.timeline_controls(ui, p, s, v);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            field(ui, &mut self.message, "Message", 208.);
-            if ui
-                .selectable_label(!self.reply && !self.lanes.paired, "Request")
-                .clicked()
-            {
-                self.reply = false;
-                self.lanes.paired = false;
-            }
-            if ui.selectable_label(self.reply, "Reply").clicked() {
-                self.reply = true;
-                self.lanes.paired = false;
-            }
-            if self.format == Format::Seqdiag
-                && ui
-                    .selectable_label(self.lanes.paired, "Call + return")
-                    .on_hover_text("Send a call and add a linked return arrow")
-                    .clicked()
-            {
-                self.reply = false;
-                self.lanes.paired = true;
-            }
-            if !valid_text(&self.message) {
-                ui.small("Enter a message without syntax markers.");
-            }
-        });
+        ui.horizontal_wrapped(|ui| self.message_bar(ui, compact));
+        if compact {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                self.position_menu(ui, 102.);
+                self.timeline_controls(ui, p, s, v);
+            });
+        }
         edit
     }
 
-    fn lane_event(
-        &mut self,
-        s: &str,
-        v: &mut View,
-        response: &egui::Response,
-        hover: Option<Drag>,
-    ) -> Option<String> {
-        let dropped = response.drag_stopped_by(egui::PointerButton::Primary);
-        if !dropped && !response.clicked() {
-            return None;
-        }
-        let source = self.lanes.drag.take();
-        self.note = None;
-        if let Some(Drag::Participant(to)) = hover {
-            let from = if dropped {
-                match source {
-                    Some(Drag::Participant(i)) => Some(i),
-                    _ => None,
-                }
-            } else if v.moving {
-                None
+    fn timeline_controls(&mut self, ui: &mut Ui, p: &AppPalette, s: &str, v: &mut View) {
+        if let Some(delta) = View::scale_controls(ui, p) {
+            v.steps = if delta == 0 {
+                0
             } else {
-                self.start
+                (v.steps + delta).clamp(-3, 5)
             };
-            if let Some(i) = from {
-                if v.moving {
-                    return self.move_header(s, v, i, to);
-                }
-                let draft = self.message_at(s, i, to, self.end, self.reply);
-                if draft.is_some() {
-                    v.focus = Some(Drag::Message(self.links.len()).key());
-                }
-                return draft;
-            }
         }
-        if !dropped {
-            self.pick_event(s, hover);
-            return None;
-        }
-        if let (Some(Drag::Message(i)), Some(Drag::Message(j))) = (source, hover)
-            && i != j
+        if ui
+            .selectable_label(self.board.selected.is_none(), "Outline")
+            .on_hover_text("Find a participant, message or note")
+            .clicked()
         {
-            return self.move_message(s, v, i, j);
+            self.lanes.cancel();
+            self.pick_event(s, None);
         }
-        None
     }
+
     fn move_header(&mut self, s: &str, v: &mut View, i: usize, j: usize) -> Option<String> {
         if i == j {
             return None;

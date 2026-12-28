@@ -10,7 +10,7 @@ impl Graph {
     pub(in crate::text_editor::builder) fn cancel(&mut self) {
         self.board.cancel();
         self.native.cancel();
-        self.lanes.drag = None;
+        self.lanes.cancel();
         if let Some(scene) = &mut self.scene {
             scene.input.cancel();
         }

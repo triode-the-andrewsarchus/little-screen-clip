@@ -70,7 +70,6 @@ pub(super) struct Graph {
     filter: String,
     message: String,
     reply: bool,
-    start: Option<usize>,
     selected: Option<usize>,
     rename: String,
 }
@@ -101,7 +100,6 @@ impl Graph {
             filter: String::new(),
             message: if sequence { "Message" } else { "" }.into(),
             reply: false,
-            start: None,
             selected: None,
             rename: String::new(),
         }

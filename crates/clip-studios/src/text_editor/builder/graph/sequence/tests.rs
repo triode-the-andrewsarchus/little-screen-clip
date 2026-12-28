@@ -119,7 +119,7 @@ fn changing_a_return_endpoint_preserves_reverse_spelling_and_quoted_options() {
         draft,
         REQUEST.replace("service <-- cache", "browser <-- cache")
     );
-    let note = g.message_at(REQUEST, 1, 0, g.end, true).unwrap();
+    let note = g.message_at(REQUEST, 1, 0, Position::End, true).unwrap();
     assert!(note.ends_with("  browser <-- service [label = \"Message\"];\n}\n"));
     let wrapped = g
         .wrap_messages(REQUEST, "loop", 1, 2, "Cache miss")
@@ -188,7 +188,8 @@ fn group_removal_preserves_member_options_and_the_surrounding_source() {
 fn pair_creation_provides_two_editable_labels() {
     let mut g = Graph::parse(Format::Seqdiag, REQUEST).unwrap();
     g.lanes.paired = true;
-    let draft = g.message_at(REQUEST, 0, 1, g.end, false).unwrap();
+    g.lanes.return_text = "Result".into();
+    let draft = g.message_at(REQUEST, 0, 1, Position::End, false).unwrap();
     let g = Graph::parse(Format::Seqdiag, &draft).unwrap();
     assert_eq!(g.links.len(), 6);
     assert_eq!(
@@ -201,4 +202,136 @@ fn pair_creation_provides_two_editable_labels() {
         draft.replace("return = \"Result\"", "return = \"HTML\"")
     );
     render(Format::Seqdiag, &edit);
+}
+
+#[test]
+fn header_selection_is_read_only_until_explicitly_armed() {
+    use egui::Key;
+    let mut g = Graph::parse(Format::Seqdiag, REQUEST).unwrap();
+    let mut v = View::default();
+    for i in [0, 2, 1] {
+        g.pick_event(REQUEST, Some(Drag::Participant(i)));
+        assert!(g.board.connect.is_none());
+        assert_eq!(g.selected_node, Some(i));
+    }
+    g.lane_key(REQUEST, &mut v, Key::C);
+    g.lane_key(REQUEST, &mut v, Key::ArrowRight);
+    assert_eq!(g.board.connect, Some(1.into()));
+    assert_eq!(g.selected_node, Some(2));
+    let next = g.lane_key(REQUEST, &mut v, Key::Enter).unwrap();
+    assert_eq!(
+        next,
+        REQUEST.replace("\n}\n", "\n  service -> cache [label = \"Message\"];\n}\n")
+    );
+    assert_eq!(v.focus, Some(Drag::Message(4).key()));
+    assert!(g.board.connect.is_none());
+    g.lane_key(REQUEST, &mut v, Key::C);
+    g.cancel();
+    assert!(g.lane_key(REQUEST, &mut v, Key::Enter).is_none());
+    assert!(g.native.rename_focus);
+    render(Format::Seqdiag, &next);
+}
+
+#[test]
+fn matching_pair_shortcuts_navigate_nested_calls_and_preserve_the_selected_slot() {
+    use egui::Key;
+    let mut g = Graph::parse(Format::Seqdiag, NESTED).unwrap();
+    let mut v = View::default();
+    g.pick_event(NESTED, Some(Drag::Message(0)));
+    g.lane_key(NESTED, &mut v, Key::P);
+    assert_eq!(g.selected, Some(3));
+    g.lane_key(NESTED, &mut v, Key::ArrowUp);
+    assert_eq!(g.selected, Some(2));
+    g.lane_key(NESTED, &mut v, Key::P);
+    assert_eq!(g.selected, Some(1));
+    g.lane_key(NESTED, &mut v, Key::Insert);
+    assert_eq!(g.board.connect, Some(2.into()));
+    assert_eq!(g.lanes.insertion, Position::Inside(2));
+    g.lane_key(NESTED, &mut v, Key::ArrowLeft);
+    let edit = g.lane_key(NESTED, &mut v, Key::Enter).unwrap();
+    assert_eq!(v.focus, Some(Drag::Message(2).key()));
+    assert_eq!(
+        edit,
+        NESTED.replace(
+            "return=\"Hit\"];",
+            "return=\"Hit\"] {\n      cache -> api [label = \"Message\"];\n    }"
+        )
+    );
+    let next = Graph::parse(Format::Seqdiag, &edit).unwrap();
+    assert_eq!(next.lanes.messages[1].mate, Some(3));
+    assert_eq!(next.lanes.messages[0].mate, Some(4));
+    render(Format::Seqdiag, &edit);
+}
+
+#[test]
+fn insertion_around_outer_call_treats_nested_rows_as_one_scope() {
+    let s = NESTED.replace('\n', "\r\n");
+    let mut g = Graph::parse(Format::Seqdiag, &s).unwrap();
+    g.lanes.paired = true;
+    g.message = "Sync".into();
+    g.lanes.return_text = "Saved".into();
+    assert_eq!(g.insertion_choices(0), g.insertion_choices(3));
+    for (index, place) in [
+        (0, Position::Before(0)),
+        (3, Position::Inside(3)),
+        (4, Position::After(3)),
+    ] {
+        let edit = g.message_at(&s, 1, 2, place, false).unwrap();
+        let parsed = Graph::parse(Format::Seqdiag, &edit).unwrap();
+        let p = &parsed.links[index];
+        assert_eq!(p.label, "Sync");
+        assert_eq!(parsed.links[index + 1].label, "Saved");
+        assert_eq!(parsed.lanes.messages[index].mate, Some(index + 1));
+        assert_eq!(
+            replace(&edit, parsed.pair_range(&edit, index).unwrap(), ""),
+            s
+        );
+        render(Format::Seqdiag, &edit);
+    }
+    assert!(g.pair_range(&s, 0).is_none());
+    assert!(g.redirect_message(&s, 0, 1, 2).is_none());
+}
+
+#[test]
+fn pair_reconnect_changes_both_arrows_by_replacing_one_endpoint() {
+    let mut g = Graph::parse(Format::Seqdiag, NESTED).unwrap();
+    g.lanes.handle = Some((1, 1));
+    assert_eq!(g.preview_ends(1, Some(0)), [1, 0]);
+    assert_eq!(g.preview_ends(2, Some(0)), [0, 1]);
+    assert_eq!(g.preview_ends(1, None), [1, 2]);
+    let expected = NESTED.replace("api => cache", "api => client");
+    assert_eq!(g.redirect_message(NESTED, 1, 1, 0).unwrap(), expected);
+    assert_eq!(g.redirect_message(NESTED, 2, 0, 0).unwrap(), expected);
+    assert!(g.redirect_message(NESTED, 2, 0, 2).is_none());
+    render(Format::Seqdiag, &expected);
+}
+
+#[test]
+fn aliases_comments_and_chained_pairs_do_not_lose_source_on_graphical_edits() {
+    let s = r#"seqdiag { "a" [label="One"]; a => b => c [label="Together"]; b => a /* keep */ [return="OK"]; }"#;
+    let g = Graph::parse(Format::Seqdiag, s).unwrap();
+    assert_eq!(g.nodes.len(), 3);
+    assert_eq!(g.nodes[0].name, "One");
+    assert_eq!(g.lanes.messages[0].mate, Some(3));
+    assert_eq!(g.lanes.messages[1].mate, Some(2));
+    assert!(g.insertion_choices(0).is_empty());
+    assert!(g.pair_range(s, 4).is_none());
+    let next = g.label_message(s, 5, "Approved").unwrap();
+    assert_eq!(next, s.replace("OK", "Approved"));
+    render(Format::Seqdiag, &next);
+}
+
+#[test]
+fn inserting_between_messages_preserves_the_indentation_and_final_newline_policy() {
+    let s = "sequenceDiagram\r\n  A->>B: First\r\n  B-->>A: Last";
+    let g = Graph::parse(Format::Mermaid, s).unwrap();
+    let a = g.message_at(s, 1, 1, Position::After(0), false).unwrap();
+    let b = g.message_at(s, 1, 1, Position::Before(1), false).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(a, s.replace("  B-->>A", "  B->>B: Message\r\n  B-->>A"));
+    let after = g.message_at(s, 0, 1, Position::After(1), false).unwrap();
+    assert_eq!(after, format!("{s}\r\n  A->>B: Message"));
+    render(Format::Mermaid, &a);
+    let g = Graph::parse(Format::Mermaid, MERMAID).unwrap();
+    assert!(g.editable_ends_for_message(0).is_none());
 }

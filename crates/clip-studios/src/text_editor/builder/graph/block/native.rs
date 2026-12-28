@@ -14,7 +14,7 @@ fn encoded(key: &str) -> Option<String> {
     Some(result)
 }
 
-pub(super) fn literal(token: &str) -> String {
+pub(in crate::text_editor::builder::graph) fn literal(token: &str) -> String {
     let text = value(token, 0..token.len());
     match token.as_bytes().first() {
         Some(b'"') => text.replace("\\\"", "\""),

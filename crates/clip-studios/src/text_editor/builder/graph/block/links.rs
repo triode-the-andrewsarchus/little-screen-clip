@@ -7,7 +7,7 @@ type Edit<T = String> = Result<T, &'static str>;
 
 /// A structural rewrite must not move a comment from one segment to another.
 /// Gaps between tokens can include delimiters but no comment introducers.
-fn clean(e: &Entry, s: &str) -> bool {
+pub(in crate::text_editor::builder::graph) fn clean(e: &Entry, s: &str) -> bool {
     let mut cursor = e.span.start;
     e.terms.iter().chain(&e.options).all(|term| {
         let gap = &s[cursor..term.start];

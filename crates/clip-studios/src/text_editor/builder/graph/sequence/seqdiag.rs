@@ -147,11 +147,19 @@ impl Index<'_> {
     }
 
     fn participant(&mut self, r: Range<usize>) -> Result<usize, String> {
-        let i = self.graph.index(&self.s[r.clone()]);
+        let raw = &self.s[r.clone()];
+        let key = block::literal(raw);
+        let i = self
+            .graph
+            .nodes
+            .iter()
+            .position(|node| node.key == key)
+            .unwrap_or_else(|| self.graph.index(raw));
+        self.graph.nodes[i].key = key;
         self.graph.enforce_limits()?;
         let node = &mut self.graph.nodes[i];
         if node.span.is_none() {
-            node.name = value(self.s, r).into();
+            node.name.clone_from(&node.key);
         }
         Ok(i)
     }
@@ -201,11 +209,14 @@ impl Index<'_> {
                 to,
                 scoped: section.is_some(),
             };
+            let call = (token == "=>").then_some(self.graph.links.len());
             if !token.starts_with('<') {
                 self.send(arrow.build(self.s, false));
             }
             if token.starts_with('<') || token == "=>" {
-                pending.push(arrow.build(self.s, true));
+                let mut reply = arrow.build(self.s, true);
+                reply.1.mate = call;
+                pending.push(reply);
             }
             if self.graph.links.len() + pending.len() > 256 {
                 return Err("Design view fits 256 messages.".into());
@@ -224,6 +235,9 @@ impl Index<'_> {
     fn send(&mut self, (edge, message, active): Sent) {
         let lanes = &mut self.graph.lanes;
         let row = lanes.events.len();
+        if let Some(call) = message.mate {
+            lanes.messages[call].mate = Some(lanes.messages.len());
+        }
         if active {
             let back = message.kind == Delivery::Return
                 || edge
@@ -250,6 +264,12 @@ struct ArrowPart<'a> {
 }
 
 impl ArrowPart<'_> {
+    fn activates(&self, s: &str, paired: bool) -> bool {
+        (self.from != self.to || paired)
+            && !flag(s, self.entry, "failed")
+            && !flag(s, self.entry, "noactivate")
+    }
+
     fn build(&self, s: &str, reverse: bool) -> Sent {
         let e = self.entry;
         let op = e.terms[self.pos].clone();
@@ -286,18 +306,19 @@ impl ArrowPart<'_> {
             label,
             span,
             operator: Some(op),
-            line: (kind == Delivery::Plain).then(|| e.removable(s)),
+            line: (kind == Delivery::Plain && block::clean(e, s)).then(|| e.removable(s)),
             ..Default::default()
         };
         let message = Message {
             ends: (!grouped).then_some(ends),
+            mate: None,
             kind,
             asynchronous: token.contains(">>") || token.contains("<<"),
             note: (!returning)
                 .then(|| e.option(s, "note").or_else(|| e.option(s, "rightnote")))
                 .flatten(),
         };
-        let active = (from != to || paired) && !flag(s, e, "failed") && !flag(s, e, "noactivate");
+        let active = self.activates(s, paired);
         (edge, message, active)
     }
 }

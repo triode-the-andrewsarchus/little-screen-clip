@@ -143,33 +143,6 @@ impl Graph {
         insert(s, self.end, &format!("  {} [color=\"{color}\"];", n.id))
     }
 
-    pub(super) fn message_at(
-        &self,
-        s: &str,
-        from: usize,
-        to: usize,
-        at: usize,
-        reply: bool,
-    ) -> Option<String> {
-        if !valid_text(&self.message) || self.links.len() >= 256 {
-            return None;
-        }
-        let (a, b) = (&self.nodes[from].id, &self.nodes[to].id);
-        let label = self.message.trim();
-        let text = match self.format {
-            Format::Seqdiag if self.lanes.paired && !reply => {
-                format!("  {a} => {b} [label = \"{label}\", return = \"Result\"];")
-            }
-            Format::Seqdiag if reply => format!("  {b} <-- {a} [label = \"{label}\"];"),
-            Format::Mermaid if reply => format!("    {a}-->>{b}: {label}"),
-            Format::Plantuml if reply => format!("{a} --> {b}: {label}"),
-            _ => self.relation(a, b),
-        };
-        Some(insert(s, at, &text))
-    }
-}
-
-impl Graph {
     pub(super) fn label_message(&self, s: &str, i: usize, label: &str) -> Option<String> {
         let e = &self.links[i];
         if self.format == Format::Seqdiag {
@@ -187,6 +160,13 @@ impl Graph {
         Some(replace(s, r.end..r.end, &format!(": {label}")))
     }
 
+    pub(super) fn editable_ends_for_message(&self, i: usize) -> Option<&[Range<usize>; 2]> {
+        if self.links[i].activation.is_some() {
+            return None;
+        }
+        self.lanes.messages[i].ends.as_ref()
+    }
+
     pub(super) fn redirect_message(
         &self,
         s: &str,
@@ -194,10 +174,9 @@ impl Graph {
         slot: usize,
         node: usize,
     ) -> Option<String> {
-        let m = &self.lanes.messages[i];
-        let ends = m.ends.as_ref()?;
+        let ends = self.editable_ends_for_message(i)?;
         let e = &self.links[i];
-        if m.kind != Delivery::Plain || e.activation.is_some() {
+        if [e.from, e.to][slot] == node {
             return None;
         }
         Some(replace(s, ends[slot].clone(), &self.nodes[node].id))
@@ -325,6 +304,6 @@ impl Graph {
             .entries
             .iter()
             .find(|entry| entry.span == e.range)?;
-        Some(statement.removable(s))
+        block::clean(statement, s).then(|| statement.removable(s))
     }
 }

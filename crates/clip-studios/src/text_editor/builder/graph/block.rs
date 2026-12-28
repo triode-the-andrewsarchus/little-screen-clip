@@ -10,7 +10,8 @@ mod inspector;
 mod links;
 mod native;
 mod tools;
-pub(super) use native::target;
+pub(super) use links::clean;
+pub(super) use native::{literal, target};
 mod panel;
 #[cfg(test)]
 mod tests;

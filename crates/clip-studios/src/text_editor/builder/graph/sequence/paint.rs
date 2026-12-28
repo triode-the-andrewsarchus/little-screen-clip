@@ -4,6 +4,7 @@ use super::*;
 use crate::text_editor::builder::drawing::drag_arrow;
 use clip_ui::{ui_appearance::WorkbenchColors, ui_ext::trace_ink};
 use egui::Painter;
+mod handles;
 
 struct Row {
     hit: Drag,
@@ -53,7 +54,10 @@ impl Grid {
             .min((ui.available_width() - 32.) / (184. * n as f32))
             .clamp(0.83, 1.);
         let scale = (fit * zoom).max(0.66);
-        let width = (184. * scale * n as f32 + 32.).max(ui.available_width());
+        // Keep all three common lifelines visible even beside a narrow
+        // inspector. Further columns scroll with headers and rows together.
+        let natural = ((ui.available_width() - 32.) / n as f32).clamp(96., 184. * fit);
+        let width = (natural * zoom * n as f32 + 32.).max(ui.available_width());
         let step = (width - 32.) / n as f32;
         let (rect, response) = ui.allocate_exact_size(
             vec2(width, ((y + 16.) * scale).max(height - 1.)),
@@ -125,7 +129,32 @@ impl Grid {
         )
     }
 
-    fn reveal(&self, ui: &mut Ui, target: Drag) {
+    fn arrow_path(&self, [a, b]: [Pos2; 2], handles: bool) -> (Vec<Pos2>, Pos2, f32) {
+        let (mut points, center, width) = if a.x == b.x {
+            let sign = if self.rect.right() - a.x < 86. * self.scale {
+                -1.
+            } else {
+                1.
+            };
+            let turn = vec2(sign * 48. * self.scale, 0.);
+            (vec![a, a + turn, b + turn, b], a, self.step - 8.)
+        } else {
+            (
+                vec![a, b],
+                a.lerp(b, 0.5),
+                (a.x - b.x).abs() - 14. * self.scale,
+            )
+        };
+        if handles {
+            // Terminate the shaft on the grip rim so the arrowhead remains visible.
+            let last = points.len() - 1;
+            points[0] = a + (points[1] - a).normalized() * 7.;
+            points[last] = b + (points[last - 1] - b).normalized() * 7.;
+        }
+        (points, center, width)
+    }
+
+    fn reveal(&self, ui: &mut Ui, target: Drag, graph: &Graph) {
         let rect = match target {
             Drag::Team(i) => self.groups[i],
             Drag::Participant(i) => self.header(i),
@@ -137,6 +166,16 @@ impl Grid {
                 r.min.y -= self.top - ui.clip_rect().top();
                 r.min.x = ui.clip_rect().left();
                 r.max.x = ui.clip_rect().right();
+                if let Drag::Message(i) = target {
+                    let e = &graph.links[i];
+                    let (x, y) = (self.xs[e.from], self.xs[e.to]);
+                    r.min.x = x.min(y) - 44.;
+                    r.max.x = x.max(y) + 44.;
+                    if r.width() > ui.clip_rect().width() {
+                        r.min.x = x - 64.;
+                        r.max.x = x + 64.;
+                    }
+                }
                 r
             }
         };
@@ -150,6 +189,7 @@ struct Stage<'a> {
     graph: &'a Graph,
     s: &'a str,
     hover: Option<Drag>,
+    column: Option<usize>,
     colors: WorkbenchColors,
 }
 impl Graph {
@@ -164,44 +204,46 @@ impl Graph {
         let zoom = 1.13_f32.powi(v.steps as i32);
         let (grid, response) = Grid::allocate(ui, &self.lanes, zoom, height);
         if let Some(target) = self.lanes.reveal.take() {
-            grid.reveal(ui, target);
+            grid.reveal(ui, target, self);
         }
         let pointer =
             clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pointer
             .filter(|pt| ui.clip_rect().contains(*pt))
             .and_then(|pt| grid.pick(pt));
-        if let Some(pt) = drawing::press(ui, &response) {
-            self.lanes.drag = grid.pick(pt);
-        }
+        let control = pointer.and_then(|pt| grid.controls(self, ui.clip_rect(), pt));
         if response.dragged() {
             drawing::scroll_edges(ui, &response);
         }
-        if hover.is_some() {
+        if hover.is_some() || self.lanes.handle.is_some() {
             ui.ctx().set_cursor_icon(if response.dragged() {
                 egui::CursorIcon::Grabbing
+            } else if control.is_some() || self.board.connect.is_some() {
+                egui::CursorIcon::PointingHand
             } else {
                 egui::CursorIcon::Grab
             });
         }
-        let edit = self.lane_event(s, v, &response, hover);
+        let edit = self.interact_timeline(ui, s, v, &grid, &response, hover);
         let stage = Stage {
             paint: ui.painter_at(grid.rect),
             grid: &grid,
             graph: self,
             s,
             hover,
+            column: pointer
+                .filter(|p| ui.clip_rect().contains(*p))
+                .and_then(|p| grid.column(p)),
             colors: WorkbenchColors::from_palette(p),
         };
         stage.draw();
         if let Some(pt) = pointer
-            && response.dragged()
+            && (response.dragged() || self.board.connect.is_some())
         {
             stage.feedback(pt, v.moving);
-        }
-        if let Some(target) = hover
-            && !response.dragged()
-        {
+        } else if let Some(control) = control {
+            response.on_hover_text(control.hint(self));
+        } else if let Some(target) = hover {
             stage.tip(&response, target, v.moving);
         }
         edit
@@ -234,6 +276,8 @@ impl Stage<'_> {
                 _ => {}
             }
         }
+        self.row_controls();
+        self.timing_marker();
         self.headers();
     }
     fn activation(&self, a: &Activity) {
@@ -283,12 +327,15 @@ impl Stage<'_> {
             if !visible.intersects(r) {
                 continue;
             }
-            let selected = self.graph.start == Some(i) || self.hover == Some(Drag::Participant(i));
+            let origin = self.graph.board.connect.is_some_and(|p| p.node == i);
+            let selected = self.graph.selected_node == Some(i)
+                || self.hover == Some(Drag::Participant(i))
+                || origin;
             let bg = Color32::from_hex(Properties::text(self.s, &node.effective().fill))
                 .unwrap_or(c.raised);
             let fg = trace_ink(bg, c.text_primary);
             let stroke = if selected {
-                Stroke::new(2., c.accent)
+                Stroke::new(if origin { 3. } else { 2. }, trace_ink(bg, c.accent))
             } else {
                 Stroke::new(1., c.border)
             };
@@ -307,7 +354,7 @@ impl Stage<'_> {
     fn text(&self, r: Rect, text: &str, size: f32, ink: Color32) {
         let mut job = egui::text::LayoutJob::simple_singleline(
             short(text, 140),
-            FontId::proportional(size * self.grid.scale),
+            FontId::proportional((size * self.grid.scale).max(12.)),
             ink,
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 12.).max(16.));
@@ -360,6 +407,18 @@ impl Stage<'_> {
                 || self.graph.lanes.grouping && (start..=self.graph.lanes.through).contains(&i)
         });
         let r = row.rect;
+        let paired = meta.mate.is_some() && meta.mate == self.graph.selected;
+        if paired {
+            let marker = Rect::from_center_size(pos2(r.left() + 16., r.center().y), vec2(23., 22.));
+            self.paint
+                .rect_filled(marker, 5., c.accent.gamma_multiply(0.26));
+            self.paint.rect_stroke(
+                r.shrink(1.),
+                4.,
+                Stroke::new(1.5, c.accent.gamma_multiply(0.65)),
+                StrokeKind::Inside,
+            );
+        }
         if self.hover == Some(row.hit) || selected {
             self.paint.rect_filled(
                 r.shrink(1.),
@@ -369,27 +428,23 @@ impl Stage<'_> {
         }
         let ink = Color32::from_hex(Properties::text(self.s, &e.props.stroke))
             .map_or(c.accent, |ink| trace_ink(c.recessed, ink));
-        let a = pos2(g.xs[e.from], r.top() + 34. * k);
-        let b = pos2(g.xs[e.to], a.y);
-        let (points, center, width) = if a == b {
-            let turn = vec2(48., 0.) * k;
-            let back = a + vec2(0., 17.) * k;
-            (vec![a, a + turn, back + turn, back], a, g.step - 8.)
-        } else {
-            (vec![a, b], a.lerp(b, 0.5), (a.x - b.x).abs() - 14. * k)
-        };
+        let ends = g.grips(self.graph.preview_ends(i, self.column), r);
+        let handles =
+            self.graph.selected == Some(i) && self.graph.editable_ends_for_message(i).is_some();
+        let (points, center, width) = g.arrow_path(ends, handles);
         let stroke = Stroke::new(if selected { 2.8 } else { 1.8 }, ink);
         self.line(&points, e, meta, stroke);
-        let number = pos2(r.left() + 16., a.y - 9. * k);
+        let number = pos2(r.left() + 16., ends[0].y - 9. * k);
         self.paint.text(
             number,
             Align2::CENTER_CENTER,
             i + 1,
-            FontId::monospace(11. * k),
+            FontId::monospace((11. * k).max(10.5)),
             c.text_secondary,
         );
         let label = Rect::from_center_size(center - vec2(0., 14.) * k, vec2(width, 20. * k));
-        if !e.label.is_empty() {
+        let label = label.intersect(self.paint.clip_rect().shrink2(vec2(30., 0.)));
+        if !e.label.is_empty() && label.width() >= 30. {
             self.paint
                 .rect_filled(label, 3., c.recessed.gamma_multiply(0.94));
             self.text(label, &e.label, 13.5, c.text_primary);
@@ -437,7 +492,12 @@ impl Stage<'_> {
     fn feedback(&self, pt: Pos2, moving: bool) {
         let g = self.grid;
         let stroke = Stroke::new(2., self.colors.accent);
-        match self.graph.lanes.drag {
+        if let Some(handle) = self.graph.lanes.handle {
+            self.rewire(handle.0);
+            return;
+        }
+        let armed = self.graph.board.connect.map(|p| Drag::Participant(p.node));
+        match self.graph.lanes.drag.or(armed) {
             Some(Drag::Participant(i)) if moving => {
                 let x = g.header(i).center().x;
                 let r = g.header(i).translate(vec2(pt.x - x, 0.));
@@ -446,8 +506,7 @@ impl Stage<'_> {
                 self.text(r, &self.graph.nodes[i].name, 14., self.colors.text_primary);
             }
             Some(Drag::Participant(i)) => {
-                let a = g.header(i).center();
-                drag_arrow(&self.paint, a, pt, stroke);
+                self.send_preview(i, pt, stroke);
             }
             Some(Drag::Message(_)) => {
                 self.paint.hline(g.rect.x_range(), pt.y, stroke);
@@ -455,6 +514,24 @@ impl Stage<'_> {
             _ => {}
         }
     }
+    fn send_preview(&self, i: usize, pt: Pos2, stroke: Stroke) {
+        let header = self.grid.header(i);
+        if let Some(Drag::Participant(j)) = self.hover
+            && j != i
+        {
+            let other = self.grid.header(j);
+            let y = header.bottom() + 8.;
+            let a = pos2(header.center().x, y);
+            let b = pos2(other.center().x, y);
+            self.paint.line_segment([header.center_bottom(), a], stroke);
+            self.paint.line_segment([other.center_bottom(), b], stroke);
+            drag_arrow(&self.paint, a, b, stroke);
+        } else if !header.contains(pt) && self.graph.lanes.drag.is_some() {
+            let start = header.intersects_ray_from_center((pt - header.center()).normalized());
+            drag_arrow(&self.paint, start, pt, stroke);
+        }
+    }
+
     fn tip(&self, response: &egui::Response, target: Drag, moving: bool) {
         let text = match target {
             Drag::Participant(i) => {
