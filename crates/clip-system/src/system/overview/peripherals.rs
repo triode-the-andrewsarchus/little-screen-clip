@@ -116,6 +116,50 @@ pub(super) fn pair(ui: &mut Ui, rect: Rect, c: WorkbenchColors, label: &str, val
     line(ui, data, value, 14.0, c.text_primary);
 }
 
+/// Paint plain readings in source order, leaving unused strips to the fallback.
+/// Only the visible prefix is formatted, including for lazily named devices.
+pub(super) fn pairs<'a, V: AsRef<str>>(
+    ui: &mut Ui,
+    rect: Rect,
+    c: WorkbenchColors,
+    readings: impl IntoIterator<Item = (&'a str, V), IntoIter: ExactSizeIterator>,
+) -> bool {
+    let mut readings = readings.into_iter();
+    let count = readings.len();
+    cells(ui, rect, c, count, |ui, cell, _| {
+        if let Some((label, value)) = readings.next() {
+            pair(ui, cell, c, label, value.as_ref());
+        }
+    });
+    count > 0
+}
+
+/// Keep long field values within the inspector, including on narrow windows.
+pub(super) fn wrapped<T>(ui: &mut Ui, selection: Option<T>, draw: impl FnOnce(&mut Ui, T)) -> bool {
+    let Some(view) = selection else { return false };
+    ui.scope(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        draw(ui, view);
+    });
+    true
+}
+
+/// Keep registration controls scoped to the selected object and inspector family.
+pub(super) fn registration_panel<T>(
+    ui: &mut Ui,
+    doc: &Document,
+    c: WorkbenchColors,
+    family: &'static str,
+    selection: Option<T>,
+    draw: impl FnOnce(&mut Ui, T),
+) -> bool {
+    let Some(page) = selection else { return false };
+    ui.push_id((family, &doc.path, &doc.identity), |ui| {
+        visual::panel(ui, c, |ui| draw(ui, page));
+    });
+    true
+}
+
 /// Draw a connection from the observed parent to a wrapped group of interfaces.
 pub(super) fn branch(
     ui: &mut Ui,
@@ -150,7 +194,7 @@ pub(super) fn cells(
     mut rect: Rect,
     c: WorkbenchColors,
     total: usize,
-    draw: impl Fn(&mut Ui, Rect, usize),
+    mut draw: impl FnMut(&mut Ui, Rect, usize),
 ) {
     if total == 0 {
         return;

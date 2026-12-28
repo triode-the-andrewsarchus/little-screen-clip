@@ -7,7 +7,7 @@ mod tests;
 
 use super::{
     Document, Fact, Focus, Outcome, Value,
-    peripherals::{cells, pair},
+    peripherals::{cells, pair, pairs, registration_panel},
     registrations, visual,
 };
 use crate::system::{
@@ -124,14 +124,17 @@ pub(super) fn inspector(
     c: WorkbenchColors,
     focus: &mut Focus,
 ) -> bool {
-    let Some(page) = page(doc) else { return false };
-    ui.push_id(("registrations", &doc.path, &doc.identity), |ui| {
-        visual::panel(ui, c, |ui| match page {
+    registration_panel(
+        ui,
+        doc,
+        c,
+        "registrations",
+        page(doc),
+        |ui, page| match page {
             Page::Directory(tree) => directories::show(ui, doc, tree, c, focus),
             Page::Children(fact) => directories::show_children(ui, doc, fact, c, focus),
             Page::Bindings(tree) => bindings::show(ui, doc, tree, c, focus),
             Page::Devices(tree) => devices::show(ui, doc, tree, c, focus),
-        });
-    });
-    true
+        },
+    )
 }

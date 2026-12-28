@@ -7,7 +7,7 @@ mod links;
 mod tests;
 use super::{
     Document, Fact, Focus, Outcome,
-    peripherals::{cells, leaf, pair},
+    peripherals::{leaf, pairs, wrapped},
     visual,
 };
 use crate::system::boot_firmware::{dmi_value, machine_identity};
@@ -57,25 +57,18 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
-    let Some(view) = view(doc) else { return false };
-    let readings = match view {
-        View::Machine => boot::machine_readings(doc),
-        View::Links(data) => data.readings(doc),
-        View::Kernel(fs) => kernel::readings(doc, fs),
-        View::Interfaces(ports) => boot::interface_readings(doc, ports),
-        View::Variables => vec![
+    let readings = match view(doc) {
+        Some(View::Machine) => boot::machine_readings(doc),
+        Some(View::Links(data)) => data.readings(doc),
+        Some(View::Kernel(fs)) => kernel::readings(doc, fs),
+        Some(View::Interfaces(ports)) => boot::interface_readings(doc, ports),
+        Some(View::Variables) => vec![
             ("Inspection", "Metadata only".into()),
             ("Variable payload", "Not requested".into()),
         ],
+        None => return false,
     };
-    if readings.is_empty() {
-        return false;
-    }
-    cells(ui, rect, c, readings.len(), |ui, cell, i| {
-        let (label, value) = &readings[i];
-        pair(ui, cell, c, label, value);
-    });
-    true
+    pairs(ui, rect, c, readings)
 }
 
 pub(super) fn inspector(
@@ -84,24 +77,19 @@ pub(super) fn inspector(
     c: WorkbenchColors,
     focus: &mut Focus,
 ) -> bool {
-    let Some(view) = view(doc) else { return false };
-    ui.scope(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        match view {
-            View::Machine => boot::machine(ui, doc, c, focus),
-            View::Links(data) => data.inspector(ui, doc, c, focus),
-            View::Kernel(fs) => kernel::inspector(ui, doc, c, focus, fs),
-            View::Interfaces(ports) => boot::interfaces(ui, doc, c, focus, ports),
-            View::Variables => visual::panel(ui, c, |ui| {
-                ui.strong(
-                    doc.reading("EFI variable interface state")
-                        .unwrap_or_default(),
-                );
-                ui.label("Only file metadata is inspected. Variable payloads stay unread.");
-            }),
-        }
-    });
-    true
+    wrapped(ui, view(doc), |ui, view| match view {
+        View::Machine => boot::machine(ui, doc, c, focus),
+        View::Links(data) => data.inspector(ui, doc, c, focus),
+        View::Kernel(fs) => kernel::inspector(ui, doc, c, focus, fs),
+        View::Interfaces(ports) => boot::interfaces(ui, doc, c, focus, ports),
+        View::Variables => visual::panel(ui, c, |ui| {
+            ui.strong(
+                doc.reading("EFI variable interface state")
+                    .unwrap_or_default(),
+            );
+            ui.label("Only file metadata is inspected. Variable payloads stay unread.");
+        }),
+    })
 }
 
 /// Keep long identifiers selectable through their original field, even when

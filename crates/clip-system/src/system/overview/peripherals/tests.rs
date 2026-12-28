@@ -2,6 +2,40 @@ use super::*;
 use crate::system::model::Fact;
 use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
 
+#[test]
+fn plain_strips_preserve_units_and_format_only_visible_values() {
+    let readings = [
+        ("Period · ns", "20000"),
+        ("Rate", "5.0 GT/s"),
+        ("Size", "1.5 GiB"),
+    ];
+    let strips = super::super::testing::strips([190., 330., 500.], |ui, rect, c, _| {
+        assert!(!pairs(ui, rect, c, std::iter::empty::<(&str, &str)>()));
+        let mut formatted = 0;
+        let values = readings.into_iter().inspect(|_| formatted += 1);
+        assert!(pairs(ui, rect, c, values));
+        assert_eq!(
+            formatted,
+            ((rect.width() / 125.) as usize).min(readings.len())
+        );
+    });
+    for strip in strips {
+        let expected: &[&str] = match strip.rect.width() as usize {
+            190 => &["+2", "Period · ns", "20000"],
+            330 => &["+1", "Period · ns", "20000", "Rate", "5.0 GT/s"],
+            _ => &[
+                "Period · ns",
+                "20000",
+                "Rate",
+                "5.0 GT/s",
+                "Size",
+                "1.5 GiB",
+            ],
+        };
+        assert_eq!(strip.labels, expected);
+    }
+}
+
 pub(in crate::system::overview) fn snapshot(
     heading: &str,
     name: &str,

@@ -73,16 +73,6 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, tree: &Topology, c:
     if let Some(controller) = parent(doc, tree) {
         fields.push(("Parent", &controller.label, ""));
     }
-    if fields.is_empty() {
-        line(
-            ui,
-            rect,
-            "Registration metadata unavailable",
-            13.0,
-            c.text_secondary,
-        );
-        return;
-    }
     let mut body = rect;
     if let Some(ratio) = duty(doc)
         && rect.height() > 35.0
@@ -96,9 +86,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, tree: &Topology, c:
             c,
         );
     }
-    cells(ui, body, c, fields.len(), |ui, cell, i| {
-        pair(ui, cell, c, fields[i].0, fields[i].1)
-    });
+    metadata(ui, body, c, fields, "Registration metadata unavailable");
 }
 
 pub(super) fn show(

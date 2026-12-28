@@ -6,7 +6,7 @@ mod tests;
 
 use super::{
     Document, Fact, Focus, Outcome,
-    peripherals::{cells, leaf, pair},
+    peripherals::{cells, leaf, pair, pairs, registration_panel},
     visual::{self, access_readings},
 };
 use crate::system::{buses::Topology, strip::line};
@@ -60,27 +60,35 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
 }
 
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
-    match page(doc) {
-        Some(Page::Pci(endpoint)) => endpoint.strip(ui, rect, c),
-        Some(Page::Pins(tree)) => pins::strip(ui, rect, doc, tree, c),
-        Some(Page::Vfio) => {
-            let fields = access_readings(doc);
-            if fields.is_empty() {
-                line(
-                    ui,
-                    rect,
-                    "Access metadata unavailable",
-                    13.0,
-                    c.text_secondary,
-                );
-            }
-            cells(ui, rect, c, fields.len(), |ui, cell, i| {
-                pair(ui, cell, c, fields[i].0, fields[i].1)
-            });
+    let Some(page) = page(doc) else { return false };
+    match page {
+        Page::Pci(endpoint) => endpoint.strip(ui, rect, c),
+        Page::Pins(tree) => pins::strip(ui, rect, doc, tree, c),
+        Page::Vfio => {
+            metadata(
+                ui,
+                rect,
+                c,
+                access_readings(doc),
+                "Access metadata unavailable",
+            );
         }
-        None => return false,
     }
     true
+}
+
+/// Strips display the inspector's label and reading without its filter action.
+fn metadata(
+    ui: &mut Ui,
+    rect: Rect,
+    c: WorkbenchColors,
+    readings: Vec<(&str, &str, &str)>,
+    empty: &str,
+) {
+    let fields = readings.into_iter().map(|(label, value, _)| (label, value));
+    if !pairs(ui, rect, c, fields) {
+        line(ui, rect, empty, 13.0, c.text_secondary);
+    }
 }
 
 pub(super) fn inspector(
@@ -89,15 +97,11 @@ pub(super) fn inspector(
     c: WorkbenchColors,
     focus: &mut Focus,
 ) -> bool {
-    let Some(page) = page(doc) else { return false };
-    ui.push_id(("expansion", &doc.path, &doc.identity), |ui| {
-        visual::panel(ui, c, |ui| match page {
-            Page::Pci(endpoint) => endpoint.show(ui, c, focus),
-            Page::Pins(tree) => pins::show(ui, doc, tree, c, focus),
-            Page::Vfio => vfio(ui, doc, c, focus),
-        });
-    });
-    true
+    registration_panel(ui, doc, c, "expansion", page(doc), |ui, page| match page {
+        Page::Pci(endpoint) => endpoint.show(ui, c, focus),
+        Page::Pins(tree) => pins::show(ui, doc, tree, c, focus),
+        Page::Vfio => vfio(ui, doc, c, focus),
+    })
 }
 
 fn access(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {

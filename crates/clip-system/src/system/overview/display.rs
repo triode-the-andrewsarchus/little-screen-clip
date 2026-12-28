@@ -5,7 +5,7 @@ mod monitor;
 mod tests;
 use super::{
     Document, Fact, Focus, Outcome,
-    peripherals::{cells, device_scope, leaf, pair},
+    peripherals::{cells, device_scope, leaf, pair, pairs},
     visual,
 };
 use crate::system::{
@@ -325,10 +325,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
     if let Some(port) = view.selected() {
         port.strip(ui, rect, c);
     } else if matches!(view.access, Access::Render | Access::Legacy) {
-        let fields = view.access_fields();
-        cells(ui, rect, c, fields.len(), |ui, cell, i| {
-            pair(ui, cell, c, fields[i].0, fields[i].1)
-        });
+        return pairs(ui, rect, c, view.access_fields());
     } else if view.ports.is_empty() {
         pair(
             ui,

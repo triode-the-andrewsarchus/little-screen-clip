@@ -12,6 +12,13 @@ const STATE: [&str; 4] = [
     "Module taint",
 ];
 
+fn state(doc: &Document) -> Vec<(&'static str, &str, &'static str)> {
+    STATE
+        .into_iter()
+        .filter_map(|key| Some((key, doc.reading(key)?, key)))
+        .collect()
+}
+
 fn devices(tree: &Topology) -> impl Iterator<Item = &Node> {
     tree.nodes
         .iter()
@@ -56,20 +63,16 @@ pub(super) fn preview(
     c: WorkbenchColors,
 ) {
     if tree.heading == MODULE {
-        let fields: Vec<_> = STATE
-            .iter()
-            .filter_map(|key| Some((*key, doc.reading(key)?)))
-            .collect();
-        if !fields.is_empty() {
-            cells(ui, rect, c, fields.len(), |ui, cell, i| {
-                let (label, value) = fields[i];
-                pair(ui, cell, c, label, value);
-            });
+        let fields = state(doc).into_iter().map(|(key, value, _)| (key, value));
+        if pairs(ui, rect, c, fields) {
             return;
         }
     }
     let nodes: Vec<_> = devices(tree).collect();
-    if nodes.is_empty() {
+    let bound = nodes
+        .into_iter()
+        .map(|node| ("Bound device", name(&node.path)));
+    if !pairs(ui, rect, c, bound) {
         line(
             ui,
             rect,
@@ -77,10 +80,6 @@ pub(super) fn preview(
             13.0,
             c.text_secondary,
         );
-    } else {
-        cells(ui, rect, c, nodes.len(), |ui, cell, i| {
-            pair(ui, cell, c, "Bound device", &name(&nodes[i].path));
-        });
     }
 }
 
@@ -100,11 +99,7 @@ pub(super) fn show(
                 focus.query = "Module presence".into();
             }
         });
-        let fields: Vec<_> = STATE
-            .iter()
-            .filter_map(|key| Some((*key, doc.reading(key)?, *key)))
-            .collect();
-        visual::metrics(ui, c, focus, &fields);
+        visual::metrics(ui, c, focus, &state(doc));
     } else {
         ui.heading(format!("Driver name · {}", name(&root.path)));
         ui.horizontal_wrapped(|ui| {

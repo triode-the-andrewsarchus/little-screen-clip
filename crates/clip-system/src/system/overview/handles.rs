@@ -1,7 +1,7 @@
 //! nsfs identities and protected process entries use the accepted metadata only.
 use super::{
     Document, Focus, PROCESS_TOPICS,
-    peripherals::{branch, cells, pair},
+    peripherals::{branch, pairs},
     visual,
 };
 use crate::system::buses::parse_number;
@@ -252,10 +252,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
             .into_iter()
             .map(|(key, value, _)| (key, value)),
     );
-    cells(ui, rect, c, fields.len(), |ui, cell, i| {
-        pair(ui, cell, c, fields[i].0, fields[i].1)
-    });
-    true
+    pairs(ui, rect, c, fields)
 }
 
 pub(super) fn inspector(
