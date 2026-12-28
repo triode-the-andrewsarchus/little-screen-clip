@@ -58,3 +58,12 @@ MIT and Apache license texts are retained in their own files.
 Rendered artifacts' native notices must be retained when exporting incorporated
 assets. The application adapter must preserve diagnostics and must not silently
 replace the drawing's fonts or discard embedded images.
+
+## Drawing tools
+
+The object snapping logic in `clip-studios` adapts
+[`snapping.rs` from excalidraw-rs](https://github.com/Venom-a/excalidraw-rs/blob/03993c0a6417d6acc8283c7c591d23998eb74511/src/snapping.rs).
+The editor uses the existing scene geometry, limits neighbor comparisons
+and paints guides during a gesture. The upstream desktop application
+and its assets are not bundled. The MIT notice is reproduced in
+`excalidraw-rs-LICENSE.txt` and in the `--diagram-licenses` output.

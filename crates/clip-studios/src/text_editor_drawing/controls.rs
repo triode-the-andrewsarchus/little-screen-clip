@@ -121,6 +121,18 @@ impl DrawingEditor {
                 self.camera.scale = 1.;
             }
             self.layer_controls(ui, palette);
+            if ui
+                .add(clip_ui::buttons::selection_button(
+                    None,
+                    "Snap",
+                    !self.snapping.disabled,
+                    palette,
+                ))
+                .on_hover_text("Align edges, centers and equal gaps (S). Hold Alt to move freely.")
+                .clicked()
+            {
+                self.snapping.disabled = !self.snapping.disabled;
+            }
             preview.status_button(ui, &mut self.notices);
         });
     }

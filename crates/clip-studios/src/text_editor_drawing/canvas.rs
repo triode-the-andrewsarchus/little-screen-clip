@@ -93,17 +93,17 @@ impl DrawingEditor {
                 self.camera.world(pointer, rect),
                 ui.input(|input| input.modifiers.shift),
             );
+            self.snapping
+                .begin(self.gesture.as_ref(), &model, &self.camera, rect);
         }
         if let Some(pointer) = pointer
             && let Some(gesture) = &mut self.gesture
         {
-            let free = self.free_arrow || ui.input(|i| i.modifiers.alt);
-            gesture.update(
-                &model,
-                self.camera.world(pointer, rect),
-                self.camera.scale,
-                free,
-            );
+            let alt = ui.input(|i| i.modifiers.alt);
+            let point =
+                self.snapping
+                    .align(self.camera.world(pointer, rect), self.camera.scale, alt);
+            gesture.update(&model, point, self.camera.scale, self.free_arrow || alt);
         }
         if ui.input(|input| input.pointer.primary_released())
             && let Some(gesture) = self.gesture.take()
@@ -173,6 +173,11 @@ impl DrawingEditor {
         }
     }
     fn tool_keys(&mut self, ui: &mut egui::Ui) {
+        if self.gesture.is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::S))
+        {
+            self.snapping.disabled = !self.snapping.disabled;
+        }
         for (key, tool, pan) in [
             (egui::Key::H, None, true),
             (egui::Key::V, None, false),
@@ -447,6 +452,9 @@ impl DrawingEditor {
                 }
             }
             _ => {}
+        }
+        if self.gesture.is_some() {
+            self.snapping.paint(painter, &self.camera, rect, palette);
         }
     }
 }

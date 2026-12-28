@@ -39,6 +39,22 @@ in local line coordinates and place the replacement relative to the
 canonical viewport. Keep the normal geometry replacement for unlabelled
 paths and for frame-clipped artwork.
 
+## Alignment and spacing
+
+The editor adapts the nearest-axis and equal-gap calculations from
+[excalidraw-rs](https://github.com/Venom-a/excalidraw-rs/blob/03993c0a6417d6acc8283c7c591d23998eb74511/src/snapping.rs).
+The MIT notice ships in `--diagram-licenses`. On pointer press it builds
+visible references in document coordinates, combining groups and excluding
+bound labels, paths and the moving selection. The reach is eight screen
+pixels. For spacing it sorts each axis once and checks at most the next
+32 objects per reference. Very dense rows can therefore miss spacing
+suggestions. All visible references still participate in edge alignment.
+
+The same adjusted pointer drives held artwork and the released edit.
+A press below the drag threshold, a cancelled gesture and Alt bypass
+the correction. Saving uses the ordinary editor transaction. The guide
+overlay and Snap preference never enter the file.
+
 ## Object order and duplication
 
 The list shows one row per root, in reverse drawing order. A drop moves
@@ -61,6 +77,8 @@ Run `cargo test -p little-clip-core --lib diagram::drawing` and
 and run these scripts with `--appearance light` and `--appearance dark`.
 Give each run a fresh `--output-dir`.
 
+- `scripts/diagram_guides_acceptance.py` checks spacing while a drag is
+  held, the saved card and label, Alt, the Snap shortcut, Escape and Undo.
 - `scripts/diagram_drawing_acceptance.py` checks shape creation, bound
   selection, bend insertion, detaching, parallel arrow creation, nudging,
   grouped duplication, ungrouping, dragging in the layer list, applying

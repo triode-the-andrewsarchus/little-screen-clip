@@ -23,6 +23,7 @@ mod path;
 mod resize;
 mod samples;
 mod selection;
+mod snapping;
 mod text;
 use crate::diagram_preview::Camera;
 use canvas::{Gesture, distance};
@@ -57,6 +58,7 @@ pub(crate) struct DrawingEditor {
     parse_error: Option<String>,
     edit_error: Option<String>,
     camera: Camera,
+    snapping: snapping::Snapping,
     tool: Option<Kind>,
     panning: bool,
     selected: Vec<String>,

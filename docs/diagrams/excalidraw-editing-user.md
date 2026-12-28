@@ -55,6 +55,21 @@ containers and wrapped labels. Some effects use a raster preview and
 disable corner resizing. Changes share the editor's **Undo** and **Redo**.
 **Save** writes the updated drawing.
 
+## Line up objects
+
+Try the [publishing board](../examples/diagrams/publishing.excalidraw).
+Drag **Review** between **Draft** and **Publish**. A dashed guide marks
+the shared edge and matching numbers show equal gaps in drawing units.
+Release to move the card and its label together. **Ctrl+Z** undoes the move.
+
+**Snap** is on when you open the editor. Near another shape, the moving
+selection aligns to its edges or center. Dragging the end of a line, a new
+shape or an unlocked corner also picks up alignment guides. Freehand marks,
+attached arrows and proportional image resizing keep their own behavior.
+Hold **Alt** during a drag for free placement. Click **Snap** or press
+**S** while the drawing has focus to toggle guides. **Escape** cancels a
+drag without moving the objects.
+
 ## Arrange a selection
 
 Press **V** and drag a box around two or more independent shapes or text

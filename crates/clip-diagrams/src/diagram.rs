@@ -60,6 +60,7 @@ pub fn run_worker_cli() -> bool {
             include_str!("../../little-clip-render/third_party/bpmnkit-MIT.txt"),
             include_str!("../../little-clip-render/third_party/wavedrom-notices.md"),
             include_str!("../../little-clip-render/third_party/excalidraw-notices.md"),
+            include_str!("../../little-clip-render/third_party/excalidraw-rs-LICENSE.txt"),
             include_str!(
                 "../../little-clip-render/third_party/excalidraw-render-LICENSE-BUNDLE.txt"
             ),
