@@ -406,26 +406,35 @@ def seq_plantuml(session, source):
     return source.replace(b"participant Browser", b"participant Browser #b2f2bb")
 
 
+def block_canvas(session, name="native"):
+    from diagram_schema_acceptance import rendered
+    rendered(session, name, ["Matrix", "Outline"], (217, 232, 251), minimum=2600)
+
+
 def lane(session, source):
-    session.click(480, 207)
-    drag(session, (571, 504), (344, 497))
-    session.observe("moved", ["Connections", "Empty"])
+    block_canvas(session)
+    session.click(336, 202)
+    drag(session, (577, 546), (340, 551))
+    session.observe("moved", ["Connections", "Author"])
     return source.replace(b"    review;\n", b"").replace(
         b"    publish;", b"    publish;\n    review;")
 
 
 def lane_order(session, source):
-    session.click(570, 292)
+    block_canvas(session)
+    session.click(575, 357)
     session.observe("editor", ["Earlier", "Members"])
     session.click(865, 308)
-    session.observe("first", ["Unsaved", "Author"])
+    session.observe("first", ["Line 6", "Author"])
     start = source.index(b"  lane author")
     second = source.index(b"  lane editor")
     return source[:start] + source[second:-2] + source[start:second] + source[-2:]
 
 
 def block(session, source):
-    drag(session, (718, 473), (466, 322))
+    session.click(210, 202)
+    session.observe("structure", ["Validation", "Drop a node"])
+    drag(session, (718, 498), (466, 341))
     session.observe("member", ["Connections", "Validation"])
     return source.replace(b"  }\n", b"    preview;\n  }\n")
 
