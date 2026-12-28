@@ -935,7 +935,7 @@ mod tests {
     }
     #[test]
     fn proportional_flash_rendering_matches_observed_geometry_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let fixture = Fixture::new();
         let mut document = fixture.document();
         collect_with(
@@ -946,40 +946,16 @@ mod tests {
             &fixture.classes,
         );
         let storage = document.storage.as_ref().unwrap();
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
-            let context = egui::Context::default();
-            let output = clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 600.0),
-                    )),
-                    ..Default::default()
-                },
-                |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            super::super::storage::paint(
-                                ui,
-                                egui::Rect::from_min_size(
-                                    egui::pos2(20.0, 20.0),
-                                    egui::vec2(256.0, 42.0),
-                                ),
-                                storage,
-                                &palette,
-                            );
-                        })
-                    });
-                },
-            );
-            assert!(output.shapes.iter().any(|shape| match &shape.shape {
+        for strip in strips([128., 256., 680.], |ui, rect, _, palette| {
+            super::super::storage::paint(ui, rect, storage, palette);
+        }) {
+            let expected_start = strip.rect.left() + strip.rect.width() / 4.0;
+            let expected_width = strip.rect.width() / 2.0;
+            assert!(strip.shapes.iter().any(|shape| match &shape.shape {
                 egui::epaint::Shape::Rect(rect) =>
-                    rect.fill == colors.accent
-                        && (rect.rect.left() - 84.0).abs() < 0.01
-                        && (rect.rect.width() - 128.0).abs() < 0.01,
+                    rect.fill == strip.colors.accent
+                        && (rect.rect.left() - expected_start).abs() < 0.01
+                        && (rect.rect.width() - expected_width).abs() < 0.01,
                 _ => false,
             }));
         }

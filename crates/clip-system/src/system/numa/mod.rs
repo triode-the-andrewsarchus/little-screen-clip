@@ -725,7 +725,7 @@ mod rendering_tests {
     use super::*;
     #[test]
     fn distance_cells_stay_inside_compact_rows_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let data = Numa {
             summary: "node0 and node7".into(),
             columns: vec![0, 7],
@@ -749,29 +749,11 @@ mod rendering_tests {
             verified_mapping: true,
         };
         let doc = super::super::retained_provenance_fixture();
-        let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(600.0, 42.0));
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
-            let context = egui::Context::default();
-            let output = clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 200.0),
-                    )),
-                    ..Default::default()
-                },
-                |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            paint(ui, rect, &data, colors, &palette, &doc);
-                        })
-                    });
-                },
-            );
-            let cells = output
+        for strip in strips([120., 320., 600.], |ui, rect, colors, palette| {
+            paint(ui, rect, &data, colors, palette, &doc);
+        }) {
+            let rect = strip.rect;
+            let cells = strip
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
@@ -787,7 +769,9 @@ mod rendering_tests {
                     .iter()
                     .all(|cell| cell.width() > 0.0 && cell.height() > 0.0)
             );
-            assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(text) if text.galley.job.text=="N7")));
+            for id in ["N0", "N7"] {
+                assert_eq!(strip.labels.iter().filter(|s| s.as_str() == id).count(), 2);
+            }
         }
     }
 }
