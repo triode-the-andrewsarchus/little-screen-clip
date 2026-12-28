@@ -7,6 +7,7 @@ use egui::Color32;
 use std::collections::HashMap;
 mod edit;
 mod inspector;
+mod layout;
 mod links;
 mod native;
 mod tools;
@@ -42,6 +43,7 @@ struct Area {
 
 pub(super) struct Regions {
     doc: Document,
+    layout: layout::Layout,
     areas: Vec<Area>,
     owners: Vec<Owner>,
     pub active: Option<usize>,
@@ -99,6 +101,7 @@ impl Regions {
             });
         }
         Ok(Self {
+            layout: layout::Layout::read(&doc, s),
             doc,
             areas,
             lanes,

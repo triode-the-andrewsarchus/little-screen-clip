@@ -104,6 +104,13 @@ impl Graph {
                     view.moving = false;
                 }
                 view.controls(ui, page.palette);
+                if !mode.0
+                    && let Some(regions) = &mut self.regions
+                    && let Some(next) = regions.layout_menu(ui, page.palette, page.source)
+                {
+                    view.reset();
+                    edit = Some(next);
+                }
             }
         });
         if old != mode {

@@ -1,5 +1,8 @@
 blockdiag {
   default_fontsize = 16;
+  span_height = 100;
+  span_width = 96;
+  shadow_style = none;
   node_width = 140;
   node_height = 60;
   source [label = "Source", color = "#d9e8fb"];
@@ -8,7 +11,7 @@ blockdiag {
   source -> parse -> preview;
   group validation {
     label = "Validation";
-    color = "#eeeeee";
+    color = "#e0eefb";
     parse;
     rejected [label = "Error", shape = diamond, color = "#f7ddd8"];
   }

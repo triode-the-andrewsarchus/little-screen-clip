@@ -6,6 +6,18 @@ choose **Diagram → Graph**. **Artwork** uses the file's diagram engine.
 Its page and authored colors stay the same in both app themes. The engine
 lays out nodes and routes links again after each accepted edit.
 
+## Give labels and arrows room
+
+In **Artwork**, open **Spacing**. Pick **Roomy** to separate a group
+heading from a link caption, or **Wide** for long horizontal labels.
+Drag the **Columns** or **Rows** number to fine-tune the gap in pixels.
+You can also click a number and type a new value. Choose **None** under
+**Shadows** for a flat drawing.
+
+**Apply layout** changes the whole diagram in one edit. Click outside the
+menu to cancel. **Undo** restores the previous gaps and shadows together.
+Zoom only changes how much of the diagram you see.
+
 ## Build a process
 
 1. In the pipeline, select **Parse**. Open the **Box** menu and choose

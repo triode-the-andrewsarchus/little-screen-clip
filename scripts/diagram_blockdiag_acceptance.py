@@ -25,6 +25,15 @@ def checked(session, path, shot, expected, *words, structure=False):
 def pipeline(session, path):
     source = path.read_bytes()
     block_canvas(session, "01-artwork")
+    session.click(698, 205)
+    session.click(805, 261)
+    session.click(785, 333)
+    session.observe("01-wide", ["Columns", "Rows", "Shadows"])
+    session.click(718, 377)
+    spaced = (source.replace(b"span_width = 96", b"span_width = 160")
+              .replace(b"span_height = 100", b"span_height = 72")
+              .replace(b"shadow_style = none", b"shadow_style = blur"))
+    checked(session, path, "01-layout", spaced, "Spacing", "Validation")
     # Target the caption above the dashed route rather than its line.
     session.click(462, 482)
     session.observe("02-caption", ["Connection", "invalid", "From"])
@@ -77,6 +86,13 @@ def pipeline(session, path):
 def review(session, path):
     source = path.read_bytes()
     block_canvas(session, "01-artwork")
+    session.click(557, 205)
+    session.click(605, 261)
+    session.click(594, 333)
+    session.observe("01-roomy", ["Columns", "Rows", "Shadows"])
+    session.click(570, 377)
+    layout = b"  span_width = 96;\n  span_height = 100;\n  shadow_style = none;\n"
+    checked(session, path, "01-layout", source[:-2] + layout + b"}\n", "Spacing", "Author")
     session.click(575, 357)
     session.observe("02-editor", ["Earlier", "Members"])
     session.key("F2")

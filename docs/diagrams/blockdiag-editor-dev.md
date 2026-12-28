@@ -27,6 +27,11 @@ Ambiguous pairs stay accessible through the connection list or matrix.
 
 ## Source operations
 
+- The **Spacing** menu reads the last root assignment for `span_width`,
+  `span_height` and `shadow_style`. Changes stay in the menu until Apply.
+  A single patch updates the affected values in place, keeps their quotes
+  and appends missing settings to the root section. The native layout
+  tests check both languages honor the new settings after the last node.
 - `graph/block` reads the existing `blocks::Document` ranges. The index
   distinguishes declarations, explicit group attributes, inherited lanes,
   shared statements and edges. Quoted and bare spellings of an identifier
