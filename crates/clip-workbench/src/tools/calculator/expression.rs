@@ -420,7 +420,7 @@ impl Expr {
         if self.0 == "piecewise" {
             for branch in &self.1 {
                 if let Some(cond) = branch.1.get(1)
-                    && let Some(v) = first_variable(cond)
+                    && let Some(v) = first_free_variable(cond, &mut Vec::new())
                 {
                     return v;
                 }
@@ -441,16 +441,143 @@ impl Expr {
             {
                 args.first().map_or(name, |v| &v.0)
             }
-            _ => "x",
+            _ => {
+                let mut bound = Vec::new();
+                if contains_free_var(self, "x", &mut bound) {
+                    "x"
+                } else {
+                    first_free_variable(self, &mut bound).unwrap_or("x")
+                }
+            }
         }
     }
 }
 
-fn first_variable(expr: &Expr) -> Option<&str> {
-    if expr.1.is_empty() && is_variable(&expr.0) {
-        return Some(&expr.0);
+fn first_free_variable<'a>(expr: &'a Expr, bound: &mut Vec<&'a str>) -> Option<&'a str> {
+    visit_free_variables(expr, bound, &mut Some)
+}
+
+fn contains_free_var<'a>(expr: &'a Expr, target: &str, bound: &mut Vec<&'a str>) -> bool {
+    visit_free_variables(expr, bound, &mut |v| (v == target).then_some(())).is_some()
+}
+
+fn visit_free_variables<'a, R>(
+    expr: &'a Expr,
+    bound: &mut Vec<&'a str>,
+    f: &mut impl FnMut(&'a str) -> Option<R>,
+) -> Option<R> {
+    if expr.1.is_empty() {
+        return (is_variable(&expr.0) && !bound.contains(&expr.0.as_str()))
+            .then(|| f(&expr.0))
+            .flatten();
     }
-    expr.1.iter().find_map(first_variable)
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        (
+            "sum"
+            | "product"
+            | "indexed_union"
+            | "indexed_intersect"
+            | "indexed_direct_sum"
+            | "indexed_tensor_product",
+            [body, v, lo, hi],
+        ) if v.1.is_empty() => {
+            if let Some(hit) = visit_free_variables(lo, bound, f) {
+                return Some(hit);
+            }
+            if let Some(hit) = visit_free_variables(hi, bound, f) {
+                return Some(hit);
+            }
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("integrate" | "integral" | "nintegrate", [body, v]) if v.1.is_empty() => {
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi]) if v.1.is_empty() => {
+            if let Some(hit) = visit_free_variables(lo, bound, f) {
+                return Some(hit);
+            }
+            if let Some(hit) = visit_free_variables(hi, bound, f) {
+                return Some(hit);
+            }
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
+            if list.0 == "list" && list.1.len() == 3 && list.1[0].1.is_empty() =>
+        {
+            if let Some(hit) = visit_free_variables(&list.1[1], bound, f) {
+                return Some(hit);
+            }
+            if let Some(hit) = visit_free_variables(&list.1[2], bound, f) {
+                return Some(hit);
+            }
+            bound.push(&list.1[0].0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("diff" | "derivative", [body, v]) if v.1.is_empty() => {
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() => {
+            if let Some(hit) = visit_free_variables(order, bound, f) {
+                return Some(hit);
+            }
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("limit", [body, eq, rest @ ..])
+            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() =>
+        {
+            if let Some(hit) = visit_free_variables(&eq.1[1], bound, f) {
+                return Some(hit);
+            }
+            for extra in rest {
+                if let Some(hit) = visit_free_variables(extra, bound, f) {
+                    return Some(hit);
+                }
+            }
+            bound.push(&eq.1[0].0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("solve", [eq, v]) if v.1.is_empty() => {
+            bound.push(&v.0);
+            let res = visit_free_variables(eq, bound, f);
+            bound.pop();
+            return res;
+        }
+        ("taylor", [body, v, pt, order]) if v.1.is_empty() => {
+            if let Some(hit) = visit_free_variables(pt, bound, f) {
+                return Some(hit);
+            }
+            if let Some(hit) = visit_free_variables(order, bound, f) {
+                return Some(hit);
+            }
+            bound.push(&v.0);
+            let res = visit_free_variables(body, bound, f);
+            bound.pop();
+            return res;
+        }
+        _ => {}
+    }
+    expr.1
+        .iter()
+        .find_map(|child| visit_free_variables(child, bound, f))
 }
 
 fn degrees(text: &str) -> String {
@@ -616,5 +743,30 @@ fn scope_resolve_respects_bound_variables() {
             .expr
             .source(),
         "plot((sin(x)+10),[x,(-pi),pi])"
+    );
+}
+
+#[test]
+fn expr_variable_infers_free_non_x_variables() {
+    let scope = Scope::default();
+    assert_eq!(
+        super::latex::compile(r"\alpha^2 + 2\alpha", &scope)
+            .unwrap()
+            .expr
+            .variable(),
+        "alpha"
+    );
+    assert_eq!(
+        scope.compile("factor theta^2 - 1").unwrap().expr.variable(),
+        "theta"
+    );
+    assert_eq!(scope.compile("a*x + b").unwrap().expr.variable(), "x");
+    assert_eq!(scope.compile("2 + 3").unwrap().expr.variable(), "x");
+    assert_eq!(
+        super::latex::compile(r"\sum_{i=1}^n i^2", &scope)
+            .unwrap()
+            .expr
+            .variable(),
+        "n"
     );
 }

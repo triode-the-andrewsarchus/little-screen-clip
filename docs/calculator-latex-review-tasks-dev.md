@@ -48,7 +48,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 12 — Respect variable shadowing in AST substitution**
   - [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs), [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs), [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py), and [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Stop `subst_expr` / `subst_ast` from substituting into inner binders that re-bind the same variable name.
 
-- [ ] **Task 13 — Extract non-`x` variables in `Expr::variable()`**
+- [x] **Task 13 — Extract non-`x` variables in `Expr::variable()`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Fall back to the first free variable (`first_variable`) instead of hardcoding `"x"` so symbolic sampling, cross-engine voting, and `Row::reference()` work for Greek and non-`x` expressions.
 
 - [ ] **Task 14 — Fix `#row` / `ans` round-tripping for LaTeX-generated ASTs**
