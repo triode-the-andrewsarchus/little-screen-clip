@@ -392,6 +392,39 @@ impl<'a, 'b> Parser<'a, 'b> {
         Some((acc, vars))
     }
 
+    fn consume_trailing_differentials(&mut self, diffs: &mut Vec<String>, needed_diffs: usize) {
+        while diffs.len() < needed_diffs {
+            if let Some(v2) = self.try_consume_differential() {
+                diffs.push(v2);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn consume_integral_factor_op(&mut self) -> Option<&'static str> {
+        match self.peek().map(|t| &t.kind) {
+            Some(TokenKind::Star) => {
+                self.next();
+                Some("*")
+            }
+            Some(TokenKind::Slash) => {
+                self.next();
+                Some("/")
+            }
+            Some(TokenKind::Command(c)) if matches!(c.as_str(), "cdot" | "times" | "ast") => {
+                self.next();
+                Some("*")
+            }
+            Some(TokenKind::Command(c)) if c == "div" => {
+                self.next();
+                Some("/")
+            }
+            _ if self.starts_implicit_factor() => Some("*"),
+            _ => None,
+        }
+    }
+
     fn parse_integral_term(&mut self, needed_diffs: usize) -> Option<(Expr, Vec<String>)> {
         let mut factors: Vec<Expr> = Vec::new();
         let mut diffs: Vec<String> = Vec::new();
@@ -401,30 +434,32 @@ impl<'a, 'b> Parser<'a, 'b> {
             if diffs.len() < needed_diffs {
                 if let Some(v) = self.try_consume_differential() {
                     diffs.push(v);
-                    while diffs.len() < needed_diffs {
-                        if let Some(v2) = self.try_consume_differential() {
-                            diffs.push(v2);
-                        } else {
-                            break;
+                    self.consume_trailing_differentials(&mut diffs, needed_diffs);
+                    if factors.is_empty()
+                        && let Some(op) = self.consume_integral_factor_op()
+                    {
+                        if op == "/" {
+                            factors.push(self.atom("1"));
+                            pending_op = Some("/");
                         }
+                        continue;
                     }
                     break;
                 }
-                if pending_op.is_none()
+                if matches!(pending_op, None | Some("*"))
                     && let Some(frac_tok) = self.peek().cloned()
                     && matches!(&frac_tok.kind, TokenKind::Command(c) if matches!(c.as_str(), "frac" | "dfrac" | "tfrac"))
                     && let Some((frac_expr, frac_var)) =
                         self.try_parse_differential_frac(frac_tok.span)
                 {
-                    factors.push(frac_expr);
-                    diffs.push(frac_var);
-                    while diffs.len() < needed_diffs {
-                        if let Some(v2) = self.try_consume_differential() {
-                            diffs.push(v2);
-                        } else {
-                            break;
-                        }
+                    if let Some(op) = pending_op.take() {
+                        let prev = factors.pop().unwrap();
+                        factors.push(self.node(op, vec![prev, frac_expr]));
+                    } else {
+                        factors.push(frac_expr);
                     }
+                    diffs.push(frac_var);
+                    self.consume_trailing_differentials(&mut diffs, needed_diffs);
                     break;
                 }
             }
@@ -442,37 +477,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                 && let Some(v) = self.try_consume_differential()
             {
                 diffs.push(v);
-                while diffs.len() < needed_diffs {
-                    if let Some(v2) = self.try_consume_differential() {
-                        diffs.push(v2);
-                    } else {
-                        break;
-                    }
-                }
+                self.consume_trailing_differentials(&mut diffs, needed_diffs);
                 break;
             }
 
-            match self.peek().map(|t| &t.kind) {
-                Some(TokenKind::Star) => {
-                    self.next();
-                    pending_op = Some("*");
-                }
-                Some(TokenKind::Slash) => {
-                    self.next();
-                    pending_op = Some("/");
-                }
-                Some(TokenKind::Command(c)) if matches!(c.as_str(), "cdot" | "times" | "ast") => {
-                    self.next();
-                    pending_op = Some("*");
-                }
-                Some(TokenKind::Command(c)) if c == "div" => {
-                    self.next();
-                    pending_op = Some("/");
-                }
-                _ if self.starts_implicit_factor() => {
-                    pending_op = Some("*");
-                }
-                _ => break,
+            if let Some(op) = self.consume_integral_factor_op() {
+                pending_op = Some(op);
+            } else {
+                break;
             }
         }
 
@@ -494,13 +506,15 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if let Some(rest) = s.strip_prefix('d') {
                     if rest.is_empty() {
                         self.next();
-                        if let Some(v) = self.try_consume_var_name() {
+                        if let Some(v) = self.try_consume_var_name()
+                            && is_variable(&v)
+                        {
                             return Some(v);
                         }
                         self.pos = saved;
                         return None;
                     }
-                    if rest.len() == 1 {
+                    if rest.len() == 1 && is_variable(rest) {
                         self.next();
                         let mut name = rest.to_owned();
                         if self.peek().is_some_and(|t| t.kind == TokenKind::Underscore)
@@ -508,7 +522,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                         {
                             name = e.0;
                         }
-                        return Some(name);
+                        if is_variable(&name) {
+                            return Some(name);
+                        }
+                        self.pos = saved;
+                        return None;
                     }
                 }
                 None
@@ -518,7 +536,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                     && body.trim() == "d" =>
             {
                 self.next();
-                if let Some(v) = self.try_consume_var_name() {
+                if let Some(v) = self.try_consume_var_name()
+                    && is_variable(&v)
+                {
                     return Some(v);
                 }
                 self.pos = saved;
@@ -616,8 +636,12 @@ fn extract_circle_center(expr: &Expr) -> Option<(String, Expr)> {
     match (expr.0.as_str(), expr.1.as_slice()) {
         (v, []) if is_variable(v) => Some((v.to_owned(), Expr("0".into(), vec![]))),
         ("-", [a, b]) if a.1.is_empty() && is_variable(&a.0) => Some((a.0.clone(), b.clone())),
+        ("-", [a, b]) if b.1.is_empty() && is_variable(&b.0) => Some((b.0.clone(), a.clone())),
         ("+", [a, b]) if a.1.is_empty() && is_variable(&a.0) => {
             Some((a.0.clone(), Expr("neg".into(), vec![b.clone()])))
+        }
+        ("+", [a, b]) if b.1.is_empty() && is_variable(&b.0) => {
+            Some((b.0.clone(), Expr("neg".into(), vec![a.clone()])))
         }
         _ => None,
     }

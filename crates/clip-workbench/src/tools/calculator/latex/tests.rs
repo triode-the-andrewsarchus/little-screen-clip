@@ -370,3 +370,31 @@ fn sized_delimiters_support_multi_arg_calls_lists_matching_and_norms() {
         DiagnosticKind::Unsupported,
     );
 }
+
+#[test]
+fn integral_differential_first_factor_frac_variable_validation_and_circle_contour() {
+    assert_eq!(
+        compile_ok(r"\int_1^2 dx / x").source(),
+        "integrate((1/x),x,1,2)"
+    );
+    assert_eq!(
+        compile_ok(r"\int_0^1 \mathrm{d}x\, x^2").source(),
+        "integrate((x^2),x,0,1)"
+    );
+    assert_eq!(
+        compile_ok(r"\int_1^2 2\frac{dx}{x}").source(),
+        "integrate((2*(1/x)),x,1,2)"
+    );
+
+    assert!(compile(r"\int_0^1 x\,dA", &Scope::default()).is_err());
+    assert!(compile(r"\int_0^1 x\,di", &Scope::default()).is_err());
+    assert!(compile(r"\int_0^1 x\,de", &Scope::default()).is_err());
+
+    let contour = compile_ok(r"\oint_{|2 - z|=1} z\,dz");
+    assert_eq!(contour.0, "integrate");
+    assert!(
+        contour.source().contains("(2+"),
+        "expected circle center 2 in contour lowering, got {}",
+        contour.source()
+    );
+}

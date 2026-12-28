@@ -79,7 +79,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 21 — Fix sized delimiters for multi-arg calls, bracket lists, mismatched closers, and norms**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Support comma-separated arguments in `\left(...\right)` function calls (`\gcd\left(12, 18\right)`), comma-separated lists in `\left[...\right]`, verify matching closing delimiters in `consume_right_delimiter`, and distinguish vector/matrix norms `\left\|v\right\|` from scalar `abs`.
 
-- [ ] **Task 22 — Fix integral parser ordering, factor-preceded differential fractions, and circle contours**
+- [x] **Task 22 — Fix integral parser ordering, factor-preceded differential fractions, and circle contours**
   - [crates/clip-workbench/src/tools/calculator/latex/integrals.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/integrals.rs): Support differential-first and inline-division integrals (`\int dx / x`, `\int \mathrm{d}x\,x^2`), allow `try_parse_differential_frac` after multiplicative factors (`2\frac{dx}{x}`), reject reserved/uppercase differential variables (`dA`, `di`, `de`), and accept `|c - z| = r` in `extract_circle_center`.
 
 - [ ] **Task 23 — Fix `cases` parenthesized boolean conditions, non-final `otherwise`, and row spacing**
