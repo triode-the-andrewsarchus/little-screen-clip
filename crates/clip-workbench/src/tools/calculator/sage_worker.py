@@ -390,13 +390,67 @@ def evaluate(tree, quantity=False):
         if children[1][0] != "==" or len(children[1][1]) != 2:
             raise ValueError("limit expects var == point")
         var, point = children[1][1]
-        if var[1] or not is_variable(var[0]):
+        if var[1] or not is_loop_variable(var[0]):
             raise ValueError("Expected valid limit variable")
+        safe_var = pick_safe_loop_var(children[0], var[0])
+        body_tree = subst_ast(children[0], var[0], [safe_var, []]) if safe_var != var[0] else children[0]
         if len(children) == 3:
             if children[2][1] or children[2][0] not in ("+", "-"):
                 raise ValueError("Unsupported limit direction")
-            return sa.limit(evaluate(children[0]), **{str(evaluate(var)): evaluate(point)}, dir=children[2][0])
-        return sa.limit(evaluate(children[0]), **{str(evaluate(var)): evaluate(point)})
+            return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)}, dir=children[2][0])
+        return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)})
+    if op in ("integrate", "integral", "nintegrate"):
+        if (
+            len(children) == 2
+            and children[1][0] == "list"
+            and len(children[1][1]) == 3
+            and not children[1][1][0][1]
+            and is_loop_variable(children[1][1][0][0])
+        ):
+            var_name = children[1][1][0][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [
+                evaluate(body_tree, quantity),
+                sa.SR.var(safe_var),
+                evaluate(children[1][1][1], quantity),
+                evaluate(children[1][1][2], quantity),
+            ]
+        elif len(children) == 2 and not children[1][1] and is_loop_variable(children[1][0]):
+            var_name = children[1][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [evaluate(body_tree, quantity), sa.SR.var(safe_var)]
+        elif len(children) == 4 and not children[1][1] and is_loop_variable(children[1][0]):
+            var_name = children[1][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [
+                evaluate(body_tree, quantity),
+                sa.SR.var(safe_var),
+                evaluate(children[2], quantity),
+                evaluate(children[3], quantity),
+            ]
+        else:
+            call_args = None
+        if call_args is not None:
+            if op == "nintegrate":
+                if len(call_args) != 4:
+                    raise ValueError("Numerical integration requires lower and upper bounds")
+                value, error = sa.numerical_integral(call_args[0], call_args[2], call_args[3], eps_abs=1e-10, eps_rel=1e-10)
+                if not math.isfinite(error) or error > 1e-8 * max(1, abs(value)):
+                    raise ValueError("Numerical integration did not converge")
+                return value
+            if op not in OPS:
+                raise ValueError(f"Unsupported operation {op}")
+            return OPS[op](*call_args)
+    if op in ("diff", "derivative") and len(children) in (2, 3) and not children[1][1] and is_loop_variable(children[1][0]):
+        var_name = children[1][0]
+        safe_var = pick_safe_loop_var(children[0], var_name)
+        body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+        if len(children) == 2:
+            return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var))
+        return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var), evaluate(children[2], quantity))
     args = [evaluate(item, quantity) for item in children]
     if op == "set":
         return sa.Set(args)

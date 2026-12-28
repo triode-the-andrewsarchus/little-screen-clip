@@ -234,11 +234,18 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
         && eq.0 == "=="
         && eq.1.len() == 2
     {
-        let f = render(ctx, &children[0])?;
-        let var = render(ctx, &eq.1[0])?;
+        if !eq.1[0].1.is_empty() || !clip_calc_engines::is_loop_variable(&eq.1[0].0) {
+            return Err("Expected valid limit variable".into());
+        }
+        let safe_var = pick_safe_loop_var(&children[0], &eq.1[0].0);
+        let f = if safe_var == eq.1[0].0 {
+            render(ctx, &children[0])?
+        } else {
+            render(ctx, &subst_expr(&children[0], &eq.1[0].0, &safe_var))?
+        };
         let point = render(ctx, &eq.1[1])?;
         if children.len() == 2 {
-            return Ok(format!("limit({f},{var},{point})"));
+            return Ok(format!("limit({f},{safe_var},{point})"));
         }
         if children.len() == 3 && children[2].1.is_empty() {
             let d = match children[2].0.as_str() {
@@ -246,7 +253,84 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
                 "-" => -1,
                 other => return Err(format!("Unsupported limit direction {other}")),
             };
-            return Ok(format!("limit({f},{var},{point},{d})"));
+            return Ok(format!("limit({f},{safe_var},{point},{d})"));
+        }
+    }
+    if matches!(op.as_str(), "integrate" | "integral" | "nintegrate") {
+        let wrap = |inner: String| {
+            if op == "nintegrate" {
+                format!("evalf({inner})")
+            } else {
+                inner
+            }
+        };
+        match children.as_slice() {
+            [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
+                let safe_var = pick_safe_loop_var(body, &var.0);
+                let f = if safe_var == var.0 {
+                    render(ctx, body)?
+                } else {
+                    render(ctx, &subst_expr(body, &var.0, &safe_var))?
+                };
+                return Ok(wrap(format!("integrate({f},{safe_var})")));
+            }
+            [body, list]
+                if list.0 == "list"
+                    && list.1.len() == 3
+                    && list.1[0].1.is_empty()
+                    && clip_calc_engines::is_loop_variable(&list.1[0].0) =>
+            {
+                let var = &list.1[0];
+                let safe_var = pick_safe_loop_var(body, &var.0);
+                let f = if safe_var == var.0 {
+                    render(ctx, body)?
+                } else {
+                    render(ctx, &subst_expr(body, &var.0, &safe_var))?
+                };
+                let lo = render(ctx, &list.1[1])?;
+                let hi = render(ctx, &list.1[2])?;
+                return Ok(wrap(format!("integrate({f},{safe_var},{lo},{hi})")));
+            }
+            [body, var, lo, hi]
+                if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
+            {
+                let safe_var = pick_safe_loop_var(body, &var.0);
+                let f = if safe_var == var.0 {
+                    render(ctx, body)?
+                } else {
+                    render(ctx, &subst_expr(body, &var.0, &safe_var))?
+                };
+                let a = render(ctx, lo)?;
+                let b = render(ctx, hi)?;
+                return Ok(wrap(format!("integrate({f},{safe_var},{a},{b})")));
+            }
+            _ => {}
+        }
+    }
+    if matches!(op.as_str(), "diff" | "derivative") {
+        match children.as_slice() {
+            [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
+                let safe_var = pick_safe_loop_var(body, &var.0);
+                let f = if safe_var == var.0 {
+                    render(ctx, body)?
+                } else {
+                    render(ctx, &subst_expr(body, &var.0, &safe_var))?
+                };
+                return Ok(format!("diff({f},{safe_var})"));
+            }
+            [body, var, order]
+                if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
+            {
+                let safe_var = pick_safe_loop_var(body, &var.0);
+                let f = if safe_var == var.0 {
+                    render(ctx, body)?
+                } else {
+                    render(ctx, &subst_expr(body, &var.0, &safe_var))?
+                };
+                let n = render(ctx, order)?;
+                return Ok(format!("diff({f},{safe_var},{n})"));
+            }
+            _ => {}
         }
     }
     if matches!(op.as_str(), "sum" | "product")
@@ -333,9 +417,6 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
             fold_left(fn_name, &args)?
         }
         ("tensor_product", _) => fold_left("kron", &args)?,
-        ("integrate" | "integral", [f, b]) if children[1].0 == "list" => {
-            format!("integrate({f},{})", &b[1..b.len() - 1])
-        }
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
         _ => format!("{}({body})", operation(op)?),
     })

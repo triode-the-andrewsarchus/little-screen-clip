@@ -251,11 +251,18 @@ impl Wolfram for Expr {
             && eq.0 == "=="
             && eq.1.len() == 2
         {
-            let f = children[0].wolfram()?;
-            let var = eq.1[0].wolfram()?;
+            if !eq.1[0].1.is_empty() || !clip_calc_engines::is_loop_variable(&eq.1[0].0) {
+                return Err("Expected valid limit variable".into());
+            }
+            let safe_var = pick_safe_wolfram_loop_var(&children[0], &eq.1[0].0);
+            let f = if safe_var == eq.1[0].0 {
+                children[0].wolfram()?
+            } else {
+                subst_expr(&children[0], &eq.1[0].0, &safe_var).wolfram()?
+            };
             let point = eq.1[1].wolfram()?;
             if children.len() == 2 {
-                return Ok(format!("Limit[{f},{var}->{point}]"));
+                return Ok(format!("Limit[{f},{safe_var}->{point}]"));
             }
             if children.len() == 3 && children[2].1.is_empty() {
                 let d = match children[2].0.as_str() {
@@ -263,7 +270,77 @@ impl Wolfram for Expr {
                     "-" => "\"FromBelow\"",
                     other => return Err(format!("Unsupported limit direction {other}")),
                 };
-                return Ok(format!("Limit[{f},{var}->{point},Direction->{d}]"));
+                return Ok(format!("Limit[{f},{safe_var}->{point},Direction->{d}]"));
+            }
+        }
+        if matches!(op.as_str(), "integrate" | "integral" | "nintegrate") {
+            match children.as_slice() {
+                [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
+                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
+                    let f = if safe_var == var.0 {
+                        body.wolfram()?
+                    } else {
+                        subst_expr(body, &var.0, &safe_var).wolfram()?
+                    };
+                    return Ok(format!("{}[{f},{safe_var}]", function(op)?));
+                }
+                [body, list]
+                    if list.0 == "list"
+                        && list.1.len() == 3
+                        && list.1[0].1.is_empty()
+                        && clip_calc_engines::is_loop_variable(&list.1[0].0) =>
+                {
+                    let var = &list.1[0];
+                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
+                    let f = if safe_var == var.0 {
+                        body.wolfram()?
+                    } else {
+                        subst_expr(body, &var.0, &safe_var).wolfram()?
+                    };
+                    let a = list.1[1].wolfram()?;
+                    let b = list.1[2].wolfram()?;
+                    return Ok(format!("{}[{f},{{{safe_var},{a},{b}}}]", function(op)?));
+                }
+                [body, var, lo, hi]
+                    if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
+                {
+                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
+                    let f = if safe_var == var.0 {
+                        body.wolfram()?
+                    } else {
+                        subst_expr(body, &var.0, &safe_var).wolfram()?
+                    };
+                    let a = lo.wolfram()?;
+                    let b = hi.wolfram()?;
+                    return Ok(format!("{}[{f},{{{safe_var},{a},{b}}}]", function(op)?));
+                }
+                _ => {}
+            }
+        }
+        if matches!(op.as_str(), "diff" | "derivative") {
+            match children.as_slice() {
+                [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
+                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
+                    let f = if safe_var == var.0 {
+                        body.wolfram()?
+                    } else {
+                        subst_expr(body, &var.0, &safe_var).wolfram()?
+                    };
+                    return Ok(format!("D[{f},{safe_var}]"));
+                }
+                [body, var, order]
+                    if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
+                {
+                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
+                    let f = if safe_var == var.0 {
+                        body.wolfram()?
+                    } else {
+                        subst_expr(body, &var.0, &safe_var).wolfram()?
+                    };
+                    let n = order.wolfram()?;
+                    return Ok(format!("D[{f},{{{safe_var},{n}}}]"));
+                }
+                _ => {}
             }
         }
         if matches!(op.as_str(), "sum" | "product")
@@ -691,5 +768,52 @@ mod tests {
         assert_eq!(int_4["plain"], "1/2");
         assert!(has_wolfram_head("D[f[x], x]", "D"));
         assert!(!has_wolfram_head("GCD[x, y]", "D"));
+
+        let lim_i = req(
+            Expr(
+                "limit".into(),
+                vec![
+                    Expr(
+                        "^".into(),
+                        vec![Expr("i".into(), vec![]), Expr("2".into(), vec![])],
+                    ),
+                    Expr(
+                        "==".into(),
+                        vec![Expr("i".into(), vec![]), Expr("3".into(), vec![])],
+                    ),
+                ],
+            ),
+            "x",
+        );
+        assert_eq!(lim_i["plain"], "9", "{lim_i}");
+
+        let int_i = req(
+            Expr(
+                "integral".into(),
+                vec![
+                    Expr("i".into(), vec![]),
+                    Expr("i".into(), vec![]),
+                    Expr("0".into(), vec![]),
+                    Expr("2".into(), vec![]),
+                ],
+            ),
+            "x",
+        );
+        assert_eq!(int_i["plain"], "2", "{int_i}");
+
+        let diff_i = req(
+            Expr(
+                "diff".into(),
+                vec![
+                    Expr(
+                        "*".into(),
+                        vec![Expr("2".into(), vec![]), Expr("i".into(), vec![])],
+                    ),
+                    Expr("i".into(), vec![]),
+                ],
+            ),
+            "x",
+        );
+        assert_eq!(diff_i["plain"], "2", "{diff_i}");
     }
 }

@@ -120,7 +120,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 34 — Fix `check::simpson` removable endpoint holes, odd real roots, and derivative slope check**
   - [crates/clip-workbench/src/tools/calculator/check.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/check.rs): Bridge removable endpoint holes in `simpson` (`\int_0^1 \frac{\sin x}{x}\,dx`), evaluate odd integer roots of negative reals cleanly (`\sqrt[3]{-8}`, `plot \sqrt[3]{x}`), and harden `slopes` against high-frequency false mismatches.
 
-- [ ] **Task 35 — Fix `decimal_output` spaceless complex numbers, Giac `nintegrate`, and `i`/`e` binders in calculus ops**
+- [x] **Task 35 — Fix `decimal_output` spaceless complex numbers, Giac `nintegrate`, and `i`/`e` binders in calculus ops**
   - [crates/clip-calc-engines/src/lib.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/lib.rs): Handle spaceless complex floats (`1.5+2.3*i`) in `decimal_output`.
   - [crates/clip-calc-engines/src/giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs), [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs), and [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Support `nintegrate` in Giac and rename bound `i`/`e` variables in `limit`/`integrate`/`diff`.
 

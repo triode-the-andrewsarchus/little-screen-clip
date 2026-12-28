@@ -75,11 +75,35 @@ pub fn decimal_output(text: &str, variable: &str) -> Option<String> {
     } else {
         text.clone()
     };
-    let numeric = values
-        .split([' ', ',', '{', '}', '[', ']', '*', '(', ')', '\n'])
-        .filter(|s| !s.is_empty())
-        .all(|s| matches!(s, "I" | "i" | "+" | "-") || s.parse::<f64>().is_ok_and(f64::is_finite));
+    let numeric = !matches!(values.trim_end().as_bytes().last(), Some(b'+' | b'-'))
+        && split_decimal_tokens(&values)
+            .into_iter()
+            .all(|s| matches!(s, "I" | "i") || s.parse::<f64>().is_ok_and(f64::is_finite));
     numeric.then(|| text.replace(" -> ", " = "))
+}
+
+fn split_decimal_tokens(values: &str) -> Vec<&str> {
+    let bytes = values.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for (idx, ch) in values.char_indices() {
+        let is_delim = matches!(
+            ch,
+            ' ' | ',' | '{' | '}' | '[' | ']' | '*' | '(' | ')' | '\n'
+        );
+        let is_bin_sign =
+            matches!(ch, '+' | '-') && !(idx > 0 && matches!(bytes[idx - 1], b'e' | b'E'));
+        if is_delim || is_bin_sign {
+            if start < idx {
+                out.push(&values[start..idx]);
+            }
+            start = idx + ch.len_utf8();
+        }
+    }
+    if start < values.len() {
+        out.push(&values[start..]);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -110,5 +134,17 @@ mod tests {
         );
         assert_eq!(decimal_output("0.25 + Sin[x]", "x"), None);
         assert_eq!(decimal_output("sqrt(y)+1.5", "y"), None);
+        assert_eq!(
+            decimal_output("1.5+2.3*i", "x").as_deref(),
+            Some("1.5+2.3*i")
+        );
+        assert_eq!(
+            decimal_output("-1.5-2.3*I", "x").as_deref(),
+            Some("-1.5-2.3*I")
+        );
+        assert_eq!(
+            decimal_output("1.5e-3+2.3e+4*i", "x").as_deref(),
+            Some("1.5e-3+2.3e+4*i")
+        );
     }
 }
