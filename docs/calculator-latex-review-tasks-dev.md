@@ -51,7 +51,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 13 — Extract non-`x` variables in `Expr::variable()`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Fall back to the first free variable (`first_variable`) instead of hardcoding `"x"` so symbolic sampling, cross-engine voting, and `Row::reference()` work for Greek and non-`x` expressions.
 
-- [ ] **Task 14 — Fix `#row` / `ans` round-tripping for LaTeX-generated ASTs**
+- [x] **Task 14 — Fix `#row` / `ans` round-tripping for LaTeX-generated ASTs**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs) and [crates/clip-workbench/src/tools/calculator/math.pest](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/math.pest): Serialize empty sets (`set()`), empty lists (`[]`), and one-sided limit directions cleanly so `expression::parse` can round-trip them (and avoid hitting low operator/paren limits on expanded references).
 
 - [ ] **Task 15 — Fix LaTeX transpose & bound-matrix inverse handling**

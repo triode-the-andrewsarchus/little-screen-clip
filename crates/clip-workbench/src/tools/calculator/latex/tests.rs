@@ -64,11 +64,11 @@ fn requested_mathematical_constructs_lower_cleanly() {
     // Limits including one-sided and infinity
     assert_eq!(
         compile_ok(r"\lim_{x \to 0^+} \frac{|x|}{x}").source(),
-        "limit((abs(x)/x),(x==0),+)"
+        "limit((abs(x)/x),(x==0),from_above)"
     );
     assert_eq!(
         compile_ok(r"\lim_{x \to 0^-} \frac{|x|}{x}").source(),
-        "limit((abs(x)/x),(x==0),-)"
+        "limit((abs(x)/x),(x==0),from_below)"
     );
     assert_eq!(
         compile_ok(r"\lim_{n \to \infty} \frac{1}{n}").source(),

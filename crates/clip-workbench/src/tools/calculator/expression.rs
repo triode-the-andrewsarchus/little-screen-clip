@@ -175,7 +175,7 @@ impl Scope {
         if args.is_empty()
             && let Some(text) = source
         {
-            return Self::default().resolve(parse(text)?, budget, depth + 1);
+            return Self::default().resolve(parse_internal(text)?, budget, depth + 1);
         }
 
         let with_bound = |var_name: &str| {
@@ -292,9 +292,22 @@ fn assignment(source: &str) -> (Option<String>, &str) {
 }
 
 pub fn parse(text: &str) -> Result<Expr> {
-    if text.len() > 8192
-        || text.matches(['(', '[']).count() > 64
-        || text.matches(['+', '-', '*', '/', '^', '!']).count() > 100
+    parse_with_limits(text, 8192, 64, 100)
+}
+
+fn parse_internal(text: &str) -> Result<Expr> {
+    parse_with_limits(text, 32768, 256, 512)
+}
+
+fn parse_with_limits(
+    text: &str,
+    max_bytes: usize,
+    max_parens: usize,
+    max_ops: usize,
+) -> Result<Expr> {
+    if text.len() > max_bytes
+        || text.matches(['(', '[']).count() > max_parens
+        || text.matches(['+', '-', '*', '/', '^', '!']).count() > max_ops
     {
         return Err("Expression is too complex.".into());
     }
@@ -321,6 +334,13 @@ fn build(p: Pair<Rule>) -> Result<Expr> {
             let mut args = parts.map(build).collect::<Result<Vec<_>>>()?;
             if kind == Rule::tuple && args.len() == 1 {
                 return Ok(args.remove(0));
+            }
+            if kind == Rule::call && name == "limit" && args.len() == 3 && args[2].1.is_empty() {
+                match args[2].0.as_str() {
+                    "from_above" => args[2].0 = "+".into(),
+                    "from_below" => args[2].0 = "-".into(),
+                    _ => {}
+                }
             }
             Ok(Expr(name.into(), args))
         }
@@ -389,8 +409,17 @@ impl Expr {
     pub fn source(&self) -> String {
         let Self(name, args) = self;
         match (name.as_str(), args.as_slice()) {
-            (_, []) => name.clone(),
+            ("set", []) => "set()".into(),
             ("list", _) => format!("[{}]", self.joined()),
+            (_, []) => name.clone(),
+            ("limit", [f, eq, dir]) if dir.1.is_empty() && matches!(dir.0.as_str(), "+" | "-") => {
+                let d = if dir.0 == "+" {
+                    "from_above"
+                } else {
+                    "from_below"
+                };
+                format!("limit({},{},{d})", f.source(), eq.source())
+            }
             ("neg", [a]) => format!("(-{})", a.source()),
             ("not", [a]) => format!("not({})", a.source()),
             ("+" | "-" | "*" | "/" | "^" | "==" | "!=" | "<" | "<=" | ">" | ">=", [a, b]) => {
@@ -769,4 +798,51 @@ fn expr_variable_infers_free_non_x_variables() {
             .variable(),
         "n"
     );
+}
+
+#[test]
+fn roundtrip_refs_handle_empty_sets_lists_one_sided_limits_and_large_matrices() {
+    let mut scope = Scope::default();
+
+    let empty_set = super::latex::compile(r"\emptyset", &scope).unwrap();
+    assert_eq!(empty_set.expr.source(), "set()");
+    scope.refs.insert(1, empty_set.expr.source());
+    assert_eq!(
+        super::latex::compile(r"#1 \cup \{1\}", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "union(set(),set(1))"
+    );
+
+    let empty_list = Expr("list".into(), vec![]);
+    assert_eq!(empty_list.source(), "[]");
+    scope.refs.insert(2, empty_list.source());
+    assert_eq!(scope.compile("len(#2)").unwrap().expr.source(), "len([])");
+
+    let lim = super::latex::compile(r"\lim_{x \to 0^+} \frac{|x|}{x}", &scope).unwrap();
+    assert_eq!(lim.expr.source(), "limit((abs(x)/x),(x==0),from_above)");
+    scope.refs.insert(3, lim.expr.source());
+    let reused_lim = super::latex::compile("#3 + 1", &scope).unwrap();
+    assert_eq!(reused_lim.expr.1[0].0, "limit");
+    assert_eq!(reused_lim.expr.1[0].1[2].0, "+");
+
+    let mut rows = Vec::new();
+    for r in 0..8 {
+        let row = (0..8)
+            .map(|c| {
+                Expr(
+                    "+".into(),
+                    vec![Expr(r.to_string(), vec![]), Expr(c.to_string(), vec![])],
+                )
+            })
+            .collect();
+        rows.push(Expr("list".into(), row));
+    }
+    let big_mat = Expr("matrix".into(), vec![Expr("list".into(), rows)]);
+    let big_src = big_mat.source();
+    assert!(parse(&big_src).is_err());
+    scope.vars.insert("M".into(), big_src);
+    let det_m = super::latex::compile(r"\det(M)", &scope).unwrap();
+    assert_eq!(det_m.expr.0, "det");
 }
