@@ -17,13 +17,15 @@ def source():
 
 def exercise(session, root):
     session.observe('01-mounted-filesystem', ['a-btrfs', 'Btrfs filesystem'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-mounted-filesystem', 'a-btrfs')
     session.click(x + 32, y + 55)
-    session.observe('02-btrfs-inspector', ['Btrfs filesystem', 'Filesystem UUID', 'Filesystem label'])
-    x, y = session.word('02-btrfs-inspector', 'Refresh', tree=True, minimum_y=150)
+    session.observe('02-btrfs-inspector', ['Btrfs filesystem', 'Filesystem UUID', 'Filesystem label', 'Allocation', 'Logical', 'Device', 'Metadata'])
+    x, y = session.word('02-btrfs-inspector', 'Refresh')
     session.click(x + 20, y)
-    session.observe('03-refreshed-inspector', ['Btrfs filesystem', 'Filesystem UUID', 'Filesystem label'])
+    session.observe('03-refreshed-inspector', ['Btrfs filesystem', 'Filesystem UUID', 'Filesystem label', 'Allocation', 'Logical', 'Device', 'Metadata'])
+    session.click(*session.word('03-refreshed-inspector', 'Fields', tree=True))
+    session.observe('03b-filesystem-fields', ['Filesystem UUID', 'Filesystem label', 'Filesystem sector size'])
     session.key('Escape')
     session.observe('04-returned-folder', ['a-btrfs', 'b-notes.txt'])
 

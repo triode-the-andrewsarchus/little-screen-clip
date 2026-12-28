@@ -118,6 +118,7 @@ impl Family {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Format {
     Text,
+    Input(super::input::Capability),
     Integer,
     Unsigned,
     Bytes,
@@ -320,7 +321,7 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
         return materialize_specs(specs);
     }
     let data = match context.family {
-        Usb => USB,
+        Usb => return usb_rules(context, true),
         Pci => PCI,
         Drm => DRM,
         Tty => return super::terminal::rules(path),
@@ -340,6 +341,9 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
         ScsiHost | Ata | Mdio => return super::storage_bus::rules(path),
         Iio => return super::iio::rules(path),
         Leds | Backlight | PlatformProfile => return super::illumination::rules(path),
+        // Event, mouse and joystick interfaces inherit capabilities from inputN.
+        // Its nested id/ and capabilities/ groups still use the relative rules below.
+        Input if context.direct && !super::buses::numbered(&context.leaf, "input") => &[],
         Input => INPUT,
         Hid => HID,
         Sound => SOUND,
@@ -368,6 +372,28 @@ pub(super) fn rules(context: &Context) -> Vec<Rule> {
             Some(Rule::new(name.to_str()?, label, *format))
         })
         .collect()
+}
+
+/// Parent lookups only need the registered device or interface identity.
+/// Configuration and runtime power belong to inspections of the object itself.
+pub(super) fn usb_rules(context: &Context, include_settings: bool) -> Vec<Rule> {
+    if let Some(specs) = specialized_specs(context) {
+        return materialize_specs(specs);
+    }
+    if !context.direct {
+        return Vec::new();
+    }
+    let (identity, settings) = if context.leaf.contains(':') {
+        (USB_INTERFACE, USB_INTERFACE_SETTINGS)
+    } else {
+        (USB_DEVICE, USB_DEVICE_SETTINGS)
+    };
+    let mut fields = materialize_specs(identity);
+    if include_settings {
+        fields.extend(materialize_specs(settings));
+        fields.extend(materialize_specs(USB_POWER));
+    }
+    fields
 }
 
 /// Conservative, family-scoped stable identity fields. Unknown fields remain live.
@@ -501,7 +527,7 @@ pub(super) fn sensor_channel(name: &str) -> Option<(&str, &str)> {
     }
     Some((channel, kind))
 }
-fn channel_rule(name: &str) -> Option<Rule> {
+pub(super) fn channel_rule(name: &str) -> Option<Rule> {
     let (channel, kind) = sensor_channel(name)?;
     if kind == "pwm" && channel == name {
         return Some(Rule::new(name, "Fan PWM", Format::Integer));
@@ -560,6 +586,40 @@ fn thermal_rule(context: &Context, name: &str) -> Option<Rule> {
         Format::Integer,
     ))
 }
+pub(super) fn memory_field<'a>(raw: &'a str, key: &str) -> io::Result<&'a str> {
+    let prefix = format!("{key}:");
+    let mut matching = raw.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let line = matching
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Memory field not exposed"))?;
+    if matching.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Duplicate memory field",
+        ));
+    }
+    Ok(line.trim())
+}
+
+pub(super) fn memory_bytes(line: &str) -> io::Result<u64> {
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    if fields.len() != 2 || fields[1] != "kB" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Unexpected memory unit",
+        ));
+    }
+    fields[0]
+        .parse::<u64>()
+        .ok()
+        .and_then(|v| v.checked_mul(1024))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Memory byte count overflow or malformed",
+            )
+        })
+}
 pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
     let raw = raw.trim();
     let invalid = || {
@@ -570,6 +630,7 @@ pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
     };
     let result = match rule.format {
         Format::Text => (Value::Text(raw.into()), raw.into()),
+        Format::Input(kind) => (Value::Text(raw.into()), kind.describe(raw)?),
         Format::Unsigned | Format::Bytes => {
             let value = raw.parse::<u64>().map_err(|_| invalid())?;
             (
@@ -706,7 +767,11 @@ pub(super) fn parse(rule: &Rule, raw: &str) -> io::Result<(Value, String)> {
                 .sum::<u64>();
             (
                 Value::CpuList(ranges),
-                format!("{count} logical CPUs · {raw}"),
+                if count == 0 {
+                    "0 logical CPUs".into()
+                } else {
+                    format!("{count} logical CPUs · {raw}")
+                },
             )
         }
         Format::Selection => selection(raw)?,
@@ -749,7 +814,7 @@ fn selection(raw: &str) -> io::Result<(Value, String)> {
     ))
 }
 
-fn decimal(value: f64) -> String {
+pub(super) fn decimal(value: f64) -> String {
     format!("{value:.6}")
         .trim_end_matches('0')
         .trim_end_matches('.')
@@ -795,8 +860,8 @@ pub(super) fn merge_cpu_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 use Format::{Boolean as B, CpuList as C, Integer as I, Scale as S, Text as T};
-type Spec = (&'static str, &'static str, Format);
-const USB: &[Spec] = &[
+pub(super) type Spec = (&'static str, &'static str, Format);
+const USB_DEVICE: &[Spec] = &[
     ("serial", "USB serial number", T),
     ("product", "USB product", T),
     ("manufacturer", "USB manufacturer", T),
@@ -808,15 +873,21 @@ const USB: &[Spec] = &[
     ("bcdUSB", "USB version", T),
     ("bNumInterfaces", "Interfaces", I),
     ("bNumConfigurations", "Configurations", I),
+];
+const USB_INTERFACE: &[Spec] = &[
     ("bInterfaceNumber", "Interface number", T),
     ("bInterfaceClass", "Interface class", T),
     ("bInterfaceSubClass", "Interface subclass", T),
     ("bInterfaceProtocol", "Interface protocol", T),
     ("bAlternateSetting", "Alternate setting", T),
-    ("bNumEndpoints", "Endpoint count", T),
+];
+const USB_INTERFACE_SETTINGS: &[Spec] = &[("bNumEndpoints", "Endpoint count", T)];
+const USB_DEVICE_SETTINGS: &[Spec] = &[
     ("bConfigurationValue", "Active configuration", I),
     ("bMaxPower", "Reported configuration maximum power", T),
     ("bmAttributes", "Active configuration attributes", T),
+];
+const USB_POWER: &[Spec] = &[
     ("power/control", "USB power policy", T),
     ("power/runtime_status", "USB power state", T),
 ];
@@ -1029,6 +1100,7 @@ const POWER: &[Spec] = &[
     ("manufacturer", "Manufacturer", T),
     ("model_name", "Model", T),
 ];
+use super::input::Capability;
 const INPUT: &[Spec] = &[
     ("name", "Input name", T),
     ("phys", "Physical path", T),
@@ -1036,15 +1108,43 @@ const INPUT: &[Spec] = &[
     ("id/product", "Input product ID", T),
     ("id/bustype", "Input bus ID", T),
     ("capabilities/ev", "Event capabilities", T),
-    ("capabilities/key", "Key capabilities", T),
-    ("capabilities/rel", "Relative axes", T),
-    ("capabilities/abs", "Absolute axes", T),
-    ("capabilities/sw", "Switch capabilities", T),
-    ("capabilities/led", "LED capabilities", T),
-    ("capabilities/ff", "Force feedback capabilities", T),
+    (
+        "capabilities/key",
+        "Key capabilities",
+        Format::Input(Capability::Keys),
+    ),
+    (
+        "capabilities/rel",
+        "Relative axes",
+        Format::Input(Capability::Relative),
+    ),
+    (
+        "capabilities/abs",
+        "Absolute axes",
+        Format::Input(Capability::Absolute),
+    ),
+    (
+        "capabilities/sw",
+        "Switch capabilities",
+        Format::Input(Capability::Switches),
+    ),
+    (
+        "capabilities/led",
+        "LED capabilities",
+        Format::Input(Capability::Lights),
+    ),
+    (
+        "capabilities/ff",
+        "Force feedback capabilities",
+        Format::Input(Capability::Feedback),
+    ),
     ("id/version", "Input device version", T),
     ("uniq", "Input unique ID", T),
-    ("properties", "Input properties", T),
+    (
+        "properties",
+        "Input properties",
+        Format::Input(Capability::Properties),
+    ),
 ];
 const HID: &[Spec] = &[("uevent", "HID kernel metadata", T)];
 const VIDEO: &[Spec] = &[
@@ -1292,6 +1392,38 @@ mod tests {
         let cpu = Context::from_parts(Path::new("/sys/devices/processor0"), Some("cpu"));
         assert_eq!(cpu.family, Family::Cpu);
         assert!(rule(&cpu, "online").is_none());
+    }
+
+    #[test]
+    fn input_device_attributes_stay_on_the_owner_and_its_aliased_groups() {
+        use std::os::unix::fs::symlink;
+        let (_temp, input, _, _) =
+            super::super::collector::registered_fixture("input", "input11", &[]);
+        let device = Context::discover(&input);
+        assert_eq!(rule(&device, "name").unwrap().label, "Input name");
+        for child in ["event10", "mouse0", "js2", "mice"] {
+            let channel = input.join(child);
+            std::fs::create_dir(&channel).unwrap();
+            symlink(input.join("subsystem"), channel.join("subsystem")).unwrap();
+            let context = Context::discover(&channel);
+            assert_eq!(context.family, Family::Input);
+            assert!(rules(&context).is_empty(), "{child}");
+        }
+        let alias = input.join("event10/device");
+        symlink(&input, &alias).unwrap();
+        for (group, name, label) in [
+            ("capabilities", "key", "Key capabilities"),
+            ("id", "vendor", "Input vendor ID"),
+        ] {
+            std::fs::create_dir(input.join(group)).unwrap();
+            assert_eq!(
+                rule(&device, &format!("{group}/{name}")).unwrap().label,
+                label
+            );
+            for path in [input.join(group), alias.join(group)] {
+                assert_eq!(rule(&Context::discover(&path), name).unwrap().label, label);
+            }
+        }
     }
 
     #[test]

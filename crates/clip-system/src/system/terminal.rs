@@ -21,7 +21,7 @@ pub(super) fn rules(path: &Path) -> Vec<Rule> {
     }
 }
 
-fn vt_number(name: &str) -> Option<u8> {
+pub(super) fn vt_number(name: &str) -> Option<u8> {
     let digits = name.strip_prefix("tty")?;
     let number: u8 = digits.parse().ok()?;
     (number <= 63 && digits == number.to_string()).then_some(number)
@@ -104,6 +104,12 @@ pub(super) fn active_vt(document: &Document) -> Option<u8> {
     if !alias {
         return None;
     }
+    observed_active(document)
+}
+
+/// Return only a current, successfully decoded activity observation. For an
+/// explicitly numbered console this describes the active VT used for comparison.
+pub(super) fn observed_active(document: &Document) -> Option<u8> {
     document.facts.iter().find_map(|fact| {
         if fact.label != "Virtual-console activity"
             || fact.source != Path::new("/sys/class/tty/tty0/active")
@@ -146,13 +152,17 @@ fn allocation(document: &mut Document, root: &Path, number: u8, reads: &mut Read
         Ok(physical_source)
     })();
     let fact = match result {
-        Ok(physical_source) => Fact::text(
-            "Virtual-console allocation",
-            format!(
-                "tty{number} · allocated console (observed kernel VC registration). No screen contents read."
-            ),
-            physical_source,
-        ),
+        Ok(physical_source) => {
+            let mut fact = Fact::text(
+                "Virtual-console allocation",
+                format!(
+                    "tty{number} · allocated console (observed kernel VC registration). No screen contents read."
+                ),
+                physical_source,
+            );
+            fact.semantic = Some(Value::Integer(number.into()));
+            fact
+        }
         Err(error) => {
             let mut fact = Fact::failure("Virtual-console allocation", source, error);
             let reason = fact.error.as_deref().unwrap_or("Registration unavailable");

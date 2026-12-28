@@ -37,19 +37,19 @@ def main():
                            ["move-floating-window", "--id", str(window["id"]),
                             "--x", str(left), "--y", "0"]]:
                 private.run_checked([str(session.niri), "msg", "action", *action], env=session.env)
-        session.observe("02b-two-clients", ["Network interface", "RECEIVER", "Shelf"])
-        session.click(855, 219)  # Close the receiver Shelf to expose operation results.
-        session.scroll_to_visible("03-relationships", ["Related kernel objects", "Browse folder"],
-                                  step=150, attempts=24, position=(500, 600))
+        session.observe("02b-two-clients", ["Network interface", "This folder is empty", "Shelf"])
+        session.click(*session.word("02b-two-clients", "Related", tree=True))
+        session.observe("03-relationships", ["Related kernel objects", "Browse folder"])
         x, y = session.word("03-relationships", "Kernel", minimum_y=300, last=True, tree=True)
         private.run_checked([str(session.pointer), "drag", "1280", "800",
                              str(x + 12), str(y), "1150", "450"], env=session.env)
-        session.observe("04-reference-received", ["Network interface", "0 completed", "1 failed"])
+        session.observe("04-reference-received", ["Network interface", "0 completed", "1 failed", "Safety admission"])
         # Receipt must reach the ordinary mutation safety admission, which refuses
         # kernel payload copying. Offering a MIME type alone is insufficient proof.
         # Failed reports are already expanded. Widen the receiver so the full
         # reason remains readable alongside its long captured kernel path.
-        for action in [["set-window-width", "--id", str(window["id"]), "1100"],
+        for action in [["focus-window", "--id", str(window["id"])],
+                       ["set-window-width", "--id", str(window["id"]), "1100"],
                        ["move-floating-window", "--id", str(window["id"]), "--x", "90", "--y", "0"]]:
             private.run_checked([str(session.niri), "msg", "action", *action], env=session.env)
         session.observe("05-admission-refused", ["Safety admission", "inspection-only", "0 completed", "1 failed"])

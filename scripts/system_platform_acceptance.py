@@ -15,17 +15,22 @@ def fixtures(root):
 
 
 def exercise(session, root):
-    session.observe('01-firmware-strips', ['a-wmi', 'b-acpi'])
-    session.click(848, 201)
+    session.observe('01-firmware-strips', ['a-wmi', 'b-acpi', 'WMI interface', 'Instances', 'ACPI namespace'])
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-wmi', 'b-acpi', 'c-platform', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-wmi')
     session.click(x + 32, y + 55)
-    session.observe('03-wmi-inspector', ['WMI semantics', 'WMI interface GUID', 'WMI instance count'])
+    session.observe('03-wmi-inspector', ['Firmware/platform relationships', 'Firmware node',
+                                        'WMI interface GUID', 'WMI instance count', 'No firmware methods'])
+    session.filter_inspector('semantics')
+    session.observe('03b-wmi-semantics', ['WMI semantics', 'GUID identifies an interface'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-folder-return', ['a-wmi', 'b-acpi'])
     x, y = session.word('04-folder-return', 'b-acpi')
     session.click(x + 32, y + 55)
-    session.observe('05-acpi-inspector', ['ACPI hardware ID', 'ACPI namespace path', 'ACPI cached enumeration'])
+    session.observe('05-acpi-inspector', ['ACPI hardware ID', 'ACPI namespace path', 'ACPI cached enumeration',
+                                        'Physical device'])
     session.key('Escape')
     session.observe('06-folder-return', ['b-acpi', 'c-platform'])
     x, y = session.word('06-folder-return', 'c-platform')

@@ -4,7 +4,6 @@ from pathlib import Path
 import json
 import subprocess
 import shutil
-import ui_acceptance_capture as private
 from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
@@ -24,21 +23,27 @@ def fixtures(root, binary):
 
 
 def exercise(session, root):
-    session.observe('01-usb-strip', ['a-usb', 'USB device'])
-    session.click(848, 201)
+    session.observe('01-usb-strip', ['a-usb', 'USB device', 'USB port path', 'Functions'])
+    session.hide_shelf()
     session.observe('02-usb-mixed', ['a-usb', 'notes.txt'])
     x, y = session.word('02-usb-mixed', 'a-usb')
     session.click(x + 32, y + 55)
-    session.observe('03-usb-inspector', ['USB vendor ID', 'USB product ID', 'Negotiated USB speed'])
+    session.observe('03-usb-inspector', ['USB vendor ID', 'USB product ID', 'Negotiated USB speed',
+                                         'USB port path', 'USB functions', 'bus current'])
     (session.output / 'files-owned-binary').unlink()
-    session.click(284, 172)
+    session.click(*session.word('03-usb-inspector', 'Refresh'))
     session.observe('03b-refresh-unlinked-executable', ['USB vendor ID', 'Negotiated USB speed'])
     refreshed = (session.output / '03b-refresh-unlinked-executable.txt').read_text()
     assert 'Observation incomplete' not in refreshed, 'helper failed after executable unlink'
     assert not (session.output / 'files-owned-binary').exists()
-    session.scroll_to_visible('03c-usb-interface-details', ['Alternate setting', 'Interface protocol'])
+    session.filter_inspector('alternate')
+    session.observe('03c-usb-alternate-setting', ['Alternate setting'])
+    session.filter_inspector('protocol')
+    session.observe('03c-usb-interface-details', ['Interface protocol'])
+    session.key('Escape')
+    session.observe('03d-usb-reset', ['USB topology', 'USB vendor ID'])
     session.scroll_to_visible('04-usb-relationships', ['Related kernel objects'], step=150, attempts=12)
-    session.scroll_to_visible('04b-usb-topology', ['USB topology', 'Coverage'], step=-150, attempts=12)
+    session.scroll_to_visible('04b-usb-topology', ['USB topology', 'objects', 'Observed'], step=-150, attempts=12)
     session.key('Escape')
     session.observe('05-usb-return', ['a-usb', 'notes.txt'])
 

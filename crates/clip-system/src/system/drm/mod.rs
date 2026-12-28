@@ -2,6 +2,7 @@
 mod edid;
 use super::{
     Document, Relation,
+    attributes::{Format, Rule},
     buses::{self, Topology},
     collector::Reads,
     model::{Fact, Outcome},
@@ -11,18 +12,37 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn access_role(name: &str) -> &'static str {
-    if name
-        .split_once('-')
-        .is_some_and(|(prefix, _)| prefix.starts_with("card"))
-    {
-        "DRM connector"
-    } else if name.starts_with("renderD") {
-        "DRM render access node"
-    } else if name.starts_with("controlD") {
-        "DRM legacy control node"
-    } else {
-        "DRM primary access node"
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    Connector,
+    Primary,
+    Render,
+    Legacy,
+}
+
+impl Access {
+    pub(super) fn of(name: &str) -> Self {
+        if name
+            .split_once('-')
+            .is_some_and(|(card, _)| buses::numbered(card, "card"))
+        {
+            Self::Connector
+        } else if buses::numbered(name, "renderD") {
+            Self::Render
+        } else if buses::numbered(name, "controlD") {
+            Self::Legacy
+        } else {
+            Self::Primary
+        }
+    }
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Connector => "DRM connector",
+            Self::Primary => "DRM primary access node",
+            Self::Render => "DRM render access node",
+            Self::Legacy => "DRM legacy control node",
+        }
     }
 }
 
@@ -39,7 +59,7 @@ pub(super) fn directory_group(sys: &Path) -> Option<(Option<PathBuf>, String)> {
     }
     Some((
         sys.join("device").canonicalize().ok(),
-        access_role(name).into(),
+        Access::of(name).title().into(),
     ))
 }
 
@@ -75,12 +95,18 @@ pub(super) fn collect(document: &mut Document, sys: &Path, reads: &mut Reads) {
         .join("device")
         .canonicalize()
         .ok();
-    let role = access_role(&name);
+    let role = Access::of(&name).title();
     document.title = role.into();
     let mut topology = Topology::new("Display connectors", format!("{name} · {role}"));
     let mut root = None;
     if let Some(gpu) = &gpu {
-        let driver = buses::driver(gpu).unwrap_or_else(|| "binding unavailable".into());
+        let driver = buses::driver(gpu);
+        if let Some(driver) = &driver {
+            document
+                .facts
+                .push(Fact::text("Graphics driver", driver, gpu.join("driver")));
+        }
+        let driver = driver.as_deref().unwrap_or("binding unavailable");
         topology.summary.push_str(&format!(" · {driver}"));
         root = Some(buses::add(
             &mut topology,
@@ -134,7 +160,11 @@ pub(super) fn collect(document: &mut Document, sys: &Path, reads: &mut Reads) {
     if let Some(gpu) = &gpu {
         related_nodes(document, gpu, &mut topology);
     }
-    document.facts.push(Fact::text("Display interpretation","Connected is presence detection; enabled reports an encoder association. Mode names and EDID timings are advertised, not a queried active mode. No DRM master or framebuffer access.",sys.into()));
+    document.facts.push(Fact::text(
+        "Display interpretation",
+        "Connected means a monitor was detected. Enabled means an encoder is assigned. Mode names and EDID timings describe advertised capabilities. Active settings were not queried. No DRM master or framebuffer access.",
+        sys.into(),
+    ));
     document.topology = Some(topology);
 }
 pub(super) fn primary_cards(
@@ -170,9 +200,12 @@ pub(super) fn primary_cards(
             }
         }
         Err(error) => {
-            let fact = Fact::failure("DRM primary-node inventory", gpu.join("drm"), error);
-            topology.coverage = fact.outcome.clone();
-            document.facts.push(fact);
+            topology.inventory_failure(
+                document,
+                "DRM primary-node inventory",
+                &gpu.join("drm"),
+                error,
+            );
         }
     }
 }
@@ -206,7 +239,7 @@ fn related_nodes(document: &mut Document, gpu: &Path, topology: &mut Topology) {
     let mut fact = Fact::text(
         "DRM sibling inventory",
         format!(
-            "{} observed sibling interfaces retained; at most 128 entries scanned and 32 retained. This is registration metadata, not active device use.",
+            "{} observed sibling interfaces. At most 128 entries scanned and 32 retained. Registration alone does not establish active device use.",
             paths.len()
         ),
         path,
@@ -237,10 +270,7 @@ fn connectors(
         let entries = match std::fs::read_dir(card) {
             Ok(entries) => entries,
             Err(error) => {
-                topology.coverage = Outcome::Unsupported;
-                document
-                    .facts
-                    .push(Fact::failure("Connector inventory", card.into(), error));
+                topology.inventory_failure(document, "Connector inventory", card, error);
                 return;
             }
         };
@@ -262,50 +292,40 @@ fn connectors(
         paths
     };
     for path in paths {
-        let status = reads
-            .read(&path.join("status"))
-            .unwrap_or_else(|_| "unavailable".into());
+        // A direct connector selection may already have these attributes.
+        // Reuse the observation (including failures) for the topology and Fields.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut field = |attribute: &str, label: &str| {
+            let rule = Rule::new(attribute, &format!("{name} · {label}"), Format::Text);
+            let fact = if selected.is_some() {
+                reads.observe(document, &path, &rule)
+            } else {
+                // A directory or card scan owns its own read budget and may
+                // revisit a connector in a new inventory.
+                let fact = reads.fact(&path, &rule);
+                document.facts.push(fact.clone());
+                fact
+            };
+            if topology.coverage == Outcome::Observed {
+                topology.coverage = fact.outcome;
+            }
+            fact.value.unwrap_or_else(|| "unavailable".into())
+        };
+        let status = field("status", "Connection status");
         let enabled = if detailed {
-            reads
-                .read(&path.join("enabled"))
-                .unwrap_or_else(|_| "unavailable".into())
+            let state = field("enabled", "Encoder association");
+            field("modes", "Advertised mode names");
+            state
         } else {
             "encoder state not queried".into()
         };
-        let fields: &[(&str, &str)] = if detailed {
-            &[
-                ("status", "Connection status"),
-                ("enabled", "Encoder association"),
-                ("modes", "Advertised mode names"),
-            ]
-        } else {
-            &[("status", "Connection status")]
-        };
-        for &(attribute, label) in fields {
-            let source = path.join(attribute);
-            let fact = match reads.read(&source) {
-                Ok(value) => Fact::text(
-                    format!(
-                        "{} · {label}",
-                        path.file_name().unwrap_or_default().to_string_lossy()
-                    ),
-                    value,
-                    source,
-                ),
-                Err(error) => Fact::failure(label, source, error),
-            };
-            if fact.outcome != Outcome::Observed && topology.coverage == Outcome::Observed {
-                topology.coverage = fact.outcome.clone();
-            }
-            document.facts.push(fact);
-        }
         let monitor = detailed
             .then(|| edid_facts(document, &path, reads))
             .flatten();
         let label = format!(
-            "{} · {status} · {enabled}{}",
-            path.file_name().unwrap_or_default().to_string_lossy(),
+            "{name} · {status} · {enabled}{}",
             monitor
+                .filter(|_| status == "connected")
                 .and_then(|monitor| monitor.name)
                 .map(|name| format!(" · {name}"))
                 .unwrap_or_default()
@@ -313,6 +333,7 @@ fn connectors(
         buses::add(topology, document, path, label, Some(parent));
     }
 }
+
 pub(super) fn edid_facts(
     document: &mut Document,
     connector: &Path,
@@ -354,7 +375,13 @@ pub(super) fn edid_facts(
     for timing in &monitor.timings {
         values.push(("Advertised base EDID detailed timing", timing.clone()));
     }
-    values.push(("EDID coverage",format!("{} validated extension blocks; extension timings not decoded here. Sysfs advertised mode names are shown separately.",monitor.extensions)));
+    values.push((
+        "EDID coverage",
+        format!(
+            "{} validated extension blocks. Only base EDID timings are decoded. Sysfs advertised mode names are shown separately.",
+            monitor.extensions
+        ),
+    ));
     for (label, value) in values {
         let mut fact = Fact::text(label, value, source.clone());
         fact.origin = "validated EDID metadata".into();
@@ -446,6 +473,42 @@ mod tests {
             }
             assert_eq!(reads.attempts().count(), 0);
         }
+    }
+
+    #[test]
+    fn direct_connector_rows_reuse_missing_and_observed_sources() {
+        let (_temp, connector, mut reads, mut doc) = registered_fixture("drm", "card5-DP-1", &[]);
+        doc.facts = vec![
+            Fact::text("Connection status", "connected", connector.join("status")),
+            Fact::failure(
+                "Encoder association",
+                connector.join("enabled"),
+                io::ErrorKind::PermissionDenied.into(),
+            ),
+            Fact::text(
+                "Advertised mode names",
+                "1920x1080",
+                connector.join("modes"),
+            ),
+        ];
+        let mut tree = Topology::new("Display connectors", String::new());
+        connectors(
+            &mut doc,
+            connector.parent().unwrap(),
+            &mut reads,
+            &mut tree,
+            0,
+            Some(&connector),
+            true,
+        );
+        assert_eq!(tree.coverage, doc.facts[1].outcome);
+        assert!(tree.nodes[0].label.contains("connected · unavailable"));
+        assert_eq!(
+            doc.facts.len(),
+            4,
+            "one row per source including unavailable EDID"
+        );
+        assert!(reads.attempts().all(|path| path.ends_with("edid")));
     }
 
     #[test]

@@ -5,44 +5,45 @@ use std::path::PathBuf;
 
 const RANDOM: &str =
     "Kernel cryptographically secure random-number interface. Preview consumes no random data.";
-const DESCRIPTIONS: &[((u32, u32), &str)] = &[
-    (
-        (1, 3),
-        "Discard sink / EOF source. Writes discard data; reads return EOF.",
-    ),
-    (
-        (1, 5),
-        "Infinite zero-byte source. Reads produce zero bytes; writes discard data.",
-    ),
-    (
-        (1, 7),
-        "Simulated full device. Writes fail with ENOSPC; reads produce zero bytes.",
-    ),
-    ((1, 8), RANDOM),
-    ((1, 9), RANDOM),
+const DESCRIPTIONS: &[((u32, u32), &str, &str)] = &[
+    ((1, 3), "Null device", "Discard sink / EOF source"),
+    ((1, 5), "Zero device", "Infinite zero-byte source"),
+    ((1, 7), "Full device", "Simulated full device"),
+    ((1, 8), "Random source", RANDOM),
+    ((1, 9), "Urandom source", RANDOM),
     (
         (1, 11),
+        "Kernel message interface",
         "Kernel message interface. Preview does not open or consume kernel records.",
     ),
     (
         (1, 1),
+        "Physical memory",
         "Physical memory access. No automatic reads or writes.",
     ),
-    ((1, 4), "Raw I/O port access. No automatic reads or writes."),
+    (
+        (1, 4),
+        "I/O ports",
+        "Raw I/O port access. No automatic reads or writes.",
+    ),
     (
         (5, 0),
+        "Controlling terminal",
         "Calling process's controlling terminal. No terminal input is read.",
     ),
     (
         (5, 1),
+        "System console",
         "System console interface. No console input is read.",
     ),
     (
         (5, 2),
-        "PTY allocator. Opening allocates a master/slave pair; preview never opens it.",
+        "Pseudoterminal allocator",
+        "Opening this interface allocates a pseudoterminal pair. Preview leaves it closed.",
     ),
     (
         (10, 229),
+        "FUSE interface",
         "Userspace filesystem interface (FUSE). Preview never opens it.",
     ),
 ];
@@ -51,16 +52,63 @@ pub(super) fn describe(document: &mut Document) {
     let Kind::Character { major, minor } = document.kind else {
         return;
     };
-    if (major, minor) == (1, 11) {
-        document.title = "Kernel message interface · 1:11".into();
-    }
-    if let Some((_, description)) = DESCRIPTIONS
+    if let Some((_, title, description)) = DESCRIPTIONS
         .iter()
-        .find(|(number, _)| *number == (major, minor))
+        .find(|(number, ..)| *number == (major, minor))
     {
+        if document.title.starts_with("Character device ") || major == 1 {
+            document.title = format!("{title} · character {major}:{minor}");
+        }
         let mut fact = Fact::text("Interface semantics", *description, document.path.clone());
         fact.interface = true;
+        fact.origin = "Character device major and minor numbers".into();
         document.facts.insert(0, fact);
+    }
+    // These are interface contracts from null(4), full(4) and random(4).
+    // Never test them by opening the node, including through an alias.
+    let fields: &[(&str, &str)] = match (major, minor) {
+        (1, 3) => &[
+            ("Reads", "End of file"),
+            ("Writes", "Discarded"),
+            (
+                "Typical use",
+                "Silence unwanted output or give a program empty input.",
+            ),
+        ],
+        (1, 5) => &[
+            ("Reads", "Zero-filled bytes"),
+            ("Writes", "Discarded"),
+            (
+                "Typical use",
+                "Supply a fixed amount of zero-filled input. A reader waiting for end of file would keep reading.",
+            ),
+        ],
+        (1, 7) => &[
+            ("Reads", "Zero-filled bytes"),
+            ("Writes", "No space left (ENOSPC)"),
+            (
+                "Typical use",
+                "Test how a program handles a failed write without filling a disk.",
+            ),
+        ],
+        (1, 8) => &[
+            ("Early boot", "Reads may wait for initialization."),
+            ("Random interface", "/dev/random"),
+        ],
+        (1, 9) => &[
+            (
+                "Early boot",
+                "Reads can return bytes before initialization finishes.",
+            ),
+            ("Random interface", "/dev/urandom"),
+        ],
+        _ => return,
+    };
+    for &(label, value) in fields {
+        let mut fact = Fact::text(label, value, document.path.clone());
+        fact.interface = true;
+        fact.origin = "Character device major and minor numbers".into();
+        document.facts.push(fact);
     }
 }
 
@@ -124,15 +172,17 @@ fn log_locations(document: &mut Document, candidates: impl IntoIterator<Item = P
             continue;
         }
         if relation.directory {
-            relation.label = "System journal directory".into();
+            let parent = relation.target.parent().unwrap_or(&relation.target);
+            relation.label = format!("System journal directory · {}", parent.display());
         }
         document.relations.push(relation);
         found += 1;
     }
+    let unit = if found == 1 { "location" } else { "locations" };
     let fact = Fact::text(
         "Kernel log inspection",
         format!(
-            "{found} conventional local log location(s) exposed; links below browse/reveal files. Locations may include non-kernel messages and are not a complete log history. Readability is unverified; normal account permissions apply. No log content was read."
+            "{found} local log {unit} found. No log content was read. Readability is unverified. Account permissions apply. Logs may be incomplete or include other messages."
         ),
         document.path.clone(),
     );
@@ -148,11 +198,16 @@ mod tests {
     fn pseudo_registry_uses_device_identity_instead_of_filename_or_payload() {
         let original =
             super::super::worker::interface(std::path::Path::new("/proc/uptime")).unwrap();
-        for &((major, minor), description) in DESCRIPTIONS {
+        for &((major, minor), title, description) in DESCRIPTIONS {
             let mut document = original.clone();
             document.kind = Kind::Character { major, minor };
+            document.title = format!("Character device {major}:{minor}");
             document.path = "/misleading/ordinary-name".into();
             describe(&mut document);
+            assert_eq!(
+                document.title,
+                format!("{title} · character {major}:{minor}")
+            );
             let fact = document
                 .facts
                 .iter()
@@ -161,6 +216,14 @@ mod tests {
             assert_eq!(fact.value.as_deref(), Some(description));
             assert_eq!(fact.source, document.path);
             assert!(fact.interface);
+            let streams = matches!((major, minor), (1, 3 | 5 | 7));
+            assert_eq!(document.observed_raw("Reads").is_some(), streams);
+            assert_eq!(document.observed_raw("Writes").is_some(), streams);
+            assert_eq!(document.observed_raw("Typical use").is_some(), streams);
+            assert_eq!(
+                document.observed_raw("Early boot").is_some(),
+                matches!((major, minor), (1, 8 | 9))
+            );
         }
         for kind in [
             Kind::Content,
@@ -174,12 +237,10 @@ mod tests {
             document.kind = kind;
             document.path = "/dev/null".into();
             describe(&mut document);
-            assert!(
-                !document
-                    .facts
-                    .iter()
-                    .any(|fact| fact.label == "Interface semantics")
-            );
+            assert!(!document.facts.iter().any(|fact| matches!(
+                fact.label.as_str(),
+                "Interface semantics" | "Reads" | "Writes"
+            )));
         }
     }
 

@@ -41,26 +41,38 @@ fn point(document: &Document, root: &Path, name: &str, label: &str) -> Option<Po
         })
 }
 fn observed_span(current: &Point, markers: &[Point]) -> Option<(f64, f64)> {
-    let values = current
-        .value
-        .into_iter()
-        .chain(
-            markers
-                .iter()
-                .filter(|marker| marker.unit == current.unit)
-                .filter_map(|marker| marker.value),
-        )
-        .collect::<Vec<_>>();
-    if markers
+    let value = current.fresh_value()?;
+    let (min, max) = markers
         .iter()
-        .all(|marker| marker.value.is_none() || marker.unit != current.unit)
-    {
-        return None;
-    }
-    let min = values.iter().copied().reduce(f64::min)?;
-    let max = values.iter().copied().reduce(f64::max)?;
-    (min.is_finite() && max.is_finite() && min < max).then_some((min, max))
+        .filter(|marker| marker.unit == current.unit)
+        .filter_map(Point::fresh_value)
+        .fold((value, value), |(min, max), n| (min.min(n), max.max(n)));
+    (min < max).then_some((min, max))
 }
+
+fn bounded_level(current: &Point, maximum: &Point) -> Option<(f64, f64)> {
+    let value = current.fresh_value()?;
+    let max = maximum.fresh_value()?;
+    (current.unit == maximum.unit && max > 0.0 && (0.0..=max).contains(&value))
+        .then_some((value, max))
+}
+// A cooling level or a powercap counter has a zero-based scale only when
+// the device reports a compatible maximum for this observation.
+fn bounded_series(label: &str, current: Point, maximum: Option<Point>, note: &str) -> Series {
+    let range = maximum
+        .as_ref()
+        .and_then(|limit| bounded_level(&current, limit))
+        .map(|(_, max)| (0.0, max));
+    Series {
+        label: label.into(),
+        current,
+        markers: maximum.into_iter().collect(),
+        notes: vec![note.into()],
+        range,
+        alarm: false,
+    }
+}
+
 pub(super) fn series(
     label: String,
     current: Point,
@@ -78,6 +90,17 @@ pub(super) fn series(
         alarm,
     }
 }
+fn sensor_label(document: &Document, root: &Path, channel: &str) -> String {
+    if let Some(label) = text(document, root, &format!("{channel}_label")) {
+        return label.to_owned();
+    }
+    named(document, root, &format!("{channel}_input"))
+        .and_then(|fact| fact.label.split(" · ").next())
+        .unwrap_or(channel)
+        .trim_end_matches("_input")
+        .to_owned()
+}
+
 pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
     let driver = named(document, root, "name")
         .and_then(|fact| fact.value.as_deref())
@@ -101,31 +124,16 @@ pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Se
         let Some(mut current) = current.or_else(|| alarm_point(document, root, &channel)) else {
             continue;
         };
-        let label = text(document, root, &format!("{channel}_label"))
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                named(document, root, &format!("{channel}_input"))
-                    .map(|fact| {
-                        fact.label
-                            .split(" · ")
-                            .next()
-                            .unwrap_or(&channel)
-                            .trim_end_matches("_input")
-                            .to_string()
-                    })
-                    .unwrap_or(channel.clone())
-            });
+        let label = sensor_label(document, root, &channel);
         let mut notes = Vec::new();
-        let mut alarm = false;
         if current.value.is_none() {
             notes.push(
                 "Unit/measurement unavailable or unverified; no normalized value is inferred"
                     .into(),
             );
         }
-        let (flags, reported_alarm) = channel_flags(document, root, &channel);
+        let (flags, alarm) = channel_flags(document, root, &channel);
         notes.extend(flags);
-        alarm |= reported_alarm;
         let mut markers = ["min", "max", "lcrit", "crit", "emergency"]
             .iter()
             .filter_map(|field| point(document, root, &format!("{channel}_{field}"), field))
@@ -156,7 +164,11 @@ pub(super) fn hwmon(document: &Document, root: &Path) -> (String, String, Vec<Se
         }
         rows.push(row);
     }
-    let summary = format!("{driver} · {} observed channels", rows.len());
+    let summary = format!(
+        "{driver} · {} observed channel{}",
+        rows.len(),
+        if rows.len() == 1 { "" } else { "s" }
+    );
     ("Hardware sensors".into(), summary, rows)
 }
 fn nvme_limits(markers: &mut [Point], notes: &mut Vec<String>) {
@@ -222,23 +234,12 @@ pub(super) fn thermal(document: &Document, root: &Path) -> (String, String, Vec<
         .is_some_and(|name| name.to_string_lossy().starts_with("cooling_device"));
     if cooling {
         if let Some(current) = point(document, root, "cur_state", "Current state") {
-            let markers = point(document, root, "max_state", "Maximum state")
-                .into_iter()
-                .collect();
-            let mut row = series(
-                kind.into(),
+            rows.push(bounded_series(
+                kind,
                 current,
-                markers,
-                vec!["Ordinal cooling state; not a percentage or a fan-speed measurement".into()],
-                false,
-            );
-            row.range = row
-                .markers
-                .first()
-                .and_then(|marker| marker.value)
-                .filter(|max| *max > 0.0)
-                .map(|max| (0.0, max));
-            rows.push(row);
+                point(document, root, "max_state", "Maximum state"),
+                "The cooling state is an ordinal level. It does not measure fan speed.",
+            ));
         }
     } else if let Some(current) = point(document, root, "temp", "Temperature") {
         let mut markers = Vec::new();
@@ -276,6 +277,7 @@ pub(super) fn thermal(document: &Document, root: &Path) -> (String, String, Vec<
     }
     let value = rows
         .first()
+        .filter(|row| !row.current.retained)
         .map(|row| row.current.display.as_str())
         .unwrap_or("measurement unavailable");
     let summary = if cooling {
@@ -283,6 +285,7 @@ pub(super) fn thermal(document: &Document, root: &Path) -> (String, String, Vec<
             "{kind} · State {value} / {}",
             rows.first()
                 .and_then(|row| row.markers.first())
+                .filter(|point| !point.retained)
                 .map(|point| point.display.as_str())
                 .unwrap_or("maximum unavailable")
         )
@@ -302,8 +305,8 @@ pub(super) fn thermal(document: &Document, root: &Path) -> (String, String, Vec<
     )
 }
 fn capacity_ratio(full: &Point, design: &Point, unit: &str) -> Option<Point> {
-    let value = full.value?;
-    let denominator = design.value?;
+    let value = full.fresh_value()?;
+    let denominator = design.fresh_value()?;
     if full.unit != unit || design.unit != unit || value < 0.0 || denominator <= 0.0 {
         return None;
     }
@@ -318,12 +321,8 @@ fn capacity_ratio(full: &Point, design: &Point, unit: &str) -> Option<Point> {
         unit: "%".into(),
         source: full.source.clone(),
         observed_ms: full.observed_ms.min(design.observed_ms),
-        retained: full.retained || design.retained,
-        outcome: if full.outcome != Outcome::Observed {
-            full.outcome.clone()
-        } else {
-            design.outcome.clone()
-        },
+        retained: false,
+        outcome: Outcome::Observed,
     })
 }
 fn power_state(document: &Document, root: &Path) -> Option<Series> {
@@ -339,18 +338,15 @@ fn power_state(document: &Document, root: &Path) -> Option<Series> {
         "Supply state".into(),
         points.next()?,
         points.collect(),
-        vec![
-            "Reported supply state; kernel health is separate from full/design capacity estimates"
-                .into(),
-        ],
+        if text(document, root, "online").is_some() && text(document, root, "status").is_none() {
+            vec!["Online reports whether this supply is available. A battery reports charging separately.".into()]
+        } else {
+            Vec::new()
+        },
         false,
     ))
 }
-pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let kind = text(document, root, "type").unwrap_or("supply type unavailable");
-    let status = text(document, root, "status")
-        .or_else(|| text(document, root, "online"))
-        .unwrap_or("state unavailable");
+fn capacity_readings(document: &Document, root: &Path, estimate: bool) -> Vec<Series> {
     let mut rows = Vec::new();
     if let Some(current) = point(document, root, "capacity", "Reported capacity") {
         let mut row = series("Capacity".into(), current, Vec::new(), Vec::new(), false);
@@ -362,29 +358,53 @@ pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Se
         let full = point(document, root, &format!("{prefix}_full"), "Full");
         let design = point(document, root, &format!("{prefix}_full_design"), "Design");
         if let Some(current) = now {
-            rows.push(series(
+            let mut remaining = series(
                 label.into(),
                 current,
                 full.clone().into_iter().chain(design.clone()).collect(),
-                vec![
-                    "Energy and charge are shown separately without inferred voltage conversion"
-                        .into(),
-                ],
+                Vec::new(),
                 false,
-            ));
+            );
+            // Use the same zero origin as the full viewer's bars. A partially
+            // discharged battery may be the lowest of the three observations.
+            if let Some((low, high)) = remaining.range
+                && low >= 0.0
+            {
+                remaining.range = Some((0.0, high));
+            }
+            rows.push(remaining);
         }
-        if kind == "Battery"
-            && text(document, root, "present") != Some("No")
-            && let Some(estimate) = full
-                .as_ref()
-                .zip(design.as_ref())
-                .and_then(|(full, design)| capacity_ratio(full, design, unit))
+        if estimate
+            && let Some((full, design)) = full.zip(design)
+            && let Some(estimate) = capacity_ratio(&full, &design, unit)
         {
-            let mut row=series(format!("{label} full/design ratio"),estimate,full.clone().into_iter().chain(design.clone()).collect(),vec!["Capacity estimate, separate from the kernel health state; values above 100% are preserved".into()],false);
+            let mut row = series(
+                format!("{label} full/design ratio"),
+                estimate,
+                vec![full, design],
+                vec!["Estimated from full and design capacities. The kernel reports battery health separately.".into()],
+                false,
+            );
             row.range = Some((0.0, 100.0));
             rows.push(row);
         }
     }
+    rows
+}
+
+pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
+    let kind = text(document, root, "type").unwrap_or("supply type unavailable");
+    let absent = text(document, root, "present") == Some("No");
+    let status = if absent {
+        "Not present"
+    } else {
+        text(document, root, "status").unwrap_or_else(|| match text(document, root, "online") {
+            Some("Yes") => "Online",
+            Some("No") => "Offline",
+            _ => "state unavailable",
+        })
+    };
+    let mut rows = capacity_readings(document, root, kind == "Battery" && !absent);
     for (name, label) in [
         ("voltage_now", "Voltage"),
         ("current_now", "Current"),
@@ -395,12 +415,13 @@ pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Se
             rows.push(series(label.into(), current, Vec::new(), Vec::new(), false));
         }
     }
-    let summary = format!(
-        "{kind} · {status}{}",
-        rows.first()
-            .map(|row| format!(" · {}", row.current.display))
-            .unwrap_or_default()
-    );
+    let mut summary = format!("{kind} · {status}");
+    // A percentage derived from the battery's design rating must never be
+    // presented as the current state of charge.
+    if !absent && let Some(reported) = text(document, root, "capacity") {
+        summary.push_str(" · ");
+        summary.push_str(reported);
+    }
     if let Some(state) = power_state(document, root) {
         rows.insert(0, state);
     }
@@ -444,14 +465,16 @@ pub(super) fn brightness(
             false,
         );
         row.range = range;
-        summary.push_str(&format!(" · {label}: {}", row.current.display));
+        if !row.current.retained {
+            summary.push_str(&format!(" · {label}: {}", row.current.display));
+        }
         rows.push(row);
     }
     if backlight {
         if let Some(kind) = text(document, root, "type") {
             summary.push_str(&format!(" · {kind}"));
         }
-    } else if let Some(fact) = named(document, root, "trigger") {
+    } else if let Some(fact) = document.observed_attribute(root, "trigger") {
         if let Some(Value::Selection {
             selected: Some(selected),
             ..
@@ -480,14 +503,7 @@ fn brightness_range(
     maximum: Option<&Point>,
     notes: &mut Vec<String>,
 ) -> Option<(f64, f64)> {
-    let max = maximum
-        .and_then(|point| point.value)
-        .filter(|value| value.is_finite() && *value > 0.0);
-    let valid = current
-        .value
-        .zip(max)
-        .filter(|(value, max)| value.is_finite() && *value >= 0.0 && *value <= *max);
-    if let Some((value, max)) = valid {
+    if let Some((value, max)) = maximum.and_then(|limit| bounded_level(current, limit)) {
         current.display = format!(
             "{:.1}% ({value:.0}/{max:.0}){}",
             value * 100.0 / max,
@@ -499,46 +515,46 @@ fn brightness_range(
         );
         Some((0.0, max))
     } else {
-        notes.push("Percentage unavailable: missing, zero or invalid maximum/brightness; raw observation retained".into());
+        notes.push("Percentage unavailable. A current brightness reading and a valid, nonzero maximum are required.".into());
         None
     }
 }
 
-pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let name = text(document, root, "name")
-        .map(str::to_string)
+fn device_name(document: &Document, root: &Path) -> String {
+    text(document, root, "name")
+        .map(str::to_owned)
         .unwrap_or_else(|| {
             root.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned()
-        });
+        })
+}
+
+pub(super) fn powercap(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
+    let name = device_name(document, root);
     let mut rows = Vec::new();
-    for (field, label, max) in [
+    for (field, label, max, note) in [
         (
             "energy_uj",
             "Energy counter snapshot",
             "max_energy_range_uj",
+            "The energy counter can wrap or reset. Measuring consumption or average power requires readings over time.",
         ),
-        ("power_uw", "Reported power", "max_power_range_uw"),
+        (
+            "power_uw",
+            "Reported power",
+            "max_power_range_uw",
+            "The device reports power separately from any configured limits.",
+        ),
     ] {
         if let Some(current) = point(document, root, field, label) {
-            let markers = point(document, root, max, "Exposed range")
-                .into_iter()
-                .collect();
-            let mut row=series(label.into(),current,markers,vec!["Energy is a wrapping/resettable counter snapshot, not interval consumption; no power is inferred from a single counter observation".into()],false);
-            row.range = row
-                .current
-                .value
-                .zip(
-                    row.markers
-                        .first()
-                        .filter(|marker| marker.unit == row.current.unit)
-                        .and_then(|marker| marker.value),
-                )
-                .filter(|(value, max)| *value >= 0.0 && *max > 0.0 && *value <= *max)
-                .map(|(_, max)| (0.0, max));
-            rows.push(row);
+            rows.push(bounded_series(
+                label,
+                current,
+                point(document, root, max, "Exposed range"),
+                note,
+            ));
         }
     }
     rows.extend(powercap_constraints(document, root));
@@ -640,21 +656,22 @@ pub(super) fn regulator(document: &Document, root: &Path) -> (String, String, Ve
                 .filter(|name| !name.trim().is_empty())
                 .filter_map(|name| point(document, root, name, name))
                 .collect();
-            rows.push(series(label.into(),current,markers,vec!["Configured settings/requested load, not a physical voltage/current measurement; undefined constraints do not establish a numeric plot bound".into()],text(document,root,"status")==Some("error")));
+            let note = "Settings and requests describe the intended output. Measuring the actual voltage or current requires a sensor.";
+            let alarm = text(document, root, "status") == Some("error");
+            rows.push(series(
+                label.into(),
+                current,
+                markers,
+                vec![note.into()],
+                alarm,
+            ));
         }
     }
     ("Regulator settings and constraints".into(), summary, rows)
 }
 
 pub(super) fn devfreq(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let name = text(document, root, "name")
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            root.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
+    let name = device_name(document, root);
     let governor = text(document, root, "governor").unwrap_or("governor unavailable");
     let summary = format!("{name} · {governor}");
     let mut rows = Vec::new();
@@ -974,6 +991,11 @@ mod tests {
         assert_eq!(row.current.unit, "state");
         assert_eq!(row.range, Some((0.0, 5.0)));
         assert!(!row.current.display.contains('%'));
+        document.facts[2].retained = true;
+        let (_, summary, rows) = thermal(&document, &document.path);
+        assert!(summary.contains("State 2 / maximum unavailable"));
+        assert!(rows[0].range.is_none());
+        assert!(rows[0].markers[0].retained);
         let zone = fixture(
             Family::Thermal,
             &[
@@ -989,7 +1011,7 @@ mod tests {
     }
     #[test]
     fn power_status_strip_paints_reported_fields_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let document = fixture(
             Family::PowerSupply,
             &[
@@ -1004,37 +1026,15 @@ mod tests {
         );
         let data =
             super::super::assemble(&document, super::super::Kind::Power, &document.path).unwrap();
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let context = egui::Context::default();
-            let output =
-                clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            super::super::ui::paint(
-                                ui,
-                                egui::Rect::from_min_size(
-                                    egui::pos2(10.0, 10.0),
-                                    egui::vec2(1500.0, 52.0),
-                                ),
-                                &data,
-                                clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette),
-                                &palette,
-                            );
-                        })
-                    });
-                });
-            let text = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+        for frame in strips([180., 600., 1500.], |ui, rect, c, palette| {
+            super::super::ui::paint(ui, rect, &data, c, palette, &document);
+        }) {
+            let text = frame.labels.join("\n");
+            assert!(text.contains("Status: Discharging"), "{text}");
+            if frame.rect.width() < 1500. {
+                continue;
+            }
             for expected in [
-                "Status: Discharging",
                 "Present: Yes",
                 "Online: No",
                 "Kernel health: Good",
@@ -1089,7 +1089,7 @@ mod tests {
             &[("type", "Battery"), ("capacity", "82"), ("online", "1")],
         );
         let (_, summary, rows) = power(&document, &document.path);
-        assert_eq!(summary, "Battery · Yes · 82 %");
+        assert_eq!(summary, "Battery · Online · 82 %");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].label, "Supply state");
         assert_eq!(rows[0].current.label, "Online");
@@ -1098,6 +1098,81 @@ mod tests {
         let empty = fixture(Family::PowerSupply, &[("type", "Mains")]);
         assert!(power(&empty, &empty.path).2.is_empty());
     }
+    #[test]
+    fn reported_charge_is_distinct_from_design_capacity_and_absence() {
+        let doc = fixture(
+            Family::PowerSupply,
+            &[
+                ("type", "Battery"),
+                ("status", "Charging"),
+                ("energy_full", "45000000"),
+                ("energy_full_design", "50000000"),
+            ],
+        );
+        let (_, summary, rows) = power(&doc, &doc.path);
+        assert_eq!(summary, "Battery · Charging");
+        let ratio = rows
+            .iter()
+            .find(|r| r.label == "Energy full/design ratio")
+            .unwrap();
+        assert_eq!(ratio.current.value, Some(90.0));
+        assert_eq!(ratio.references().count(), 0);
+
+        let doc = fixture(
+            Family::PowerSupply,
+            &[("type", "Battery"), ("present", "0"), ("capacity", "0")],
+        );
+        assert_eq!(power(&doc, &doc.path).1, "Battery · Not present");
+    }
+
+    #[test]
+    fn mains_status_opens_its_own_field_even_in_a_narrow_viewer() {
+        use crate::system::overview::{Comparison, Focus, inspector, testing::full_strips};
+        use clip_ui::ui_appearance::palette_for_ui;
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        for (raw, summary, display) in [
+            ("0", "Mains · Offline", "No"),
+            ("1", "Mains · Online", "Yes"),
+        ] {
+            let mut doc = fixture(
+                Family::PowerSupply,
+                &[("type", "Mains"), ("online", raw), ("model_name", "AC-65")],
+            );
+            doc.interface_directory = true;
+            doc.telemetry = super::super::assemble(&doc, super::super::Kind::Power, &doc.path);
+            for frame in full_strips(&doc, [155., 350., 760.]) {
+                let text = frame.labels.join(" ");
+                assert!(text.contains(display), "{text}");
+                if frame.rect.width() >= 760. {
+                    assert!(text.contains(summary) && text.contains("AC-65"), "{text}");
+                }
+            }
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(280., 820.))
+                .build_ui_state(
+                    |ui, focus| {
+                        assert!(inspector(
+                            ui,
+                            &doc,
+                            palette_for_ui(ui),
+                            focus,
+                            &Comparison::default()
+                        ));
+                        assert!(ui.min_rect().width() <= 281.);
+                    },
+                    Focus::default(),
+                );
+            h.run();
+            h.get_by_label(summary);
+            h.get_by_label(&format!("Inspect Online · {display}"))
+                .click();
+            h.run();
+            assert_eq!(h.state().query, "online");
+            assert!(h.query_by_label_contains("full/design").is_none());
+        }
+    }
+
     #[test]
     fn battery_energy_and_charge_ratios_are_independent_and_not_clamped() {
         let document = fixture(
@@ -1115,14 +1190,10 @@ mod tests {
             ],
         );
         let (_, _, rows) = power(&document, &document.path);
-        assert_eq!(
-            rows.iter()
-                .find(|row| row.label == "Energy")
-                .unwrap()
-                .current
-                .unit,
-            "Wh"
-        );
+        let energy = rows.iter().find(|row| row.label == "Energy").unwrap();
+        assert_eq!(energy.range.unwrap().0, 0.);
+        assert_eq!(energy.current.unit, "Wh");
+        assert_eq!(energy.references().count(), 2);
         assert_eq!(
             rows.iter()
                 .find(|row| row.label == "Charge")
@@ -1151,6 +1222,40 @@ mod tests {
                 .abs()
                 < 1e-6
         );
+    }
+    #[test]
+    fn battery_estimates_and_summary_exclude_retained_inputs() {
+        let mut document = fixture(
+            Family::PowerSupply,
+            &[
+                ("type", "Battery"),
+                ("status", "Charging"),
+                ("capacity", "82"),
+                ("energy_now", "41000000"),
+                ("energy_full", "49000000"),
+                ("energy_full_design", "50000000"),
+            ],
+        );
+        document.facts[2].retained = true;
+        for index in [4, 5] {
+            document.facts[index].retained = true;
+            let (_, summary, rows) = power(&document, &document.path);
+            assert_eq!(summary, "Battery · Charging");
+            assert!(
+                rows.iter()
+                    .any(|row| row.label == "Capacity" && row.current.retained)
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| row.label == "Energy" && row.current.value == Some(41.0))
+            );
+            assert!(
+                !rows
+                    .iter()
+                    .any(|row| row.label == "Energy full/design ratio")
+            );
+            document.facts[index].retained = false;
+        }
     }
     #[test]
     fn capacity_estimates_reject_zero_design_mismatched_units_and_absent_batteries() {
@@ -1243,6 +1348,12 @@ mod tests {
         assert_eq!(data.series[0].current.observed_ms, 1000);
         assert!(data.series[0].current.retained);
         assert_eq!(data.series[0].current.outcome, Outcome::TimedOut);
+        assert!(data.series[0].range.is_none());
+        let mut selected = current.clone();
+        selected.path = previous.path.join("temp1_input");
+        let focused = super::super::assemble(&selected, descriptor.kind, &descriptor.root).unwrap();
+        assert!(focused.summary.starts_with("Last · "));
+        assert!(focused.summary.contains("44 °C"));
         current.generation = previous.generation + 1;
         current.telemetry = None;
         current.facts.clear();
@@ -1302,5 +1413,39 @@ mod tests {
         assert!((row.current.value.unwrap() - 50.1960784).abs() < 1e-6);
         assert_eq!(row.current.unit, "%");
         assert_eq!(row.range, Some((0.0, 100.0)));
+    }
+
+    #[test]
+    fn sensor_history_keeps_distinct_units_negative_values_and_missing_intervals() {
+        use crate::system::{
+            overview::Comparison,
+            telemetry::{Kind, assemble},
+        };
+        let mut doc = fixture(
+            Family::Hwmon,
+            &[
+                ("name", "fixture"),
+                ("temp1_input", "-4200"),
+                ("temp1_max", "50000"),
+                ("fan1_input", "1100"),
+                ("pwm1", "163"),
+            ],
+        );
+        doc.generation = 26;
+        doc.stamp_fact_generations();
+        doc.telemetry = assemble(&doc, Kind::Hwmon, &doc.path);
+        let mut comparison = Comparison::start(&doc);
+        assert_eq!(comparison.recent.len(), 2);
+        assert!(comparison.recent[0].field.source.ends_with("temp1_input"));
+        assert_eq!(comparison.recent[0].samples[0].value, -4.2);
+        assert!(comparison.recent[1].field.source.ends_with("fan1_input"));
+        let mut next = doc.clone();
+        next.facts[1].retained = true;
+        comparison.refresh(&doc, &next);
+        assert!(comparison.recent[0].unavailable);
+        next.facts[1].retained = false;
+        next.facts[1].observed_ms += 100;
+        comparison.refresh(&doc, &next);
+        assert!(comparison.recent[0].samples[1].gap_before);
     }
 }

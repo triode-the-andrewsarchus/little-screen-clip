@@ -39,6 +39,23 @@ pub struct Point {
     pub outcome: Outcome,
 }
 impl Point {
+    /// Retained readings can be displayed with their age, but cannot supply a
+    /// reference for a newly derived measurement or chart.
+    fn fresh_value(&self) -> Option<f64> {
+        self.value.filter(|value| {
+            value.is_finite() && !self.retained && self.outcome == Outcome::Observed
+        })
+    }
+
+    fn caption(&self, series: Option<&str>) -> String {
+        let status = if self.retained { "Last · " } else { "" };
+        if series.is_some_and(|name| self.label == name || self.label == "Full/design estimate") {
+            format!("{status}{}", self.display)
+        } else {
+            format!("{status}{}: {}", self.label, self.display)
+        }
+    }
+
     fn fact(fact: &Fact, label: impl Into<String>) -> Self {
         let (value, unit) = match &fact.semantic {
             Some(Value::Measurement { value, unit }) => (Some(*value), unit.clone()),
@@ -86,10 +103,7 @@ fn named<'a>(document: &'a Document, root: &Path, name: &str) -> Option<&'a Fact
         .find(|fact| fact.source == root.join(name))
 }
 fn text<'a>(document: &'a Document, root: &Path, name: &str) -> Option<&'a str> {
-    named(document, root, name)
-        .filter(|fact| fact.outcome == Outcome::Observed && !fact.retained)?
-        .value
-        .as_deref()
+    document.observed_attribute(root, name)?.value.as_deref()
 }
 fn present(fact: &Fact) -> bool {
     fact.outcome != Outcome::Missing || fact.value.is_some()
@@ -127,7 +141,7 @@ pub(super) fn assemble(document: &Document, kind: Kind, root: &Path) -> Option<T
                     .collect()
             })
             .unwrap_or_default();
-        summary = format!("{}: {}", current.label, current.display);
+        summary = current.caption(None);
         series = vec![derive::series(
             current.label.clone(),
             current,

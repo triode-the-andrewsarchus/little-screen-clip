@@ -8,9 +8,12 @@ from file_manager_acceptance import compile_preload, application_arguments, medi
 
 def exercise(session, root):
     session.observe('01-mixed-folder', ['a-network', 'notes.txt'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-mixed-folder', 'a-network')
     session.click(x + 32, y + 55)
+    session.observe('01a-inspector', ['Network interface', 'Namespace view'])
+    x, y = session.word('01a-inspector', 'Namespace')
+    session.click(x + 10, y)
     session.observe('02-initial-unavailable', ['Network interface', 'udev unavailable', 'Carrier'])
     session.observe('03-subscribed', ['Network interface', 'udev monitoring plus visible revalidation'])
     session.observe('04-overflow-gap', ['Network interface', 'udev unavailable', 'Carrier'])
@@ -27,9 +30,10 @@ def exercise(session, root):
     records = [(int(ms), int(pid), event, int(attempt)) for ms, pid, event, attempt in map(str.split, lines)]
     assert all(pid == session.process.pid for _, pid, _, _ in records), records
     attempts = [row for row in records if row[2] != 'overflow']
-    assert [row[3] for row in attempts] == list(range(8)), records
-    assert [row[2] for row in attempts] == ['denied'] * 4 + ['enabled', 'denied', 'denied', 'enabled'], records
-    assert sum(row[2] == 'overflow' for row in records) == 1, records
+    assert [row[3] for row in attempts] == list(range(len(attempts))), records
+    events = ' '.join(row[2] for row in records)
+    # Slow frame extraction may allow more retries, never fewer.
+    assert re.fullmatch(r'(?:denied ){4,}enabled overflow (?:denied ){2,}enabled', events), records
     assert all(right[0] - left[0] >= 1800 for left, right in zip(attempts, attempts[1:])), records
     generations = {}
     for stage in ['02-initial-unavailable', '04-overflow-gap', '05-resumed']:
@@ -54,6 +58,10 @@ def main():
     def environment(env, _children):
         env['LD_PRELOAD'] = str(library)
         env['VEYLAR_UDEV_FAULT_LOG'] = str(output / 'faults.log')
+        # Session.observe writes these markers only after the expected UI is visible.
+        env['VEYLAR_UDEV_SAW_DENIAL'] = str(output / '02-initial-unavailable.txt')
+        env['VEYLAR_UDEV_SAW_SUBSCRIPTION'] = str(output / '03-subscribed.txt')
+        env['VEYLAR_UDEV_SAW_GAP'] = str(output / '04-overflow-gap.txt')
         env.pop('VEYLAR_UDEV_FAULT_OWNER', None)
     return run_application_acceptance(args, output, root, exercise, 'udev failure, overflow and reconnect', environment)
 

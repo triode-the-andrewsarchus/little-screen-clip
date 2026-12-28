@@ -7,6 +7,19 @@ use super::{
     model::Fact,
 };
 use std::path::Path;
+
+pub(super) const SCSI_HOST: &str = "SCSI host metadata";
+pub(super) const ATA_PORT: &str = "ATA port metadata";
+pub(super) const ATA_LINK: &str = "ATA link metadata";
+pub(super) const ATA_DEVICE: &str = "ATA device metadata";
+
+// Drivers can successfully return the literal sentinel even for all three
+// SATA speeds. Preserve it in the source fields, never as a measured speed.
+pub(super) fn reported(value: &str) -> bool {
+    let value = value.trim().trim_matches(['<', '>']);
+    !value.is_empty() && !value.eq_ignore_ascii_case("unknown")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Object {
     Scsi,
@@ -38,62 +51,83 @@ fn object(path: &Path) -> Option<Object> {
     }
 }
 pub(super) fn rules(path: &Path) -> Vec<Rule> {
-    use Format::{Text as T, Unsigned as U};
-    let specs: &[(&str, &str, Format)] = match object(path) {
-        Some(Object::Scsi) => &[
-            ("proc_name", "SCSI host driver label", T),
-            ("state", "SCSI host kernel state", T),
-            ("unique_id", "Driver-provided host identifier", U),
-            ("can_queue", "Host queue capacity", U),
-            ("cmd_per_lun", "Commands per LUN limit", Format::Integer),
-            ("sg_tablesize", "Scatter/gather entry capacity", U),
-            (
-                "link_power_management_policy",
-                "Configured link power policy",
-                T,
-            ),
-        ],
-        Some(Object::AtaPort) => &[
-            ("port_no", "Host-local ATA port number", U),
-            ("nr_pmp_links", "Registered port-multiplier link count", U),
-            ("idle_irq", "Idle interrupt count", U),
-        ],
-        Some(Object::AtaLink) => &[
-            ("hw_sata_spd_limit", "Exposed hardware SATA speed limit", T),
-            ("sata_spd_limit", "Libata SATA speed limit", T),
-            ("sata_spd", "Reported SATA link speed", T),
-        ],
-        Some(Object::AtaDevice) => &[
-            ("class", "ATA device class", T),
-            ("pio_mode", "Configured PIO mode", T),
-            ("dma_mode", "Configured DMA mode", T),
-            ("xfer_mode", "Configured transfer mode", T),
-            ("trim", "Reported TRIM mode", T),
-            ("spdn_cnt", "Recorded speed-down count", U),
-        ],
-        Some(Object::Mdio(true)) => &[
-            ("phy_id", "Cached PHY identifier", T),
-            ("phy_interface", "Configured PHY interface", T),
-            (
-                "phy_has_fixups",
-                "Kernel PHY fixups applied",
-                Format::Boolean("Yes", "No"),
-            ),
-            (
-                "phy_standalone",
-                "Reported standalone PHY mode",
-                Format::Boolean("Yes", "No"),
-            ),
-            (
-                "phy_dev_flags",
-                "PHY consumer flags (kernel-specific hex)",
-                T,
-            ),
-        ],
-        Some(Object::Mdio(false)) | None => &[],
-    };
-    attributes::materialize_specs(specs)
+    object(path).map_or_else(Vec::new, |kind| description(kind).1)
 }
+
+// Select the heading and allowed attributes from the same registration.
+fn description(kind: Object) -> (&'static str, Vec<Rule>) {
+    use Format::{Text as T, Unsigned as U};
+    let (title, specs): (&str, &[attributes::Spec]) = match kind {
+        Object::Scsi => (
+            SCSI_HOST,
+            &[
+                ("proc_name", "SCSI host driver label", T),
+                ("state", "SCSI host kernel state", T),
+                ("unique_id", "Driver-provided host identifier", U),
+                ("can_queue", "Host queue capacity", U),
+                ("cmd_per_lun", "Commands per LUN limit", Format::Integer),
+                ("sg_tablesize", "Scatter/gather entry capacity", U),
+                (
+                    "link_power_management_policy",
+                    "Configured link power policy",
+                    T,
+                ),
+            ],
+        ),
+        Object::AtaPort => (
+            ATA_PORT,
+            &[
+                ("port_no", "Host-local ATA port number", U),
+                ("nr_pmp_links", "Registered port-multiplier link count", U),
+                ("idle_irq", "Idle interrupt count", U),
+            ],
+        ),
+        Object::AtaLink => (
+            ATA_LINK,
+            &[
+                ("hw_sata_spd_limit", "Exposed hardware SATA speed limit", T),
+                ("sata_spd_limit", "Libata SATA speed limit", T),
+                ("sata_spd", "Reported SATA link speed", T),
+            ],
+        ),
+        Object::AtaDevice => (
+            ATA_DEVICE,
+            &[
+                ("class", "ATA device class", T),
+                ("pio_mode", "Configured PIO mode", T),
+                ("dma_mode", "Configured DMA mode", T),
+                ("xfer_mode", "Configured transfer mode", T),
+                ("trim", "Reported TRIM mode", T),
+                ("spdn_cnt", "Recorded speed-down count", U),
+            ],
+        ),
+        Object::Mdio(true) => (
+            "Registered MDIO PHY metadata",
+            &[
+                ("phy_id", "Cached PHY identifier", T),
+                ("phy_interface", "Configured PHY interface", T),
+                (
+                    "phy_has_fixups",
+                    "Kernel PHY fixups applied",
+                    Format::Boolean("Yes", "No"),
+                ),
+                (
+                    "phy_standalone",
+                    "Reported standalone PHY mode",
+                    Format::Boolean("Yes", "No"),
+                ),
+                (
+                    "phy_dev_flags",
+                    "PHY consumer flags (kernel-specific hex)",
+                    T,
+                ),
+            ],
+        ),
+        Object::Mdio(false) => ("Registered MDIO device metadata", &[]),
+    };
+    (title, attributes::materialize_specs(specs))
+}
+
 pub(super) fn collect(
     document: &mut Document,
     root: &Path,
@@ -103,20 +137,30 @@ pub(super) fn collect(
     let Some(kind) = object(root) else {
         return;
     };
-    for rule in rules(root) {
+    let (title, rules) = description(kind);
+    for rule in rules {
         reads.observe(document, root, &rule);
         checkpoint(document);
     }
-    let title = match kind {
-        Object::Scsi => "SCSI host metadata",
-        Object::AtaPort => "ATA port metadata",
-        Object::AtaLink => "ATA link metadata",
-        Object::AtaDevice => "ATA device metadata",
-        Object::Mdio(true) => "Registered MDIO PHY metadata",
-        Object::Mdio(false) => "Registered MDIO device metadata",
-    };
     document.title = title.into();
-    let summary = buses::attribute_summary(document, root);
+    let summary = if matches!(kind, Object::Mdio(_)) {
+        buses::attribute_summary(document, root)
+    } else {
+        buses::scoped_summary(document, root, |fact| {
+            let value = fact.value.as_deref().filter(|v| reported(v))?;
+            Some(match fact.label.as_str() {
+                "SCSI host driver label"
+                | "SCSI host kernel state"
+                | "ATA device class"
+                | "Configured transfer mode"
+                | "Reported SATA link speed" => value.into(),
+                "Host-local ATA port number" => format!("Port {value}"),
+                "Host queue capacity" => format!("Queue capacity {value}"),
+                "Registered port-multiplier link count" => format!("Multiplier links {value}"),
+                _ => return None,
+            })
+        })
+    };
     let mut topology = Topology::new("Registered controller/device relationships", summary);
     let ancestors = buses::ancestors(root, 12, |path| {
         object(path).is_some()

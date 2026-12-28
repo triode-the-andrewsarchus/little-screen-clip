@@ -37,8 +37,20 @@ impl fmt::Display for Outcome {
         )
     }
 }
+/// Registration classes use distinct number spaces in Linux.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Registration {
+    Character(u32),
+    Block(u32),
+    Filesystem { nodev: bool },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
+    Registration {
+        kind: Registration,
+        name: String,
+    },
     Text(String),
     Boolean(bool),
     Integer(i128),
@@ -47,11 +59,94 @@ pub enum Value {
         unit: String,
     },
     CpuList(Vec<(u32, u32)>),
+    Terminal {
+        pid: u32,
+        name: String,
+        start: u64,
+        session: i32,
+        group: i32,
+        foreground: i32,
+        verified: bool,
+    },
+    CpuTime(Box<CpuTime>),
+    Core {
+        package: u32,
+        core: u32,
+        ids: Vec<u32>,
+    },
+    Block(Box<BlockRecord>),
+    LoadedModule(Box<LoadedModule>),
+    Traffic(Box<TrafficSample>),
+    NetworkAddress {
+        cidr: String,
+        scope: u8,
+        flags: u32,
+    },
     Selection {
         selected: Option<String>,
         available: Vec<String>,
     },
 }
+/// Information from a module registration, excluding load addresses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoadedModule {
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) refs: Option<u64>,
+    pub(crate) users: Vec<String>,
+    pub(crate) permanent: bool,
+    pub(crate) state: String,
+}
+
+/// A single row from the kernel block reports. Whole devices and partitions
+/// can cover the same storage. Never add the rows to produce a system total.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlockRecord {
+    pub(crate) device: (u32, u32),
+    pub(crate) name: String,
+    pub(crate) metric: BlockMetric,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum BlockMetric {
+    Capacity(u64),
+    Io(IoSample),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct IoSample {
+    pub reads: u64,
+    pub read_bytes: u64,
+    pub writes: u64,
+    pub written_bytes: u64,
+    pub pending: u64,
+    pub sample_ms: u64,
+    #[serde(skip)]
+    pub per_second: Option<(u64, u64)>,
+}
+
+/// One direction of a verified interface's IFLA_STATS64 reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrafficSample {
+    pub(crate) bytes: u64,
+    pub(crate) packets: u64,
+    pub(crate) errors: u64,
+    pub(crate) dropped: u64,
+    pub(crate) sample_ms: u64,
+    #[serde(skip)]
+    pub(crate) per_second: Option<u64>,
+}
+
+/// The first eight CPU columns in procfs order, before any rounding.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CpuTime {
+    pub(crate) number: Option<u32>,
+    pub(crate) ticks: [u64; 8],
+    // Computed only by the cache when it accepts a matching previous reading.
+    #[serde(skip)]
+    pub(crate) interval: Option<[u64; 8]>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Fact {
     #[serde(default)]
@@ -75,6 +170,13 @@ pub struct Fact {
     generation_pending: bool,
 }
 impl Fact {
+    pub(in crate::system) fn unsigned_value(&self) -> Option<u64> {
+        match self.semantic {
+            Some(Value::Integer(number)) => u64::try_from(number).ok(),
+            _ => None,
+        }
+    }
+
     /// Preserve source provenance, including unknown generations from older snapshots.
     pub(super) fn inherit_observation(&mut self, source: &Self) {
         self.observed_ms = source.observed_ms;
@@ -103,6 +205,12 @@ impl Fact {
             observed_generation: None,
             generation_pending: true,
         }
+    }
+    pub(super) fn counter(label: &str, value: u64, source: &std::path::Path, origin: &str) -> Self {
+        let mut fact = Self::text(label, value.to_string(), source.to_owned());
+        fact.semantic = Some(Value::Integer(value.into()));
+        fact.origin = origin.into();
+        fact
     }
     /// Materializes a bounded read while retaining raw data on parse failure.
     pub(super) fn attribute(
@@ -156,6 +264,21 @@ impl Fact {
         }
     }
 }
+/// Sampling time shared by the disposable helpers. Wall time is only for display.
+pub(super) fn sample_ms() -> u64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000
+}
+
+/// Treat reset counters, rapid duplicates, and stale samples as a gap.
+pub(super) fn rate(now: u64, before: u64, elapsed_ms: u64) -> Option<u64> {
+    if !(100..=15_000).contains(&elapsed_ms) {
+        return None;
+    }
+    let delta = u128::from(now.checked_sub(before)?);
+    u64::try_from((delta * 1000) / u128::from(elapsed_ms)).ok()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

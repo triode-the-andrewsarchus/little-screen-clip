@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn hierarchy_strip_remains_inside_its_row_in_dark_and_light() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let mut topology = Topology::new("Device-tree hierarchy", "soc · uart".into());
         topology.nodes = vec![
             super::super::buses::Node {
@@ -714,46 +714,29 @@ mod tests {
                 parent: Some(1),
             },
         ];
-        let strip = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(600.0, 42.0));
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(
-                &AppPalette::for_appearance(appearance),
-            );
-            let context = egui::Context::default();
-            let output = clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 200.0),
-                    )),
-                    ..Default::default()
-                },
-                |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            buses::paint(ui, strip, &topology, colors);
-                        })
-                    });
-                },
-            );
-            let cells = output
+        let previews = strips([180., 320., 600.], |ui, rect, colors, _| {
+            buses::paint(ui, rect, &topology, colors);
+        });
+        for (strip, expected) in previews.iter().zip([1, 2, 3].into_iter().cycle()) {
+            let cells = strip
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Rect(rect) if rect.fill == colors.recessed => {
+                    egui::epaint::Shape::Rect(rect) if rect.fill == strip.colors.recessed => {
                         Some(rect.rect)
                     }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(cells.len(), 3);
-            assert!(
-                cells
-                    .iter()
-                    .all(|cell| strip.contains_rect(*cell) && cell.height() == 42.0)
-            );
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,egui::epaint::Shape::Text(text) if text.galley.job.text.contains("uart@1000"))));
+            assert_eq!(cells.len(), expected);
+            assert!(cells.iter().all(
+                |cell| strip.rect.contains_rect(*cell) && cell.height() == strip.rect.height()
+            ));
+            if expected == 3 {
+                assert!(strip.labels.iter().any(|text| text.contains("uart@1000")));
+            } else {
+                assert!(strip.labels.contains(&format!("+{}", 3 - expected)));
+            }
         }
     }
 }

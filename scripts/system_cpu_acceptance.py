@@ -22,32 +22,39 @@ def fixtures(root, binary):
     assert observation['cpu']['bins']
 
 
-def inspect(session, observation, name):
-    x, y = session.word(observation, name)
-    session.click(x + 32, y + 55)
-
-
 def exercise(session, root):
     session.observe('01-cpu-strips', ['a-cpu', 'b-cache'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-cpu-mixed', ['a-cpu', 'b-cache', 'c-policy', 'd-online'])
-    inspect(session, '02-cpu-mixed', 'a-cpu')
-    session.observe('03-cpu-inspector', ['CPU membership', 'Package', 'Core', 'Online CPUs'])
-    session.scroll_to_visible('03b-cpu-identification', ['CPU vendor', 'CPU model', 'CPUID base capabilities'])
+    session.open_preview_strip('02-cpu-mixed', 'a-cpu')
+    session.observe('03-cpu-inspector', ['CPU membership', 'Package', 'Core', 'Online CPUs', 'Policy CPUs', 'Affected CPUs'])
+    session.scroll_to_visible('03b-cpu-identification', ['CPU vendor', 'CPU model', 'CPUID base capabilities'], position=(566, 580))
     session.key('Escape')
     session.observe('04-browser-return', ['a-cpu', 'b-cache', 'c-policy'])
-    inspect(session, '04-browser-return', 'b-cache')
-    session.observe('05-cache-inspector', ['CPU cache', 'Shared CPUs', 'Unified'])
+    session.open_preview_strip('04-browser-return', 'b-cache')
+    session.observe('05-cache-inspector', ['CPU cache', 'Shared CPUs', 'Unified', 'Cache geometry', 'Line size', 'Associativity'])
     session.key('Escape')
     session.observe('06-browser-return', ['c-policy', 'd-online'])
-    inspect(session, '06-browser-return', 'c-policy')
-    session.observe('07-policy-inspector', ['CPU frequency policy', 'Policy CPUs', 'GHz'])
+    session.open_preview_strip('06-browser-return', 'c-policy')
+    session.observe('07-policy-inspector', ['CPU frequency policy', 'Online CPUs', 'GHz', 'Governor', 'Policy reading', 'Scaling driver'])
+    session.click(*session.word('07-policy-inspector', 'Online', tree=True, minimum_y=270))
+    session.observe('07a-online-membership', ['Policy CPUs', 'Highlighted set', 'Governor'])
     session.key('Escape')
     session.observe('08-browser-return', ['a-cpu', 'd-online'])
     x, y = session.word('08-browser-return', 'd-online')
     session.click(x + 16, y, delay=0.05)
     session.click(x + 16, y)
-    session.observe('09-mask-inspector', ['CPU attribute', 'CPU membership', 'Online CPUs'])
+    session.observe('09-mask-inspector', ['CPU attribute', 'CPU membership', 'Online CPUs', 'Select a linked CPU'])
+    # The final row of CPU cells is directly above the legend, even if the set wraps.
+    x, y = session.word('09-mask-inspector', 'Highlighted', tree=True)
+    session.click(x + 4, y - 36)
+    session.observe('09a-map-link', ['Logical CPU topology', 'Package', 'Core', 'Back in inspector'])
+    session.click(*session.word('09a-map-link', 'inspector'))
+    session.observe('09b-mask-return', ['CPU attribute', 'Online CPUs', 'Frequency policies'])
+    session.click(*session.word('09b-mask-return', 'Frequency', tree=True, minimum_y=360))
+    session.observe('09c-policies', ['CPU frequency policies', 'Open a policy', 'governor', 'Back in inspector'])
+    session.click(*session.word('09c-policies', 'inspector'))
+    session.observe('09d-return', ['CPU attribute', 'Online CPUs'])
     session.key('Escape')
     session.observe('10-final-folder', ['a-cpu', 'b-cache', 'c-policy', 'd-online'])
 

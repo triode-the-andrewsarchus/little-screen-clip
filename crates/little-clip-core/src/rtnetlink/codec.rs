@@ -127,6 +127,8 @@ pub struct Link {
     pub peer_namespace: Option<i32>,
     pub tx_queues: Option<u32>,
     pub rx_queues: Option<u32>,
+    /// Received and transmitted counters, when the same reply includes IFLA_STATS64.
+    pub counters: Option<(super::Counter, super::Counter)>,
 }
 struct LinkFields {
     master: Option<u32>,
@@ -174,8 +176,17 @@ fn header(payload: &[u8]) -> io::Result<Header<'_>> {
 
 pub(super) fn traffic(payload: &[u8]) -> io::Result<Option<super::Traffic>> {
     let Header { index, name, attrs } = header(payload)?;
+    Ok(counters(&attrs)?.map(|(rx, tx)| super::Traffic {
+        index,
+        name,
+        rx,
+        tx,
+    }))
+}
+
+fn counters(attrs: &[(u16, &[u8])]) -> io::Result<Option<(super::Counter, super::Counter)>> {
     // IFLA_STATS64 starts with four rx/tx pairs of native-endian u64.
-    let Some(stats) = bytes(&attrs, 23) else {
+    let Some(stats) = bytes(attrs, 23) else {
         return Ok(None);
     };
     let fields = stats
@@ -189,12 +200,7 @@ pub(super) fn traffic(payload: &[u8]) -> io::Result<Option<super::Traffic>> {
         errors: u64::from_ne_bytes(fields[i + 4]),
         dropped: u64::from_ne_bytes(fields[i + 6]),
     };
-    Ok(Some(super::Traffic {
-        index,
-        name,
-        rx: counter(0),
-        tx: counter(1),
-    }))
+    Ok(Some((counter(0), counter(1))))
 }
 
 pub(super) fn link(payload: &[u8]) -> io::Result<Link> {
@@ -218,6 +224,7 @@ pub(super) fn link(payload: &[u8]) -> io::Result<Link> {
         peer_namespace: fields.peer_namespace,
         tx_queues: fields.tx,
         rx_queues: fields.rx,
+        counters: counters(&attrs)?,
     })
 }
 fn link_info(payload: Option<&[u8]>) -> io::Result<(Option<String>, Option<u16>)> {
@@ -321,10 +328,12 @@ mod tests {
     fn traffic_preserves_full_width_pairs_and_rejects_short_attributes() {
         let mut payload = link_payload();
         assert!(traffic(&payload).unwrap().is_none());
+        assert!(link(&payload).unwrap().counters.is_none());
         let stats: Vec<_> = (1u64..=8).flat_map(|v| (v << 33).to_ne_bytes()).collect();
         let mut short = payload.clone();
         short.extend(attribute(23, &stats[..63]));
         assert!(traffic(&short).is_err());
+        assert!(link(&short).is_err());
         payload.extend(attribute(23, &stats));
         let counters = traffic(&payload).unwrap().unwrap();
         assert_eq!(counters.name, b"vlan42");
@@ -332,6 +341,11 @@ mod tests {
         assert_eq!(counters.tx.packets, 2 << 33);
         assert_eq!(counters.rx.errors, 5 << 33);
         assert_eq!(counters.tx.dropped, 8 << 33);
+        let (rx, tx) = link(&payload).unwrap().counters.unwrap();
+        assert_eq!(rx.bytes, counters.rx.bytes);
+        assert_eq!(tx.errors, counters.tx.errors);
+        assert_eq!(rx.dropped, 7 << 33);
+        assert_eq!(tx.bytes, 4 << 33);
     }
     #[test]
     fn nested_vlan_data_queue_counts_and_relationships_are_checked() {

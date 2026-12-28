@@ -13,22 +13,31 @@ def fixtures(root):
 
 
 def exercise(session, root):
-    session.observe('01-firmware-strips', ['a-dmi', 'b-efi'])
-    session.click(848, 201)
+    session.observe('01-firmware-strips', ['a-dmi', 'b-efi', 'BIOS/UEFI vendor', 'firmware ABI', 'Runtime table'])
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-dmi', 'b-efi', 'c-firmware', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-dmi')
     session.click(x + 32, y + 55)
-    session.observe('03-dmi-inspector', ['System manufacturer', 'System product/model', 'BIOS/UEFI vendor', 'BIOS/UEFI version'])
+    session.observe('03-dmi-inspector', ['Board model', 'Board manufacturer', 'BIOS/UEFI vendor',
+                                         'BIOS/UEFI version', 'Cached DMI identity'])
+    session.filter_inspector('System')
+    session.observe('03b-dmi-source-fields', ['System manufacturer', 'System product/model'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-folder-return', ['a-dmi', 'b-efi'])
     x, y = session.word('04-folder-return', 'b-efi')
     session.click(x + 32, y + 55)
-    session.observe('05-efi-inspector', ['EFI presence', 'EFI firmware ABI width', 'EFI variable interface', 'EFI runtime-service availability'])
+    session.observe('05-efi-inspector', ['firmware ABI', 'EFI variable interface',
+                                         'EFI runtime-service availability', 'unverified'])
+    session.filter_inspector('EFI')
+    session.observe('05b-efi-source-fields', ['EFI presence', 'EFI firmware ABI width'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('06-folder-return', ['b-efi', 'c-firmware'])
     x, y = session.word('06-folder-return', 'c-firmware')
     session.click(x + 32, y + 55)
-    session.observe('07-firmware-inspector', ['Kernel firmware interfaces', 'DMI/SMBIOS', 'EFI', 'ACPI firmware'])
+    session.observe('07-firmware-inspector', ['Kernel firmware interfaces', 'DMI/SMBIOS', 'EFI', 'ACPI firmware',
+                                              'interfaces exposed'])
     session.key('Escape')
     session.observe('08-final-folder', ['a-dmi', 'b-efi', 'c-firmware', 'notes.txt'])
 

@@ -235,7 +235,10 @@ def screen_inputs(root, paths, keys):
                'constellation': sounds, 'rack': sounds}
     for view in ('list', 'columns', 'shelf', 'search', 'index', 'rename', 'trash', 'drive-jobs'):
         folders[view] = paths['folders']
-    viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos}
+    # All system examples use the same empty file. The sandbox renders only
+    # the synthetic observation named by the screen, never a host kernel path.
+    viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
+               'system-memory': paths['system'], 'system-sensors': paths['system']}
     result = {}
     for key in keys:
         _, host, name = key.split('-', 2)

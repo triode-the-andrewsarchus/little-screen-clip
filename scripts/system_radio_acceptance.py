@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Radio block metadata on private Weston/Niri; rfkill streams stay unopened."""
 from pathlib import Path
-from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, private
+from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance
 
 
 def fixtures(root):
@@ -14,19 +14,21 @@ def fixtures(root):
 
 def exercise(session,root):
     session.observe('01-radio-strips',['a-radio','b-access','Radio'])
-    session.click(848,201)
+    session.hide_shelf()
     session.observe('02-mixed-folder',['a-radio','b-access','c-soft','notes.txt'])
     x,y=session.word('02-mixed-folder','a-radio')
     session.click(x+32,y+55)
-    session.observe('03-radio-inspector',['Radio block state','Radio identity','Software block','Hardware block'])
+    session.observe('03-radio-inspector',['Radio block state','Software block','Hardware block','idle or disconnected'])
+    session.click(*session.word('03-radio-inspector','Fields',tree=True))
+    session.observe('03b-radio-fields',['Radio identity','Software block','Hardware block'])
     session.key('Escape')
     session.observe('04-browser-return',['a-radio','b-access'])
     x,y=session.word('04-browser-return','b-access')
     session.click(x+32,y+55)
-    session.observe('05-access-inspector',['RFkill access stream','RFkill access policy'])
-    for _ in range(2):
-        private.run_checked([str(session.pointer),'scroll','1280','800','1050','600','700'],env=session.env)
-    session.observe('05-access-topology',['Registered radio block controls','RFkill event/control interface'])
+    session.observe('05-access-topology',['RFkill access stream','Registered radio block controls','RFkill event/control interface'])
+    session.filter_inspector('access policy')
+    session.observe('05-access-inspector',['RFkill access policy', 'event/control device unopened'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('06-folder-return',['a-radio','b-access','c-soft'])
     x,y=session.word('06-folder-return','c-soft')

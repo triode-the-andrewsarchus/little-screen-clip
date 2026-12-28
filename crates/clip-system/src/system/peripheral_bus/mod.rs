@@ -51,10 +51,11 @@ fn label(document: &mut Document, path: &Path, reads: &mut Reads) -> String {
             .to_string_lossy()
             .into_owned(),
     };
-    format!(
-        "{location} · {name} · {}",
-        buses::driver(path).unwrap_or_else(|| "binding unavailable".into())
-    )
+    match buses::driver(path) {
+        Some(driver) if driver == name => format!("{location} · {name} (device and driver)"),
+        Some(driver) => format!("{location} · {name} · driver {driver}"),
+        None => format!("{location} · {name} · binding unavailable"),
+    }
 }
 fn identity(document: &mut Document, sys: &Path, selected: Object) {
     document.title = selected.title().into();
@@ -105,6 +106,11 @@ pub(super) fn collect(
         return;
     };
     let root_name = name(document, &root, reads);
+    document.facts.push(Fact::text(
+        "Registered controller",
+        root_name.clone(),
+        root.clone(),
+    ));
     let summary = if matches!(
         selected,
         Object::I2cClient(..) | Object::SpiDevice(..) | Object::SpiAccess(..)

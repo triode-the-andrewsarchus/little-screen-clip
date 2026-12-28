@@ -182,6 +182,43 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 
+### Exploring Linux system entries
+
+Click the **eye** or the preview strip to inspect an object. Hover over shortened readings to see more. Try the [memory, sensor and device examples](browsing-user.md#devices-and-system-entries).
+
+- **Which device is this?** Start in `/dev`. Several names can point to the same disk. Open an alias group to see how the names resolve. A terminal may show both an observed open descriptor and a possible controlling terminal. A descriptor alone does not tell you who is actively using the device.
+- **What is connected or configured?** Start in `/sys/class` for devices by function or `/sys/bus` for drivers and registrations. Follow the related objects to trace a parent, connector or interface. A count of registered names can include virtual devices. When you inspect an attribute, its selected value appears first, with alternatives when the kernel lists them.
+- **What is the system waiting for?** Inspect `/proc` to compare available memory, load and resource pressure. Open `/proc/pressure` to compare CPU, memory and I/O stalls over the same interval. **Full scale** fixes the chart at 100% so that small delays take up less space.
+- **What is using the CPU?** Open `/proc/stat` to compare logical CPUs. The first reading covers time since boot. Later readings show the latest interval. Inspect a numbered process folder to compare CPU use, resident memory, open descriptors and family links. Here 100% represents one logical CPU. **Sampling…** means the inspector needs another reading.
+- **Which disk is busy?** In `/proc/diskstats`, compare reads and writes. A dash indicates that the inspector has no comparable interval. Open a device to explore its partitions. Parent disks, partitions and logical devices can describe the same I/O.
+- **Is my RAID array rebuilding?** Inspect the array under `/sys/block`. The member tree lists devices, including spares. Compare the configured and degraded role counts. During recovery, click **Operation fields** to see the kernel action and its sector counts.
+- **Is this image attached to a loop device?** Right-click a regular file and choose **Inspect loop associations**. A match shows the device and its disk sequence. A partial scan can miss attachments. Open the loop device to check the backing offset and mapped length. If the disk sequence changes, refresh before following the path.
+- **What is on this flash device?** An MTD partition map shows physical ranges. A UBI volume shows its logical reservation. For dynamic volumes the data size is the capacity. Filesystem free space is a separate measurement.
+- **Which kernel is running?** Open **Running kernel** in the `/proc` overview or inspect `/proc/version`. The release, build and machine type come from `uname`. The matching entries under `/proc/sys/kernel` put the selected value first. Files leaves their contents unread.
+- **Which drivers are loaded?** In `/proc/modules`, order modules by size, references or name. **Users** lists other modules that use the selected one. A reference count can include other users. Follow the module name to inspect the corresponding `/sys/module` entry when available.
+- **Is the battery charging?** Open a battery under `/sys/class/power_supply`. Check **Status** and the reported charge level. An adapter can be online while the battery is idle. The full-to-design ratio estimates how much capacity the battery retains compared with its original rating.
+- **Is traffic flowing?** Inspect an interface under `/sys/class/net`. Compare its configured state, carrier and addresses with the most recent receive and send rates. A connected link alone says little about whether a remote service is reachable.
+
+**Metadata only** means Files left the contents unread. From `/proc/cmdline`, choose **System uptime** for the estimated boot time or **Running kernel** for the build. From `/proc/swaps` or `/proc/vmstat`, choose **Memory and swap** to check available RAM and free swap. From a process’s `status` entry, follow **Inspect** to the numbered process folder for CPU use, memory and thread count.
+
+At `/sys/kernel/config`, `/sys/fs/bpf` and `/sys/fs/pstore`, **Directory sample** counts visible entries one level down. Select a count for coverage details. **No directory listing** means Files could not obtain a sample. An empty directory shows zero counts.
+
+Follow **Memory pressure** from the memory report to check for stalls. Follow **I/O pressure** from disk activity to see if tasks are waiting. These links appear when the related reports are available in the same procfs mount. **Back in inspector** restores the previous report.
+
+Select a linked reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. An **Earlier snapshot** shows the last recorded device readings with their times. Select a reading to check the source and the reason it could not be updated. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
+
+A chart starts with a single point marked **First reading**. Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
+
+Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. **Difference** shows the signed change for comparable readings. A change from 45% to 50% is +5 percentage points (pp). Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
+
+**Namespace view** shows the mount, PID, network and cgroup namespace IDs that Files uses to observe the system. These can differ from a selected process’s own namespaces. A new object generation starts a fresh comparison and clears the chart history.
+
+In a short window, scroll past the chart to reach the fields. Filtering brings the matches into view. Clear the filter to return to the chart.
+
+Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings.
+
+On a virtual console screen, **Capture console snapshot** requests the currently visible screen once. It can contain private text. Use **Clear snapshot** to dismiss it. The inspector highlights the cursor when it knows the grid and captured that cell. The snapshot never refreshes automatically.
+
 ## Text and source code
 
 ### Reading a text minimap

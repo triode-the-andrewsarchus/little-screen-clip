@@ -6,12 +6,12 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-directory-strips', ['a-vfio', 'b-mapper', 'VFIO access interfaces'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-vfio', 'b-mapper', 'notes.txt'])
     previous = '02-mixed-folder'
     for label, name, expected in [
-        ('vfio', 'a-vfio', ['VFIO access interfaces', 'observed IOMMU groups']),
-        ('mapper', 'b-mapper', ['Device-mapper interfaces', 'observed mapped block devices']),
+        ('vfio', 'a-vfio', ['VFIO access interfaces', 'IOMMU groups', 'VM assignment']),
+        ('mapper', 'b-mapper', ['Device-mapper interfaces', 'mapped block devices', 'control interface']),
     ]:
         x, y = session.word(previous, name)
         session.click(x + 32, y + 55)
@@ -22,7 +22,10 @@ def exercise(session, root):
     if (root / 'c-members').exists():
         x, y = session.word(previous, 'c-members')
         session.click(x + 32, y + 55)
-        session.observe('iommu-members', ['observed members', 'binding do not', 'prove VM assignment', 'exclusive ownership'])
+        session.observe('iommu-members', ['observed member', 'IOMMU group membership'])
+        session.filter_inspector('iommu membership')
+        session.observe('iommu-binding', ['binding do not', 'prove VM assignment', 'exclusive ownership'])
+        session.key('Escape')
         session.key('Escape')
         session.observe('final-browser', ['a-vfio', 'b-mapper', 'c-members'])
 

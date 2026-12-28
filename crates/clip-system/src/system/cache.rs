@@ -27,8 +27,13 @@ impl RefreshPolicy {
         }
     }
 }
+#[derive(Clone)]
 struct Snapshot {
     document: Arc<Document>,
+    // procfs may recreate an evicted report inode with a new ctime. Keep the
+    // admission O_PATH descriptor alive with the cached reading so refreshes
+    // do not lose the baseline or chart. Never reuse it to read a payload.
+    _report_pin: Option<Arc<std::fs::File>>,
     received: Instant,
     policy: RefreshPolicy,
 }
@@ -52,13 +57,27 @@ pub fn collect_for(
 pub fn preview(path: &Path, token: &AtomicBool) -> Result<Arc<Document>, String> {
     observe(path, token, RefreshPolicy::Row)
 }
-fn request_key(path: &Path) -> Result<(Key, Document), String> {
-    let interface = super::worker::interface(path)?;
+fn request_key(path: &Path) -> Result<(Key, Document, Option<std::fs::File>), String> {
+    let (interface, pin) = super::worker::interface_with_report_pin(path)?;
     let key = Key::for_document(&interface);
-    Ok((key, interface))
+    Ok((key, interface, pin))
 }
+/// A rich object title applies across aliases. Preserve access-specific
+/// names (for example CPUID) and never borrow a generic node's name or number.
+fn shares_title(interface: &Document, observation: &Document) -> bool {
+    use super::worker::interface_title;
+    let Some(object) = interface.shared_object() else {
+        return false;
+    };
+    observation.shared_object() == Some(object)
+        && interface.kernel_context == observation.kernel_context
+        && observation.topology.as_ref().is_some_and(|t| !t.retained)
+        && interface.title == interface_title(interface.kind, interface.interface_directory)
+        && observation.title != interface_title(observation.kind, observation.interface_directory)
+}
+
 fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
-    if interface.path == observation.path {
+    if interface.path == observation.path || shares_title(&interface, observation) {
         interface.title = observation.title.clone();
     }
     interface.facts.extend(
@@ -90,6 +109,10 @@ fn compose(mut interface: Document, observation: &Document) -> Arc<Document> {
     interface.last_error = observation.last_error.clone();
     interface.storage = observation.storage.clone();
     interface.topology = observation.topology.clone();
+    // The worker's access-specific policies are filtered out above. Rebuild
+    // them for the requesting node only after restoring its registrations.
+    super::vfio::unmapped(&mut interface);
+    super::clock_watchdog::unmapped(&mut interface);
     interface.telemetry = observation
         .telemetry
         .as_ref()
@@ -157,6 +180,27 @@ fn kernel_current(document: &Document) -> bool {
         && document.kernel_context.is_some()
 }
 
+/// Only successive accepted observations of the same interface and object
+/// lifetime may contribute an interval. Do this before retaining failed reads.
+pub(super) fn interval(doc: &mut Document, old: &Document) {
+    if doc.path != old.path
+        || doc.generation == 0
+        || doc.generation != old.generation
+        || !doc.namespace.known()
+        || doc.last_error.is_some()
+        || old.last_error.is_some()
+        || !super::identity::same_observation(doc, old)
+        || !super::identity::same_interface(doc, old)
+    {
+        return;
+    }
+    if doc.observed_fact("Interface name").is_some() {
+        super::network::interval(doc, old);
+    } else {
+        super::proc_reports::interval(doc, old);
+    }
+}
+
 /// Preserve a failed attempt only across a revalidated, unchanged lifetime.
 fn retained_failure(
     mut current: Document,
@@ -208,7 +252,8 @@ fn observe_with(
     policy: RefreshPolicy,
     collector: impl FnOnce(&Path, &AtomicBool, Option<&Document>) -> Result<Document, String>,
 ) -> Result<Arc<Document>, String> {
-    let (key, interface) = request_key(path)?;
+    let (key, interface, report_pin) = request_key(path)?;
+    let caller = super::worker::pin_caller_proc(path, &interface)?;
     let fingerprint = observation_identity(&interface).to_vec();
     let entered = Instant::now();
     let (lock, changed) = &*STATE;
@@ -222,7 +267,13 @@ fn observe_with(
             .get(&key)
             .filter(|s| valid(s, &fingerprint, entered, policy))
         {
-            return Ok(compose(interface, &snapshot.document));
+            let document = snapshot.document.clone();
+            drop(state);
+            // A shared observation may have waited while the requested alias changed.
+            if caller.is_some() {
+                super::worker::verify_current(path, &interface)?;
+            }
+            return Ok(compose(interface, &document));
         }
         if !state.loading.contains(&key) {
             break;
@@ -236,42 +287,71 @@ fn observe_with(
             .0;
     }
     state.loading.insert(key.clone());
-    let previous = state
-        .ready
-        .get(&key)
-        .map(|snapshot| snapshot.document.clone());
-    let seed = state
-        .ready
-        .get(&key)
+    let previous = state.ready.get(&key).cloned();
+    drop(state);
+    // Rechecking the mounted object can involve filesystem I/O. A previous
+    // snapshot remains pinned by its Arc while other keys use the cache.
+    let seed = previous
+        .as_ref()
         .filter(|snapshot| {
             policy != RefreshPolicy::Manual && reusable_static(snapshot, &fingerprint)
         })
-        .map(|snapshot| snapshot.document.clone());
-    drop(state);
-    let result = collector(path, token, seed.as_deref()).and_then(|mut document| {
-        if !super::identity::same_interface(&document, &interface)
-            || !super::identity::same_observation(&document, &interface)
-        {
-            Err("Object changed after request admission".into())
-        } else {
-            if let Some(previous) = &previous {
-                document.retain_failed_values(previous);
-            }
-            Ok(Arc::new(document))
+        .map(|snapshot| snapshot.document.as_ref());
+    let previous = previous.as_ref().map(|snapshot| snapshot.document.as_ref());
+    let target = if caller.is_some() {
+        &interface.path
+    } else {
+        path
+    };
+    let result = collector(target, token, seed).and_then(|document| {
+        if caller.is_some() {
+            super::worker::verify_current(path, &interface)?;
         }
+        accept(&interface, document, previous)
     });
     let result = result.or_else(|error| {
         let retained = if token.load(Ordering::Relaxed) {
             None
         } else {
-            previous.as_ref().and_then(|old| {
+            previous.and_then(|old| {
                 request_key(path)
                     .ok()
-                    .and_then(|(_, current)| retained_failure(current, old, &error))
+                    .and_then(|(_, current, _)| retained_failure(current, old, &error))
             })
         };
         retained.ok_or(error)
     });
+    let observation = finish(key, policy, token, report_pin, result)?;
+    Ok(compose(interface, &observation))
+}
+
+fn accept(
+    interface: &Document,
+    mut document: Document,
+    previous: Option<&Document>,
+) -> Result<Arc<Document>, String> {
+    if !super::identity::same_interface(&document, interface)
+        || !super::identity::same_observation(&document, interface)
+    {
+        return Err("Object changed after request admission".into());
+    }
+    if let Some(previous) = previous {
+        interval(&mut document, previous);
+        document.retain_failed_values(previous);
+    }
+    Ok(Arc::new(document))
+}
+
+/// All completions retire the loading key and wake coalesced requests. Only a
+/// successful, uncancelled result can replace the last accepted observation.
+fn finish(
+    key: Key,
+    policy: RefreshPolicy,
+    token: &AtomicBool,
+    report_pin: Option<std::fs::File>,
+    result: Result<Arc<Document>, String>,
+) -> Result<Arc<Document>, String> {
+    let (lock, changed) = &*STATE;
     let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
     state.loading.remove(&key);
     let result = if token.load(Ordering::Relaxed) {
@@ -284,6 +364,7 @@ fn observe_with(
             key,
             Snapshot {
                 document: document.clone(),
+                _report_pin: report_pin.map(Arc::new),
                 received: Instant::now(),
                 policy,
             },
@@ -300,7 +381,7 @@ fn observe_with(
         }
     }
     changed.notify_all();
-    result.map(|observation| compose(interface, &observation))
+    result
 }
 
 #[cfg(test)]
@@ -311,12 +392,109 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn only_named_reports_keep_a_metadata_pin_until_snapshot_eviction() {
+        use rustix::fs::{OFlags, fcntl_getfl};
+
+        for path in [
+            "/proc",
+            "/proc/self/status",
+            "/proc/sys/kernel/hostname",
+            "/sys",
+        ] {
+            assert!(request_key(Path::new(path)).unwrap().2.is_none(), "{path}");
+        }
+
+        let path = Path::new("/proc/loadavg");
+        let doc = observe_with(
+            path,
+            &AtomicBool::new(false),
+            RefreshPolicy::Inspector,
+            |target, _, _| {
+                let mut doc = super::super::worker::interface(target)?;
+                super::super::identity::stamp(&mut doc);
+                Ok(doc)
+            },
+        )
+        .unwrap();
+        let snapshot = STATE
+            .0
+            .lock()
+            .unwrap()
+            .ready
+            .remove(&Key::for_document(&doc))
+            .unwrap();
+        let handle = snapshot._report_pin.as_ref().unwrap();
+        assert!(fcntl_getfl(handle.as_ref()).unwrap().contains(OFlags::PATH));
+        assert_eq!(
+            super::super::identity::fingerprint(&handle.metadata().unwrap()),
+            doc.identity
+        );
+        let weak = Arc::downgrade(handle);
+        drop(snapshot);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn caller_proc_aliases_dispatch_the_admitted_pid_and_tid() {
+        let root = tempfile::tempdir().unwrap();
+        let alias = root.path().join("task");
+        std::os::unix::fs::symlink("/proc/thread-self", &alias).unwrap();
+        for path in [
+            Path::new("/proc/self"),
+            Path::new("/proc/self/status"),
+            Path::new("/proc/thread-self"),
+            Path::new("/proc/thread-self/status"),
+            &alias,
+        ] {
+            let expected = path.canonicalize().unwrap();
+            let observed = observe_with(
+                path,
+                &AtomicBool::new(false),
+                RefreshPolicy::Manual,
+                |target, _, _| {
+                    assert_eq!(target, expected);
+                    super::super::worker::interface(target)
+                },
+            )
+            .unwrap();
+            assert_eq!(observed.path, expected);
+        }
+    }
+
+    #[test]
+    fn changed_caller_alias_rejects_a_result_for_the_original_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let alias = directory.path().join("task");
+        std::os::unix::fs::symlink("/proc/thread-self/status", &alias).unwrap();
+        let (key, ..) = request_key(&alias).unwrap();
+        let result = observe_with(
+            &alias,
+            &AtomicBool::new(false),
+            RefreshPolicy::Manual,
+            |target, _, _| {
+                assert_eq!(target, key.path);
+                std::fs::remove_file(&alias).unwrap();
+                std::os::unix::fs::symlink("/proc/uptime", &alias).unwrap();
+                super::super::worker::interface(target)
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .contains("changed before result acceptance")
+        );
+        let state = STATE.0.lock().unwrap();
+        assert!(!state.loading.contains(&key));
+        assert!(!state.ready.contains_key(&key));
+    }
+
+    #[test]
     fn cancelled_collector_cannot_publish_a_successful_snapshot_or_strand_loading() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("source");
         std::fs::write(&path, b"metadata fixture").unwrap();
         let token = AtomicBool::new(false);
-        let (key, _) = request_key(&path).unwrap();
+        let (key, ..) = request_key(&path).unwrap();
         let cancelled_completion =
             |path: &Path, token: &AtomicBool, _: Option<&Document>| -> Result<Document, String> {
                 let mut document = super::super::worker::interface(path)?;
@@ -418,7 +596,7 @@ mod tests {
                 .iter()
                 .all(|fact| fact.observed_generation == Some(first.generation))
         );
-        let (key, _) = request_key(&path).unwrap();
+        let (key, ..) = request_key(&path).unwrap();
         STATE.0.lock().unwrap().ready.remove(&key);
     }
 
@@ -490,6 +668,7 @@ mod tests {
         document.event_revision = super::super::events::revision();
         Snapshot {
             document: Arc::new(document),
+            _report_pin: None,
             received,
             policy,
         }
@@ -650,6 +829,73 @@ mod tests {
                 .unwrap_err()
                 .contains("Object changed after request admission")
         );
+    }
+
+    #[test]
+    fn compose_restores_only_unregistered_device_policies() {
+        use super::super::{buses::Topology, clock_watchdog, vfio};
+        for (path, minor, label) in [
+            ("/dev/vfio/vfio", 196, "VFIO registration"),
+            ("/dev/watchdog", 130, "Watchdog observation policy"),
+        ] {
+            let kind = Kind::Character { major: 10, minor };
+            let mut node = interface(path, kind, false);
+            node.relations.clear();
+            node.kernel_identity = None;
+            node.kernel_context = None;
+            let mut observation = node.clone();
+            vfio::unmapped(&mut observation);
+            clock_watchdog::unmapped(&mut observation);
+            let result = compose(node.clone(), &observation);
+            let policy = result.observed_fact(label).unwrap();
+            assert!(policy.interface);
+            assert_eq!(policy.source, node.path);
+            assert_eq!(result.facts.iter().filter(|f| f.label == label).count(), 1);
+
+            let registered = interface(path, kind, false);
+            let mut observed = registered.clone();
+            observed.topology = Some(Topology::new("Registered device", String::new()));
+            assert!(
+                compose(registered, &observed)
+                    .observed_fact(label)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn shared_clock_role_replaces_only_the_generic_title_on_matching_aliases() {
+        use super::super::{buses::Topology, worker::interface_title};
+        let mut node = interface(
+            "/dev/fixture",
+            Kind::Character {
+                major: 244,
+                minor: 1,
+            },
+            false,
+        );
+        node.title = interface_title(node.kind, false);
+        let mut clock = interface(
+            "/sys/devices/fixture",
+            Kind::Kernel {
+                filesystem: Filesystem::Sysfs,
+            },
+            true,
+        );
+        clock.title = "RTC clock metadata".into();
+        clock.topology = Some(Topology::new("Clock/watchdog relationships", "rtc1".into()));
+        assert_eq!(compose(node.clone(), &clock).title, "RTC clock metadata");
+        clock.topology.as_mut().unwrap().retained = true;
+        assert_eq!(
+            compose(node.clone(), &clock).title,
+            "Character device 244:1"
+        );
+        clock.topology.as_mut().unwrap().retained = false;
+        clock.kernel_context.as_mut().unwrap().object.mount += 1;
+        assert!(!shares_title(&node, &clock));
+        clock.kernel_context = node.kernel_context;
+        node.title = "Dedicated access role".into();
+        assert_eq!(compose(node, &clock).title, "Dedicated access role");
     }
 
     #[test]

@@ -6,6 +6,52 @@ use super::super::{FileManager, display_path};
 use super::{Decision, Kind, Transfers};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 
+impl super::Report {
+    fn show_summary(&self, ui: &mut Ui, index: usize, colors: WorkbenchColors) {
+        // Keep a failed reference drop readable in the narrow status overlay.
+        // In a horizontal layout the body would appear beside the header.
+        let width = (ui.available_width() - 36.0).max(80.0);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            egui::CollapsingHeader::new(format!(
+                "{}: {} completed, {} skipped, {} failed{}",
+                self.title,
+                self.completed.len(),
+                self.skipped.len(),
+                self.failed.len(),
+                if self.cancelled { " (cancelled)" } else { "" }
+            ))
+            .id_salt((
+                "file_operation_report",
+                index,
+                &self.title,
+                self.failed.is_empty(),
+            ))
+            .default_open(!self.failed.is_empty())
+            .show(ui, |ui| {
+                let unit = if self.unprocessed == 1 {
+                    "item"
+                } else {
+                    "items"
+                };
+                ui.label(format!("{} {unit} unprocessed", self.unprocessed));
+                for (path, error) in self.failed.iter().take(50) {
+                    ui.add(
+                        Icon::Alert.label(
+                            egui::RichText::new(format!("{}: {error}", display_path(path)))
+                                .color(colors.danger),
+                        ),
+                    );
+                }
+                for path in self.skipped.iter().take(50) {
+                    ui.label(format!("Skipped {}", display_path(path)));
+                }
+            });
+        });
+    }
+}
+
 impl FileManager {
     pub(crate) fn transfers_modal(&self) -> bool {
         self.transfers.confirmation.is_some()
@@ -155,31 +201,8 @@ impl Transfers {
         }
         let mut dismiss_report = None;
         for (index, report) in self.reports.iter().enumerate() {
-            ui.horizontal(|ui| {
-                egui::CollapsingHeader::new(format!(
-                    "{}: {} completed, {} skipped, {} failed{}",
-                    report.title,
-                    report.completed.len(),
-                    report.skipped.len(),
-                    report.failed.len(),
-                    if report.cancelled { " (cancelled)" } else { "" }
-                ))
-                .id_salt(("file_operation_report", index))
-                .default_open(!report.failed.is_empty())
-                .show(ui, |ui| {
-                    ui.label(format!("{} items unprocessed", report.unprocessed));
-                    for (path, error) in report.failed.iter().take(50) {
-                        ui.add(
-                            Icon::Alert.label(
-                                egui::RichText::new(format!("{}: {error}", display_path(path)))
-                                    .color(colors.danger),
-                            ),
-                        );
-                    }
-                    for path in report.skipped.iter().take(50) {
-                        ui.label(format!("Skipped {}", display_path(path)));
-                    }
-                });
+            ui.horizontal_top(|ui| {
+                report.show_summary(ui, index, colors);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if ui
                         .add(

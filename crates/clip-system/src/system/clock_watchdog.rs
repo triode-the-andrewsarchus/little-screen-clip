@@ -275,8 +275,9 @@ pub(super) fn unmapped(document: &mut Document) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::collector::registered_fixture;
     use super::*;
-    use std::{collections::BTreeMap, os::unix::fs::symlink};
+    use std::collections::BTreeMap;
 
     #[test]
     fn rtc_derived_calendar_and_alarm_preserve_source_age_and_known_or_unknown_generation() {
@@ -337,20 +338,16 @@ mod tests {
     }
     #[test]
     fn rtc_calendar_and_wake_alarm_do_not_infer_utc_or_modify_configuration() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("rtc0");
-        let class = temp.path().join("class/rtc");
-        std::fs::create_dir_all(&class).unwrap();
-        std::fs::create_dir(&root).unwrap();
-        symlink(&class, root.join("subsystem")).unwrap();
-        std::fs::write(root.join("wakealarm"), b"").unwrap();
-        let mut reads = Reads::fixture(BTreeMap::from([
-            (root.join("name"), b"example-rtc".to_vec()),
-            (root.join("since_epoch"), b"0".to_vec()),
-            (root.join("wakealarm"), b"".to_vec()),
-            (root.join("hctosys"), b"1".to_vec()),
-        ]));
-        let mut doc = super::super::worker::interface(Path::new("/proc/uptime")).unwrap();
+        let (_temp, root, mut reads, mut doc) = registered_fixture(
+            "rtc",
+            "rtc0",
+            &[
+                ("name", "example-rtc"),
+                ("since_epoch", "0"),
+                ("wakealarm", ""),
+                ("hctosys", "1"),
+            ],
+        );
         collect(&mut doc, &root, &mut reads, &mut |_| {});
         assert!(
             doc.topology
@@ -369,6 +366,12 @@ mod tests {
             == "RTC calendar snapshot (timezone unspecified)"
             && fact.raw.as_deref() == Some("0")));
         assert!(
+            doc.facts
+                .iter()
+                .any(|fact| fact.label == "Provided system time at boot"
+                    && fact.value.as_deref() == Some("Yes"))
+        );
+        assert!(
             reads
                 .attempts()
                 .all(|path| path != root.join("max_user_freq"))
@@ -380,22 +383,19 @@ mod tests {
 
     #[test]
     fn watchdog_legacy_mapping_uses_sysfs_without_device_content_or_keepalive() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("watchdog0");
-        let class = temp.path().join("class/watchdog");
+        let (temp, root, mut reads, mut doc) = registered_fixture(
+            "watchdog",
+            "watchdog0",
+            &[
+                ("identity", "example-wdt"),
+                ("timeout", "30"),
+                ("timeleft", "8"),
+                ("state", "inactive"),
+                ("nowayout", "1"),
+            ],
+        );
         let misc = temp.path().join("misc/watchdog");
-        std::fs::create_dir_all(&class).unwrap();
-        std::fs::create_dir(&root).unwrap();
         std::fs::create_dir_all(&misc).unwrap();
-        symlink(&class, root.join("subsystem")).unwrap();
-        let mut reads = Reads::fixture(BTreeMap::from([
-            (root.join("identity"), b"example-wdt".to_vec()),
-            (root.join("timeout"), b"30".to_vec()),
-            (root.join("timeleft"), b"8".to_vec()),
-            (root.join("state"), b"inactive".to_vec()),
-            (root.join("nowayout"), b"1".to_vec()),
-        ]));
-        let mut doc = super::super::worker::interface(Path::new("/proc/uptime")).unwrap();
         doc.kind = little_clip_core::kernel_interface::Kind::Character {
             major: 10,
             minor: 130,

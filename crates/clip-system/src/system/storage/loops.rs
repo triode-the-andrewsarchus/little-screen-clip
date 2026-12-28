@@ -1,4 +1,6 @@
 //! Verified forward and reverse loop relationships from documented sysfs metadata, without device I/O.
+#[cfg(any(test, feature = "ui"))]
+pub(in crate::system) mod view;
 use super::super::{
     Document, Relation,
     collector::Reads,
@@ -13,6 +15,15 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+const MAX_ENTRIES: usize = 128;
+const MAX_MATCHES: u64 = 16;
+const COVERAGE: &str = "Loop inventory coverage";
+const ENTRIES: &str = "Block entries seen";
+const LOOPS: &str = "Loop entries seen";
+const CHECKS: &str = "Backing checks attempted";
+const FAILED: &str = "Unresolved backing checks";
+const MATCHES: &str = "Matching attachments";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Association {
     #[serde(with = "super::super::path_serde")]
@@ -22,6 +33,51 @@ pub struct Association {
     pub identity: Vec<u64>,
     pub sequence: u64,
 }
+impl Relation {
+    /// Explains why an earlier or inconsistent loop attachment cannot be followed.
+    /// This compares only recorded evidence. Activation verifies the target again.
+    pub fn attachment_warning(&self, doc: &Document) -> Option<&'static str> {
+        let Some(link) = &self.loop_association else {
+            return (self.label == "Backing file").then_some("Backing identity unavailable");
+        };
+        if doc.last_error.is_some() || doc.invalidated() {
+            return Some("Earlier attachment");
+        }
+        if doc.path == link.backing {
+            return (doc.identity != link.identity).then_some("File identity changed");
+        }
+        let Some(storage) = doc.storage.as_ref().filter(|s| !s.retained) else {
+            return Some("Loop device unavailable");
+        };
+        if storage.disk != link.object
+            || storage.backing.as_ref() != Some(&link.backing)
+            || self.target != link.backing
+            || self.identity.as_ref() != Some(&link.identity)
+        {
+            return Some("Backing identity changed");
+        }
+        let sequence = doc
+            .observed_attribute(&storage.disk, "diskseq")
+            .filter(|fact| fact.observed_generation.is_none_or(|g| g == doc.generation))
+            .and_then(Fact::unsigned_value);
+        match sequence {
+            Some(n) if n == link.sequence => None,
+            Some(_) => Some("Disk sequence changed"),
+            None => Some("Disk sequence unavailable"),
+        }
+    }
+}
+
+impl Document {
+    pub(in crate::system) fn verified_backing(&self) -> Option<&Association> {
+        self.relations
+            .iter()
+            .find(|r| r.label == "Backing file" && r.attachment_warning(self).is_none())?
+            .loop_association
+            .as_ref()
+    }
+}
+
 impl Association {
     pub fn verify(
         &self,
@@ -152,21 +208,19 @@ fn collect_at(
         return;
     }
     let mut coverage = Outcome::Observed;
-    let mut matches = 0;
+    let (mut seen, mut loops, mut checks, mut failed, mut matches) = (0, 0, 0, 0, 0);
     let entries = match std::fs::read_dir(class) {
         Ok(entries) => entries,
         Err(error) => {
-            document.facts.push(Fact::failure(
-                "Loop inventory coverage",
-                class.into(),
-                error,
-            ));
+            document
+                .facts
+                .push(Fact::failure(COVERAGE, class.into(), error));
             checkpoint(document);
             return;
         }
     };
-    for (index, entry) in entries.take(129).enumerate() {
-        if index == 128 || matches == 16 {
+    for (index, entry) in entries.take(MAX_ENTRIES + 1).enumerate() {
+        if index == MAX_ENTRIES || matches == MAX_MATCHES {
             coverage = Outcome::Truncated;
             break;
         }
@@ -177,13 +231,16 @@ fn collect_at(
                 continue;
             }
         };
+        seen += 1;
         if !is_loop(&entry.path()) {
             continue;
         }
+        loops += 1;
         let root = entry.path();
         if !root.join("loop").is_dir() {
             continue;
         }
+        checks += 1;
         match observe(&root, &document.path, &document.identity, reads) {
             Ok(Some(sequence)) => {
                 let mut relation = Relation::new(
@@ -208,6 +265,7 @@ fn collect_at(
             }
             Ok(None) => {}
             Err(error) => {
+                failed += 1;
                 coverage = Outcome::Truncated;
                 document
                     .facts
@@ -215,10 +273,21 @@ fn collect_at(
             }
         }
     }
+    for (name, value) in [
+        (ENTRIES, seen),
+        (LOOPS, loops),
+        (CHECKS, checks),
+        (FAILED, failed),
+        (MATCHES, matches),
+    ] {
+        document
+            .facts
+            .push(Fact::counter(name, value, class, "loop inventory"));
+    }
     let mut fact = Fact::text(
-        "Loop inventory coverage",
+        COVERAGE,
         format!(
-            "{matches} matching attachments observed; at most 128 entries scanned and 16 associations retained. No matching observation is not proof of absence; paths and attachments may change."
+            "{matches} matching attachments observed. At most {MAX_ENTRIES} entries scanned and {MAX_MATCHES} associations retained. Other attachments may exist and paths can change."
         ),
         class.into(),
     );
@@ -276,6 +345,33 @@ mod tests {
                 12
             );
         }
+    }
+    #[test]
+    fn inventory_counts_distinguish_excluded_entries_unseen_controls_and_inconclusive_checks() {
+        let (_temp, class, _, mut doc, mut reads) = fixture("image".into());
+        std::fs::create_dir(class.join("loop7p1")).unwrap();
+        std::fs::create_dir(class.join("loop8")).unwrap();
+        std::fs::create_dir_all(class.join("loop9/loop")).unwrap();
+        collect_at(&mut doc, &class, &mut reads, &mut |_| {});
+        for (label, expected) in [
+            (ENTRIES, 4),
+            (LOOPS, 3),
+            (CHECKS, 2),
+            (FAILED, 1),
+            (MATCHES, 1),
+        ] {
+            let fact = doc.observed_fact(label).unwrap();
+            assert_eq!(fact.unsigned_value(), Some(expected));
+            assert_eq!(fact.source, class);
+        }
+        assert_eq!(doc.facts.last().unwrap().outcome, Outcome::Truncated);
+        assert!(view::headline(&doc).unwrap().contains("Matches 1"));
+        doc.facts
+            .iter_mut()
+            .find(|fact| fact.label == MATCHES)
+            .unwrap()
+            .retained = true;
+        assert_eq!(view::headline(&doc), None);
     }
     #[test]
     fn hardlink_matches_but_replaced_file_and_deleted_path_do_not() {
@@ -347,6 +443,10 @@ mod tests {
         }
         collect_at(&mut document, &class, &mut reads, &mut |_| {});
         assert_eq!(document.facts.last().unwrap().outcome, Outcome::Truncated);
+        assert_eq!(
+            document.observed_fact(ENTRIES).unwrap().unsigned_value(),
+            Some(MAX_ENTRIES as u64)
+        );
         document.kind = Kind::Kernel {
             filesystem: kernel_interface::Filesystem::Proc,
         };
@@ -368,6 +468,100 @@ mod tests {
             .unwrap()
             .clone()
     }
+    pub(super) fn mapping_facts(root: &Path, sequence: u64) -> Vec<Fact> {
+        let mut offset = Fact::text("Backing offset", "4096", root.join("loop/offset"));
+        offset.value = Some("4.0 KiB".into());
+        offset.semantic = Some(crate::system::model::Value::Measurement {
+            value: 4096.0,
+            unit: "bytes".into(),
+        });
+        vec![
+            offset,
+            Fact::counter("Disk sequence", sequence, &root.join("diskseq"), "fixture"),
+            Fact::counter("Capacity", 512000, &root.join("size"), "fixture"),
+        ]
+    }
+
+    #[test]
+    fn verified_backing_range_renders_only_for_the_observed_sequence() {
+        use crate::system::{model::Value, overview::Focus};
+        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        let (_temp, _, root, mut doc, mut reads) = fixture("file.img".into());
+        let mut disk = super::super::tests::storage(&root);
+        disk.class = "Loop device".into();
+        disk.backing = Some(doc.path.clone());
+        let link = forward_link(&mut doc, &root, &mut reads);
+        assert_eq!(link.loop_association.unwrap().sequence, 12);
+        doc.facts = mapping_facts(&root, 12);
+        doc.storage = Some(disk.clone());
+        let palette = AppPalette::for_appearance(WorkbenchAppearance::Light);
+        let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
+        for (sequence, show_range) in [(12, true), (13, false)] {
+            doc.facts[1].semantic = Some(Value::Integer(sequence));
+            doc.facts[1].value = Some(sequence.to_string());
+            assert_eq!(doc.verified_backing().is_some(), show_range);
+            assert_eq!(doc.summary().contains("file.img"), show_range);
+            for strip in crate::system::overview::testing::full_strips(&doc, [148., 338., 680.]) {
+                let text = strip.labels.join(" ");
+                assert_eq!(text.contains("file.img"), show_range, "{text}");
+                assert_eq!(
+                    text.contains("Disk sequence changed"),
+                    !show_range,
+                    "{text}"
+                );
+                assert!(!text.contains('→'), "{text}");
+            }
+            let frame = clip_ui::test_support::run_frame(
+                &egui::Context::default(),
+                Default::default(),
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        assert!(view::device(ui, &doc, &disk, colors, &mut Focus::default()));
+                    });
+                },
+            );
+            let range = frame.shapes.iter().any(|shape| {
+                matches!(&shape.shape,egui::Shape::Text(t)
+                    if t.galley.job.text.contains("Backing bytes 4096 to 516096"))
+            });
+            assert_eq!(range, show_range);
+            let has_label = |text| {
+                frame.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.job.text.contains(text))
+            })
+            };
+            assert_eq!(has_label("Attachment unverified"), !show_range);
+            assert_eq!(has_label("Reported backing path"), !show_range);
+        }
+    }
+    #[test]
+    fn attachment_requires_the_same_identity_source_and_current_observation() {
+        let (_temp, _, root, mut doc, mut reads) = fixture("sample.img".into());
+        let mut disk = super::super::tests::storage(&root);
+        disk.class = "Loop device".into();
+        disk.backing = Some(doc.path.clone());
+        forward_link(&mut doc, &root, &mut reads);
+        doc.facts = mapping_facts(&root, 12);
+        doc.storage = Some(disk);
+        doc.generation = 100;
+        doc.stamp_fact_generations();
+        assert!(doc.verified_backing().is_some());
+        for change in [
+            (|d: &mut Document| d.storage.as_mut().unwrap().retained = true) as fn(&mut Document),
+            |d| d.facts[1].retained = true,
+            |d| d.generation += 1,
+            |d| d.facts[1].source = d.path.join("other/diskseq"),
+            |d| d.relations[0].identity = None,
+            |d| d.relations[0].loop_association = None,
+            |d| d.last_error = Some("Interrupted".into()),
+        ] {
+            let mut changed = doc.clone();
+            change(&mut changed);
+            assert!(changed.verified_backing().is_none());
+            assert!(changed.relations[0].attachment_warning(&changed).is_some());
+        }
+    }
+
     #[test]
     fn forward_link_carries_attachment_evidence_and_both_directions_verify_same_snapshot() {
         let (temp, _class, root, mut document, mut reads) = fixture("image  ".into());

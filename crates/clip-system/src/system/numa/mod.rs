@@ -1,5 +1,7 @@
 //! NUMA membership and relative distance snapshots; no migration or hotplug controls.
 #[cfg(any(test, feature = "ui"))]
+mod resources;
+#[cfg(any(test, feature = "ui"))]
 mod ui;
 use super::{
     Document, Relation,
@@ -9,7 +11,10 @@ use super::{
     model::{Fact, Outcome, Value},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 #[cfg(any(test, feature = "ui"))]
 pub use ui::{inspector, paint};
 
@@ -49,14 +54,8 @@ impl Numa {
     }
 }
 fn node_id(path: &Path) -> Option<u32> {
-    let name = path.file_name()?.to_str()?.strip_prefix("node")?;
-    if name.is_empty()
-        || !name.bytes().all(|b| b.is_ascii_digit())
-        || buses::subsystem(path).as_deref() != Some("node")
-    {
-        return None;
-    }
-    name.parse().ok()
+    let id = buses::parse_numbered(path.file_name()?.to_str()?, "node")?;
+    (buses::subsystem(path).as_deref() == Some("node")).then_some(id)
 }
 pub(super) fn is_root(path: &Path) -> bool {
     super::boot_firmware::same_object(path, Path::new("/sys/devices/system/node"))
@@ -109,35 +108,10 @@ fn distances(raw: &str, columns: &[u32]) -> io::Result<Vec<u16>> {
     Ok(values)
 }
 fn memory(raw: &str, id: u32, key: &str) -> io::Result<u64> {
-    let prefix = format!("Node {id} {key}:");
-    let mut matching = raw.lines().filter_map(|line| line.strip_prefix(&prefix));
-    let line = matching
-        .next()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Memory field not exposed"))?;
-    if matching.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Duplicate node memory field",
-        ));
-    }
-    let fields = line.split_whitespace().collect::<Vec<_>>();
-    if fields.len() != 2 || fields[1] != "kB" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Unexpected NUMA memory unit",
-        ));
-    }
-    fields[0]
-        .parse::<u64>()
-        .ok()
-        .and_then(|v| v.checked_mul(1024))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Node memory byte count overflow or malformed",
-            )
-        })
+    super::attributes::memory_field(raw, &format!("Node {id} {key}"))
+        .and_then(super::attributes::memory_bytes)
 }
+
 pub(super) fn collect(
     document: &mut Document,
     sys: &Path,
@@ -152,6 +126,38 @@ pub(super) fn collect(
         checkpoint,
     );
 }
+/// Keep inventory truncation distinct from failures parsing individual rows.
+fn node_paths(document: &mut Document, root: &Path, coverage: &mut Outcome) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            document
+                .facts
+                .push(Fact::failure("NUMA node inventory", root.into(), error));
+            *coverage = Outcome::Unsupported;
+            return Vec::new();
+        }
+    };
+    let (paths, status) =
+        buses::select_children(entries, |entry| node_id(&entry.path()).is_some(), 16);
+    if status == Outcome::Truncated {
+        let mut fact = Fact::text(
+            "NUMA node inventory",
+            format!(
+                "{} registered node rows retained; at most 128 entries scanned and 16 retained",
+                paths.len()
+            ),
+            root.into(),
+        );
+        fact.outcome = Outcome::Truncated;
+        document.facts.push(fact);
+    }
+    if status != Outcome::Observed {
+        *coverage = status;
+    }
+    paths
+}
+
 fn collect_at(
     document: &mut Document,
     sys: &Path,
@@ -159,20 +165,18 @@ fn collect_at(
     reads: &mut Reads,
     checkpoint: &mut dyn FnMut(&Document),
 ) {
-    let selected = node_id(sys);
-    let root = if selected.is_some() {
+    let selected = node_id(sys).is_some();
+    let root = if selected {
         let Some(parent) = sys.parent() else {
             return;
         };
-        if !super::boot_firmware::same_object(parent, reference) {
-            return;
-        }
         parent
-    } else if super::boot_firmware::same_object(sys, reference) {
-        sys
     } else {
-        return;
+        sys
     };
+    if !super::boot_firmware::same_object(root, reference) {
+        return;
+    }
     let mut data = Numa {
         summary: "NUMA topology".into(),
         columns: Vec::new(),
@@ -188,35 +192,11 @@ fn collect_at(
             document.facts.push(fact);
         }
     }
-    let (paths, coverage) = match selected {
-        Some(_) => (vec![sys.to_path_buf()], Outcome::Observed),
-        None => match std::fs::read_dir(root) {
-            Ok(entries) => {
-                buses::select_children(entries, |entry| node_id(&entry.path()).is_some(), 16)
-            }
-            Err(error) => {
-                document
-                    .facts
-                    .push(Fact::failure("NUMA node inventory", root.into(), error));
-                (Vec::new(), Outcome::Unsupported)
-            }
-        },
+    let paths = if selected {
+        vec![sys.to_path_buf()]
+    } else {
+        node_paths(document, root, &mut data.coverage)
     };
-    if coverage != Outcome::Observed {
-        data.coverage = coverage.clone();
-    }
-    if coverage == Outcome::Truncated {
-        let mut fact = Fact::text(
-            "NUMA node inventory",
-            format!(
-                "{} registered node rows retained; at most 128 entries scanned and 16 retained",
-                paths.len()
-            ),
-            root.into(),
-        );
-        fact.outcome = coverage;
-        document.facts.push(fact);
-    }
     document.title = "NUMA node topology".into();
     for path in paths {
         let Some(id) = node_id(&path) else {
@@ -229,7 +209,7 @@ fn collect_at(
         if row.outcome != Outcome::Observed && data.coverage != Outcome::Truncated {
             data.coverage = row.outcome.clone();
         }
-        node_facts(document, &path, id, selected.is_some(), &mut data.summary);
+        node_facts(document, &path, id, selected, &mut data.summary);
         data.rows.push(row);
         let mut pending = data.clone();
         for row in &mut pending.rows {
@@ -241,11 +221,13 @@ fn collect_at(
         checkpoint(document);
     }
     validate_mapping(document, root, reads, &mut data);
-    if selected.is_none() {
+    if !selected {
         data.summary = format!(
-            "NUMA · {} represented nodes · {} online distance columns · {}",
+            "NUMA · {} represented node{} · {} online destination{} · {}",
             data.rows.len(),
+            if data.rows.len() == 1 { "" } else { "s" },
             data.columns.len(),
+            if data.columns.len() == 1 { "" } else { "s" },
             data.coverage
         );
     }
@@ -283,22 +265,15 @@ fn distance_row(document: &Document, path: &Path, id: u32, columns: &[u32]) -> R
 fn node_facts(document: &mut Document, path: &Path, id: u32, selected: bool, summary: &mut String) {
     if selected {
         *summary = format!("node{id}");
-    }
-    if let Some(fact) = document.facts.iter().find(|fact| {
-        fact.source == path.join("cpulist") && fact.outcome == Outcome::Observed && !fact.retained
-    }) && selected
-        && let Some(raw) = &fact.raw
-    {
-        summary.push_str(&format!(" · CPUs {raw}"));
+        if let Some(raw) = document
+            .observed_attribute(path, "cpulist")
+            .and_then(|fact| fact.raw.as_deref())
+        {
+            summary.push_str(&format!(" · CPUs {raw}"));
+        }
     }
     let meminfo = document
-        .facts
-        .iter()
-        .find(|fact| {
-            fact.source == path.join("meminfo")
-                && fact.outcome == Outcome::Observed
-                && !fact.retained
-        })
+        .observed_attribute(path, "meminfo")
         .cloned()
         .and_then(|mut fact| fact.raw.take().map(|raw| (fact, raw)));
     if let Some((meminfo, raw)) = meminfo {
@@ -750,7 +725,7 @@ mod rendering_tests {
     use super::*;
     #[test]
     fn distance_cells_stay_inside_compact_rows_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let data = Numa {
             summary: "node0 and node7".into(),
             columns: vec![0, 7],
@@ -773,29 +748,12 @@ mod rendering_tests {
             coverage: Outcome::Observed,
             verified_mapping: true,
         };
-        let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(600.0, 42.0));
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
-            let context = egui::Context::default();
-            let output = clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 200.0),
-                    )),
-                    ..Default::default()
-                },
-                |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            paint(ui, rect, &data, colors, &palette);
-                        })
-                    });
-                },
-            );
-            let cells = output
+        let doc = super::super::retained_provenance_fixture();
+        for strip in strips([120., 320., 600.], |ui, rect, colors, palette| {
+            paint(ui, rect, &data, colors, palette, &doc);
+        }) {
+            let rect = strip.rect;
+            let cells = strip
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
@@ -811,7 +769,9 @@ mod rendering_tests {
                     .iter()
                     .all(|cell| cell.width() > 0.0 && cell.height() > 0.0)
             );
-            assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(text) if text.galley.job.text=="N7")));
+            for id in ["N0", "N7"] {
+                assert_eq!(strip.labels.iter().filter(|s| s.as_str() == id).count(), 2);
+            }
         }
     }
 }

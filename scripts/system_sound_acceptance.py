@@ -14,17 +14,21 @@ def fixtures(root):
 
 
 def exercise(session, root):
-    session.observe('01-sound-strips', ['a-card', 'b-playback', 'ALSA'])
-    session.click(848, 201)
+    session.observe('01-sound-strips', ['a-card', 'b-playback', 'ALSA', 'Playback', 'Capture'])
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-card', 'b-playback', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-card')
     session.click(x + 32, y + 55)
-    session.observe('03-card-inspector', ['ALSA sound card', 'ALSA card ID'])
+    session.observe('03-card-inspector', ['ALSA sound card', 'ALSA card ID', 'Registered endpoints',
+                                          'Playback', 'Capture'])
     session.key('Escape')
     session.observe('04-folder-return', ['a-card', 'b-playback'])
     x, y = session.word('04-folder-return', 'b-playback')
     session.click(x + 32, y + 55)
-    session.observe('05-playback-inspector', ['ALSA pcm playback', 'ALSA interface'])
+    session.observe('05-playback-inspector', ['ALSA pcm playback', 'ALSA interface', 'Device number', 'Selected'])
+    session.filter_inspector('PCM stream information')
+    session.observe('05a-pcm-info', ['PCM stream information'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('06-final-folder', ['a-card', 'b-playback', 'notes.txt'])
 

@@ -119,6 +119,56 @@ fn reap(children: &mut Vec<ManagedChild>) {
         }
     });
 }
+/// The helper resolves /proc/self and /proc/thread-self in its own process.
+/// Keep the caller's numeric procfs object pinned through the handoff.
+pub(super) fn pin_caller_proc(
+    requested: &Path,
+    admitted: &Document,
+) -> Result<Option<std::fs::File>, String> {
+    if requested == admitted.path
+        || !matches!(
+            admitted.kind,
+            Kind::Kernel {
+                filesystem: kernel_interface::Filesystem::Proc
+            }
+        )
+    {
+        return Ok(None);
+    }
+    let Some(pid) = admitted
+        .path
+        .strip_prefix("/proc")
+        .ok()
+        .and_then(|p| p.iter().next())
+        .filter(|p| p.as_encoded_bytes().iter().all(u8::is_ascii_digit))
+    else {
+        return Ok(None);
+    };
+    // The mounted procfs can use a different PID namespace from getpid().
+    if std::fs::read_link("/proc/self").map_err(|e| e.to_string())? != Path::new(pid) {
+        return Ok(None);
+    }
+    let target = super::proc_reports::pin_proc(&admitted.path).map_err(|e| e.to_string())?;
+    let context = super::identity::ObjectContext::pinned(&target).map_err(|e| e.to_string())?;
+    if !admitted.namespace.known()
+        || admitted.interface_context != Some(context)
+        || admitted.kernel_context.is_none()
+    {
+        return Err("Cannot verify the caller's procfs mount and identity".into());
+    }
+    Ok(Some(target))
+}
+
+pub(super) fn verify_current(path: &Path, document: &Document) -> Result<(), String> {
+    let current = interface(path)?;
+    if !super::identity::same_interface(document, &current)
+        || !super::identity::same_observation(document, &current)
+    {
+        return Err("System object changed before result acceptance".into());
+    }
+    Ok(())
+}
+
 pub(super) fn collect(
     path: &Path,
     token: &AtomicBool,
@@ -158,12 +208,7 @@ fn collect_with(
     let bytes = little_clip_core::file_source::read_file_bytes(&result, 1024 * 1024, true, false)
         .map_err(|e| e.to_string())?;
     let mut document: Document = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    let current = interface(path)?;
-    if !super::identity::same_interface(&document, &current)
-        || !super::identity::same_observation(&document, &current)
-    {
-        return Err("System object changed before result acceptance".into());
-    }
+    verify_current(path, &document)?;
     if let Err(error) = completion {
         document.last_error = Some(error.clone());
         let kind = if error.contains("timed out") {
@@ -376,7 +421,26 @@ pub(super) fn write_output(output: &Path, value: &impl serde::Serialize) -> Resu
     file.write_all(&bytes).map_err(|error| error.to_string())
 }
 
+pub(super) fn interface_title(kind: Kind, directory: bool) -> String {
+    match kind {
+        Kind::Character { major, minor } => format!("Character device {major}:{minor}"),
+        Kind::Block { major, minor } => format!("Block device {major}:{minor}"),
+        Kind::Kernel { filesystem } => format!(
+            "{filesystem} {}",
+            if directory { "object" } else { "attribute" }
+        ),
+        Kind::Content => "File loop associations".into(),
+        _ => unreachable!(),
+    }
+}
+
 pub fn interface(path: &Path) -> Result<Document, String> {
+    interface_with_report_pin(path).map(|(document, _)| document)
+}
+
+pub(super) fn interface_with_report_pin(
+    path: &Path,
+) -> Result<(Document, Option<std::fs::File>), String> {
     let pinned = kernel_interface::pin(path, true).map_err(|e| e.to_string())?;
     let kind = kernel_interface::classify_handle(&pinned).map_err(|e| e.to_string())?;
     let stat = pinned.metadata().map_err(|e| e.to_string())?;
@@ -398,16 +462,7 @@ pub fn interface(path: &Path) -> Result<Document, String> {
     } else {
         descriptor_name.clone()
     };
-    let title = match kind {
-        Kind::Character { major, minor } => format!("Character device {major}:{minor}"),
-        Kind::Block { major, minor } => format!("Block device {major}:{minor}"),
-        Kind::Kernel { filesystem } => format!(
-            "{filesystem} {}",
-            if stat.is_dir() { "object" } else { "attribute" }
-        ),
-        Kind::Content => "File loop associations".into(),
-        _ => unreachable!(),
-    };
+    let title = interface_title(kind, stat.is_dir());
     let mut document = Document {
         path: canonical,
         interface_directory: stat.is_dir(),
@@ -436,13 +491,11 @@ pub fn interface(path: &Path) -> Result<Document, String> {
     describe_interface(&mut document, &stat, context.err());
     if namespace_handle {
         describe_namespace(&mut document, &descriptor_name, stat.ino());
-        return Ok(document);
+    } else if kind != Kind::Content {
+        discover_interface_relationships(&mut document);
     }
-    if kind == Kind::Content {
-        return Ok(document);
-    }
-    discover_interface_relationships(&mut document);
-    Ok(document)
+    let report_pin = super::proc_reports::report(&document).map(|_| pinned);
+    Ok((document, report_pin))
 }
 
 fn describe_interface(
@@ -450,10 +503,14 @@ fn describe_interface(
     stat: &std::fs::Metadata,
     context_error: Option<std::io::Error>,
 ) {
+    let access = match document.kind {
+        Kind::Character { .. } | Kind::Block { .. } => "Unverified; no device opened",
+        _ => "Mode bits alone do not establish effective access",
+    };
     for (label, value) in [
         ("Permissions", format!("{:04o}", stat.mode() & 0o7777)),
         ("Owner", format!("{}:{}", stat.uid(), stat.gid())),
-        ("Access", "Unverified; no device opened".into()),
+        ("Access", access.into()),
     ] {
         let mut fact = Fact::text(label, value, document.path.clone());
         fact.interface = true;
@@ -608,6 +665,23 @@ fn discover_relationships(document: &mut Document, sys: &Path) {
         document
             .relations
             .push(Relation::new("Kernel object", sys.clone()));
+        // A procfs directory named "driver" is a report index, never a device binding.
+        if matches!(
+            document.kind,
+            Kind::Kernel {
+                filesystem: kernel_interface::Filesystem::Proc
+            }
+        ) {
+            if document.interface_directory
+                && sys != Path::new("/proc")
+                && let Some(parent) = sys.parent()
+            {
+                document
+                    .relations
+                    .push(Relation::new("Containing directory", parent.into()));
+            }
+            return;
+        }
         for name in ["driver", "subsystem", "device"] {
             if let Ok(target) = sys.join(name).canonicalize() {
                 document.relations.push(Relation::new(name, target));
@@ -648,6 +722,33 @@ mod tests {
     // These fixtures assert process-global admission limits. Each fixture must
     // finish owning/reaping its children before another budget test starts.
     static HELPER_FIXTURES: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn caller_handoff_requires_a_verified_context_and_leaves_other_aliases_alone() {
+        let path = Path::new("/proc/self/status");
+        let admitted = interface(path).unwrap();
+        let mut missing = admitted.clone();
+        missing.namespace.pid = None;
+        assert!(pin_caller_proc(path, &missing).is_err());
+        let mut changed = admitted;
+        changed.interface_context.as_mut().unwrap().object.mount += 1;
+        assert!(pin_caller_proc(path, &changed).is_err());
+
+        let directory = tempfile::tempdir().unwrap();
+        let backing = directory.path().join("ordinary");
+        std::fs::write(&backing, b"fixture").unwrap();
+        for target in [
+            Path::new("/proc/uptime"),
+            Path::new("/proc/self/ns/mnt"),
+            &backing,
+        ] {
+            let alias = directory.path().join("alias");
+            std::os::unix::fs::symlink(target, &alias).unwrap();
+            let admitted = interface(&alias).unwrap();
+            assert!(pin_caller_proc(&alias, &admitted).unwrap().is_none());
+            std::fs::remove_file(&alias).unwrap();
+        }
+    }
 
     #[test]
     fn device_namespace_directories_do_not_inherit_sysfs_schemas_from_their_names() {
@@ -852,6 +953,9 @@ mod tests {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let source = Path::new("/proc/uptime");
+        // Keep this procfs inode alive while the synthetic helper stalls. A
+        // recreated inode can have a different ctime even with the same number.
+        let _source_pin = kernel_interface::pin(source, false).unwrap();
         let baseline = interface(source).unwrap();
         let mut owned = OwnedChildren(Budget::Passive, Vec::new());
         let started = Instant::now();

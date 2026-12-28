@@ -139,6 +139,14 @@ pub(super) fn stamp(document: &mut super::Document) {
     } else {
         document.identity.clone()
     };
+    // Numeric process IDs can be reused within a procfs mount. Include the
+    // verified start tick so a replacement never inherits previous readings.
+    if let Some(start) = document
+        .observed_raw("Process start tick")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        fingerprint.push(start);
+    }
     let sequence = document
         .observed_raw("Disk sequence")
         .and_then(|value| value.parse::<u64>().ok());

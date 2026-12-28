@@ -6,15 +6,20 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 
 def exercise(session, root):
     session.observe('01-cgroup-row', ['a-group', 'Cgroup'])
-    session.click(848, 201)
+    session.hide_shelf()
     x, y = session.word('01-cgroup-row', 'a-group')
     session.click(x + 32, y + 55)
-    session.observe('02-cgroup-inspector', ['Cgroup resource inspector', 'Configured descendant depth limit'])
-    for name, expected in [
-        ('03-ancestor-settings', ['Ancestor 1', 'Local CPU bandwidth limit']),
-        ('04-delegation-context', ['Cgroup v2 mount options', 'Namespace delegation setting']),
+    session.observe('02-cgroup-inspector', ['Cgroup resource inspector', 'Hierarchy position'])
+    session.scroll_to_visible('02a-limits', ['Local and shared limits', 'Ancestor 1', 'user.slice'], position=(566, 580))
+    for name, query, evidence in [
+        ('02b-depth', 'descendant depth', 'Configured descendant depth limit'),
+        ('03-ancestor-settings', 'ancestor 1', 'Local CPU bandwidth limit'),
+        ('04-mount-context', 'mount options', 'Cgroup v2 mount options'),
+        ('04b-delegation-context', 'delegation', 'Namespace delegation setting'),
     ]:
-        session.scroll_to_visible(name, expected)
+        session.filter_inspector(query)
+        session.observe(name, [query, evidence, 'Properties'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('05-folder-return', ['a-group', 'b-notes.txt'])
 

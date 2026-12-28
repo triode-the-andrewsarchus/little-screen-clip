@@ -64,11 +64,17 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             });
         });
     }
-    if id == "viewer-system" {
-        let mut inspector = super::system::Inspector::new(system_document());
+    let example = match id {
+        "viewer-system" => Some(clip_system::examples::null_device()),
+        "viewer-system-memory" => Some(clip_system::examples::memory()),
+        "viewer-system-sensors" => Some(clip_system::examples::sensors()),
+        _ => None,
+    };
+    if let Some(document) = example {
+        let mut inspector = super::system::Inspector::new(document);
         return serve_screen(&ctx, id, |root| {
             egui::CentralPanel::default().show(root, |ui| {
-                inspector.ui(ui, &mut false, &palette);
+                inspector.example_ui(ui, &palette);
             });
         });
     }
@@ -162,7 +168,7 @@ fn browser_fixture(id: &str, path: PathBuf) -> Result<FileManager, String> {
 
 // Never publish host inventory or start observation helpers for the example.
 fn system_example(entry: &mut super::filesystem::Entry) -> super::shelf::preview::Ready {
-    let document = system_document();
+    let document = clip_system::examples::null_device();
     entry.system = Some(document.kind);
     entry.regular_file = false;
     entry.size = "—".into();
@@ -173,43 +179,6 @@ fn system_example(entry: &mut super::filesystem::Entry) -> super::shelf::preview
     );
     data.system = Some(std::sync::Arc::new(document));
     super::shelf::preview::Ready::new(data)
-}
-
-fn system_document() -> clip_system::Document {
-    use clip_system::{Document, model::Fact};
-    use little_clip_core::kernel_interface::{Kind, Namespace};
-    let path = PathBuf::from("/dev/null");
-    Document {
-        path: path.clone(),
-        interface_directory: false,
-        identity: vec![],
-        namespace: Namespace {
-            mount: None,
-            pid: None,
-            network: None,
-            cgroup: None,
-        },
-        kernel_identity: None,
-        interface_context: None,
-        kernel_context: None,
-        generation: 1,
-        event_revision: 0,
-        last_error: None,
-        kind: Kind::Character { major: 1, minor: 3 },
-        title: "Null device".into(),
-        observed_ms: clip_system::model::now_ms(),
-        facts: vec![
-            Fact::text("Character device", "1:3", path.clone()),
-            Fact::text("Reads", "End of file", path.clone()),
-            Fact::text("Writes", "Discarded", path),
-        ],
-        relations: vec![],
-        storage: None,
-        topology: None,
-        cpu: None,
-        telemetry: None,
-        numa: None,
-    }
 }
 
 /// Serve length-prefixed egui frames over a private child process pipe.

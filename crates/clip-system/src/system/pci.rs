@@ -3,7 +3,7 @@ use super::{
     Document,
     buses::{self, Topology},
     collector::Reads,
-    model::Fact,
+    model::{Fact, Value},
 };
 use std::{
     io,
@@ -54,16 +54,8 @@ pub(super) fn collect(document: &mut Document, sys: &Path, reads: &mut Reads) {
         }
     }
     if let Ok(raw) = reads.read(&sys.join("resource")) {
-        match resources(&raw) {
-            Ok(values) => {
-                for value in values {
-                    document.facts.push(Fact::text(
-                        "Resource/BAR metadata",
-                        value,
-                        sys.join("resource"),
-                    ));
-                }
-            }
+        match resources(&raw, sys) {
+            Ok(values) => document.facts.extend(values),
             Err(error) => document.facts.push(Fact::failure(
                 "Resource/BAR metadata",
                 sys.join("resource"),
@@ -148,7 +140,7 @@ fn link_summary(speed: &str, width: &str) -> Option<String> {
     Some(format!(" · {speed} ×{width}"))
 }
 
-fn resources(raw: &str) -> io::Result<Vec<String>> {
+fn resources(raw: &str, root: &Path) -> io::Result<Vec<Fact>> {
     let mut resources = vec![];
     for (index, line) in raw.lines().enumerate() {
         if index >= 32 {
@@ -190,10 +182,14 @@ fn resources(raw: &str) -> io::Result<Vec<String>> {
             0x200 => "memory",
             _ => "other resource",
         };
-        resources.push(format!(
+        let description = format!(
             "{name}: {kind} · 0x{start:x}–0x{end:x} · {} · flags 0x{flags:x}",
             little_clip_core::file_inventory::format_size(size)
-        ));
+        );
+        let mut fact = Fact::text("Resource/BAR metadata", description, root.join("resource"));
+        fact.semantic = Some(Value::Integer(i128::from(size)));
+        fact.origin = format!("PCI resource {index} · {name}");
+        resources.push(fact);
     }
     Ok(resources)
 }
@@ -234,10 +230,15 @@ mod tests {
 
     #[test]
     fn resource_metadata_is_checked_without_accessing_the_resource() {
+        let root = Path::new("/fixture/window");
+        let resources = |raw| resources(raw, root);
         let values = resources("0x1000 0x1fff 0x200\n0x2000 0x20ff 0x100\n0 0 0\n").unwrap();
         assert_eq!(values.len(), 2);
-        assert!(values[0].contains("BAR0: memory"));
-        assert!(values[1].contains("I/O ports"));
+        assert!(values[0].value.as_ref().unwrap().contains("BAR0: memory"));
+        assert!(values[1].value.as_ref().unwrap().contains("I/O ports"));
+        assert_eq!(values[0].semantic, Some(Value::Integer(4096)));
+        assert_eq!(values[1].semantic, Some(Value::Integer(256)));
+        assert_ne!(values[0].origin, values[1].origin);
         assert!(resources("ff 10 200").is_err());
         assert!(resources("0 ffffffffffffffff 200").is_err());
         assert!(resources("config space is not metadata").is_err());

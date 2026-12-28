@@ -4,7 +4,7 @@ use super::{
     attributes::{self, Format, Rule},
     buses::{self, Topology},
     collector::Reads,
-    model::{Fact, Outcome},
+    model::Fact,
 };
 use little_clip_core::kernel_interface::{Filesystem, Kind};
 use std::path::Path;
@@ -125,7 +125,7 @@ fn collect_at(
     let (title, description, fields) = match filesystem {
         Filesystem::Trace => (
             "Tracing facilities",
-            "Tracefs exposes tracer configuration and event facilities. Recording disabled does not prove that all tracing overhead has stopped. Trace, trace_pipe, snapshots and raw buffers are never opened for payloads.",
+            "Tracing can still have overhead with recording disabled. Live traces, snapshots and raw buffers stay unread.",
             if trace_configuration(root) {
                 TRACE
             } else {
@@ -134,7 +134,7 @@ fn collect_at(
         ),
         Filesystem::Security => (
             "Security subsystem state",
-            "Only limited kernel-reported state is inspected. Readable attributes do not establish the complete security posture. Policies, keys, labels, measurements and logs remain metadata-only.",
+            "These kernel settings cannot establish the complete security posture. Policies, keys, labels, measurements and logs stay unread.",
             if super::boot_firmware::same_object(root, security_root) {
                 SECURITY
             } else {
@@ -143,7 +143,7 @@ fn collect_at(
         ),
         Filesystem::FuseControl => (
             "FUSE control connections",
-            "Connection identifiers and request counts are observations, not permanent identities. Outstanding requests alone do not prove a hung daemon. Background and congestion limits are configuration, not current load. Abort is never opened for payloads and no connection setting is changed.",
+            "Connection IDs can change. A single request count cannot establish that a daemon has stalled. Settings are read-only here and the abort control stays unopened.",
             if let Some(id) = fuse_connection(root, fuse_root) {
                 document.facts.push(Fact::text(
                     "Connection identifier",
@@ -157,22 +157,22 @@ fn collect_at(
         ),
         Filesystem::Debug => (
             "Debug interfaces",
-            "Debugfs callbacks are driver-specific and may have side effects even when read. This preview inventories names and metadata only; no debug payload or control is opened.",
+            "Reading a driver callback can have side effects. The preview checks names and metadata only. Debug payloads and controls stay unopened.",
             &[][..],
         ),
         Filesystem::Config => (
             "Kernel configuration objects",
-            "Configfs directories and attributes configure kernel objects. Creation, removal and writes can change live kernel state. This preview reads no attribute payloads and creates no objects.",
+            "Writes and directory changes can configure live kernel objects. This preview reads no attribute payloads and creates no objects.",
             &[][..],
         ),
         Filesystem::Bpf => (
             "Pinned BPF objects",
-            "Bpffs names reference pinned kernel BPF objects, not ordinary file contents. This preview does not acquire object handles, query maps/programs, or unpin objects.",
+            "Names refer to pinned kernel objects. This preview does not acquire object handles, query maps or programs, or unpin objects.",
             &[][..],
         ),
         Filesystem::Pstore => (
             "Persistent kernel records",
-            "Pstore exposes persistent crash and firmware records. Contents may be sensitive; removing records can erase persistent evidence. This preview reads no record payloads and removes nothing.",
+            "Crash records can contain sensitive data. This preview reads no record payloads and removes nothing.",
             &[][..],
         ),
         Filesystem::ResourceControl => (
@@ -234,37 +234,69 @@ fn observe(reads: &mut Reads, root: &Path, filesystem: Filesystem, rule: &Rule) 
     )
 }
 
+/// Only entry types are counted. Non-directory names and targets are not
+/// retained, and the sample shares the existing 128-entry traversal.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct EntryTypes {
+    pub directories: u16,
+    pub files: u16,
+    pub links: u16,
+    pub other: u16,
+    pub unknown: u16,
+}
+
+impl EntryTypes {
+    fn record(&mut self, entry: &std::fs::DirEntry) -> bool {
+        let count = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                self.directories += 1;
+                return true;
+            }
+            Ok(kind) if kind.is_file() => &mut self.files,
+            Ok(kind) if kind.is_symlink() => &mut self.links,
+            Ok(_) => &mut self.other,
+            Err(_) => &mut self.unknown,
+        };
+        *count += 1;
+        false
+    }
+}
+
 fn inventory(document: &mut Document, root: &Path, title: &str) {
     let mut topology = Topology::new(title, buses::attribute_summary(document, root));
     buses::add(&mut topology, document, root.into(), title.into(), None);
     match std::fs::read_dir(root) {
         Ok(entries) => {
-            let (children, coverage) = buses::select_children(
-                entries,
-                |entry| entry.file_type().is_ok_and(|kind| kind.is_dir()),
-                16,
-            );
+            let mut counts = EntryTypes::default();
+            let (children, coverage) = buses::select_children(entries, |e| counts.record(e), 16);
             topology.coverage = coverage;
+            topology.entry_types = Some(counts);
             for child in children {
                 buses::add_descendant(&mut topology, document, child, 0);
             }
         }
         Err(error) => {
-            topology.coverage = Outcome::Unsupported;
-            document.facts.push(Fact::failure(
-                "Interface directory inventory",
-                root.into(),
-                error,
-            ));
+            topology.inventory_failure(document, "Interface directory inventory", root, error)
         }
     }
-    document.facts.push(Fact::text("Inventory coverage", format!("{} immediate directories retained; at most 128 entries scanned and 16 retained; no recursive traversal", topology.nodes.len().saturating_sub(1)), root.into()));
+    if let Some(counts) = &topology.entry_types {
+        document.facts.push(Fact::text(
+            "Inventory coverage",
+            format!(
+                "One level, up to 128 entries · {} directories, {} regular files, {} symbolic links, {} other, {} unknown types. {} of up to 16 directory links shown.",
+                counts.directories, counts.files, counts.links, counts.other, counts.unknown,
+                topology.nodes.len().saturating_sub(1)
+            ),
+            root.into(),
+        ));
+    }
     document.topology = Some(topology);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::model::Outcome;
     use std::{io, path::PathBuf};
     fn fixture(
         filesystem: Filesystem,
@@ -505,7 +537,30 @@ mod tests {
             document.topology.as_ref().unwrap().coverage,
             Outcome::Truncated
         );
-        assert_eq!(document.topology.as_ref().unwrap().nodes.len(), 17);
+        let tree = document.topology.as_ref().unwrap();
+        assert_eq!(tree.nodes.len(), 17);
+        let counts = tree.entry_types.as_ref().unwrap();
+        assert_eq!((counts.directories, counts.files, counts.links), (20, 2, 1));
+        assert!(tree.nodes.iter().skip(1).all(|node| node.parent == Some(0)));
+    }
+
+    #[test]
+    fn a_missing_listing_has_no_counts_and_a_large_one_is_a_bounded_sample() {
+        let (_temp, root, _, mut doc) = fixture(Filesystem::Debug, &[]);
+        let missing = root.join("missing");
+        inventory(&mut doc, &missing, "Missing");
+        assert!(doc.topology.as_ref().unwrap().entry_types.is_none());
+        assert!(doc.observed_fact("Inventory coverage").is_none());
+        for index in 0..155 {
+            std::fs::write(root.join(format!("private{index}")), "not opened").unwrap();
+        }
+        inventory(&mut doc, &root, "Sample");
+        let tree = doc.topology.as_ref().unwrap();
+        let sample = tree.entry_types.as_ref().unwrap();
+        assert_eq!(sample.files + sample.links, 128);
+        assert_eq!(tree.coverage, Outcome::Truncated);
+        assert_eq!(tree.nodes.len(), 1);
+        assert!(!serde_json::to_string(&doc).unwrap().contains("private0"));
     }
     #[test]
     fn object_control_and_persistent_record_previews_are_payload_free() {

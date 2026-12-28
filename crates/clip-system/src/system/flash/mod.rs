@@ -1,4 +1,7 @@
 //! MTD geometry and UBI allocation metadata; no flash payloads or scans.
+#[cfg(any(test, feature = "ui"))]
+pub(super) mod ui;
+
 use super::{
     Document, Relation,
     attributes::{self, Context},
@@ -148,13 +151,13 @@ fn collect_with(
         .push(Relation::new("Flash metadata object", root.clone()));
     fields(document, &root, reads);
     if matches!(selected, Object::MtdRo(_)) {
-        let mut fact = Fact::text(
+        // mtdNro has its own sysfs registration. Every alias of that object
+        // shares this policy, even though geometry is read from mtdN.
+        document.facts.push(Fact::text(
             "Read-only flash access interface",
-            "Yes; distinct from the underlying kernel write capability",
+            "Yes. Kernel write capability is a separate property.",
             sys.into(),
-        );
-        fact.interface = true;
-        document.facts.push(fact);
+        ));
     }
     match object(&root) {
         Some(Object::Mtd(id)) => {
@@ -513,6 +516,7 @@ fn add_volume(
 
 #[cfg(test)]
 mod tests {
+    mod views;
     use super::*;
     use std::{collections::BTreeMap, os::unix::fs::symlink};
     struct Fixture {
@@ -845,6 +849,8 @@ mod tests {
     }
     #[test]
     fn read_only_alias_keeps_interface_semantics_separate_from_geometry_flags() {
+        use super::super::identity::{Key, fingerprint};
+        use little_clip_core::kernel_interface::Kind;
         let fixture = Fixture::new();
         let mut values = fixture.values.clone();
         values.insert(fixture.partition.join("flags"), b"0x400".to_vec());
@@ -860,7 +866,24 @@ mod tests {
             ro.join("subsystem"),
         )
         .unwrap();
-        let mut document = fixture.document();
+        let registered = |object: &Path, minor| {
+            let mut doc = fixture.document();
+            doc.path = Path::new("/dev").join(object.file_name().unwrap());
+            doc.kind = Kind::Character { major: 90, minor };
+            doc.kernel_identity = Some(fingerprint(&std::fs::metadata(object).unwrap()));
+            doc.relations
+                .push(Relation::new("Kernel object", object.into()));
+            doc
+        };
+        let mut document = registered(&ro, 7);
+        let mut regular = registered(&fixture.partition, 6);
+        collect_with(
+            &mut regular,
+            &fixture.partition,
+            &mut Reads::fixture(values.clone()),
+            &mut |_| {},
+            &fixture.classes,
+        );
         collect_with(
             &mut document,
             &ro,
@@ -876,13 +899,23 @@ mod tests {
                 .any(|fact| fact.label == "Kernel flash write capability"
                     && fact.value.as_deref().unwrap_or("").starts_with("Writable"))
         );
-        assert!(
-            document
-                .facts
-                .iter()
-                .any(|fact| fact.label == "Read-only flash access interface" && fact.interface)
-        );
+        let label = "Read-only flash access interface";
+        let policy = document.observed_fact(label).unwrap();
+        assert_eq!(policy.source, ro);
+        assert!(!policy.interface);
+        assert!(regular.observed_fact(label).is_none());
+        assert_eq!(Key::for_document(&document).path, ro);
+        assert_eq!(Key::for_document(&regular).path, fixture.partition);
+        assert_ne!(Key::for_document(&regular), Key::for_document(&document));
+        let mut alias = registered(&ro, 7);
+        alias.path = "/dev/another-name".into();
+        assert_eq!(Key::for_document(&document), Key::for_document(&alias));
         assert_eq!(document.storage.as_ref().unwrap().capacity, Some(8192));
+        document.generation = 50;
+        document.stamp_fact_generations();
+        let headline = ui::headline(&document).unwrap();
+        assert!(headline.starts_with("Read-only interface"));
+        assert!(headline.contains("mtd3 · rootfs"));
     }
     #[test]
     fn block_access_aliases_resolve_to_geometry_without_payload_reads() {
@@ -911,7 +944,7 @@ mod tests {
     }
     #[test]
     fn proportional_flash_rendering_matches_observed_geometry_in_both_appearances() {
-        use little_clip_core::{config::WorkbenchAppearance, palette::AppPalette};
+        use crate::system::overview::testing::strips;
         let fixture = Fixture::new();
         let mut document = fixture.document();
         collect_with(
@@ -922,40 +955,16 @@ mod tests {
             &fixture.classes,
         );
         let storage = document.storage.as_ref().unwrap();
-        for appearance in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
-            let palette = AppPalette::for_appearance(appearance);
-            let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(&palette);
-            let context = egui::Context::default();
-            let output = clip_ui::test_support::run_frame(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 600.0),
-                    )),
-                    ..Default::default()
-                },
-                |context| {
-                    context.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            super::super::storage::paint(
-                                ui,
-                                egui::Rect::from_min_size(
-                                    egui::pos2(20.0, 20.0),
-                                    egui::vec2(256.0, 42.0),
-                                ),
-                                storage,
-                                &palette,
-                            );
-                        })
-                    });
-                },
-            );
-            assert!(output.shapes.iter().any(|shape| match &shape.shape {
+        for strip in strips([128., 256., 680.], |ui, rect, _, palette| {
+            super::super::storage::paint(ui, rect, storage, palette);
+        }) {
+            let expected_start = strip.rect.left() + strip.rect.width() / 4.0;
+            let expected_width = strip.rect.width() / 2.0;
+            assert!(strip.shapes.iter().any(|shape| match &shape.shape {
                 egui::epaint::Shape::Rect(rect) =>
-                    rect.fill == colors.accent
-                        && (rect.rect.left() - 84.0).abs() < 0.01
-                        && (rect.rect.width() - 128.0).abs() < 0.01,
+                    rect.fill == strip.colors.accent
+                        && (rect.rect.left() - expected_start).abs() < 0.01
+                        && (rect.rect.width() - expected_width).abs() < 0.01,
                 _ => false,
             }));
         }

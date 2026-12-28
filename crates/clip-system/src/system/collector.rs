@@ -336,7 +336,10 @@ impl Reads {
 }
 pub(super) fn kernel_file(path: &Path, filesystem: Filesystem) -> io::Result<File> {
     let pinned = kernel_interface::pin(path, true)?;
-    if kernel_interface::classify_handle(&pinned)? != (Kind::Kernel { filesystem })
+    open_kernel_attribute(&pinned, filesystem)
+}
+pub(super) fn open_kernel_attribute(pinned: &File, filesystem: Filesystem) -> io::Result<File> {
+    if kernel_interface::classify_handle(pinned)? != (Kind::Kernel { filesystem })
         || !pinned.metadata()?.is_file()
     {
         return Err(io::Error::new(
@@ -360,18 +363,42 @@ fn scoped_collect(
     {
         return false;
     }
-    type ScopedCollector = fn(&mut Document, &Path, &mut Reads, &mut dyn FnMut(&Document)) -> bool;
-    let scoped: [ScopedCollector; 2] = [super::directories::collect, super::btrfs::collect];
-    scoped
-        .into_iter()
-        .any(|collect| collect(document, sys, reads, checkpoint))
+    super::directories::collect(document, sys, reads, checkpoint)
+        || super::btrfs::collect(document, sys, reads, checkpoint)
 }
+fn unknown_attribute(document: &mut Document) {
+    if document.title == super::worker::interface_title(document.kind, false)
+        && let Some(name) = document.path.file_name().and_then(|s| s.to_str())
+        && !name.chars().any(char::is_control)
+    {
+        document.title = format!("{name} · {}", document.title);
+    }
+    let mut fact = Fact::text(
+        "Attribute policy",
+        "Metadata only · contents were not read",
+        document.path.clone(),
+    );
+    fact.outcome = Outcome::NotRequested;
+    document.facts.insert(0, fact);
+}
+
 pub(super) fn attributes(
     document: &mut Document,
     sys: &Path,
     checkpoint: &mut dyn FnMut(&Document),
     previous: Option<&Document>,
 ) {
+    if document.kind
+        == (Kind::Kernel {
+            filesystem: Filesystem::Proc,
+        })
+    {
+        if !super::proc_reports::collect(document) && !document.interface_directory {
+            unknown_attribute(document);
+        }
+        checkpoint(document);
+        return;
+    }
     let context = Context::discover(sys);
     let mut reads = Reads::new();
     reads.seed_stable(previous, sys, &context);
@@ -415,33 +442,7 @@ pub(super) fn attributes(
         return;
     }
     if let Some(name) = requested {
-        if let Some(mut rule) = attributes::rule(&context, &name) {
-            super::telemetry::seed(document, sys, &context);
-            checkpoint(document);
-            sensor_metadata(&context, sys, &mut rule, &mut reads);
-            let fact = reads.fact(sys, &rule);
-            let cpu_mask = context.family == Family::Cpu
-                && matches!(fact.semantic, Some(super::model::Value::CpuList(_)));
-            document.facts.insert(0, fact);
-            if cpu_mask {
-                super::cpu::collect(
-                    document,
-                    sys,
-                    Path::new(super::cpu::ROOT),
-                    &mut reads,
-                    checkpoint,
-                );
-            }
-            collect_shared_context(document, sys, &context, &mut reads, checkpoint);
-        } else {
-            let mut fact = Fact::text(
-                "Attribute policy",
-                "Unknown attribute; content not read",
-                document.path.clone(),
-            );
-            fact.outcome = Outcome::NotRequested;
-            document.facts.insert(0, fact);
-        }
+        single_attribute(document, sys, &context, &name, &mut reads, checkpoint);
     } else {
         super::telemetry::seed(document, sys, &context);
         collect_directory(document, sys, &context, &mut reads, checkpoint);
@@ -484,6 +485,37 @@ pub(super) fn attributes(
     }
     checkpoint(document);
 }
+fn single_attribute(
+    document: &mut Document,
+    sys: &Path,
+    context: &Context,
+    name: &str,
+    reads: &mut Reads,
+    checkpoint: &mut dyn FnMut(&Document),
+) {
+    if let Some(mut rule) = attributes::rule(context, name) {
+        super::telemetry::seed(document, sys, context);
+        checkpoint(document);
+        sensor_metadata(context, sys, &mut rule, reads);
+        let fact = reads.fact(sys, &rule);
+        let cpu_mask = context.family == Family::Cpu
+            && matches!(fact.semantic, Some(super::model::Value::CpuList(_)));
+        document.facts.insert(0, fact);
+        if cpu_mask {
+            super::cpu::collect(
+                document,
+                sys,
+                Path::new(super::cpu::ROOT),
+                reads,
+                checkpoint,
+            );
+        }
+        collect_shared_context(document, sys, context, reads, checkpoint);
+    } else {
+        unknown_attribute(document);
+    }
+}
+
 // Directory and explicitly allowed attribute previews share the same semantic context.
 fn collect_shared_context(
     document: &mut Document,
@@ -742,7 +774,12 @@ fn ancestry(
         }
         let context = Context::discover(path);
         if path != sys && matches!(context.family, Family::Usb | Family::Pci) {
-            for rule in attributes::rules(&context).into_iter().take(16) {
+            let rules = if context.family == Family::Usb {
+                attributes::usb_rules(&context, false)
+            } else {
+                attributes::rules(&context)
+            };
+            for rule in rules.into_iter().take(16) {
                 if document
                     .facts
                     .iter()
@@ -809,7 +846,11 @@ pub(super) fn device_directory(document: &mut Document) {
             String::new()
         }
     );
-    let mut fact = Fact::text("Device interface inventory", summary, document.path.clone());
+    let mut fact = Fact::text(
+        "Immediate directory entries",
+        summary,
+        document.path.clone(),
+    );
     if count > 512 {
         fact.outcome = Outcome::Truncated;
     }
@@ -846,6 +887,66 @@ pub(super) fn registered_fixture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_reads_follow_the_selected_role_and_keep_parent_identity_separate() {
+        use std::os::unix::fs::symlink;
+        let (_temp, device, mut reads, mut document) = registered_fixture("usb", "1-3", &[]);
+        let interface = device.join("1-3:1.0");
+        let endpoint = interface.join("ep_81");
+        std::fs::create_dir_all(&endpoint).unwrap();
+        symlink(device.join("subsystem"), interface.join("subsystem")).unwrap();
+
+        for (path, required, excluded) in [
+            (&device, "idVendor", "bInterfaceProtocol"),
+            (&interface, "bInterfaceProtocol", "idVendor"),
+            (&endpoint, "bEndpointAddress", "bInterfaceProtocol"),
+        ] {
+            let context = Context::discover(path);
+            collect_directory(&mut document, path, &context, &mut reads, &mut |_| {});
+            assert!(reads.attempts().any(|p| p == path.join(required)));
+            assert!(!reads.attempts().any(|p| p == path.join(excluded)));
+            assert!(attributes::rule(&context, required).is_some());
+            assert!(attributes::rule(&context, excluded).is_none());
+        }
+        for path in [&device, &interface] {
+            for name in ["power/control", "power/runtime_status"] {
+                assert!(reads.attempts().any(|p| p == path.join(name)));
+            }
+            std::fs::create_dir(path.join("power")).unwrap();
+            let power = Context::discover(&path.join("power"));
+            assert_eq!(
+                attributes::rule(&power, "control").unwrap().label,
+                "Runtime PM policy"
+            );
+        }
+        for (root, label) in [
+            (&device, "Active configuration attributes"),
+            (&endpoint, "Endpoint transfer attributes"),
+        ] {
+            let context = Context::discover(root);
+            assert_eq!(
+                attributes::rule(&context, "bmAttributes").unwrap().label,
+                label
+            );
+        }
+
+        let mut parents = Reads::fixture(BTreeMap::new());
+        ancestry(&mut document, &endpoint, &mut parents, &mut |_| {});
+        for path in [
+            device.join("idVendor"),
+            interface.join("bInterfaceProtocol"),
+        ] {
+            assert!(parents.attempts().any(|p| p == path));
+        }
+        for path in [device.join("bMaxPower"), interface.join("bNumEndpoints")] {
+            assert!(reads.attempts().any(|p| p == path));
+            assert!(!parents.attempts().any(|p| p == path));
+        }
+        for path in [device.join("power"), interface.join("power"), endpoint] {
+            assert!(!parents.attempts().any(|p| p.starts_with(&path)));
+        }
+    }
 
     #[test]
     fn scoped_metadata_dispatch_rejects_other_filesystems_before_callbacks() {

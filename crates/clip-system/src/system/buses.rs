@@ -1,4 +1,5 @@
 //! Shared passive interface topology and USB identity; no access-node payloads.
+pub(super) mod usb;
 use super::{
     Document, Relation,
     attributes::Context,
@@ -37,6 +38,12 @@ pub struct Topology {
     pub retained: bool,
     #[serde(default)]
     pub addresses: Option<Vec<Registration>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) directory: Option<super::device_directories::Directory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) entry_types: Option<super::kernel_state::EntryTypes>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hid_reports: Vec<super::input::Report>,
 }
 impl Topology {
     pub fn new(heading: &str, summary: String) -> Self {
@@ -47,6 +54,9 @@ impl Topology {
             coverage: Outcome::Observed,
             retained: false,
             addresses: None,
+            directory: None,
+            entry_types: None,
+            hid_reports: Vec::new(),
         }
     }
     pub(super) fn inventory_failure(
@@ -171,7 +181,7 @@ pub(super) fn database_fact(
 }
 pub(super) fn select_children(
     entries: std::fs::ReadDir,
-    predicate: impl Fn(&std::fs::DirEntry) -> bool,
+    mut predicate: impl FnMut(&std::fs::DirEntry) -> bool,
     max_results: usize,
 ) -> (Vec<PathBuf>, Outcome) {
     let mut paths = Vec::new();
@@ -399,6 +409,22 @@ pub(super) fn add_relation(
     document.relations.push(relation);
     index
 }
+// A SCSI host and its class registration can both be called host0. Use
+// the same distinct caption in the related objects and controller diagram.
+pub(super) fn registration_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+    {
+        Some("scsi_host") => format!("{name} settings"),
+        Some("ata_link") => format!("SATA {name}"),
+        Some("ata_device") => format!("ATA {name}"),
+        _ => name.into_owned(),
+    }
+}
+
 /// Connects a discovered descendant to its nearest represented ancestor.
 pub(super) fn add_descendant(
     topology: &mut Topology,
@@ -416,11 +442,7 @@ pub(super) fn add_descendant(
                 .rposition(|node| node.path == ancestor)
         })
         .unwrap_or(anchor);
-    let label = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let label = registration_name(&path);
     add(topology, document, path, label, Some(parent))
 }
 pub(super) fn collect(document: &mut Document, sys: &Path, reads: &mut Reads) {
@@ -575,7 +597,8 @@ fn interfaces(
     let (paths, coverage) = select_children(
         entries,
         |entry| {
-            subsystem(&entry.path()).as_deref() == Some("usb")
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && subsystem(&entry.path()).as_deref() == Some("usb")
                 && entry.path().join("bInterfaceNumber").is_file()
         },
         8,
@@ -585,6 +608,7 @@ fn interfaces(
     {
         topology.coverage = coverage;
     }
+    let mut hub = false;
     for path in paths {
         interface_details(document, &path, reads, topology);
         let class = reads
@@ -592,7 +616,19 @@ fn interfaces(
             .ok()
             .map(|value| interface_class(&value))
             .unwrap_or_else(|| "class unavailable".into());
-        let bound = driver(&path).unwrap_or_else(|| "binding unavailable".into());
+        hub |= class == "Hub";
+        let bound = driver(&path);
+        if let Some(driver) = &bound {
+            document.facts.push(Fact::text(
+                format!(
+                    "{} · Interface driver",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                driver,
+                path.join("driver"),
+            ));
+        }
+        let bound = bound.as_deref().unwrap_or("binding unavailable");
         let label = format!(
             "{} · {class} · {bound}",
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -600,6 +636,9 @@ fn interfaces(
         let interface = add(topology, document, path.clone(), label, parent);
         access_nodes(document, &path);
         endpoints(topology, document, &path, reads, interface);
+    }
+    if hub {
+        usb::hub(topology, document, device, reads, parent);
     }
 }
 fn access_nodes(document: &mut Document, interface: &Path) {
@@ -655,7 +694,7 @@ fn endpoints(
         if !name.to_string_lossy().starts_with("ep_") {
             continue;
         }
-        match std::fs::metadata(entry.path()) {
+        match entry.file_type() {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => continue,
             Err(error) => {
@@ -717,7 +756,7 @@ fn endpoint_details(
         }
     }
 }
-fn interface_class(raw: &str) -> String {
+pub(super) fn interface_class(raw: &str) -> String {
     match u8::from_str_radix(raw.trim_start_matches("0x"), 16) {
         Ok(1) => "Audio".into(),
         Ok(2) => "Communications".into(),
@@ -759,143 +798,26 @@ fn endpoint(address: &str, attributes: &str, packet: &str) -> io::Result<String>
     ))
 }
 #[cfg(any(test, feature = "ui"))]
-pub fn paint(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    topology: &Topology,
-    colors: clip_ui::ui_appearance::WorkbenchColors,
-) {
-    if let Some(registrations) = &topology.addresses {
-        paint_addresses(ui, rect, registrations, topology, colors);
-        return;
-    }
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let visible = topology.nodes.len().clamp(1, 6);
-    let width = rect.width() / visible as f32;
-    for (index, node) in topology.nodes.iter().take(6).enumerate() {
-        let cell = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + index as f32 * width, rect.top()),
-            egui::vec2(width - 5.0, rect.height()),
-        );
-        painter.rect_filled(
-            cell,
-            3.0,
-            if topology.retained {
-                colors.panel
-            } else {
-                colors.recessed
-            },
-        );
-        let mut label = egui::text::LayoutJob::simple(
-            node.label.clone(),
-            egui::FontId::proportional(11.0),
-            colors.text_secondary,
-            (cell.width() - 6.0).max(1.0),
-        );
-        label.wrap.max_rows = 1;
-        label.wrap.break_anywhere = true;
-        let label = ui.fonts_mut(|fonts| fonts.layout_job(label));
-        painter.with_clip_rect(cell.shrink(3.0)).galley(
-            cell.center() - label.size() / 2.0,
-            label,
-            colors.text_secondary,
-        );
-        if !clip_ui::ui_ext::popup_open(ui.ctx()) {
-            ui.interact(
-                cell,
-                ui.scope_id().with(("bus-topology-node", &node.path)),
-                egui::Sense::hover(),
-            )
-            .on_hover_text(format!(
-                "{}\n{}\nParent: {}\nCoverage: {} · {}/{} nodes shown{}",
-                node.label,
-                node.path.display(),
-                node.parent
-                    .and_then(|parent| topology.nodes.get(parent))
-                    .map(|parent| parent.label.as_str())
-                    .unwrap_or("Root"),
-                topology.coverage,
-                visible,
-                topology.nodes.len(),
-                if topology.retained {
-                    " · last observation"
-                } else {
-                    ""
-                }
-            ));
-        }
-    }
-}
+mod ui;
 #[cfg(any(test, feature = "ui"))]
-fn registration_domains(registrations: &[Registration]) -> Vec<u8> {
-    if registrations.is_empty() {
-        return vec![7];
-    }
-    [7, 10]
-        .into_iter()
-        .filter(|bits| registrations.iter().any(|entry| entry.bits == *bits))
-        .collect()
-}
-#[cfg(any(test, feature = "ui"))]
-fn paint_addresses(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    registrations: &[Registration],
-    topology: &Topology,
-    colors: clip_ui::ui_appearance::WorkbenchColors,
-) {
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let domains = registration_domains(registrations);
-    for (lane, bits) in domains.iter().enumerate() {
-        let stride = if *bits == 7 { 1 } else { 8 };
-        let height = rect.height() / domains.len() as f32 / 4.0;
-        let width = rect.width() / 32.0;
-        for bin in 0..128u16 {
-            let start = bin * stride;
-            let end = start + stride - 1;
-            let matches = |entry: &&Registration| {
-                entry.bits == *bits && (start..=end).contains(&entry.address)
-            };
-            let observed = registrations.iter().filter(matches).collect::<Vec<_>>();
-            let cell = egui::Rect::from_min_size(
-                egui::pos2(
-                    rect.left() + f32::from(bin % 32) * width,
-                    rect.top() + (lane * 4) as f32 * height + f32::from(bin / 32) * height,
-                ),
-                egui::vec2((width - 1.0).max(0.0), (height - 1.0).max(0.0)),
-            );
-            painter.rect_filled(
-                cell,
-                0.0,
-                if observed.is_empty() || topology.retained {
-                    colors.recessed
-                } else {
-                    colors.accent
-                },
-            );
-            if observed.iter().any(|entry| entry.selected) {
-                painter.rect_stroke(
-                    cell,
-                    0.0,
-                    egui::Stroke::new(1.5_f32, colors.text_primary),
-                    egui::StrokeKind::Middle,
-                );
-            }
-            if !clip_ui::ui_ext::popup_open(ui.ctx()) {
-                ui.interact(cell,ui.scope_id().with(("registered-address",bits,bin)),egui::Sense::hover()).on_hover_ui(|ui| {
-                    ui.label(format!("{bits}-bit registered-address metadata: 0x{start:02x}–0x{end:02x}"));
-                    for entry in &observed { ui.label(format!("{}{}\n{}",entry.label,if entry.target {" · target interface"} else {""},entry.path.display())); }
-                    if observed.is_empty() {ui.label("No registration shown in this observation; physical absence is not established.");}
-                    ui.label(format!("Coverage: {}{}",topology.coverage,if topology.retained {" · last observation"} else {""}));
-                });
-            }
-        }
-    }
-}
-
+pub use ui::{inspector, paint};
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn host_and_class_registrations_have_distinct_captions() {
+        let host = Path::new("/devices/ata1/host0");
+        assert_eq!(registration_name(host), "host0");
+        assert_eq!(
+            registration_name(&host.join("scsi_host/host0")),
+            "host0 settings"
+        );
+        assert_eq!(
+            registration_name(Path::new("/devices/ata_link/link1")),
+            "SATA link1"
+        );
+    }
+
     #[test]
     fn endpoint_and_class_interpretation_does_not_guess_serial_configuration() {
         assert_eq!(

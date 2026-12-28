@@ -4,8 +4,9 @@ use super::{
     attributes::{self, Context},
     buses::{self, Topology},
     collector::Reads,
-    model::Fact,
+    model::{Fact, Value},
 };
+use little_clip_core::kernel_interface::{Filesystem, Kind};
 use std::path::Path;
 
 #[derive(Clone, Copy)]
@@ -63,6 +64,27 @@ fn registration(sys: &Path, groups: &Path) -> Option<(Interface, Option<std::pat
 pub(super) fn directory_group(sys: &Path) -> Option<(Option<std::path::PathBuf>, String)> {
     let (role, group) = registration(sys, Path::new("/sys/kernel/iommu_groups"))?;
     Some((group, role.title().into()))
+}
+
+/// The name of a possible legacy node is only a lookup hint. Require its
+/// pinned device number to map back to this exact registered group.
+fn access_for_group(group: &Path, candidate: &Path) -> Option<Relation> {
+    let child = super::worker::interface(candidate).ok()?;
+    if !matches!(child.kind, Kind::Character { .. })
+        || child.kernel_context?.kind
+            != (Kind::Kernel {
+                filesystem: Filesystem::Sysfs,
+            })
+    {
+        return None;
+    }
+    let (Interface::Group, Some(registered)) =
+        registration(child.shared_object()?, group.parent()?)?
+    else {
+        return None;
+    };
+    (registered == group)
+        .then(|| Relation::observed_interface("VFIO group access", candidate.into(), &child))
 }
 
 use super::buses::parse_number as number;
@@ -146,7 +168,16 @@ fn collect_at(
             ),
         );
         }
-        Interface::Group => {}
+        Interface::Group => {
+            if sys.parent() == Some(Path::new("/sys/kernel/iommu_groups"))
+                && let Some(relation) = access_for_group(
+                    sys,
+                    &Path::new("/dev/vfio").join(sys.file_name().unwrap_or_default()),
+                )
+            {
+                document.relations.push(relation);
+            }
+        }
     }
     if let Some(selected) = selected {
         document.topology = Some(group(document, &selected, reads, checkpoint));
@@ -242,6 +273,7 @@ pub(super) fn members_into(
         ),
         path.into(),
     );
+    fact.semantic = Some(Value::Integer(members.len() as i128));
     fact.outcome = topology.coverage.clone();
     document.facts.insert(0, fact);
 }
@@ -404,6 +436,8 @@ mod tests {
                 .any(|relation| relation.target == group)
         );
         assert_eq!(reads.attempts().count(), 0);
+        assert!(access_for_group(&group, Path::new("/dev/null")).is_none());
+        assert!(access_for_group(&group, &access).is_none());
         let mut doc = document(Path::new("/dev/vfio/vfio"));
         doc.kind = little_clip_core::kernel_interface::Kind::Character {
             major: 10,

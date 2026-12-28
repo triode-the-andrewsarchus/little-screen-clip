@@ -14,16 +14,19 @@ def fixtures(root):
 
 def exercise(session, root):
     session.observe('01-gpio-strips', ['a-controller', 'b-access', 'GPIO'])
-    session.click(848, 201)
+    session.hide_shelf()
     session.observe('02-mixed-folder', ['a-controller', 'b-access', 'notes.txt'])
     x, y = session.word('02-mixed-folder', 'a-controller')
     session.click(x + 32, y + 55)
-    session.observe('03-controller-inspector', ['GPIO device number', 'GPIO observation policy', 'GPIO/PWM registration'])
+    session.observe('03-controller-inspector', ['GPIO device number', 'GPIO/PWM registration', 'Kernel registration directory', 'Line consumers'])
+    session.filter_inspector('GPIO observation')
+    session.observe('03a-policy', ['GPIO observation policy', 'event streams'])
+    session.key('Escape')
     session.key('Escape')
     session.observe('04-folder-return', ['a-controller', 'b-access'])
     x, y = session.word('04-folder-return', 'b-access')
     session.click(x + 32, y + 55)
-    session.observe('05-access-inspector', ['GPIO device number', 'Permissions', 'Unverified; no device opened'])
+    session.observe('05-access-inspector', ['GPIO device number', 'Access node', 'Owner', 'Permissions', 'Unverified; no device opened'])
     session.key('Escape')
     session.observe('06-final-folder', ['a-controller', 'b-access', 'notes.txt'])
 

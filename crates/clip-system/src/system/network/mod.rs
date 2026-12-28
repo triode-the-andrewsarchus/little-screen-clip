@@ -1,4 +1,5 @@
 //! Mounted sysfs facts plus explicitly scoped, read-only current-namespace queries.
+pub(super) mod traffic;
 use super::{
     Document, Relation,
     buses::{self, Topology},
@@ -9,6 +10,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+pub(super) use traffic::interval;
 fn value<'a>(document: &'a Document, root: &Path, name: &str) -> Option<&'a str> {
     document
         .facts
@@ -78,7 +80,11 @@ pub(super) fn collect(
     metadata_links(document, root, &mut topology, selected);
     document.topology = Some(topology);
     document.title = "Network interface".into();
-    document.facts.push(Fact::text("Network interpretation","Sysfs is the mounted view; rtnetlink queries the current network namespace. Netlink enrichment requires verified index/name/address correlation. A configured interface or assigned address does not prove reachability. No traffic counters, historical bandwidth graphs, subscriptions, namespace switching or configuration writes.",root.into()));
+    document.facts.push(Fact::text(
+        "Network interpretation",
+        "Sysfs describes the mounted view. Addresses and counters require a matching name, index and hardware address in the current network namespace. An address alone does not establish reachability.",
+        root.into(),
+    ));
     checkpoint(document);
     if !document.namespace.known() {
         let mut field = Fact::text(
@@ -110,6 +116,7 @@ pub(super) fn collect(
         return;
     }
     let (kind, summary) = describe(document, root, Some(&link));
+    traffic::record(document, root, &link);
     if let Some(topology) = &mut document.topology {
         topology.summary = summary;
         if let Some(selected) = topology.nodes.first_mut() {
@@ -331,7 +338,7 @@ fn queues(document: &mut Document, root: &Path) {
 }
 fn address_strip(addresses: &[Address]) -> String {
     if addresses.is_empty() {
-        return "No address records returned for this interface in the current namespace".into();
+        return "None reported".into();
     }
     let mut label = addresses
         .iter()
@@ -360,6 +367,15 @@ fn address_strip(addresses: &[Address]) -> String {
     }
     label
 }
+pub(super) fn scope_label(scope: u8) -> &'static str {
+    match scope {
+        0 => "global",
+        253 => "link",
+        254 => "host",
+        _ => "other scope",
+    }
+}
+
 fn addresses(document: &mut Document, root: &Path, query: &mut Query, index: u32) {
     match query.addresses(index) {
         Ok(addresses) => {
@@ -368,7 +384,7 @@ fn addresses(document: &mut Document, root: &Path, query: &mut Query, index: u32
                 root,
                 "Address inventory",
                 format!(
-                    "{} assigned address records in the current network namespace; showing {}{}",
+                    "{} assigned address records in the current network namespace · showing {}{}",
                     addresses.len(),
                     addresses.len().min(64),
                     if addresses.len() > 64 {
@@ -387,12 +403,7 @@ fn addresses(document: &mut Document, root: &Path, query: &mut Query, index: u32
                 }
             }
             for address in addresses.into_iter().take(64) {
-                let scope = match address.scope {
-                    0 => "global",
-                    253 => "link",
-                    254 => "host",
-                    _ => "other scope",
-                };
+                let scope = scope_label(address.scope);
                 let detail = format!(
                     "{}/{} · {scope} ({}) · flags 0x{:x}{}{}",
                     address.local,
@@ -410,12 +421,15 @@ fn addresses(document: &mut Document, root: &Path, query: &mut Query, index: u32
                         ""
                     }
                 );
-                fact(
-                    document,
-                    root,
-                    &format!("Address {}/{}", address.local, address.prefix),
-                    detail,
-                );
+                let cidr = format!("{}/{}", address.local, address.prefix);
+                let mut row = Fact::text(format!("Address {cidr}"), detail, root.into());
+                row.origin = "rtnetlink in current network namespace".into();
+                row.semantic = Some(Value::NetworkAddress {
+                    cidr,
+                    scope: address.scope,
+                    flags: address.flags,
+                });
+                document.facts.push(row);
                 if let Some(peer) = address.peer {
                     fact(document, root, "Point-to-point peer address", peer);
                 }
@@ -551,9 +565,77 @@ mod tests {
             peer_namespace: Some(0),
             tx_queues: None,
             rx_queues: None,
+            counters: None,
         };
         (document, link)
     }
+    fn observed_traffic() -> Document {
+        use little_clip_core::rtnetlink::Counter;
+        let (mut doc, mut link) = fixture();
+        doc.generation = 8;
+        doc.facts
+            .push(Fact::text("Interface name", "fixture0", doc.path.clone()));
+        link.counters = Some((
+            Counter {
+                bytes: 5000,
+                packets: 13,
+                dropped: 1,
+                errors: 1,
+            },
+            Counter {
+                bytes: 2200,
+                packets: 9,
+                dropped: 0,
+                errors: 0,
+            },
+        ));
+        let root = doc.path.clone();
+        traffic::record(&mut doc, &root, &link);
+        doc.stamp_fact_generations();
+        doc
+    }
+
+    #[test]
+    fn link_rates_require_two_consecutive_matching_network_snapshots() {
+        use crate::system::cache;
+        use traffic::{RX, TX, sample};
+        let old = observed_traffic();
+        let mut next = old.clone();
+        for fact in &mut next.facts {
+            if let Some(Value::Traffic(current)) = &mut fact.semantic {
+                current.sample_ms += 2000;
+                current.bytes += if fact.label == RX { 8192 } else { 2048 };
+                current.packets += 10;
+            }
+        }
+        let mut result = next.clone();
+        cache::interval(&mut result, &old);
+        assert_eq!(sample(&result, RX).unwrap().per_second, Some(4096));
+        assert_eq!(sample(&result, TX).unwrap().per_second, Some(1024));
+        for mutation in 0..11 {
+            let mut invalid = next.clone();
+            let f = invalid.facts.iter_mut().find(|f| f.label == RX).unwrap();
+            let Some(Value::Traffic(rx)) = &mut f.semantic else {
+                unreachable!()
+            };
+            match mutation {
+                0 => rx.bytes = 0,
+                1 => rx.packets = 0,
+                2 => rx.errors = 0,
+                3 => rx.sample_ms += 50000,
+                4 => f.retained = true,
+                5 => f.observed_generation = Some(7),
+                6 => invalid.facts[0].raw = Some("8".into()),
+                7 => invalid.facts[1].raw = Some("01:02:03:04:05:06".into()),
+                8 => invalid.facts[2].raw = Some("renamed".into()),
+                9 => invalid.namespace.network = None,
+                _ => invalid.last_error = Some("interrupted".into()),
+            }
+            cache::interval(&mut invalid, &old);
+            assert!(sample(&invalid, RX).and_then(|rx| rx.per_second).is_none());
+        }
+    }
+
     #[test]
     fn renamed_reused_or_different_mounted_interfaces_reject_netlink_correlation() {
         let (document, mut link) = fixture();
