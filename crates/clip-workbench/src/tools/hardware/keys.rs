@@ -1,5 +1,7 @@
 //! Physical ANSI/ISO keyboard tester with system layout auto-detection
 //! and persistent manual layout override.
+#[allow(dead_code)]
+mod boards;
 mod layouts;
 
 use crate::tools::settings::{STORAGE, Writer};
