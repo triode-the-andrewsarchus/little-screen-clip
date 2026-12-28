@@ -4,7 +4,7 @@ use super::*;
 
 impl Topic {
     fn link(
-        parents: &mut [Option<usize>],
+        parents: &mut [Option<(usize, usize)>],
         i: usize,
         topic: &MindmapNodeModel,
     ) -> Result<Vec<usize>, String> {
@@ -14,10 +14,11 @@ impl Topic {
         topic
             .children
             .iter()
-            .map(|&child| {
+            .enumerate()
+            .map(|(ordinal, &child)| {
                 let child = child as usize;
                 let slot = parents.get_mut(child).ok_or("Missing topic.")?;
-                if child <= i || slot.replace(i).is_some() {
+                if child <= i || slot.replace((i, ordinal)).is_some() {
                     return Err("Topics need a single earlier parent.".into());
                 }
                 Ok(child)
@@ -42,22 +43,17 @@ impl Topic {
             }
             let children = Self::link(&mut parent, i, &n)?;
             let label = Caption::read(&n, text, at)?;
+            // Each central branch has its own ink. Carry the position from
+            // the parent pass so a wide map needs no repeated sibling scans.
             let (depth, ink) = match parent[i] {
                 None => (0, 0),
-                Some(0) => {
-                    let ordinal = topics[0]
-                        .children
-                        .iter()
-                        .position(|&child| child == i)
-                        .ok_or("Missing central branch.")?;
-                    (1, ordinal + 1)
-                }
-                Some(j) => (topics[j].depth + 1, topics[j].ink),
+                Some((0, ordinal)) => (1, ordinal + 1),
+                Some((j, _)) => (topics[j].depth + 1, topics[j].ink),
             };
             topics.push(Topic {
                 name: n.descr,
                 id: label.id,
-                parent: parent[i],
+                parent: parent[i].map(|(p, _)| p),
                 children,
                 depth,
                 ink,

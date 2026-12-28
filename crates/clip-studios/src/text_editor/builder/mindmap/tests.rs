@@ -191,6 +191,19 @@ fn every_legal_drag_selects_the_moved_topic_and_its_intended_parent() {
 }
 
 #[test]
+fn branch_colors_follow_the_root_order_and_cover_each_descendant() {
+    let source = include_str!("../../../../../../docs/examples/diagrams/field-study.mermaid");
+    let tree = Tree::read(source).unwrap();
+    let root = &tree.topics[0];
+    assert_eq!(root.ink, 0);
+    assert_eq!(root.children.len(), 4);
+    for (ordinal, &child) in root.children.iter().enumerate() {
+        let branch = &tree.topics[child..tree.topics[child].end];
+        assert!(branch.iter().all(|topic| topic.ink == ordinal + 1));
+    }
+}
+
+#[test]
 fn arrows_follow_the_visible_wings_and_search_reaches_hidden_topics() {
     let mut tree = Tree::read(IDEAS).unwrap();
     tree.fold_branches(true);

@@ -190,21 +190,21 @@ impl Tree {
                 cursor.again = again.then_some(form);
                 let title = label(name, form, false)?;
                 let (_, open, close) = FORMS[form];
-                self.add(s, &mut cursor, sibling, &format!("{open}{title}{close}"))?
+                self.add(s, &mut cursor, sibling, &format!("{open}{title}{close}"))
             }
-            Change::Rename(name) => topic.rename(s, name)?,
-            Change::Shape(form) => topic.reshape(s, form)?,
-            Change::Move { from, parent } => self.graft(s, &mut cursor, from, parent, None)?,
+            Change::Rename(name) => topic.rename(s, name),
+            Change::Shape(form) => topic.reshape(s, form),
+            Change::Move { from, parent } => self.graft(s, &mut cursor, from, parent, None),
             Change::Promote => {
                 let after = topic.parent.ok_or("The root has no parent.")?;
                 let parent = self.topics[after]
                     .parent
                     .ok_or("This topic is already on the first level.")?;
-                self.graft(s, &mut cursor, self.selected, parent, Some(after))?
+                self.graft(s, &mut cursor, self.selected, parent, Some(after))
             }
-            Change::Reorder(later) => self.reorder(s, &mut cursor, later)?,
-            Change::Remove => self.remove(s, &mut cursor)?,
-        };
+            Change::Reorder(later) => self.reorder(s, &mut cursor, later),
+            Change::Remove => self.remove(s, &mut cursor),
+        }?;
         Ok((changed, cursor))
     }
 
