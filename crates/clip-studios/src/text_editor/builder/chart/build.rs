@@ -53,11 +53,13 @@ impl Chart {
             ),
         ];
         let paint = ui.painter_at(r);
+        let released = ui.input(clip_ui::ui_ext::primary_release);
         for (key, name, rect) in zones {
             let okay = sheet.can_assign(key) && sheet.compatible(key, field);
-            let hot = ui.rect_contains_pointer(rect);
+            let hot =
+                released.map_or_else(|| ui.rect_contains_pointer(rect), |pt| rect.contains(pt));
             paint_zone(&paint, rect, &colors, hot, okay, name, &field.name);
-            if hot && ui.input(|i| i.pointer.any_released()) {
+            if hot && released.is_some() {
                 DragAndDrop::clear_payload(ui.ctx());
                 return sheet.assign(s, key, chip);
             }
@@ -113,7 +115,7 @@ impl Sheet<'_> {
         Arc::ptr_eq(&self.layer.tag, &payload.layer).then_some(payload.index)
     }
 
-    fn ink(&self) -> &'static str {
+    pub(super) fn ink(&self) -> &'static str {
         if self.lite {
             "color"
         } else if matches!(self.mark(), "line" | "rule") {
@@ -124,59 +126,68 @@ impl Sheet<'_> {
     }
 
     fn channels(&self) -> Vec<Slot<'static>> {
-        let mut slots = vec![
-            Slot {
-                key: "x",
-                label: "X axis",
-            },
-            Slot {
-                key: "y",
-                label: "Y axis",
-            },
-        ];
+        let mut slots = vec![("x", "X axis"), ("y", "Y axis")];
+        for (key, label) in [("x2", "X end"), ("y2", "Y end")] {
+            if self
+                .binding(key)
+                .is_some_and(|ch| ch.text("field").is_some())
+            {
+                slots.push((key, label));
+            }
+        }
+        if self.mark() == "text" {
+            slots.push(("text", "Label"));
+        }
         if self.lite {
-            slots.push(Slot {
-                key: "color",
-                label: "Color",
-            });
-            let horizontal = self.binding("yOffset").is_some()
-                || self.binding("xOffset").is_none()
-                    && self.binding("x").and_then(|n| n.text("type")) == Some("quantitative");
-            let offset = if horizontal { "yOffset" } else { "xOffset" };
-            slots.push(Slot {
-                key: offset,
-                label: "Group",
-            });
+            slots.push(("color", "Color"));
+            if let Some(key) = self.offset() {
+                slots.push((key, "Group"));
+            }
             if matches!(self.mark(), "circle" | "point" | "square" | "tick" | "line")
                 || self.binding("size").is_some()
             {
-                slots.push(Slot {
-                    key: "size",
-                    label: "Size",
-                });
+                slots.push(("size", "Size"));
             }
             if self.mark() == "point" || self.binding("shape").is_some() {
-                slots.push(Slot {
-                    key: "shape",
-                    label: "Shape",
-                });
+                slots.push(("shape", "Shape"));
             }
-            slots.push(Slot {
-                key: "opacity",
-                label: "Opacity",
-            });
-            slots.push(Slot {
-                key: "tooltip",
-                label: "Tooltip",
-            });
+            if matches!(self.mark(), "line" | "area") || self.binding("detail").is_some() {
+                slots.push(("detail", "Detail"));
+            }
+            slots.extend([("opacity", "Opacity"), ("tooltip", "Tooltip")]);
         } else {
-            for (key, label) in [("fill", "Fill"), ("stroke", "Stroke"), ("size", "Size")] {
-                if key != "size" || self.mark() == "symbol" || self.binding(key).is_some() {
-                    slots.push(Slot { key, label });
-                }
+            if !matches!(self.mark(), "line" | "rule") {
+                slots.push(("fill", "Fill"));
             }
+            slots.push(("stroke", "Stroke"));
+            if self.mark() == "symbol" || self.own("size").is_some() {
+                slots.push(("size", "Size"));
+            }
+            slots.push(("opacity", "Opacity"));
         }
         slots
+            .into_iter()
+            .map(|(key, label)| Slot { key, label })
+            .collect()
+    }
+
+    fn offset(&self) -> Option<&'static str> {
+        if self.binding("yOffset").is_some() {
+            return Some("yOffset");
+        }
+        if self.binding("xOffset").is_some() {
+            return Some("xOffset");
+        }
+        if !matches!(self.mark(), "bar" | "rect" | "tick") {
+            return None;
+        }
+        Some(
+            if self.binding("x").and_then(|n| n.text("type")) == Some("quantitative") {
+                "yOffset"
+            } else {
+                "xOffset"
+            },
+        )
     }
 
     pub(super) fn build(
@@ -193,7 +204,7 @@ impl Sheet<'_> {
             ui.strong("Fields");
             ui.small("Drag to a channel or onto the preview");
         });
-        self.palette(ui, &mut tools.field);
+        self.palette(ui, s, &mut tools.field);
         ui.add_space(5.);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -216,6 +227,25 @@ impl Sheet<'_> {
                 ));
             }
         });
+        if ui.available_width() >= 506. {
+            ui.horizontal(|ui| {
+                let mut column = |label: &str, width: f32| {
+                    ui.add_sized(
+                        [width, 18.],
+                        egui::Label::new(egui::RichText::new(label).small())
+                            .halign(egui::Align::Min),
+                    );
+                };
+                column("Channel", 61.);
+                column("Field", 150.);
+                if self.lite {
+                    column("Type", 116.);
+                    column("Summary", 86.);
+                } else {
+                    column("Scale", 100.);
+                }
+            });
+        }
         for slot in self.channels() {
             ui.push_id(slot.key, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -238,6 +268,7 @@ impl Sheet<'_> {
         colors: &WorkbenchColors,
     ) -> Option<String> {
         let mut edit = None;
+        let width = ui.available_width();
         ui.add_sized(
             [61., 30.],
             egui::Label::new(slot.label).halign(egui::Align::Min),
@@ -249,27 +280,44 @@ impl Sheet<'_> {
             tools.field = None;
         }
         if let Some(channel) = self.binding(slot.key) {
-            if self.lite && channel.text("field").is_some() {
+            if self.lite
+                && self.can_assign(slot.key)
+                && channel.text("field").is_some()
+                && !matches!(slot.key, "x2" | "y2")
+            {
+                if width < 506. {
+                    ui.end_row();
+                    ui.add_space((width - 280.).clamp(0., 61. + ui.spacing().item_spacing.x));
+                }
                 edit = self.properties(ui, s, slot.key, channel).or(edit);
             } else if let Some(scale) = channel.text("scale") {
-                ui.small(format!("Scale · {}", short(scale, 20)));
+                ui.small(short(scale, 20));
             }
-            if self.own(slot.key).is_none() {
+            let detach = if self.own(slot.key).is_none() {
                 ui.small("Inherited");
-            } else if self.lite
-                && self.can_assign(slot.key)
-                && ui
-                    .add(icon_button(Icon::Close, 14., colors.raised, None, p).compact())
+                false
+            } else if self.lite && self.can_assign(slot.key) {
+                ui.add(icon_button(Icon::Close, 14., colors.raised, None, p).compact())
                     .on_hover_text(format!("Remove this layer’s {} encoding", slot.label))
                     .clicked()
-            {
+            } else if let Some(value) = self.fixed_style(slot.key) {
+                ui.add(ButtonRole::Secondary.button("Fixed", p).compact())
+                    .on_hover_text(format!(
+                        "Detach this field and set {} to {value}. Adjust it in Style.",
+                        slot.label
+                    ))
+                    .clicked()
+            } else {
+                false
+            };
+            if detach {
                 edit = self.clear(s, slot.key);
             }
         }
         edit
     }
 
-    fn palette(&self, ui: &mut Ui, selected: &mut Option<usize>) {
+    fn palette(&self, ui: &mut Ui, s: &str, selected: &mut Option<usize>) {
         if self.layer.fields.is_empty() {
             ui.small("Fields need inline records. Check Data for supported columns.");
             return;
@@ -295,7 +343,22 @@ impl Sheet<'_> {
                     index,
                 });
                 if r.on_hover_cursor(CursorIcon::Grab)
-                    .on_hover_text(format!("{} · Drag or click to assign", f.name))
+                    .on_hover_ui(|ui| {
+                        ui.strong(short(&f.name, 56));
+                        let examples = self
+                            .rows()
+                            .iter()
+                            .take(3)
+                            .filter_map(|r| r.get(&f.name))
+                            .map(|v| short(v.string().unwrap_or_else(|| v.raw(s)), 24))
+                            .collect::<Vec<_>>();
+                        if f.kind == Kind::Computed {
+                            ui.label("Calculated by the chart");
+                        } else {
+                            ui.label(examples.join("   ·   "));
+                        }
+                        ui.small("Drag or click to assign");
+                    })
                     .clicked()
                 {
                     *selected = (!active).then_some(index);
@@ -343,7 +406,7 @@ impl Sheet<'_> {
                     .rect_stroke(r.rect, 5., Stroke::new(2.5, ink), StrokeKind::Inside);
             }
             let clicked = r.clicked() || r.dnd_release_payload::<Chip>().is_some();
-            r.on_disabled_hover_text("Choose a numeric field here");
+            r.on_disabled_hover_text("This field is incompatible with the channel or scale");
             return (clicked && valid).then_some(i);
         }
         let mut chosen = None;
@@ -387,7 +450,7 @@ impl Sheet<'_> {
         if channel
             .get("aggregate")
             .is_none_or(|n| n.string().is_some())
-            && !matches!(key, "xOffset" | "yOffset" | "shape")
+            && !matches!(key, "xOffset" | "yOffset" | "shape" | "detail")
         {
             let stats = if kind == "quantitative" {
                 &[

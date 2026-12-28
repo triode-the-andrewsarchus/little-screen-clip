@@ -11,10 +11,16 @@ mod edit;
 mod gallery;
 pub(super) use gallery::paint_mark;
 mod json;
+mod layers;
+mod plot;
 mod style;
 #[cfg(test)]
 mod tests;
+mod tuning;
 mod vega;
+
+const MAX_LAYERS: usize = 32;
+const MAX_ROWS: usize = 512;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Page {
@@ -22,6 +28,12 @@ enum Page {
     Build,
     Data,
     Style,
+    Layers,
+}
+
+enum Destination {
+    Row(usize),
+    Layer(usize, Page),
 }
 
 #[derive(Default)]
@@ -31,6 +43,25 @@ pub(super) struct Cursor {
     row: usize,
     series: usize,
     column: usize,
+    bars: bool,
+    next: Option<(Destination, std::sync::Weak<()>)>,
+}
+
+impl Cursor {
+    fn after_edit(&mut self, layer: &Layer, to: Destination) {
+        self.next = Some((to, Arc::downgrade(&layer.tag)));
+    }
+
+    fn select(&mut self, index: usize, tools: &mut Tools) {
+        if self.layer != index {
+            self.layer = index;
+            self.row = 0;
+            self.series = 0;
+            self.column = 0;
+            self.bars = false;
+            *tools = Tools::default();
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -52,6 +83,7 @@ struct Layer {
     fields: Vec<Field>,
     numeric: Vec<usize>,
     tag: Arc<()>,
+    plot: Option<plot::Plot>,
 }
 
 pub(super) struct Chart {
@@ -64,6 +96,9 @@ pub(super) struct Chart {
 #[derive(Default)]
 struct Tools {
     drag: Option<(usize, f64)>,
+    point: Option<plot::Drag>,
+    cell_focus: bool,
+    last_row: Option<usize>,
     field: Option<usize>,
     cell: Option<(usize, usize, String)>,
     new_field: String,
@@ -71,6 +106,8 @@ struct Tools {
     title: Option<String>,
     axis_title: [Option<String>; 2],
     dimensions: [Option<f64>; 2],
+    overlay: layers::Draft,
+    tuning: tuning::Draft,
 }
 
 struct Sheet<'a> {
@@ -104,7 +141,7 @@ impl Layer {
             .and_then(Node::items)
             .unwrap_or_default();
         let mut fields = vec![];
-        if rows.len() <= 128 && rows.iter().all(Node::object) {
+        if rows.len() <= MAX_ROWS && rows.iter().all(Node::object) {
             fields = record_fields(rows);
         }
         let numeric = fields
@@ -119,17 +156,30 @@ impl Layer {
             transformed(data, &mut fields);
         }
         transformed(view, &mut fields);
-        let title = view
-            .text("name")
-            .or_else(|| view.get("from")?.text("data"))
-            .unwrap_or_else(|| mark_name(view, lite));
-        Self {
+        let mut layer = Self {
             index,
             fields,
             numeric,
-            title: format!("{} · {}", index.unwrap_or(0) + 1, short(title, 24)),
+            title: String::new(),
             tag: Arc::new(()),
-        }
+            plot: None,
+        };
+        let sheet = Sheet::new(root, lite, &layer);
+        let title = match view.text("name") {
+            Some(name) => short(name, 24),
+            None => {
+                let mark = short(sheet.mark(), 14);
+                let axis = sheet.overlay_axes()[1];
+                if let Some(name) = sheet.binding(axis).and_then(|ch| ch.text("field")) {
+                    format!("{mark} · {}", short(name, 15))
+                } else {
+                    mark
+                }
+            }
+        };
+        layer.plot = sheet.plot();
+        layer.title = format!("{} · {title}", index.unwrap_or(0) + 1);
+        layer
     }
 }
 
@@ -197,12 +247,20 @@ impl Chart {
     pub fn parse(format: Format, s: &str) -> Result<Self, String> {
         let root = Node::parse(s)?;
         let lite = format == Format::VegaLite;
+        let views = root.elements(if lite { "layer" } else { "marks" });
+        if views.len() > MAX_LAYERS {
+            return Err(format!(
+                "The chart designer supports up to {MAX_LAYERS} layers."
+            ));
+        }
+        if lite && root.get("mark").is_some() && root.get("layer").is_some() {
+            return Err("Choose a mark or a layer array at the chart root.".into());
+        }
         let layers = if lite && root.get("mark").is_some() {
             vec![Layer::index(&root, &root, None, true)]
         } else {
-            root.elements(if lite { "layer" } else { "marks" })
+            views
                 .iter()
-                .take(32)
                 .enumerate()
                 .filter(|(_, v)| {
                     if lite {
@@ -229,6 +287,9 @@ impl Chart {
 
     pub fn cancel(&mut self) {
         self.tools.drag = None;
+        self.tools.point = None;
+        self.tools.field = None;
+        self.tools.tuning = tuning::Draft::default();
         for layer in &mut self.layers {
             if Arc::strong_count(&layer.tag) > 1 {
                 layer.tag = Arc::new(());
@@ -243,6 +304,20 @@ impl Chart {
         p: &AppPalette,
         at: &mut Cursor,
     ) -> Option<String> {
+        // Keep the previous selection while the worker checks a proposal.
+        // Rejection keeps the old layer alive and cancels the navigation.
+        if ui.is_enabled()
+            && let Some((to, layer)) = at.next.take()
+            && layer.upgrade().is_none()
+        {
+            match to {
+                Destination::Row(i) => at.row = i,
+                Destination::Layer(index, page) => {
+                    at.select(index, &mut self.tools);
+                    at.page = page;
+                }
+            }
+        }
         at.layer = at.layer.min(self.layers.len() - 1);
         ui.horizontal_wrapped(|ui| {
             for (page, name) in [
@@ -252,21 +327,32 @@ impl Chart {
             ] {
                 choice(ui, &mut at.page, page, name);
             }
-            if self.layers.len() > 1 {
-                ui.separator();
-                ui.label("Layer");
+            let label = format!("Layers ({})", self.layers.len());
+            if ui
+                .add(clip_ui::buttons::selection_button(
+                    Some(clip_ui::icons::Icon::Layers),
+                    label,
+                    at.page == Page::Layers,
+                    p,
+                ))
+                .on_hover_text("Add, duplicate, reorder or remove chart layers")
+                .clicked()
+            {
+                at.page = Page::Layers;
+            }
+            if self.layers.len() > 1 && at.page != Page::Layers {
+                if ui.available_size_before_wrap().x > 144. {
+                    ui.separator();
+                } else {
+                    ui.end_row();
+                    ui.label("Layer");
+                }
                 egui::ComboBox::from_id_salt("chart_layer")
                     .selected_text(&self.layers[at.layer].title)
                     .show_ui(ui, |ui| {
                         for (i, layer) in self.layers.iter().enumerate() {
-                            if ui
-                                .selectable_value(&mut at.layer, i, &layer.title)
-                                .changed()
-                            {
-                                self.tools = Tools::default();
-                                at.row = 0;
-                                at.series = 0;
-                                at.column = 0;
+                            if ui.selectable_label(at.layer == i, &layer.title).clicked() {
+                                at.select(i, &mut self.tools);
                             }
                         }
                     });
@@ -278,6 +364,7 @@ impl Chart {
             Page::Build => spec.build(ui, s, p, &mut self.tools),
             Page::Data => spec.data(ui, s, p, at, &mut self.tools),
             Page::Style => spec.style(ui, s, p, &mut self.tools),
+            Page::Layers => self.layer_page(ui, s, p, at),
         }
     }
 }
@@ -309,7 +396,7 @@ impl<'a> Sheet<'a> {
 fn select(ui: &mut Ui, id: &str, current: &str, choices: &[&str]) -> Option<String> {
     let mut result = None;
     egui::ComboBox::from_id_salt(id)
-        .width(84.)
+        .width(if id == "type" { 116. } else { 84. })
         .selected_text(short(current, 18))
         .show_ui(ui, |ui| {
             for &name in choices {

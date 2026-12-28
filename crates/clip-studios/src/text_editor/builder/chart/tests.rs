@@ -2,15 +2,16 @@ use super::super::tests::render;
 use super::*;
 use serde_json::{Value, json};
 
-const VEGA: &str = include_str!("../../../../../../docs/examples/diagrams/native-vega.vega.json");
-const LITE: &str =
+pub(super) const VEGA: &str =
+    include_str!("../../../../../../docs/examples/diagrams/native-vega.vega.json");
+pub(super) const LITE: &str =
     include_str!("../../../../../../docs/examples/diagrams/native-vega-lite.vl.json");
 
-fn sheet(c: &Chart) -> Sheet<'_> {
+pub(super) fn sheet(c: &Chart) -> Sheet<'_> {
     Sheet::new(&c.root, c.lite, &c.layers[0])
 }
 
-fn json(s: &str) -> Value {
+pub(super) fn json(s: &str) -> Value {
     serde_json::from_str(s).unwrap()
 }
 
@@ -129,7 +130,12 @@ fn raw_vega_updates_the_private_scale_and_keeps_calculations() {
         v["marks"][0]["encode"]["enter"]["fill"]["scale"],
         v["scales"][2]["name"]
     );
-    for edited in [direct, color] {
+    let mapped = Chart::parse(Format::Vega, &color).unwrap();
+    let fixed = sheet(&mapped).clear(&color, "fill").unwrap();
+    assert_eq!(json(&fixed)["scales"], v["scales"]);
+    assert_eq!(json(&fixed)["marks"], json(VEGA)["marks"]);
+    assert!(sheet(&mapped).clear(&color, "x").is_none());
+    for edited in [direct, color, fixed] {
         render(Format::Vega, &edited);
     }
 }
@@ -143,6 +149,7 @@ fn a_shared_domain_and_signal_encodings_survive_a_layer_edit() {
     let s = obj.to_string();
     let c = Chart::parse(Format::Vega, &s).unwrap();
     assert!(sheet(&c).assign(&s, "fill", 1).is_none());
+    assert!(sheet(&c).clear(&s, "fill").is_none());
     let next = sheet(&c).assign(&s, "y", 1).unwrap();
     obj["marks"][0]["encode"]["enter"]["y"]["field"] = json!("ms");
     assert_eq!(json(&next), obj);
@@ -157,4 +164,76 @@ fn add_column_is_atomic_and_preserves_cells() {
     assert_eq!(next.replace(", \"total\": 0", ""), LITE);
     assert!(spec.add_column(LITE, "phase", true).is_none());
     assert!(spec.add_column(LITE, "a.b", true).is_none());
+}
+
+#[test]
+fn changing_literal_styles_preserves_other_options_and_expressions() {
+    let c = Chart::parse(Format::Vega, VEGA).unwrap();
+    let edited = sheet(&c)
+        .set_appearance(VEGA, "opacity", "0.62".into())
+        .unwrap();
+    let mut expected = json(VEGA);
+    expected["marks"][0]["encode"]["enter"]["opacity"] = json!({"value":0.62});
+    assert_eq!(json(&edited), expected);
+    assert!(edited.contains("datum.ms * 2"));
+    render(Format::Vega, &edited);
+
+    let lite = r#"{"mark":"point", "title":"A", "usermeta":{"count":1.0e0}}"#;
+    let c = Chart::parse(Format::VegaLite, lite).unwrap();
+    let after = sheet(&c)
+        .set_appearance(lite, "size", "144".into())
+        .unwrap();
+    assert_eq!(
+        after,
+        lite.replace(r#""point""#, r#"{"type": "point", "size": 144}"#)
+    );
+    let c = Chart::parse(Format::VegaLite, &after).unwrap();
+    let next = sheet(&c)
+        .set_appearance(&after, "size", "72".into())
+        .unwrap();
+    assert_eq!(next, after.replace("144", "72"));
+    render(Format::VegaLite, &next);
+}
+
+#[test]
+fn computed_and_conditional_mark_styles_cannot_be_overwritten() {
+    let raw = VEGA.replace(
+        r##""fill": {"value": "#295f98"}"##,
+        r#""fill":{"signal":"datum.paint"}, "opacity":{"signal":"datum.level"}"#,
+    );
+    let c = Chart::parse(Format::Vega, &raw).unwrap();
+    let spec = sheet(&c);
+    assert!(spec.set_appearance(&raw, "fill", quote("green")).is_none());
+    assert!(spec.set_appearance(&raw, "opacity", "1".into()).is_none());
+    let lite = r#"{"mark":{"type":"bar","opacity":{"expr":"datum.power"}},"encoding":{"size":{"field":"power"},"color":{"condition":{},"value":"gray"}}}"#;
+    let c = Chart::parse(Format::VegaLite, lite).unwrap();
+    let spec = sheet(&c);
+    assert!(!spec.can_assign("color"));
+    assert!(spec.set_appearance(lite, "size", "4".into()).is_none());
+    assert!(spec.set_appearance(lite, "opacity", "0.2".into()).is_none());
+}
+
+#[test]
+fn assigning_a_field_to_a_fixed_channel_replaces_only_a_plain_literal() {
+    let base = LITE.replace(r#""xOffset":"#, r#""opacity": {"value":0.5},"xOffset":"#);
+    let chart = Chart::parse(Format::VegaLite, &base).unwrap();
+    let after = sheet(&chart).assign(&base, "opacity", 1).unwrap();
+    assert_eq!(
+        json(&after)["encoding"]["opacity"],
+        json!({"field":"latency","type":"quantitative"})
+    );
+    render(Format::VegaLite, &after);
+    let custom = base.replace(
+        r#""value":0.5"#,
+        r#""value":0.5,"condition":{"param":"hover"}"#,
+    );
+    let c = Chart::parse(Format::VegaLite, &custom).unwrap();
+    assert!(sheet(&c).assign(&custom, "opacity", 1).is_none());
+}
+
+#[test]
+fn over_limit_layers_are_never_silently_dropped() {
+    let spec = json!({"layer":vec![json!({"mark":"bar"});MAX_LAYERS+1]}).to_string();
+    assert!(Chart::parse(Format::VegaLite, &spec).is_err());
+    assert!(Chart::parse(Format::VegaLite, r#"{"mark":"bar","layer":[]}"#).is_err());
 }

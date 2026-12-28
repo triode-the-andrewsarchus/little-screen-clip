@@ -1,0 +1,39 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Garden temperature and forecast range",
+  "width": 440,
+  "height": 230,
+  "data": {"name": "garden"},
+  "datasets": {
+    "garden": [
+      {"hour": 6,  "low": 9,  "high": 14, "measured": 11},
+      {"hour": 8,  "low": 11, "high": 17, "measured": 15},
+      {"hour": 10, "low": 14, "high": 21, "measured": 19},
+      {"hour": 12, "low": 17, "high": 26, "measured": 22},
+      {"hour": 14, "low": 20, "high": 29, "measured": 26},
+      {"hour": 16, "low": 19, "high": 27, "measured": 23},
+      {"hour": 18, "low": 16, "high": 23, "measured": 20},
+      {"hour": 20, "low": 12, "high": 18, "measured": 14}
+    ]
+  },
+  "encoding": {
+    "x": {"field": "hour", "type": "quantitative", "title": "Hour", "scale": {"domain": [6, 20]}, "axis": {"tickMinStep": 2}}
+  },
+  "layer": [
+    {
+      "name": "Forecast",
+      "mark": {"type": "area", "color": "#bedbf5", "interpolate": "monotone"},
+      "encoding": {
+        "y": {"field": "high", "type": "quantitative", "title": "Temperature (°C)", "scale": {"domain": [6, 32]}},
+        "y2": {"field": "low"}
+      }
+    },
+    {
+      "name": "Thermometer",
+      "mark": {"type": "line", "point": true, "color": "#116859", "strokeWidth": 3, "interpolate": "monotone"},
+      "encoding": {
+        "y": {"field": "measured", "type": "quantitative", "title": "Temperature (°C)", "scale": {"domain": [6, 32]}}
+      }
+    }
+  ]
+}

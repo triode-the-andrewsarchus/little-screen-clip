@@ -38,10 +38,13 @@ impl Sheet<'_> {
             return false;
         }
         self.binding(key).is_none_or(|n| {
+            let constant = n.props().len() == 1
+                && n.get("value").is_some()
+                && (!self.lite || matches!(key, "color" | "size" | "opacity" | "text"));
             n.object()
                 && n.get("condition").is_none()
-                && (n.text("field").is_some()
-                    || (!self.lite && n.get("value").is_some() && n.get("scale").is_none()))
+                && n.get("signal").is_none()
+                && (n.text("field").is_some() || constant)
         })
     }
 
@@ -69,12 +72,12 @@ impl Sheet<'_> {
                 .unwrap_or("quantitative"),
             _ => "nominal",
         };
-        if !matches!(key, "xOffset" | "yOffset")
+        if !matches!(key, "xOffset" | "yOffset" | "x2" | "y2")
             || previous.is_some_and(|n| n.get("type").is_some())
         {
             entries.push(("type", quote(kind)));
         }
-        let raw = if let Some(existing) = previous {
+        let raw = if let Some(existing) = previous.filter(|ch| ch.get("field").is_some()) {
             let remove = (kind == "nominal"
                 && existing
                     .text("aggregate")
@@ -116,13 +119,38 @@ impl Sheet<'_> {
         Some(patches(s, vec![self.lite_channel(s, key, &updated)?]))
     }
 
+    // A Vega mark needs a literal fallback when detaching its paint.
+    // Leave the scale intact since other marks and legends may depend on it.
+    pub(super) fn fixed_style(&self, key: &str) -> Option<serde_json::Value> {
+        let binding = self.own(key)?;
+        if self.lite
+            || binding.text("field").is_none()
+            || binding
+                .props()
+                .iter()
+                .any(|(k, _, _)| !matches!(k.as_str(), "scale" | "field"))
+            || binding
+                .get("scale")
+                .is_some_and(|scale| scale.string().is_none())
+        {
+            return None;
+        }
+        match key {
+            "fill" | "stroke" => Some(json!(crate::text_editor::PAINTS[0])),
+            "opacity" => Some(json!(1)),
+            "size" => Some(json!(64)),
+            _ => None,
+        }
+    }
+
     pub(super) fn clear(&self, s: &str, key: &str) -> Option<String> {
-        let mapping = if self.lite {
-            self.view.get("encoding")?
+        let change = if self.lite {
+            self.view.get("encoding")?.remove(key)?
         } else {
-            self.phase(key)?
+            let fixed = self.fixed_style(key)?;
+            self.own(key)?.patch(json!({"value":fixed}).to_string())
         };
-        Some(patches(s, vec![mapping.remove(key)?]))
+        Some(patches(s, vec![change]))
     }
 
     pub(super) fn can_transpose(&self) -> bool {

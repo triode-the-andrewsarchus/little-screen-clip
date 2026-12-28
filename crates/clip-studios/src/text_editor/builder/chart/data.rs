@@ -1,6 +1,7 @@
 use super::super::numbers::{Extent, compact_number};
 use super::*;
 use clip_ui::icons::Icon;
+use egui_extras::{Column, TableBuilder};
 
 impl Sheet<'_> {
     pub(super) fn data(
@@ -12,8 +13,10 @@ impl Sheet<'_> {
         tools: &mut Tools,
     ) -> Option<String> {
         let rows = self.rows();
-        if rows.is_empty() || rows.len() > 128 || !rows.iter().all(Node::object) {
-            ui.label("Use 1–128 inline records to edit data here.");
+        if rows.is_empty() || rows.len() > MAX_ROWS || !rows.iter().all(Node::object) {
+            ui.label(format!(
+                "Use 1–{MAX_ROWS} inline records to edit data here."
+            ));
             ui.small("No external dataset is downloaded. Source retains every row.");
             return None;
         }
@@ -29,59 +32,41 @@ impl Sheet<'_> {
         at.series = at.series.min(series.len().saturating_sub(1));
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Inline data · {}", rows.len()));
-            for (i, &k) in series.iter().enumerate() {
-                if choice(ui, &mut at.series, i, short(&self.layer.fields[k].name, 16)).changed() {
-                    at.column = k;
+            if self.layer.plot.is_some() {
+                choice(ui, &mut at.bars, false, "Points");
+                if choice(ui, &mut at.bars, true, "Columns").changed() {
+                    tools.last_row = None;
+                    if let Some(i) = series.iter().position(|&col| col == at.column) {
+                        at.series = i;
+                    }
                 }
-            }
-            if !series.is_empty() {
-                ui.small("Drag a bar to change its value");
+                if !at.bars {
+                    ui.small("Drag a point   ·   Double-click empty space to copy a row");
+                }
+            } else {
+                self.series_controls(ui, at);
             }
         });
-        let mut edit = if series.is_empty() {
-            None
-        } else {
+        let mut edit = if let Some(plot) = &self.layer.plot
+            && !at.bars
+        {
+            plot.show(ui, p, self, s, at, &mut tools.point)
+        } else if !series.is_empty() {
+            if self.layer.plot.is_some() {
+                ui.horizontal_wrapped(|ui| self.series_controls(ui, at));
+            }
             self.bars(ui, s, p, at, tools)
+        } else {
+            None
         };
         if count > 0 {
             edit = self.cell(ui, s, p, at, tools).or(edit);
-            self.table(ui, s, at, count);
+            self.table(ui, s, at, count, tools);
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    rows.len() < 128,
-                    ButtonRole::Secondary
-                        .button_with_icon(Some(Icon::Copy), "Duplicate row", p)
-                        .compact(),
-                )
-                .clicked()
-            {
-                let row = &rows[at.row];
-                let insert = row.span.end;
-                let separator = self.row_separator(s);
-                edit = Some(replace(
-                    s,
-                    insert..insert,
-                    &format!("{separator}{}", row.raw(s)),
-                ));
-                at.row += 1;
-            }
-            if ui
-                .add_enabled(
-                    rows.len() > 1,
-                    ButtonRole::Destructive
-                        .button_with_icon(Some(Icon::Trash), "Remove row", p)
-                        .compact(),
-                )
-                .clicked()
-            {
-                edit = self.remove_row(s, at.row);
-            }
-            if count < rows[0].props().len() {
-                ui.small("Showing consistent columns from the first 24 fields");
-            }
-        });
+        edit = self.row_controls(ui, s, p, at).or(edit);
+        if count < rows[0].props().len() {
+            ui.small("Showing consistent columns from the first 24 fields");
+        }
         ui.add_space(5.);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -94,6 +79,102 @@ impl Sheet<'_> {
             }
         });
         edit
+    }
+
+    fn series_controls(&self, ui: &mut Ui, at: &mut Cursor) {
+        let series = &self.layer.numeric;
+        let label = |i: usize| short(&self.layer.fields[series[i]].name, 16);
+        if series.len() > 5 {
+            egui::ComboBox::from_id_salt("column_series")
+                .selected_text(label(at.series))
+                .show_ui(ui, |ui| {
+                    for (i, &k) in series.iter().enumerate() {
+                        if ui.selectable_value(&mut at.series, i, label(i)).changed() {
+                            at.column = k;
+                        }
+                    }
+                });
+        } else {
+            for (i, &k) in series.iter().enumerate() {
+                if choice(ui, &mut at.series, i, label(i)).changed() {
+                    at.column = k;
+                }
+            }
+        }
+        if !series.is_empty() {
+            ui.small("Drag a bar to change its value");
+        }
+    }
+
+    fn row_controls(
+        &self,
+        ui: &mut Ui,
+        s: &str,
+        p: &AppPalette,
+        at: &mut Cursor,
+    ) -> Option<String> {
+        use ButtonRole::{Destructive, Secondary};
+        let rows = self.rows();
+        let mut edit = None;
+        ui.horizontal_wrapped(|ui| {
+            let selected = &rows[at.row];
+            let button = |role: ButtonRole, icon, label| {
+                role.button_with_icon(Some(icon), label, p).compact()
+            };
+            if ui
+                .add_enabled(
+                    rows.len() < MAX_ROWS,
+                    button(Secondary, Icon::Copy, "Duplicate row"),
+                )
+                .clicked()
+            {
+                edit = self.insert_row(s, at.row, selected.raw(s));
+                at.after_edit(self.layer, Destination::Row(at.row + 1));
+            }
+            for (icon, label, to) in [
+                (Icon::ArrowUp, "Up", at.row.checked_sub(1)),
+                (Icon::ArrowDown, "Down", Some(at.row + 1)),
+            ] {
+                let target = to.filter(|&i| i < rows.len());
+                if ui
+                    .add_enabled(target.is_some(), button(Secondary, icon, label))
+                    .clicked()
+                    && let Some(i) = target
+                {
+                    edit = Some(swap(s, [selected.span.clone(), rows[i].span.clone()]));
+                    at.after_edit(self.layer, Destination::Row(i));
+                }
+            }
+            if ui
+                .add_enabled(
+                    rows.len() > 1,
+                    button(Destructive, Icon::Trash, "Remove row"),
+                )
+                .clicked()
+            {
+                edit = self.remove_row(s, at.row);
+            }
+        });
+        edit
+    }
+
+    pub(super) fn row_label(&self, index: usize) -> String {
+        self.layer
+            .fields
+            .iter()
+            .find(|f| f.kind == Kind::Text)
+            .and_then(|f| self.rows().get(index)?.text(&f.name))
+            .filter(|name| !name.trim().is_empty())
+            .map_or_else(|| format!("#{}", index + 1), |name| short(name, 18))
+    }
+
+    pub(super) fn insert_row(&self, s: &str, index: usize, raw: &str) -> Option<String> {
+        if self.rows().len() >= MAX_ROWS {
+            return None;
+        }
+        let insert = self.rows().get(index)?.span.end;
+        let separator = self.row_separator(s);
+        Some(replace(s, insert..insert, &format!("{separator}{raw}")))
     }
 
     fn row_separator<'s>(&self, s: &'s str) -> &'s str {
@@ -157,14 +238,9 @@ impl Sheet<'_> {
                 at.row + 1,
                 short(&column.name, 18)
             ));
-            let r = ui.add(
-                egui::TextEdit::singleline(value)
-                    .desired_width(154.)
-                    .id_salt("value"),
-            );
+            let enter = text_field(ui, value, "Value", &mut tools.cell_focus, 154., 4096);
             let next = literal(value, column.kind);
-            let valid = next.as_ref().is_some_and(|raw| raw != node.raw(s));
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let valid = value != shown(s, node) && next.is_some();
             if action(ui, p, "Apply", valid) || enter && valid {
                 return Some(replace(s, node.span.clone(), &next?));
             }
@@ -180,60 +256,92 @@ impl Sheet<'_> {
         .inner
     }
 
-    fn table(&self, ui: &mut Ui, s: &str, at: &mut Cursor, count: usize) {
+    fn table(&self, ui: &mut Ui, s: &str, at: &mut Cursor, count: usize, tools: &mut Tools) {
         let cols = &self.layer.fields[..count];
-        let width = ((ui.available_width() - 64.) / count as f32 - 8.).clamp(85., 156.);
-        egui::ScrollArea::both()
+        let w = ((ui.available_width() - 64.) / count as f32).clamp(88., 176.);
+        egui::ScrollArea::horizontal()
             .id_salt("records")
-            .max_height(196.)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                egui::Grid::new("data")
+                ui.spacing_mut().interact_size.y = 24.;
+                let mut table = TableBuilder::new(ui)
+                    .id_salt(("chart_rows", at.layer))
                     .striped(true)
-                    .spacing([6., 2.])
-                    .show(ui, |ui| {
-                        ui.small("Row");
+                    .max_scroll_height(146.)
+                    .min_scrolled_height(48.)
+                    .cell_margin(2)
+                    .auto_shrink([false, true])
+                    .column(Column::exact(42.))
+                    .columns(Column::exact(w).clip(true), count);
+                if tools.last_row != Some(at.row) {
+                    table = table.scroll_to_row(at.row, None);
+                    tools.last_row = Some(at.row);
+                }
+                table
+                    .header(26., |mut head| {
+                        head.col(|ui| {
+                            ui.small("Row");
+                        });
                         for f in cols {
-                            ui.add_sized(
-                                [width, 24.],
-                                egui::Label::new(egui::RichText::new(&f.name).strong()).truncate(),
-                            )
-                            .on_hover_text(&f.name);
+                            head.col(|ui| {
+                                ui.add_sized(
+                                    ui.available_size(),
+                                    egui::Label::new(egui::RichText::new(&f.name).strong())
+                                        .halign(egui::Align::Center)
+                                        .truncate(),
+                                )
+                                .on_hover_text(&f.name);
+                            });
                         }
-                        ui.end_row();
-                        for (i, row) in self.rows().iter().enumerate() {
-                            if ui
-                                .selectable_label(at.row == i, format!("{}", i + 1))
-                                .clicked()
-                            {
-                                at.row = i
-                            }
-                            for (col, f) in cols.iter().enumerate() {
-                                let Some(node) = row.get(&f.name) else {
-                                    continue;
-                                };
-                                let label = shown(s, node);
-                                let active = at.row == i && at.column == col;
+                    })
+                    .body(|body| {
+                        body.rows(25., self.rows().len(), |mut row| {
+                            let i = row.index();
+                            row.col(|ui| {
                                 if ui
-                                    .add_sized(
-                                        [width, 26.],
-                                        egui::Button::selectable(active, short(label, 22))
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(label)
+                                    .selectable_label(at.row == i, (i + 1).to_string())
                                     .clicked()
                                 {
                                     at.row = i;
-                                    at.column = col;
-                                    if let Some(series) =
-                                        self.layer.numeric.iter().position(|&k| k == col)
-                                    {
-                                        at.series = series;
-                                    }
                                 }
+                            });
+                            for (col, f) in cols.iter().enumerate() {
+                                row.col(|ui| {
+                                    let Some(cell) = self.rows()[i].get(&f.name) else {
+                                        return;
+                                    };
+                                    if at.row == i {
+                                        ui.painter().rect_filled(
+                                            ui.max_rect(),
+                                            0.,
+                                            ui.visuals().selection.bg_fill.gamma_multiply(0.15),
+                                        );
+                                    }
+                                    let label = shown(s, cell);
+                                    let active = at.row == i && at.column == col;
+                                    let r = ui
+                                        .add_sized(
+                                            ui.available_size(),
+                                            egui::Button::selectable(active, short(label, 22))
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(format!(
+                                            "{}   ·   Double-click to edit",
+                                            short(label, 96)
+                                        ));
+                                    if r.clicked() {
+                                        at.row = i;
+                                        at.column = col;
+                                        tools.cell_focus = r.double_clicked();
+                                        if let Some(series) =
+                                            self.layer.numeric.iter().position(|&k| k == col)
+                                        {
+                                            at.series = series;
+                                        }
+                                    }
+                                });
                             }
-                            ui.end_row();
-                        }
+                        });
                     });
             });
     }
@@ -280,9 +388,19 @@ impl Sheet<'_> {
                     [pos2(r.left(), y(0.)), pos2(r.right(), y(0.))],
                     Stroke::new(1., fg),
                 );
+                let slot = |i: usize| {
+                    Rect::from_min_size(r.min + vec2(w * i as f32, 0.), vec2(w, r.height()))
+                };
+                if tools.last_row != Some(at.row) {
+                    ui.scroll_to_rect(slot(at.row), None);
+                }
                 for (i, &v) in values.iter().enumerate() {
+                    let rect = slot(i);
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
                     let value = tools.drag.filter(|(k, _)| *k == i).map_or(v, |(_, v)| v);
-                    let x = r.left() + w * (i as f32 + 0.5);
+                    let x = rect.center().x;
                     paint.rect_filled(
                         Rect::from_two_pos(pos2(x - w * 0.34, y(0.)), pos2(x + w * 0.34, y(value))),
                         3.,
@@ -299,10 +417,14 @@ impl Sheet<'_> {
                         FontId::monospace(12.),
                         fg,
                     );
+                    let mut label = self.row_label(i);
+                    if label.chars().count() > (w / 7.) as usize - 1 {
+                        label = format!("#{}", i + 1);
+                    }
                     paint.text(
                         pos2(x, r.bottom() - 7.),
                         Align2::CENTER_CENTER,
-                        format!("#{}", i + 1),
+                        label,
                         FontId::monospace(11.),
                         fg,
                     );
