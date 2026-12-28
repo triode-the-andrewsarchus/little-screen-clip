@@ -5,18 +5,11 @@ use crate::text_editor::builder::drawing::drag_arrow;
 use egui::{Color32, CursorIcon, Painter, PointerButton::Primary, Pos2, emath::RectTransform};
 use little_clip_render::diagram::DrawingLayout;
 
-#[derive(Clone, Copy)]
-pub(super) enum Drag {
-    Pan,
-    Pin(usize),
-}
-
-#[derive(Clone, Copy)]
-enum Drop {
-    Direction(Direction),
-    Exchange(usize),
-}
-
+mod gesture;
+mod ink;
+mod navigation;
+pub(super) use gesture::Drag;
+use gesture::Drop;
 struct Sheet {
     targets: Vec<(Target, Rect)>,
     ink: Color32,
@@ -89,85 +82,6 @@ impl Sheet {
             .find(|(k, _)| *k == target)
             .map(|(_, r)| *r)
     }
-    fn intent(&self, page: &Page, i: usize, pt: Pos2) -> Option<Drop> {
-        let decl = &page.groups[page.ports[i].group];
-        if let Some(Target::Pin(j)) = self.hit(pt) {
-            if i == j {
-                return None;
-            }
-            let other = page.groups[page.ports[j].group].dir;
-            if other.right() == decl.dir.right() {
-                return Some(Drop::Exchange(j));
-            }
-            return Some(Drop::Direction(other));
-        }
-        let section = self.rect(Target::Section(decl.section))?;
-        let right = pt.x > section.center().x;
-        if right == decl.dir.right() || (pt.x - section.center().x).abs() < 8. {
-            return None;
-        }
-        Some(Drop::Direction(if right {
-            Direction::Output
-        } else {
-            Direction::Input
-        }))
-    }
-    fn mark(&self, item: Target, active: bool) {
-        let Some(rect) = self.rect(item) else {
-            return;
-        };
-        let stroke = Stroke::new(if active { 2.0 } else { 1.2 }, self.ink);
-        let tint = self.ink.gamma_multiply(if active { 0.10 } else { 0.04 });
-        let r = rect.expand2(vec2(5., 3.));
-        self.paint.rect(r, 4., tint, stroke, StrokeKind::Outside);
-    }
-    fn feedback(&self, ui: &Ui, ports: &Ports, pointer: Option<Pos2>, intent: Option<Drop>) {
-        if let Some(selected) = ports.selected {
-            self.mark(selected, true);
-        }
-        let Some(pt) = pointer else {
-            return;
-        };
-        if let Some(target) = self.hit(pt) {
-            if Some(target) != ports.selected {
-                self.mark(target, false);
-            }
-            ui.ctx()
-                .set_cursor_icon(if matches!(target, Target::Pin(_)) {
-                    CursorIcon::Grab
-                } else {
-                    CursorIcon::PointingHand
-                });
-        }
-        if let Some(Drag::Pin(i)) = ports.drag {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            self.drag(ports.page(), i, pt, intent);
-        }
-    }
-    fn drag(&self, page: &Page, i: usize, pt: Pos2, intent: Option<Drop>) {
-        let Some(start) = self.rect(Target::Pin(i)) else {
-            return;
-        };
-        let name = short(&page.ports[i].name, 20);
-        let label = match intent {
-            Some(Drop::Direction(dir)) => format!("{name}  →  {}", dir.label()),
-            Some(Drop::Exchange(j)) => format!("{name}  ↔  {}", short(&page.ports[j].name, 20)),
-            None => name,
-        };
-        drag_arrow(&self.paint, start.center(), pt, Stroke::new(1.7, self.ink));
-        let galley = self
-            .paint
-            .layout_no_wrap(label, FontId::proportional(14.), Color32::WHITE);
-        let size = galley.size() + vec2(20., 12.);
-        let origin = pt - vec2(size.x * 0.5, size.y + 10.);
-        let r = Rect::from_min_size(
-            origin.clamp(self.r.min, (self.r.max - size).max(self.r.min)),
-            size,
-        );
-        self.paint.rect_filled(r, 6., self.ink);
-        self.paint
-            .galley(r.min + vec2(10., 6.), galley, Color32::WHITE);
-    }
 }
 
 impl Page {
@@ -201,64 +115,132 @@ impl Ports {
         view: &mut View,
         page: drawing::plane::Page<'_>,
     ) -> Option<String> {
-        self.restore(page.source, view);
-        self.toolbar(ui, view, page.palette, page.source);
+        let s = page.source;
+        self.restore(s, view);
+        self.toolbar(ui, view, page.palette, s);
         ui.add_space(5.);
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.select(page.source, None);
+        let mut area = ui.available_rect_before_wrap();
+        if view.docked && area.width() < 634. {
+            // The host panel has a fixed minimum size. Reserve the compact
+            // footer inside a child region without changing the parent.
+            area.max.y -= 16.;
         }
-        let Some((sheet, r)) = Sheet::open(ui, view, page.palette, page.frame, self.page()) else {
-            self.cancel();
+        let open = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                Sheet::open(ui, view, page.palette, page.frame, self.page())
+            })
+            .inner;
+        let Some((sheet, r)) = open else {
+            self.drag = None;
             return None;
         };
-        if r.clicked_by(Primary) || r.drag_started_by(Primary) {
-            let pt = drawing::press(ui, &r)?;
-            let target = sheet.hit(pt);
-            self.select(page.source, target);
+        if std::mem::take(&mut self.reveal)
+            && let Some(boxes) = self.selected.and_then(|t| sheet.rect(t))
+        {
+            let world = Rect::from_two_pos(
+                view.world(boxes.min, sheet.r),
+                view.world(boxes.max, sheet.r),
+            );
+            view.reveal(world, sheet.r);
+            r.request_focus();
+            ui.ctx().request_repaint();
+        }
+        let edit = self.interact(ui, &r, &sheet, s, view);
+        self.hint(ui);
+        let (next, key) = edit?;
+        self.request(view, &key);
+        view.reset();
+        Some(next)
+    }
+
+    fn hint(&self, ui: &mut Ui) {
+        if let Some(msg) = self.note {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+            return;
+        }
+        let text = match self.selected {
+            Some(Target::Pin(_)) if matches!(self.form.width, Width::Bits(_)) => {
+                "Drag the dot to size · Drag across to change direction · F2 to rename"
+            }
+            Some(Target::Pin(_)) => {
+                "Drag across to change direction · Drop on a pin to swap · F2 to rename"
+            }
+            Some(Target::Parameter(_)) => {
+                "Drag a width onto a pin to link · + and − change a numeric default"
+            }
+            Some(Target::Section(_)) => "Drag across named sections to swap both groups",
+            Some(_) => "Enter to apply · Escape to cancel",
+            None => "Drag across to change direction · Drop on a pin to swap · Ctrl+F to find",
+        };
+        ui.add(egui::Label::new(egui::RichText::new(text).small()).truncate())
+            .on_hover_text(text);
+    }
+
+    fn press(&mut self, ui: &Ui, r: &egui::Response, sheet: &Sheet, s: &str) {
+        let Some(pt) = drawing::press(ui, r) else {
+            return;
+        };
+        if let Some((pin, start, center)) = sheet.grip(s, self)
+            && pt.distance(center) <= 10.
+        {
             if r.drag_started_by(Primary) {
-                self.drag = Some(match target {
-                    Some(Target::Pin(i)) => Drag::Pin(i),
-                    _ => Drag::Pan,
+                self.drag = Some(Drag::Width {
+                    pin,
+                    anchor: pt.x,
+                    start,
                 });
             }
+            return;
         }
+        let item = sheet.hit(pt);
+        if r.drag_started_by(Primary) {
+            if item.is_some() {
+                self.select(s, item);
+            }
+            self.drag = Some(item.map_or(Drag::Pan, Drag::Item));
+        } else {
+            self.select(s, item);
+            self.focus = r.double_clicked();
+        }
+    }
+
+    fn interact(
+        &mut self,
+        ui: &Ui,
+        r: &egui::Response,
+        sheet: &Sheet,
+        s: &str,
+        view: &mut View,
+    ) -> Option<(String, String)> {
+        self.press(ui, r, sheet, s);
         if matches!(self.drag, Some(Drag::Pan)) {
             view.pan(r.drag_delta());
         }
-        let pointer = clip_ui::ui_ext::drag_position(ui, &r)
-            .or_else(|| r.hover_pos())
-            .filter(|p| sheet.r.contains(*p));
-        let intent = match self.drag {
-            Some(Drag::Pin(i)) => pointer.and_then(|pt| sheet.intent(self.page(), i, pt)),
-            _ => None,
-        };
-        sheet.feedback(ui, self, pointer, intent);
-        if let Some(msg) = self.note {
-            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        let pointer = if self.drag.is_some() {
+            drawing::drag_position(ui, r)
         } else {
-            ui.small("Drag across the symbol to change direction · Drop on a pin on the same side to swap");
+            r.hover_pos()
         }
-        if r.drag_stopped_by(Primary)
-            && let Some(Drag::Pin(i)) = self.drag.take()
-        {
-            return self.drop_pin(page.source, view, i, intent?);
+        .filter(|pt| sheet.r.contains(*pt));
+        let intent = self
+            .drag
+            .and_then(|drag| sheet.intent(self.page(), drag, pointer?));
+        sheet.feedback(ui, s, self, pointer, intent);
+        if self.drag.is_none() {
+            return self.navigate(ui, r, s, sheet);
         }
-        None
-    }
-    fn drop_pin(&mut self, s: &str, view: &mut View, i: usize, drop: Drop) -> Option<String> {
-        let page = self.page();
-        let edit = match drop {
-            Drop::Direction(dir) => {
-                let mut form = Form::read(s, page, Target::Pin(i));
-                form.dir = dir;
-                page.edit(s, i, &form)
-            }
-            Drop::Exchange(j) => page.exchange(s, i, j),
-        };
-        if edit.is_some() {
-            self.request(view, &page.ports[i].name);
-            view.reset();
-        } else {
+        if ui.input(clip_ui::ui_ext::drag_held) {
+            return None;
+        }
+        self.drag = None;
+        ui.ctx().request_repaint();
+        let drop = intent?;
+        if let Some(reason) = drop.blocked(s, self.page()) {
+            self.note = Some(reason);
+            return None;
+        }
+        let edit = drop.apply(self.page(), s);
+        if edit.is_none() {
             self.note = Some("This change needs a type or comment edit in Source.");
         }
         edit

@@ -1,4 +1,8 @@
 use super::*;
+mod groups;
+mod parameters;
+const STREAM: &str = include_str!("../../../../../../docs/examples/diagrams/stream.symbolator.v");
+const CODEC: &str = include_str!("../../../../../../docs/examples/diagrams/codec.symbolator.vhdl");
 
 const MODULE: &str = include_str!("../../../../../../docs/examples/diagrams/module.symbolator.v");
 const ENTITY: &str =

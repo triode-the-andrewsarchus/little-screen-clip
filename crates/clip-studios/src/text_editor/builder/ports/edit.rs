@@ -1,6 +1,10 @@
 //! Patch declarators inside their own port list. Keep comma/semicolon
 //! ownership, parameter ranges, comments, surrounding HDL and other pages.
 use super::*;
+mod bundles;
+mod parameters;
+pub(super) use bundles::Bundle;
+type Patch = (Span, String);
 
 fn indent(s: &str, at: usize) -> &str {
     let prefix = s[..at].rsplit('\n').next().unwrap_or("");
@@ -61,43 +65,84 @@ impl Page {
     fn sep(&self) -> &'static str {
         if self.vhdl { ";" } else { "," }
     }
+    fn port_line(&self, name: &str, dir: Direction, width: &Width) -> Option<String> {
+        let dir = dir.code(self.vhdl);
+        let base = if self.vhdl { "std_logic" } else { "wire" };
+        let ty = width.datatype(base, self.vhdl, false)?;
+        Some(if self.vhdl {
+            format!("{name} : {dir} {ty}")
+        } else {
+            format!("{dir} {ty} {name}")
+        })
+    }
     pub fn add(&self, s: &str, form: &Form, after: Option<usize>) -> Option<String> {
         let name = form.name.trim();
         if !self.valid_name(name, None) || self.ports.len() + self.params.len() >= 512 {
             return None;
         }
-        let dir = form.dir.code(self.vhdl);
-        let base = if self.vhdl { "std_logic" } else { "wire" };
-        let ty = form.width.datatype(base, self.vhdl, false)?;
-        let line = if self.vhdl {
-            format!("{name} : {dir} {ty}")
-        } else {
-            format!("{dir} {ty} {name}")
-        };
         let group = after
             .and_then(|i| self.groups.get(i))
             .or_else(|| self.groups.last());
-        let prev = group.map_or(self.body.start, |g| g.span.end);
-        let at = group.and_then(|g| g.separator).map_or(prev, |at| at + 1);
-        let gap = group.map_or("  ", |g| indent(s, g.span.start));
-        let rest = &s[at..self.body.end];
+        let line = self.port_line(name, form.dir, &form.width)?;
+        let prev = group.map(|g| (&g.span, g.separator));
+        Some(patches(s, self.append(s, &self.body, prev, &[line])?))
+    }
+
+    /// Splice after one list item, retaining its own line comment. Multiple
+    /// lines in the new item use the same indent and line ending.
+    fn append(
+        &self,
+        s: &str,
+        body: &Span,
+        item: Option<(&Span, Option<usize>)>,
+        lines: &[String],
+    ) -> Option<Vec<Patch>> {
+        let prev = item.map_or(body.start, |(span, _)| span.end);
+        let at = item.and_then(|(_, sep)| sep).map_or(prev, |at| at + 1);
+        let gap = item.map_or("  ", |(span, _)| indent(s, span.start));
+        let rest = &s[at..body.end];
         let first_line = rest.split(['\r', '\n']).next()?.trim();
         let tail = if first_line.starts_with("//") || first_line.starts_with("--") {
             rest.find(['\r', '\n'])? + at
+        } else if first_line.starts_with("/*") {
+            at + rest.find("*/")? + 2
         } else {
             at
         };
-        let add_sep = group.is_some_and(|g| g.separator.is_none());
-        let more = self.groups.last().is_some_and(|g| g.span.end > prev);
+        let more = self
+            .groups
+            .last()
+            .is_some_and(|g| body.contains(&g.span.start) && g.span.end > prev);
         let closing = if more { self.sep() } else { "" };
-        let mut edits = vec![(tail..tail, format!("{}{gap}{line}{closing}", newline(s)))];
-        if add_sep {
+        let pad = format!("{}{gap}", newline(s));
+        let line = lines.join(&pad);
+        let mut edits = vec![(tail..tail, format!("{pad}{line}{closing}"))];
+        if matches!(item, Some((_, None))) {
             edits.push((at..at, self.sep().into()));
         }
-        Some(patches(s, edits))
+        Some(edits)
     }
 
     pub fn edit(&self, s: &str, i: usize, form: &Form) -> Option<String> {
+        Some(patches(s, vec![self.pin_change(s, i, form)?]))
+    }
+
+    pub fn duplicate(&self, s: &str, i: usize) -> Option<(String, String)> {
+        let pin = &self.ports[i];
+        let d = &self.groups[pin.group];
+        if d.comments || self.ports.len() + self.params.len() >= 512 {
+            return None;
+        }
+        let name = self.fresh(&format!("{}_copy", pin.name));
+        if name.is_empty() {
+            return None;
+        }
+        let item = d.one(s, &name, vec![]);
+        let edits = self.append(s, &self.body, Some((&d.span, d.separator)), &[item])?;
+        Some((patches(s, edits), name))
+    }
+
+    fn pin_change(&self, s: &str, i: usize, form: &Form) -> Option<Patch> {
         let pin = self.ports.get(i)?;
         let decl = &self.groups[pin.group];
         let name = form.name.trim();
@@ -116,11 +161,20 @@ impl Page {
             edits.push((decl.ty.clone(), value));
         }
         if edits.is_empty() {
-            return rename.then(|| replace(s, pin.span.clone(), name));
+            return rename.then(|| (pin.span.clone(), name.into()));
         }
         let body = decl.one(s, name, edits);
         let full = decl.substitute(s, pin, &body, self.sep())?;
-        Some(replace(s, decl.span.clone(), &full))
+        Some((decl.span.clone(), full))
+    }
+
+    pub fn flip(&self, s: &str, i: usize) -> Option<String> {
+        let pin = &self.ports[i];
+        let d = &self.groups[pin.group];
+        let ty = d.reversed(s, self.vhdl)?;
+        let body = d.one(s, &pin.name, vec![(d.ty.clone(), ty)]);
+        let full = d.substitute(s, pin, &body, self.sep())?;
+        Some(replace(s, d.span.clone(), &full))
     }
 
     pub fn exchange(&self, s: &str, i: usize, j: usize) -> Option<String> {
@@ -171,15 +225,30 @@ impl Page {
                 .collect::<Vec<_>>();
             return Some(replace(s, decl.names(), &ids.join(", ")));
         }
-        let mut region = decl.span.clone();
-        let mut edits = vec![];
-        if let Some(end) = decl.separator {
-            region.end = end + 1;
-        } else if let Some(at) = pin
+        let before = pin
             .group
             .checked_sub(1)
-            .and_then(|j| self.groups[j].separator)
-        {
+            .and_then(|j| self.groups[j].separator);
+        Some(self.remove_item(s, decl.span.clone(), decl.separator, before))
+    }
+
+    fn remove_item(
+        &self,
+        s: &str,
+        mut region: Span,
+        sep: Option<usize>,
+        before: Option<usize>,
+    ) -> String {
+        let mut edits = vec![];
+        if let Some(end) = sep {
+            if s[region.end..end].trim().is_empty() {
+                region.end = end + 1;
+            } else {
+                // A block comment can sit between the declaration and
+                // delimiter. Remove them independently around that text.
+                edits.push((end..end + 1, String::new()));
+            }
+        } else if let Some(at) = before {
             edits.push((at..at + 1, String::new()));
         }
         if let Some(full) = drawing::entry_line(s, region.clone())
@@ -188,7 +257,38 @@ impl Page {
             region = full;
         }
         edits.push((region, String::new()));
-        Some(patches(s, edits))
+        patches(s, edits)
+    }
+
+    /// Keep the trailing delimiter in its list slot, so the final section
+    /// remains syntactically last even after a swap. Ambiguous inline
+    /// comments on the boundary are left for Source.
+    pub fn block(&self, s: &str, i: usize) -> Option<Span> {
+        let start = self.sections.get(i)?.heading.as_ref()?.start;
+        if !s[..start].rsplit('\n').next()?.trim().is_empty() {
+            return None;
+        }
+        let last = self.groups.iter().rfind(|g| g.section == i)?;
+        let tail = last.separator.map_or(last.span.end, |at| at + 1);
+        let after = &s[tail..self.body.end];
+        if !s[last.span.end..tail]
+            .trim_end_matches([',', ';'])
+            .trim()
+            .is_empty()
+            || !after.split(['\n', '\r']).next()?.trim().is_empty()
+        {
+            return None;
+        }
+        Some(start..last.span.end)
+    }
+    pub fn exchange_sections(&self, s: &str, i: usize, j: usize) -> Option<String> {
+        if i == j {
+            return None;
+        }
+        Some(swap(
+            s,
+            [self.block(s, i.min(j))?, self.block(s, i.max(j))?],
+        ))
     }
 
     pub fn divide(&self, s: &str, i: usize, name: &str) -> Option<String> {

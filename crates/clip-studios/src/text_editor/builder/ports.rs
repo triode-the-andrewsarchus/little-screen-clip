@@ -3,6 +3,7 @@
 use super::*;
 use canvas::{Pick, View};
 use clip_ui::vectors::svg::Geometry;
+use edit::Bundle;
 use source::{Declaration, Direction, Page, Port, Section, Width};
 
 mod edit;
@@ -20,15 +21,20 @@ enum Target {
     Section(usize),
     Parameter(usize),
     New,
+    NewParameter,
+    Bundle,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 struct Form {
     name: String,
     dir: Direction,
     width: Width,
     section: String,
     after: Option<usize>,
+    value: String,
+    link: Option<usize>,
+    bundle: Bundle,
 }
 
 impl Form {
@@ -44,9 +50,19 @@ impl Form {
             }
             Target::Section(i) => form.section = s[page.sections[i].title.clone()].into(),
             Target::Parameter(i) => {
+                form.name = page.params[i].name.clone();
                 if let Some(span) = &page.params[i].value {
-                    form.name = s[span.clone()].into();
+                    form.value = s[span.clone()].into();
                 }
+            }
+            Target::NewParameter => {
+                form.name = page.fresh("WIDTH");
+                form.value = "8".into();
+            }
+            Target::Bundle => {
+                form.name = form.bundle.prefix().into();
+                form.section = form.bundle.title().into();
+                form.width = Width::Bits(8);
             }
             Target::New => {}
         }
@@ -60,6 +76,9 @@ pub(super) struct Ports {
     current: usize,
     selected: Option<Target>,
     form: Form,
+    original: Form,
+    focus: bool,
+    reveal: bool,
     drag: Option<paper::Drag>,
     note: Option<&'static str>,
     query: String,
@@ -72,15 +91,34 @@ impl Ports {
             ..Self::default()
         })
     }
+    pub fn owns_escape(&self) -> bool {
+        self.drag.is_some()
+            || self.form != self.original
+            || !self.query.is_empty()
+            || matches!(
+                self.selected,
+                Some(Target::New | Target::NewParameter | Target::Bundle)
+            )
+    }
     pub fn cancel(&mut self) {
+        if matches!(
+            self.selected,
+            Some(Target::New | Target::NewParameter | Target::Bundle)
+        ) {
+            self.selected = None;
+            self.original = Form::default();
+        }
+        self.form = self.original.clone();
+        self.focus = false;
+        self.reveal = false;
+        self.query.clear();
         self.drag = None;
         self.note = None;
     }
     pub fn choose(&mut self, index: usize) {
         self.current = index.min(self.pages.len() - 1);
         self.selected = None;
-        self.form = Form::default();
-        self.query.clear();
+        self.original = Form::default();
         self.cancel();
     }
     pub fn selected(&self) -> Option<Pick> {
@@ -90,6 +128,8 @@ impl Ports {
             Target::Section(i) => page.ports.len() + i,
             Target::Parameter(i) => page.ports.len() + page.sections.len() + i,
             Target::New => usize::MAX,
+            Target::NewParameter => usize::MAX - 1,
+            Target::Bundle => usize::MAX - 2,
         };
         Some(Pick::from(key))
     }
@@ -100,11 +140,50 @@ impl Ports {
         &self.pages[self.current]
     }
     fn select(&mut self, s: &str, item: Option<Target>) {
-        self.cancel();
+        self.note = None;
+        self.drag = None;
+        self.focus = false;
+        self.reveal = false;
+        self.query.clear();
         self.selected = item;
         self.form = item
             .map(|v| Form::read(s, self.page(), v))
             .unwrap_or_default();
+        self.original = self.form.clone();
+    }
+    fn jump(&mut self, s: &str, target: Target) {
+        self.select(s, Some(target));
+        self.reveal = true;
+    }
+    fn create(&mut self, s: &str, target: Target) {
+        let selected = self.selected;
+        self.select(s, Some(target));
+        match (target, selected) {
+            (Target::New, Some(Target::Pin(i))) => {
+                self.form.after = Some(self.page().ports[i].group)
+            }
+            (Target::New, Some(Target::Section(k))) => {
+                self.form.after = self.page().groups.iter().rposition(|g| g.section == k)
+            }
+            (Target::NewParameter, Some(Target::Pin(i))) => {
+                let page = self.page();
+                let pin = &page.ports[i];
+                let d = &page.groups[pin.group];
+                if d.editable_width(s, page.vhdl) {
+                    let mut stem = pin.name.to_ascii_uppercase();
+                    stem.truncate(stem.len().min(80));
+                    self.form = Form {
+                        name: page.fresh(&format!("{stem}_WIDTH")),
+                        value: d.resolved(s, page, None).unwrap_or(8).to_string(),
+                        link: Some(i),
+                        ..Form::default()
+                    };
+                }
+            }
+            _ => {}
+        }
+        self.original = self.form.clone();
+        self.focus = true;
     }
     fn request(&self, view: &mut View, key: &str) {
         view.focus = Some(format!("{}:{key}", self.current));
@@ -136,6 +215,7 @@ impl Ports {
                 })
         };
         self.select(s, target);
+        self.reveal = true;
     }
     pub fn verify(&self, geometry: Option<&Geometry>) -> Result<(), String> {
         let geo = geometry.ok_or("Missing Symbolator geometry")?;
@@ -152,6 +232,16 @@ impl Ports {
 }
 
 impl Page {
+    fn fresh(&self, stem: &str) -> String {
+        if self.valid_name(stem, None) {
+            return stem.into();
+        }
+        (2..=514)
+            .map(|n| format!("{stem}_{n}"))
+            .find(|k| self.valid_name(k, None))
+            .unwrap_or_default()
+    }
+
     fn matches(&self, geo: &Geometry) -> bool {
         let mut expected = self
             .ports

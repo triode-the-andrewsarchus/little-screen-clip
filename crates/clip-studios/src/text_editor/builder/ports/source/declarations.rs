@@ -67,7 +67,11 @@ impl Document<'_> {
     }
 
     fn bind_ports(&self, page: &mut Page) -> Result<(), String> {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen: BTreeSet<_> = page
+            .params
+            .iter()
+            .map(|p| key(&p.name, page.vhdl))
+            .collect();
         for (index, decl) in page.groups.iter_mut().enumerate() {
             decl.comments = self.source[decl.span.clone()] != self.clean[decl.span.clone()];
             for span in &decl.names {
@@ -188,6 +192,7 @@ impl Page {
         let keywords = "wire tri signed unsigned reg logic in out input inout output module endmodule component package entity is library use begin end architecture signal port generic parameter always case for if or and not true false process integer std_logic std_logic_vector assign";
         !keywords.split_whitespace().any(|word| word == k)
             && !self.used.contains(&k)
+            && !self.params.iter().any(|p| key(&p.name, self.vhdl) == k)
             && !self
                 .ports
                 .iter()

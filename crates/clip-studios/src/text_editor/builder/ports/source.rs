@@ -4,6 +4,7 @@ use super::*;
 use regex::Regex;
 use std::{collections::BTreeSet, sync::Arc};
 mod declarations;
+mod parameters;
 mod width;
 pub(super) use width::Width;
 
@@ -43,6 +44,9 @@ pub(super) struct Page {
     pub name: String,
     pub title: Span,
     pub body: Span,
+    pub param_body: Option<Span>,
+    pub param_clause: Option<Span>,
+    pub port_start: usize,
     pub ports: Vec<Port>,
     pub groups: Vec<Declaration>,
     pub sections: Vec<Section>,
@@ -53,9 +57,21 @@ pub(super) struct Page {
 
 pub(super) struct Parameter {
     pub name: String,
+    pub word: Span,
     pub value: Option<Span>,
     pub line: Span,
     pub id: String,
+    pub separator: Option<usize>,
+    pub shared: bool,
+    pub positive: bool,
+    pub numeric: bool,
+    pub external: bool,
+    pub bindings: Vec<Binding>,
+}
+
+pub(super) struct Binding {
+    pub group: usize,
+    pub word: Span,
 }
 
 pub(super) struct Port {
@@ -176,21 +192,24 @@ impl<'a> Document<'a> {
         if pages.is_empty() {
             return Err("Open a Verilog module or VHDL entity or component.".into());
         }
-        self.check_uses(&mut pages);
+        self.check_uses(&mut pages)?;
         Ok(pages)
     }
 
     /// Repeated declarations on separate pages are independent. Retain a
     /// conservative lock when a name also occurs outside the pin lists.
-    fn check_uses(self, pages: &mut [Page]) {
+    fn check_uses(self, pages: &mut [Page]) -> Result<(), String> {
         let mut text = self.clean.into_bytes();
         for port in pages.iter().flat_map(|p| &p.ports) {
             text[port.span.clone()].fill(b' ');
         }
-        let text = String::from_utf8(text).expect("identifier masks are ASCII");
+        let ident = Regex::new("[a-zA-Z_][a-zA-Z_0-9]*").unwrap();
+        for page in pages.iter_mut() {
+            page.bind_parameters(&ident, &mut text)?;
+        }
+        let text = String::from_utf8(text).map_err(|_| "Invalid HDL declaration spans.")?;
         let names: Arc<BTreeSet<_>> = Arc::new(
-            Regex::new("[a-zA-Z_][a-zA-Z_0-9]*")
-                .unwrap()
+            ident
                 .find_iter(&text)
                 .map(|w| key(w.as_str(), self.vhdl))
                 .collect(),
@@ -199,8 +218,12 @@ impl<'a> Document<'a> {
             for port in &mut page.ports {
                 port.referenced = names.contains(&key(&port.name, self.vhdl));
             }
+            for param in &mut page.params {
+                param.external = names.contains(&key(&param.name, self.vhdl));
+            }
             page.used = Arc::clone(&names);
         }
+        Ok(())
     }
 
     fn page(&self, span: Span, title: Span, number: usize) -> Result<Page, String> {
@@ -221,6 +244,9 @@ impl<'a> Document<'a> {
             name: self.source[title.clone()].into(),
             title,
             body: 0..0,
+            param_body: None,
+            param_clause: None,
+            port_start: 0,
             ports: vec![],
             params: vec![],
             groups: vec![],
@@ -231,7 +257,14 @@ impl<'a> Document<'a> {
         if let Some(open) = params {
             let range = self.between(open, span.end)?;
             cursor = range.end + 1;
-            self.parameters(range, &mut page);
+            let suffix = &self.clean[cursor..span.end];
+            if self.vhdl && suffix.trim_start().starts_with(';') {
+                cursor = span.end - suffix.trim_start().len() + 1;
+            }
+            let start = trimmed(&self.clean, span.start..open).start;
+            page.param_clause = Some(start..cursor);
+            page.param_body = Some(range.clone());
+            self.parameters(range, &mut page)?;
         }
         let content = &self.clean[cursor..span.end];
         let open = if self.vhdl {
@@ -244,6 +277,7 @@ impl<'a> Document<'a> {
             self.clean[at..].starts_with('(').then_some(at)
         }
         .ok_or("Use an interface with an inline port list.")?;
+        page.port_start = trimmed(&self.clean, cursor..open).start;
         page.body = self.between(open, span.end)?;
         Ok(page)
     }
@@ -257,34 +291,6 @@ impl<'a> Document<'a> {
             }
         }
         Err("Check the closing parenthesis of this interface.".into())
-    }
-    fn parameters(&self, span: Span, page: &mut Page) {
-        let assign = if self.vhdl { ":=" } else { "=" };
-        let separator = if self.vhdl { ';' } else { ',' };
-        let ident = Regex::new("[A-Za-z_][A-Za-z0-9_]*").unwrap();
-        for (line, _) in self.items(span, separator) {
-            let raw = &self.clean[line.clone()];
-            let part = raw.split_once(assign);
-            let before = part.map_or(raw, |(key, _)| key);
-            let mut names = ident.find_iter(before);
-            let name = if self.vhdl {
-                names.next()
-            } else {
-                names.last()
-            };
-            let Some(name) = name else {
-                continue;
-            };
-            let value =
-                part.map(|(_, value)| trimmed(&self.clean, line.end - value.len()..line.end));
-            let id = marker(&page.prefix, "generic", Direction::Input, name.as_str());
-            page.params.push(Parameter {
-                name: name.as_str().into(),
-                line,
-                value,
-                id,
-            });
-        }
     }
     fn items(&self, span: Span, separator: char) -> Vec<(Span, Option<usize>)> {
         let mut items = vec![];

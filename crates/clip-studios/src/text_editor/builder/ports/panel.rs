@@ -1,164 +1,126 @@
 use super::*;
 use crate::text_editor::FILLS;
-use clip_ui::icons::Icon;
+use clip_ui::{buttons::selection_button, icons::Icon};
 use drawing::Inspector;
+use egui::{Key, Modifiers};
+mod outline;
+mod parameters;
 mod pins;
 
-fn section_name<'a>(section: &Section, s: &'a str) -> &'a str {
-    let name = &s[section.title.clone()];
-    if !name.is_empty() {
-        name
-    } else if section.heading.is_some() {
-        &s[section.class.clone()]
-    } else {
-        "Ports"
+type Draft = Option<(String, String)>;
+
+impl Section {
+    pub(super) fn label<'a>(&self, s: &'a str) -> &'a str {
+        let title = &s[self.title.clone()];
+        if !title.is_empty() {
+            title
+        } else if self.heading.is_some() {
+            &s[self.class.clone()]
+        } else {
+            "Ports"
+        }
+    }
+}
+
+impl Page {
+    fn parameter_label(&self) -> &'static str {
+        if self.vhdl { "Generic" } else { "Parameter" }
     }
 }
 
 impl Ports {
-    pub(super) fn toolbar(&mut self, ui: &mut Ui, view: &mut View, p: &AppPalette, s: &str) {
-        ui.add_space(6.);
-        ui.horizontal_wrapped(|ui| {
-            let page = self.page();
+    fn chooser(&mut self, ui: &mut Ui, view: &mut View, width: f32) {
+        let page = self.page();
+        if width >= 550. {
             ui.weak(if page.vhdl { "VHDL" } else { "Verilog" });
-            if self.pages.len() == 1 {
-                ui.strong(short(&page.name, 24));
-            } else {
-                let mut choice = self.current;
-                egui::ComboBox::from_id_salt("hdl_interface")
-                    .selected_text(short(&page.name, 24))
-                    .show_ui(ui, |ui| {
-                        for (i, part) in self.pages.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut choice,
-                                i,
-                                format!("{}   {}", i + 1, part.name),
-                            );
-                        }
-                    });
-                if choice != self.current {
-                    self.choose(choice);
-                    view.reset();
-                }
-            }
-            ui.separator();
-            if ui
-                .add(
-                    ButtonRole::Primary
-                        .button_with_icon(Some(Icon::Plus), "Port", p)
-                        .compact(),
-                )
-                .clicked()
-            {
-                let after = match self.selected {
-                    Some(Target::Pin(i)) => Some(self.page().ports[i].group),
-                    Some(Target::Section(k)) => {
-                        self.page().groups.iter().rposition(|g| g.section == k)
+        }
+        let name = short(&page.name, if width >= 670. { 19 } else { 12 });
+        if self.pages.len() > 1 {
+            let mut choice = self.current;
+            egui::ComboBox::from_id_salt("hdl_interface")
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (i, part) in self.pages.iter().enumerate() {
+                        ui.selectable_value(&mut choice, i, format!("{}   {}", i + 1, part.name));
                     }
-                    _ => None,
-                };
-                self.select(s, Some(Target::New));
-                self.form.after = after;
+                });
+            if choice != self.current {
+                self.choose(choice);
+                view.reset();
             }
-            if ui
-                .selectable_label(self.selected.is_none(), "Outline")
-                .clicked()
-            {
-                self.select(s, None);
-            }
-            ui.separator();
-            view.controls(ui, p);
-        });
+        } else if width >= 496. {
+            ui.strong(name).on_hover_text(&page.name);
+        }
     }
 
-    fn outline(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) {
-        let s = panel.source;
-        let page = &self.pages[self.current];
+    pub(super) fn toolbar(&mut self, ui: &mut Ui, view: &mut View, p: &AppPalette, s: &str) {
+        let width = ui.available_width();
+        let mut find =
+            ui.is_enabled() && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F));
+        ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(units(page.ports.len(), "port"));
-            ui.weak(units(page.params.len(), "parameter"));
-            panel.line(ui, page.title.clone());
-        });
-        if page.ports.len() > 10 {
-            field(ui, &mut self.query, "Find a pin", 185.);
-        }
-        let query = self.query.to_ascii_lowercase();
-        let mut pick = None;
-        if !page.params.is_empty() {
-            ui.separator();
-            ui.strong(if page.vhdl { "Generics" } else { "Parameters" });
-            for (i, param) in page.params.iter().enumerate() {
-                let value = param.value.as_ref().map_or("", |r| &s[r.clone()]);
-                if ui
-                    .selectable_label(false, format!("{}    {}", param.name, short(value, 14)))
-                    .clicked()
-                {
-                    pick = Some(Target::Parameter(i));
-                }
+            if width < 670. {
+                ui.spacing_mut().item_spacing.x = 4.
             }
-        }
-        let mut previous = None;
-        for (i, pin) in page.ports.iter().enumerate() {
-            if !pin.name.to_ascii_lowercase().contains(&query) {
-                continue;
-            }
-            let d = &page.groups[pin.group];
-            if previous != Some(d.section) {
-                let section = &page.sections[d.section];
+            self.chooser(ui, view, width);
+            if width >= 550. {
                 ui.separator();
-                let label = egui::RichText::new(section_name(section, s)).strong();
-                if section.heading.is_none() {
-                    ui.label(label);
-                } else if ui.selectable_label(false, label).clicked() {
-                    pick = Some(Target::Section(d.section));
-                }
-                previous = Some(d.section);
             }
-            let width = d.width(s, page.vhdl);
-            let suffix = match width {
-                Width::Bits(1) => String::new(),
-                Width::Bits(n) => format!("[{n}]"),
-                Width::Parameter(ref n) => format!("[{n}]"),
-                _ => "…".into(),
-            };
-            let dir = match d.dir {
-                Direction::Input => "IN",
-                Direction::Output => "OUT",
-                Direction::Io => "I/O",
-            };
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    [40., 24.],
-                    egui::Label::new(egui::RichText::new(dir).small().weak()),
-                );
-                if ui
-                    .selectable_label(false, short(&pin.name, 22))
-                    .on_hover_text(&s[d.span.clone()])
-                    .clicked()
-                {
-                    pick = Some(Target::Pin(i));
+            let param = self.page().parameter_label();
+            for (target, name, hint) in [
+                (
+                    Target::New,
+                    "Port",
+                    "Insert a pin after the selection · Insert",
+                ),
+                (Target::Bundle, "Bundle", "Add a group of related signals"),
+                (
+                    Target::NewParameter,
+                    param,
+                    "Define a width and optionally link a pin",
+                ),
+            ] {
+                let icon = (width >= 620.).then_some(Icon::Plus);
+                let label = if width < 580. && name == "Parameter" {
+                    "Param"
+                } else {
+                    name
+                };
+                let button = selection_button(icon, label, self.selected == Some(target), p);
+                if ui.add(button).on_hover_text(hint).clicked() {
+                    self.create(s, target);
                 }
-                ui.weak(suffix);
-            });
-        }
-        if let Some(target) = pick {
-            self.select(s, Some(target));
+            }
+            let label = if width >= 590. { "Outline" } else { "" };
+            let outline = selection_button(Some(Icon::Search), label, self.selected.is_none(), p);
+            find |= ui
+                .add(outline)
+                .on_hover_text("Outline and search · Ctrl+F")
+                .clicked();
+            if width >= 620. {
+                ui.separator();
+            }
+            view.controls(ui, p);
+        });
+        if find {
+            self.select(s, None);
+            self.focus = true;
         }
     }
 
     pub fn properties(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
-        let Some(target) = self.selected else {
-            self.outline(ui, panel);
-            ui.separator();
-            ui.weak("Symbolator reads declarations. Check the HDL implementation separately.");
-            return None;
-        };
         let page = &self.pages[self.current];
-        let draft = match target {
-            Target::Pin(i) => self.form.pin(ui, panel, page, i),
-            Target::New => self.form.new_port(ui, panel, page),
-            Target::Parameter(i) => self.form.parameter(ui, panel, &page.params[i]),
-            Target::Section(i) => self.form.section(ui, panel, page, i),
+        let draft = match self.selected {
+            None => {
+                self.outline(ui, panel);
+                None
+            }
+            Some(Target::Pin(i)) => self.pin(ui, panel, i),
+            Some(Target::New) => self.form.new_port(ui, panel, page, &mut self.focus),
+            Some(Target::NewParameter) => self.new_parameter(ui, panel),
+            Some(Target::Bundle) => self.form.bundle_panel(ui, panel, page, &mut self.focus),
+            Some(Target::Parameter(i)) => self.parameter(ui, panel, i),
+            Some(Target::Section(i)) => self.form.section(ui, panel, page, i, &mut self.focus),
         };
         let (text, key) = draft?;
         self.request(panel.view, &key);
@@ -167,41 +129,15 @@ impl Ports {
     }
 }
 
-type Draft = Option<(String, String)>;
-
 impl Form {
-    fn parameter(
+    fn section(
         &mut self,
         ui: &mut Ui,
         panel: &mut Inspector<'_>,
-        param: &source::Parameter,
+        page: &Page,
+        i: usize,
+        focus: &mut bool,
     ) -> Draft {
-        let s = panel.source;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(&param.name);
-            panel.line(ui, param.line.clone());
-        });
-        ui.label("Default value");
-        let Some(r) = param
-            .value
-            .as_ref()
-            .filter(|r| s[(*r).clone()].parse::<u32>().is_ok())
-        else {
-            ui.weak("Edit this expression in Source.");
-            return None;
-        };
-        field(ui, &mut self.name, "Decimal number", 136.);
-        let value = self.name.trim();
-        let valid = value.parse::<u32>().is_ok()
-            && value != &s[r.clone()]
-            && value.bytes().all(|c| c.is_ascii_digit());
-        let apply = action(ui, panel.palette, "Apply default", valid);
-        ui.separator();
-        ui.weak("Symbolator keeps bus expressions symbolic. Check any width constraints in your HDL tools.");
-        apply.then(|| (replace(s, r.clone(), value), param.name.clone()))
-    }
-
-    fn section(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>, page: &Page, i: usize) -> Draft {
         let s = panel.source;
         let section = &page.sections[i];
         ui.horizontal_wrapped(|ui| {
@@ -210,20 +146,16 @@ impl Form {
                 panel.line(ui, span);
             }
         });
-        let Some(_) = section.heading else {
+        if section.heading.is_none() {
             ui.label("Select the first port of a new section and enter its heading.");
             return None;
-        };
+        }
         let key = format!("#{i}");
         let mut next = None;
         ui.horizontal_wrapped(|ui| {
-            field(ui, &mut self.section, "Heading", 174.);
-            if action(
-                ui,
-                panel.palette,
-                "Rename",
-                plain(&self.section) && self.section.trim() != &s[section.title.clone()],
-            ) {
+            let enter = text_field(ui, &mut self.section, "Heading", focus, 174., 96);
+            let valid = plain(&self.section) && self.section.trim() != &s[section.title.clone()];
+            if action(ui, panel.palette, "Rename", valid) || enter && valid {
                 next = section.rename(s, &self.section);
             }
         });
@@ -231,18 +163,44 @@ impl Form {
         if let Some(color) = drawing::paint_picker(ui, "Fill", &s[section.class.clone()], FILLS) {
             next = Some(replace(s, section.class.clone(), &color));
         }
-        ui.weak("Adding a port here places it at the end of the section.");
         ui.separator();
-        if ui
-            .add(
-                ButtonRole::Secondary
-                    .button("Remove heading", panel.palette)
-                    .compact(),
-            )
-            .on_hover_text("Keep the pins and merge into the preceding section")
-            .clicked()
-        {
-            return Some((section.merge(s)?, String::new()));
+        let mut exchange = None;
+        ui.horizontal_wrapped(|ui| {
+            for (icon, other, hint) in [
+                (
+                    Icon::ArrowUp,
+                    i.checked_sub(1),
+                    "Swap with preceding section",
+                ),
+                (Icon::ArrowDown, Some(i + 1), "Swap with next section"),
+            ] {
+                let movable =
+                    other.is_some_and(|j| page.block(s, j).is_some()) && page.block(s, i).is_some();
+                let button = ButtonRole::Secondary
+                    .button_with_icon(Some(icon), "", panel.palette)
+                    .compact();
+                if ui
+                    .add_enabled(movable, button)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    exchange = other;
+                }
+            }
+            let button = ButtonRole::Secondary
+                .button("Remove heading", panel.palette)
+                .compact();
+            if ui
+                .add(button)
+                .on_hover_text("Keep these pins and merge into the preceding section")
+                .clicked()
+            {
+                next = section.merge(s);
+            }
+        });
+        ui.weak("Drag this heading onto another to swap whole sections. New ports go at the end of the selected section.");
+        if let Some(j) = exchange {
+            return Some((page.exchange_sections(s, i, j)?, format!("#{j}")));
         }
         next.map(|s| (s, key))
     }
