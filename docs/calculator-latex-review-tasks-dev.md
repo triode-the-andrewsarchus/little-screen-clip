@@ -114,7 +114,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 32 — Prevent `egui_plot` viewport bounds leaking across `"Clear tape"`**
   - [crates/clip-workbench/src/tools/calculator/plot.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot.rs) and [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Include a monotonic plot/tape generation in `Plot::new(...)` so cleared plot IDs do not inherit stale `PlotMemory` bounds.
 
-- [ ] **Task 33 — Fix Sage worker symbolic `min`/`max`, `list` matrix methods, general `piecewise`, and `limit(` warnings**
+- [x] **Task 33 — Fix Sage worker symbolic `min`/`max`, `list` matrix methods, general `piecewise`, and `limit(` warnings**
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Use symbolic-safe `min`/`max` (e.g. `sa.min_symbolic`/`sa.max_symbolic` when arguments are symbolic), coerce Python `list`s via `to_matrix` before calling matrix `METHODS`, support general piecewise conditions and error/warn when concrete `eval_piecewise` has no matching branch, and flag `"limit("` / `"+Infinity"` / `"-Infinity"` in `warning`.
 
 - [ ] **Task 34 — Fix `check::simpson` removable endpoint holes, odd real roots, and derivative slope check**

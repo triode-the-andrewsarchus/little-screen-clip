@@ -23,8 +23,24 @@ for name in ("sin cos tan sinh cosh tanh arcsin arccos arctan sqrt exp log floor
              "erf gamma mod").split():
     if hasattr(sa, name):
         OPS[name] = getattr(sa, name)
-OPS.update({"min": min, "max": max, "len": len})
-METHODS = {"det", "transpose", "inverse", "rref", "rank", "eigenvalues", "trace", "simplify_full"}
+def _safe_extremum(sym_name, py_fn, xs):
+    args = xs[0] if len(xs) == 1 and isinstance(xs[0], (list, tuple)) else xs
+    if any(hasattr(a, "variables") and a.variables() for a in args) and hasattr(sa, sym_name):
+        return getattr(sa, sym_name)(*args)
+    return py_fn(args)
+
+
+def safe_min(*xs):
+    return _safe_extremum("min_symbolic", min, xs)
+
+
+def safe_max(*xs):
+    return _safe_extremum("max_symbolic", max, xs)
+
+
+OPS.update({"min": safe_min, "max": safe_max, "len": len})
+MATRIX_METHODS = {"det", "transpose", "inverse", "rref", "rank", "eigenvalues", "trace"}
+METHODS = MATRIX_METHODS | {"simplify_full"}
 CONSTANTS = {
     "pi": sa.pi, "e": sa.e, "oo": sa.oo, "infinity": sa.oo, "i": sa.I, "I": sa.I,
     "true": True, "false": False,
@@ -134,6 +150,43 @@ def pick_safe_loop_var(body_tree, raw_var):
     return "loopK0"
 
 
+def _bound_realset(rel_op, bound):
+    if rel_op == "<":
+        return sa.RealSet.open(-sa.oo, bound)
+    if rel_op == "<=":
+        return sa.RealSet.open_closed(-sa.oo, bound)
+    if rel_op == ">":
+        return sa.RealSet.open(bound, sa.oo)
+    if rel_op == ">=":
+        return sa.RealSet.closed_open(bound, sa.oo)
+    if rel_op == "==":
+        return sa.RealSet.point(bound)
+    return sa.RealSet.open(-sa.oo, bound).union(sa.RealSet.open(bound, sa.oo))
+
+
+def _relational_to_realset(rel, var_sym):
+    if not hasattr(rel, "operator"):
+        raise ValueError("Irreducible piecewise condition")
+    op_map = {
+        operator.lt: "<",
+        operator.le: "<=",
+        operator.gt: ">",
+        operator.ge: ">=",
+        operator.eq: "==",
+        operator.ne: "!=",
+    }
+    rel_op = op_map.get(rel.operator())
+    if rel_op is None:
+        raise ValueError(f"Unsupported piecewise relation {rel.operator()}")
+    flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+    lhs, rhs = rel.lhs(), rel.rhs()
+    if lhs == var_sym and (not hasattr(rhs, "variables") or var_sym not in rhs.variables()):
+        return _bound_realset(rel_op, rhs)
+    if rhs == var_sym and (not hasattr(lhs, "variables") or var_sym not in lhs.variables()):
+        return _bound_realset(flipped[rel_op], lhs)
+    raise ValueError("Irreducible piecewise condition")
+
+
 def cond_to_realset(tree, var_name):
     op, children = tree
     if op == "true" and not children:
@@ -150,24 +203,24 @@ def cond_to_realset(tree, var_name):
         lhs, rhs = children
         flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
         if lhs == [var_name, []]:
-            bound = evaluate(rhs)
-            rel_op = op
-        elif rhs == [var_name, []]:
-            bound = evaluate(lhs)
-            rel_op = flipped[op]
-        else:
-            raise ValueError("Piecewise condition must isolate the variable")
-        if rel_op == "<":
-            return sa.RealSet.open(-sa.oo, bound)
-        if rel_op == "<=":
-            return sa.RealSet.open_closed(-sa.oo, bound)
-        if rel_op == ">":
-            return sa.RealSet.open(bound, sa.oo)
-        if rel_op == ">=":
-            return sa.RealSet.closed_open(bound, sa.oo)
-        if rel_op == "==":
-            return sa.RealSet.point(bound)
-        return sa.RealSet.open(-sa.oo, bound).union(sa.RealSet.open(bound, sa.oo))
+            return _bound_realset(op, evaluate(rhs))
+        if rhs == [var_name, []]:
+            return _bound_realset(flipped[op], evaluate(lhs))
+        var_sym = sa.SR.var(var_name)
+        rel = OPS[op](evaluate(lhs), evaluate(rhs))
+        solved = sa.solve(rel, var_sym)
+        if not isinstance(solved, (list, tuple)):
+            raise ValueError("Irreducible piecewise condition")
+        acc = sa.RealSet()
+        for clause in solved:
+            items = clause if isinstance(clause, (list, tuple)) else [clause]
+            if not items:
+                continue
+            part = _relational_to_realset(items[0], var_sym)
+            for item in items[1:]:
+                part = part.intersection(_relational_to_realset(item, var_sym))
+            acc = acc.union(part)
+        return acc
     raise ValueError(f"Unsupported piecewise condition {op}")
 
 
@@ -187,7 +240,7 @@ def eval_piecewise(branches):
                 return evaluate(val_tree)
             if bool(evaluate(cond_tree)):
                 return evaluate(val_tree)
-        return None
+        raise ValueError("No piecewise branch matched")
     if len(free_vars) != 1:
         raise ValueError("Symbolic piecewise supports a single condition variable")
     var_name = next(iter(free_vars))
@@ -364,7 +417,8 @@ def evaluate(tree, quantity=False):
     if op == "tensor_product":
         return eval_tensor_product(args)
     if op in METHODS and len(args) == 1:
-        return getattr(args[0], op)()
+        target = to_matrix(args[0]) if op in MATRIX_METHODS and isinstance(args[0], (list, tuple)) else args[0]
+        return getattr(target, op)()
     if op in ("integrate", "integral", "nintegrate") and isinstance(args[-1], list):
         args = [args[0], *args[-1]]
     if op == "nintegrate":
@@ -466,7 +520,7 @@ def answer(request):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
-    if plain in ("ind", "und", "NaN", "Infinity", "unsigned_infinity") or "integrate(" in plain:
+    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain:
         warning = "No conclusive result"
     decimal = approximate(result, request["expr"]) if value is None and not warning else None
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
