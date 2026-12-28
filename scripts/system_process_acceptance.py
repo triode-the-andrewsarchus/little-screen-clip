@@ -36,7 +36,7 @@ def exercise(session, root):
     session.observe('03-terminal-inspector', ['Possible terminal', 'relationships', 'foreground group', 'Candidate only', 'leader'])
     session.observe('04-process-relationships', ['observed open', 'descriptor'])
     x, y = session.word('04-process-relationships', 'python3', last=True)
-    session.click(x, y)
+    session.click(x + 10, y)
     session.observe('05-process-inspector', ['Resident memory', 'Virtual size', 'Threads', 'Parent process',
                                             'CPU usage', 'Open descriptors', 'Process family'])
     session.filter_inspector('Process')

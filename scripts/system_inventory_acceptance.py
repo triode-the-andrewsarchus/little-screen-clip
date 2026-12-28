@@ -54,7 +54,11 @@ def exercise(session, root):
         for caption in ["Modules shown", "Reported size", "Largest module"]:
             if caption.lower() not in " ".join(modules.lower().split()):
                 raise RuntimeError(f"Missing module summary: {caption}")
-        x, y = session.word("09-modules", "Most", tree=True, minimum_y=246)
+        # Reference counts and the order of the rows can change between frames.
+        # Keep the same observation for sorting, expansion and both links.
+        session.click(*session.word("09-modules", "Pause"))
+        session.observe("09-static", ["Resume", "Modules shown", "Most references"])
+        x, y = session.word("09-static", "Most", tree=True, minimum_y=246)
         session.click(x + 4, y)
         session.observe("09a-references", ["Order", "Largest", "refs", "Live"])
         users = session.word("09a-references", "Users", required=False, minimum_y=350)

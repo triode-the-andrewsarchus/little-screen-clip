@@ -234,39 +234,52 @@ impl Inspector {
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let age = Duration::from_millis(super::model::now_ms().saturating_sub(doc.observed_ms));
         let time = details::local_time(doc.observed_ms);
+        let status = doc
+            .observation_status(age, Duration::from_secs(2))
+            .or_else(|| doc.has_retained_values().then_some("Includes last values"));
+        let color = if self.view.paused || status.is_some() {
+            colors.warning
+        } else {
+            colors.text_secondary
+        };
+        let label = match (self.view.paused, status) {
+            (true, Some("Last observation") | None) => "Paused".into(),
+            (true, Some(warning)) => format!("Paused · {warning}"),
+            (false, warning) => warning.unwrap_or("Read-only").to_owned(),
+        };
+        let stamp = format!("{label} · {time} · {}s ago", age.as_secs());
+        // Keep the row height and the namespace button steady as the reading
+        // ages. Otherwise a transient warning can move the target of a click.
+        let width = ui.available_width();
+        let inline = width > 720.;
+        let path_width = if inline { width - 510. } else { width };
+        let status_width = if inline {
+            510. - ui.spacing().item_spacing.x
+        } else {
+            width
+        };
         ui.horizontal_wrapped(|ui| {
-            let path = super::super::display_path(&doc.path);
-            if let Some(exact) = doc.path.to_str() {
-                details::copy(ui, exact, "Copy path", palette);
-            }
-            let space = ui.available_width();
-            let width = if space > 720.0 {
-                space - 555.0
-            } else {
-                (space - ui.spacing().item_spacing.x).max(1.0)
-            };
+            ui.allocate_ui(egui::vec2(path_width, 22.), |ui| {
+                ui.set_width(path_width);
+                ui.horizontal(|ui| {
+                    if let Some(exact) = doc.path.to_str() {
+                        details::copy(ui, exact, "Copy path", palette);
+                    }
+                    details::path_label(ui, &super::super::display_path(&doc.path), false);
+                });
+            });
             ui.allocate_ui_with_layout(
-                egui::vec2(width, 22.0),
-                egui::Layout::top_down(egui::Align::Min),
+                egui::vec2(status_width, 22.),
+                egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    ui.set_width(width);
-                    details::path_label(ui, &path, false);
+                    clip_ui::buttons::toggle(ui, &mut self.view.namespace, "Namespace view")
+                        .on_hover_text("Mount, process, network and cgroup namespace IDs");
+                    ui.add(egui::Label::new(egui::RichText::new(&stamp).color(color)).truncate())
+                        .on_hover_text(format!(
+                            "{stamp}\nObservation time on this computer. Inspection is read-only."
+                        ));
                 },
             );
-            if self.view.paused {
-                ui.colored_label(colors.warning, "Paused");
-            }
-            if let Some(status) = doc.observation_status(age, Duration::from_secs(2)) {
-                ui.colored_label(colors.warning, status);
-            } else if doc.has_retained_values() {
-                ui.colored_label(colors.warning, "Includes last values");
-            }
-            ui.colored_label(
-                colors.text_secondary,
-                format!("Read-only · {time} · {}s ago", age.as_secs()),
-            );
-            clip_ui::buttons::toggle(ui, &mut self.view.namespace, "Namespace view")
-                .on_hover_text("Mount, process, network and cgroup namespace IDs");
         });
         if self.view.namespace {
             ui.label(format!(
@@ -662,6 +675,27 @@ mod tests {
                 move |ui, (viewer, close)| viewer.ui(ui, close, &palette),
                 (inspector, false),
             )
+    }
+
+    #[test]
+    fn an_aging_reading_does_not_shift_the_controls_beneath_the_header() {
+        for width in [360., 430., 720., 810., 1120.] {
+            let mut doc = super::super::retained_provenance_fixture();
+            doc.observed_ms = super::super::model::now_ms();
+            let mut harness = inspector_ui(Inspector::new(doc), width, WorkbenchAppearance::Light);
+            harness.run();
+            let button = harness.get_by_label("Namespace view").rect();
+            assert!(
+                button.right() <= width,
+                "Namespace button at {width}: {button:?}"
+            );
+            let fields = harness.get_by_label("Overview").rect();
+            harness.state_mut().0.document.observed_ms -= 60_000;
+            harness.run();
+            harness.get_by_label_contains("Last observation");
+            assert_eq!(harness.get_by_label("Namespace view").rect(), button);
+            assert_eq!(harness.get_by_label("Overview").rect(), fields);
+        }
     }
 
     #[test]
