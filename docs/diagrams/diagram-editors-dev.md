@@ -15,6 +15,13 @@ Named Pikchr shapes need a connection statement. The clipboard detector
 checks for a named Ditaa fill token inside a closed frame before testing
 for a plain SvgBob drawing. Both rules leave ambiguous text alone.
 
+Quick Palette offers a format choice for unrecognized text or Markdown
+that passes the same snippet limits. The discovery worker excludes file
+paths. The popup belongs to the current card and lists the editor formats
+in the starter catalog. A selection travels through the normal text load job
+and creates an unsaved session with the chosen extension. Bare HDL remains
+code unless the user chooses Symbolator.
+
 The load worker checks the actual preview with `Format::from_source_path`
 before promoting it to a modal text session. This distinguishes Mermaid
 from Markdown in `.mmd` files and leaves ordinary JSON in the text viewer.

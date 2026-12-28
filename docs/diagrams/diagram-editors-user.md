@@ -11,6 +11,13 @@ named for the format, such as **Edit Mermaid** or **Edit Excalidraw**.
 The action may still say **View Text / Code** when the beginning of a file
 is ambiguous. Workbench checks the contents again on open.
 
+If a clipboard snippet has no named editor, choose **Diagram…** next to
+the text or Markdown action. Search for a format or extension. Try **D2**
+for `a -> b`, or type **VHDL** or **Verilog** to open the port editor in
+Symbolator. Click a result or use the arrow keys and Enter. Escape closes
+the list. This choice applies only to the selected snippet. The list is
+available for plain text and Markdown up to 256 KiB.
+
 For a snippet, **Save** asks where to put the new file. For a file path,
 **Save** updates that file. **Escape** offers to save or discard a changed
 draft. Choose **Keep editing** to go back without losing your changes.

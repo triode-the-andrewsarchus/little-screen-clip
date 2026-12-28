@@ -44,7 +44,8 @@ impl WorkbenchApp {
         markdown: bool,
     ) {
         let item = self.state.get(slot);
-        let diagram = item.and_then(|item| self.palette_item(item)?.diagram);
+        let discovered = item.and_then(|item| self.palette_item(item));
+        let diagram = discovered.and_then(|item| item.diagram);
         let (label, icon, hint) = if let Some(format) = diagram {
             (
                 format!("Edit {}", format.name()),
@@ -76,7 +77,25 @@ impl WorkbenchApp {
             if let Some(path) = path {
                 self.start_text_file_load(path);
             } else if let Some(text) = item.and_then(ClipItem::to_clipboard_text) {
-                self.start_text_preview_load(text, None);
+                self.start_text_preview_load(text, None, None);
+            }
+        } else if let Some(item) = item
+            && discovered.is_some_and(|d| d.choose_diagram)
+        {
+            let button = contextual_palette_action_button(
+                Some(Icon::NodeTree),
+                "Diagram…",
+                &self.ui_palette,
+            );
+            let response = ui
+                .push_id(item.id, |ui| ui.add_enabled(ready, button))
+                .inner
+                .on_hover_text("Choose a diagram format for this clipboard text");
+            if ready
+                && let Some(format) = clip_studios::text_editor::diagram_format_popup(&response)
+                && let Some(text) = item.to_clipboard_text()
+            {
+                self.start_text_preview_load(text, None, Some(format));
             }
         }
     }
@@ -727,15 +746,14 @@ impl WorkbenchApp {
 mod tests {
     use super::*;
 
-    #[test]
-    fn palette_action_opens_the_editor_for_the_current_snippet() {
-        use crate::workbench_layout_tests::{
-            ready_palette_actions, test_workbench_app, wait_for_text_load,
-        };
-        use egui_kittest::{Harness, kittest::Queryable};
+    use crate::workbench_layout_tests::{
+        ready_palette_actions, test_workbench_app, wait_for_text_load,
+    };
+    use egui_kittest::{Harness, kittest::Queryable};
 
-        let mut harness = Harness::builder()
-            .with_size([480.0, 100.0])
+    fn preview_buttons() -> Harness<'static, WorkbenchApp> {
+        Harness::builder()
+            .with_size([520.0, 430.0])
             .with_context_setup(crate::ui_ext::configure_workbench_style)
             .build_ui_state(
                 |ui, app| {
@@ -744,7 +762,21 @@ mod tests {
                     }
                 },
                 test_workbench_app(None, VecDeque::new()),
-            );
+            )
+    }
+
+    fn show_snippet(harness: &mut Harness<'_, WorkbenchApp>, source: &str) {
+        let app = harness.state_mut();
+        *Arc::make_mut(&mut app.state)
+            .get_mut(SlotId::LeftHand)
+            .unwrap() = Some(ClipItem::from_text(source));
+        ready_palette_actions(app);
+        harness.run();
+    }
+
+    #[test]
+    fn palette_action_opens_the_editor_for_the_current_snippet() {
+        let mut harness = preview_buttons();
         // Diagrams beyond the path and inline table budgets still get an editor.
         let chart = format!(
             "flowchart LR\nA --> B\n%% {}",
@@ -757,12 +789,13 @@ mod tests {
             ("ordinary text", "View Text / Code", false),
             ("# Notes\n\n- Keep this item", "Preview Markdown", false),
         ] {
-            let app = harness.state_mut();
-            *Arc::make_mut(&mut app.state)
-                .get_mut(SlotId::LeftHand)
-                .unwrap() = Some(ClipItem::from_text(source));
-            ready_palette_actions(app);
-            harness.run();
+            show_snippet(&mut harness, source);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(egui::Role::Button, "Diagram…")
+                    .is_some(),
+                !diagram
+            );
             harness
                 .get_by_role_and_label(egui::Role::Button, label)
                 .click();
@@ -788,6 +821,60 @@ mod tests {
             }
             app.replace_viewer(None);
         }
+    }
+
+    #[test]
+    fn palette_format_picker_preserves_code_by_default_and_opens_the_requested_draft() {
+        let mut harness = preview_buttons();
+        let hdl = include_str!("../../../../docs/examples/diagrams/entity.symbolator.vhdl");
+        for (source, query, down, name) in [
+            (hdl, "VHDL", false, "clipboard.symbolator"),
+            ("a -> b", ".d2", false, "clipboard.d2"),
+            ("{ }", "vega", true, "clipboard.vegalite"),
+        ] {
+            show_snippet(&mut harness, source);
+            harness.get_by_role_and_label(egui::Role::Button, "View Text / Code");
+            harness
+                .get_by_role_and_label(egui::Role::Button, "Diagram…")
+                .click();
+            harness.run();
+            harness
+                .input_mut()
+                .events
+                .push(egui::Event::Text(query.into()));
+            harness.run();
+            if down {
+                harness.key_press(egui::Key::ArrowDown);
+                harness.run();
+            }
+            harness.key_press(egui::Key::Enter);
+            harness.run();
+            let app = harness.state_mut();
+            wait_for_text_load(app);
+            let Some(ViewerSession::Shared(Studio::Text(session))) = &app.viewer else {
+                panic!("missing viewer for {query}");
+            };
+            assert_eq!(session.preview.content.as_str(), source);
+            assert_eq!(session.path(), std::path::Path::new(name));
+            assert!(session.file_source().is_none());
+            app.replace_viewer(None);
+        }
+    }
+
+    #[test]
+    fn palette_format_picker_closes_when_the_selected_clipboard_item_changes() {
+        let mut harness = preview_buttons();
+        show_snippet(&mut harness, "a -> b");
+        harness
+            .get_by_role_and_label(egui::Role::Button, "Diagram…")
+            .click();
+        harness.run();
+        harness.get_by_label("Open as diagram");
+        show_snippet(&mut harness, "b -> c");
+        assert!(harness.query_by_label("Open as diagram").is_none());
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().text_load_job.is_none());
     }
 
     #[test]

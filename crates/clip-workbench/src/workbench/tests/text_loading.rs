@@ -377,7 +377,11 @@ fn clipboard_diagrams_open_the_shared_source_editor_and_plain_text_keeps_its_vie
         assert_eq!(session.preview.content.as_str(), source);
     }
     let mut app = test_workbench_app(None, VecDeque::new());
-    app.start_shared_text_preview_load(Arc::new("ordinary text".into()), "clipboard".into());
+    app.start_text_preview_load(
+        Arc::new(String::from("ordinary text")),
+        Some("clipboard".into()),
+        None,
+    );
     wait_for_text_load(&mut app);
     assert!(matches!(app.viewer, Some(ViewerSession::Text(_))));
 }
@@ -478,6 +482,12 @@ fn palette_discovers_text_and_midi_files_for_the_current_selection() {
     assert_eq!(
         app.check_inspector_text_preview(),
         Some((slot, Some(markdown), true))
+    );
+
+    assert!(
+        !app.palette_item(app.state.get(slot).unwrap())
+            .unwrap()
+            .choose_diagram
     );
 
     set_path(&mut app, &midi);

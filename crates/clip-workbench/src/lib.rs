@@ -12,6 +12,7 @@
 extern crate alloc;
 use eframe::egui;
 use little_clip_core::config::WorkbenchAppearance;
+use little_clip_core::diagram::Format as DiagramFormat;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
 use little_clip_core::palette::AppPalette;
 use little_clip_core::presentation::{
@@ -557,12 +558,20 @@ enum TextPreviewLoadResult {
     UnsupportedFile,
 }
 impl TextPreviewLoadResult {
-    fn clipboard(content: Arc<String>, title: Option<String>, config: &AppConfig) -> Self {
-        if let Some(editor) = clip_studios::text_editor::TextSession::from_clipboard(
-            content.clone(),
-            title.clone(),
-            config,
-        ) {
+    fn clipboard(
+        content: Arc<String>,
+        title: Option<String>,
+        config: &AppConfig,
+        preferred: Option<DiagramFormat>,
+    ) -> Self {
+        use clip_studios::text_editor::TextSession;
+        let editor = match preferred {
+            Some(format) => {
+                TextSession::from_clipboard_as(content.clone(), title.clone(), config, format)
+            }
+            None => TextSession::from_clipboard(content.clone(), title.clone(), config),
+        };
+        if let Some(editor) = editor {
             Self::Editor(Box::new(editor))
         } else {
             Self::Preview(Box::new(TextPreviewState::from_data(
@@ -676,25 +685,16 @@ impl TextPreviewLoadJob {
         Self { ticket, receiver }
     }
 
-    fn from_text(content: String, title: Option<String>, config: AppConfig) -> Self {
+    fn from_text(
+        content: Arc<String>,
+        title: Option<String>,
+        config: AppConfig,
+        preferred: Option<DiagramFormat>,
+    ) -> Self {
         let (ticket, receiver) =
             BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 Ok(TextPreviewLoadResult::clipboard(
-                    Arc::new(content),
-                    title,
-                    &config,
-                ))
-            });
-        Self { ticket, receiver }
-    }
-
-    fn from_shared_text(content: Arc<String>, title: String, config: AppConfig) -> Self {
-        let (ticket, receiver) =
-            BackgroundJobs::global().submit(Duration::from_secs(30), move || {
-                Ok(TextPreviewLoadResult::clipboard(
-                    content,
-                    Some(title),
-                    &config,
+                    content, title, &config, preferred,
                 ))
             });
         Self { ticket, receiver }

@@ -22,6 +22,7 @@ enum Mode {
 }
 use crate::diagram_preview::GraphicalUpdate;
 mod builder;
+pub use builder::starters::diagram_format_popup;
 /// Document colors shared by the graph, process and chart tools.
 const FILLS: &[&str] = &[
     "#d0ebff", "#b2f2bb", "#ffec99", "#ffc9c9", "#e5dbff", "#dee2e6", "#ffffff",
@@ -172,7 +173,21 @@ impl TextSession {
         title: Option<String>,
         config: &little_clip_core::AppConfig,
     ) -> Option<Self> {
-        let format = little_clip_core::diagram::Format::from_snippet(&content)?;
+        let format = Format::from_snippet(&content)?;
+        Self::from_clipboard_as(content, title, config, format)
+    }
+
+    /// Open an unsaved clipboard draft in the selected diagram editor.
+    /// Manual selection uses the same size and text limits as detection.
+    pub fn from_clipboard_as(
+        content: std::sync::Arc<String>,
+        title: Option<String>,
+        config: &little_clip_core::AppConfig,
+        format: Format,
+    ) -> Option<Self> {
+        if !Format::accepts_snippet(&content) {
+            return None;
+        }
         let extension = format.source_extension()?;
         let preview = TextPreviewState::from_data(
             crate::text_preview::TextPreviewData::from_source(content.clone(), Some(extension)),
@@ -1512,6 +1527,25 @@ mod tests {
                 });
             });
             assert_eq!(editor.text, expected);
+        }
+    }
+
+    #[test]
+    fn manual_diagram_choice_keeps_the_source_and_respects_the_clipboard_limits() {
+        let open = |text: &str| {
+            TextSession::from_clipboard_as(
+                std::sync::Arc::new(text.to_owned()),
+                None,
+                &Default::default(),
+                Format::D2,
+            )
+        };
+        let text = "\u{feff}a -> b\r\n";
+        let session = open(text).unwrap();
+        assert_eq!(session.editor.as_ref().unwrap().text, text);
+        assert_eq!(session.preview.content.as_str(), text);
+        for bad in [" ", "a\0b", &"x".repeat(256 * 1024 + 1)] {
+            assert!(open(bad).is_none());
         }
     }
 

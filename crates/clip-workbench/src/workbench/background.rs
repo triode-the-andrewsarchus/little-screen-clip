@@ -48,7 +48,8 @@ pub(crate) struct PaletteDiscovery {
 pub(crate) struct PaletteItem {
     pub(super) file: Option<PathBuf>,
     pub(crate) text_file: Option<PathBuf>,
-    pub(crate) diagram: Option<little_clip_core::diagram::Format>,
+    pub(crate) diagram: Option<DiagramFormat>,
+    pub(crate) choose_diagram: bool,
     pub(crate) midi: Option<PathBuf>,
     pub(super) audio: Option<PathBuf>,
     pub(super) image_path: Option<PathBuf>,
@@ -72,9 +73,12 @@ impl PaletteItem {
         let text = palette_text(item);
         // Large snippets still have a bounded syntax check. Never try them as paths.
         let snippet = text.as_deref().and_then(Format::from_snippet);
+        let choose_diagram = snippet.is_none()
+            && matches!(&item.payload, ClipPayload::Text(t) | ClipPayload::Markdown(t) if Format::accepts_snippet(t));
         if is_large_text_payload(item) {
-            return snippet.map(|format| Self {
-                diagram: Some(format),
+            return (snippet.is_some() || choose_diagram).then(|| Self {
+                diagram: snippet,
+                choose_diagram,
                 ..Self::default()
             });
         }
@@ -113,6 +117,7 @@ impl PaletteItem {
             && !is_pdf_clip_item(item, file.as_deref())
             && !is_office_document_clip_item(item, file.as_deref());
         Some(Self {
+            choose_diagram: choose_diagram && file.is_none() && text_file.is_none(),
             file,
             diagram,
             text_file,

@@ -161,6 +161,8 @@ const STARTERS: &[(Format, &str, &str)] = &[
     (Wireviz, "Peripheral power", example!("power.wireviz")),
 ];
 
+mod formats;
+pub use formats::diagram_format_popup;
 mod gallery;
 pub(in crate::text_editor) use gallery::Gallery;
 

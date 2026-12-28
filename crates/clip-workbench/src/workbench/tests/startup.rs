@@ -51,7 +51,11 @@ fn text_load_queue_full_reports_status_and_accepts_later_completion() {
             .is_some_and(|message| message.contains("background job queue is full"))
     );
 
-    app.start_text_preview_load("synthetic text".to_owned(), Some("queue retry".to_owned()));
+    app.start_text_preview_load(
+        "synthetic text".to_owned(),
+        Some("queue retry".to_owned()),
+        None,
+    );
     wait_for_text_load(&mut app);
 
     let Some(ViewerSession::Text(state)) = &app.viewer else {
@@ -921,7 +925,11 @@ fn preview_takeover_waits_for_slow_jobs_and_resets_between_requests() {
         if time == 1.4 {
             app.cancel_preview_loads();
         } else if app.text_load_job.is_none() {
-            app.start_shared_text_preview_load(std::sync::Arc::new("hello".into()), "Test".into());
+            app.start_text_preview_load(
+                std::sync::Arc::new(String::from("hello")),
+                Some("Test".into()),
+                None,
+            );
         }
         let mut took_over = false;
         let _ = clip_ui::test_support::run_frame(

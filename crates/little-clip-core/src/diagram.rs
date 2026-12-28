@@ -91,37 +91,13 @@ impl Format {
             .to_ascii_lowercase()
             .as_str()
         {
-            "pikchr" => Some(Self::Pikchr),
-            "svgbob" | "bob" => Some(Self::Svgbob),
-            "mermaid" | "mmd" => Some(Self::Mermaid),
-            "lini" => Some(Self::Lini),
-            "graphviz" | "dot" => Some(Self::Graphviz),
-            "d2" => Some(Self::D2),
-            "bpmn" | "bpmn2" => Some(Self::Bpmn),
-            "wavedrom" | "wavejson" => Some(Self::Wavedrom),
-            "excalidraw" => Some(Self::Excalidraw),
-            "wireviz" => Some(Self::Wireviz),
-            "nomnoml" | "noml" => Some(Self::Nomnoml),
-            "dbml" => Some(Self::Dbml),
-            "goat" => Some(Self::Goat),
-            "bytefield" => Some(Self::Bytefield),
-            "erd" | "er" => Some(Self::Erd),
-            "plantuml" | "puml" | "c4plantuml" => Some(Self::Plantuml),
-            "drawio" | "diagramsnet" => Some(Self::Drawio),
-            "structurizr" => Some(Self::Structurizr),
-            "vega" => Some(Self::Vega),
-            "vegalite" | "vega-lite" => Some(Self::VegaLite),
-            "blockdiag" => Some(Self::Blockdiag),
-            "seqdiag" => Some(Self::Seqdiag),
-            "actdiag" => Some(Self::Actdiag),
-            "nwdiag" => Some(Self::Nwdiag),
-            "packetdiag" => Some(Self::Packetdiag),
-            "rackdiag" => Some(Self::Rackdiag),
-            "ditaa" => Some(Self::Ditaa),
-            "tikz" | "pgf" | "pgfplots" => Some(Self::Tikz),
-            "umlet" | "uxf" => Some(Self::Umlet),
-            "symbolator" => Some(Self::Symbolator),
-            _ => None,
+            "bob" => Some(Self::Svgbob),
+            "mmd" => Some(Self::Mermaid),
+            "dot" => Some(Self::Graphviz),
+            "c4plantuml" => Some(Self::Plantuml),
+            "diagramsnet" => Some(Self::Drawio),
+            "vega-lite" => Some(Self::VegaLite),
+            name => Self::shared_name(name),
         }
     }
 
@@ -179,11 +155,21 @@ impl Format {
     /// Recognizes extension candidates without treating fence aliases as paths.
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
+            "gv" => Some(Self::Graphviz),
+            "pu" | "iuml" => Some(Self::Plantuml),
+            "dio" => Some(Self::Drawio),
+            name => Self::shared_name(name),
+        }
+    }
+
+    // These spellings are unambiguous in both file names and Markdown fences.
+    fn shared_name(name: &str) -> Option<Self> {
+        match name {
             "pikchr" => Some(Self::Pikchr),
             "svgbob" => Some(Self::Svgbob),
             "mermaid" => Some(Self::Mermaid),
             "lini" => Some(Self::Lini),
-            "gv" | "graphviz" => Some(Self::Graphviz),
+            "graphviz" => Some(Self::Graphviz),
             "d2" => Some(Self::D2),
             "bpmn" | "bpmn2" => Some(Self::Bpmn),
             "wavedrom" | "wavejson" => Some(Self::Wavedrom),
@@ -194,8 +180,8 @@ impl Format {
             "goat" => Some(Self::Goat),
             "bytefield" => Some(Self::Bytefield),
             "erd" | "er" => Some(Self::Erd),
-            "plantuml" | "puml" | "pu" | "iuml" => Some(Self::Plantuml),
-            "drawio" | "dio" => Some(Self::Drawio),
+            "plantuml" | "puml" => Some(Self::Plantuml),
+            "drawio" => Some(Self::Drawio),
             "structurizr" => Some(Self::Structurizr),
             "vega" => Some(Self::Vega),
             "vegalite" => Some(Self::VegaLite),
@@ -267,13 +253,20 @@ impl Format {
             })
     }
 
+    /// Eligibility for both automatic and user-selected clipboard diagrams.
+    pub fn accepts_snippet(source: &str) -> bool {
+        source.len() <= 256 * 1024
+            && !source.contains('\0')
+            && !source.trim_start_matches('\u{feff}').trim().is_empty()
+    }
+
     /// Recognizes distinctive diagram syntax in extensionless clipboard text.
     ///
     /// This is a bounded hint, not validation. Callers must fall back to text
     /// when native rendering fails. Ambiguous edge-only D2 and bare math are not
     /// claimed; explicit files and Markdown fences remain available for them.
     pub fn from_snippet(source: &str) -> Option<Self> {
-        if source.len() > 256 * 1024 || source.contains('\0') {
+        if !Self::accepts_snippet(source) {
             return None;
         }
         let source = source.trim_start_matches('\u{feff}').trim();
@@ -1016,6 +1009,27 @@ fn mermaid_signature(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_and_fence_aliases_remain_distinct() {
+        for fence in [
+            "dot",
+            "mmd",
+            "bob",
+            "diagramsnet",
+            "c4plantuml",
+            "vega-lite",
+        ] {
+            assert!(Format::from_language(fence).is_some());
+            assert!(Format::from_extension(fence).is_none());
+        }
+        for extension in ["gv", "pu", "iuml", "dio"] {
+            assert!(Format::from_extension(extension).is_some());
+            assert!(Format::from_language(extension).is_none());
+        }
+        assert_eq!(Format::from_language("PUML theme"), Some(Format::Plantuml));
+        assert_eq!(Format::from_extension("PUML"), Some(Format::Plantuml));
+    }
 
     #[test]
     fn edits_share_offsets_and_reject_partial_or_overlapping_replacements() {
