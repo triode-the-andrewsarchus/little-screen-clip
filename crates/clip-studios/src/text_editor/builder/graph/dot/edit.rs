@@ -45,7 +45,7 @@ impl Scope {
             "    "
         }
     }
-    fn append(&self, s: &str, text: &str) -> (Span, String) {
+    pub(super) fn append(&self, s: &str, text: &str) -> (Span, String) {
         let nl = newline(s);
         let base = s[..self.close].trim_end_matches([' ', '\t']).len();
         let own_line = s[..base].ends_with('\n');
@@ -129,6 +129,7 @@ impl Editor {
         };
         let mut changes = vec![region.append(s, &line)];
         if let Some(port) = after.filter(|_| !cluster) {
+            self.field_key(g, port)?;
             let edge = g.relation(&g.endpoint(port).id, &id);
             changes.push(self.scopes[0].append(s, edge.trim()));
             // At a shared insertion offset, install the declaration first
@@ -270,14 +271,9 @@ impl Editor {
         if g.links.len() >= 256 {
             return Err("Design supports 256 connections.");
         }
-        if self.strict
-            && g.links.iter().any(|l| {
-                (a.node == l.from && b.node == l.to)
-                    || (!g.directed && a.node == l.to && b.node == l.from)
-            })
-        {
-            return Err("Strict graphs allow just one link between these nodes.");
-        }
+        self.field_key(g, a)?;
+        self.field_key(g, b)?;
+        self.check_pair(g, None, [a.node, b.node])?;
         let text = g.relation(&g.endpoint(a).id, &g.endpoint(b).id);
         Ok(patches(s, vec![self.scopes[0].append(s, text.trim())]))
     }
@@ -286,10 +282,11 @@ impl Editor {
         edge.line.clone().filter(|r| !comments(&s[r.clone()]))
     }
 
-    fn keep(&self, scope: usize, node: usize, line: &Span, count: usize) -> bool {
+    pub(super) fn keep(&self, scope: usize, node: usize, line: &Span, count: usize) -> bool {
         let p = &self.places[node];
         line.contains(&p.first.start)
-            || (p.references.iter().filter(|&&k| k == scope).count() == count
+            || (scope != 0
+                && p.references.iter().filter(|&&k| k == scope).count() == count
                 && !p.declarations.iter().any(|d| d.0 == scope))
     }
 
@@ -364,9 +361,10 @@ impl Statement {
         if self.chain.len() != 2 {
             return Err("Split the chain before changing one endpoint.");
         }
+        let port = connection::checked_port(port)?;
         let key = ["tailport", "headport"][side];
         if self.attrs.other.contains_key(key)
-            || end.suffix.is_empty() && !self.style.read(s, key).is_empty()
+            || (port.is_empty() || end.suffix.is_empty()) && !self.style.read(s, key).is_empty()
         {
             return self.set(s, key, port).ok_or("Check the port attribute.");
         }
@@ -442,29 +440,6 @@ impl Editor {
                 .filter(|r| s[exact.end..r.end].trim().is_empty())
                 .unwrap_or(exact),
         )
-    }
-
-    pub(super) fn rewire(&self, s: &str, g: &Graph, i: usize, side: usize, to: usize) -> Draft {
-        let segment = &self.segments[i];
-        let statement = &self.statements[segment.statement];
-        let end = &segment.ends[side];
-        if statement.chain.len() != 2 || comments(&s[end.span.clone()]) {
-            return Err("Edit a shared endpoint or its comments in Source.");
-        }
-        let key = ["tailport", "headport"][side];
-        if !statement.style.read(s, key).is_empty() {
-            return Err("First clear the port attribute on this endpoint.");
-        }
-        let target = &g.nodes[to];
-        if statement.scope != 0 && self.scope(target.parent) != statement.scope {
-            return Err("This edge also assigns group membership. Choose a node in that group.");
-        }
-        let mut changes = vec![(end.span.clone(), target.id.clone())];
-        if self.keep(statement.scope, end.node, &end.span, 1) {
-            let at = segment.ends[0].span.start;
-            changes.push((at..at, format!("{}; ", g.nodes[end.node].id)));
-        }
-        Ok(patches(s, changes))
     }
 }
 

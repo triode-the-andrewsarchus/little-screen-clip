@@ -31,7 +31,21 @@ A record caption has an independent span from its port key. The table
 reader accepts bounded XML inside HTML labels for named cell ports. It
 keeps rich markup opaque to text replacement. Local `headport` and
 `tailport` attributes take precedence over endpoint notation, which takes
-precedence over edge defaults.
+precedence over edge defaults. A reconnect that keeps the same port
+replaces only the node identifier. Choosing a different field preserves
+its compass point. Reversing swaps both endpoint spans and writes local
+port overrides only where defaults or explicit options would otherwise
+change the attachment. Arrow styles retain their roles. A named field
+wins over a compass abbreviation. A collision during transfer requires
+the user to choose a different compass point. A caption without a key
+can never stand in for an explicit whole-node drop.
+
+Rewiring, parsing and creation share the strict-pair check. A rewire skips
+its own segment. An end with `lhead` or `ltail`, a shared middle endpoint
+or an expanded endpoint set stays locked. A root connection can target
+cluster members without redeclaring them. A connection inside a subgraph
+must keep its new endpoint in the same scope. The Routes control changes
+only the effective root `splines` token or appends a root assignment.
 
 ## Mapping native geometry
 
@@ -42,6 +56,14 @@ bounded path traces under the `graph-0-` prefix. The model maps `nodeN`,
 number for each anonymous block. SVG paint order can differ considerably.
 The same transform maps the fresh diagram to the camera, trace distances
 and selection marks. While the worker updates an old frame it is paint-only.
+
+The DOT index supplies the same pair of editable ends in Artwork and Ports.
+Artwork uses `Trace::connection_handles` with the authored first node as
+the orientation hint. An end circle takes priority over its underlying
+node. Dropping on a record or a node missing the previous field opens a
+port chooser. Escape cancels before a pending choice can change source.
+Both views submit `Gesture::Reconnect` against the same segment index.
+The graph editors share the symbol palette and screen-space grip gestures.
 
 If custom object IDs, layers or an unusable geometry map make those targets
 unreliable, the editor uses the shared Ports canvas and separate preview.
@@ -75,8 +97,9 @@ python3 scripts/diagram_graphviz_acceptance.py --appearance dark --output-dir /t
 python3 scripts/diagram_graphviz_acceptance.py --blank --appearance light --output-dir /tmp/dot-start
 ```
 
-The private script checks real artwork, Escape during a held drag,
-chain splitting, port and compass edits, cluster assignment, a wide
-inspector, guarded Save and byte-exact Undo. The shared builder script has
+The private script checks real artwork, Escape during a held drag and
+a pending port choice, chain splitting, reconnecting in both views,
+reversal, routing, symbol selection, cluster assignment, a wide inspector,
+guarded Save and byte-exact Undo. The shared builder script has
 additional `--example graph`, `--example chain` and `--example matrix`
 cases for [pipeline.gv](../examples/diagrams/pipeline.gv).

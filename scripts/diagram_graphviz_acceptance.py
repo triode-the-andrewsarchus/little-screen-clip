@@ -16,6 +16,8 @@ SOURCE = FIXTURE.read_bytes()
 EMPTY = b"digraph G {\n}\n"
 BASKET, REVIEW = (184, 548), (505, 575)
 ORDERS_EDGE = (451, 535)
+PAID_END, PACK_END, ORDERS = (444, 538), (465, 532), (390, 548)
+SWITCHED = SOURCE.replace(b"orders:ok", b"orders:hold")
 HOLD_FIELD, PACK = (310, 630), (578, 448)
 
 
@@ -59,6 +61,50 @@ def connections(session, path):
             "Connection", "North")
 
 
+def retarget(session, path):
+    session.click(*ORDERS_EDGE)
+    session.observe("grips", ["Reverse", "Stroke"])
+    with held_drag(session, PACK_END, REVIEW):
+        session.observe("grip-target", ["destination"], preserve_pointer=True)
+        session.key("Escape")
+    drag(session, PACK_END, REVIEW)
+    checked(session, path, "new-target",
+            SOURCE.replace(b"orders:ok -> pack", b"orders:ok -> review"), "Review")
+
+    # An incompatible port requires an explicit choice before any source edit.
+    session.click(*ORDERS_EDGE)
+    session.observe("original-link", ["Reverse", "Orders"])
+    drag(session, PAID_END, BASKET)
+    session.observe("missing-port", ["No port named", "Whole node"])
+    session.key("Escape")
+    session.observe("cancelled-port", ["Reverse", "Orders"])
+    drag(session, PAID_END, ORDERS)
+    session.observe("choose-field", ["Whole node", "Hold"])
+    session.click(440, 678)
+    checked(session, path, "switched", SWITCHED, "Connection", "Hold")
+
+    session.click(*ORDERS_EDGE)
+    session.observe("outbound", ["Reverse"])
+    session.click(972, 435)
+    checked(session, path, "reversed", SOURCE.replace(b"orders:ok -> pack", b"pack -> orders:ok"),
+            "Connection", "Orders", "Pack")
+
+
+def routes(session, path):
+    session.click(704, 238)
+    session.observe("routes", ["Straight", "Polyline", "Orthogonal"])
+    session.click(954, 290)
+    checked(session, path, "orthogonal", append(b"splines=ortho"), "Orthogonal")
+
+    session.click(*BASKET)
+    session.observe("basket", ["Group", "Appearance"])
+    session.click(865, 366)
+    session.observe("symbol-grid", ["Decision", "Storage", "Triangle"])
+    session.click(966, 412)
+    checked(session, path, "decision",
+            SOURCE.replace(b'label="Basket"', b'label="Basket", shape="diamond"'), "Decision")
+
+
 def membership(session, path):
     session.click(465, 201)
     session.observe("09-assign", ["Drag a node"])
@@ -79,7 +125,12 @@ def membership(session, path):
 
 
 def fields(session, path):
+    session.click(*ORDERS_EDGE)
+    session.observe("paid", ["Reverse"])
     session.click(198, 203)
+    session.observe("ports-grips", ["Rendered", "Orders", "Connection"])
+    drag(session, (411, 615), HOLD_FIELD)
+    checked(session, path, "ports-switched", SWITCHED, "Hold")
     session.observe("13-ports", ["Rendered", "Outline"])
     session.click(*HOLD_FIELD)
     session.observe("14-field", ["Fields and ports", "Hold"])
@@ -107,9 +158,13 @@ def author(session, path):
     session.click(445, 239)
     hub = cluster.replace(b"    }\n", b'        hub [label="Hub"];\n    }\n')
     saved(session, path, "03-first", hub, ["Hub"], marker="Graphviz")
+    session.click(137, 240)
+    session.observe("04-shapes", ["Decision", "Record", "Storage"])
+    session.click(231, 288)
     replace_field(session, 249, 238, "Review")
     session.click(439, 239)
-    pair = hub.replace(b"    }\n}\n", b'        review [label="Review"];\n    }\n    hub -> review;\n}\n')
+    record = b'        review [shape=Mrecord, label="{Review|{<in> In|<out> Out}}"];\n'
+    pair = hub.replace(b"    }\n}\n", record + b'    }\n    hub -> review;\n}\n')
     saved(session, path, "04-after", pair, ["Review"], marker="Graphviz")
     session.key("z", "ctrl")
     save_exact(session, path, hub, "one Undo removes the new node and its link")
@@ -126,6 +181,8 @@ def exercise(session, root):
         return
     native(session, "01-delivery")
     connections(session, path)
+    retarget(session, path)
+    routes(session, path)
     membership(session, path)
     fields(session, path)
 

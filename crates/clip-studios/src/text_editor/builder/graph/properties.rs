@@ -122,7 +122,7 @@ impl Properties {
     ) -> Option<String> {
         self.update(source, &[(span, key, value)])
     }
-    fn update(
+    pub(super) fn update(
         &self,
         source: &str,
         entries: &[(&Option<Range<usize>>, &str, &str)],
@@ -195,6 +195,7 @@ impl Properties {
 pub(super) fn shape(kind: &str) -> Shape {
     match kind {
         "diamond" | "minidiamond" => Shape::Diamond,
+        "component" => Shape::Component,
         "oval" | "ellipse" | "circle" => Shape::Ellipse,
         "cylinder" | "database" | "flowchart.database" => Shape::Storage,
         "note" | "document" | "file" | "page" => Shape::File,
@@ -287,19 +288,9 @@ impl Graph {
     }
     pub(super) fn shapes(&self) -> &'static [(&'static str, &'static str)] {
         match self.format {
-            Graphviz => &[
-                ("Box", "box"),
-                ("Ellipse", "ellipse"),
-                ("Decision", "diamond"),
-                ("Storage", "cylinder"),
-                ("Circle", "circle"),
-                ("End", "doublecircle"),
-                ("Note", "note"),
-                ("Component", "component"),
-                ("Folder", "folder"),
-                ("Hexagon", "hexagon"),
-                ("Text", "plaintext"),
-            ],
+            // The first two DOT choices create new declarations with
+            // inherited defaults or a fresh structured record label.
+            Graphviz => &dot::SHAPES[2..],
             D2 => d2::CHOICES,
             Blockdiag | Actdiag => &[
                 ("Box", "box"),

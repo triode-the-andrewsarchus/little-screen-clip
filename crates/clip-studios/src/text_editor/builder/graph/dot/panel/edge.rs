@@ -1,6 +1,7 @@
 //! Edit connections as connections: distinguish endpoint ports, routing
 //! compass points and arrowheads from the direction of the authored edge.
 use super::*;
+use connection::{COMPASS, attachment, suffix};
 use tools::Choice;
 
 const DIRECTIONS: &[Choice] = &[
@@ -20,19 +21,6 @@ const HEADS: &[Choice] = &[
     ("Bar", "tee"),
     ("None", "none"),
 ];
-const COMPASS: &[Choice] = &[
-    ("Auto", ""),
-    ("North", "n"),
-    ("NE", "ne"),
-    ("East", "e"),
-    ("SE", "se"),
-    ("South", "s"),
-    ("SW", "sw"),
-    ("West", "w"),
-    ("NW", "nw"),
-    ("Center", "c"),
-];
-
 impl Editor {
     pub(super) fn edge(
         &self,
@@ -84,17 +72,33 @@ impl Editor {
             let ui = &mut columns[0];
             let removable = Self::removable(s, &g.links[i]);
             let remove = ui
-                .horizontal(|ui| {
-                    ui.add_enabled(
-                        removable.is_some(),
-                        ButtonRole::Destructive
-                            .button("Remove link", panel.palette)
-                            .compact(),
-                    )
-                    .on_disabled_hover_text(
-                        "Use Source to retain this connection’s inline comments",
-                    )
-                    .clicked()
+                .horizontal_wrapped(|ui| {
+                    let remove = ui
+                        .add_enabled(
+                            removable.is_some(),
+                            ButtonRole::Destructive
+                                .button("Remove link", panel.palette)
+                                .compact(),
+                        )
+                        .on_disabled_hover_text(
+                            "Use Source to retain this connection’s inline comments",
+                        )
+                        .clicked();
+                    if g.directed
+                        && ui
+                            .add_enabled(
+                                self.editable_ends(s, i) == [true; 2],
+                                ButtonRole::Secondary
+                                    .button("Reverse", panel.palette)
+                                    .compact(),
+                            )
+                            .on_hover_text("Swap ends and keep each port with its node")
+                            .on_disabled_hover_text("Reverse links with cluster ends in Source")
+                            .clicked()
+                    {
+                        change = report(g, self.reverse(s, g, i));
+                    }
+                    remove
                 })
                 .inner;
             if remove {
@@ -116,14 +120,22 @@ impl Editor {
         let segment = &self.segments[i];
         let statement = &self.statements[segment.statement];
         let end = &segment.ends[side];
+        let role = ["From", "To"][side];
+        let node = &g.nodes[end.node];
+        if !self.editable_ends(s, i)[side] {
+            ui.weak(format!(
+                "{role} {}   ·   Edit cluster end in Source",
+                short(&node.name, 15)
+            ));
+            return None;
+        }
         let mut target = end.node;
         let value = statement.port(s, end, side);
         let mut suffix = None;
         ui.push_id(("dot_endpoint", side), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
-                ui.add_sized([40., 26.], egui::Label::new(["From", "To"][side]));
-                let node = &g.nodes[end.node];
+                ui.add_sized([40., 26.], egui::Label::new(role));
                 egui::ComboBox::from_id_salt("node")
                     .selected_text(short(&node.name, 10))
                     .width(97.)
@@ -139,31 +151,17 @@ impl Editor {
             });
         });
         if target != end.node {
-            return report(g, self.rewire(s, g, i, side, target));
+            return report(g, self.rewire(s, g, i, side, target, None));
         }
-        report(g, statement.attach(s, end, side, &suffix?))
+        report(
+            g,
+            suffix?.and_then(|value| statement.attach(s, end, side, &value)),
+        )
     }
 }
 
-fn report(g: &mut Graph, draft: edit::Draft) -> Option<String> {
-    match draft {
-        Ok(text) => Some(text),
-        Err(reason) => {
-            g.note = Some(reason.into());
-            None
-        }
-    }
-}
-
-fn port_menu(ui: &mut Ui, n: &Node, value: &str) -> Option<String> {
-    let named = |v: &str| n.members.iter().any(|f| f.key == v && !v.is_empty());
-    let (old, side) = if let Some(pair) = value.split_once(':') {
-        pair
-    } else if named(value) || !COMPASS.iter().any(|(_, key)| *key == value) {
-        (value, "")
-    } else {
-        ("", value)
-    };
+fn port_menu(ui: &mut Ui, n: &Node, value: &str) -> Option<edit::Draft> {
+    let (old, side) = attachment(n, value);
     let mut port = old;
     if !old.is_empty() || n.members.iter().any(|f| !f.key.is_empty()) {
         egui::ComboBox::from_id_salt("port")
@@ -187,46 +185,52 @@ fn port_menu(ui: &mut Ui, n: &Node, value: &str) -> Option<String> {
     if port == old && side == compass {
         return None;
     }
-    Some(if port.is_empty() {
-        compass.into()
-    } else if compass.is_empty() {
-        port.into()
-    } else {
-        format!("{port}:{compass}")
-    })
+    Some(suffix(n, port, compass))
 }
 
 impl Statement {
+    fn tip(&self, ui: &mut Ui, s: &str, key: &str) -> Option<String> {
+        let current = self.style.read(s, key);
+        let name = if current.is_empty() {
+            "normal"
+        } else {
+            current
+        };
+        let chosen = choices(ui, key, HEADS, name, 107.)?;
+        self.set(s, key, chosen)
+    }
+
     fn appearance(&self, ui: &mut Ui, s: &str, directed: bool) -> Option<String> {
         let mut draft = None;
+        let dir = self.style.read(s, "dir");
+        let mode = if dir.is_empty() {
+            if directed { "forward" } else { "none" }
+        } else {
+            dir
+        };
         ui.horizontal_wrapped(|ui| {
             ui.add_sized([50., 26.], egui::Label::new("Arrows"));
-            let dir = self.style.read(s, "dir");
-            let mode = if dir.is_empty() {
-                if directed { "forward" } else { "none" }
-            } else {
-                dir
-            };
             if let Some(name) = choices(ui, "direction", DIRECTIONS, mode, 115.) {
                 draft = self.set(s, "dir", name);
             }
-            if mode != "none" {
+            if !matches!(mode, "both" | "none") {
                 let tip = if mode == "back" {
                     "arrowtail"
                 } else {
                     "arrowhead"
                 };
-                let current = self.style.read(s, tip);
-                let key = if current.is_empty() {
-                    "normal"
-                } else {
-                    current
-                };
-                if let Some(head) = choices(ui, "tip", HEADS, key, 107.) {
-                    draft = self.set(s, tip, head);
-                }
+                draft = self.tip(ui, s, tip).or(draft.take());
             }
         });
+        if mode == "both" {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                for (label, key) in [("From tip", "arrowtail"), ("To tip", "arrowhead")] {
+                    ui.label(label);
+                    draft = self.tip(ui, s, key).or(draft.take());
+                }
+            });
+        }
         let props = &self.style.props;
         ui.horizontal_wrapped(|ui| {
             ui.add_sized([50., 26.], egui::Label::new("Stroke"));

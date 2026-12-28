@@ -20,22 +20,51 @@ lets you find a node by its label, identifier or one of its ports.
    space. Turn **Assign** off to draw links again.
 
 Graphviz lays out the graph after each edit. **Flow** changes the layout
-direction. Drag blank space to pan, scroll to zoom and use **Fit to view**
-to center the drawing. Use **Wide canvas** for more room. Click **Outline**
-to get back to the list of nodes and connections.
+direction. **Routes** lets you draw all connections as curves,
+straight lines, angled paths or right angles. Try **Orthogonal** on the
+delivery example, then **Undo**. Graphviz can move labels away from
+right-angle lines or bypass named ports. **Spline** works well when the
+attachment point matters.
+
+Drag blank space to pan, scroll to zoom and use **Fit to view** to center
+the drawing. Use **Wide canvas** for more room. Click **Outline** to get
+back to the list of nodes and connections.
+
+## Reconnect an existing arrow
+
+1. Click the green arrow from **Orders** to **Pack**. Drag the circle
+   nearest Pack onto **Review**. The line keeps its style and its **Paid**
+   port at Orders. Press **Undo** to restore the original connection.
+2. Select the green arrow again. Drag the other circle back onto **Orders**
+   and choose **Hold** in the port menu. Dropping onto a different node
+   without the previous port lets you choose **Whole node**. Press **Esc**
+   during a drag or in the menu to cancel.
+3. Choose **Reverse** to swap the ends of a directed link. Each port and
+   compass point stays with its node. **Arrows** changes the drawn tips
+   while keeping the DOT statement order. **Both** lets you choose the
+   two tips separately.
+
+Zoom in if the end circles are too close together. The outermost ends of
+a chain can move independently. Choose **Split chain** before moving a
+shared middle end. A link inside a cluster can also define membership,
+so choose another node in that cluster.
 
 ## Work with records and ports
 
 - In **Ports**, **Orders** has separate **Paid** and **Hold** rows. Drag
-  from a row to a node or another port. You can also select a row and use
-  **Connect…**. Press **Esc** to cancel.
+  from a row to a node or another port. To move a connection, select it
+  and drag an end circle to the new row. Dropping it on a node header
+  chooses the whole node. You can also select a row and use **Connect…**.
+  A caption without a DOT port key can be renamed. Choose a named port
+  for the connection.
 - Select **Hold** and change its caption. Its DOT port key `hold` stays
   the same, so existing connections remain attached. **Add port** appends
   a named field to an editable record.
 - Select a connection. The **From** and **To** menus change the nodes,
   named ports and compass points. For example, select the link from
   **Orders** to **Pack** and choose **North** on the Pack end. **Auto**
-  lets Graphviz pick the side.
+  lets Graphviz pick the side. If a port key also names a compass point
+  such as `e`, choose **Auto** before reconnecting to that node.
 - **Matrix** shows connections by node. Click an empty cell to connect
   the row to the column. A numbered cell contains parallel connections.
   Click it again to inspect the next one. Try the
@@ -45,7 +74,9 @@ to get back to the list of nodes and connections.
 
 A DOT document needs a graph block. Start with `digraph G {}` for arrows
 or `graph G {}` for undirected links. Pick a shape in **Node**, enter a
-name and choose **Add**. Choose **Record** to start with two named ports.
+name and choose **Add**. **Node** inherits the current defaults. Choose
+**Record** to start with two named ports. To change the shape of an
+ordinary node later, select it and open its shape under **Appearance**.
 
 For a cluster, enter its name and choose **New cluster**. While it is
 selected, **Add inside** creates a member and **Subcluster** nests another
@@ -56,8 +87,9 @@ the headings of named subgraphs.
 
 The **Line** button opens the corresponding statement. Use **Source** for
 HTML markup, shared record definitions, moving a node pinned by a connection
-inside its cluster, or changing an endpoint set that expands into many
-links. Edits to the shared statement affect all those links. In a
+inside its cluster, editing cluster ends marked with `lhead` or `ltail`,
+or changing an endpoint set that expands into many links. Edits to the
+shared statement affect every link in the set. In a
 `strict` graph an existing pair cannot take another connection.
 
 Custom SVG IDs or layers use **Ports** and **Matrix** for editing, with

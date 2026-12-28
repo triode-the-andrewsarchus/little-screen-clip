@@ -324,13 +324,9 @@ impl Index<'_> {
         single: bool,
     ) -> Result<(), String> {
         let [from, to] = ends.each_ref().map(|p| p.node);
-        if self.editor.strict
-            && self.g.links.iter().any(|e| {
-                (from == e.from && to == e.to) || (!self.g.directed && from == e.to && to == e.from)
-            })
-        {
-            return Err("Edit repeated edges in a strict graph in Source.".into());
-        }
+        self.editor
+            .check_pair(&self.g, None, [from, to])
+            .map_err(|_| "Edit repeated edges in a strict graph in Source.")?;
         if attrs.other.contains_key("key") {
             return Err("Edit named edge keys in Source.".into());
         }

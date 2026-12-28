@@ -219,7 +219,7 @@ fn implicit_nodes_survive_edge_removal_and_endpoint_changes() {
     let m = g.dot.as_ref().unwrap();
     let removed = m.remove_edge(s, &g, 0).unwrap();
     assert_eq!(removed, "digraph { a; b; b -> c; }");
-    let target = m.rewire(s, &g, 0, 0, 2).unwrap();
+    let target = m.rewire(s, &g, 0, 0, 2, None).unwrap();
     assert_eq!(target, "digraph { a; c -> b; b -> c; }");
     let style = edit::style_with(
         "rounded,bold,dotted",
@@ -230,7 +230,7 @@ fn implicit_nodes_survive_edge_removal_and_endpoint_changes() {
     let s = "digraph { x; subgraph cluster_t { x -> y; z; } }";
     let g = parse(s).unwrap();
     let m = g.dot.as_ref().unwrap();
-    let changed = m.rewire(s, &g, 0, 0, 2).unwrap();
+    let changed = m.rewire(s, &g, 0, 0, 2, None).unwrap();
     assert_eq!(
         changed,
         "digraph { x; subgraph cluster_t { x; z -> y; z; } }"
@@ -321,4 +321,256 @@ fn adding_a_field_preserves_wiring_and_the_title_is_separately_editable() {
     let next = m.rename(DELIVERY, &g, 2.into(), "Transactions").unwrap();
     assert_eq!(next, DELIVERY.replace("{Orders|", "{Transactions|"));
     render(Graphviz, &fresh);
+}
+
+#[test]
+fn dragging_reuses_the_authored_identifier_span_and_compatible_port() {
+    let s = "digraph {\r\n  node [shape=record, label=\"<e> End|<out> Send\"];\r\n  a; \"new node\"; b; edge [headport=\"e:w\"];\r\n  a /* source */ :\"out\":e -> b [dir=back,arrowtail=diamond];\r\n}";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    let tail = m.rewire(s, &g, 0, 0, 1, None).unwrap();
+    assert_eq!(tail, s.replace("a /*", "\"new node\" /*"));
+    let head = m.rewire(s, &g, 0, 1, 1, None).unwrap();
+    assert_eq!(head, s.replace("-> b", "-> \"new node\""));
+    let moved = parse(&head).unwrap();
+    assert_eq!(moved.links[0].rows, [Some(1), Some(0)]);
+    assert_eq!(connection::attachment(&g.nodes[0], "e"), ("e", ""));
+    render(Graphviz, &head);
+}
+
+#[test]
+fn explicitly_changing_a_field_is_one_edit_and_preserves_the_compass() {
+    let s = "digraph { a[shape=record,label=\"<q> Q\"]; b; c; edge [tailport=w]; a:q:e -> b; }";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    assert!(m.rewire(s, &g, 0, 0, 2, None).is_err());
+    let moved = m.rewire(s, &g, 0, 0, 2, Some("e")).unwrap();
+    assert_eq!(moved, s.replace("a:q:e", "c:e"));
+    let cleared = m.rewire(s, &g, 0, 0, 2, Some("")).unwrap();
+    let next = parse(&cleared).unwrap();
+    let index = next.dot.as_ref().unwrap();
+    assert_eq!(
+        index.statements[0].port(&cleared, &index.segments[0].ends[0], 0),
+        ""
+    );
+    assert!(m.rewire(s, &g, 0, 0, 2, Some("x\", color=\"red")).is_err());
+    render(Graphviz, &moved);
+}
+
+#[test]
+fn a_chain_exposes_only_its_two_terminal_handles() {
+    let s = "digraph { d; a -> b -> c:n [label=\"path\"]; }";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    assert_eq!(m.editable_ends(s, 0), [true, false]);
+    assert_eq!(m.editable_ends(s, 1), [false, true]);
+    assert!(m.rewire(s, &g, 0, 1, 0, None).is_err());
+    assert!(m.reverse(s, &g, 1).is_err());
+    let next = m.rewire(s, &g, 1, 1, 0, None).unwrap();
+    assert_eq!(next, s.replace("a -> b -> c:n", "c; a -> b -> d:n"));
+    render(Graphviz, &next);
+}
+
+#[test]
+fn reversing_preserves_node_ports_and_does_not_change_siblings_or_arrow_styles() {
+    let s = r#"digraph {
+        edge [tailport="e",headport="nw"];
+        a->b;
+        c:se /* important */ -> d [headport=w,dir=both,arrowtail=dot,arrowhead=vee];
+    }"#;
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    let inherited = m.reverse(s, &g, 0).unwrap();
+    assert_eq!(
+        inherited,
+        s.replace("a->b", r#"b->a [tailport="nw", headport="e"]"#)
+    );
+    let explicit = m.reverse(s, &g, 1).unwrap();
+    assert_eq!(
+        explicit,
+        s.replace("c:se /* important */ -> d", "d /* important */ -> c:se")
+            .replace("headport=w", r#"headport="se""#)
+            .replace("arrowhead=vee", r#"arrowhead=vee, tailport="w""#)
+    );
+    for text in [inherited, explicit] {
+        render(Graphviz, &text);
+    }
+}
+
+#[test]
+fn rewire_and_reverse_respect_strict_pairs_and_compound_boundaries() {
+    let s = "strict digraph { a -> b; b -> a; a -> c; c -> d [lhead=cluster_node]; a -> {d}; }";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    assert!(m.reverse(s, &g, 0).is_err());
+    assert!(m.rewire(s, &g, 0, 1, 2, None).is_err());
+    assert!(m.rewire(s, &g, 3, 1, 0, None).is_err());
+    assert_eq!(m.editable_ends(s, 3), [true, false]);
+    assert_eq!(m.editable_ends(s, 4), [false, false]);
+    let s = "strict graph { a -- b; c -- a; }";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    assert!(m.rewire(s, &g, 0, 1, 2, None).is_err());
+    assert!(m.reverse(s, &g, 0).is_err());
+}
+
+#[test]
+fn delivery_drops_keep_cluster_members_without_redeclaring_them_in_root() {
+    let g = parse(DELIVERY).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    let moved = m.rewire(DELIVERY, &g, 5, 1, 7, None).unwrap();
+    assert_eq!(
+        moved,
+        DELIVERY.replace("orders:ok -> pack", "orders:ok -> review")
+    );
+    let reversed = m.reverse(DELIVERY, &g, 5).unwrap();
+    assert_eq!(
+        reversed,
+        DELIVERY.replace("orders:ok -> pack", "pack -> orders:ok")
+    );
+    let selected = m.rewire(DELIVERY, &g, 5, 0, 2, Some("hold")).unwrap();
+    assert_eq!(selected, DELIVERY.replace("orders:ok", "orders:hold"));
+    for text in [moved, reversed, selected] {
+        render(Graphviz, &text);
+    }
+}
+
+#[test]
+fn routing_uses_the_last_root_setting_and_keeps_nested_styles() {
+    let s = "digraph G {\r\n\tsplines=curved; graph [splines=\"FALSE\"];\r\n\tsubgraph cluster_x {splines=polyline; a -> b;}\r\n}";
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    assert_eq!(m.routing(s), "line");
+    for name in ["line", "polyline", "ortho", "spline", "curved"] {
+        let next = m.route(s, name);
+        assert_eq!(next, s.replace("FALSE", name));
+        assert_eq!(parse(&next).unwrap().dot.unwrap().routing(&next), name);
+        render(Graphviz, &next);
+    }
+    let m = parse(DELIVERY).unwrap().dot.unwrap();
+    assert_eq!(m.routing(DELIVERY), "spline");
+    let routed = m.route(DELIVERY, "ortho");
+    assert!(routed.ends_with("    splines=ortho;\n}\n"));
+    render(Graphviz, &routed);
+}
+
+#[test]
+fn grips_on_the_board_and_artwork_share_port_changes_and_escape() {
+    let s = DELIVERY.replace("orders:ok", "orders:ok:e");
+    let mut g = parse(&s).unwrap();
+    let mut m = g.dot.take().unwrap();
+    let mut view = View::default();
+    let paid = Port {
+        node: 2,
+        row: Some(0),
+    };
+    let held = Port {
+        node: 2,
+        row: Some(1),
+    };
+    let select = |to| Gesture::Reconnect(5, 0, to);
+    assert!(m.respond(&mut g, &mut view, &s, select(paid)).is_none());
+    let changed = m.respond(&mut g, &mut view, &s, select(held)).unwrap();
+    assert_eq!(changed, s.replace("orders:ok:e", "orders:hold:e"));
+    assert_eq!(view.focus.as_deref(), Some("#link5"));
+    let cleared = m.respond(&mut g, &mut view, &s, select(0.into())).unwrap();
+    assert_eq!(cleared, s.replace("orders:ok:e", "basket:e"));
+    let cluster = m.places.len();
+    assert!(
+        m.respond(&mut g, &mut view, &s, select(cluster.into()))
+            .is_none()
+    );
+    assert!(g.note.as_deref().unwrap().contains("cluster"));
+    g.native.changed = Some((5, 0, held));
+    assert!(g.owns_escape());
+    g.cancel();
+    assert!(!g.owns_escape());
+    render(Graphviz, &changed);
+}
+
+#[test]
+fn creation_palette_builds_each_symbol_in_a_single_renderable_graph() {
+    let mut s = String::from("digraph G {\n}");
+    for &(name, shape) in SHAPES {
+        let mut g = parse(&s).unwrap();
+        g.name = name.to_owned();
+        let (_, next) = g
+            .dot
+            .as_ref()
+            .unwrap()
+            .add(&g, &s, shape, None, None)
+            .unwrap();
+        s = next;
+    }
+    let g = parse(&s).unwrap();
+    assert_eq!(g.nodes.len(), SHAPES.len());
+    assert_eq!(g.nodes[1].members.len(), 2);
+    assert_eq!(g.shapes().len(), SHAPES.len() - 2);
+    assert!(
+        g.shapes()
+            .iter()
+            .all(|(_, shape)| !matches!(*shape, "" | "record"))
+    );
+    render(Graphviz, &s);
+}
+
+#[test]
+fn a_record_field_move_preserves_local_quoting_and_checks_compass_collisions() {
+    let s = r#"digraph {
+        a [shape=record,label="<first> First|<e> East"]; b; c;
+        "a":first:w -> b; b -> c:e;
+    }"#;
+    let g = parse(s).unwrap();
+    let m = g.dot.as_ref().unwrap();
+    let next = m
+        .drop_port(
+            s,
+            &g,
+            0,
+            0,
+            Port {
+                node: 0,
+                row: Some(1),
+            },
+        )
+        .unwrap();
+    assert_eq!(next, s.replace(":first:w", ":e:w"));
+    assert!(m.rewire(s, &g, 1, 1, 0, None).is_err());
+    assert!(m.drop_port(s, &g, 1, 1, 0.into()).is_err());
+    let picked = m
+        .drop_port(
+            s,
+            &g,
+            1,
+            1,
+            Port {
+                node: 0,
+                row: Some(1),
+            },
+        )
+        .unwrap();
+    assert_eq!(picked, s.replace("b -> c:e", "b -> a:e:e"));
+    render(Graphviz, &picked);
+}
+
+#[test]
+fn a_caption_only_row_is_not_a_whole_record_drop() {
+    let s = r#"digraph { a [shape=record,label="User|Email|<id> ID"]; b; c; b -> c; }"#;
+    let mut g = parse(s).unwrap();
+    g.name = "Audit".into();
+    let m = g.dot.as_ref().unwrap();
+    let email = Port {
+        node: 0,
+        row: Some(0),
+    };
+    let id = Port {
+        node: 0,
+        row: Some(1),
+    };
+    assert!(m.connect(s, &g, email, 1.into()).is_err());
+    assert!(m.add(&g, s, "box", None, Some(email)).is_err());
+    assert!(m.drop_port(s, &g, 0, 1, email).is_err());
+    let next = m.drop_port(s, &g, 0, 1, id).unwrap();
+    assert_eq!(next, s.replace("b -> c", "b -> a:id"));
+    render(Graphviz, &next);
 }

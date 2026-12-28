@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+mod connection;
 mod edit;
 mod panel;
 mod tools;
@@ -15,6 +16,25 @@ mod styles;
 mod tokens;
 
 type Span = Range<usize>;
+
+pub(super) const SHAPES: &[tools::Choice] = &[
+    ("Node", ""),
+    ("Record", "record"),
+    ("Box", "box"),
+    ("Decision", "diamond"),
+    ("Ellipse", "ellipse"),
+    ("Storage", "cylinder"),
+    ("Circle", "circle"),
+    ("End", "doublecircle"),
+    ("Note", "note"),
+    ("Component", "component"),
+    ("Folder", "folder"),
+    ("Hexagon", "hexagon"),
+    ("Input", "parallelogram"),
+    ("Square", "square"),
+    ("Triangle", "triangle"),
+    ("Text", "plaintext"),
+];
 
 #[derive(Default, Clone)]
 struct Attrs {
@@ -31,7 +51,7 @@ impl Attrs {
             "fillcolor" => &mut self.props.fill,
             "style" => &mut self.props.style,
             "rankdir" | "cluster" | "dir" | "headport" | "tailport" | "penwidth" | "arrowhead"
-            | "arrowtail" | "key" => {
+            | "arrowtail" | "key" | "lhead" | "ltail" | "splines" => {
                 self.other.insert(key.into(), value);
                 return;
             }
@@ -155,6 +175,16 @@ impl Editor {
         heading
             .and_then(|h| self.scopes.iter().position(|r| r.heading == Some(h)))
             .unwrap_or(0)
+    }
+}
+
+fn report(g: &mut Graph, draft: edit::Draft) -> Option<String> {
+    match draft {
+        Ok(text) => Some(text),
+        Err(reason) => {
+            g.note = Some(reason.into());
+            None
+        }
     }
 }
 

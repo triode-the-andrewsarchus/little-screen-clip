@@ -165,15 +165,29 @@ pub(super) fn picker(
                 .compact(),
         )
         .on_hover_text("Choose a shape");
+    menu(&button, p, shapes, current, permitted)
+}
+
+pub(super) fn menu(
+    button: &egui::Response,
+    p: &AppPalette,
+    shapes: &'static [(&'static str, &'static str)],
+    current: &str,
+    permitted: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
     let mut choice = None;
-    egui::Popup::menu(&button).width(340.).show(|ui| {
+    egui::Popup::menu(button).width(340.).show(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(4.);
         for row in shapes.chunks(4) {
             ui.horizontal(|ui| {
                 for &(name, kind) in row {
                     let active = kind == current || current.is_empty() && kind == shapes[0].1;
                     let response = ui
-                        .add_enabled_ui(permitted(kind), |ui| tile(ui, p, name, kind, active))
+                        .add_enabled_ui(permitted(kind), |ui| {
+                            tile(ui, p, name, active, |painter, r, ink| {
+                                paint(painter, r, kind, ink)
+                            })
+                        })
                         .inner
                         .on_disabled_hover_text(
                             "Changing this shape would reinterpret its children.",
@@ -189,7 +203,13 @@ pub(super) fn picker(
     choice
 }
 
-fn tile(ui: &mut Ui, p: &AppPalette, name: &str, kind: &str, active: bool) -> egui::Response {
+pub(super) fn tile(
+    ui: &mut Ui,
+    p: &AppPalette,
+    name: &str,
+    active: bool,
+    draw: impl FnOnce(&Painter, Rect, Color32),
+) -> egui::Response {
     let response = ui.add_sized([80., 65.], selection_button(None, "", active, p));
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, name)
@@ -201,7 +221,7 @@ fn tile(ui: &mut Ui, p: &AppPalette, name: &str, kind: &str, active: bool) -> eg
         .fg_stroke
         .color;
     let glyph = Rect::from_center_size(r.center() - vec2(0., 9.), vec2(36., 24.));
-    paint(ui.painter(), glyph, kind, ink);
+    draw(ui.painter(), glyph, ink);
     ui.painter().text(
         r.center_bottom() - vec2(0., 7.),
         Align2::CENTER_BOTTOM,
@@ -293,7 +313,8 @@ fn symbol_path(kind: &str) -> &'static [(f32, f32)] {
             (0.8, 1.),
             (0.2, 1.),
         ],
-        "package" => &[
+        "triangle" => &[(0.5, 0.), (1., 1.), (0., 1.)],
+        "package" | "folder" => &[
             (0., 0.),
             (0.5, 0.),
             (0.5, 0.21),
@@ -326,6 +347,40 @@ fn paint(p: &Painter, r: Rect, kind: &str, ink: Color32) {
             }
             return;
         }
+        "" => {
+            let border = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_top(),
+            ];
+            p.extend(egui::Shape::dashed_line(&border, stroke, 4., 2.));
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "N",
+                FontId::proportional(15.),
+                ink,
+            );
+            return;
+        }
+        "doublecircle" => {
+            for radius in [9., 12.] {
+                p.circle_stroke(r.center(), radius, stroke);
+            }
+            return;
+        }
+        "plaintext" => {
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "Aa",
+                FontId::proportional(19.),
+                ink,
+            );
+            return;
+        }
         "square" => {
             let square = Rect::from_center_size(r.center(), Vec2::splat(r.height()));
             p.rect(square, 1., fill, stroke, StrokeKind::Inside);
@@ -347,7 +402,10 @@ fn paint(p: &Painter, r: Rect, kind: &str, ink: Color32) {
     }
     let symbol = properties::shape(kind);
     symbol.paint(p, r, fill, stroke, 0.5);
-    if matches!(kind, "class" | "sql_table") {
+    if kind == "record" {
+        p.hline(r.x_range(), r.center().y, stroke);
+        p.vline(r.center().x, r.center().y..=r.bottom(), stroke);
+    } else if matches!(kind, "class" | "sql_table") {
         for y in [r.top() + 8., r.top() + 16.] {
             p.hline(r.x_range(), y, stroke);
         }

@@ -221,7 +221,6 @@ impl Editor {
     ) -> Option<String> {
         let i = port.node;
         let group = i >= self.places.len();
-        let s = panel.source;
         let mut edit = self.node_actions(g, &mut columns[0], panel, port);
         let last = columns.len() - 1;
         if port.row.is_none() {
@@ -230,7 +229,7 @@ impl Editor {
                 middle.separator();
                 middle.strong("Appearance");
             }
-            edit = self.appearance(g, middle, s, i, group).or(edit);
+            edit = self.appearance(g, middle, panel, i, group).or(edit);
         }
         let panel_ui = &mut columns[last];
         if group {
@@ -322,15 +321,31 @@ impl Editor {
         }
     }
 
-    fn appearance(&self, g: &Graph, ui: &mut Ui, s: &str, i: usize, group: bool) -> Option<String> {
+    fn appearance(
+        &self,
+        g: &Graph,
+        ui: &mut Ui,
+        panel: &Inspector<'_>,
+        i: usize,
+        group: bool,
+    ) -> Option<String> {
+        let s = panel.source;
         let n = &g.nodes[i];
         let props = n.effective();
         let mut edit = None;
         let style = Properties::text(s, &props.style);
         ui.horizontal_wrapped(|ui| {
+            let current = Properties::text(s, &props.shape);
+            let current = if current.is_empty() {
+                "ellipse"
+            } else {
+                current
+            };
             if !group
                 && !n.fixed_label
-                && let Some(shape) = g.shape_picker(ui, s, i)
+                && let Some(shape) =
+                    palette::picker(ui, panel.palette, g.shapes(), current, |_| true)
+                && shape != current
             {
                 edit = self.node_attr(s, g, i, "shape", &n.props.shape, shape);
             }

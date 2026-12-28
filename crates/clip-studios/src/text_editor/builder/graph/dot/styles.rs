@@ -166,8 +166,6 @@ fn card(s: &str, n: &Node, section: bool) -> Card {
             .collect();
     } else if shape.is_empty() || shape == "doublecircle" {
         card.shape = Shape::Ellipse;
-    } else if shape == "component" {
-        card.shape = Shape::Component;
     } else if card.shape == Shape::Box && has(style, "rounded") {
         card.shape = Shape::Round;
     }
