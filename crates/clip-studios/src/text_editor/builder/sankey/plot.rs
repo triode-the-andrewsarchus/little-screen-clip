@@ -145,13 +145,13 @@ impl Editor {
                 self.begin(hit, at, response);
             }
         }
-        if let Some(point) = response.interact_pointer_pos() {
+        if let Some(point) = drawing::drag_position(ui, response) {
             self.update(
                 view.world(point, r),
                 ui.input(|input| input.modifiers.shift),
             );
         }
-        if !ui.input(|input| input.pointer.primary_down()) {
+        if !ui.input(clip_ui::ui_ext::drag_held) {
             let drag = self.drag.take()?;
             ui.ctx().request_repaint();
             return drag.gesture.change(&self.data, drag.target, self.amount);

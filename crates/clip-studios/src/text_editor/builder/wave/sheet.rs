@@ -337,10 +337,10 @@ impl Timing {
         {
             self.press(hit, response.double_clicked());
         }
-        if let Some(point) = response.interact_pointer_pos() {
+        if let Some(point) = drawing::drag_position(ui, response) {
             self.update_drag(grid, point);
         }
-        if self.drag.is_some() && !ui.input(|i| i.pointer.primary_down()) {
+        if self.drag.is_some() && !ui.input(clip_ui::ui_ext::drag_held) {
             let action = self.drag.take()?.change();
             ui.ctx().request_repaint();
             return action;

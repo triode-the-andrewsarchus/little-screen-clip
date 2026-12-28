@@ -128,7 +128,7 @@ impl Treemap {
 
     fn pointer(&mut self, ui: &Ui, layout: &Layout, response: &Response) -> Option<Edit> {
         let drag = self.drag.as_mut()?;
-        if let Some(pos) = response.interact_pointer_pos() {
+        if let Some(pos) = drawing::drag_position(ui, response) {
             match drag {
                 Drag::Move { at, destination } => {
                     *at = pos;
@@ -150,7 +150,7 @@ impl Treemap {
                 }
             }
         }
-        if ui.input(|i| i.pointer.primary_down()) {
+        if ui.input(clip_ui::ui_ext::drag_held) {
             return None;
         }
         ui.ctx().request_repaint();
