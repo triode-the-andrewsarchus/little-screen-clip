@@ -2,7 +2,7 @@
 //! key-chord/combo pills, hit-testing, and legends.
 use super::{
     boards::KeyGeom,
-    keymap::{Binding, KeymapDoc},
+    keymap::{Binding, KeyLegends, KeymapDoc},
     layouts::LayoutId,
 };
 use crate::tools::file_input::drop_overlay;
@@ -20,9 +20,11 @@ pub(in crate::tools::hardware::keys) enum Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tools::hardware::keys) enum BoardClick {
-    Key(usize),
-    Combo(usize),
+pub(in crate::tools::hardware::keys) enum BoardAction {
+    ClickKey(usize),
+    ClickCombo(usize),
+    SwapKeys { from: usize, to: usize, copy: bool },
+    SelectLayerKey { layer: usize, key: usize },
 }
 
 pub(in crate::tools::hardware::keys) struct RenderState<'a> {
@@ -34,24 +36,87 @@ pub(in crate::tools::hardware::keys) struct RenderState<'a> {
     pub selected_combo: Option<usize>,
     pub picking_combo_keys: bool,
     pub show_combos: bool,
+    pub heatmap: bool,
     pub listening: bool,
     pub down: &'a BTreeSet<String>,
     pub hits: &'a BTreeMap<String, usize>,
+    pub sim_held_keys: &'a BTreeSet<usize>,
     pub hovered_drop: bool,
+}
+
+pub(in crate::tools::hardware::keys) fn draw_all_layers(
+    ui: &mut Ui,
+    state: &RenderState<'_>,
+    drag_from: &mut Option<usize>,
+) -> Option<BoardAction> {
+    let mut action = None;
+    for (li, layer) in state.doc.layers.iter().enumerate() {
+        let tri_tag = state
+            .doc
+            .conditional_layers
+            .iter()
+            .find(|c| c.then_layer as usize == li)
+            .map(|c| {
+                let lhs: Vec<String> = c.if_layers.iter().map(u8::to_string).collect();
+                format!("   [tri: {}]", lhs.join("+"))
+            })
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            if li == state.active_layer {
+                ui.strong(format!("▶ Layer {li}: {}{tri_tag}", layer.name));
+            } else {
+                ui.weak(format!("Layer {li}: {}{tri_tag}", layer.name));
+            }
+        });
+        let layer_state = RenderState {
+            doc: state.doc,
+            active_layer: li,
+            os_layout: state.os_layout,
+            mode: state.mode,
+            selected: if li == state.active_layer {
+                state.selected
+            } else {
+                None
+            },
+            selected_combo: state.selected_combo,
+            picking_combo_keys: false,
+            show_combos: state.show_combos,
+            heatmap: state.heatmap,
+            listening: li == state.active_layer && state.listening,
+            down: state.down,
+            hits: state.hits,
+            sim_held_keys: state.sim_held_keys,
+            hovered_drop: li == 0 && state.hovered_drop,
+        };
+        if let Some(ev) = draw_board(ui, &layer_state, 200.0, drag_from) {
+            action = Some(match ev {
+                BoardAction::ClickKey(key) => BoardAction::SelectLayerKey { layer: li, key },
+                other => other,
+            });
+        }
+        ui.add_space(6.0);
+    }
+    action
 }
 
 pub(in crate::tools::hardware::keys) fn draw_board(
     ui: &mut Ui,
     state: &RenderState<'_>,
     max_height: f32,
-) -> Option<BoardClick> {
+    drag_from: &mut Option<usize>,
+) -> Option<BoardAction> {
     let bw = state.doc.board.width_units();
     let bh = state.doc.board.height_units();
     let avail_w = ui.available_width().max(120.);
     let unit = (avail_w / bw)
         .min((max_height.max(140.) / bh).clamp(16., 76.))
         .clamp(14., 76.);
-    let (board_rect, resp) = ui.allocate_exact_size(vec2(avail_w, unit * bh), Sense::click());
+    let sense = if state.mode == Mode::Edit && !state.picking_combo_keys {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (board_rect, resp) = ui.allocate_exact_size(vec2(avail_w, unit * bh), sense);
     let origin = pos2(
         board_rect.center().x - bw * unit * 0.5 - state.doc.board.bounds[0] * unit,
         board_rect.top() - state.doc.board.bounds[1] * unit,
@@ -60,12 +125,28 @@ pub(in crate::tools::hardware::keys) fn draw_board(
 
     let hover_pt = resp.hover_pos();
     let mut hovered_idx = None;
-    let mut clicked = None;
+    let mut action = None;
 
     let active_combo_keys: &[usize] = state
         .selected_combo
         .and_then(|ci| state.doc.combos.get(ci))
         .map_or(&[], |c| c.keys.as_slice());
+
+    let enc_slots = state.doc.board.encoder_indices();
+    let max_hits = if state.heatmap {
+        (0..state.doc.board.keys.len())
+            .map(|i| {
+                state
+                    .doc
+                    .match_state(state.active_layer, i, state.down, state.hits)
+                    .hit_count
+            })
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        1
+    };
 
     let v = ui.visuals();
     let accent = v.selection.bg_fill;
@@ -83,18 +164,21 @@ pub(in crate::tools::hardware::keys) fn draw_board(
         if is_hovered {
             hovered_idx = Some(k.index);
             if resp.clicked() {
-                clicked = Some(BoardClick::Key(k.index));
+                action = Some(BoardAction::ClickKey(k.index));
             }
         }
 
         let m = state
             .doc
             .match_state(state.active_layer, k.index, state.down, state.hits);
-        let held = m.tap_held;
-        let hold_held = m.hold_held && !m.tap_held;
+        let sim_held = state.sim_held_keys.contains(&k.index);
+        let held = m.tap_held || sim_held;
+        let hold_held = m.hold_held && !m.tap_held && !sim_held;
         let hit = m.hit_count;
         let in_active_combo = active_combo_keys.contains(&k.index);
         let is_selected = state.mode == Mode::Edit && state.selected == Some(k.index);
+        let is_drag_target =
+            state.mode == Mode::Edit && drag_from.is_some_and(|from| from != k.index && is_hovered);
         let binding = state.doc.binding_at(state.active_layer, k.index);
         let is_layer_fn = matches!(
             binding,
@@ -103,6 +187,9 @@ pub(in crate::tools::hardware::keys) fn draw_board(
                 | Binding::ToLayer(_)
                 | Binding::StickyLayer(_)
                 | Binding::LayerTap { .. }
+                | Binding::LayerMod { .. }
+                | Binding::TapToggleLayer(_)
+                | Binding::DefaultLayer(_)
         );
         let is_special = matches!(
             binding,
@@ -112,12 +199,17 @@ pub(in crate::tools::hardware::keys) fn draw_board(
                 | Binding::GraveEsc
                 | Binding::TapDance(_)
                 | Binding::StickyMod(_)
+                | Binding::KeyToggle(_)
+                | Binding::Macro(_)
         );
 
         let fill = if held {
             accent
         } else if hold_held {
             base_bg.lerp_to_gamma(hold_color, 0.42)
+        } else if state.heatmap && hit > 0 {
+            let t = (hit as f32 / max_hits as f32).sqrt().clamp(0.0, 1.0);
+            base_bg.lerp_to_gamma(heatmap_color(t), 0.72)
         } else if in_active_combo && state.mode == Mode::Edit {
             base_bg.lerp_to_gamma(
                 hold_color,
@@ -139,7 +231,9 @@ pub(in crate::tools::hardware::keys) fn draw_board(
             base_bg
         };
 
-        let stroke = if in_active_combo && state.mode == Mode::Edit {
+        let stroke = if is_drag_target {
+            Stroke::new(2.2, v.hyperlink_color)
+        } else if in_active_combo && state.mode == Mode::Edit {
             Stroke::new(2.0, hold_color)
         } else if is_selected {
             Stroke::new(2.0, if state.listening { hold_color } else { accent })
@@ -166,6 +260,31 @@ pub(in crate::tools::hardware::keys) fn draw_board(
             painter.circle(center_px, rad, fill, stroke);
             let notch = center_px + vec2(0., -rad * 0.55);
             painter.circle_filled(notch, (rad * 0.16).max(1.5), ink);
+            if let Some(enc_slot) = enc_slots.iter().position(|&ki| ki == k.index)
+                && let Some(enc) = state
+                    .doc
+                    .layers
+                    .get(state.active_layer)
+                    .and_then(|l| l.encoders.get(enc_slot))
+            {
+                let (ccw_lbl, _) = enc.ccw.short_labels(state.os_layout);
+                let (cw_lbl, _) = enc.cw.short_labels(state.os_layout);
+                let efs = (unit * 0.21).clamp(7.0, 10.5);
+                painter.text(
+                    center_px + vec2(-rad * 0.85, rad * 0.85),
+                    Align2::LEFT_CENTER,
+                    format!("↺{ccw_lbl}"),
+                    FontId::proportional(efs),
+                    v.hyperlink_color,
+                );
+                painter.text(
+                    center_px + vec2(rad * 0.85, rad * 0.85),
+                    Align2::RIGHT_CENTER,
+                    format!("↻{cw_lbl}"),
+                    FontId::proportional(efs),
+                    hold_color,
+                );
+            }
         } else if k.iso_enter && k.r.abs() < 1e-4 {
             paint_iso_enter(painter, origin, k, unit, fill, stroke);
         } else if k.r.abs() < 1e-4 && !k.iso_enter {
@@ -179,30 +298,80 @@ pub(in crate::tools::hardware::keys) fn draw_board(
             painter.add(Shape::convex_polygon(poly_pts, fill, stroke));
         }
 
-        let (primary, sub) = state
+        let legs = state
             .doc
-            .legends(state.active_layer, k.index, state.os_layout);
+            .three_legends(state.active_layer, k.index, state.os_layout);
         paint_legends(
             ui,
             painter,
             center_px,
             k,
             unit,
-            &primary,
-            sub.as_deref(),
+            &legs,
             ink,
             if hold_held {
                 hold_color
             } else {
                 v.weak_text_color()
             },
+            v.hyperlink_color,
         );
 
         if hit > 0 && !held && !hold_held {
             let angle = k.r.to_radians();
-            let offset = rotate_vec(vec2(0., k.h * unit * 0.34), angle);
-            painter.circle_filled(center_px + offset, (unit * 0.042).max(1.8), accent);
+            if state.heatmap {
+                let badge_pos =
+                    center_px + rotate_vec(vec2(-k.w * unit * 0.31, -k.h * unit * 0.28), angle);
+                painter.text(
+                    badge_pos,
+                    Align2::CENTER_CENTER,
+                    hit.to_string(),
+                    FontId::proportional((unit * 0.20).clamp(6.5, 9.5)),
+                    ink,
+                );
+            } else {
+                let offset = rotate_vec(vec2(0., k.h * unit * 0.34), angle);
+                painter.circle_filled(center_px + offset, (unit * 0.042).max(1.8), accent);
+            }
         }
+    }
+
+    // Drag-to-swap / Ctrl+or+Shift-drag-to-copy visual feedback & commit
+    if state.mode == Mode::Edit && !state.picking_combo_keys {
+        if resp.drag_started() {
+            *drag_from = hovered_idx;
+        }
+        if resp.dragged()
+            && let Some(from) = *drag_from
+            && let Some(from_pt) = key_centers.get(from).copied()
+            && let Some(ptr) = hover_pt
+        {
+            let to_pt = hovered_idx
+                .and_then(|ti| key_centers.get(ti).copied())
+                .unwrap_or(ptr);
+            let copy = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+            let line_col = if copy { v.hyperlink_color } else { accent };
+            painter.circle_stroke(from_pt, unit * 0.28, Stroke::new(1.8, line_col));
+            painter.line_segment([from_pt, to_pt], Stroke::new(2.0, line_col));
+            painter.text(
+                ptr + vec2(12., -12.),
+                Align2::LEFT_BOTTOM,
+                if copy { "Copy key" } else { "Swap keys" },
+                FontId::proportional(11.0),
+                line_col,
+            );
+        }
+        if resp.drag_stopped() {
+            if let Some(from) = drag_from.take()
+                && let Some(to) = hovered_idx
+                && from != to
+            {
+                let copy = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+                action = Some(BoardAction::SwapKeys { from, to, copy });
+            }
+        }
+    } else {
+        *drag_from = None;
     }
 
     // Key-chord / multi-key combo pills overlay
@@ -297,7 +466,7 @@ pub(in crate::tools::hardware::keys) fn draw_board(
             if hover_pt.is_some_and(|p| pill_rect.contains(p)) {
                 hovered_combo = Some(ci);
                 if resp.clicked() {
-                    clicked = Some(BoardClick::Combo(ci));
+                    action = Some(BoardAction::ClickCombo(ci));
                 }
             }
         }
@@ -329,18 +498,41 @@ pub(in crate::tools::hardware::keys) fn draw_board(
         let m = state
             .doc
             .match_state(state.active_layer, idx, state.down, state.hits);
-        let (primary, sub) = state.doc.legends(state.active_layer, idx, state.os_layout);
+        let legs = state
+            .doc
+            .three_legends(state.active_layer, idx, state.os_layout);
         let matrix = k
             .matrix
             .map_or_else(String::new, |[r, c]| format!(" · R{r}C{c}"));
-        let sub_txt = sub.map_or_else(String::new, |s| format!(" / hold {s}"));
+        let sub_txt = legs
+            .hold
+            .map_or_else(String::new, |s| format!(" / hold {s}"));
+        let enc_txt = enc_slots
+            .iter()
+            .position(|&ki| ki == idx)
+            .and_then(|slot| {
+                state
+                    .doc
+                    .layers
+                    .get(state.active_layer)
+                    .and_then(|l| l.encoders.get(slot))
+            })
+            .map_or_else(String::new, |e| {
+                format!("\nEncoder ↺ {}  |  ↻ {}", e.ccw.to_qmk(), e.cw.to_qmk())
+            });
         let custom_tag = if state.doc.custom_assigns.contains_key(&idx) {
             " · custom override"
         } else {
             ""
         };
+        let drag_hint = if state.mode == Mode::Edit && !state.picking_combo_keys {
+            "\nDrag onto another key to swap (Shift/Ctrl+drag to copy)"
+        } else {
+            ""
+        };
         let tip = format!(
-            "#{idx}{matrix}: {primary}{sub_txt}\nQMK: {}   |   ZMK: {}\nTester key: {os_code}{custom_tag}   ·   ×{}",
+            "#{idx}{matrix}: {}{sub_txt}\nQMK: {}   |   ZMK: {}{enc_txt}\nTester key: {os_code}{custom_tag}   ·   ×{}{drag_hint}",
+            legs.primary,
             b.to_qmk(),
             b.to_zmk(),
             m.hit_count
@@ -353,11 +545,22 @@ pub(in crate::tools::hardware::keys) fn draw_board(
         drop_overlay(
             ui,
             board_rect,
-            "Drop QMK (.json/.c), ZMK (.keymap), KLE, or custom layout",
+            "Drop QMK (.json/.c), Vial (.vil), ZMK (.keymap), KLE, or custom layout",
         );
     }
 
-    clicked
+    action
+}
+
+fn heatmap_color(t: f32) -> Color32 {
+    let cool = Color32::from_rgb(46, 125, 155);
+    let mid = Color32::from_rgb(229, 169, 60);
+    let hot = Color32::from_rgb(224, 82, 82);
+    if t < 0.5 {
+        cool.lerp_to_gamma(mid, t * 2.0)
+    } else {
+        mid.lerp_to_gamma(hot, (t - 0.5) * 2.0)
+    }
 }
 
 fn paint_iso_enter(
@@ -398,58 +601,94 @@ fn paint_legends(
     center: Pos2,
     k: &KeyGeom,
     unit: f32,
-    primary: &str,
-    sub: Option<&str>,
+    legs: &KeyLegends,
     ink: Color32,
     sub_ink: Color32,
+    top_right_ink: Color32,
 ) {
     let cap_w = (k.w * unit - unit * 0.14).max(8.);
-    let chars = primary.chars().count().max(1) as f32;
-    let fs = (unit * 0.34).min(20.).min(cap_w * 1.48 / chars).max(7.5);
     let angle = k.r.to_radians();
-    let main_offset = if sub.is_some() {
-        rotate_vec(vec2(0., -unit * 0.12), angle)
+    let chars = legs.primary.chars().count().max(1) as f32;
+    let fs = (unit * 0.34).min(20.).min(cap_w * 1.48 / chars).max(7.5);
+    let main_offset = if legs.hold.is_some() {
+        vec2(0., -unit * 0.10)
     } else {
         Vec2::ZERO
     };
-    let main_center = center + main_offset;
+    paint_rotated_label(
+        ui,
+        painter,
+        center,
+        k.r,
+        angle,
+        main_offset,
+        &legs.primary,
+        fs,
+        ink,
+    );
 
-    if k.r.abs() < 1e-4 {
+    if let Some(sub_txt) = &legs.hold {
+        let sub_chars = sub_txt.chars().count().max(1) as f32;
+        let sub_fs = (unit * 0.22).min(12.).min(cap_w * 1.4 / sub_chars).max(6.5);
+        paint_rotated_label(
+            ui,
+            painter,
+            center,
+            k.r,
+            angle,
+            vec2(0., k.h * unit * 0.25),
+            sub_txt,
+            sub_fs,
+            sub_ink,
+        );
+    }
+
+    if let Some(tr_txt) = &legs.top_right {
+        let tr_chars = tr_txt.chars().count().max(1) as f32;
+        let tr_fs = (unit * 0.19)
+            .min(10.5)
+            .min(cap_w * 0.85 / tr_chars)
+            .max(6.0);
+        paint_rotated_label(
+            ui,
+            painter,
+            center,
+            k.r,
+            angle,
+            vec2(k.w * unit * 0.26, -k.h * unit * 0.29),
+            tr_txt,
+            tr_fs,
+            top_right_ink,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_rotated_label(
+    ui: &Ui,
+    painter: &egui::Painter,
+    center: Pos2,
+    angle_deg: f32,
+    angle_rad: f32,
+    local_offset: Vec2,
+    text: &str,
+    fs: f32,
+    color: Color32,
+) {
+    let target = center + rotate_vec(local_offset, angle_rad);
+    if angle_deg.abs() < 1e-4 {
         painter.text(
-            main_center,
+            target,
             Align2::CENTER_CENTER,
-            primary,
+            text,
             FontId::proportional(fs),
-            ink,
+            color,
         );
     } else {
         let galley =
-            ui.fonts_mut(|f| f.layout_no_wrap(primary.to_owned(), FontId::proportional(fs), ink));
-        let half = galley.size() * 0.5;
-        let top_left = main_center - rotate_vec(half, angle);
-        painter.add(TextShape::new(top_left, galley, ink).with_angle(angle));
-    }
-
-    if let Some(sub_txt) = sub {
-        let sub_chars = sub_txt.chars().count().max(1) as f32;
-        let sub_fs = (unit * 0.22).min(12.).min(cap_w * 1.4 / sub_chars).max(6.5);
-        let sub_center = center + rotate_vec(vec2(0., k.h * unit * 0.25), angle);
-        if k.r.abs() < 1e-4 {
-            painter.text(
-                sub_center,
-                Align2::CENTER_CENTER,
-                sub_txt,
-                FontId::proportional(sub_fs),
-                sub_ink,
-            );
-        } else {
-            let galley = ui.fonts_mut(|f| {
-                f.layout_no_wrap(sub_txt.to_owned(), FontId::proportional(sub_fs), sub_ink)
-            });
-            let half = galley.size() * 0.5;
-            let top_left = sub_center - rotate_vec(half, angle);
-            painter.add(TextShape::new(top_left, galley, sub_ink).with_angle(angle));
-        }
+            ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(fs), color));
+        let top_left = target - rotate_vec(galley.size() * 0.5, angle_rad);
+        painter.add(TextShape::new(top_left, galley, color).with_angle(angle_rad));
     }
 }
 

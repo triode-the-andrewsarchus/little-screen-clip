@@ -5,10 +5,14 @@ use super::{
         export_custom_json, export_qmk_c, export_qmk_json, export_zmk_keymap, parse_qmk_binding,
     },
     keymap::{
-        Binding, Combo, CustomAssign, History, KEYCODES, KeyCategory, KeymapDoc, MODIFIERS,
-        SpaceCadetKind, mod_short_label, qmk_to_spec,
+        Binding, Combo, ConditionalLayer, CustomAssign, EncoderBinding, History, HoldTapBehavior,
+        HoldTapFlavor, KEYCODES, KeyCategory, KeyOverride, KeymapDoc, MODIFIERS, MacroDef,
+        MacroStep, SpaceCadetKind, TapDanceDef, mod_short_label, qmk_to_spec,
     },
+    layouts::LayoutId,
     render::Mode,
+    svg::export_svg_cheatsheet,
+    vial::export_vial,
 };
 use egui::{ScrollArea, Ui, vec2};
 use std::collections::HashMap;
@@ -18,7 +22,18 @@ pub(in crate::tools::hardware::keys) enum RightPane {
     #[default]
     Palette,
     Combos,
+    Behaviors,
     Code,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::tools::hardware::keys) enum BehaviorTab {
+    #[default]
+    HoldTap,
+    TapDance,
+    Overrides,
+    Macros,
+    TriLayers,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +42,8 @@ pub(in crate::tools::hardware::keys) enum PreviewFormat {
     QmkJson,
     QmkC,
     Zmk,
+    Vial,
+    Svg,
     CustomJson,
 }
 
@@ -36,6 +53,8 @@ impl PreviewFormat {
             Self::QmkJson => "QMK JSON",
             Self::QmkC => "QMK keymap.c",
             Self::Zmk => "ZMK .keymap",
+            Self::Vial => "Vial .vil",
+            Self::Svg => "SVG cheat-sheet",
             Self::CustomJson => "Tester JSON",
         }
     }
@@ -43,6 +62,7 @@ impl PreviewFormat {
 
 pub(in crate::tools::hardware::keys) struct EditorState {
     pub right_pane: RightPane,
+    pub behavior_tab: BehaviorTab,
     pub search: String,
     pub category: Option<KeyCategory>,
     pub auto_advance: bool,
@@ -55,6 +75,7 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             right_pane: RightPane::Palette,
+            behavior_tab: BehaviorTab::HoldTap,
             search: String::new(),
             category: None,
             auto_advance: true,
@@ -81,7 +102,16 @@ pub(in crate::tools::hardware::keys) fn show_layer_bar(
     ui.horizontal_wrapped(|ui| {
         ui.label("Layer");
         for i in 0..doc.layers.len() {
-            let label = format!("{i}: {}", doc.layers[i].name);
+            let tri = doc
+                .conditional_layers
+                .iter()
+                .find(|c| c.then_layer as usize == i)
+                .map(|c| {
+                    let lhs: Vec<String> = c.if_layers.iter().map(u8::to_string).collect();
+                    format!(" [{}→{i}]", lhs.join("+"))
+                })
+                .unwrap_or_default();
+            let label = format!("{i}: {}{tri}", doc.layers[i].name);
             if ui.selectable_label(*active_layer == i, label).clicked() {
                 *active_layer = i;
             }
@@ -318,28 +348,40 @@ fn show_key_inspector(
         Binding::Key(qmk) => {
             qmk_code_row(ui, "QMK keycode", idx, qmk);
         }
-        Binding::ModTap { modifier, tap, .. } => {
+        Binding::ModTap {
+            modifier,
+            tap,
+            behavior,
+        } => {
             modifier_combo(ui, "Hold mod", ("mt_mod", idx), modifier);
             qmk_code_row(ui, "Tap keycode", idx, tap);
+            hold_tap_behavior_combo(ui, ("mt_bhv", idx), behavior, &doc.hold_taps);
         }
-        Binding::LayerTap { layer, tap, .. } => {
+        Binding::LayerTap {
+            layer,
+            tap,
+            behavior,
+        } => {
             layer_combo(ui, "Hold layer", ("lt_layer", idx), layer, layer_count);
             qmk_code_row(ui, "Tap keycode", idx, tap);
+            hold_tap_behavior_combo(ui, ("lt_bhv", idx), behavior, &doc.hold_taps);
         }
         Binding::MomentaryLayer(_)
         | Binding::ToggleLayer(_)
         | Binding::ToLayer(_)
         | Binding::StickyLayer(_)
         | Binding::TapToggleLayer(_)
-        | Binding::DefaultLayer(_) => {
-            let (mut mode_idx, mut layer_num) = match &next_binding {
-                Binding::MomentaryLayer(l) => (0_usize, *l),
-                Binding::ToggleLayer(l) => (1, *l),
-                Binding::ToLayer(l) => (2, *l),
-                Binding::StickyLayer(l) => (3, *l),
-                Binding::TapToggleLayer(l) => (4, *l),
-                Binding::DefaultLayer(l) => (5, *l),
-                _ => (0, 0),
+        | Binding::DefaultLayer(_)
+        | Binding::LayerMod { .. } => {
+            let (mut mode_idx, mut layer_num, mut lm_mod) = match &next_binding {
+                Binding::MomentaryLayer(l) => (0_usize, *l, "LSFT".to_owned()),
+                Binding::ToggleLayer(l) => (1, *l, "LSFT".to_owned()),
+                Binding::ToLayer(l) => (2, *l, "LSFT".to_owned()),
+                Binding::StickyLayer(l) => (3, *l, "LSFT".to_owned()),
+                Binding::TapToggleLayer(l) => (4, *l, "LSFT".to_owned()),
+                Binding::DefaultLayer(l) => (5, *l, "LSFT".to_owned()),
+                Binding::LayerMod { layer, modifier } => (6, *layer, modifier.clone()),
+                _ => (0, 0, "LSFT".to_owned()),
             };
             ui.horizontal_wrapped(|ui| {
                 ui.label("Layer mode");
@@ -350,6 +392,7 @@ fn show_key_inspector(
                     (3, "OSL (one-shot)"),
                     (4, "TT (tap-tog)"),
                     (5, "DF (default)"),
+                    (6, "LM (layer+mod)"),
                 ] {
                     if ui.selectable_label(mode_idx == i, lbl).clicked() {
                         mode_idx = i;
@@ -363,18 +406,21 @@ fn show_key_inspector(
                 &mut layer_num,
                 layer_count,
             );
+            if mode_idx == 6 {
+                modifier_combo(ui, "Hold mod", ("lm_mod", idx), &mut lm_mod);
+            }
             next_binding = match mode_idx {
                 1 => Binding::ToggleLayer(layer_num),
                 2 => Binding::ToLayer(layer_num),
                 3 => Binding::StickyLayer(layer_num),
                 4 => Binding::TapToggleLayer(layer_num),
                 5 => Binding::DefaultLayer(layer_num),
+                6 => Binding::LayerMod {
+                    layer: layer_num,
+                    modifier: lm_mod,
+                },
                 _ => Binding::MomentaryLayer(layer_num),
             };
-        }
-        Binding::LayerMod { layer, modifier } => {
-            layer_combo(ui, "Target layer", ("lm_layer", idx), layer, layer_count);
-            modifier_combo(ui, "Hold mod", ("lm_mod", idx), modifier);
         }
         Binding::Modified { modifier, key } => {
             modifier_combo(ui, "Chord mods", ("mod_fn", idx), modifier);
@@ -399,18 +445,28 @@ fn show_key_inspector(
             ui.weak("Tap sends Esc (`Escape`). Shift/GUI + tap sends ~ / `.");
         }
         Binding::TapDance(name) => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Tap dance ID");
-                ui.add(egui::TextEdit::singleline(name).desired_width(120.));
+                ui.add(egui::TextEdit::singleline(name).desired_width(110.));
+                for td in &doc.tap_dances {
+                    if ui.selectable_label(name == &td.name, &td.name).clicked() {
+                        *name = td.name.clone();
+                    }
+                }
             });
         }
         Binding::KeyToggle(k) => {
             qmk_code_row(ui, "Toggle key", idx, k);
         }
         Binding::Macro(name) => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Macro ID");
-                ui.add(egui::TextEdit::singleline(name).desired_width(120.));
+                ui.add(egui::TextEdit::singleline(name).desired_width(110.));
+                for m in &doc.macros {
+                    if ui.selectable_label(name == &m.name, &m.name).clicked() {
+                        *name = m.name.clone();
+                    }
+                }
             });
         }
         Binding::Raw { qmk, zmk, label } => {
@@ -440,6 +496,54 @@ fn show_key_inspector(
     ui.horizontal_wrapped(|ui| {
         ui.weak(format!("QMK: {}   ·   ZMK: {}", b.to_qmk(), b.to_zmk()));
     });
+
+    if key.encoder
+        && let Some(enc_slot) = doc.board.encoder_indices().iter().position(|&ki| ki == idx)
+    {
+        ui.add_space(4.);
+        let mut enc = doc.layers[active_layer]
+            .encoders
+            .get(enc_slot)
+            .cloned()
+            .unwrap_or_default();
+        let orig_enc = enc.clone();
+        egui::CollapsingHeader::new(format!("Encoder #{enc_slot} Rotation (CCW / CW)"))
+            .id_salt(("enc_edit", idx))
+            .default_open(true)
+            .show(ui, |ui| {
+                let mut ccw_txt = enc.ccw.to_qmk();
+                ui.horizontal(|ui| {
+                    ui.label("↺ CCW");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut ccw_txt).desired_width(130.))
+                        .changed()
+                    {
+                        enc.ccw = parse_qmk_binding(&ccw_txt, &HashMap::new());
+                    }
+                    ui.weak(enc.ccw.to_zmk());
+                });
+                let mut cw_txt = enc.cw.to_qmk();
+                ui.horizontal(|ui| {
+                    ui.label("↻ CW ");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut cw_txt).desired_width(130.))
+                        .changed()
+                    {
+                        enc.cw = parse_qmk_binding(&cw_txt, &HashMap::new());
+                    }
+                    ui.weak(enc.cw.to_zmk());
+                });
+            });
+        if enc != orig_enc {
+            history.push(doc);
+            if enc_slot >= doc.layers[active_layer].encoders.len() {
+                doc.layers[active_layer]
+                    .encoders
+                    .resize_with(enc_slot + 1, EncoderBinding::default);
+            }
+            doc.layers[active_layer].encoders[enc_slot] = enc;
+        }
+    }
 
     ui.add_space(4.);
     let has_custom = doc.custom_assigns.contains_key(&idx);
@@ -538,6 +642,35 @@ fn qmk_code_row(ui: &mut Ui, title: &str, idx: usize, code: &mut String) {
     });
 }
 
+fn hold_tap_behavior_combo(
+    ui: &mut Ui,
+    id: (&str, usize),
+    current: &mut Option<String>,
+    behaviors: &[HoldTapBehavior],
+) {
+    ui.horizontal(|ui| {
+        ui.label("Behavior");
+        let label = current.as_deref().unwrap_or("Default (&mt / &lt)");
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(current, None, "Default (&mt / &lt)");
+                for bhv in behaviors {
+                    ui.selectable_value(
+                        current,
+                        Some(bhv.name.clone()),
+                        format!(
+                            "&{} ({} · {}ms)",
+                            bhv.name,
+                            bhv.flavor.label(),
+                            bhv.tapping_term_ms
+                        ),
+                    );
+                }
+            });
+    });
+}
+
 fn modifier_combo(ui: &mut Ui, label: &str, id: (&str, usize), current: &mut String) {
     ui.horizontal(|ui| {
         ui.label(label);
@@ -593,6 +726,21 @@ fn show_right_pane(
         {
             state.right_pane = RightPane::Combos;
         }
+        let bhv_total = doc.hold_taps.len()
+            + doc.tap_dances.len()
+            + doc.overrides.len()
+            + doc.macros.len()
+            + doc.conditional_layers.len();
+        if ui
+            .selectable_label(
+                state.right_pane == RightPane::Behaviors,
+                format!("Behaviors ({bhv_total})"),
+            )
+            .clicked()
+        {
+            state.right_pane = RightPane::Behaviors;
+            state.picking_combo_keys = false;
+        }
         if ui
             .selectable_label(state.right_pane == RightPane::Code, "Live code")
             .clicked()
@@ -611,6 +759,7 @@ fn show_right_pane(
     match state.right_pane {
         RightPane::Palette => show_palette(ui, state, doc, active_layer, selected, history),
         RightPane::Combos => show_combos(ui, state, doc, active_layer, history),
+        RightPane::Behaviors => show_behaviors(ui, state, doc, history),
         RightPane::Code => show_code_preview(ui, state, doc),
     }
 }
@@ -829,11 +978,383 @@ fn apply_palette_pick(binding: &mut Binding, qmk: &str) {
     }
 }
 
+fn show_behaviors(
+    ui: &mut Ui,
+    state: &mut EditorState,
+    doc: &mut KeymapDoc,
+    history: &mut History,
+) {
+    ui.horizontal_wrapped(|ui| {
+        for (tab, label) in [
+            (
+                BehaviorTab::HoldTap,
+                format!("Hold-Tap ({})", doc.hold_taps.len()),
+            ),
+            (
+                BehaviorTab::TapDance,
+                format!("Tap Dance ({})", doc.tap_dances.len()),
+            ),
+            (
+                BehaviorTab::Overrides,
+                format!("Overrides ({})", doc.overrides.len()),
+            ),
+            (
+                BehaviorTab::Macros,
+                format!("Macros ({})", doc.macros.len()),
+            ),
+            (
+                BehaviorTab::TriLayers,
+                format!("Tri-Layers ({})", doc.conditional_layers.len()),
+            ),
+        ] {
+            ui.selectable_value(&mut state.behavior_tab, tab, label);
+        }
+    });
+    ui.separator();
+    let max_h = ui.available_height().clamp(140., 225.);
+    ScrollArea::vertical()
+        .id_salt(("behaviors_scroll", state.behavior_tab as u8))
+        .max_height(max_h)
+        .show(ui, |ui| match state.behavior_tab {
+            BehaviorTab::HoldTap => show_hold_tap_tab(ui, doc, history),
+            BehaviorTab::TapDance => show_tap_dance_tab(ui, doc, history),
+            BehaviorTab::Overrides => show_overrides_tab(ui, doc, history),
+            BehaviorTab::Macros => show_macros_tab(ui, doc, history),
+            BehaviorTab::TriLayers => show_tri_layers_tab(ui, doc, history),
+        });
+}
+
+fn show_hold_tap_tab(ui: &mut Ui, doc: &mut KeymapDoc, history: &mut History) {
+    if ui.button("+ Add hold-tap behavior").clicked() {
+        history.push(doc);
+        let n = doc.hold_taps.len();
+        doc.hold_taps.push(HoldTapBehavior {
+            name: if n == 0 {
+                "hm".into()
+            } else {
+                format!("hm_{n}")
+            },
+            flavor: HoldTapFlavor::Balanced,
+            tapping_term_ms: 200,
+            quick_tap_ms: Some(150),
+            require_prior_idle_ms: Some(125),
+        });
+    }
+    let mut del = None;
+    for (i, orig) in doc.hold_taps.clone().iter().enumerate() {
+        let mut cur = orig.clone();
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Name &");
+                ui.add(egui::TextEdit::singleline(&mut cur.name).desired_width(80.));
+                egui::ComboBox::from_id_salt(("ht_flavor", i))
+                    .selected_text(cur.flavor.label())
+                    .show_ui(ui, |ui| {
+                        for &fl in HoldTapFlavor::ALL {
+                            ui.selectable_value(&mut cur.flavor, fl, fl.label());
+                        }
+                    });
+                if ui.button("×").clicked() {
+                    del = Some(i);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let mut term = cur.tapping_term_ms as u32;
+                ui.label("Tap term");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut term)
+                            .range(50..=1000)
+                            .suffix("ms"),
+                    )
+                    .changed()
+                {
+                    cur.tapping_term_ms = term as u16;
+                }
+                let mut qt_on = cur.quick_tap_ms.is_some();
+                if ui.checkbox(&mut qt_on, "Quick-tap").changed() {
+                    cur.quick_tap_ms = qt_on.then_some(150);
+                }
+                if let Some(qt) = cur.quick_tap_ms.as_mut() {
+                    let mut v = *qt as u32;
+                    if ui
+                        .add(egui::DragValue::new(&mut v).range(0..=1000).suffix("ms"))
+                        .changed()
+                    {
+                        *qt = v as u16;
+                    }
+                }
+                let mut idle_on = cur.require_prior_idle_ms.is_some();
+                if ui.checkbox(&mut idle_on, "Prior idle").changed() {
+                    cur.require_prior_idle_ms = idle_on.then_some(125);
+                }
+                if let Some(idle) = cur.require_prior_idle_ms.as_mut() {
+                    let mut v = *idle as u32;
+                    if ui
+                        .add(egui::DragValue::new(&mut v).range(0..=1000).suffix("ms"))
+                        .changed()
+                    {
+                        *idle = v as u16;
+                    }
+                }
+            });
+        });
+        if &cur != orig {
+            history.push(doc);
+            doc.hold_taps[i] = cur;
+        }
+    }
+    if let Some(i) = del {
+        history.push(doc);
+        doc.hold_taps.remove(i);
+    }
+}
+
+fn show_tap_dance_tab(ui: &mut Ui, doc: &mut KeymapDoc, history: &mut History) {
+    if ui.button("+ Add tap dance").clicked() {
+        history.push(doc);
+        let n = doc.tap_dances.len();
+        doc.tap_dances.push(TapDanceDef {
+            name: format!("TD{n}"),
+            on_tap: Binding::Key("KC_ESC".into()),
+            on_hold: Binding::None,
+            on_double_tap: Binding::Key("KC_GRV".into()),
+            on_tap_hold: Binding::None,
+            tapping_term_ms: 200,
+        });
+    }
+    let mut del = None;
+    for (i, orig) in doc.tap_dances.clone().iter().enumerate() {
+        let mut cur = orig.clone();
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("ID");
+                ui.add(egui::TextEdit::singleline(&mut cur.name).desired_width(70.));
+                let mut term = cur.tapping_term_ms as u32;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut term)
+                            .range(50..=1000)
+                            .suffix("ms"),
+                    )
+                    .changed()
+                {
+                    cur.tapping_term_ms = term as u16;
+                }
+                if ui.button("×").clicked() {
+                    del = Some(i);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (lbl, slot) in [
+                    ("1×Tap", &mut cur.on_tap),
+                    ("Hold", &mut cur.on_hold),
+                    ("2×Tap", &mut cur.on_double_tap),
+                    ("Tap+Hold", &mut cur.on_tap_hold),
+                ] {
+                    ui.label(lbl);
+                    let mut q = slot.to_qmk();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut q).desired_width(78.))
+                        .changed()
+                    {
+                        *slot = parse_qmk_binding(&q, &HashMap::new());
+                    }
+                }
+            });
+        });
+        if &cur != orig {
+            history.push(doc);
+            doc.tap_dances[i] = cur;
+        }
+    }
+    if let Some(i) = del {
+        history.push(doc);
+        doc.tap_dances.remove(i);
+    }
+}
+
+fn show_overrides_tab(ui: &mut Ui, doc: &mut KeymapDoc, history: &mut History) {
+    if ui.button("+ Add key override / mod-morph").clicked() {
+        history.push(doc);
+        let n = doc.overrides.len();
+        doc.overrides.push(KeyOverride {
+            name: format!("ov_{n}"),
+            trigger_mod: "LSFT".into(),
+            trigger_key: "KC_BSPC".into(),
+            replacement: Binding::Key("KC_DEL".into()),
+            layers: Vec::new(),
+        });
+    }
+    let mut del = None;
+    for (i, orig) in doc.overrides.clone().iter().enumerate() {
+        let mut cur = orig.clone();
+        ui.group(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut cur.name).desired_width(75.));
+                modifier_combo(ui, "Mod", ("ov_mod", i), &mut cur.trigger_mod);
+                ui.label("Key");
+                ui.add(egui::TextEdit::singleline(&mut cur.trigger_key).desired_width(78.));
+                ui.label("→");
+                let mut repl = cur.replacement.to_qmk();
+                if ui
+                    .add(egui::TextEdit::singleline(&mut repl).desired_width(82.))
+                    .changed()
+                {
+                    cur.replacement = parse_qmk_binding(&repl, &HashMap::new());
+                }
+                if ui.button("×").clicked() {
+                    del = Some(i);
+                }
+            });
+        });
+        if &cur != orig {
+            history.push(doc);
+            doc.overrides[i] = cur;
+        }
+    }
+    if let Some(i) = del {
+        history.push(doc);
+        doc.overrides.remove(i);
+    }
+}
+
+fn show_macros_tab(ui: &mut Ui, doc: &mut KeymapDoc, history: &mut History) {
+    if ui.button("+ Add macro").clicked() {
+        history.push(doc);
+        let n = doc.macros.len();
+        doc.macros.push(MacroDef {
+            name: format!("M{n}"),
+            steps: vec![MacroStep::Text("hello".into())],
+        });
+    }
+    let mut del = None;
+    for (i, orig) in doc.macros.clone().iter().enumerate() {
+        let mut cur = orig.clone();
+        ui.group(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("ID");
+                ui.add(egui::TextEdit::singleline(&mut cur.name).desired_width(70.));
+                if ui.button("+Text").clicked() {
+                    cur.steps.push(MacroStep::Text("".into()));
+                }
+                if ui.button("+Tap").clicked() {
+                    cur.steps.push(MacroStep::Tap("KC_ENT".into()));
+                }
+                if ui.button("+Down").clicked() {
+                    cur.steps.push(MacroStep::Down("KC_LCTL".into()));
+                }
+                if ui.button("+Up").clicked() {
+                    cur.steps.push(MacroStep::Up("KC_LCTL".into()));
+                }
+                if ui.button("+Delay").clicked() {
+                    cur.steps.push(MacroStep::DelayMs(50));
+                }
+                if ui.button("×").clicked() {
+                    del = Some(i);
+                }
+            });
+            let mut rem_step = None;
+            for (si, step) in cur.steps.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    match step {
+                        MacroStep::Text(t) => {
+                            ui.label("Text");
+                            ui.add(egui::TextEdit::singleline(t).desired_width(140.));
+                        }
+                        MacroStep::Tap(k) => {
+                            ui.label("Tap");
+                            ui.add(egui::TextEdit::singleline(k).desired_width(90.));
+                        }
+                        MacroStep::Down(k) => {
+                            ui.label("Down");
+                            ui.add(egui::TextEdit::singleline(k).desired_width(90.));
+                        }
+                        MacroStep::Up(k) => {
+                            ui.label("Up");
+                            ui.add(egui::TextEdit::singleline(k).desired_width(90.));
+                        }
+                        MacroStep::DelayMs(ms) => {
+                            ui.label("Delay");
+                            let mut v = *ms as u32;
+                            if ui
+                                .add(egui::DragValue::new(&mut v).range(0..=5000).suffix("ms"))
+                                .changed()
+                            {
+                                *ms = v as u16;
+                            }
+                        }
+                    }
+                    if ui.small_button("×").clicked() {
+                        rem_step = Some(si);
+                    }
+                });
+            }
+            if let Some(si) = rem_step {
+                cur.steps.remove(si);
+            }
+        });
+        if &cur != orig {
+            history.push(doc);
+            doc.macros[i] = cur;
+        }
+    }
+    if let Some(i) = del {
+        history.push(doc);
+        doc.macros.remove(i);
+    }
+}
+
+fn show_tri_layers_tab(ui: &mut Ui, doc: &mut KeymapDoc, history: &mut History) {
+    let layer_count = doc.layers.len().max(4) as u8;
+    if ui.button("+ Add conditional / tri-layer").clicked() {
+        history.push(doc);
+        let n = doc.conditional_layers.len();
+        doc.conditional_layers.push(ConditionalLayer {
+            name: if n == 0 {
+                "adjust".into()
+            } else {
+                format!("tri_{n}")
+            },
+            if_layers: vec![1, 2],
+            then_layer: 3.min(doc.layers.len().saturating_sub(1)) as u8,
+        });
+    }
+    let mut del = None;
+    for (i, orig) in doc.conditional_layers.clone().iter().enumerate() {
+        let mut cur = orig.clone();
+        while cur.if_layers.len() < 2 {
+            cur.if_layers.push(1);
+        }
+        ui.group(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut cur.name).desired_width(80.));
+                layer_combo(ui, "If", ("tri_a", i), &mut cur.if_layers[0], layer_count);
+                layer_combo(ui, "+", ("tri_b", i), &mut cur.if_layers[1], layer_count);
+                layer_combo(ui, "→", ("tri_then", i), &mut cur.then_layer, layer_count);
+                if ui.button("×").clicked() {
+                    del = Some(i);
+                }
+            });
+        });
+        if &cur != orig {
+            history.push(doc);
+            doc.conditional_layers[i] = cur;
+        }
+    }
+    if let Some(i) = del {
+        history.push(doc);
+        doc.conditional_layers.remove(i);
+    }
+}
+
 fn show_code_preview(ui: &mut Ui, state: &mut EditorState, doc: &KeymapDoc) {
     let mut text = match state.preview_format {
         PreviewFormat::QmkJson => export_qmk_json(doc).unwrap_or_else(|e| e),
         PreviewFormat::QmkC => export_qmk_c(doc),
         PreviewFormat::Zmk => export_zmk_keymap(doc),
+        PreviewFormat::Vial => export_vial(doc).unwrap_or_else(|e| e),
+        PreviewFormat::Svg => export_svg_cheatsheet(doc, LayoutId::QwertyUs, true),
         PreviewFormat::CustomJson => export_custom_json(doc).unwrap_or_else(|e| e),
     };
     ui.horizontal_wrapped(|ui| {
@@ -841,6 +1362,8 @@ fn show_code_preview(ui: &mut Ui, state: &mut EditorState, doc: &KeymapDoc) {
             PreviewFormat::QmkJson,
             PreviewFormat::QmkC,
             PreviewFormat::Zmk,
+            PreviewFormat::Vial,
+            PreviewFormat::Svg,
             PreviewFormat::CustomJson,
         ] {
             ui.selectable_value(&mut state.preview_format, fmt, fmt.label());
