@@ -8,6 +8,8 @@ use little_clip_render::diagram::DrawingLayout;
 mod arrange;
 mod groups;
 pub(super) use arrange::clear_segment;
+mod links;
+pub(super) use links::{HandleGesture, Handles};
 mod matrix;
 mod paint;
 pub(super) use paint::Scene;

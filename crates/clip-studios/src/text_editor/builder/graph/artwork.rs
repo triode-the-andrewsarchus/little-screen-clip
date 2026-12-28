@@ -2,7 +2,7 @@
 //! this revision's checked artwork IDs to its own nodes, fields and links.
 //! Ports and Matrix use the same selection, tools and source-edit operations.
 use super::*;
-use canvas::View;
+use canvas::{HandleGesture, Handles, View};
 use clip_ui::buttons::toggle;
 use clip_ui::vectors::svg::{Geometry, Trace};
 use egui::{Color32, CursorIcon, Key, Painter, Pos2, Response, emath::RectTransform};
@@ -226,7 +226,13 @@ impl Graph {
         };
         sheet.feedback(ui, self, page.palette, pointer);
         if let Some(handles) = handles {
-            sheet.grips(ui, pointer, handles, self.native.handle);
+            handles.paint(
+                &sheet.paint,
+                sheet.ink,
+                Color32::WHITE,
+                pointer,
+                self.native.handle,
+            );
         }
         event
     }
@@ -290,23 +296,16 @@ impl Graph {
         handles: Option<Handles>,
         hover: Option<Pick>,
     ) -> bool {
-        use egui::PointerButton::Primary;
         let Some(handles) = handles else {
             self.native.handle = None;
             return false;
         };
-        if let Some(side) = drawing::press(ui, response).and_then(|at| handles.hit(at)) {
-            if response.drag_started_by(Primary) {
-                self.native.handle = Some(side);
+        match handles.interact(ui, response, &mut self.native.handle) {
+            None => return false,
+            Some(HandleGesture::Released(side)) => {
+                self.native.changed = sheet.regular(hover).map(|to| (handles.edge, side, to));
             }
-            return true;
-        }
-        let Some(side) = self.native.handle else {
-            return false;
-        };
-        if response.drag_stopped_by(Primary) {
-            self.native.handle = None;
-            self.native.changed = sheet.regular(hover).map(|to| (handles.edge, side, to));
+            Some(HandleGesture::Active) => {}
         }
         true
     }
@@ -401,19 +400,6 @@ impl Graph {
         self.native.rename_focus = double && hover.is_some();
         self.native.name_focus = double && hover.is_none();
         Some(Gesture::Select(hover))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Handles {
-    edge: usize,
-    ends: [Pos2; 2],
-    enabled: [bool; 2],
-}
-
-impl Handles {
-    fn hit(self, at: Pos2) -> Option<usize> {
-        (0..2).find(|&side| self.enabled[side] && self.ends[side].distance(at) < 10.)
     }
 }
 
@@ -573,31 +559,6 @@ impl Artwork<'_> {
             FontId::proportional(16.),
             Color32::DARK_GRAY,
         );
-    }
-
-    fn grips(&self, ui: &Ui, pt: Option<Pos2>, handles: Handles, drag: Option<usize>) {
-        let hot = drag.or_else(|| pt.and_then(|p| handles.hit(p)));
-        if let (Some(side), Some(pointer)) = (drag, pt) {
-            drag_arrow(
-                &self.paint,
-                handles.ends[1 - side],
-                pointer,
-                Stroke::new(1.9, self.ink),
-            );
-        }
-        if hot.is_some() {
-            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-        }
-        for (i, end) in handles.ends.into_iter().enumerate() {
-            if handles.enabled[i] {
-                self.paint.circle(
-                    end,
-                    if hot == Some(i) { 7. } else { 5. },
-                    Color32::WHITE,
-                    Stroke::new(2., self.ink),
-                );
-            }
-        }
     }
 
     fn mark(&self, target: &Target<'_>, active: bool) {
