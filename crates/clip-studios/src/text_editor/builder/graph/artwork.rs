@@ -213,7 +213,7 @@ impl Graph {
         if std::mem::take(&mut self.board.reveal)
             && let Some(target) = sheet.target(self.board.selected)
         {
-            view.reveal(target.bounds, rect);
+            self.board.reveal_target(view, target.bounds, rect);
         }
         if count == 0 {
             sheet.empty(rect, self);

@@ -408,7 +408,17 @@ impl Board {
                 .unwrap_or_else(|| Rect::from_points(&self.paths[i])),
             None => return,
         };
-        view.reveal(bounds, r);
+        self.reveal_target(view, bounds, r);
+    }
+
+    pub fn reveal_target(&self, view: &mut View, bounds: Rect, r: Rect) {
+        if self.connect.is_some() {
+            // A zoom to each candidate can hide the starting node. Pan only
+            // when needed, leaving a fitted page fitted across the edit.
+            view.manual |= view.camera.reveal(bounds, r);
+        } else {
+            view.reveal(bounds, r);
+        }
     }
 
     pub fn show(
@@ -574,4 +584,37 @@ pub(super) fn link_label(text: &str, path: &[Pos2]) -> Option<Rect> {
     let width = 18. + text.chars().take(17).count() as f32 * 7.;
     let center = seg[0].lerp(seg[1], 0.5);
     Some(Rect::from_center_size(center, vec2(width, 24.)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choosing_a_link_target_preserves_zoom_and_only_pans_if_needed() {
+        let paper = DrawingLayout {
+            origin: [0., 0.],
+            size: [1040., 260.],
+        };
+        let r = Rect::from_min_size(pos2(96., 266.), vec2(726., 464.));
+        let mut view = View::default();
+        view.camera.fit(paper, r);
+        let zoom = view.camera.scale;
+        let original = view.image(paper, r);
+        let board = Board {
+            connect: Some(0.into()),
+            ..Default::default()
+        };
+        let dest = Rect::from_min_size(pos2(804., 100.), vec2(140., 60.));
+        board.reveal_target(&mut view, dest, r);
+        assert_eq!(view.image(paper, r), original);
+        assert!(!view.manual);
+
+        view.pan(vec2(400., 0.));
+        board.reveal_target(&mut view, dest, r);
+        assert!(r.contains_rect(view.camera.screen_rect(dest, r)));
+        assert_eq!(view.camera.scale, zoom);
+        board.reveal_target(&mut view, dest, r);
+        assert!(view.manual);
+    }
 }

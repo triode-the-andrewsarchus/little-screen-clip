@@ -53,6 +53,8 @@ order. The inspector's **Group** or **Lane** menu also works. Turn
 
 With **Artwork** focused, use the arrow keys to move between items.
 Press **C**, move to the destination, and press **Enter** to connect.
+The canvas keeps your zoom level while you choose a destination. It pans
+to bring an offscreen target into view.
 **Esc** cancels. **F2** edits a label, **Home** fits the page and
 **Delete** removes an eligible item. Drag blank paper to pan. Scroll to
 zoom. **Undo** reverses one operation, including a whole chain split.

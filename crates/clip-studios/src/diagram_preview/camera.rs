@@ -29,12 +29,16 @@ impl Camera {
     }
 
     /// Bring the selected object back into the visible canvas without
-    /// zooming the user out of the surrounding diagram.
-    pub fn reveal(&mut self, bounds: Rect, rect: Rect) {
+    /// zooming the user out of the surrounding diagram. Reports a pan so
+    /// callers that manage their own fit mode can retain the new position.
+    pub fn reveal(&mut self, bounds: Rect, rect: Rect) -> bool {
         let screen = self.screen_rect(bounds, rect);
-        if !rect.shrink(12.).contains_rect(screen) {
-            self.pan(rect.center() - screen.center());
+        if rect.shrink(12.).contains_rect(screen) {
+            return false;
         }
+        let delta = rect.center() - screen.center();
+        self.pan(delta);
+        delta != egui::Vec2::ZERO
     }
 
     /// Auto-layout diagrams can change their extents on every edit. Follow the
