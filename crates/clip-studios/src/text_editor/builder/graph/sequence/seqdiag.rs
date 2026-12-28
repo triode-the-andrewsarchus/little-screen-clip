@@ -7,7 +7,50 @@ struct Index<'a> {
     s: &'a str,
     doc: &'a Document,
     graph: Graph,
-    signals: Vec<(usize, usize, bool)>,
+}
+
+/// Implicit SeqDiag activations depend on the actual endpoints. Retain
+/// their origins so moving a grip can preview a whole activation stack.
+pub(super) enum Trigger {
+    FirstSender {
+        reversed: bool,
+    },
+    Declared(usize),
+    Message {
+        index: usize,
+        row: usize,
+        closing: bool,
+    },
+}
+
+impl Trigger {
+    pub(super) fn resolve(
+        &self,
+        graph: &Graph,
+        column: Option<usize>,
+    ) -> Option<(usize, usize, bool)> {
+        match *self {
+            Self::FirstSender { reversed } => {
+                let ends = graph.preview_ends(0, column);
+                Some((0, ends[usize::from(reversed)], true))
+            }
+            Self::Declared(node) => Some((0, node, true)),
+            Self::Message {
+                index,
+                row,
+                closing,
+            } => {
+                let [from, to] = graph.preview_ends(index, column);
+                if from == to && graph.lanes.messages[index].mate.is_none() {
+                    None
+                } else if closing {
+                    Some((row + 1, from, false))
+                } else {
+                    Some((row, to, true))
+                }
+            }
+        }
+    }
 }
 
 type Sent = (Link, Message, bool);
@@ -18,29 +61,25 @@ pub(in crate::text_editor::builder::graph) fn parse(s: &str) -> Result<Graph, St
         graph: Graph::blank(Format::Seqdiag, true, doc.sections[0].body.end),
         s,
         doc: &doc,
-        signals: vec![],
     };
     index.visit(0)?;
     let mut g = index.graph;
     if let Some(first) = g.links.first() {
-        let source = if first
+        let reversed = first
             .operator
             .as_ref()
-            .is_some_and(|r| s[r.clone()].starts_with('<'))
-        {
-            first.to
-        } else {
-            first.from
-        };
-        index.signals.insert(0, (0, source, true));
+            .is_some_and(|r| s[r.clone()].starts_with('<'));
+        g.lanes
+            .triggers
+            .insert(0, Trigger::FirstSender { reversed });
     }
     if doc
         .property(s, 0, "activation")
         .is_some_and(|r| matches!(value(s, r), "none" | "off" | "false"))
     {
-        index.signals.clear();
+        g.lanes.triggers.clear();
     }
-    g.finish_timeline(index.signals);
+    g.finish_timeline(vec![]);
     g.lanes.index = Some(doc);
     Ok(g)
 }
@@ -181,7 +220,7 @@ impl Index<'_> {
                 team.members.push(i);
             }
             if active {
-                self.signals.push((0, i, true));
+                self.graph.lanes.triggers.push(Trigger::Declared(i));
             }
         }
         Ok(())
@@ -244,10 +283,10 @@ impl Index<'_> {
                     .operator
                     .as_ref()
                     .is_some_and(|r| self.s[r.clone()].starts_with('<'));
-            self.signals.push(if back {
-                (row + 1, edge.from, false)
-            } else {
-                (row, edge.to, true)
+            lanes.triggers.push(Trigger::Message {
+                index: lanes.messages.len(),
+                row,
+                closing: back,
             });
         }
         self.graph.links.push(edge);
@@ -264,12 +303,6 @@ struct ArrowPart<'a> {
 }
 
 impl ArrowPart<'_> {
-    fn activates(&self, s: &str, paired: bool) -> bool {
-        (self.from != self.to || paired)
-            && !flag(s, self.entry, "failed")
-            && !flag(s, self.entry, "noactivate")
-    }
-
     fn build(&self, s: &str, reverse: bool) -> Sent {
         let e = self.entry;
         let op = e.terms[self.pos].clone();
@@ -318,7 +351,7 @@ impl ArrowPart<'_> {
                 .then(|| e.option(s, "note").or_else(|| e.option(s, "rightnote")))
                 .flatten(),
         };
-        let active = self.activates(s, paired);
+        let active = !flag(s, e, "failed") && !flag(s, e, "noactivate");
         (edge, message, active)
     }
 }

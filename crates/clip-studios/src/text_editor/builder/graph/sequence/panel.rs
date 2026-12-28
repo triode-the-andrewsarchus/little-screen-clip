@@ -32,40 +32,45 @@ impl Graph {
             units(self.nodes.len(), "participant"),
             units(self.links.len(), "message")
         ));
-        field(
+        let enter = text_field(
             ui,
             &mut self.filter,
             "Find a participant, message or note",
+            &mut self.lanes.search,
             f32::INFINITY,
+            80,
         );
-        let query = self.filter.trim().to_lowercase();
-        let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
-        let participants: Vec<_> = self
-            .nodes
-            .iter()
-            .map(|n| matches(&n.name) || matches(&n.id))
-            .collect();
-        let mut target = None;
-        for &i in &self.lanes.order {
-            let n = &self.nodes[i];
-            if !participants[i] {
-                continue;
-            }
+        let (participants, events) = self.outline_rows(s);
+        let first = participants
+            .first()
+            .copied()
+            .map(Drag::Participant)
+            .or_else(|| events.first().copied().map(Drag::from));
+        if first.is_none() && !self.filter.trim().is_empty() {
+            ui.weak("No matching participants, messages or notes");
+        }
+        let mut target = first.filter(|_| enter);
+        for i in participants {
             ui.horizontal(|ui| {
                 let count = self
                     .links
                     .iter()
                     .filter(|e| e.from == i || e.to == i)
                     .count();
-                if ui.selectable_label(false, short(&n.name, 24)).clicked() {
+                if ui
+                    .selectable_label(false, short(&self.nodes[i].name, 24))
+                    .clicked()
+                {
                     target = Some(Drag::Participant(i));
                 }
                 ui.weak(units(count, "message"));
             });
         }
         ui.separator();
-        if let Some(row) = self.find_rows(ui, s, &participants, matches) {
-            target = Some(row);
+        for event in events {
+            if self.outline_event(ui, s, event).clicked() {
+                target = Some(event.into());
+            }
         }
         if let Some(target) = target {
             self.pick_event(s, Some(target));
@@ -73,62 +78,67 @@ impl Graph {
         }
     }
 
-    fn find_rows(
-        &self,
-        ui: &mut Ui,
-        s: &str,
-        participants: &[bool],
-        matches: impl Fn(&str) -> bool,
-    ) -> Option<Drag> {
-        let mut target = None;
-        for event in &self.lanes.events {
-            match *event {
+    /// Match full labels and source identities before truncating anything
+    /// for display. The first result follows visible column and row order.
+    pub(super) fn outline_rows(&self, s: &str) -> (Vec<usize>, Vec<Event>) {
+        let query = self.filter.trim().to_lowercase();
+        let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
+        let found: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|n| matches(&n.name) || matches(&n.id))
+            .collect();
+        let participants = self
+            .lanes
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| found[i])
+            .collect();
+        let events = self
+            .lanes
+            .events
+            .iter()
+            .copied()
+            .filter(|&event| match event {
                 Event::Message(i) => {
                     let e = &self.links[i];
-                    let meta = &self.lanes.messages[i];
-                    let note = meta
-                        .note
-                        .as_ref()
-                        .map_or("", |r| blocks::value(s, r.clone()));
-                    let a = &self.nodes[e.from];
-                    let b = &self.nodes[e.to];
-                    if !(participants[e.from]
-                        || participants[e.to]
+                    found[e.from]
+                        || found[e.to]
                         || matches(&e.label)
-                        || matches(note))
-                    {
-                        continue;
-                    }
-                    let ends = format!("{} → {}", short(&a.name, 32), short(&b.name, 32));
-                    let caption = if e.label.is_empty() { &ends } else { &e.label };
-                    if ui
-                        .selectable_label(false, format!("{:02}   {}", i + 1, short(caption, 28)))
-                        .on_hover_text(
-                            format!("{ends}\n{}\n{}", short(&e.label, 120), short(note, 120))
-                                .trim(),
-                        )
-                        .clicked()
-                    {
-                        target = Some(Drag::Message(i));
-                    }
+                        || self.lanes.messages[i].note_text(s).is_some_and(matches)
                 }
                 Event::Band(i) => {
                     let b = &self.lanes.bands[i];
-                    if b.kind != BandKind::End
-                        && matches(&b.title)
-                        && ui
-                            .selectable_label(
-                                false,
-                                egui::RichText::new(short(&b.title, 32)).strong(),
-                            )
-                            .clicked()
-                    {
-                        target = Some(Drag::Band(i));
-                    }
+                    b.kind != BandKind::End && matches(&b.title)
                 }
+            })
+            .collect();
+        (participants, events)
+    }
+
+    fn outline_event(&self, ui: &mut Ui, s: &str, event: Event) -> egui::Response {
+        match event {
+            Event::Message(i) => {
+                let e = &self.links[i];
+                let note = self.lanes.messages[i].note_text(s).unwrap_or_default();
+                let ends = format!(
+                    "{} → {}",
+                    short(&self.nodes[e.from].name, 32),
+                    short(&self.nodes[e.to].name, 32)
+                );
+                let caption = if e.label.is_empty() { &ends } else { &e.label };
+                ui.selectable_label(false, format!("{:02}   {}", i + 1, short(caption, 28)))
+                    .on_hover_text(
+                        format!("{ends}\n{}\n{}", short(&e.label, 120), short(note, 120)).trim(),
+                    )
+            }
+            Event::Band(i) => {
+                let title = &self.lanes.bands[i].title;
+                ui.selectable_label(false, egui::RichText::new(short(title, 32)).strong())
+                    .on_hover_text(short(title, 160))
             }
         }
-        target
     }
 
     fn band_panel(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>, i: usize) -> Option<String> {

@@ -205,20 +205,21 @@ impl Graph {
         let (grid, response) = Grid::allocate(ui, &self.lanes, zoom, height);
         if let Some(target) = self.lanes.reveal.take() {
             grid.reveal(ui, target, self);
+            response.request_focus();
         }
         let pointer =
             clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pointer
             .filter(|pt| ui.clip_rect().contains(*pt))
             .and_then(|pt| grid.pick(pt));
-        let control = pointer.and_then(|pt| grid.controls(self, ui.clip_rect(), pt));
+        let plus = pointer.and_then(|pt| grid.plus_at(self, ui.clip_rect(), pt));
         if response.dragged() {
             drawing::scroll_edges(ui, &response);
         }
         if hover.is_some() || self.lanes.handle.is_some() {
             ui.ctx().set_cursor_icon(if response.dragged() {
                 egui::CursorIcon::Grabbing
-            } else if control.is_some() || self.board.connect.is_some() {
+            } else if plus.is_some() || self.board.connect.is_some() {
                 egui::CursorIcon::PointingHand
             } else {
                 egui::CursorIcon::Grab
@@ -241,8 +242,12 @@ impl Graph {
             && (response.dragged() || self.board.connect.is_some())
         {
             stage.feedback(pt, v.moving);
-        } else if let Some(control) = control {
-            response.on_hover_text(control.hint(self));
+        } else if let Some(i) = plus {
+            response.on_hover_text(if self.lanes.messages[i].kind == Delivery::Call {
+                "Send from the receiver inside this call"
+            } else {
+                "Continue from the receiver after this message"
+            });
         } else if let Some(target) = hover {
             stage.tip(&response, target, v.moving);
         }
@@ -263,7 +268,12 @@ impl Stage<'_> {
                 4.,
             ));
         }
-        for a in &self.graph.lanes.activations {
+        let lanes = &self.graph.lanes;
+        let projected = self
+            .column
+            .filter(|_| lanes.handle.is_some() && !lanes.triggers.is_empty())
+            .map(|to| self.graph.activities(vec![], Some(to)));
+        for a in projected.as_deref().unwrap_or(&lanes.activations) {
             self.activation(a);
         }
         for row in &g.rows {
@@ -449,14 +459,14 @@ impl Stage<'_> {
                 .rect_filled(label, 3., c.recessed.gamma_multiply(0.94));
             self.text(label, &e.label, 13.5, c.text_primary);
         }
-        if let Some(span) = &meta.note {
+        if let Some(note) = meta.note_text(self.s) {
             let r = Rect::from_center_size(
                 pos2(center.x, row.rect.bottom() - 14. * k),
                 vec2(width, 22. * k),
             );
             self.paint.rect_filled(r, 3., c.raised);
             self.paint.rect_filled(r, 3., c.warning.gamma_multiply(0.2));
-            self.text(r, blocks::value(self.s, span.clone()), 12., c.text_primary);
+            self.text(r, note, 12., c.text_primary);
         }
     }
     fn line(&self, points: &[Pos2], e: &Link, meta: &Message, stroke: Stroke) {
@@ -492,8 +502,10 @@ impl Stage<'_> {
     fn feedback(&self, pt: Pos2, moving: bool) {
         let g = self.grid;
         let stroke = Stroke::new(2., self.colors.accent);
-        if let Some(handle) = self.graph.lanes.handle {
-            self.rewire(handle.0);
+        if self.graph.lanes.handle.is_some()
+            && let Some(i) = self.graph.selected
+        {
+            self.rewire(i);
             return;
         }
         let armed = self.graph.board.connect.map(|p| Drag::Participant(p.node));

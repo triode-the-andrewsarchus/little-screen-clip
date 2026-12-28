@@ -51,7 +51,7 @@ impl Graph {
     pub(super) fn preview_ends(&self, i: usize, column: Option<usize>) -> [usize; 2] {
         let link = &self.links[i];
         let mut ends = [link.from, link.to];
-        if let (Some((edited, side)), Some(to)) = (self.lanes.handle, column) {
+        if let (Some(edited), Some(side), Some(to)) = (self.selected, self.lanes.handle, column) {
             if i == edited {
                 ends[side] = to;
             } else if self.lanes.messages[i].mate == Some(edited) {

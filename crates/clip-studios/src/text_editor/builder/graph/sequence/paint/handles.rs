@@ -1,5 +1,6 @@
 //! Visible controls use the same points for paint, press and release.
 use super::*;
+use canvas::{HandleGesture, Handles};
 use egui::{Key, PointerButton::Primary};
 
 impl Grid {
@@ -29,39 +30,29 @@ impl Grid {
         pos2(clip.right().min(row.right()) - 20., row.center().y)
     }
 
-    pub(super) fn controls(&self, g: &Graph, clip: Rect, pt: Pos2) -> Option<Control> {
+    pub(super) fn plus_at(&self, g: &Graph, clip: Rect, pt: Pos2) -> Option<usize> {
         let i = g.selected?;
         let row = self.message_rect(i)?;
-        if pt.y < self.top || !row.contains(pt) || !clip.contains(pt) {
-            return None;
-        }
-        if Self::plus(row, clip).distance(pt) < 11. && !g.insertion_choices(i).is_empty() {
-            return Some(Control::Continue(i));
-        }
-        g.editable_ends_for_message(i)?;
-        let side = self
-            .grips([g.links[i].from, g.links[i].to], row)
-            .iter()
-            .position(|a| a.distance(pt) <= 9.)?;
-        Some(Control::End(i, side))
+        (pt.y >= self.top
+            && row.contains(pt)
+            && clip.contains(pt)
+            && Self::plus(row, clip).distance(pt) < 11.
+            && !g.insertion_choices(i).is_empty())
+        .then_some(i)
     }
-}
 
-#[derive(Clone, Copy)]
-pub(super) enum Control {
-    Continue(usize),
-    End(usize, usize),
-}
-
-impl Control {
-    pub(super) fn hint(self, graph: &Graph) -> &'static str {
-        match self {
-            Self::Continue(i) if graph.lanes.messages[i].kind == Delivery::Call => {
-                "Send from the receiver inside this call"
-            }
-            Self::Continue(_) => "Continue from the receiver after this message",
-            Self::End(..) => "Drag to another participant column to reconnect",
-        }
+    fn handles(&self, g: &Graph, column: Option<usize>) -> Option<Handles> {
+        let edge = g.selected?;
+        g.editable_ends_for_message(edge)?;
+        let row = self.message_rect(edge)?;
+        let ends = self.grips(g.preview_ends(edge, column), row);
+        // A sticky header must not intercept an off-screen grip.
+        let enabled = ends.map(|p| p.y > self.top + 5.);
+        Some(Handles {
+            edge,
+            ends,
+            enabled,
+        })
     }
 }
 
@@ -75,33 +66,31 @@ impl Graph {
         response: &egui::Response,
         hover: Option<Drag>,
     ) -> Option<String> {
-        if let Some(pt) = drawing::press(ui, response) {
-            drawing::lock_arrows(ui, response.id);
-            match grid.controls(self, ui.clip_rect(), pt) {
-                Some(Control::Continue(i)) if response.clicked() => {
-                    self.continue_at(i, v);
-                    return None;
-                }
-                Some(Control::End(i, side)) if response.drag_started_by(Primary) => {
-                    self.board.cancel();
-                    self.lanes.handle = Some((i, side));
-                    self.lanes.drag = None;
-                }
-                _ if response.drag_started_by(Primary) => self.lanes.drag = grid.pick(pt),
-                _ => {}
-            }
-        }
-        if self.lanes.handle.is_some() {
-            if !response.drag_stopped_by(Primary) {
+        if let Some(handles) = grid.handles(self, None)
+            && let Some(action) = handles.interact(ui, response, &mut self.lanes.handle)
+        {
+            self.lanes.drag = None;
+            self.board.cancel();
+            let HandleGesture::Released(side) = action else {
                 return None;
-            }
-            let (i, side) = self.lanes.handle.take()?;
+            };
             let drop =
                 drawing::drag_position(ui, response).filter(|p| ui.clip_rect().contains(*p))?;
-            let target = grid.column(drop)?;
-            let changed = self.redirect_message(s, i, side, target)?;
-            v.focus = Some(Drag::Message(i).key());
+            let changed = self.redirect_message(s, handles.edge, side, grid.column(drop)?)?;
+            v.focus = Some(Drag::Message(handles.edge).key());
             return Some(changed);
+        }
+        if let Some(pt) = drawing::press(ui, response) {
+            drawing::lock_arrows(ui, response.id);
+            if response.clicked()
+                && let Some(i) = grid.plus_at(self, ui.clip_rect(), pt)
+            {
+                self.continue_at(i, v);
+                return None;
+            }
+            if response.drag_started_by(Primary) {
+                self.lanes.drag = grid.pick(pt);
+            }
         }
         let keys = [
             Key::C,
@@ -132,10 +121,15 @@ impl Stage<'_> {
         }
         let accent = self.colors.accent;
         let stroke = Stroke::new(1.8, accent);
-        if g.editable_ends_for_message(i).is_some() {
-            for end in self.grid.grips(g.preview_ends(i, self.column), row) {
-                self.paint.circle(end, 6., self.colors.raised, stroke);
-            }
+        if let Some(handles) = self.grid.handles(g, self.column) {
+            // The timeline projects the complete call and return onto the
+            // hovered column, so the grips need no extra freehand arrow.
+            let at = self
+                .paint
+                .ctx()
+                .pointer_hover_pos()
+                .filter(|p| self.paint.clip_rect().contains(*p));
+            handles.paint(&self.paint, accent, self.colors.raised, at, None);
         }
         if !g.insertion_choices(i).is_empty() {
             let at = Grid::plus(row, self.paint.clip_rect());

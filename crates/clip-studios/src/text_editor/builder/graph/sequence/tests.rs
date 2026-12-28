@@ -233,6 +233,31 @@ fn header_selection_is_read_only_until_explicitly_armed() {
 }
 
 #[test]
+fn outline_finds_full_names_aliases_notes_and_the_specific_return() {
+    let mut g = Graph::parse(Format::Seqdiag, NESTED).unwrap();
+    for alias in ["client", "  Browser "] {
+        g.filter = alias.into();
+        let (people, rows) = g.outline_rows(NESTED);
+        assert_eq!(people, [0]);
+        assert!(matches!(
+            rows.as_slice(),
+            [Event::Message(0), Event::Message(3)]
+        ));
+    }
+    for (term, id) in [("hit", 2), ("ASYNC", 4)] {
+        g.filter = term.into();
+        let (people, rows) = g.outline_rows(NESTED);
+        assert!(people.is_empty());
+        assert!(matches!(rows.as_slice(), [Event::Message(i)] if *i == id));
+    }
+    g.filter = "refresh".into();
+    assert!(matches!(
+        g.outline_rows(NESTED).1.as_slice(),
+        [Event::Band(_)]
+    ));
+}
+
+#[test]
 fn matching_pair_shortcuts_navigate_nested_calls_and_preserve_the_selected_slot() {
     use egui::Key;
     let mut g = Graph::parse(Format::Seqdiag, NESTED).unwrap();
@@ -295,7 +320,8 @@ fn insertion_around_outer_call_treats_nested_rows_as_one_scope() {
 #[test]
 fn pair_reconnect_changes_both_arrows_by_replacing_one_endpoint() {
     let mut g = Graph::parse(Format::Seqdiag, NESTED).unwrap();
-    g.lanes.handle = Some((1, 1));
+    g.selected = Some(1);
+    g.lanes.handle = Some(1);
     assert_eq!(g.preview_ends(1, Some(0)), [1, 0]);
     assert_eq!(g.preview_ends(2, Some(0)), [0, 1]);
     assert_eq!(g.preview_ends(1, None), [1, 2]);
@@ -303,7 +329,39 @@ fn pair_reconnect_changes_both_arrows_by_replacing_one_endpoint() {
     assert_eq!(g.redirect_message(NESTED, 1, 1, 0).unwrap(), expected);
     assert_eq!(g.redirect_message(NESTED, 2, 0, 0).unwrap(), expected);
     assert!(g.redirect_message(NESTED, 2, 0, 2).is_none());
+    let expected_bars = Graph::parse(Format::Seqdiag, &expected)
+        .unwrap()
+        .lanes
+        .activations;
+    assert_ne!(g.lanes.activations, expected_bars);
+    assert_eq!(g.activities(vec![], Some(0)), expected_bars);
+    g.selected = Some(2);
+    g.lanes.handle = Some(0);
+    assert_eq!(g.activities(vec![], Some(0)), expected_bars);
     render(Format::Seqdiag, &expected);
+}
+
+#[test]
+fn redirected_sender_and_self_message_project_the_reparsed_activation_stack() {
+    for (statement, side, target) in [
+        ("a <- b", 1, 2),
+        ("a -> a", 1, 2),
+        ("a -> b", 1, 0),
+        ("a => b", 1, 0),
+        ("a -> b [noactivate]", 0, 2),
+    ] {
+        let source = format!("seqdiag {{ a; b; c; {statement}; b -> c; }}");
+        let mut g = Graph::parse(Format::Seqdiag, &source).unwrap();
+        let changed = g.redirect_message(&source, 0, side, target).unwrap();
+        let parsed = Graph::parse(Format::Seqdiag, &changed).unwrap();
+        g.selected = Some(0);
+        g.lanes.handle = Some(side);
+        assert_eq!(
+            g.activities(vec![], Some(target)),
+            parsed.lanes.activations,
+            "{changed}"
+        );
+    }
 }
 
 #[test]

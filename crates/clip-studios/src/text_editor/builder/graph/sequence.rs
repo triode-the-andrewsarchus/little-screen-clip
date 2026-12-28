@@ -66,6 +66,12 @@ struct Message {
     asynchronous: bool,
 }
 
+impl Message {
+    fn note_text<'a>(&self, source: &'a str) -> Option<&'a str> {
+        self.note.clone().map(|r| blocks::value(source, r))
+    }
+}
+
 struct Team {
     section: usize,
     name: String,
@@ -79,8 +85,9 @@ pub(super) struct Lanes {
     bands: Vec<Band>,
     messages: Vec<Message>,
     activations: Vec<Activity>,
+    triggers: Vec<seqdiag::Trigger>,
     drag: Option<Drag>,
-    handle: Option<(usize, usize)>,
+    handle: Option<usize>,
     insertion: Position,
     return_text: String,
     actor: bool,
@@ -91,6 +98,7 @@ pub(super) struct Lanes {
     order: Vec<usize>,
     index: Option<blocks::Document>,
     reveal: Option<Drag>,
+    search: bool,
     text: String,
     through: usize,
     grouping: bool,
@@ -125,8 +133,7 @@ impl Lanes {
 
 impl Graph {
     fn finish_timeline(&mut self, mut signals: Vec<(usize, usize, bool)>) {
-        let lanes = &mut self.lanes;
-        for (position, event) in lanes.events.iter().enumerate() {
+        for (position, event) in self.lanes.events.iter().enumerate() {
             let Event::Message(i) = *event else {
                 continue;
             };
@@ -137,23 +144,8 @@ impl Graph {
                 _ => {}
             }
         }
-        let mut slots = vec![Vec::new(); self.nodes.len()];
-        signals.sort_by_key(|sig| sig.0);
-        for (at, node, start) in signals {
-            let stack = &mut slots[node];
-            if start {
-                let activity = Activity {
-                    lane: node,
-                    depth: stack.len(),
-                    start: at,
-                    end: lanes.events.len(),
-                };
-                stack.push(lanes.activations.len());
-                lanes.activations.push(activity);
-            } else if let Some(i) = stack.pop() {
-                lanes.activations[i].end = at;
-            }
-        }
+        self.lanes.activations = self.activities(signals, None);
+        let lanes = &mut self.lanes;
         for i in 0..self.nodes.len() {
             if lanes.order.contains(&i) {
                 continue;
@@ -167,6 +159,38 @@ impl Graph {
                 }
             }
         }
+    }
+
+    fn activities(
+        &self,
+        mut signals: Vec<(usize, usize, bool)>,
+        column: Option<usize>,
+    ) -> Vec<Activity> {
+        signals.extend(
+            self.lanes
+                .triggers
+                .iter()
+                .filter_map(|t| t.resolve(self, column)),
+        );
+        let mut bars = vec![];
+        let mut slots = vec![Vec::new(); self.nodes.len()];
+        signals.sort_by_key(|sig| sig.0);
+        for (at, node, start) in signals {
+            let stack = &mut slots[node];
+            if start {
+                let activity = Activity {
+                    lane: node,
+                    depth: stack.len(),
+                    start: at,
+                    end: self.lanes.events.len(),
+                };
+                stack.push(bars.len());
+                bars.push(activity);
+            } else if let Some(i) = stack.pop() {
+                bars[i].end = at;
+            }
+        }
+        bars
     }
 
     fn pick_event(&mut self, s: &str, d: Option<Drag>) {
@@ -189,10 +213,9 @@ impl Graph {
                 self.select(i);
                 self.lanes.through = i;
                 self.lanes.text = self.lanes.messages[i]
-                    .note
-                    .clone()
-                    .map(|r| blocks::value(s, r).to_owned())
-                    .unwrap_or_default();
+                    .note_text(s)
+                    .unwrap_or_default()
+                    .to_owned();
                 self.lanes.condition.clear();
                 self.board.selected = Some(Pick::Link(i));
             }
@@ -291,13 +314,13 @@ impl Graph {
             if self.insertion_choices(i).is_empty() {
                 ui.small("Shared statement   ·   Use Source to edit its structure");
             } else if self.lanes.messages[i].mate.is_some() {
-                ui.small("P to jump between call and return   ·   + to continue   ·   F2 to edit");
+                ui.small("P to jump to pair   ·   + to continue   ·   F2 to edit");
             } else if self.links[i].activation.is_some() {
                 ui.small(
                     "This message controls an activation   ·   + to continue   ·   F2 to edit",
                 );
             } else {
-                ui.small("Drag an end circle to reconnect   ·   + to continue   ·   Drag a row to reorder");
+                ui.small("Drag ends to reconnect   ·   + to continue   ·   Drag rows to reorder");
             }
         } else {
             ui.small(
@@ -339,7 +362,9 @@ impl Graph {
             if self.format != Format::Seqdiag {
                 ui.checkbox(&mut self.lanes.actor, "Actor");
             }
-            ui.separator();
+            if !compact || self.lanes.teams.is_empty() {
+                ui.separator();
+            }
             if !self.lanes.teams.is_empty() {
                 v.moving = false;
             } else if clip_ui::buttons::toggle(ui, &mut v.moving, "Order")
@@ -371,13 +396,17 @@ impl Graph {
                 (v.steps + delta).clamp(-3, 5)
             };
         }
+        let find = ui.is_enabled()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
         if ui
             .selectable_label(self.board.selected.is_none(), "Outline")
-            .on_hover_text("Find a participant, message or note")
+            .on_hover_text("Find a participant, message or note   ·   Ctrl+F")
             .clicked()
+            || find
         {
             self.lanes.cancel();
             self.pick_event(s, None);
+            self.lanes.search = true;
         }
     }
 
