@@ -45,13 +45,25 @@ pub struct Statement {
     pub block: Option<Range<usize>>,
 }
 
+/// Native renderer margin in artwork units when no pad option was set.
+pub const DEFAULT_PAD: f64 = 100.;
+pub const MAX_BYTES: usize = 256 * 1024;
+
 pub struct Document {
+    /// A canvas may fit to the native contents without the empty border.
+    /// Use the full page if configuration could have customized this value.
+    pub default_margin: bool,
     pub statements: Vec<Statement>,
     pub omitted: usize,
 }
 
+/// A bare identifier with this spelling is interpreted as a property.
+pub fn reserved(value: &str) -> bool {
+    keywords::is_reserved_keyword(&value.to_ascii_lowercase())
+}
+
 pub fn capture(source: &str) -> Result<Document, String> {
-    if source.len() > 256 * 1024 {
+    if source.len() > MAX_BYTES {
         return Err("The D2 canvas supports up to 256 KiB.".into());
     }
     let parsed = d2_rs_language::parse("", source.as_bytes(), None);
@@ -61,11 +73,13 @@ pub fn capture(source: &str) -> Result<Document, String> {
     let mut reader = Reader {
         source,
         count: 0,
+        custom_margin: false,
         omitted: 0,
     };
     let statements = reader.map(&parsed.map, 0)?;
     Ok(Document {
         statements,
+        default_margin: reader.omitted == 0 && !reader.custom_margin,
         omitted: reader.omitted,
     })
 }
@@ -73,6 +87,7 @@ pub fn capture(source: &str) -> Result<Document, String> {
 struct Reader<'a> {
     source: &'a str,
     count: usize,
+    custom_margin: bool,
     omitted: usize,
 }
 
@@ -94,8 +109,7 @@ impl Reader<'_> {
             let r = self.span(&node.range())?;
             let name = text.scalar_string();
             let spelling = self.source[r.clone()].to_string();
-            let reserved = text.unquoted_string.is_some()
-                && keywords::is_reserved_keyword(&name.to_ascii_lowercase());
+            let reserved = text.unquoted_string.is_some() && reserved(&name);
             result.push(Part {
                 range: r,
                 name,
@@ -134,7 +148,8 @@ impl Reader<'_> {
         };
         let range = self.span(&node.range())?;
         let raw = &self.source[range.clone()];
-        let literal = scalar.block_string.is_none() && !raw.contains(['$', '\n']);
+        let literal =
+            scalar.block_string.is_none() && !raw.contains('\n') && node.children().is_empty();
         let text = if literal {
             scalar.scalar_string()
         } else {
@@ -190,6 +205,7 @@ impl Reader<'_> {
         if let Some(key) = &k.key {
             let key = key.read();
             path = self.path(&key)?;
+            self.custom_margin |= path.iter().any(|p| p.name.eq_ignore_ascii_case("pad"));
             label_at = self.span(&key.range)?.end;
         }
         let edges = self.edges(k, &mut label_at)?;

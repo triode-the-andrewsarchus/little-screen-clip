@@ -21,15 +21,19 @@ impl scene::ImageResolver for PreviewImages {
 }
 
 pub(super) fn render(source: &str) -> Result<Rendered, String> {
-    let (graph, layout, labels, styles, config) =
-        d2_rs_wasm::source_layout_native(source, r#"{"max_concurrency":1,"seeds":[1]}"#)?;
+    let (graph, layout, labels, styles, config) = d2_rs_wasm::source_layout_native(
+        source,
+        r#"{"max_concurrency":1,"seeds":[1],"sql_row_ports":true}"#,
+    )?;
     let config = config.unwrap_or_default();
     if config.isometric == Some(true) {
         return Err("Isometric D2 previews are not available yet; use a flat layout".into());
     }
     let sketch = config.sketch.unwrap_or(false);
     let options = d2_rs_render::RenderOptions {
-        pad: config.pad.unwrap_or(100) as f64,
+        pad: config
+            .pad
+            .map_or(super::d2_source::DEFAULT_PAD, |v| v as f64),
         theme_id: config.theme_id,
         theme_overrides: config.theme_overrides,
         center: config.center.unwrap_or(false),
@@ -51,9 +55,28 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
     warnings.extend(preview_warnings(&layout.report.warnings));
     let target =
         d2_rs_render::target_diagram_json(&graph, &layout, &labels, &styles, &options, sketch)?;
+    let (png, width, height) = rasterize(&target, &options, sketch)?;
+    let result = Rendered {
+        svg,
+        png,
+        width,
+        height,
+        warnings: super::bounded_warnings(warnings),
+        math: None,
+        drawing: None,
+    };
+    result.validate(little_clip_core::diagram::Format::D2)?;
+    Ok(result)
+}
+
+fn rasterize(
+    target: &[u8],
+    options: &d2_rs_render::RenderOptions,
+    sketch: bool,
+) -> Result<(Vec<u8>, u32, u32), String> {
     let diagram: d2_rs_target::Diagram =
-        serde_json::from_slice(&target).map_err(|error| error.to_string())?;
-    let document = scene::build(&diagram, &scene_options(&options, sketch)?)
+        serde_json::from_slice(target).map_err(|error| error.to_string())?;
+    let document = scene::build(&diagram, &scene_options(options, sketch)?)
         .map_err(|error| error.to_string())?;
     let frame = d2_rs_raster::render(
         &document,
@@ -69,17 +92,7 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(&frame.pix, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|error| error.to_string())?;
-    let result = Rendered {
-        svg,
-        png,
-        width,
-        height,
-        warnings: super::bounded_warnings(warnings),
-        math: None,
-        drawing: None,
-    };
-    result.validate(little_clip_core::diagram::Format::D2)?;
-    Ok(result)
+    Ok((png, width, height))
 }
 
 fn preview_warnings(warnings: &[String]) -> Vec<String> {

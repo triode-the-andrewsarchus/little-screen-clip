@@ -2,19 +2,34 @@ use super::{Target, artwork};
 use crate::diagram::d2;
 use Target::{Link, Row, Shape};
 
-#[test]
-fn native_fields_match_the_painted_rows_and_link_after_viewport_translation() {
-    let native = d2::render(include_str!(
-        "../../../../../docs/examples/diagrams/tables.d2"
-    ))
-    .unwrap();
-    let tree = artwork(&native.svg).unwrap().tree;
-    let bounds = |id: Target<'_>| {
+fn geometry(tree: &resvg::usvg::Tree) -> impl Fn(Target<'_>) -> resvg::usvg::Rect + '_ {
+    move |id: Target<'_>| {
         let node = tree.node_by_id(&id.key()).unwrap();
         node.abs_bounding_box()
             .or_else(|| node.abs_stroke_bounding_box())
             .unwrap()
+    }
+}
+
+const TABLES: &str = include_str!("../../../../../docs/examples/diagrams/tables.d2");
+
+#[test]
+fn explicit_engines_override_row_routing_and_the_default_matches_elk() {
+    let preview = |engine: &str| {
+        let source = format!("vars: {{ d2-config: {{ layout-engine: {engine} }} }}\n{TABLES}");
+        d2::render(&source).unwrap().png
     };
+    let implicit = d2::render(TABLES).unwrap().png;
+    assert!(implicit == preview("elk"));
+    assert!(implicit != preview("dagre"));
+    assert!(implicit != preview("tala"));
+}
+
+#[test]
+fn native_fields_match_the_painted_rows_and_link_after_viewport_translation() {
+    let native = d2::render(TABLES).unwrap();
+    let tree = artwork(&native.svg).unwrap().tree;
+    let bounds = geometry(&tree);
     let posts = bounds(Shape("posts"));
     let users = bounds(Shape("users"));
     let key = bounds(Row("posts", "user_id"));
@@ -22,6 +37,11 @@ fn native_fields_match_the_painted_rows_and_link_after_viewport_translation() {
     assert!(key.top() > bounds(Row("posts", "post_id")).top());
     assert!((key.bottom() - posts.bottom()).abs() < 0.1);
     assert!(posts.right() < author.left() && author.right() < users.left());
+    for row in [key, bounds(Row("users", "id"))] {
+        let row_y = (row.top() + row.bottom()) * 0.5;
+        let wire_y = (author.top() + author.bottom()) * 0.5;
+        assert!((row_y - wire_y).abs() <= 1., "{row_y} vs {wire_y}");
+    }
     // Check mapped pixels too. Group coordinates include D2's outer padding.
     let pixels = image::load_from_memory(&native.png).unwrap().to_rgb8();
     let sx = pixels.width() as f32 / tree.size().width();
@@ -46,12 +66,7 @@ fn absolute_paths_and_display_order_come_from_native_artwork() {
     .unwrap();
     let tree = artwork(&native.svg).unwrap().tree;
     let class = r#"outer."x.y""#;
-    let bounds = |id: Target<'_>| {
-        let node = tree.node_by_id(&id.key()).unwrap();
-        node.abs_bounding_box()
-            .or_else(|| node.abs_stroke_bounding_box())
-            .unwrap()
-    };
+    let bounds = geometry(&tree);
     assert!(bounds(Shape("outer")).width() > bounds(Shape(class)).width());
     assert!(bounds(Row(class, "id")).bottom() <= bounds(Row(class, "run()")).top() + 0.1);
     assert!(

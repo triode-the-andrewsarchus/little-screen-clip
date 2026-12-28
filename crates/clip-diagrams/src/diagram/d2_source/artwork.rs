@@ -124,7 +124,60 @@ fn name(n: Node<'_, '_>) -> Option<String> {
     (!decoded.is_empty()).then(|| decoded.into_owned())
 }
 
+// Ordinary D2 edges share a page mask. The cutouts cover the captions
+// without changing the routed path. Match one unambiguous cutout to the
+// displayed text baseline, never an arbitrary child group or supplied ID.
+struct Captions {
+    mask: String,
+    boxes: Vec<resvg::usvg::Rect>,
+}
+
+impl Captions {
+    fn read(plane: Node<'_, '_>) -> Option<Self> {
+        let mask = plane.children().find(|n| n.has_tag_name("mask"))?;
+        let id = mask.attribute("id")?;
+        if id.len() > 128 || !id.starts_with("d2-") || mask.has_attribute("transform") {
+            return None;
+        }
+        let mut boxes = Vec::new();
+        for r in mask
+            .children()
+            .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("black"))
+        {
+            if boxes.len() >= 1024 || r.has_attribute("transform") {
+                return None;
+            }
+            boxes.push(resvg::usvg::Rect::from_xywh(
+                number(r, "x")?,
+                number(r, "y")?,
+                number(r, "width")?,
+                number(r, "height")?,
+            )?);
+        }
+        Some(Self {
+            mask: format!("url(#{id})"),
+            boxes,
+        })
+    }
+
+    fn caption(&self, group: Node<'_, '_>, path: Node<'_, '_>) -> Option<resvg::usvg::Rect> {
+        if path.attribute("mask")? != self.mask {
+            return None;
+        }
+        let text = group
+            .children()
+            .find(|n| n.has_tag_name("text") && !n.has_attribute("transform"))?;
+        let (x, y) = (number(text, "x")?, number(text, "y")?);
+        let mut matching = self.boxes.iter().filter(|r| {
+            (x - (r.left() + 0.5 * r.width())).abs() <= 0.75 && (r.top()..=r.bottom()).contains(&y)
+        });
+        let found = *matching.next()?;
+        matching.next().is_none().then_some(found)
+    }
+}
+
 struct Sheet {
+    captions: Option<Captions>,
     ids: HashSet<String>,
     svg: String,
 }
@@ -137,6 +190,7 @@ impl Sheet {
             return Err("D2 page and viewport sizes differ.".into());
         }
         Ok(Self {
+            captions: Captions::read(plane),
             ids: HashSet::new(),
             svg: format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{} {} {} {}" fill="none" stroke="black">"#,
@@ -182,10 +236,14 @@ impl Sheet {
                 .children()
                 .filter(|v| v.has_tag_name("path") && has(*v, "connection"))
                 .peekable();
-            if paths.peek().is_some() {
+            if let Some(&first) = paths.peek() {
                 self.start(Target::Link(&id))?;
                 for part in paths {
                     self.primitive(part);
+                }
+                if let Some(r) = self.captions.as_ref().and_then(|v| v.caption(n, first)) {
+                    write!(self.svg, r#"<rect fill="black" stroke="none" x="{}" y="{}" width="{}" height="{}"/>"#,
+                        r.left(),r.top(),r.width(),r.height()).unwrap();
                 }
                 self.svg.push_str("</g>");
             }

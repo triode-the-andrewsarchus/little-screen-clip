@@ -1366,6 +1366,9 @@ struct SourceLayoutOptions {
     /// applies Dagre after source config when the caller leaves this unset.
     #[serde(default, alias = "layout")]
     engine: Option<String>,
+    /// Native host opt-in. Only applies to implicit layouts with SQL row ports.
+    #[serde(default)]
+    sql_row_ports: bool,
     /// Optional alternating board wrapper/name path. `*` and an omitted value
     /// select the root board; a `.*` suffix follows D2's include-children
     /// spelling while selecting the named board itself for this single-board
@@ -2612,6 +2615,27 @@ fn source_layout_typed(
     source_layout_with_policy(source, options_json, cancellation, false)
 }
 
+// Dagre routes between whole tables. ELK uses the compiled column indices.
+fn native_engine(
+    graph: &Graph,
+    configured: Option<&str>,
+    sql_row_ports: bool,
+) -> Result<EngineKind, String> {
+    if let Some(engine) = configured {
+        return EngineKind::from_str(engine).map_err(|error| error.to_string());
+    }
+    if sql_row_ports
+        && graph
+            .edge_table_columns
+            .iter()
+            .any(|columns| columns.source.is_some() || columns.target.is_some())
+    {
+        Ok(EngineKind::Elk)
+    } else {
+        Ok(EngineKind::Dagre)
+    }
+}
+
 fn source_layout_with_policy(
     source: &str,
     options_json: &str,
@@ -2712,11 +2736,7 @@ fn source_layout_with_policy(
             }
         }
     } else {
-        configured_engine
-            .map(EngineKind::from_str)
-            .transpose()
-            .map_err(|error| error.to_string())?
-            .unwrap_or(EngineKind::Dagre)
+        native_engine(&graph, configured_engine, options.sql_row_ports)?
     };
     // Preserve invalid data until a core TALA invocation, including nested
     // scopes. Specialized layouts and other engines never consume it.
