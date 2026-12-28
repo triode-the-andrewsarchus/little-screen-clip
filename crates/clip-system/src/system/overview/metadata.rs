@@ -1,8 +1,9 @@
 //! A checked location can explain an entry without opening its contents.
 use super::{
     Document, Filesystem, Focus, Kind, Outcome, WorkbenchColors, attributes, peripherals::pairs,
-    reports, visual,
+    visual,
 };
+use crate::system::{Relation, proc_reports::block};
 use egui::{Rect, Ui};
 use std::path::Path;
 
@@ -42,12 +43,56 @@ pub(super) fn headline(doc: &Document) -> Option<String> {
     Some(format!("{} · metadata only", topic(doc)?))
 }
 
+/// Short answers available from other reports on this procfs mount. The
+/// relation itself is supplied by the worker and checked again on activation.
+fn alternatives(doc: &Document) -> impl Iterator<Item = (&Relation, &'static str)> {
+    doc.relations.iter().filter_map(|link| {
+        let source = doc.interface_context?;
+        let target = link.context?;
+        if !link.system
+            || link.directory
+            || link.identity.is_none()
+            || target.kind != source.kind
+            || !source.object.same_hierarchy_mount(target.object)
+        {
+            return None;
+        }
+        let hint = match link.target.to_str()? {
+            "/proc/meminfo" => "RAM and free swap",
+            "/proc/pressure/memory" => "Memory stalls",
+            "/proc/pressure/cpu" => "CPU wait time",
+            "/proc/stat" => "Interrupt time",
+            "/proc/uptime" => "Estimated boot time",
+            "/proc/version" => "Release and build",
+            block::IO => "Read and write rates",
+            block::PARTITIONS => "Device sizes",
+            _ => return None,
+        };
+        Some((link, hint))
+    })
+}
+
+fn explorer(doc: &Document) -> Option<&Relation> {
+    doc.relations.iter().find(|r| {
+        r.system
+            && r.directory
+            && r.identity.is_some()
+            && r.context.is_some()
+            && r.target.starts_with("/sys")
+            && r.label != "Kernel object"
+    })
+}
+
 pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors) -> bool {
     if topic(doc).is_none() {
         return false;
     }
-    let mut values = Vec::new();
-    if let Some(name) = doc.path.file_name() {
+    let mut values = alternatives(doc)
+        .map(|(r, hint)| (hint, format!("→ {}", r.label)))
+        .collect::<Vec<_>>();
+    if values.is_empty()
+        && let Some(name) = doc.path.file_name()
+    {
         values.push((
             if doc.interface_directory {
                 "Directory"
@@ -70,11 +115,7 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
     if let Some(owner) = doc.interface_fact("Owner") {
         values.push(("Owner · UID:GID", owner.display_value().into()));
     }
-    if let Some(r) = doc
-        .relations
-        .iter()
-        .find(|r| r.label.starts_with("Explore ") && r.system)
-    {
+    if let Some(r) = explorer(doc) {
         values.push(("Related", r.label.trim_start_matches("Explore ").to_owned()));
     }
     pairs(ui, rect, c, values)
@@ -100,13 +141,16 @@ fn purpose(doc: &Document) -> Option<&'static str> {
             "These parameters were supplied at boot. They can include private configuration."
         }
         "/proc/vmstat" | "/proc/buddyinfo" | "/proc/zoneinfo" => {
-            "These counters describe memory management. The NUMA view compares memory and CPU membership across nodes."
+            "These counters describe how the kernel manages pages. The NUMA view groups memory and CPUs by node."
         }
         "/proc/interrupts" | "/proc/softirqs" => {
-            "The CPU topology shows which logical processors are online. CPU activity in the report index shows time spent handling interrupts."
+            "These counts cover individual processors. CPU activity shows how much time went into handling interrupts."
         }
         "/proc/swaps" => {
             "The memory report shows total and free swap space without listing backing paths."
+        }
+        "/proc/mdstat" => {
+            "Software RAID combines devices into arrays. A device’s size and activity alone cannot tell you whether the array is healthy."
         }
         "/proc/kmsg" => {
             "A stream of kernel messages can contain sensitive records. Opening a stream may consume messages."
@@ -138,21 +182,35 @@ pub(super) fn inspector(
         if let Some(hint) = purpose(doc) {
             ui.label(hint);
         }
-        if let Some(entry) = doc.containing_object() {
-            let parent = &entry.target;
-            let label = if parent == Path::new("/proc") {
-                "Explore kernel reports".into()
-            } else {
-                format!(
-                    "Inspect {}",
-                    parent.file_name().unwrap_or_default().to_string_lossy()
-                )
-            };
-            focus.link(ui, doc, parent, &label);
+        let options: Vec<_> = alternatives(doc).collect();
+        let columns = if ui.available_width() >= 370. { 2 } else { 1 };
+        for row in options.chunks(columns) {
+            ui.separator();
+            ui.columns(row.len(), |cells| {
+                for (cell, (link, hint)) in cells.iter_mut().zip(row) {
+                    cell.colored_label(c.text_secondary, *hint);
+                    focus.link(cell, doc, &link.target, &link.label);
+                }
+            });
         }
-        if doc.proc_topic().is_some() {
-            reports::navigation(ui, doc, focus);
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            if let Some(entry) = doc.containing_object() {
+                let parent = &entry.target;
+                let label = if parent == Path::new("/proc") {
+                    "Explore kernel reports".into()
+                } else {
+                    format!(
+                        "Inspect {}",
+                        parent.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                };
+                focus.link(ui, doc, parent, &label);
+            }
+            if let Some(r) = explorer(doc) {
+                focus.link(ui, doc, &r.target, &r.label);
+            }
+        });
     });
     attributes::permissions(ui, doc, c, focus);
     true
@@ -186,6 +244,33 @@ mod tests {
         h.get_by_label_contains("Inspect Group").click();
         h.run();
         assert_eq!(h.state().query, "Permissions");
+    }
+
+    #[test]
+    fn related_reports_describe_the_destination_and_require_its_mounted_identity() {
+        let mut doc = worker::interface(Path::new("/proc/cmdline")).unwrap();
+        assert!(!crate::system::proc_reports::collect(&mut doc));
+        for frame in testing::strips([210., 324., 802.], |ui, rect, c, _| {
+            assert!(strip(ui, rect, &doc, c));
+        }) {
+            assert!(frame.labels.iter().any(|s| s.contains("System uptime")));
+        }
+        for width in [253., 855.] {
+            let mut h = testing::panel(&doc, width);
+            h.run();
+            h.get_by_label("Estimated boot time");
+            h.get_by_label("Running kernel");
+            h.get_by_label("System uptime").click();
+            h.run();
+            let link = h.state().inspect.as_ref().unwrap();
+            assert_eq!(link.target, Path::new("/proc/uptime"));
+            link.verify_metadata().unwrap();
+        }
+        doc.interface_context.as_mut().unwrap().object.mount += 1;
+        let mut h = testing::panel(&doc, 310.);
+        h.run();
+        assert!(h.query_by_label("System uptime").is_none());
+        assert!(h.query_by_label("Running kernel").is_none());
     }
 
     #[test]

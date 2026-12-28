@@ -163,6 +163,14 @@ impl<'a> Process<'a> {
             name.push_str(&format!(" · Thread {tid}"));
         }
         let mut y = ui.strong(name).rect.bottom();
+        if !self.entry.is_empty() {
+            branch(ui, c, &mut y, None, |ui| {
+                ui.monospace(self.entry);
+                ui.weak("Metadata only · contents were not read");
+            });
+        } else {
+            ui.weak("Metadata only · contents were not read");
+        }
         if let Some(relation) = doc.containing_object() {
             branch(ui, c, &mut y, None, |ui| {
                 focus.link(
@@ -171,14 +179,22 @@ impl<'a> Process<'a> {
                     &relation.target,
                     &format!("Inspect {}", relation.target.display()),
                 );
+                if self.tid.is_none() && !self.entry.contains('/') {
+                    ui.label(match self.entry {
+                        "maps" | "smaps" | "smaps_rollup" | "statm" | "mem" => {
+                            "Compare resident memory with virtual size and follow major page faults."
+                        }
+                        "fd" | "fdinfo" | "io" => {
+                            "See open descriptors grouped by type when available."
+                        }
+                        "cmdline" | "environ" | "comm" => {
+                            "See the process name and family without opening arguments or environment variables."
+                        }
+                        _ => "Follow CPU usage, resident memory and thread count.",
+                    });
+                }
             });
         }
-        if !self.entry.is_empty() {
-            branch(ui, c, &mut y, None, |ui| {
-                ui.monospace(self.entry);
-            });
-        }
-        ui.label("Metadata only · contents were not read");
         ui.weak(
             "The PID identifies a path in this procfs view. It can be reused when a process exits.",
         );
@@ -317,6 +333,7 @@ mod tests {
             let mut ui = panel(&doc, width);
             ui.run();
             ui.get_by_label_contains("contents were not read");
+            ui.get_by_label_contains("resident memory and thread count");
             ui.get_by_label(&link).click();
             ui.run();
             let target = ui.state().inspect.as_ref().unwrap();
@@ -336,6 +353,10 @@ mod tests {
         let mut ui = panel(&doc, 270.0);
         ui.run();
         assert!(ui.query_by_label(&link).is_none());
+        assert!(
+            ui.query_by_label_contains("resident memory and thread count")
+                .is_none()
+        );
     }
 
     #[test]
