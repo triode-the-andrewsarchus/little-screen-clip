@@ -124,11 +124,15 @@ Give each run a fresh `--output-dir`.
   It also compares a paused loop with quick and Alt-released pencil strokes.
 - `scripts/diagram_drawing_acceptance.py` checks shape creation, bound
   selection, bend insertion, detaching, parallel arrow creation, nudging,
-  grouped duplication, ungrouping, dragging in the layer list, applying
-  a different typeface and bending a connection by its caption.
+  grouped duplication, ungrouping, layer order, font choice and bending a
+  connection by its caption. It fits a two-line label, edits the original
+  phrase and checks drawing undo after Ctrl+Enter.
+- `scripts/diagram_vector_acceptance.py` checks that a held drag moves
+  the artwork and that the original returns after Undo.
 - `scripts/diagram_text_resize_acceptance.py` checks text creation and
-  editing, rejected label recovery, held artwork, corner resizing and a turn with an attached label
-  with nonzero drawing origins, embedded images and unknown properties.
+  editing, rejected label recovery, held artwork, corner resizing and a
+  turn with an attached label. Its fixture includes a nonzero drawing
+  origin, embedded images and unknown properties.
 
-Both scenarios run in a private display with owned files and require
+These scenarios run in a private display with owned files and require
 byte-exact restoration after Undo and Save.

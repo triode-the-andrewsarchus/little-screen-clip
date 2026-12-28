@@ -353,7 +353,9 @@ def rotate_box(session, path, blue, green):
 
 def exercise(session, root):
     session.ocr_regions = [
+        ("strip-title-shape-apply.png", (110, 355, 197, 391)),
         ("strip-title-apply.png", (110, 339, 197, 375)),
+        ("strip-title-label-fit.png", (352, 674, 892, 704)),
         ("strip-title-scrolled.png", (110, 298, 197, 334)),
         ("strip-title-rejected.png", (110, 362, 197, 398)),
     ]

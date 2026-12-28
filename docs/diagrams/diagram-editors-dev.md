@@ -173,10 +173,13 @@ adapter reads packet configuration from the same parse as the field ranges
 and preserves comments when editing or reordering fields.
 
 The dedicated Mermaid flowchart editor reparses and verifies each change
-on its worker. Insertion, reconnection and linked steps each publish one
-undo transaction. The validated model retains the same source allocation
-as its revision. The renderer supplies flattened strokes for link picking. Excalidraw arrangement computes offsets for
-each selected shape and its labels before updating connected arrows.
+on its worker. Insertion, bypass, reconnection and linked steps each publish
+one undo transaction. The validated model retains the same source allocation
+as its revision. The renderer supplies flattened strokes for link picking.
+
+[Excalidraw](excalidraw-editing-dev.md) measures wrapped labels on the edit
+worker and computes offsets for each selected shape and its labels before
+updating connected arrows.
 
 Mermaid schedules and states use the layout-free parser exposed through
 `clip_diagrams::diagram::mermaid_source`. The state index checks endpoints
@@ -328,7 +331,8 @@ and Undo on owned fixture copies.
   source and timeline views. It also starts a diagram by keyboard, saves
   it, then restores the exact empty file.
 - `scripts/diagram_flowchart_acceptance.py` exercises search, link picking,
-  stroke changes, reversal, a handle drag and insertion of a decision.
+  stroke changes, reversal, a handle drag, insertion of a decision and
+  previewing a bypass before joining two links.
   `--starter` checks the Order routing example in an empty file.
 - `scripts/diagram_packet_acceptance.py` checks wrapped Mermaid packet
   fields, keyboard sizing and configuration edits.
