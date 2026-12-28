@@ -4,9 +4,12 @@ mod modules;
 mod processors;
 mod registrations;
 mod scheduling;
-use super::{Comparison, Document, Focus, readouts::percentage, visual};
+use super::{Comparison, Document, Focus, peripherals::pairs, readouts::percentage, visual};
 use crate::system::strip::line;
-use crate::system::{model::BlockMetric, proc_reports::block};
+use crate::system::{
+    model::BlockMetric,
+    proc_reports::{block, kernel_title},
+};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{RichText, Sense, Ui, vec2};
 use little_clip_core::file_inventory::format_size;
@@ -37,7 +40,43 @@ impl super::Fact {
     }
 }
 
+fn kernel_values(doc: &Document) -> Option<Vec<(&'static str, &str)>> {
+    let selected = kernel_title(&doc.path)?;
+    doc.report_guide()?;
+    let mut labels = ["Kernel release", "Machine", "Kernel name", "Kernel build"];
+    if let Some(index) = labels.iter().position(|key| *key == selected) {
+        labels[..=index].rotate_right(1);
+    }
+    let fields: Vec<_> = labels
+        .into_iter()
+        .filter_map(|key| Some((key, doc.reading(key)?)))
+        .collect();
+    (!fields.is_empty()).then_some(fields)
+}
+
+fn kernel(ui: &mut Ui, c: WorkbenchColors, focus: &mut Focus, fields: &[(&str, &str)]) {
+    visual::panel(ui, c, |ui| {
+        let (selected, value) = fields[0];
+        ui.strong(selected);
+        ui.add(egui::Label::new(RichText::new(value).monospace().size(22.).color(c.accent)).wrap());
+        ui.separator();
+        let mut others = Vec::new();
+        for &(label, value) in &fields[1..] {
+            if matches!(label, "Kernel release" | "Kernel build") {
+                ui.weak(label);
+                ui.add(egui::Label::new(RichText::new(value).monospace()).wrap());
+            } else {
+                others.push((label, value, label));
+            }
+        }
+        visual::metrics(ui, c, focus, &others);
+    });
+}
+
 pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchColors) -> bool {
+    if let Some(fields) = kernel_values(doc) {
+        return pairs(ui, rect, c, fields);
+    }
     match doc.path.to_str() {
         Some("/proc/filesystems" | "/proc/devices") => registrations::strip(ui, rect, doc, c),
         Some("/proc/cpuinfo") => processors::strip(ui, rect, doc, c),
@@ -140,7 +179,12 @@ pub(super) fn inspector(
         Some("/proc/pressure/cpu" | "/proc/pressure/memory" | "/proc/pressure/io") => {
             stalls(ui, doc, c, focus, history)
         }
-        _ => return false,
+        _ => {
+            let Some(fields) = kernel_values(doc) else {
+                return false;
+            };
+            kernel(ui, c, focus, &fields);
+        }
     }
     ui.add_space(3.0);
     ui.colored_label(c.text_secondary, guide);

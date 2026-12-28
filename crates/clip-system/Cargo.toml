@@ -13,7 +13,7 @@ docs = ["ui"]
 [dependencies]
 clip-ui = { path = "../clip-ui", optional = true }
 egui = { workspace = true, optional = true }
-rustix = { workspace = true, features = ["param", "time"] }
+rustix = { workspace = true, features = ["param", "system", "time"] }
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 serde_json.workspace = true

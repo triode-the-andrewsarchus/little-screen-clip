@@ -31,6 +31,13 @@ const INDEX: &[Report] = &[
     ("/proc/pressure/io", "I/O pressure"),
 ];
 
+const KERNEL: Report = ("/proc/version", "Running kernel");
+const KERNEL_FIELDS: &[Report] = &[
+    ("/proc/sys/kernel/osrelease", "Kernel release"),
+    ("/proc/sys/kernel/ostype", "Kernel name"),
+    ("/proc/sys/kernel/version", "Kernel build"),
+];
+
 pub(super) const CATALOG: &[(&str, &[Report])] = &[
     (
         "CPU and time",
@@ -53,6 +60,7 @@ pub(super) const CATALOG: &[(&str, &[Report])] = &[
         &[
             (modules::PATH, "Loaded kernel modules"),
             (registrations::DEVICES, "Registered device majors"),
+            KERNEL,
         ],
     ),
 ];
@@ -155,8 +163,35 @@ fn report(doc: &Document) -> Option<(&'static str, &'static str)> {
     named_report(&doc.path)
 }
 
-fn named_report(path: &Path) -> Option<(&'static str, &'static str)> {
-    reports().find(|(name, _)| path == Path::new(name))
+fn named_report(path: &Path) -> Option<Report> {
+    reports()
+        .chain(KERNEL_FIELDS.iter().copied())
+        .find(|(name, _)| path == Path::new(name))
+}
+
+pub(super) fn kernel_title(path: &Path) -> Option<&'static str> {
+    std::iter::once(&KERNEL)
+        .chain(KERNEL_FIELDS)
+        .find_map(|&(name, label)| (path == Path::new(name)).then_some(label))
+}
+
+/// Read only the fixed identity fields. The hostname and domain never enter a
+/// snapshot, and neither the selected procfs file nor a sysctl is opened.
+fn kernel_identity(target: &Path) -> Vec<Fact> {
+    let kernel = rustix::system::uname();
+    [
+        ("Kernel name", kernel.sysname()),
+        ("Kernel release", kernel.release()),
+        ("Kernel build", kernel.version()),
+        ("Machine", kernel.machine()),
+    ]
+    .into_iter()
+    .map(|(name, field)| {
+        let mut fact = Fact::text(name, field.to_string_lossy(), target.into());
+        fact.origin = "uname · running kernel".into();
+        fact
+    })
+    .collect()
 }
 
 impl Document {
@@ -183,6 +218,9 @@ impl Document {
                 "Partial"
             };
             return format!("{} · {status} · {}", self.title, failure.outcome);
+        }
+        if let Some(title) = kernel_title(&self.path) {
+            return format!("{title} · uname");
         }
         match self.path.to_str() {
             Some("/proc") => "Available memory, current load and 10-second pressure".into(),
@@ -227,6 +265,11 @@ impl Document {
             };
         }
         let (path, _) = report(self)?;
+        if kernel_title(&self.path).is_some() {
+            return Some(
+                "The running kernel reports these values through uname. Files leaves the procfs entry unread.",
+            );
+        }
         Some(match path {
             modules::PATH => {
                 "Reported sizes cover the modules shown here. Reference counts can include users outside the named modules. Built-in drivers are absent from this list."
@@ -446,6 +489,9 @@ fn read_report(target: &Path, captured: Option<ObjectContext>) -> io::Result<Vec
             io::ErrorKind::Unsupported,
             "Report mount or identity changed",
         ));
+    }
+    if kernel_title(target).is_some() {
+        return Ok(kernel_identity(target));
     }
     let limit = if matches!(
         path,
@@ -675,6 +721,44 @@ mod tests {
     use crate::system::{model::Outcome, worker};
 
     #[test]
+    fn running_kernel_uses_only_the_four_public_uname_fields_on_the_pinned_entry() {
+        let host = rustix::system::uname();
+        let expected = [
+            ("Kernel name", host.sysname()),
+            ("Kernel release", host.release()),
+            ("Kernel build", host.version()),
+            ("Machine", host.machine()),
+        ];
+        let other = worker::interface(Path::new("/proc/uptime")).unwrap();
+        for &(path, title) in std::iter::once(&KERNEL).chain(KERNEL_FIELDS) {
+            let path = Path::new(path);
+            if !path.exists() {
+                continue;
+            }
+            let mut doc = worker::interface(path).unwrap();
+            let start = doc.facts.len();
+            assert!(collect(&mut doc));
+            assert_eq!(doc.title, title);
+            let facts = &doc.facts[start..];
+            assert_eq!(facts.len(), expected.len());
+            for (field, (name, value)) in facts.iter().zip(expected) {
+                assert_eq!(field.label, name);
+                assert_eq!(field.display_value(), value.to_string_lossy());
+                assert_eq!(field.source, path);
+                assert_eq!(field.origin, "uname · running kernel");
+            }
+            assert!(read_report(path, other.interface_context).is_err());
+        }
+        for path in [
+            "/proc/sys/kernel/hostname",
+            "/proc/sys/kernel/domainname",
+            "/proc/driver/version",
+        ] {
+            assert!(named_report(Path::new(path)).is_none());
+        }
+    }
+
+    #[test]
     fn uptime_is_elapsed_time_and_idle_can_exceed_the_wall_clock() {
         let facts = decode("/proc/uptime", "90062.31 375000.0\n").unwrap();
         assert_eq!(facts[0].value.as_deref(), Some("1d 01:01:02"));
@@ -845,6 +929,39 @@ mod overview_tests {
     use super::*;
     use crate::system::{overview, retained_provenance_fixture};
     use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn kernel_strips_follow_the_selected_field_and_long_builds_wrap() {
+        for &(path, title) in std::iter::once(&KERNEL).chain(KERNEL_FIELDS) {
+            let mut doc = retained_provenance_fixture();
+            doc.path = path.into();
+            doc.facts = kernel_identity(&doc.path);
+            doc.facts[2].value = Some("build".repeat(12));
+            let first = if path == KERNEL.0 {
+                "Kernel release"
+            } else {
+                title
+            };
+            for frame in overview::testing::full_strips(&doc, [186., 360., 720.]) {
+                let at = frame
+                    .labels
+                    .iter()
+                    .position(|label| label == first)
+                    .unwrap();
+                assert!(
+                    frame.labels[..at]
+                        .iter()
+                        .all(|label| !doc.facts.iter().any(|f| label == &f.label))
+                );
+            }
+            for width in [272., 840.] {
+                let mut h = overview::testing::panel(&doc, width);
+                h.run();
+                h.get_by_label(&"build".repeat(12));
+                h.get_by_label_contains("through uname");
+            }
+        }
+    }
 
     #[test]
     fn unavailable_reports_expose_the_actual_gap_and_no_empty_metric_actions() {
