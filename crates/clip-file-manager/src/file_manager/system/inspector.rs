@@ -511,7 +511,7 @@ impl Inspector {
                 return None;
             }
             let tree =
-                egui::CollapsingHeader::new(format!("Device tree · {}", topology.nodes.len()))
+                egui::CollapsingHeader::new(format!("Object hierarchy · {}", topology.nodes.len()))
                     .id_salt((&self.document.path, "endpoints"))
                     .show(ui, draw);
             // Other links stay on screen. Nodes in the folded tree are already
@@ -1083,6 +1083,58 @@ mod tests {
         harness.get_by_label("Changes 0");
         assert!(harness.query_by_label("PID 42").is_none());
         harness.get_by_label("Resume");
+    }
+
+    #[test]
+    fn changes_align_in_columns_and_preserve_signed_counts_at_narrow_widths() {
+        use super::super::model::{Fact, Value};
+        for width in [360., 520., 1000.] {
+            let mut doc = super::super::retained_provenance_fixture();
+            let mut count = Fact::text("Runnable tasks", "7", "/proc/loadavg".into());
+            count.origin = "procfs task counts".into();
+            count.semantic = Some(Value::Integer(7));
+            count.observed_generation = Some(doc.generation);
+            doc.facts = vec![count];
+            let mut inspector = Inspector::new(doc.clone());
+            inspector.document.facts[0].value = Some("10".into());
+            inspector.document.facts[0].semantic = Some(Value::Integer(10));
+            inspector.view.comparison.refresh(&doc, &inspector.document);
+            inspector.view.scope = details::Scope::Changes;
+            let mut h = inspector_ui(inspector, width, WorkbenchAppearance::Dark);
+            h.run();
+            let before = h.get_by_label("7").rect();
+            let now = h.get_by_label("10").rect();
+            let delta = h.get_by_label("+3").rect();
+            assert!(delta.right() <= width);
+            if width > 420. {
+                assert!(before.right() < now.left() && now.right() < delta.left());
+            } else {
+                assert!(before.bottom() < now.top() && now.bottom() < delta.top());
+            }
+            h.get_by_label("Compare from now").click();
+            h.run();
+            assert!(h.query_by_label("+3").is_none());
+        }
+    }
+
+    #[test]
+    fn a_filter_disambiguates_matching_labels_across_sections() {
+        use super::super::model::Fact;
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.facts = vec![
+            Fact::text("Clock state", "On", "/one/state".into()),
+            Fact::failure(
+                "Clock state",
+                "/two/state".into(),
+                std::io::ErrorKind::NotFound.into(),
+            ),
+        ];
+        let mut inspector = Inspector::new(doc);
+        inspector.view.query = "Clock state".into();
+        let mut h = inspector_ui(inspector, 890., WorkbenchAppearance::Light);
+        h.run();
+        h.get_by_label("/one/state");
+        h.get_by_label("/two/state");
     }
 
     #[test]

@@ -116,7 +116,8 @@ impl Document {
             && self.topology.as_ref().is_some_and(|tree| {
                 !tree.retained
                     && ((tree.nodes.len() == 1
-                        && self.observed_fact("Passive inspection policy").is_some())
+                        && (tree.heading == "Network relationships"
+                            || self.observed_fact("Passive inspection policy").is_some()))
                         || matches!(
                             tree.heading.as_str(),
                             "ALSA sound card"
@@ -170,7 +171,7 @@ use super::{
     Document,
     model::{Fact, Outcome, Value},
 };
-pub use comparison::{Comparison, Trend};
+pub use comparison::{Change, Comparison, Trend};
 use little_clip_core::kernel_interface::{Filesystem, Kind};
 pub use registrations::inventory;
 
@@ -717,6 +718,28 @@ const PROCESS_TOPICS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use std::{io, path::Path};
+
+    #[test]
+    fn network_overview_omits_only_the_standalone_address_summary() {
+        let mut doc = testing::sysfs_fixture(
+            Path::new("/fixture/net/lan0"),
+            "Network interface",
+            "Network relationships",
+        );
+        doc.topology.as_mut().unwrap().nodes[0].label = "None reported".into();
+        assert!(doc.summarizes_topology());
+        doc.topology.as_mut().unwrap().retained = true;
+        assert!(!doc.summarizes_topology());
+
+        let tree = doc.topology.as_mut().unwrap();
+        tree.retained = false;
+        tree.nodes.push(crate::system::buses::Node {
+            path: "/fixture/net/br0".into(),
+            label: "Bridge master".into(),
+            parent: Some(0),
+        });
+        assert!(!doc.summarizes_topology());
+    }
 
     #[test]
     fn report_guidance_is_limited_to_the_correct_filesystem_and_position() {

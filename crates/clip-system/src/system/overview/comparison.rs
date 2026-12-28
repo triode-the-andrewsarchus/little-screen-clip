@@ -1,7 +1,8 @@
 //! A single, in-memory reference point for an open inspector. Partial refreshes
 //! can contribute good fields, but never turn missing observations into changes.
 use super::{Document, Fact, Outcome, Section, Value};
-use crate::system::identity;
+use crate::system::{attributes::decimal, identity};
+use little_clip_core::file_inventory::format_size;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -96,13 +97,72 @@ impl Trend {
     }
 }
 
+/// Preserve a readable reference without retaining the original document.
+pub struct Change {
+    pub before: String,
+    pub difference: Option<String>,
+}
+
+enum Quantity {
+    Count(u64),
+    Bytes(u64),
+    Measurement(f64, String),
+}
+
+impl Quantity {
+    fn from_fact(fact: &Fact) -> Option<Self> {
+        match fact.semantic.as_ref()? {
+            Value::Measurement { value, unit } if value.is_finite() => {
+                Some(Self::Measurement(*value, unit.clone()))
+            }
+            Value::Integer(n) => {
+                let n = u64::try_from(*n).ok()?;
+                // Integers also represent device numbers, identifiers and
+                // packed flags. Only subtract known counts and byte sizes.
+                let count = fact.origin.starts_with("procfs ")
+                    || fact.origin == "descriptor metadata sample";
+                if count && fact.display_value() == n.to_string() {
+                    Some(Self::Count(n))
+                } else if fact.display_value() == format_size(n) {
+                    Some(Self::Bytes(n))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn difference(&self, fact: &Fact) -> Option<String> {
+        match (self, Self::from_fact(fact)?) {
+            (Self::Bytes(a), Self::Bytes(b)) => {
+                let sign = if b > *a { "+" } else { "-" };
+                Some(format!("{sign}{}", format_size(a.abs_diff(b))))
+            }
+            (Self::Count(a), Self::Count(b)) => {
+                Some(format!("{:+}", i128::from(b) - i128::from(*a)))
+            }
+            (Self::Measurement(a, unit), Self::Measurement(b, next)) if unit == &next => {
+                let delta = b - a;
+                if !delta.is_finite() || delta.abs() < 0.000001 {
+                    return None;
+                }
+                let sign = if delta > 0. { "+" } else { "-" };
+                let suffix = if unit == "%" { "pp" } else { unit };
+                Some(format!("{sign}{} {suffix}", decimal(delta.abs())))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Comparison {
-    baseline: BTreeMap<Field, String>,
+    baseline: BTreeMap<Field, (String, Option<Quantity>)>,
     pub since_ms: Option<u64>,
     pub compared: usize,
     /// Earlier display values keyed by their row in the *current* document.
-    pub earlier: BTreeMap<usize, String>,
+    pub earlier: BTreeMap<usize, Change>,
     /// Only unambiguous numeric readings in the current document are eligible.
     pub numeric_rows: Vec<usize>,
     pub trend: Option<Trend>,
@@ -144,7 +204,12 @@ impl Comparison {
         let numeric_rows = numeric_rows(doc, &fields);
         let baseline = fields
             .into_iter()
-            .map(|(key, (_, value))| (key, value.to_owned()))
+            .map(|(key, (index, value))| {
+                (
+                    key,
+                    (value.to_owned(), Quantity::from_fact(&doc.facts[index])),
+                )
+            })
             .collect();
         let mut comparison = Self {
             baseline,
@@ -249,10 +314,19 @@ impl Comparison {
         }
         self.start_traces(current);
         for (key, (index, value)) in fields {
-            if let Some(old) = self.baseline.get(&key) {
+            if let Some((old, amount)) = self.baseline.get(&key) {
                 self.compared += 1;
                 if old != value {
-                    self.earlier.insert(index, old.clone());
+                    let difference = amount
+                        .as_ref()
+                        .and_then(|a| a.difference(&current.facts[index]));
+                    self.earlier.insert(
+                        index,
+                        Change {
+                            before: old.clone(),
+                            difference,
+                        },
+                    );
                 }
             }
         }
@@ -275,6 +349,50 @@ mod tests {
     use crate::system::{model::Fact, retained_provenance_fixture};
 
     #[test]
+    fn signed_changes_use_exact_counts_byte_units_and_percentage_points() {
+        let count = |n| {
+            Fact::counter(
+                "Runnable",
+                n,
+                std::path::Path::new("/proc/loadavg"),
+                "procfs task counts",
+            )
+        };
+        let large = count(u64::MAX);
+        let value = Quantity::from_fact(&large).unwrap();
+        assert_eq!(
+            value.difference(&count(u64::MAX - 3)).as_deref(),
+            Some("-3")
+        );
+        let mut id = count(2);
+        id.origin = "metadata".into();
+        assert!(Quantity::from_fact(&id).is_none());
+        let mut bytes = count(2048);
+        bytes.value = Some("2.0 KiB".into());
+        assert_eq!(
+            Quantity::Bytes(1024).difference(&bytes).as_deref(),
+            Some("+1.0 KiB")
+        );
+        assert!(value.difference(&bytes).is_none());
+        let mut busy = count(0);
+        busy.semantic = Some(Value::Measurement {
+            value: 12.25,
+            unit: "%".into(),
+        });
+        assert_eq!(
+            Quantity::Measurement(11., "%".into())
+                .difference(&busy)
+                .as_deref(),
+            Some("+1.25 pp")
+        );
+        assert!(
+            Quantity::Measurement(11., "W".into())
+                .difference(&busy)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn compares_by_source_and_label_across_reordering_and_excludes_gaps_and_duplicates() {
         let mut doc = retained_provenance_fixture();
         doc.facts = ["Available RAM", "Free RAM", "Total RAM", "Dirty pages"]
@@ -292,7 +410,9 @@ mod tests {
         next.facts.push(next.facts[2].clone());
         comparison.refresh(&doc, &next);
         assert_eq!(comparison.compared, 1);
-        assert_eq!(comparison.earlier, BTreeMap::from([(3, "2 KiB".into())]));
+        assert_eq!(comparison.earlier.len(), 1);
+        assert_eq!(comparison.earlier[&3].before, "2 KiB");
+        assert!(comparison.earlier[&3].difference.is_none());
         comparison.refresh(&next, &doc);
         assert!(comparison.earlier.is_empty());
         assert_eq!(comparison.compared, 4);

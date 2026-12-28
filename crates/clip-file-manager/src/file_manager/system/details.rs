@@ -2,7 +2,7 @@
 use super::{
     Document, Relation,
     model::{Fact, Outcome, Value},
-    overview::{Comparison, Section},
+    overview::{Change, Comparison, Section},
 };
 use crate::{file_manager::display_path, icons::Icon, ui_appearance::WorkbenchColors};
 use clip_ui::{buttons, ui_ext};
@@ -187,8 +187,8 @@ impl View {
             if self.scope == Scope::Changes && earlier.is_none() {
                 continue;
             }
-            let old_match =
-                self.scope == Scope::Changes && earlier.is_some_and(|text| self.contains(text));
+            let old_match = self.scope == Scope::Changes
+                && earlier.is_some_and(|change| self.contains(&change.before));
             if self.matches(fact) || old_match || (selected && self.overview()) {
                 let section = if selected {
                     Section::Selected
@@ -233,6 +233,12 @@ impl View {
             return 0;
         }
         let rows = self.rows(doc);
+        // An observed property and a missing one can share a label across
+        // sections. Distinguish their sources even when Sources is off.
+        let mut labels = BTreeMap::new();
+        for (_, fact) in rows.values().flatten() {
+            *labels.entry(fact.label.as_str()).or_default() += 1;
+        }
         let count = rows.values().map(Vec::len).sum();
         let focused = count == 1 && !self.needle.is_empty();
         let colors = WorkbenchColors::from_palette(palette);
@@ -269,11 +275,11 @@ impl View {
                 egui::CollapsingHeader::new(format!("{heading} · {}", group_rows.len()))
                     .id_salt((&doc.path, heading))
                     .show(ui, |ui| {
-                        self.section(ui, group_rows, group, focused, palette)
+                        self.section(ui, group_rows, group, focused, &labels, palette)
                     });
             } else {
                 ui_ext::section_header(ui, heading, palette);
-                self.section(ui, group_rows, group, focused, palette);
+                self.section(ui, group_rows, group, focused, &labels, palette);
             }
         }
         count
@@ -285,14 +291,12 @@ impl View {
         rows: &[(usize, &Fact)],
         group: Section,
         focused: bool,
+        labels: &BTreeMap<&str, usize>,
         palette: &AppPalette,
     ) {
         let colors = WorkbenchColors::from_palette(palette);
         let now = super::model::now_ms();
-        let mut counts = BTreeMap::new();
-        for (_, fact) in rows {
-            *counts.entry(&fact.label).or_insert(0) += 1;
-        }
+        let tabular = self.scope == Scope::Changes && change_header(ui);
         let selected = group == Section::Selected && self.overview() && !self.sources;
         let fold = self.overview()
             && !self.sources
@@ -312,11 +316,12 @@ impl View {
                         if self.scope == Scope::Changes
                             && let Some(old) = self.comparison.earlier.get(index)
                         {
-                            change_row(ui, fact, old, palette, colors);
+                            change_row(ui, fact, old, tabular, palette, colors);
                         } else {
                             fact_row(ui, fact, selected, fold, palette, colors, now);
                         }
-                        let show_path = group == Section::BusDevices || counts[&fact.label] > 1;
+                        let show_path =
+                            group == Section::BusDevices || labels[fact.label.as_str()] > 1;
                         self.annotations(ui, fact, palette, now, focused, show_path);
                     });
             });
@@ -326,29 +331,85 @@ impl View {
 
 pub(super) use super::overview::local_time;
 
-fn change_row(ui: &mut Ui, fact: &Fact, old: &str, palette: &AppPalette, colors: WorkbenchColors) {
-    ui.horizontal_top(|ui| {
-        if let Some(value) = &fact.value {
-            copy(ui, value, "Copy current value", palette);
+fn change_header(ui: &mut Ui) -> bool {
+    if ui.available_width() < 660. {
+        return false;
+    }
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(7, 0))
+        .show(ui, |ui| {
+            ui.columns(4, |cols| {
+                for (col, title) in cols
+                    .iter_mut()
+                    .zip(["Field", "Earlier", "Now", "Difference"])
+                {
+                    col.strong(title);
+                }
+            });
+        });
+    true
+}
+
+fn change_row(
+    ui: &mut Ui,
+    fact: &Fact,
+    change: &Change,
+    tabular: bool,
+    palette: &AppPalette,
+    colors: WorkbenchColors,
+) {
+    let field = |ui: &mut Ui| {
+        ui.horizontal_top(|ui| {
+            if let Some(current) = &fact.value {
+                copy(ui, current, "Copy current value", palette);
+            }
+            ui.add(egui::Label::new(RichText::new(&fact.label).strong()).wrap());
+        });
+    };
+    let value = |ui: &mut Ui, label: &str, text: &str, color| {
+        if !tabular {
+            ui.weak(label);
         }
-        ui.add(egui::Label::new(RichText::new(&fact.label).strong()).wrap());
-    });
-    let pair = |ui: &mut Ui, label: &str, value: &str, color| {
-        ui.colored_label(colors.text_secondary, label);
         ui.add(
-            egui::Label::new(RichText::new(value).color(color))
+            egui::Label::new(RichText::new(text).color(color))
                 .wrap()
                 .selectable(true),
-        );
+        )
     };
-    if ui.available_width() >= 420.0 {
-        ui.columns(2, |columns| {
-            pair(&mut columns[0], "Earlier", old, colors.text_secondary);
-            pair(&mut columns[1], "Now", fact.display_value(), colors.accent);
+    let earlier = |ui: &mut Ui| value(ui, "Earlier", &change.before, colors.text_secondary);
+    let now = |ui: &mut Ui| value(ui, "Now", fact.display_value(), colors.accent);
+    let difference = |ui: &mut Ui| {
+        if let Some(delta) = &change.difference {
+            value(ui, "Difference", delta, colors.text_primary).on_hover_text(
+                "Now minus earlier, using the underlying readings. Changes in percentages are in percentage points (pp).",
+            );
+        } else if tabular {
+            ui.weak("—")
+                .on_hover_text("No comparable quantity with the same unit");
+        }
+    };
+    if tabular {
+        ui.columns(4, |cols| {
+            field(&mut cols[0]);
+            earlier(&mut cols[1]);
+            now(&mut cols[2]);
+            difference(&mut cols[3]);
         });
     } else {
-        pair(ui, "Earlier", old, colors.text_secondary);
-        pair(ui, "Now", fact.display_value(), colors.accent);
+        field(ui);
+        if ui.available_width() >= 420. {
+            ui.columns(if change.difference.is_some() { 3 } else { 2 }, |cols| {
+                earlier(&mut cols[0]);
+                now(&mut cols[1]);
+                if let Some(column) = cols.get_mut(2) {
+                    difference(column);
+                }
+            });
+        } else {
+            earlier(ui);
+            now(ui);
+            difference(ui);
+        }
     }
 }
 

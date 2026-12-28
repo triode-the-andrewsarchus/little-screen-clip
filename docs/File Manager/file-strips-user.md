@@ -198,7 +198,7 @@ Select a linked reading or use **Ctrl+F** to filter by field, value or path. **F
 
 Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
 
-Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
+Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. **Difference** shows the signed change for comparable readings. A change from 45% to 50% is +5 percentage points (pp). Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
 
 Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings. **Metadata only** means that the payload was left unread.
 
