@@ -5,6 +5,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
         source,
         env!("LITTLE_CLIP_DITAA_HELPER_NAME"),
         env!("LITTLE_CLIP_DITAA_HELPER_PATH"),
+        &[],
     )?;
     super::compose_svg(
         [svg],

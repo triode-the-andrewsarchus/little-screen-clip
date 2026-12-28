@@ -1,5 +1,5 @@
 //! One fixed resource/lifecycle boundary for separate local Java renderers.
-use little_clip_core::CommandRequest;
+use little_clip_core::{CommandError, CommandRequest};
 use std::{path::PathBuf, time::Duration};
 
 pub(super) fn svg(
@@ -7,6 +7,7 @@ pub(super) fn svg(
     source: &str,
     helper_name: &str,
     helper_path: &str,
+    vm_options: &'static [&'static str],
 ) -> Result<String, String> {
     if source.len() > super::MAX_SOURCE {
         return Err(format!("{name} source exceeds the 256 KiB preview budget"));
@@ -24,6 +25,7 @@ pub(super) fn svg(
     // Source is only stdin data. It never supplies a JVM option, class name,
     // path or script. Bound JVM reservations within the existing worker limit.
     let output = CommandRequest::new("java")
+        .args(vm_options)
         .args([
             "-Xms16m",
             "-Xmx128m",
@@ -46,13 +48,26 @@ pub(super) fn svg(
         .own_process_group()
         .die_with_parent()
         .run()
-        .map_err(|error| {
-            format!(
-                "{name} companion could not run (a local Java 11+ runtime is required): {error}"
-            )
+        .map_err(|error| match error {
+            CommandError::TimedOut { timeout, .. } => format!(
+                "The {name} preview took longer than {} seconds. Try a smaller diagram.",
+                timeout.as_secs()
+            ),
+            CommandError::Spawn { .. } => format!(
+                "{name} requires a local Java 11+ runtime. Could not launch Java ({error})."
+            ),
+            _ => format!("{name} companion could not run ({error})."),
         })?;
     if output.stdout_truncated {
         return Err(format!("{name} generated SVG exceeds the preview budget"));
+    }
+    if output.status.code().is_none() {
+        // When the CPU limit or another signal terminates the JVM, stderr
+        // may contain only unrelated startup notices from the class loader.
+        return Err(format!(
+            "The {name} preview stopped ({}). Try a smaller diagram.",
+            output.status
+        ));
     }
     if !output.status.success() {
         let diagnostic = output.stderr_lossy().chars().take(2048).collect::<String>();
