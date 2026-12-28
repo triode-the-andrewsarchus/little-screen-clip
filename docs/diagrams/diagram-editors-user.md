@@ -43,8 +43,8 @@ and draw.io. C4 models open in the PlantUML and Mermaid editors.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md), [packet layouts](mermaid-packet-user.md) and XY charts. Edit class members and entity relationships on cards. |
-| [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, [Gantt schedules](mermaid-gantt-user.md), [mind maps](mermaid-mindmap-user.md), [Kanban boards, journeys and timelines](mermaid-storyboard-user.md), pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md), [packet layouts](mermaid-packet-user.md) and XY charts. Edit class members and entity relationships on cards. |
+| [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, rotate shapes and align objects. |
 | [Vega](vega-editor-user.md) `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | [Vega-Lite](vega-editor-user.md) `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
 | [Graphviz](graphviz-editor-user.md) `.gv` | Select nodes, clusters and curved links on the rendered graph. Connect named ports, work in a matrix or change layout and styles. |

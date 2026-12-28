@@ -148,32 +148,26 @@ arrow syntax.
 
 ## Gantt schedules
 
-Open the [build schedule](../examples/diagrams/build.mermaid). Drag across
-**Draw a task** to set a new task’s start and length. You can type a name or
-a new section first. **Add task** places the task at the end of the schedule.
-Click a bar to edit the name, dates, duration or status.
+Open [Prototype build](../examples/diagrams/build.mermaid) and drag **Pin map**
+by two days. Check which tasks follow the move. Drag a bar edge to trim the
+start or adjust the finish. Escape cancels the preview.
 
-- Drag a bar to move it. Drag its right edge to change its length.
-- Drag the circle after a bar to a task that depends on it. Or select
-  the dependent task and choose **Add predecessor**. All predecessors
-  must finish before it starts.
-- **Detach** removes a dependency. Removing the last one keeps the current
-  start date. Remove dependencies before deleting a task they reference.
-- Day gestures work with ISO dates such as `2026-08-01`. When the chart
-  excludes dates, use **Days** to set the working duration. Use Source for
-  custom date formats, hourly time scales and calendar rules.
+Try a [shift handoff](../examples/diagrams/shift-handoff.mermaid) in hours
+or choose **Calendar** to set days off in the [spring release](../examples/diagrams/spring-release.mermaid).
+The [schedule guide](mermaid-gantt-user.md) covers milestones, dependencies,
+task order and fixed dates.
 
 ## Mind maps
 
-Open [Ideas](../examples/diagrams/ideas.mermaid). Choose a topic on the map
-or in **Outline**, type a new topic, then choose **Add child** or **Add sibling**.
-Drag a branch onto another topic or choose a **Parent** in the inspector.
-The entire branch moves, including its descendants. **Earlier** and **Later**
-change the order among siblings. **Remove** is available on leaves.
+Open [Ideas](../examples/diagrams/ideas.mermaid), choose **Inspect** and
+press **Tab** for a child or **Enter** for a sibling. Choose the shape
+and name in the popup. **Shift+Enter** adds another sibling. Double-click
+or press **F2** to rename. Use the chevron or **Space** to fold a branch.
 
-Double-click to fold a branch while you work. **Expand all** restores the
-full map. Folding affects only the editor. The rendered preview still
-shows the entire map. Use Source for rich text and custom topic identifiers.
+Drag the branch onto its new parent. Press **Ctrl+F** to search or **F**
+to focus on a branch. Try [Field study](../examples/diagrams/field-study.mermaid)
+for a larger tree. See the [mind map guide](mermaid-mindmap-user.md)
+for navigation, reordering and removing a branch.
 
 ## Pie charts
 
@@ -219,37 +213,26 @@ exact values. Whole-number series snap to integers unless you hold Shift.
 
 ## Kanban boards
 
-Try the [sprint board](../examples/diagrams/sprint.mermaid). Drag a card
-to the blue insertion line in another column, or use **Move to** in the
-inspector. Hold near an edge to scroll across a large board. Drag column
-headings to move all their cards together.
-
-Click a column or one of its cards before adding a card. The toolbar shows
-the destination. Select a card to change its title, assignee, ticket or
-priority. Clear a field and choose **Set** to remove its value. You can
-remove an empty column from its inspector. Use Source for custom properties
-and multiline metadata.
+Open the [sprint board](../examples/diagrams/sprint.mermaid). Choose
+**+ Add card** in its destination column and press Enter to accept the
+name. Drag a card onto the insertion line or move the whole column by
+its heading. Select a card to change its assignee, ticket or priority.
 
 ## User journeys
 
-Open [Review design](../examples/diagrams/review.mermaid). Drag a face up
-or down, click the grid below a step or choose a score from 0 to 5 in the
-inspector. Select the names of people involved in the step or add a new
-person. Colored dots match the names in the legend.
-
-Drag the step card to change its position or section. Enter a name and
-initial score to add another step to the selected section. Use
-**Add section** for a new phase. Drag the header to move a phase and its steps.
+In [Review design](../examples/diagrams/review.mermaid), choose **+ Step**
+in a section heading. Give the step a name, a score and any participants.
+Drag a face or click a line in its column to change the score. Drag the
+card above the face to move the step itself.
 
 ## Timelines
 
-In [A release](../examples/diagrams/release.mermaid), drag **Order parts**
-below **Assemble** in June. Moving an event keeps other events in place.
-Drag the May card to move May and all its events together. Use the section
-headers to reorganize the timeline by phase.
+Open [A release](../examples/diagrams/release.mermaid). Add a period to a
+section with **+ Period** and add events beneath it. Drag **Order parts**
+below **Assemble** in June to move that event, or drag the May card to
+move its events together.
 
-Click a period, enter an event name and choose **Add event**. Select an
-event to rename it, change its period, reorder it or remove it. **Earlier**
-and **Later** follow the file order. A period can have no events. In
-timelines and journeys, avoid beginning a period or step name with a
-Mermaid keyword such as `section` or `title`.
+On any of these three boards, use the arrow keys to move the selection,
+**F2** to rename and **Insert** to add to the current location. The
+[planning guide](mermaid-storyboard-user.md) covers board, journey and
+timeline gestures and keyboard shortcuts.

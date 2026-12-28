@@ -64,6 +64,10 @@ one-million-unit layout work limit. All other limits and deadlines still
 apply. The preview records icon bounds separately from the service caption
 to distinguish overlapping services from labels that extend past a tile.
 
+See the [schedule](mermaid-gantt-dev.md), [mind map](mermaid-mindmap-dev.md)
+and [planning board](mermaid-storyboard-dev.md) guides for their source
+indices, drag handling and private acceptance cases.
+
 Run `scripts/diagram_mermaid_acceptance.py` in both appearances to exercise
 real node selection, labels, links, sequence messages, source edits and the
 blank-file picker. Its save and undo checks compare complete fixture bytes.

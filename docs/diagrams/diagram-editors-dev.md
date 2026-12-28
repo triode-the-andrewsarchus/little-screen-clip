@@ -166,13 +166,13 @@ each selected shape and its labels before updating connected arrows.
 
 Mermaid schedules and states use the layout-free parser exposed through
 `clip_diagrams::diagram::mermaid_source`. The state index checks endpoints
-and parent scopes before enabling local edits. Gantt uses resolved dates to
+and parent scopes before enabling local edits. The [Gantt schedule](mermaid-gantt-dev.md) uses resolved dates to
 place bars and keeps source ranges for task flags and each comma-delimited
 field. The native calendar adapter supplies a default ISO date format and
 resolves groups of forward references for both the index and the SVG worker.
 The saved text retains the authored order of dependency IDs.
 
-Mind maps use the parsed tree to link topics and their source lines.
+[Mind maps](mermaid-mindmap-dev.md) use the parsed tree to link topics and their source lines.
 Pie charts and quadrant charts use the same bounded semantic
 capture as the flowchart tool. The worker pairs parsed entries with their
 original source spans. A branch move changes indentation relative to the
@@ -189,7 +189,7 @@ the Vega and pie editors. Whole-number series accept fractional values via
 Shift or the inspector. The shared diagram title control updates a single
 matching title after the Mermaid header and leaves front matter alone.
 
-The storyboard index pairs original-source symbols with Kanban nodes and
+The [storyboard index](mermaid-storyboard-dev.md) pairs original-source symbols with Kanban nodes and
 with journey and timeline section occurrences. It keeps card metadata and
 multiline event blocks intact when moving whole items. Never index a CRLF
 file using a location computed against normalized line endings. The editor
@@ -344,6 +344,12 @@ and Undo on owned fixture copies.
   routes, blocked moves and project metadata.
 - `scripts/diagram_state_acceptance.py` checks state transitions, insertion,
   read-only navigation and Undo for Mermaid and PlantUML.
+- `scripts/diagram_gantt_acceptance.py` checks task placement, dependency
+  forecasts and the working week.
+- `scripts/diagram_mindmap_acceptance.py` checks branch focus, keyboard
+  entry and annotated topics.
+- `scripts/diagram_storyboard_acceptance.py` checks board creation, timeline
+  event placement and journey scores at full and compact sizes.
 - `scripts/diagram_sequence_acceptance.py` checks participant selection,
   message placement, paired calls and keyboard navigation.
 - `scripts/diagram_ports_acceptance.py` checks port width gestures, name

@@ -181,12 +181,16 @@ def sequence_editor(session, root):
     path = root / "b-sequence.mermaid"
     open_fixture(session, path.name, "15")
     session.observe("16-timeline", ["Dana", "Eli", "Hello"], timeout_seconds=45)
-    # Sender and receiver headers on the private 1280 x 800 desktop.
-    session.click(561, 312)
-    session.click(251, 312)
+    # Inspecting a second participant must not create a message. Drag the
+    # sender header to the receiver to send explicitly.
+    eli, dana = (651, 295), (306, 295)
+    session.click(*eli)
+    session.click(*dana)
+    session.observe("16-inspected", ["Dana", "Send from here"])
+    drag(session, eli, dana)
     save_exact(session, path, SEQUENCE + b"    Eli->>Dana: Message\n", "timeline appends a real message")
     session.observe("17-message", ["Dana", "Eli", "Message"])
-    drag(session, (413, 377), (413, 436))
+    drag(session, (437, 352), (437, 410))
     reordered = SEQUENCE.replace(b"  Dana->>", b"    Eli->>Dana: Message\n  Dana->>")
     save_exact(session, path, reordered, "dragging a message moves the whole statement")
     undo_exact(session, path, SEQUENCE + b"    Eli->>Dana: Message\n", "one undo restores order")

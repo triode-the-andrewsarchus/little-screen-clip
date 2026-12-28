@@ -117,6 +117,17 @@ directory. Original clipboard bytes are retained until explicitly edited.
 
 ## Mermaid layouts
 
+- Navigate [Field study](field-study.mermaid) with the
+  [mind map editor](../../diagrams/mermaid-mindmap-user.md). This example
+  includes a named topic, a class, an icon and Markdown.
+- Compare the [Mermaid recorder](recorder.mermaid) and its
+  [PlantUML equivalent](recorder.puml). Select **Walk** and try the paths
+  in the [state editor](../../diagrams/mermaid-editor-user.md).
+- Move a task in the [shift handoff](shift-handoff.mermaid) to see the
+  effect on the next few hours. The [spring release](spring-release.mermaid)
+  uses milestones and skips weekends. Both open in the
+  [schedule editor](../../diagrams/mermaid-gantt-user.md).
+
 - Add a database to the [store model](c4.mermaid) in the
   [C4 editor](../../diagrams/mermaid-c4-user.md).
 - Find a missing verification in the [breaker](requirements.mermaid) with
@@ -140,6 +151,11 @@ Use [Release branches](changes.mermaid) to try a merge or a cherry-pick
 in the [Mermaid Git history editor](../../diagrams/mermaid-history-user.md).
 
 ## Digital timing
+
+Select a port in [Stream adapter](stream.symbolator.v) or switch between
+the entities in [Audio interfaces](codec.symbolator.vhdl). The
+[Symbolator guide](../../diagrams/symbolator-editing-user.md) covers bus
+widths, names, sections and pin order.
 
 ```wavedrom
 {signal:[{name:'clock',wave:'p.......'},{name:'data',wave:'x3..4..x',data:['Address','Payload']}]}

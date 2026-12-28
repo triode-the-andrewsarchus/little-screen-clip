@@ -562,7 +562,7 @@ CASES = {
     "kanban": ("sprint.mermaid", ["Card title", "Priority"], kanban),
     "journey": ("review.mermaid", ["New person", "Review design"], journey),
     "timeline": ("release.mermaid", ["Event name", "Draft board"], timeline),
-    "mindmap": ("ideas.mermaid", ["New topic", "Drag a branch"], mindmap),
+    "mindmap": ("ideas.mermaid", ["Find a topic", "Drag a branch"], mindmap),
     "pie": ("build-time.mermaid", ["Slice name", "Amount"], pie),
     "xy": ("reviews.mermaid", ["Daily reviews", "Category"], xy),
     "quadrant": ("priorities.mermaid", ["Add at center", "Release priorities"], quadrant),
