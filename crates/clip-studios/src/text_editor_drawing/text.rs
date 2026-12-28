@@ -1,6 +1,8 @@
-//! Text drafts are measured in the existing accepted edit job, then one source edit.
+//! Text measurement is shared between temporary previews and accepted edits.
 use super::*;
 use little_clip_core::diagram::drawing::{TextContent, TextCreation, TextStyle};
+mod preview;
+pub(super) use preview::LiveText;
 mod typography;
 use typography::Submit;
 
@@ -41,6 +43,12 @@ impl From<Change> for Action {
 }
 
 impl Action {
+    pub(super) fn apply(self, model: &Scene) -> Result<Option<String>, String> {
+        model
+            .apply(self.resolve(model)?)
+            .map_err(|error| error.message)
+    }
+
     pub(super) fn resolve(self, model: &Scene) -> Result<Change, String> {
         match self {
             Self::Change(change) => Ok(*change),
@@ -50,6 +58,10 @@ impl Action {
 }
 
 impl TextDraft {
+    fn within_limit(&self) -> bool {
+        self.value.chars().nth(4096).is_none()
+    }
+
     fn measure(&self, display: &str) -> Result<[f64; 2], String> {
         clip_diagrams::diagram::measure_drawing_text(
             display,
@@ -260,21 +272,26 @@ impl DrawingEditor {
         let owner = self.single();
         let bound = owner.is_some_and(|i| i.is_shape());
         let arrow = owner.is_some_and(|i| i.kind == Kind::Arrow);
+        let rejected = self.edit_error.as_ref().map(|_| draft.clone());
         let submit = ui
             .add_enabled_ui(!self.busy(), |ui| {
                 draft.controls(ui, palette, &mut self.text_focus, bound, arrow)
             })
             .inner;
+        if let TextTarget::New {
+            style,
+            container: None,
+            ..
+        } = &mut draft.target
+        {
+            style.as_mut().clone_from(&self.style);
+        }
+        if rejected.is_some_and(|previous| previous != draft) {
+            self.edit_error = None;
+            draft.fit = false;
+        }
         match submit {
             Submit::Commit { fit } => {
-                if let TextTarget::New {
-                    style,
-                    container: None,
-                    ..
-                } = &mut draft.target
-                {
-                    **style = self.style.clone();
-                }
                 draft.fit = fit;
                 self.queue(Action::Text(draft.clone()));
                 self.tool = None;
@@ -354,6 +371,64 @@ mod tests {
     }
 
     #[test]
+    fn draft_artwork_tracks_the_latest_typing_without_publishing_an_edit() {
+        let ctx = egui::Context::default();
+        let mut editor = editor(&draft("Review"));
+        let frame = |editor: &mut DrawingEditor| {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                if let Some(frame) = editor.text_frame(&ctx, true)
+                    && frame.fresh
+                {
+                    return frame.texture;
+                }
+                assert!(Instant::now() < deadline, "{:?}", editor.text_notice);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let first = frame(&mut editor);
+        editor.text_draft = Some(draft("Bad\0draft"));
+        assert!(!editor.text_frame(&ctx, true).unwrap().fresh);
+        editor.text_draft = Some(draft("Ready"));
+        let last = frame(&mut editor);
+        assert_ne!(last, first);
+        assert!(editor.text_notice.is_none());
+        assert_unchanged(&editor);
+        let live = editor.text_preview.as_ref().unwrap();
+        assert!(!live.matches(&Action::Text(draft("Review"))));
+        editor.queue(Action::Text(draft("Ready")));
+        assert_eq!(editor.text_frame(&ctx, false).unwrap().texture, last);
+        assert!(matches!(complete(&mut editor), Some(Poll::Changed(_))));
+        assert_eq!(editor.text_frame(&ctx, false).unwrap().texture, last);
+        assert!(editor.text_frame(&ctx, true).is_none());
+        assert!(editor.text_preview.is_none());
+    }
+
+    #[test]
+    fn suspending_replacing_or_accepting_a_draft_retires_its_preview() {
+        let ctx = egui::Context::default();
+        let mut editor = editor(&draft("Review"));
+        editor.text_frame(&ctx, true);
+        assert!(editor.text_preview.is_some());
+        editor.suspend();
+        assert!(editor.text_preview.is_none());
+        editor.text_draft = None;
+        assert!(editor.text_frame(&ctx, true).is_none());
+        assert_unchanged(&editor);
+        editor.text_draft = Some(draft("Review"));
+        editor.text_frame(&ctx, true);
+        editor.queue(Action::Text(draft("Review")));
+        assert!(editor.text_preview.is_none());
+        assert!(editor.text_frame(&ctx, true).is_none());
+        assert!(matches!(complete(&mut editor), Some(Poll::Changed(_))));
+        editor.new_text([0., 0.], None);
+        editor.text_frame(&ctx, true);
+        assert!(editor.text_preview.is_some());
+        editor.poll(&ctx, SOURCE);
+        assert!(editor.text_draft.is_none() && editor.text_preview.is_none());
+    }
+
+    #[test]
     fn failed_validation_and_measurement_retain_exact_submitted_text() {
         for value in [
             "This label is much too wide for its rectangular container",
@@ -367,6 +442,29 @@ mod tests {
             assert!(editor.edit_error.is_some());
             assert_unchanged(&editor);
         }
+    }
+
+    #[test]
+    fn correcting_rejected_text_clears_its_error_before_the_next_apply() {
+        let ctx = egui::Context::default();
+        let submitted = draft("This text is much too wide for this shape");
+        let mut editor = editor(&submitted);
+        editor.queue(Action::Text(submitted));
+        assert!(matches!(complete(&mut editor), Some(Poll::Failed)));
+        editor.text_focus = true;
+        text_frame(&mut editor, &ctx, Default::default());
+        assert!(editor.failed());
+        text_frame(
+            &mut editor,
+            &ctx,
+            egui::RawInput {
+                events: vec![egui::Event::Text("Ready".into())],
+                ..Default::default()
+            },
+        );
+        assert_eq!(editor.text_draft.as_ref().unwrap().value, "Ready");
+        assert!(!editor.failed());
+        assert_unchanged(&editor);
     }
 
     #[test]

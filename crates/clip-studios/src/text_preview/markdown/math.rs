@@ -325,9 +325,8 @@ fn atoms_for_span(
                 span: span_index,
             };
             let preview = previews.entry(key).or_default();
-            let mut atom = if let Some(layout) = preview
-                .math_layout()
-                .filter(|_| preview.math_error().is_none())
+            let mut atom = if let Some(layout) =
+                preview.math_layout().filter(|_| preview.error().is_none())
             {
                 let scale = (line.width / (layout.width_em * line.size).max(1.0))
                     .min(520.0 / (layout.height_em * line.size).max(1.0))
@@ -350,7 +349,7 @@ fn atoms_for_span(
                 let text: String = source.chars().take(160).collect();
                 let (text, color) =
                     preview
-                        .math_error()
+                        .error()
                         .map_or((text.clone(), line.prose_color), |error| {
                             (
                                 format!("{text} — {}", error.chars().take(512).collect::<String>()),

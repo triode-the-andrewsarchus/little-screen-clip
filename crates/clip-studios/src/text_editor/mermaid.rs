@@ -824,19 +824,12 @@ pub(super) fn delayed_edit(
 ) -> (Box<MermaidEditor>, std::sync::mpsc::Sender<()>) {
     let source: Arc<str> = Arc::from(source);
     let model = Arc::new(Model::parse(&source).unwrap());
-    let (release, wait) = std::sync::mpsc::channel();
     let captured = source.clone();
     let prepared = model.clone();
     let gesture = change.clone();
-    let pending = Task::start(
-        BackgroundJobs::global(),
-        Duration::from_secs(3),
-        move |_| {
-            wait.recv_timeout(Duration::from_secs(2))
-                .map_err(|error| error.to_string())?;
-            edit_source(prepared, captured, vec![gesture])
-        },
-    );
+    let (pending, release) = crate::diagram_preview::delayed_update(move || {
+        edit_source(prepared, captured, vec![gesture])
+    });
     (
         Box::new(MermaidEditor {
             source: Some(source),

@@ -9,14 +9,10 @@ from pathlib import Path
 from diagram_mermaid_acceptance import replace_field
 from diagram_wireviz_wiring_acceptance import drag, save_exact
 from file_manager_acceptance import (
-    application_arguments, media_fixture_directory, private, run_application_acceptance,
+    application_arguments, media_fixture_directory, run_application_acceptance, write_text,
 )
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/diagrams"
-
-
-def write_text(session, text):
-    private.run_checked(["wtype", "-d", "25", text, "-s", "160"], env=session.env)
 
 
 def find(session, query):

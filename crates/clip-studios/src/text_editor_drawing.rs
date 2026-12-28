@@ -37,6 +37,18 @@ struct Update {
     publish: bool,
     lines: Arc<Lines>,
 }
+impl Update {
+    fn parse(source: String, publish: bool) -> Result<Self, String> {
+        let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
+        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?);
+        Ok(Self {
+            source,
+            scene,
+            publish,
+            lines,
+        })
+    }
+}
 struct RetainedMove {
     gesture: Gesture,
     model: Arc<Scene>,
@@ -76,6 +88,7 @@ pub(crate) struct DrawingEditor {
     connections: Connections,
     style: Style,
     text_draft: Option<TextDraft>,
+    text_preview: Option<Box<text::LiveText>>,
     text_focus: bool,
     text_selection: Option<String>,
     resize_available: bool,
@@ -100,6 +113,7 @@ impl DrawingEditor {
 
     pub(crate) fn suspend(&mut self) {
         self.gesture = None;
+        self.text_preview = None;
         self.connections.clear();
         // Accepted edits keep their owner and publish through Editor::poll even
         // after switching tabs. Hidden read-only model preparation can retire.
@@ -122,6 +136,7 @@ impl DrawingEditor {
             self.retained_move = None;
             self.parse_error = None;
             self.text_draft = None;
+            self.text_preview = None;
             self.text_selection = None;
             self.text_notice = None;
             return accepted.then_some(Poll::Replaced);
@@ -182,6 +197,7 @@ impl DrawingEditor {
 
     fn task_error(&mut self, error: String) -> Option<Poll> {
         if let Some(edit) = self.queued.take() {
+            self.text_preview = None;
             self.reject_text(edit.change);
             self.ghost = None;
             self.retained_move = None;
@@ -209,9 +225,7 @@ impl DrawingEditor {
     }
 
     fn prepare_model(&mut self, source: &str) {
-        if self.source.is_none() {
-            self.source = Some(Arc::from(source));
-        }
+        let source = self.source.get_or_insert_with(|| Arc::from(source));
         if self.pending.is_some()
             || self.model.is_some()
             || self.parse_error.is_some()
@@ -219,19 +233,11 @@ impl DrawingEditor {
         {
             return;
         }
-        let source = self.source.clone().unwrap_or_else(|| Arc::from(source));
+        let source = Arc::clone(source);
         self.pending = Some(Task::start(
             BackgroundJobs::global(),
             Duration::from_secs(3),
-            move |_| {
-                let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
-                Ok(Update {
-                    source: source.to_string(),
-                    scene,
-                    publish: false,
-                    lines: Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?),
-                })
-            },
+            move |_| Update::parse(source.to_string(), false),
         ));
     }
 
@@ -240,8 +246,13 @@ impl DrawingEditor {
             return;
         }
         self.edit_error = None;
+        let change = change.into();
+        self.text_preview = self
+            .text_preview
+            .take()
+            .filter(|live| live.matches(&change));
         self.queued = Some(PendingEdit {
-            change: change.into(),
+            change,
             started: Instant::now(),
         });
         self.start_edit();
@@ -349,17 +360,25 @@ impl DrawingEditor {
             if !map.as_ref().is_some_and(|m| m.captured) {
                 self.canvas_input(ui, &response, rect, ready);
             }
-            let image = self.camera.image_rect(frame.layout, rect);
-            let motion = self.vector_motion(ui.ctx(), frame.layout.origin);
-            if let Some(error) = frame.paint(ui, rect, image, motion, Color32::WHITE) {
+            // Keep the camera, overview and hit tests on the committed scene.
+            // A draft may extend the board in either direction.
+            let draft = self.text_frame(ui.ctx(), ready);
+            let art = draft.as_ref().unwrap_or(&frame);
+            let image = self.camera.image_rect(art.layout, rect);
+            let motion = self.vector_motion(ui.ctx(), art.layout.origin);
+            if let Some(error) = art.paint(ui, rect, image, motion, Color32::WHITE) {
                 self.parse_error = Some(error);
             }
             crate::diagram_preview::paint_updating_badge(
                 &painter,
                 ui,
                 rect,
-                !frame.fresh,
-                "Updating drawing…",
+                !frame.fresh || draft.is_some(),
+                match (&draft, ready) {
+                    (Some(art), true) if art.fresh => "Text preview",
+                    (Some(_), true) => "Updating text…",
+                    _ => "Updating drawing…",
+                },
                 "drawing_canvas_updating",
                 palette,
             );
@@ -544,16 +563,8 @@ impl DrawingEditor {
 }
 
 fn edit_source(model: Arc<Scene>, change: Action) -> Result<Update, String> {
-    let change = change.resolve(&model)?;
-    if let Some(source) = model.apply(change).map_err(|error| error.message)? {
-        let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
-        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?);
-        Ok(Update {
-            source,
-            scene,
-            publish: true,
-            lines,
-        })
+    if let Some(source) = change.apply(&model)? {
+        Update::parse(source, true)
     } else {
         Ok(Update {
             source: model.source().into(),
@@ -572,18 +583,11 @@ pub(crate) fn delayed_edit(
     change: Change,
 ) -> (Box<DrawingEditor>, std::sync::mpsc::Sender<()>) {
     let model = Arc::new(Scene::parse(source).unwrap());
-    let (release, wait) = std::sync::mpsc::channel();
     let worker_model = Arc::clone(&model);
     let worker_change = change.clone();
-    let task = Task::start(
-        BackgroundJobs::global(),
-        Duration::from_secs(3),
-        move |_| {
-            wait.recv_timeout(Duration::from_secs(2))
-                .map_err(|error| error.to_string())?;
-            edit_source(worker_model, worker_change.into())
-        },
-    );
+    let (task, release) = crate::diagram_preview::delayed_update(move || {
+        edit_source(worker_model, worker_change.into())
+    });
     (
         Box::new(DrawingEditor {
             source: Some(Arc::from(source)),

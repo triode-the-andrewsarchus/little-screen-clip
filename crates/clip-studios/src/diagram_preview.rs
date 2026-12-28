@@ -18,6 +18,24 @@ pub(crate) enum GraphicalUpdate {
     Failed,
 }
 
+/// Let an editor test exercise navigation or Save before its edit completes.
+#[cfg(test)]
+pub(crate) fn delayed_update<T: Send + 'static>(
+    edit: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> (Task<Result<T, String>>, std::sync::mpsc::Sender<()>) {
+    let (release, wait) = std::sync::mpsc::channel();
+    let task = Task::start(
+        BackgroundJobs::global(),
+        Duration::from_secs(3),
+        move |_| {
+            wait.recv_timeout(Duration::from_secs(2))
+                .map_err(|error| error.to_string())?;
+            edit()
+        },
+    );
+    (task, release)
+}
+
 #[derive(Default)]
 struct Artwork {
     math: Option<little_clip_render::diagram::MathLayout>,
@@ -306,8 +324,12 @@ impl Preview {
         {
             return;
         }
-        self.pending = None;
         self.source = Some((format, source.to_owned(), foreground));
+        self.invalidate();
+    }
+
+    fn invalidate(&mut self) {
+        self.pending = None;
         self.due = Some(Instant::now() + Duration::from_millis(120));
         self.prepared_at = None;
         self.error = None;
@@ -383,20 +405,28 @@ impl Preview {
         {
             self.due = Some(Instant::now());
         }
-        if self.due.is_some_and(|due| Instant::now() >= due)
-            && self.pending.is_none()
-            && let Some((format, source, foreground)) = self.source.clone()
-        {
+        self.start_due(ctx, |preview| {
+            let (format, source, foreground) = preview.source.clone()?;
+            Some(Task::start(
+                BackgroundJobs::global(),
+                RENDER_BUDGET,
+                move |cancelled| Pixels::render(format, &source, foreground, cancelled),
+            ))
+        });
+    }
+
+    fn start_due(
+        &mut self,
+        ctx: &egui::Context,
+        start: impl FnOnce(&Self) -> Option<Task<Result<Pixels, String>>>,
+    ) {
+        if self.due.is_some_and(|due| Instant::now() >= due) && self.pending.is_none() {
             self.due = None;
             // Count failed refreshes too, so an expired image cannot cause a
             // render attempt every frame after a transient worker failure.
             self.prepared_at = Some(Instant::now());
             self.stale = true;
-            self.pending = Some(Task::start(
-                BackgroundJobs::global(),
-                RENDER_BUDGET,
-                move |cancelled| Pixels::render(format, &source, foreground, cancelled),
-            ));
+            self.pending = start(self);
         }
         if self.pending.is_some() || self.due.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -498,7 +528,7 @@ impl Preview {
         ui.interact(rect, id, egui::Sense::click())
     }
 
-    pub(crate) fn math_error(&self) -> Option<&str> {
+    pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
@@ -511,6 +541,27 @@ impl Preview {
         source: &str,
     ) -> Option<NativeFrame> {
         self.prepare(ui, format, source, None);
+        self.frame(format)
+    }
+
+    /// Paint-only proposals share the normal debounce, cancellation and
+    /// queue retry. Retire the previous request before polling its channel.
+    pub(crate) fn draft_frame(
+        &mut self,
+        ctx: &egui::Context,
+        format: Format,
+        changed: bool,
+        start: impl FnOnce() -> Task<Result<Pixels, String>>,
+    ) -> Option<NativeFrame> {
+        if changed {
+            self.invalidate();
+        }
+        self.poll(ctx);
+        self.start_due(ctx, |_| Some(start()));
+        self.frame(format)
+    }
+
+    pub(crate) fn frame(&self, format: Format) -> Option<NativeFrame> {
         let texture = self.texture.as_ref()?;
         let layout = if format == Format::Excalidraw {
             self.artwork.drawing?

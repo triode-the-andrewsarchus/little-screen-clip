@@ -55,7 +55,7 @@ impl TextDraft {
             clip_ui::ui_ext::focus_text(ui.ctx(), &mut output, self.value.chars().count());
             output.response.scroll_to_me(None);
         }
-        let valid = self.value.chars().count() <= 4096;
+        let valid = self.within_limit();
         if !valid {
             ui.colored_label(
                 ui.visuals().error_fg_color,

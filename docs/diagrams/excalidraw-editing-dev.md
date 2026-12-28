@@ -10,6 +10,13 @@ drawing and the submitted draft intact.
 ## Text placement
 
 A text draft carries the native family, size, spacing and alignment.
+After a 120 ms pause, the studio measures and renders a proposal in a
+cancelable job. It uses the same edit checks as Apply. Only the canvas
+artwork changes. The committed scene still owns picking, the overview,
+Save and Undo. On submission, keep the preview visible until the new
+source renders only if it matches the submitted draft and is fresh.
+Retire it on suspension, a different edit, failure or source replacement.
+
 The edit worker remeasures an explicit Fit request after reducing the
 size to the shape's inscribed area. Alignment changes use the same outline
 as label validation. Preserve authored offsets on untouched axes and
@@ -125,8 +132,8 @@ Give each run a fresh `--output-dir`.
 - `scripts/diagram_drawing_acceptance.py` checks shape creation, bound
   selection, bend insertion, detaching, parallel arrow creation, nudging,
   grouped duplication, ungrouping, layer order, font choice and bending a
-  connection by its caption. It fits a two-line label, edits the original
-  phrase and checks drawing undo after Ctrl+Enter.
+  connection by its caption. It compares the lettering before and after
+  Cancel and Ctrl+Enter, saves during a preview and verifies exact undo.
 - `scripts/diagram_vector_acceptance.py` checks that a held drag moves
   the artwork and that the original returns after Undo.
 - `scripts/diagram_text_resize_acceptance.py` checks text creation and

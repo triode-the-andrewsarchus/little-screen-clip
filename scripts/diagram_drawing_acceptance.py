@@ -12,6 +12,7 @@ from file_manager_acceptance import (
     private,
     run_application_acceptance,
     wait_for,
+    write_text,
 )
 
 SOURCE = (Path(__file__).resolve().parents[1] / "docs/examples/diagrams/drawing.excalidraw").read_text()
@@ -36,6 +37,7 @@ def open_drawing(session, root):
 
 def exercise(session, root):
     session.ocr_regions = [
+        ("strip-title-preview.png", (1091, 203, 1179, 233)),
         ("strip-title-face.png", (115, 468, 194, 496)),
         ("strip-title-shape-apply.png", (110, 355, 197, 391)),
         ("strip-title-apply.png", (110, 339, 197, 375)),
@@ -175,7 +177,7 @@ def typography(session, path):
     session.click(540, 345, delay=0.04)
     session.click(540, 345)
     session.observe("22-text", ["Apply text", "Cancel"])
-    private.run_checked(["wtype", "Ready"], env=session.env)
+    write_text(session, "Ready")
     session.click(221, 411)
     session.observe("23-fonts", ["Nunito"])
     session.click(153, 483)
@@ -194,7 +196,7 @@ def typography(session, path):
     session.click(761, 339, delay=0.04)
     session.click(761, 339)
     session.observe("26-arrow-input", ["Apply text"])
-    private.run_checked(["wtype", "Sync"], env=session.env)
+    write_text(session, "Sync")
     session.key("Return", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_text() != SOURCE, "arrow caption reaches guarded Save")
@@ -223,19 +225,46 @@ def typography(session, path):
         save_exact(session, path, prior, "arrow caption undoes exactly")
 
 
+def label_pixels(session, shot):
+    # Inside the blue card, clear of its outline and selection handles.
+    with Image.open(session.output / f"{shot}.png") as image:
+        return image.convert("RGB").crop((423, 281, 650, 400)).tobytes()
+
+
+def type_label(session, name, word):
+    session.click(540, 345, delay=0.04)
+    session.click(540, 345)
+    session.observe(name, ["Wrap", "Apply text"])
+    write_text(session, word + " comments")
+
+
+def check_preview(session, path, prior, word):
+    original = label_pixels(session, "32-edit-input")
+    session.observe("32-preview", ["Text preview"])
+    proposal = label_pixels(session, "32-preview")
+    assert proposal != original, "the label must change on the canvas while typing"
+    session.key("s", "ctrl")
+    session.click(231, 373)  # Cancel
+    session.observe("32-cancel", ["Stroke"])
+    assert label_pixels(session, "32-cancel") == original
+    assert path.read_bytes() == prior
+    type_label(session, "32-reopen", word)
+    session.observe("32-retype", ["Text preview"])
+    assert label_pixels(session, "32-retype") == proposal
+    return proposal
+
+
 def wrapping(session, path):
     session.observe("30-ready", ["Stroke"])
     original = json.loads(SOURCE)
     prior = SOURCE.encode()
     for name, word in [("31-fit", "Review"), ("32-edit", "Resolve")]:
-        session.click(540, 345, delay=0.04)
-        session.click(540, 345)
-        session.observe(name + "-input", ["Wrap", "Apply text"])
-        private.run_checked(["wtype", word + " comments"], env=session.env)
+        type_label(session, name + "-input", word)
         if name == "31-fit":
             session.click(170, 244)  # Wrap
             session.click(282, 374)  # Fit
         else:
+            proposal = check_preview(session, path, prior, word)
             session.key("Return", "ctrl")
         session.key("s", "ctrl")
         wait_for(lambda: path.read_bytes() != prior, "wrapped text reaches guarded Save")
@@ -251,6 +280,8 @@ def wrapping(session, path):
         session.observe(name, ["Stroke", "Undo"])
         if name == "31-fit":
             wrapped = prior
+        else:
+            assert label_pixels(session, name) == proposal
     for expected in (wrapped, SOURCE.encode()):
         session.key("z", "ctrl")
         save_exact(session, path, expected, "Undo after Ctrl+Enter restores the drawing")
