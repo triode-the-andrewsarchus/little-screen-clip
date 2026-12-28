@@ -70,9 +70,9 @@ fn words<'a>(
     if widths.len() != runs.len() || !widths.iter().all(|w| w.is_finite() && *w >= 0.) {
         return Err(invalid("Could not measure the label's line breaks."));
     }
-    for (part, pair) in parts.iter_mut().zip(widths.chunks_exact(2)) {
-        part.width = pair[0];
-        part.space = pair[1];
+    for (part, &[width, space]) in parts.iter_mut().zip(widths.as_chunks::<2>().0) {
+        part.width = width;
+        part.space = space;
     }
     Ok(parts)
 }
