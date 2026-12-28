@@ -57,6 +57,11 @@ pub fn is_variable(s: &str) -> bool {
         )
 }
 
+/// Bound dummy variables in `\sum`, `\prod`, `\bigcup`, etc. may also use `i` or `e`.
+pub fn is_loop_variable(s: &str) -> bool {
+    (s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase()) || is_variable(s)
+}
+
 /// Native numeric output for closed expressions. Preserve the engine's
 /// grouping and solution order. A partially evaluated symbolic expression
 /// (for example, Sin[x] + 0.5) is not a numerical answer.

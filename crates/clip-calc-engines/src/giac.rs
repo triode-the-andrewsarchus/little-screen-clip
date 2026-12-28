@@ -125,7 +125,7 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
             "indexed_union" | "indexed_intersect" | "indexed_direct_sum" | "indexed_tensor_product",
             [body, var, lo, hi],
         ) => {
-            if !var.1.is_empty() || !variable(&var.0) {
+            if !var.1.is_empty() || !clip_calc_engines::is_loop_variable(&var.0) {
                 return Err("Expected valid loop variable".into());
             }
             let a = eval_int_bound(ctx, lo)?;
@@ -188,23 +188,6 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
         ("tensor_product", _) => fold_left("kron", &args)?,
         ("integrate" | "integral", [f, b]) if children[1].0 == "list" => {
             format!("integrate({f},{})", &b[1..b.len() - 1])
-        }
-        ("limit", [f, _]) if children[1].0 == "==" && children[1].1.len() == 2 => format!(
-            "limit({f},{},{})",
-            render(ctx, &children[1].1[0])?,
-            render(ctx, &children[1].1[1])?
-        ),
-        ("limit", [f, _, dir])
-            if children[1].0 == "=="
-                && children[1].1.len() == 2
-                && matches!(dir.as_str(), "+" | "-") =>
-        {
-            let d = if dir == "+" { 1 } else { -1 };
-            format!(
-                "limit({f},{},{},{d})",
-                render(ctx, &children[1].1[0])?,
-                render(ctx, &children[1].1[1])?
-            )
         }
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
         _ => format!("{}({body})", operation(op)?),

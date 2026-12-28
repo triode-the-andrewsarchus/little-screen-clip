@@ -15,7 +15,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 3 — Enforce shared recursion & node budgets across sub-parsers and `subst_ast`**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Share `(depth, &mut nodes)` across all `Parser` instances, guard `parse_primary`, `parse_unary`, `parse_power`, `parse_braced_expr`, and `parse_bool_not`, bound `subst_ast` against `MAX_NODES`, and remove dead `in_integral_num`.
 
-- [ ] **Task 4 — Guard Woxi indexed ranges and clean up duplicate limit match arms**
+- [x] **Task 4 — Guard Woxi indexed ranges and clean up duplicate limit match arms**
   - [crates/clip-calc-engines/src/woxi.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/woxi.rs): Validate integer bounds and caps (`64` / `32` / `10`) before emitting `Table` expansions, and remove duplicate dead `"limit"` match arms in `woxi.rs` and [giac.rs](file:///home/vcarlson/little-screen-clip/crates/clip-calc-engines/src/giac.rs).
 
 - [ ] **Task 5 — Fix Sage worker regressions (`min`/`max`/`len`, `to_set`, variable validation)**

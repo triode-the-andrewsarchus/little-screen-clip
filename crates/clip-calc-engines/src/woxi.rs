@@ -98,6 +98,46 @@ fn wolfram_piecewise(branches: &[Expr]) -> Result<String> {
         None => format!("Piecewise[{{{}}}]", pairs.join(",")),
     })
 }
+fn subst_expr(expr: &Expr, var: &str, replacement: &str) -> Expr {
+    if expr.1.is_empty() && expr.0 == var {
+        return Expr(replacement.to_owned(), vec![]);
+    }
+    Expr(
+        expr.0.clone(),
+        expr.1
+            .iter()
+            .map(|c| subst_expr(c, var, replacement))
+            .collect(),
+    )
+}
+fn contains_atom(expr: &Expr, target: &str) -> bool {
+    if expr.1.is_empty() {
+        return expr.0 == target;
+    }
+    expr.1.iter().any(|c| contains_atom(c, target))
+}
+fn pick_safe_wolfram_loop_var(body: &Expr, raw_var: &str) -> String {
+    if !matches!(raw_var, "i" | "e") {
+        return raw_var.to_owned();
+    }
+    for cand in [
+        'k', 'j', 'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    ] {
+        let mut buf = [0u8; 1];
+        let s = cand.encode_utf8(&mut buf);
+        if !contains_atom(body, s) {
+            return s.to_owned();
+        }
+    }
+    "clipLoopK".into()
+}
+fn eval_int_bound(expr: &Expr) -> Result<i64> {
+    let code = expr.wolfram()?;
+    let out = woxi::interpret(&code).map_err(|e| e.to_string())?;
+    out.trim()
+        .parse::<i64>()
+        .map_err(|_| format!("Expected integer bound, got {out}"))
+}
 impl Wolfram for Expr {
     fn wolfram(&self) -> Result<String> {
         let Expr(op, children) = self;
@@ -127,6 +167,56 @@ impl Wolfram for Expr {
                 return Ok(format!("Limit[{f},{var}->{point},Direction->{d}]"));
             }
         }
+        if matches!(op.as_str(), "sum" | "product")
+            && let [body_expr, var_expr, lo_expr, hi_expr] = children.as_slice()
+        {
+            if !var_expr.1.is_empty() || !clip_calc_engines::is_loop_variable(&var_expr.0) {
+                return Err("Expected valid loop variable".into());
+            }
+            let safe_var = pick_safe_wolfram_loop_var(body_expr, &var_expr.0);
+            let safe_body = if safe_var == var_expr.0 {
+                body_expr.wolfram()?
+            } else {
+                subst_expr(body_expr, &var_expr.0, &safe_var).wolfram()?
+            };
+            let lo = lo_expr.wolfram()?;
+            let hi = hi_expr.wolfram()?;
+            let head = if op == "sum" { "Sum" } else { "Product" };
+            return Ok(format!("{head}[{safe_body},{{{safe_var},{lo},{hi}}}]"));
+        }
+        if let (
+            "indexed_union" | "indexed_intersect" | "indexed_direct_sum" | "indexed_tensor_product",
+            [body_expr, var_expr, lo_expr, hi_expr],
+        ) = (op.as_str(), children.as_slice())
+        {
+            if !var_expr.1.is_empty() || !clip_calc_engines::is_loop_variable(&var_expr.0) {
+                return Err("Expected valid loop variable".into());
+            }
+            let a = eval_int_bound(lo_expr)?;
+            let b = eval_int_bound(hi_expr)?;
+            let limit = match op.as_str() {
+                "indexed_tensor_product" => 10,
+                "indexed_direct_sum" => 32,
+                _ => 64,
+            };
+            if b.checked_sub(a).is_none_or(|d| d > limit) {
+                return Err(format!(
+                    "Indexed range {a}..{b} is empty or exceeds {limit}"
+                ));
+            }
+            let expanded = (a..=b)
+                .map(|k| subst_expr(body_expr, &var_expr.0, &k.to_string()).wolfram())
+                .collect::<Result<Vec<_>>>()?
+                .join(",");
+            return Ok(match op.as_str() {
+                "indexed_union" => format!("Union[{expanded}]"),
+                "indexed_intersect" => format!("Intersection[{expanded}]"),
+                "indexed_direct_sum" => format!(
+                    "With[{{dsArgs={{{expanded}}}}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
+                ),
+                _ => format!("KroneckerProduct[{expanded}]"),
+            });
+        }
         let args = children
             .iter()
             .map(Self::wolfram)
@@ -152,20 +242,6 @@ impl Wolfram for Expr {
             ("direct_sum", _) if !args.is_empty() => format!(
                 "With[{{dsArgs={{{body}}}}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
             ),
-            ("indexed_union" | "indexed_intersect", [expr, var, lo, hi]) => format!(
-                "Apply[{},Table[{expr},{{{var},{lo},{hi}}}]]",
-                if op == "indexed_union" {
-                    "Union"
-                } else {
-                    "Intersection"
-                }
-            ),
-            ("indexed_direct_sum", [expr, var, lo, hi]) => format!(
-                "With[{{dsArgs=Table[{expr},{{{var},{lo},{hi}}}]}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
-            ),
-            ("indexed_tensor_product", [expr, var, lo, hi]) => {
-                format!("Apply[KroneckerProduct,Table[{expr},{{{var},{lo},{hi}}}]]")
-            }
             ("sum" | "product", [expr, var, lo, hi]) => format!(
                 "{}[{expr},{{{var},{lo},{hi}}}]",
                 if op == "sum" { "Sum" } else { "Product" }
@@ -174,27 +250,6 @@ impl Wolfram for Expr {
             ("derivative" | "diff", [f, x, n]) => format!("D[{f},{{{x},{n}}}]"),
             ("integrate" | "nintegrate", [f, x, a, b]) => {
                 format!("{}[{f},{{{x},{a},{b}}}]", function(op)?)
-            }
-            ("limit", [f, _]) if children[1].0 == "==" && children[1].1.len() == 2 => format!(
-                "Limit[{f},{}->{}]",
-                children[1].1[0].wolfram()?,
-                children[1].1[1].wolfram()?
-            ),
-            ("limit", [f, _, dir])
-                if children[1].0 == "=="
-                    && children[1].1.len() == 2
-                    && matches!(dir.as_str(), "+" | "-") =>
-            {
-                let d = if dir == "+" {
-                    "\"FromAbove\""
-                } else {
-                    "\"FromBelow\""
-                };
-                format!(
-                    "Limit[{f},{}->{},Direction->{d}]",
-                    children[1].1[0].wolfram()?,
-                    children[1].1[1].wolfram()?
-                )
             }
             ("taylor", [f, x, a, n]) => format!("Normal[Series[{f},{{{x},{a},{n}}}]]"),
             ("log", [x, base]) => format!("Log[{base},{x}]"),
@@ -437,7 +492,69 @@ mod tests {
         );
         let ds = req(Expr("direct_sum".into(), vec![m1.clone(), m2.clone()]), "x");
         assert_eq!(ds["plain"], "{{1, 2, 0}, {3, 4, 0}, {0, 0, 5}}");
-        let tp = req(Expr("tensor_product".into(), vec![m1, m2]), "x");
+        let tp = req(Expr("tensor_product".into(), vec![m1.clone(), m2]), "x");
         assert_eq!(tp["plain"], "{{5, 10}, {15, 20}}");
+
+        // Indexed tensor product 1..=2 succeeds; oversized indexed ranges fail early
+        let itp_ok = req(
+            Expr(
+                "indexed_tensor_product".into(),
+                vec![
+                    m1.clone(),
+                    Expr("i".into(), vec![]),
+                    Expr("1".into(), vec![]),
+                    Expr("2".into(), vec![]),
+                ],
+            ),
+            "x",
+        );
+        assert!(itp_ok["error"].is_null(), "{itp_ok}");
+
+        let sum_i = req(
+            Expr(
+                "sum".into(),
+                vec![
+                    Expr(
+                        "^".into(),
+                        vec![Expr("i".into(), vec![]), Expr("2".into(), vec![])],
+                    ),
+                    Expr("i".into(), vec![]),
+                    Expr("1".into(), vec![]),
+                    Expr("4".into(), vec![]),
+                ],
+            ),
+            "x",
+        );
+        assert_eq!(sum_i["plain"], "30");
+
+        let itp_too_big = evaluate(Request {
+            expr: Expr(
+                "indexed_tensor_product".into(),
+                vec![
+                    m1,
+                    Expr("i".into(), vec![]),
+                    Expr("1".into(), vec![]),
+                    Expr("20".into(), vec![]),
+                ],
+            ),
+            variable: "x".into(),
+            points: vec![],
+        });
+        assert!(itp_too_big.is_err());
+
+        let iu_too_big = evaluate(Request {
+            expr: Expr(
+                "indexed_union".into(),
+                vec![
+                    Expr("set".into(), vec![Expr("i".into(), vec![])]),
+                    Expr("i".into(), vec![]),
+                    Expr("1".into(), vec![]),
+                    Expr("100".into(), vec![]),
+                ],
+            ),
+            variable: "x".into(),
+            points: vec![],
+        });
+        assert!(iu_too_big.is_err());
     }
 }
