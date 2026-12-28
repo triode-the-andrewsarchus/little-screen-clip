@@ -43,41 +43,44 @@ def exercise(session, root):
     session.observe("08-return", ["a-processors", "c-filesystems", "notes.txt"])
     if (root / "d-modules").exists():
         session.open_preview_strip("08-return", "d-modules")
-        modules = session.observe(
-            "09-modules", ["Loaded kernel modules", "Explore kernel modules"],
-            expected_any=["Most references", "No loaded modules reported"],
-        )
-        if "no loaded modules reported" in modules.lower():
-            session.key("Escape")
-            session.observe("10-folder", ["a-processors", "d-modules", "notes.txt"])
-            return
-        for caption in ["Modules shown", "Reported size", "Largest module"]:
-            if caption.lower() not in " ".join(modules.lower().split()):
-                raise RuntimeError(f"Missing module summary: {caption}")
-        # Reference counts and the order of the rows can change between frames.
-        # Keep the same observation for sorting, expansion and both links.
-        session.click(*session.word("09-modules", "Pause"))
-        session.observe("09-static", ["Resume", "Modules shown", "Most references"])
-        x, y = session.word("09-static", "Most", tree=True, minimum_y=246)
-        session.click(x + 4, y)
-        session.observe("09a-references", ["Order", "Largest", "refs", "Live"])
-        users = session.word("09a-references", "Users", required=False, minimum_y=350)
-        if users:
-            session.click(users[0] + 4, users[1])
-            session.observe("09b-users", ["Used by", "Show fields"])
-            x, y = session.word("09b-users", "Show", tree=True, minimum_y=350)
-            session.click(x + 4, y)
-            session.observe("09c-fields", ["Clear", "References", "Used by"])
-            session.key("Escape")
-            session.observe("09d-reset", ["Modules shown", "Order"])
-            # The first column on the same row is its verified module link.
-            order_x, _ = session.word("09d-reset", "Order", tree=True, minimum_y=240)
-            session.click(order_x + 5, users[1])
-            session.observe("09e-module", ["Kernel module object", "Back in inspector"])
-            session.click(*session.word("09e-module", "Back", minimum_y=90))
-            session.observe("09f-return", ["Loaded kernel modules", "Modules shown"])
+        check_module_references(session)
         session.key("Escape")
         session.observe("10-folder", ["a-processors", "d-modules", "notes.txt"])
+
+
+def check_module_references(session):
+    """Follow a module user and return to the same inventory."""
+    modules = session.observe(
+        "09-modules", ["Loaded kernel modules", "Explore kernel modules"],
+        expected_any=["Most references", "No loaded modules reported"],
+    )
+    if "no loaded modules reported" in modules.lower():
+        return
+    for caption in ["Modules shown", "Reported size", "Largest module"]:
+        if caption.lower() not in " ".join(modules.lower().split()):
+            raise RuntimeError(f"Missing module summary: {caption}")
+    # Reference counts and the order of the rows can change between frames.
+    # Keep the same observation for sorting, expansion and both links.
+    session.click(*session.word("09-modules", "Pause"))
+    session.observe("09-static", ["Resume", "Modules shown", "Most references"])
+    x, y = session.word("09-static", "Most", tree=True, minimum_y=246)
+    session.click(x + 4, y)
+    session.observe("09a-references", ["Order", "Largest", "refs", "Live"])
+    users = session.word("09a-references", "Users", required=False, minimum_y=350)
+    if users:
+        session.click(users[0] + 4, users[1])
+        session.observe("09b-users", ["Used by", "Show fields"])
+        x, y = session.word("09b-users", "Show", tree=True, minimum_y=350)
+        session.click(x + 4, y)
+        session.observe("09c-fields", ["Clear", "References", "Used by"])
+        session.key("Escape")
+        session.observe("09d-reset", ["Modules shown", "Order"])
+        # The first column on the same row is its verified module link.
+        order_x, _ = session.word("09d-reset", "Order", tree=True, minimum_y=240)
+        session.click(order_x + 5, users[1])
+        session.observe("09e-module", ["Kernel module object", "Back in inspector"])
+        session.click(*session.word("09e-module", "Back", minimum_y=90))
+        session.observe("09f-return", ["Loaded kernel modules", "Modules shown"])
 
 
 def main():
