@@ -1,0 +1,19 @@
+@startuml
+left to right direction
+class "Shopping cart" as Cart {
+  +items: LineItem[]
+  -discount: Decimal
+  +checkout(payment: Payment): Receipt
+}
+class LineItem {
+  +quantity: int
+  +price(): Decimal
+}
+interface Payment {
+  +authorize(total: Decimal): boolean
+}
+class Receipt
+Cart "1" *-- "1..*" LineItem : contains
+Cart ..> Payment : uses
+Cart --> Receipt : issues
+@enduml

@@ -1,5 +1,18 @@
+//! One design surface for related declarations. Canvas and inspector share
+//! one selection, and only a submitted proposal changes the document.
 use super::*;
-use edits::valid_address;
+use clip_ui::{
+    buttons::{selection_button, toggle},
+    icons::Icon,
+};
+use drawing::Inspector;
+use egui::{Key, Modifiers};
+
+mod inspect;
+mod navigation;
+mod outline;
+mod relation;
+mod tools;
 
 impl Schema {
     pub fn show(
@@ -9,424 +22,237 @@ impl Schema {
         p: &AppPalette,
         view: &mut View,
     ) -> Option<String> {
-        if let Some(pick) = self.board.take_field_focus(view) {
-            self.select(Some(pick));
-        }
+        self.restore(s, view);
         ui.add_space(6.);
-        let previous = self.board.selected;
         let mut edit = self.toolbar(ui, s, p, view);
         ui.add_space(4.);
-        let height = (ui.available_height() - if view.docked { 30. } else { 184. }).max(130.);
-        if let Some(event) = self.board.show(ui, view, height, p) {
-            self.notice = None;
-            match event {
-                Gesture::Select(pick) => self.select(pick),
-                Gesture::Join(from, to) => match self.join(s, from, to) {
-                    Ok(next) => edit = Some(next),
-                    Err(msg) => self.notice = Some(msg.into()),
-                },
-                Gesture::Move(..) => {}
+        let reserve = if !view.docked {
+            38.
+        } else if ui.available_width() < 660. {
+            17.
+        } else {
+            0.
+        };
+        let h = (drawing::height(ui, view) - reserve).max(116.);
+        let previous = self.board.selected;
+        self.board.moving = self.layout.moving;
+        self.highlight(p);
+        let (gesture, double) = if view.matrix {
+            (self.board.graph(ui, view, h, p), false)
+        } else {
+            let (gesture, response) = self.board.show_with_response(ui, view, h, p);
+            if let Some(key) = drawing::focus_key(
+                ui,
+                &response,
+                &[Key::Enter, Key::F2, Key::Insert, Key::Delete],
+            ) {
+                edit = self.keyboard(s, key, view);
             }
+            (gesture, response.double_clicked())
+        };
+        if self.choosing.is_some() || self.mode == Mode::AddLink {
+            self.board.selected = previous;
         }
-        if self.board.selected != previous {
-            self.load_selection(s);
+        if let Some(event) = gesture {
+            let shift = ui.input(|input| input.modifiers.shift);
+            edit = self.gesture(s, event, double, shift, view);
         }
+        self.help(ui, view);
+        edit
+    }
+
+    pub(super) fn restore(&mut self, s: &str, view: &mut View) {
+        let target = match view.focus.as_deref() {
+            Some("+") => {
+                view.focus = None;
+                self.document
+                    .links
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, e)| e.source.start)
+                    .map(|(i, _)| Pick::Link(i))
+            }
+            Some(key) if key.starts_with(':') => {
+                let pick = self.document.index(&key[1..]).map(Pick::from);
+                view.focus = None;
+                pick
+            }
+            Some(key) if key.starts_with('#') => {
+                // A new property can precede a methods compartment, or
+                // members defined separately after the class body.
+                let pick = key[1..].split_once(':').and_then(|(name, class)| {
+                    let i = self.document.index(class)?;
+                    let j = self.document.groups[i]
+                        .fields
+                        .iter()
+                        .rposition(|f| f.name == name)?;
+                    Some(Pick::Port(row(i, j)))
+                });
+                view.focus = None;
+                pick
+            }
+            _ => view.take_index(self.document.links.len()).map(Pick::Link),
+        };
+        if let Some(pick) = target.or_else(|| self.board.take_field_focus(view)) {
+            self.select(s, Some(pick));
+            self.board.reveal = view.manual;
+        }
+    }
+
+    fn highlight(&mut self, p: &AppPalette) {
+        let ends =
+            if self.mode == Mode::AddLink || matches!(self.board.selected, Some(Pick::Link(_))) {
+                self.draft.targets
+            } else {
+                [None; 2]
+            };
+        for (index, g) in self.document.groups.iter().enumerate() {
+            let role = ends.iter().position(|p| p.is_some_and(|a| a.node == index));
+            let color = role.map(|i| drawing::series(p, i));
+            self.board
+                .node_feedback(index, g.description.clone(), color);
+        }
+    }
+
+    fn help(&self, ui: &mut Ui, view: &View) {
         if let Some(msg) = self.notice.as_ref().or(self.document.warning.as_ref()) {
             ui.colored_label(ui.visuals().warn_fg_color, msg);
-        } else {
-            ui.small(self.language.help());
-        }
-        edit
-    }
-    fn toolbar(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
-        let mut edit = None;
-        let noun = self.language.noun();
-        ui.horizontal_wrapped(|ui| {
-            if self.language == Plant {
-                egui::ComboBox::from_id_salt("uml_kind")
-                    .width(96.)
-                    .selected_text(self.draft.group_kind)
-                    .show_ui(ui, |ui| {
-                        for kind in ["class", "interface", "enum", "object"] {
-                            ui.selectable_value(&mut self.draft.group_kind, kind, kind);
-                        }
-                    });
-            }
-            field(ui, &mut self.draft.name, &format!("New {noun}"), 145.);
-            let valid = self.document.groups.len() < 64
-                && simple_identifier(self.draft.name.trim())
-                && self.document.index(self.draft.name.trim()).is_none();
-            if action(ui, p, &format!("Add {noun}"), valid) {
-                edit = Some(self.add(s));
-                view.field_focus = Some(self.document.groups.len().into());
-            }
-            if self.language != Network {
-                ui.separator();
-                if let Some(value) = self
-                    .language
-                    .style_menu(ui, "new_relation", self.draft.style)
-                {
-                    self.draft.style = value;
-                }
-            }
-            ui.separator();
-            view.controls(ui, p);
-        });
-        edit
-    }
-    fn load_selection(&mut self, s: &str) {
-        let Some(Pick::Port(port)) = self.board.selected else {
             return;
+        }
+        let message = if let Some(side) = self.choosing {
+            if self.language.needs_field(side) {
+                "Choose a row for this end of the connection · Escape cancels"
+            } else {
+                "Choose a card for this end of the connection · Escape cancels"
+            }
+        } else if view.matrix {
+            "Arrow keys move between cells · Enter inspects a connection or starts a new one"
+        } else if self.layout.moving {
+            "Drag a card to move it in this view · Layout resets positions · Escape finishes"
+        } else if self.mode == Mode::AddLink {
+            match self.draft.targets {
+                [None, _] => "Click a source on the drawing or drag between cards · Escape cancels",
+                [_, None] => "Click the destination on the drawing · Escape cancels",
+                _ => "Adjust the ends in the inspector, then choose Add link · Escape cancels",
+            }
+        } else {
+            self.language.help()
         };
-        self.draft.rename = self
-            .member(port)
-            .and_then(|field| field.identifier.as_ref())
-            .map_or_else(String::new, |span| s[span.clone()].to_owned());
+        ui.small(message);
     }
-    fn select(&mut self, pick: Option<Pick>) {
-        self.board.selected = pick;
-        self.board.connect = None;
+
+    fn gesture(
+        &mut self,
+        s: &str,
+        event: Gesture,
+        double: bool,
+        shift: bool,
+        view: &mut View,
+    ) -> Option<String> {
         self.notice = None;
-        self.draft.address.clear();
-        self.draft.label.clear();
-        match pick {
-            Some(Pick::Port(port)) => {
-                self.draft.address = self
-                    .member(port)
-                    .map_or(&self.document.groups[port.node].description, |field| {
-                        &field.kind
-                    })
-                    .clone();
-                if self.document.groups[port.node].address.is_none() && port.row.is_none() {
-                    self.draft.address.clear();
+        match event {
+            Gesture::Select(pick) => {
+                if self.choosing.is_some() || self.mode == Mode::AddLink {
+                    if let Some(Pick::Port(p)) = pick {
+                        self.pick_on_board(p);
+                    }
+                    return None;
                 }
+                self.select(s, pick);
+                self.focus = double && pick.is_some();
             }
-            Some(Pick::Link(i)) => self.draft.label = self.document.links[i].label.clone(),
-            _ => {}
-        }
-    }
-
-    pub fn properties(&mut self, ui: &mut Ui, panel: drawing::Inspector<'_>) -> Option<String> {
-        let drawing::Inspector {
-            source: s,
-            palette: p,
-            view,
-            reveal,
-        } = panel;
-        let key = self.board.selected;
-        match key {
-            Some(Pick::Link(i)) => self.relationship(ui, s, p, reveal, i),
-            Some(Pick::Port(port)) => {
-                let next = self.group(ui, s, p, reveal, port);
-                if let Some(value) = next {
-                    view.field_focus = Some(port.node.into());
-                    return Some(value);
-                }
-                None
-            }
-            None => {
-                self.outline(ui);
-                self.load_selection(s);
-                None
-            }
-        }
-    }
-
-    fn outline(&mut self, ui: &mut Ui) {
-        let doc = &self.document;
-        outline_heading(ui, "card", doc.groups.len(), doc.links.len());
-        let mut pick = None;
-        for (i, group) in doc.groups.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.selectable_label(false, short(&group.name, 27)).clicked() {
-                    pick = Some(Pick::Port(i.into()));
-                }
-                ui.weak(units(group.fields.len(), "row"));
-            });
-        }
-        if !doc.links.is_empty() {
-            ui.separator();
-            ui.strong("Connections");
-        }
-        for (i, e) in doc.links.iter().enumerate() {
-            let name = format!(
-                "{}   {}   {}",
-                self.endpoint(e.from),
-                e.style,
-                self.endpoint(e.to)
-            );
-            if ui
-                .selectable_label(false, short(&name, 45))
-                .on_hover_text(name)
-                .clicked()
+            Gesture::Join(a, b)
+                if self.mode == Mode::Inspect
+                    && a.node == b.node
+                    && (self.language != Db || shift) =>
             {
-                pick = Some(Pick::Link(i));
+                let delta = (b.row? as isize) - (a.row? as isize);
+                let moved = self.move_row(s, view, a, delta);
+                if moved.is_none() {
+                    self.notice =
+                        Some("These rows belong to separate or shared definitions.".into());
+                }
+                return moved;
             }
+            Gesture::Join(a, b) => return self.draw_link(s, a, b, view),
+            Gesture::Move(i, delta, _) => self.arrange(i, delta, view),
         }
-        if let Some(pick) = pick {
-            self.select(Some(pick));
-            self.board.reveal = true;
-        }
+        None
     }
 
-    fn group(
-        &mut self,
-        ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
-        reveal: &mut Option<Range<usize>>,
-        port: Port,
-    ) -> Option<String> {
-        let i = port.node;
-        let g = &self.document.groups[i];
-        let mut back = false;
-        ui.horizontal_wrapped(|ui| {
-            back = ui.selectable_label(false, "Outline").clicked();
-            ui.strong(short(&g.name, 24));
-            show_source(ui, p, s, g.header.clone(), reveal);
+    fn pick_on_board(&mut self, port: Port) {
+        let empty = self.draft.targets.iter().position(Option::is_none);
+        let missing_row = self.draft.targets.iter().enumerate().position(|(side, p)| {
+            self.language.needs_field(side)
+                && p.is_some_and(|p| p.node == port.node && p.row.is_none())
         });
-        if back {
-            self.select(None);
-            return None;
-        }
-        if self.language != Db || port.row.is_some() {
-            ui.horizontal_wrapped(|ui| {
-                if self.language != Network || port.row.is_some() {
-                    self.board.connect_button(ui, port);
-                }
-                if matches!(self.language, Entities | Er | Classes | Plant) {
-                    field(ui, &mut self.draft.label, "New link label", 134.);
-                }
-            });
-        }
-        if (port.row.is_some() || self.language == Network)
-            && let Some(edit) = self.field_details(ui, s, p, reveal, port)
-        {
-            return Some(edit);
-        }
-        ui.separator();
-        if matches!(self.document.groups[i].insertion, Insertion::Locked) {
-            ui.small("This table has positional records. Edit the columns and sample values together in Source.");
-            return None;
-        }
-        self.add_controls(ui, s, p, i)
-    }
-
-    fn add_controls(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, i: usize) -> Option<String> {
-        let name = self.language.field();
-        let mut edit = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("New {}", name.to_lowercase()));
-            field(ui, &mut self.draft.member, &format!("{name} name"), 142.);
-        });
-        ui.horizontal_wrapped(|ui| {
-            if self.language == Network {
-                field(ui, &mut self.draft.host_address, "Address (optional)", 160.);
-            } else {
-                egui::ComboBox::from_id_salt("new_type")
-                    .width(104.)
-                    .selected_text(if self.draft.kind.is_empty() {
-                        "No type"
-                    } else {
-                        &self.draft.kind
-                    })
-                    .show_ui(ui, |ui| {
-                        for &ty in self.language.types() {
-                            ui.selectable_value(
-                                &mut self.draft.kind,
-                                ty.into(),
-                                if ty.is_empty() { "No type" } else { ty },
-                            );
-                        }
-                    });
-            }
-            if self.language.class() {
-                egui::ComboBox::from_id_salt("visibility")
-                    .width(54.)
-                    .selected_text(self.draft.visibility)
-                    .show_ui(ui, |ui| {
-                        for v in ["+", "-", "#", "~"] {
-                            ui.selectable_value(&mut self.draft.visibility, v, v);
-                        }
-                    });
-                ui.checkbox(&mut self.draft.method, "Method");
-            } else if self.language != Network {
-                ui.checkbox(&mut self.draft.primary, "PK")
-                    .on_hover_text("Primary key");
-                if self.language == Db {
-                    ui.checkbox(&mut self.draft.required, "Required");
-                }
-            }
-            if action(
-                ui,
-                p,
-                &format!("Add {}", name.to_lowercase()),
-                self.may_add_member(i),
-            ) {
-                edit = self.add_member(s, i, self.draft.member.trim());
-            }
-        });
-        edit
-    }
-
-    fn field_details(
-        &mut self,
-        ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
-        reveal: &mut Option<Range<usize>>,
-        port: Port,
-    ) -> Option<String> {
-        let mut edit = None;
-        let g = &self.document.groups[port.node];
-        let selected = port.row.map(|i| &g.fields[i]);
-        if let Some(field) = selected {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(short(&field.name, 24));
-                ui.small(&field.badges);
-                show_source(ui, p, s, field.source.clone(), reveal);
-            });
-            if let Some(range) = &field.identifier {
-                let name = &mut self.draft.rename;
-                if rename_member(ui, p, name, &s[range.clone()]) {
-                    return Some(replace(s, range.clone(), name));
-                }
-            }
-            if field.inherited {
-                ui.small("Defined in a shared partial. Use Line to inspect its definition.");
-                return None;
-            }
-        }
-        let mut change = None;
-        let removable = selected
-            .and_then(|m| m.remove.clone())
-            .filter(|_| (!self.linked(port) || self.language == Network) && g.fields.len() > 1);
-        ui.horizontal_wrapped(|ui| {
-            if self.language == Network {
-                let current = selected.map_or(&g.description, |f| &f.kind);
-                change = address_control(ui, p, current, &mut self.draft.address);
-            } else if let Some(field) = selected
-                && (field.typed.is_some() || self.language == Entities)
-            {
-                change = type_control(ui, field, self.language);
-            }
-            if let Some(span) = removable {
-                let name = if self.language == Network {
-                    "Detach"
-                } else {
-                    "Remove"
-                };
-                if ui
-                    .add(ButtonRole::Destructive.button(name, p).compact())
-                    .clicked()
-                {
-                    edit = Some(replace(s, span, ""));
-                }
-            }
-        });
-        if let Some(value) = change {
-            return self.change_type(s, port, &value);
-        }
-        edit
-    }
-
-    fn relationship(
-        &mut self,
-        ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
-        reveal: &mut Option<Range<usize>>,
-        i: usize,
-    ) -> Option<String> {
-        let mut edit = None;
-        let e = &self.document.links[i];
-        let mut back = false;
-        ui.horizontal_wrapped(|ui| {
-            back = ui.selectable_label(false, "Outline").clicked();
-            ui.strong(if self.language == Network {
-                "Shared host"
-            } else {
-                "Relationship"
-            });
-            show_source(ui, p, s, e.source.clone(), reveal);
-        });
-        if back {
-            self.select(None);
-            return None;
-        }
-        ui.monospace(format!(
-            "{}  {}  {}",
-            self.endpoint(e.from),
-            e.style,
-            self.endpoint(e.to)
-        ));
-        if let Some(op) = &e.token
-            && let Some(value) = self.language.style_menu(ui, "edit_relation", &e.style)
-        {
-            edit = Some(replace(s, op.clone(), value));
-        }
-        let mut apply_label = false;
-        if e.caption.is_some() {
-            ui.horizontal_wrapped(|ui| {
-                field(ui, &mut self.draft.label, "Link label", 142.);
-                if action(
-                    ui,
-                    p,
-                    "Apply",
-                    plain(&self.draft.label) && self.draft.label != e.label,
-                ) {
-                    apply_label = true;
-                }
-            });
-        }
-        if apply_label {
-            return self.change_caption(s, i);
-        }
-        if let Some(span) = &e.remove {
-            if ui
-                .add(ButtonRole::Destructive.button("Remove link", p).compact())
-                .clicked()
-            {
-                edit = Some(replace(s, span.clone(), ""));
-            }
-        } else if self.language == Network {
-            ui.small("Select a host row to edit its address or detach it from one network.");
+        if let Some(side) = self.choosing.or(missing_row).or(empty) {
+            self.pick_target(side, port);
         } else {
-            ui.small("This link shares a declaration. Use Source for structural changes.");
+            self.notice = Some("Choose which end to change in the inspector.".into());
         }
-        edit
     }
-}
 
-fn address_control(ui: &mut Ui, p: &AppPalette, old: &str, draft: &mut String) -> Option<String> {
-    field(ui, draft, "Address", 146.);
-    let valid = valid_address(draft) && !draft.is_empty() && draft != old;
-    action(ui, p, "Apply", valid).then(|| draft.clone())
-}
-
-fn type_control(ui: &mut Ui, field: &Member, language: Language) -> Option<String> {
-    let mut change = None;
-    egui::ComboBox::from_id_salt("field_type")
-        .selected_text(if field.kind.is_empty() {
-            "Type"
+    fn draw_link(&mut self, s: &str, a: Port, b: Port, view: &mut View) -> Option<String> {
+        if self.language == Db && self.mode == Mode::Inspect && a.row.is_some() != b.row.is_some() {
+            let (reference, target) = if a.row.is_some() { (a, b) } else { (b, a) };
+            self.reference_field(reference, target.node);
+            return None;
+        }
+        let incomplete = self.language.needs_field(0) && a.row.is_none()
+            || self.language == Db && b.row.is_none();
+        if view.matrix || incomplete || self.mode == Mode::AddLink {
+            if self.mode != Mode::AddLink {
+                self.begin(Mode::AddLink);
+            }
+            self.pick_target(0, a);
+            self.pick_target(1, b);
+            return None;
+        }
+        let draft = Draft {
+            style: self.drag_style.clone(),
+            ..Draft::default()
+        };
+        let next = self.submit(self.connect(s, a, b, &draft))?;
+        if self.language == Network {
+            view.field_focus = Some(b.node.into());
         } else {
-            &field.kind
+            view.focus = Some("+".into());
+        }
+        Some(next)
+    }
+
+    pub fn properties(&mut self, ui: &mut Ui, mut panel: Inspector<'_>) -> Option<String> {
+        ui.spacing_mut().item_spacing.y = 3.;
+        if ui.available_width() < 300. {
+            ui.spacing_mut().item_spacing.x = 4.;
+        }
+        let key = (self.mode, self.board.selected);
+        ui.push_id(key, |ui| {
+            if self.focus {
+                ui.scroll_to_cursor(Some(egui::Align::Min));
+            }
+            let edit = match self.mode {
+                Mode::AddCard => self.create_card(ui, &mut panel),
+                Mode::RemoveCard(i) => self.remove_card(ui, &mut panel, i),
+                Mode::AddMember(i) => self.field_panel(ui, &mut panel, i, None),
+                Mode::AddLink => self.relationship(ui, &mut panel, None),
+                Mode::Find => self.outline(ui, &mut panel),
+                Mode::Inspect => match self.board.selected {
+                    Some(Pick::Port(p)) if p.row.is_some() => {
+                        self.field_panel(ui, &mut panel, p.node, Some(p))
+                    }
+                    Some(Pick::Port(p)) => self.card_panel(ui, &mut panel, p.node),
+                    Some(Pick::Link(i)) => self.relationship(ui, &mut panel, Some(i)),
+                    None => self.outline(ui, &mut panel),
+                },
+            };
+            // Do not scroll a read-only inspector back to the top forever.
+            if self.mode == key.0 {
+                self.focus = false;
+            }
+            edit
         })
-        .width(122.)
-        .show_ui(ui, |ui| {
-            for &ty in language.types() {
-                if ui.selectable_label(field.kind == ty, ty).clicked() {
-                    change = Some(ty.to_owned());
-                }
-            }
-        });
-    change
-}
-
-fn rename_member(ui: &mut Ui, p: &AppPalette, name: &mut String, old: &str) -> bool {
-    ui.horizontal_wrapped(|ui| {
-        field(ui, name, "Rename", 145.);
-        action(ui, p, "Rename", simple_identifier(name) && name != old)
-    })
-    .inner
+        .inner
+    }
 }

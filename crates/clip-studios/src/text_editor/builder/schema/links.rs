@@ -34,6 +34,9 @@ const UML: &[(&str, &str)] = &[
     ("Aggregation", "o--"),
     ("Dependency", "..>"),
     ("Realization", "..|>"),
+    ("Is parent of", "<|--"),
+    ("Is part of", "--*"),
+    ("Is grouped in", "--o"),
     ("Undirected", "--"),
 ];
 const NOM: &[(&str, &str)] = &[
@@ -82,6 +85,35 @@ impl Language {
 }
 
 impl Link {
+    pub(super) fn other(&self, p: Port) -> Option<Port> {
+        if self.from == p {
+            Some(self.to)
+        } else if self.to == p {
+            Some(self.from)
+        } else {
+            None
+        }
+    }
+
+    fn display_label(&self) -> String {
+        let [left, right] = &self.values;
+        if left.is_empty() && right.is_empty() {
+            return self.label.clone();
+        }
+        let word = if self.label.is_empty() {
+            "→"
+        } else {
+            &self.label
+        };
+        let left = short(left, 5);
+        let right = short(right, 5);
+        let limit = 18 - left.chars().count() - right.chars().count();
+        [left, short(word, limit), right]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
     pub(super) fn wire(&self, l: Language) -> Wire {
         let token = self.style.as_str();
         let tips = match l {
@@ -96,7 +128,7 @@ impl Link {
         Wire {
             from: self.from,
             to: self.to,
-            label: self.label.clone(),
+            label: self.display_label(),
             dashed: token.contains("..") || (l == Nomnoml && token.contains("--")),
             tips,
             stroke: None,

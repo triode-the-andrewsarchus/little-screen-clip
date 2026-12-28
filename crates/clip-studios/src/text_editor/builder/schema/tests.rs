@@ -36,14 +36,16 @@ use super::super::tests::render;
 #[test]
 fn existing_database_connections_retain_their_real_endpoints() {
     let s = include_str!("../../../../../../docs/examples/diagrams/schema.dbml");
-    let schema = Schema::parse(Format::Dbml, s).unwrap();
+    let mut schema = Schema::parse(Format::Dbml, s).unwrap();
     let edge = &schema.document.links[0];
     assert_eq!(edge.from, row(1, 1));
     assert_eq!(edge.to, row(0, 0));
     assert_eq!(edge.style, ">");
     let erased = replace(s, edge.remove.clone().unwrap(), "");
     assert_eq!(erased, s.replace("[ref: > users.id]", ""));
-    let changed = schema.change_type(s, row(1, 2), "text").unwrap();
+    schema.select(s, Some(Pick::Port(row(1, 2))));
+    schema.draft.kind = "text".into();
+    let changed = schema.revise_member(s, row(1, 2)).unwrap();
     assert_eq!(changed, s.replace("title varchar", "title text"));
     render(Format::Dbml, &changed);
     let draft = Schema::parse(Format::Dbml, &erased).unwrap();
@@ -73,9 +75,11 @@ fn records_and_partials_are_visible_and_shared_definitions_are_not_mutated() {
 #[test]
 fn network_addresses_and_shared_hosts() {
     let s = include_str!("../../../../../../docs/examples/diagrams/service.nwdiag");
-    let schema = Schema::parse(Format::Nwdiag, s).unwrap();
+    let mut schema = Schema::parse(Format::Nwdiag, s).unwrap();
     assert_eq!(schema.document.links.len(), 1);
-    let next = schema.change_type(s, row(0, 1), "192.0.2.42").unwrap();
+    schema.select(s, Some(Pick::Port(row(0, 1))));
+    schema.draft.host_address = "192.0.2.42".into();
+    let next = schema.revise_member(s, row(0, 1)).unwrap();
     assert_eq!(next, s.replace("192.0.2.20", "192.0.2.42"));
     assert!(schema.join(s, row(1, 0), 0.into()).is_err());
     let shared = schema.join(s, row(0, 0), 1.into()).unwrap();
@@ -172,7 +176,7 @@ fn new_link_choices_produce_drawable_source() {
     ] {
         let mut schema = Schema::parse(format, s).unwrap();
         for &(_, op) in schema.language.relations() {
-            schema.draft.style = op;
+            schema.draft.style = op.into();
             let next = schema.join(s, row(0, 0), row(1, 0)).unwrap();
             let result = Schema::parse(format, &next).unwrap_or_else(|e| panic!("{next}\n{e}"));
             assert_eq!(result.document.links.len(), 1, "{format:?} {next}");
@@ -181,3 +185,7 @@ fn new_link_choices_produce_drawable_source() {
         }
     }
 }
+mod data;
+mod links;
+mod members;
+mod session;

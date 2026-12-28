@@ -1,5 +1,8 @@
 use super::*;
 
+mod member;
+mod relationship;
+
 impl Language {
     pub(super) fn types(self) -> &'static [&'static str] {
         match self {
@@ -34,45 +37,53 @@ impl Language {
             _ => format!("    {name}"),
         }
     }
-    fn statement(self, d: &Draft, name: &str) -> String {
+    fn statement(self, d: &Draft, name: &str, reference: Option<&str>) -> String {
         let kind = d.kind.trim();
-        let primary = d.primary;
-        let method = if d.method { "()" } else { "" };
+        let args = if d.method {
+            format!("({})", d.parameters)
+        } else {
+            String::new()
+        };
         let access = d.visibility;
+        let modifier = d.modifier.token(self);
         match self {
-            Db => {
-                let mut settings = vec![];
-                if primary {
-                    settings.push("pk")
-                }
-                if d.required {
-                    settings.push("not null")
-                }
-                let suffix = if settings.is_empty() {
+            Db => format!("  {name} {kind}{}", d.column.suffix(d.flags, reference)),
+            Network => format!("    {name}{};", address_setting(&d.host_address)),
+            Entities => {
+                let label = if kind.is_empty() {
                     String::new()
                 } else {
-                    format!(" [{}]", settings.join(", "))
+                    format!(r#" {{label: "{kind}"}}"#)
                 };
-                format!("  {name} {kind}{suffix}")
+                format!("{}{name}{label}", d.flags.prefix())
             }
-            Network => {
-                let suffix = address_setting(&d.host_address);
-                format!("    {name}{suffix};")
+            Er => {
+                let keys = d.flags.badges().replace("/", ", ");
+                let note = if d.note.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#" "{}""#, d.note)
+                };
+                let gap = if keys.is_empty() { "" } else { " " };
+                format!("        {kind} {name}{gap}{keys}{note}")
             }
-            Entities => format!(
-                "{}{name} {{label: \"{kind}\"}}",
-                if primary { "*" } else { "" }
-            ),
-            Er => format!("        {kind} {name}{}", if primary { " PK" } else { "" }),
-            Classes if d.method => format!("        {access}{name}() {kind}").trim_end().into(),
-            Classes => format!("        {access}{kind} {name}"),
+            Classes if d.method => {
+                let ty = if kind.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {kind}")
+                };
+                format!("        {access}{name}{args}{ty}{modifier}")
+            }
+            Classes if kind.is_empty() => format!("        {access}{name}{modifier}"),
+            Classes => format!("        {access}{kind} {name}{modifier}"),
             Plant | Nomnoml => {
                 let typed = if kind.is_empty() {
                     String::new()
                 } else {
                     format!(": {kind}")
                 };
-                format!("  {access}{name}{method}{typed}")
+                format!("  {modifier}{access}{name}{args}{typed}")
             }
         }
     }
@@ -91,14 +102,6 @@ pub(super) fn valid_address(text: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || ".:/-_, ".contains(c))
 }
 
-pub(super) fn type_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 48
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_".contains(c))
-}
-
 impl Schema {
     pub(super) fn add(&self, s: &str) -> String {
         let name = self.draft.name.trim();
@@ -114,40 +117,79 @@ impl Schema {
         insert(s, self.document.end, &text)
     }
 
-    pub(super) fn may_add_member(&self, i: usize) -> bool {
-        let g = &self.document.groups[i];
-        if !simple_identifier(self.draft.member.trim())
-            || g.fields.len() >= 128
-            || matches!(g.insertion, Insertion::Locked)
+    pub(super) fn new_group(&self, s: &str) -> Revision {
+        let name = self.draft.name.trim();
+        if !identifier(name) {
+            return Err("Start the name with a letter or underscore.");
+        }
+        if self
+            .document
+            .groups
+            .iter()
+            .any(|g| g.name == name || g.key == name)
         {
-            return false;
+            return Err("Choose an unused name.");
         }
-        match self.language {
-            Network if !valid_address(&self.draft.host_address) => return false,
-            Db | Entities | Er if !type_name(&self.draft.kind) => return false,
-            _ => {}
+        if self.document.groups.len() >= MAX_CARDS {
+            return Err(LIMIT);
         }
-        self.language.class()
-            || !g
-                .fields
-                .iter()
-                .any(|field| field.name == self.draft.member.trim())
+        Ok(self.add(s))
+    }
+
+    pub(super) fn new_member(&self, s: &str, i: usize) -> Revision {
+        let d = &self.draft;
+        let name = d.member.trim();
+        let g = &self.document.groups[i];
+        if !identifier(name) {
+            return Err("Enter a name without spaces, starting with a letter or underscore.");
+        }
+        if g.fields.len() >= 128 {
+            return Err(LIMIT);
+        }
+        if g.name_conflict(name, d.method, None) {
+            return Err("This name is already in use.");
+        }
+        self.validate_member()?;
+        self.add_member(s, i, name)
+            .ok_or("Open Source to add a row in this declaration.")
+    }
+    fn validate_member(&self) -> Result<(), &'static str> {
+        let d = &self.draft;
+        if self.language == Network {
+            if !valid_address(&d.host_address) {
+                return Err("Enter a valid address.");
+            }
+        } else if !valid_type(self.language, d.kind.trim()) {
+            return Err(member::TYPE);
+        }
+        if d.method && !valid_parameters(self.language, &d.parameters) {
+            return Err(member::PARAMETERS);
+        }
+        d.column.validate()?;
+        ensure_text(&d.note)
     }
 
     pub(super) fn add_member(&self, s: &str, i: usize, name: &str) -> Option<String> {
         let group = &self.document.groups[i];
         let nl = newline(s);
-        let text = self.language.statement(&self.draft, name);
+        let endpoint = self.draft.reference.map(|p| self.endpoint(p));
+        let text = self
+            .language
+            .statement(&self.draft, name, endpoint.as_deref());
         let close = if self.language == Plant { "}" } else { "    }" };
         Some(match group.insertion {
             Insertion::Block(at) => insert(s, at, &text),
+            Insertion::Section(section) => {
+                let area = &self.document.network.as_ref()?.sections[section];
+                let (slot, body) = area.insertion(s, text.trim());
+                replace(s, slot, &body)
+            }
             Insertion::Body(at) => replace(s, at..at, &format!(" {{{nl}{text}{nl}{close}")),
             Insertion::Bracket(at) => {
-                let marker = if group.fields.is_empty() { "|" } else { ";" };
-                replace(s, at..at, &format!("{marker}{}", text.trim()))
+                classes::insert_nomnoml(s, group, at, self.draft.method, &text)
             }
             Insertion::Implicit => {
-                let header = self.language.declaration(&group.key, "class");
+                let header = self.language.declaration(&self.endpoint(i.into()), "class");
                 insert(
                     s,
                     self.document.end,
@@ -157,141 +199,105 @@ impl Schema {
             Insertion::Locked => return None,
         })
     }
+}
 
-    pub(super) fn join(
-        &self,
-        s: &str,
-        mut from: Port,
-        mut to: Port,
-    ) -> Result<String, &'static str> {
-        if self.language == Network {
-            return self.share_host(s, from, to);
-        }
-        if self.language == Db {
-            if from.row.is_none() || to.row.is_none() {
-                return Err("Drag from one column to another to define a reference.");
-            }
+impl Group {
+    fn name_conflict(&self, name: &str, method: bool, editing: Option<usize>) -> bool {
+        self.fields.iter().enumerate().any(|(j, m)| {
+            Some(j) != editing && m.name.trim_matches('"') == name && (!method || !m.is_method())
+        })
+    }
+}
+pub(super) fn inner(s: &str, r: Range<usize>) -> Range<usize> {
+    let text = &s[r.clone()];
+    if text.len() >= 2
+        && text.starts_with(['"', '\x60'])
+        && text.as_bytes()[0] == text.as_bytes()[text.len() - 1]
+    {
+        return r.start + 1..r.end - 1;
+    }
+    r
+}
+
+pub(super) fn identifier(name: &str) -> bool {
+    name.len() <= 100
+        && (simple_identifier(name)
+            || name.strip_prefix('_').is_some_and(|tail| {
+                !tail.is_empty() && tail.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+            }))
+}
+
+fn valid_type(lang: Language, kind: &str) -> bool {
+    if kind.len() > 128 {
+        return false;
+    }
+    match lang {
+        Db | Er => data_type(kind),
+        Entities => ensure_text(kind).is_ok(),
+        _ => valid_parameters(lang, kind) && !kind.contains(':'),
+    }
+}
+
+fn data_type(kind: &str) -> bool {
+    let kind = kind.trim_end_matches("[]");
+    let Some((name, values)) = kind.split_once('(') else {
+        return kind.split('.').all(identifier);
+    };
+    let numeric = |v: &str| !v.trim().is_empty() && v.trim().chars().all(|c| c.is_ascii_digit());
+    identifier(name)
+        && values
+            .strip_suffix(')')
+            .is_some_and(|list| list.split(',').all(numeric))
+}
+
+fn valid_parameters(lang: Language, v: &str) -> bool {
+    v.chars().all(|c| {
+        c.is_alphanumeric() || " _,:<>?~.".contains(c) || (lang != Nomnoml && "[]".contains(c))
+    })
+}
+
+fn ensure_text(value: &str) -> Result<(), &'static str> {
+    if value
+        .chars()
+        .any(|c| c.is_control() || "\"\\;{}[]\x60".contains(c))
+        || value.contains("%%")
+    {
+        return Err("Use one line of text without quotes or diagram delimiters.");
+    }
+    Ok(())
+}
+
+fn erd_label(s: &str, slot: Option<Range<usize>>, after: usize, value: &str) -> Patch {
+    let label = format!(r#""{value}""#);
+    if let Some(range) = slot.filter(|r| !r.is_empty()) {
+        return (range, label);
+    }
+    let tail = s[after..].trim_start_matches([' ', '\t']);
+    if let Some(rest) = tail.strip_prefix('{') {
+        let at = s.len() - rest.len();
+        let comma = if rest.trim_start().starts_with('}') {
+            ""
         } else {
-            from.row = None;
-            to.row = None;
-        }
-        if from == to {
-            return Err("Choose a different endpoint.");
-        }
-        if self.document.links.len() >= 256 {
-            return Err("This drawing has reached the connection limit.");
-        }
-        if self
-            .document
-            .links
-            .iter()
-            .any(|e| (e.from == from && e.to == to) || (e.from == to && e.to == from))
-        {
-            return Err("Already connected. Select the existing relationship to edit it.");
-        }
-        let text = self.connection(from, to)?;
-        Ok(insert(s, self.document.end, &text))
-    }
-    fn connection(&self, from: Port, to: Port) -> Result<String, &'static str> {
-        let left = self.endpoint(from);
-        let right = self.endpoint(to);
-        let op = self.draft.style;
-        let caption = self.draft.label.trim();
-        if !caption.is_empty() && !plain(caption) {
-            return Err("Use a simple label for new relationships.");
-        }
-        let base = format!("{left} {op} {right}");
-        let text = match self.language {
-            Db => format!("Ref: {base}"),
-            Entities if !caption.is_empty() => format!("{base} {{label: \"{caption}\"}}"),
-            Er => format!(
-                "    {base} : \"{}\"",
-                if caption.is_empty() { "has" } else { caption }
-            ),
-            Nomnoml => format!("[{left}] {op} [{right}]"),
-            Classes | Plant if !caption.is_empty() => format!("{base} : {caption}"),
-            _ => base,
+            ", "
         };
-        Ok(text)
+        return (at..at, format!("label: {label}{comma}"));
     }
+    (after..after, format!(" {{label: {label}}}"))
+}
 
-    fn share_host(&self, s: &str, from: Port, to: Port) -> Result<String, &'static str> {
-        let name = &self
-            .member(from)
-            .ok_or("Drag a host to another network.")?
-            .name;
-        let target = &self.document.groups[to.node];
-        if target.fields.iter().any(|f| f.name == *name) {
-            return Err("This network already contains the host.");
+/// A token replacement must precede an insertion at its left boundary
+/// (such as adding visibility while renaming an untyped property).
+fn apply(s: &str, mut edits: Vec<Patch>) -> Revision {
+    edits.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
+    edits.dedup();
+    let mut previous = 0..0;
+    for (r, _) in &edits {
+        if r.start < previous.end && !(r.is_empty() && r.start == previous.start) {
+            return Err("These declarations overlap. Edit their source together.");
         }
-        let Insertion::Block(at) = target.insertion else {
-            return Err("Open Source to edit this network.");
-        };
-        Ok(insert(s, at, &format!("    {name};")))
-    }
-
-    pub(super) fn change_type(&self, s: &str, p: Port, value: &str) -> Option<String> {
-        let group = &self.document.groups[p.node];
-        let Some(member) = self.member(p) else {
-            if self.language != Network || !valid_address(value) {
-                return None;
-            }
-            if let Some(range) = group.address.clone() {
-                return Some(replace(s, range, value));
-            }
-            return Some(insert(
-                s,
-                group.header.end,
-                &format!("    address = \"{value}\";"),
-            ));
-        };
-        if let Some(span) = member.typed.clone() {
-            let token = if self.language == Entities {
-                format!("\"{value}\"")
-            } else {
-                value.into()
-            };
-            return Some(replace(s, span, &token));
-        }
-        match self.language {
-            Network => {
-                let raw = &s[member.source.clone()];
-                let at = member.source.start + raw.rfind(';')?;
-                if let Some(end) = raw.rfind(']') {
-                    let at = member.source.start + end;
-                    let comma = if raw[..end].trim_end().ends_with('[') {
-                        ""
-                    } else {
-                        ", "
-                    };
-                    Some(replace(s, at..at, &format!("{comma}address = \"{value}\"")))
-                } else {
-                    Some(replace(s, at..at, &address_setting(value)))
-                }
-            }
-            Entities => {
-                let end = member.source.end;
-                if s[end..].trim_start().starts_with('{') {
-                    return None;
-                }
-                Some(replace(s, end..end, &format!(" {{label: \"{value}\"}}")))
-            }
-            _ => None,
+        if !r.is_empty() {
+            previous = r.clone();
         }
     }
-
-    pub(super) fn change_caption(&self, s: &str, i: usize) -> Option<String> {
-        let link = &self.document.links[i];
-        let span = link.caption.clone()?;
-        let value = self.draft.label.trim();
-        if !plain(value) || value == link.label {
-            return None;
-        }
-        let text = match self.language {
-            Entities | Er => format!("\"{value}\""),
-            _ if span.is_empty() => format!(" : {value}"),
-            _ => value.into(),
-        };
-        Some(replace(s, span, &text))
-    }
+    Ok(patches(s, edits))
 }

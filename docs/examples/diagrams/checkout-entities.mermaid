@@ -1,0 +1,20 @@
+---
+title: Checkout
+---
+erDiagram
+    direction LR
+    CUSTOMER["Customer"] {
+        int id PK "Identifier"
+        string name
+    }
+    ORDER {
+        int id PK
+        int customer_id FK, UK
+        decimal total
+    }
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||..o{ ITEM : "is in"
+    ITEM {
+        int id PK
+        int order_id FK
+    }

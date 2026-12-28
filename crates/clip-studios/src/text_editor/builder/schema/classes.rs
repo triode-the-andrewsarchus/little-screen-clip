@@ -1,13 +1,16 @@
-//! Read common independent UML and Mermaid statements. A relationship may
-//! create a class implicitly and its explicit declaration may come later.
+//! PlantUML class declarations are independently addressable even when a
+//! display name, alias, stereotype or multiplicity surrounds the identifier.
 use super::*;
-use regex::Captures;
+use regex::{Captures, Match};
+
+mod nomnoml;
+pub(super) use nomnoml::insert as insert_nomnoml;
 
 pub(super) fn declaration(line: &str) -> bool {
     let text = line.trim_start();
     [
         "class ",
-        "abstract class ",
+        "abstract ",
         "enum ",
         "interface ",
         "object ",
@@ -18,264 +21,264 @@ pub(super) fn declaration(line: &str) -> bool {
     .any(|p| text.starts_with(p))
 }
 
-struct Rules {
-    header: Regex,
-    relation: Regex,
-    extension: Regex,
-    attribute: Regex,
-    language: Language,
-}
-impl Rules {
-    fn new(language: Language) -> Self {
-        let (header, relation) = if language == Er {
-            (
-                r#"^([A-Za-z_][\w-]*)(?:\s*\[.*\])?\s*(\{)?$"#,
-                r#"^([\w-]+?)\s+([|o}][|o}](?:--|\.\.)[|o{][|o{])\s+([\w-]+)\s*:\s*(.*)$"#,
-            )
-        } else {
-            (
-                r#"^(?:abstract\s+)?(?:class|interface|enum|object|entity|annotation)\s+([\w.-]+)(?:\s*<<.*?>>)?\s*(\{)?$"#,
-                r#"^([\w.]+)\s*(?:"[^"]*"\s*)?([<|*o]?[|]?(?:--|\.\.)[|]?[>|*o]?)\s*(?:"[^"]*"\s*)?([\w.]+)(?:\s*:\s*(.+))?$"#,
-            )
-        };
-        Self{
-            header:Regex::new(header).unwrap(),relation:Regex::new(relation).unwrap(),
-            extension:Regex::new(r"^([\w.-]+)\s*:\s*(.+)$").unwrap(),
-            attribute:Regex::new(r#"^([\w().\[\]-]+)\s+([\w*-]+)(?:\s+((?:PK|FK|UK)(?:,\s*(?:PK|FK|UK))*))?(?:\s+"[^"]*")?$"#).unwrap(),
-            language
-        }
-    }
-    fn attribute(&self, s: &str, range: Range<usize>, at: usize) -> Option<Member> {
-        let value = s[range.clone()].trim();
-        if self.language != Er {
-            return Some(member(value, range, at));
-        }
-        let c = self.attribute.captures(value)?;
-        let kind = c.get(1)?;
-        Some(Member {
-            name: c[2].into(),
-            identifier: c.get(2).map(|m| at + m.start()..at + m.end()),
-            kind: kind.as_str().into(),
-            badges: c.get(3).map_or("", |v| v.as_str()).into(),
-            source: range.clone(),
-            typed: Some(at + kind.start()..at + kind.end()),
-            remove: Some(range),
-            ..Default::default()
-        })
-    }
-}
-fn member(value: &str, range: Range<usize>, at: usize) -> Member {
-    // A simple property or operation can be renamed without rebuilding
-    // splats, visibility, parameter types, return types or inline comments.
-    let lead = value
-        .split(['(', ':'])
-        .next()
-        .unwrap_or_default()
-        .trim_end();
-    let word = lead
-        .split_whitespace()
-        .next_back()
-        .unwrap_or_default()
-        .trim_start_matches(['+', '-', '#', '~']);
-    let end = at + lead.len();
-    let identifier = simple_identifier(word).then_some(end - word.len()..end);
-
-    let mut result = Member {
-        name: value.into(),
-        identifier,
-        source: range.clone(),
-        remove: Some(range),
-        ..Default::default()
-    };
-    if !value.contains('(')
-        && let Some((name, kind)) = value.split_once(':')
-    {
-        result.name = name.trim().into();
-        result.kind = kind.trim().into();
-    }
-    result
+fn source(at: usize, m: Match<'_>) -> Range<usize> {
+    at + m.start()..at + m.end()
 }
 
 impl Document {
-    fn get_or_add(&mut self, key: &str, span: Range<usize>) -> usize {
-        if let Some(i) = self.index(key) {
-            return i;
-        }
-        let mut g = Group::new(key, span);
-        g.insertion = Insertion::Implicit;
-        self.groups.push(g);
-        self.groups.len() - 1
+    fn bind(&mut self, key: &str, span: Range<usize>) -> usize {
+        let i = self.index(key).unwrap_or_else(|| {
+            let mut g = Group::new(key, span.clone());
+            g.insertion = Insertion::Implicit;
+            self.groups.push(g);
+            self.groups.len() - 1
+        });
+        self.groups[i].references.push(span);
+        i
     }
 
-    fn declare(
-        &mut self,
-        s: &str,
-        c: Captures<'_>,
-        at: usize,
-        range: Range<usize>,
-    ) -> Result<Option<usize>, String> {
-        let name = c.get(1).unwrap();
-        let header = at + name.start()..at + name.end();
-        let i = self.get_or_add(name.as_str(), header.clone());
-        let group = &mut self.groups[i];
-        group.header = header;
-        if c.get(2).is_some() {
-            group.insertion = Insertion::Locked;
-            Ok(Some(i))
+    fn plant_header(&mut self, s: &str, c: Captures<'_>, at: usize) -> Option<usize> {
+        let key = c.get(3)?;
+        let id = source(at, key);
+        let index = self.bind(key.as_str(), id.clone());
+        let g = &mut self.groups[index];
+        g.header = id;
+        g.description = c[1].to_owned();
+        if let Some(label) = c.get(2).or_else(|| c.get(4)) {
+            g.alias = Some(source(at, label));
+            g.name = label.as_str().into();
+            g.description = format!("{} · {}", g.description, g.key);
+        }
+        let active = c.get(7).is_some();
+        let end = at + c.get(0)?.end();
+        g.declaration = owned_line(s, &(at..end));
+        g.insertion = if active {
+            Insertion::Locked
         } else {
-            if matches!(group.insertion, Insertion::Implicit) {
-                group.insertion = Insertion::Body(range.start + s[range].trim_end().len());
+            Insertion::Body(end)
+        };
+        if let Some(parent) = c.get(6) {
+            let token = source(at, parent);
+            let parent = self.bind(parent.as_str(), token.clone());
+            let mut link = Link::new(index, parent, s, at..end, source(at, c.get(5)?));
+            link.style = if &c[5] == "implements" {
+                "..|>"
+            } else {
+                "--|>"
             }
-            Ok(None)
+            .into();
+            link.token = None;
+            link.targets[1] = Some(token);
+            self.links.push(link);
+        }
+        active.then_some(index)
+    }
+
+    fn plant_link(&mut self, s: &str, c: Captures<'_>, at: usize, span: Range<usize>) {
+        let mut port = |k| {
+            let m = c.get(k).unwrap();
+            let range = source(at, m);
+            (self.bind(m.as_str(), range.clone()), Some(range))
+        };
+        let (left, a) = port(1);
+        let (right, b) = port(5);
+        let op = source(at, c.get(3).unwrap());
+        let mut link = Link::new(left, right, s, span.clone(), op);
+        link.targets = [a, b];
+        for (side, k) in [2, 4].into_iter().enumerate() {
+            if let Some(number) = c.get(k) {
+                let text = source(at, number);
+                link.values[side] = number.as_str().into();
+                link.numbers[side] = Some(text.start - 1..text.end + 1);
+            }
+        }
+        let end = at + c.get(0).unwrap().end();
+        link.caption = Some(c.get(6).map_or(end..end, |label| {
+            link.label = label.as_str().into();
+            source(at, label)
+        }));
+        link.remove = owned_line(s, &span);
+        self.links.push(link);
+    }
+}
+
+struct Rules {
+    declaration: Regex,
+    relation: Regex,
+    extension: Regex,
+    reference: Regex,
+}
+
+impl Rules {
+    fn new() -> Self {
+        let declaration = r#"^(abstract(?:\s+class)?|class|interface|enum|object|entity|annotation)\s+(?:"([^"]+)"\s+as\s+)?([\w.-]+)(?:\s+as\s+"([^"]+)")?(?:\s*<[^{}]*>)?(?:\s+(extends|implements)\s+([\w.-]+))?(?:\s+#[\w-]+)?\s*(\{)?$"#;
+        let relation = r#"^([\w.]+)\s*(?:"([^"]*)"\s*)?([<|*o+^]?[|]?[-.]+(?:(?:up|down|left|right)[-.]+)?[|]?[>|*o+^]?)\s*(?:"([^"]*)"\s*)?([\w.]+)(?:\s*:\s*(.+))?$"#;
+        let extension = r"^([\w.-]+)\s*:\s*(.+)$";
+        let reference = r"(?i)^(?:note\s+(?:left|right|top|bottom)\s+of|hide|show|remove|restore|url\s+of)\s+([\w.-]+)(?:::(\w+))?";
+        Self {
+            declaration: Regex::new(declaration).unwrap(),
+            relation: Regex::new(relation).unwrap(),
+            extension: Regex::new(extension).unwrap(),
+            reference: Regex::new(reference).unwrap(),
         }
     }
 
-    fn relation(&mut self, s: &str, c: Captures<'_>, at: usize, range: Range<usize>) {
-        let token = |m: regex::Match<'_>| at + m.start()..at + m.end();
-        let from = self.get_or_add(&c[1], token(c.get(1).unwrap()));
-        let to = self.get_or_add(&c[3], token(c.get(3).unwrap()));
-        let mut link = Link::new(from, to, s, range.clone(), token(c.get(2).unwrap()));
-        if let Some(name) = c.get(4) {
-            link.label = name.as_str().trim_matches('"').into();
-            link.caption = Some(token(name));
+    fn statement(
+        &self,
+        doc: &mut Document,
+        s: &str,
+        text: &str,
+        at: usize,
+        span: Range<usize>,
+    ) -> Option<usize> {
+        if let Some(c) = self.declaration.captures(text) {
+            doc.plant_header(s, c, at)
         } else {
-            let end = range.start + s[range.clone()].trim_end().len();
-            link.caption = Some(end..end);
+            if let Some(c) = self.relation.captures(text) {
+                doc.plant_link(s, c, at, span);
+            } else if let Some(c) = self.extension.captures(text) {
+                let i = doc.bind(&c[1], source(at, c.get(1)?));
+                let token = source(at, c.get(2)?);
+                doc.groups[i]
+                    .fields
+                    .push(Member::uml(Plant, s, token, owned_line(s, &span)));
+            } else if declaration(text) {
+                doc.warning = Some(
+                    "Use Source for additional class declarations with custom notation.".into(),
+                );
+            }
+            None
         }
-        link.remove = Some(range);
-        self.links.push(link);
     }
 }
 
 pub(super) fn read(language: Language, s: &str) -> Result<Document, String> {
     if language == Nomnoml {
-        return boxes(s);
+        return nomnoml::read(s);
     }
-    let end = if language == Plant {
-        s.rfind("@enduml").ok_or("Unclosed PlantUML drawing.")?
-    } else {
-        s.len()
-    };
-    let rules = Rules::new(language);
+    let end = s.rfind("@enduml").ok_or("Unclosed PlantUML drawing.")?;
+    let rules = Rules::new();
     let mut doc = Document {
         end,
         ..Default::default()
     };
     let mut active: Option<usize> = None;
-    for (text, at, range) in statements(&s[..end]) {
-        if ignored(text) {
+    let mut ignored = None;
+    let mut uses = vec![];
+    for (raw, at, span) in statements(&s[..end]) {
+        if ignored.is_none()
+            && active.is_none()
+            && let Some(parts) = rules.reference.captures(raw)
+        {
+            uses.push((
+                source(at, parts.get(1).unwrap()),
+                parts.get(2).map(|m| source(at, m)),
+            ));
+        }
+        let text = content(raw);
+        if skip(text, &mut ignored) {
             continue;
         }
-        if let Some(i) = active {
-            if text == "}" {
-                doc.groups[i].insertion = Insertion::Block(range.start);
+        if let Some(index) = active {
+            let group = &mut doc.groups[index];
+            if group.plant_line(s, text, at, span)? {
                 active = None;
-            } else if text.ends_with('{') {
-                return Err("Nested class bodies need Source editing.".into());
-            } else if let Some(field) = rules.attribute(s, range, at) {
-                doc.groups[i].fields.push(field);
             }
         } else {
-            active = statement(&mut doc, &rules, s, text, at, range)?;
+            active = rules.statement(&mut doc, s, text, at, at..at + text.len());
         }
-        if doc.groups.len() > 64 || doc.links.len() > 256 {
-            return Err("This structure exceeds the canvas limit.".into());
-        }
+        doc.check_limits()?;
     }
     if active.is_some() {
         return Err("Close the declaration with a brace to resume editing.".into());
     }
-    if doc.groups.is_empty() {
-        doc.warning = Some("No simple declarations yet. Add one above or review Source.".into());
-    }
-    Ok(doc)
-}
-
-fn ignored(text: &str) -> bool {
-    text.is_empty()
-        || text.starts_with("%%")
-        || text.starts_with('\'')
-        || text.starts_with('@')
-        || matches!(text, "classDiagram" | "classDiagram-v2" | "erDiagram")
-}
-
-fn statement(
-    doc: &mut Document,
-    rules: &Rules,
-    s: &str,
-    text: &str,
-    at: usize,
-    range: Range<usize>,
-) -> Result<Option<usize>, String> {
-    if let Some(c) = rules.header.captures(text) {
-        return doc.declare(s, c, at, range);
-    }
-    if let Some(c) = rules.relation.captures(text) {
-        doc.relation(s, c, at, range);
-    } else if rules.language == Classes
-        && let Some(c) = rules.extension.captures(text)
-    {
-        let i = doc.get_or_add(&c[1], range.clone());
-        let token = c.get(2).unwrap();
-        doc.groups[i]
-            .fields
-            .push(member(token.as_str(), range, at + token.start()));
-    }
-    Ok(None)
-}
-
-fn boxes(s: &str) -> Result<Document, String> {
-    let pattern = Regex::new(r"\[(?:<[\w-]+>\s*)?([\w .-]+)(?:\|([^\[\]]*))?\]").unwrap();
-    let arrow = Regex::new(r"^[<:+o]*-+[>:o+]*$").unwrap();
-    let mut doc = Document {
-        end: s.len(),
-        ..Default::default()
-    };
-    for (text, at, range) in statements(s) {
-        if text.starts_with('#') || text.starts_with("//") {
-            continue;
-        }
-        let mut previous = None;
-        for c in pattern.captures_iter(text) {
-            let full = c.get(0).unwrap();
-            let span = at + full.start()..at + full.end();
-            let i = doc.get_or_add(c[1].trim(), span.clone());
-            compartment(&mut doc.groups[i], s, span.clone(), at, &c);
-            if let Some((j, end)) = previous {
-                let token = trimmed(s, end..span.start);
-                if arrow.is_match(&s[token.clone()]) {
-                    let mut link = Link::new(j, i, s, range.clone(), token);
-                    if text.matches('[').count() == 2 && !text.contains('|') {
-                        link.remove = Some(range.clone());
-                    }
-                    doc.links.push(link);
-                }
-            }
-            previous = Some((i, span.end));
-            if doc.groups.len() > 64 || doc.links.len() > 256 {
-                return Err("This class drawing is too large.".into());
-            }
+    for (class, member) in uses {
+        if let Some(index) = doc.index(&s[class.clone()]) {
+            doc.groups[index].reference_note(s, class, member);
         }
     }
     Ok(doc)
 }
 
-fn compartment(g: &mut Group, s: &str, span: Range<usize>, at: usize, c: &Captures<'_>) {
-    if matches!(g.insertion, Insertion::Implicit) || c.get(2).is_some() {
-        g.header = span.clone();
-        g.insertion = Insertion::Bracket(span.end - 1);
+impl Group {
+    /// Return true at the closing brace. Keep a move or removal local to
+    /// complete statements so an end-of-line comment stays in its place.
+    fn plant_line(
+        &mut self,
+        s: &str,
+        text: &str,
+        at: usize,
+        span: Range<usize>,
+    ) -> Result<bool, String> {
+        if text == "}" {
+            self.insertion = Insertion::Block(span.start);
+            self.declaration = self
+                .declaration
+                .take()
+                .and_then(|r| owned_line(s, &(r.start..at + 1)));
+            return Ok(true);
+        }
+        if text.ends_with('{') {
+            return Err("Nested class bodies need Source editing.".into());
+        }
+        if !["--", "..", "==", "__"].iter().any(|p| text.starts_with(p)) {
+            let member = at..at + text.len();
+            self.fields.push(Member::uml(
+                Plant,
+                s,
+                member.clone(),
+                owned_line(s, &member),
+            ));
+        }
+        Ok(false)
     }
-    if let Some(compartment) = c.get(2) {
-        let mut start = at + compartment.start();
-        for value in compartment.as_str().split([';', '|']) {
-            let end = start + value.len();
-            if !value.trim().is_empty() {
-                let token = trimmed(s, start..end);
-                let mut row = member(value.trim(), token.clone(), token.start);
-                row.remove = None;
-                g.fields.push(row);
+
+    fn reference_note(&mut self, s: &str, class: Range<usize>, member: Option<Range<usize>>) {
+        self.references.push(class);
+        if let Some(token) = member {
+            for field in self
+                .fields
+                .iter_mut()
+                .filter(|m| m.name == s[token.clone()])
+            {
+                field.references.push(token.clone());
             }
-            start = end + 1;
         }
     }
+}
+
+fn content(raw: &str) -> &str {
+    let mut quoted = false;
+    for (at, ch) in raw.char_indices() {
+        if ch == '"' {
+            quoted = !quoted;
+        } else if ch == '\'' && !quoted && raw[..at].ends_with(char::is_whitespace) {
+            return raw[..at].trim_end();
+        }
+    }
+    raw
+}
+
+fn skip(text: &str, until: &mut Option<&'static str>) -> bool {
+    if let Some(end) = *until {
+        if text.ends_with(end) {
+            *until = None;
+        }
+        return true;
+    }
+    if text.starts_with("/'") {
+        if !text.ends_with("'/") {
+            *until = Some("'/");
+        }
+        return true;
+    }
+    if text.starts_with("note ") {
+        if text.ends_with('{') {
+            *until = Some("}");
+        } else if !text.replace("::", "").contains(':') && !text.contains('"') {
+            *until = Some("end note");
+        }
+        return true;
+    }
+    text.is_empty() || text.starts_with(['\'', '@', '!'])
 }
