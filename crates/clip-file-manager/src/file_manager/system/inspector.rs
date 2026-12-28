@@ -462,6 +462,14 @@ impl Inspector {
     ) {
         if scroll_info {
             self.observation_info(ui, palette);
+            // A search can leave every match below the graph. Only move on
+            // a new query or tab so live refreshes respect manual scrolling.
+            if self.view.reveal_matches {
+                ui.scroll_to_cursor_animation(
+                    Some(egui::Align::Min),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
         }
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         if let Some(error) = &self.error {
@@ -1352,6 +1360,21 @@ mod tests {
             "The selected reading should still have a plot at minimum height"
         );
         assert!(h.get_by_label("Compare from now").rect().bottom() <= stop.top());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        h.step();
+        h.event(egui::Event::Text("absent".into()));
+        h.run();
+        let empty = h.get_by_label("No matches in this view.").rect();
+        assert!(
+            empty.top() > tab.bottom() && empty.bottom() <= 356.,
+            "{empty:?}"
+        );
+        h.state_mut().0.view.query = "runnable".into();
+        h.run();
+        assert!(h.get_by_label("+3").rect().bottom() <= 356.);
+        h.key_press(egui::Key::Escape);
+        h.run();
+        assert_eq!(h.get_by_label("Stop tracking").rect(), stop);
         h.hover_at(egui::pos2(305., 328.));
         h.event(clip_ui::test_support::scroll(egui::vec2(0., -600.)));
         h.run();

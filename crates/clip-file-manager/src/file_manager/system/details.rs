@@ -30,6 +30,7 @@ pub(super) struct View {
     pub(super) query: String,
     pub comparison: Comparison,
     needle: String,
+    pub reveal_matches: bool,
     sources: bool,
 }
 
@@ -68,6 +69,7 @@ impl View {
             .iter()
             .filter(|f| f.section() != Section::Missing)
             .count();
+        let previous_scope = self.scope;
         let compact = ui.available_width() < 825.;
         let tracking = ui
             .horizontal_wrapped(|ui| {
@@ -105,6 +107,7 @@ impl View {
             .inner;
         let next = self.query.trim().to_lowercase();
         let changed = self.needle != next;
+        self.reveal_matches = (changed || self.scope != previous_scope) && !next.is_empty();
         self.needle = next;
         changed || tracking
     }
