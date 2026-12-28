@@ -2,6 +2,10 @@
 //! and persistent manual layout override.
 #[allow(dead_code)]
 mod boards;
+#[allow(dead_code)]
+mod formats;
+#[allow(dead_code)]
+mod keymap;
 mod layouts;
 
 use crate::tools::settings::{STORAGE, Writer};
