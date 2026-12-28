@@ -28,7 +28,13 @@ The current implementation lives in `crates/clip-system/src/system`. Files owns 
 | [`devices`](https://man7.org/linux/man-pages/man5/proc_devices.5.html), [`filesystems`](https://man7.org/linux/man-pages/man5/proc_filesystems.5.html) | Device majors are grouped by character or block registration. Filesystem support is independent of active mounts. |
 | [`modules`](https://github.com/torvalds/linux/blob/master/kernel/module/procfs.c) | Use only name, reported size, reference count, named users and state. Discard address fields. Validate names before linking to `/sys/module`. |
 
+A metadata-only entry can be the starting point of a link. For example, `cmdline` points to `uptime` and `version`. The helper verifies the entry against its captured identity, then looks up only catalogued destinations on the same mount. The original file stays closed for content access. Following a link rechecks its identity before requesting the destination.
+
 The decoder rejects small reports reaching 16 KiB. For `stat`, `cpuinfo`, `diskstats`, `partitions` and `modules`, it accepts complete records within 64 KiB and reports truncation at the limit. Other entries, including arbitrary sysctls, receive no new read access. The separate bounded process and hardware collectors retain their existing policies.
+
+### Earlier device observations
+
+If collection fails, Files can keep the previous topology for the same object lifetime. A device without a more specific view can show up to four earlier properties. These must belong to the selected object and generation. Each has its own observation time. The overview links them back to Fields and keeps them out of live indicators. Directory inventories and the CPU, NUMA, sensor and storage diagrams keep their own handling of incomplete data.
 
 ### Checking the inspector
 

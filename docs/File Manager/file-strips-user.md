@@ -195,15 +195,17 @@ Click the **eye** or the preview strip to inspect an object. Hover over shortene
 - **Which drivers are loaded?** In `/proc/modules`, order modules by size, references or name. **Users** lists other modules that use the selected one. A reference count can include other users. Follow the module name to inspect the corresponding `/sys/module` entry when available.
 - **Is traffic flowing?** Inspect an interface under `/sys/class/net`. Compare its configured state, carrier and addresses with the most recent receive and send rates. A connected link alone says little about whether a remote service is reachable.
 
+**Metadata only** means Files left the contents unread. From `/proc/cmdline`, choose **System uptime** for the estimated boot time or **Running kernel** for the build. From `/proc/swaps` or `/proc/vmstat`, choose **Memory and swap** to check available RAM and free swap. From a process’s `status` entry, follow **Inspect** to the numbered process folder for CPU use, memory and thread count.
+
 Follow **Memory pressure** from the memory report to check for stalls. Follow **I/O pressure** from disk activity to see if tasks are waiting. These links appear when the related reports are available in the same procfs mount. **Back in inspector** restores the previous report.
 
-Select a linked reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
+Select a linked reading or use **Ctrl+F** to filter by field, value or path. **Fields** shows the table, **Related** shows links, and **Sources** reveals raw readings, source paths and observation times. **Gaps** includes unavailable fields and older values kept after a failed refresh. An **Earlier snapshot** shows the last recorded device readings with their times. Select a reading to check the source and the reason it could not be updated. A gap does not mean zero. **Esc** clears the filter before it closes the inspector.
 
-Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
+A chart starts with a single point marked **First reading**. Choose **Track** when numerical readings are available. Pick one, such as available memory or temperature, to graph its last 60 readings while the inspector updates. Hover over a point to see its value and time. The scale follows the lowest and highest readings. Breaks mark pauses and unavailable samples.
 
 Use **Pause** to hold the current view and **Refresh** to take another reading. **Changes** compares displayed values for fields observed successfully at both times. **Difference** shows the signed change for comparable readings. A change from 45% to 50% is +5 percentage points (pp). Choose **Compare from now** to start a new comparison without clearing the graph. Both last only in the inspector.
 
-Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings. **Metadata only** means that the payload was left unread.
+Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings.
 
 On a virtual console screen, **Capture console snapshot** requests the currently visible screen once. It can contain private text. Use **Clear snapshot** to dismiss it. The inspector highlights the cursor when it knows the grid and captured that cell. The snapshot never refreshes automatically.
 
