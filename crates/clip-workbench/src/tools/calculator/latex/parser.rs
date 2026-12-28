@@ -4,7 +4,7 @@ use super::super::expression::{Expr, is_variable};
 use super::lexer::Token;
 use super::lexer::TokenKind;
 use super::symbols::{
-    MathFn, constant_atom, greek_variable, is_function_power_eligible,
+    MathFn, constant_atom, greek_variable, inverse_function_hint, is_function_power_eligible,
     is_trig_or_log_inverse_ambiguous, math_function,
 };
 use super::{Diagnostic, DiagnosticKind};
@@ -233,12 +233,12 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut acc = self.parse_multiplicative()?;
         while let Some(tok) = self.peek() {
             let op_span = tok.span.clone();
-            let op = match &tok.kind {
-                TokenKind::Command(c) if c == "cup" => "union",
-                TokenKind::Command(c) if c == "cap" => "intersect",
-                TokenKind::Command(c) if c == "setminus" => "set_diff",
-                TokenKind::Command(c) if c == "oplus" => "direct_sum",
-                TokenKind::Command(c) if c == "otimes" => "tensor_product",
+            let (cmd, op) = match &tok.kind {
+                TokenKind::Command(c) if c == "cup" => ("cup", "union"),
+                TokenKind::Command(c) if c == "cap" => ("cap", "intersect"),
+                TokenKind::Command(c) if c == "setminus" => ("setminus", "set_diff"),
+                TokenKind::Command(c) if c == "oplus" => ("oplus", "direct_sum"),
+                TokenKind::Command(c) if c == "otimes" => ("otimes", "tensor_product"),
                 _ => break,
             };
             self.next();
@@ -246,7 +246,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.diag(
                     DiagnosticKind::Incomplete,
                     op_span,
-                    format!("Expected right-hand operand after '\\{}'", op),
+                    format!("Expected right-hand operand after '\\{cmd}'"),
                     None,
                 );
                 return Some(acc);
@@ -826,11 +826,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     return Some(var);
                 }
-                // Known math function written without backslash and followed by '('
+                // Known math function written without backslash and followed by grouped args
                 if math_function(&ident).is_some()
-                    && self
-                        .peek()
-                        .is_some_and(|t| matches!(t.kind, TokenKind::LParen | TokenKind::LBracket))
+                    && self.peek().is_some_and(|t| {
+                        matches!(t.kind, TokenKind::LParen | TokenKind::LBracket)
+                            || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
+                    })
                 {
                     return self.parse_named_function_call(&ident, span);
                 }
@@ -1460,54 +1461,75 @@ impl<'a, 'b> Parser<'a, 'b> {
             return None;
         };
 
-        // Optional _base for \log_b
+        // Optional _base for \log_b and ^power in either order (\log_2^2 or \log^2_2)
         let mut log_base = None;
-        if name == "log" && self.peek().is_some_and(|t| t.kind == TokenKind::Underscore) {
-            self.next();
-            log_base = self.parse_script_expr("Expected logarithm base after '\\log_'");
-        }
-
-        // Optional ^power (detect \sin^{-1} ambiguity!)
         let mut post_power: Option<Expr> = None;
         let mut inverse_ambig = false;
-        if self.peek().is_some_and(|t| t.kind == TokenKind::Caret) {
-            self.next();
-            if let Some(exp) = self.parse_script_expr("Expected exponent after function '^'") {
-                let exp_end = self
-                    .tokens
-                    .get(self.pos.saturating_sub(1))
-                    .map_or(fn_span.end, |t| t.span.end);
-                if is_minus_one(&exp) && is_trig_or_log_inverse_ambiguous(name) {
-                    inverse_ambig = true;
-                    let alt = if matches!(name, "sin" | "cos" | "tan" | "sinh" | "cosh" | "tanh") {
-                        format!("Use \\arc{name}(x) or (\\{name}(x))^{{-1}}")
-                    } else {
-                        format!("Write (\\{name}(x))^{{-1}}")
-                    };
-                    self.diag(
-                        DiagnosticKind::Ambiguous,
-                        fn_span.start..exp_end,
-                        format!("Ambiguous inverse/reciprocal notation '\\{name}^{{-1}}'"),
-                        Some(alt),
-                    );
-                } else if is_function_power_eligible(name) {
-                    post_power = Some(exp);
-                } else {
-                    self.diag(
-                        DiagnosticKind::Unsupported,
-                        fn_span.start..exp_end,
-                        format!("Exponent on '\\{name}' is ambiguous"),
-                        Some("Wrap the function call in parentheses before applying '^'".into()),
-                    );
-                }
+        loop {
+            if name == "log"
+                && log_base.is_none()
+                && self.peek().is_some_and(|t| t.kind == TokenKind::Underscore)
+            {
+                self.next();
+                log_base = self.parse_script_expr("Expected logarithm base after '\\log_'");
+                continue;
             }
+            if post_power.is_none()
+                && !inverse_ambig
+                && self.peek().is_some_and(|t| t.kind == TokenKind::Caret)
+            {
+                self.next();
+                if let Some(exp) = self.parse_script_expr("Expected exponent after function '^'") {
+                    let exp_end = self
+                        .tokens
+                        .get(self.pos.saturating_sub(1))
+                        .map_or(fn_span.end, |t| t.span.end);
+                    if is_minus_one(&exp) && is_trig_or_log_inverse_ambiguous(name) {
+                        inverse_ambig = true;
+                        let alt = if let Some(inv_fn) = inverse_function_hint(name) {
+                            format!("Use {inv_fn}(x) or (\\{name}(x))^{{-1}}")
+                        } else {
+                            format!("Write (\\{name}(x))^{{-1}}")
+                        };
+                        self.diag(
+                            DiagnosticKind::Ambiguous,
+                            fn_span.start..exp_end,
+                            format!("Ambiguous inverse/reciprocal notation '\\{name}^{{-1}}'"),
+                            Some(alt),
+                        );
+                    } else if is_function_power_eligible(name) {
+                        post_power = Some(exp);
+                    } else {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            fn_span.start..exp_end,
+                            format!("Exponent on '\\{name}' is ambiguous"),
+                            Some(
+                                "Wrap the function call in parentheses before applying '^'".into(),
+                            ),
+                        );
+                    }
+                }
+                continue;
+            }
+            break;
         }
 
         let mut args = if self.peek().is_some_and(|t| {
             matches!(t.kind, TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace)
                 || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
         }) {
-            self.parse_parenthesized_args()?
+            let parsed = self.parse_parenthesized_args()?;
+            if parsed.is_empty() {
+                self.diag(
+                    DiagnosticKind::Incomplete,
+                    fn_span,
+                    format!("Expected at least one argument for '\\{name}'"),
+                    None,
+                );
+                return None;
+            }
+            parsed
         } else {
             let arg = self.parse_bare_function_arg(name, fn_span.start)?;
             vec![arg]
@@ -1770,7 +1792,15 @@ impl<'a, 'b> Parser<'a, 'b> {
             if at_eof && let Some(var_name) = var_name {
                 let items =
                     self.parse_finite_set_elements(&sub_tokens[in_idx + 1..], sub_span.clone())?;
-                let body = self.parse_big_op_body()?;
+                let Some(body) = self.parse_big_op_body() else {
+                    self.diag(
+                        DiagnosticKind::Incomplete,
+                        op_span,
+                        "Expected expression body after bounds",
+                        None,
+                    );
+                    return None;
+                };
                 let mut budget = MAX_NODES.saturating_sub(*self.nodes);
                 let mut mapped = Vec::with_capacity(items.len());
                 for val in items {
@@ -1858,7 +1888,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         tokens: &'a [Token],
         span: Range<usize>,
     ) -> Option<Vec<Expr>> {
-        let expr = self.with_sub(tokens, |p| p.parse_equation())?;
+        let (expr, at_eof) = self.with_sub(tokens, |p| (p.parse_equation(), p.at_eof()))?;
         let Some(expr) = expr else {
             self.diag(
                 DiagnosticKind::Incomplete,
@@ -1868,6 +1898,15 @@ impl<'a, 'b> Parser<'a, 'b> {
             );
             return None;
         };
+        if !at_eof {
+            self.diag(
+                DiagnosticKind::Incomplete,
+                span,
+                "Unexpected trailing tokens after set literal in '\\in'",
+                None,
+            );
+            return None;
+        }
         if !matches!(expr.0.as_str(), "set" | "list") || expr.1.is_empty() {
             self.diag(
                 DiagnosticKind::Unsupported,

@@ -91,7 +91,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 25 — Fix bare-pipe `|...|` implicit multiplication and nested-bar detection**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Include `TokenKind::Pipe` in `starts_implicit_factor` (`2|\alpha|`, `|\alpha||\beta|`) and fix nested bare `|` ambiguity detection (`||x| - 1|` vs adjacent `|a||b|`).
 
-- [ ] **Task 26 — Fix function/operator parser hints, empty args, `\log^2_2`, and membership diagnostics**
+- [x] **Task 26 — Fix function/operator parser hints, empty args, `\log^2_2`, and membership diagnostics**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs) and [crates/clip-workbench/src/tools/calculator/latex/symbols.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/symbols.rs): Align inverse hyperbolic hints (`\arcsinh`/`\arccosh`/`\arctanh`) with supported functions, diagnose empty `\sin()`, allow `\log^2_2(x)` script order, recognize unslashed `sin\left(x\right)`, use LaTeX names (`\cup`, `\oplus`) in `parse_set_op` errors, emit a missing-body diagnostic in `\sum_{i\in\{1,2\}}`, and check `p.at_eof()` in `parse_finite_set_elements`.
 
 - [ ] **Task 27 — Guard `\\` row breaks in `highlight.rs`**

@@ -477,3 +477,42 @@ fn bare_pipe_implicit_multiplication_and_nested_bar_detection() {
     assert_diag(r"||x| - 1|", DiagnosticKind::Ambiguous);
     assert_diag(r"|1 + |x||", DiagnosticKind::Ambiguous);
 }
+
+#[test]
+fn function_hints_empty_args_log_scripts_and_membership_diagnostics() {
+    let sinh_diags = compile(r"\sinh^{-1}(x)", &Scope::default()).err().unwrap();
+    let hint = sinh_diags[0].hint.as_deref().unwrap_or("");
+    assert!(
+        !hint.contains(r"\arcsinh") && hint.contains(r"(\sinh(x))^{-1}"),
+        "unexpected inverse hint: {hint}"
+    );
+
+    assert_diag(r"\sin()", DiagnosticKind::Incomplete);
+    assert_diag(r"\sin\left(\right)", DiagnosticKind::Incomplete);
+
+    assert_eq!(compile_ok(r"\log^2_2(8)").source(), "(log(8,2)^2)");
+    assert!((eval_num(r"\log^2_2(8)") - 9.0).abs() < 1e-12);
+    assert_eq!(compile_ok(r"sin\left(x\right)").source(), "sin(x)");
+
+    let cup_diags = compile(r"\{1\} \cup", &Scope::default()).err().unwrap();
+    assert!(
+        cup_diags.iter().any(|d| d.message.contains(r"\cup")),
+        "{cup_diags:?}"
+    );
+
+    let sum_diags = compile(r"\sum_{i \in \{1, 2\}}", &Scope::default())
+        .err()
+        .unwrap();
+    assert!(
+        sum_diags
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Incomplete && d.message.contains("body")),
+        "{sum_diags:?}"
+    );
+
+    assert_diag(
+        r"\sum_{i \in \{1, 2\}, \{3\}} i",
+        DiagnosticKind::Incomplete,
+    );
+    assert_diag(r"\sum_{i \in \{1, 2\} + 3} i", DiagnosticKind::Unsupported);
+}

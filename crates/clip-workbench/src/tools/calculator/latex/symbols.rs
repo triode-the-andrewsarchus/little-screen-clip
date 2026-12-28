@@ -122,6 +122,15 @@ pub(super) fn math_function(name: &str) -> Option<MathFn> {
     }
 }
 
+pub(super) fn inverse_function_hint(name: &str) -> Option<&'static str> {
+    match name {
+        "sin" => Some("\\arcsin"),
+        "cos" => Some("\\arccos"),
+        "tan" => Some("\\arctan"),
+        _ => None,
+    }
+}
+
 pub(super) fn is_trig_or_log_inverse_ambiguous(name: &str) -> bool {
     matches!(
         name,
