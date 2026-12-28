@@ -38,6 +38,9 @@ enum Loaded {
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
+    Canvas(Box<super::canvas::Viewer>),
+    Base(Box<super::bases::Viewer>),
+    Cartridge(Box<super::cartridge::Viewer>),
     Database(super::database::Viewer),
     Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
@@ -46,7 +49,11 @@ enum Loaded {
     Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(Box<super::multisample::Viewer>),
-    Image(DecodedImageData, FileSource),
+    Image(
+        DecodedImageData,
+        FileSource,
+        Option<Box<super::character_card::Prepared>>,
+    ),
     Audio(Option<little_clip_core::audio::AudioMetadata>, FileSource),
     Text(Box<super::text_editor::TextSession>),
     Sheet(little_clip_core::presentation::spreadsheet::SpreadsheetData),
@@ -84,6 +91,10 @@ enum ViewerSession {
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
+    Canvas(Box<super::canvas::Viewer>),
+    Base(Box<super::bases::Viewer>),
+    Cartridge(Box<super::cartridge::Viewer>),
+    CharacterCard(Box<super::character_card::Viewer>),
     Database(super::database::Viewer),
     Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
@@ -511,6 +522,10 @@ impl Viewers {
                 Some(super::DocumentPosition::MailAttachment(index)),
             ) => state.select(index),
             (
+                Some(ViewerSession::Canvas(state)),
+                Some(super::DocumentPosition::CanvasNode(index)),
+            ) => state.select(index),
+            (
                 Some(ViewerSession::Calendar(state)),
                 Some(super::DocumentPosition::CalendarEvent(index)),
             ) => state.select(index),
@@ -630,6 +645,9 @@ impl Viewers {
             ViewerSession::Shared(Studio::Image(state)) if self.gallery.is_some() => {
                 state.keep_source_on_save_as();
             }
+            ViewerSession::CharacterCard(state) if self.gallery.is_some() => {
+                state.keep_source_on_save_as();
+            }
             ViewerSession::Shared(Studio::Audio(state)) => {
                 if let Some(directory) = export {
                     state.save_destination_dir = directory.to_string_lossy().into_owned();
@@ -685,6 +703,10 @@ impl Viewers {
             Some(
                 ViewerSession::Mail(_)
                 | ViewerSession::Calendar(_)
+                | ViewerSession::Canvas(_)
+                | ViewerSession::Base(_)
+                | ViewerSession::Cartridge(_)
+                | ViewerSession::CharacterCard(_)
                 | ViewerSession::Minecraft(_)
                 | ViewerSession::Toolpath(_)
                 | ViewerSession::Embroidery(_)
@@ -1419,6 +1441,20 @@ fn load(
     )
 }
 
+fn load_image(
+    path: &Path,
+    max_bytes: usize,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Loaded, String> {
+    let source = FileSource::capture(path)?;
+    let decoded = DecodedImageData::from_path_bounded(path, max_bytes)?;
+    if FileSource::capture(path)? != source {
+        return Err("Source changed while opening; open it again.".into());
+    }
+    let card = super::character_card::Prepared::detect(&decoded, cancelled).map(Box::new);
+    Ok(Loaded::Image(decoded, source, card))
+}
+
 fn load_scoped(
     path: &Path,
     config: &AppConfig,
@@ -1517,6 +1553,15 @@ fn load_scoped(
         Kind::Document(Format::Calendar) => {
             super::calendar::Viewer::load(path, cancelled).map(Loaded::Calendar)
         }
+        Kind::Document(Format::JsonCanvas) => super::canvas::Viewer::load(path, cancelled, scope)
+            .map(Box::new)
+            .map(Loaded::Canvas),
+        Kind::Document(Format::ObsidianBase) => super::bases::Viewer::load(path, cancelled, scope)
+            .map(Box::new)
+            .map(Loaded::Base),
+        Kind::Document(Format::Cartridge) => super::cartridge::Viewer::load(path, cancelled, scope)
+            .map(Box::new)
+            .map(Loaded::Cartridge),
         Kind::Document(Format::Mail) => {
             super::mail::Viewer::load(path, cancelled).map(Loaded::Mail)
         }
@@ -1529,14 +1574,7 @@ fn load_scoped(
         Kind::Document(Format::Font) => {
             super::font_strip::viewer::Viewer::load(path, cancelled).map(Loaded::Font)
         }
-        Kind::Image { max_bytes } => {
-            let source = FileSource::capture(path)?;
-            let decoded = DecodedImageData::from_path_bounded(path, max_bytes)?;
-            if FileSource::capture(path)? != source {
-                return Err("Source changed while opening; open it again.".into());
-            }
-            Ok(Loaded::Image(decoded, source))
-        }
+        Kind::Image { max_bytes } => load_image(path, max_bytes, cancelled),
         Kind::Audio => {
             let source = FileSource::capture(path)?;
             let metadata = little_clip_core::audio::read_audio_metadata(path);
@@ -1678,20 +1716,27 @@ fn session(
         }
         Loaded::Database(viewer) => ViewerSession::Database(viewer),
         Loaded::Calendar(viewer) => ViewerSession::Calendar(viewer),
+        Loaded::Canvas(viewer) => ViewerSession::Canvas(viewer),
+        Loaded::Base(viewer) => ViewerSession::Base(viewer),
+        Loaded::Cartridge(viewer) => ViewerSession::Cartridge(viewer),
         Loaded::Mail(viewer) => ViewerSession::Mail(viewer),
         Loaded::Font(viewer) => ViewerSession::Font(viewer),
         Loaded::System(document) => {
             ViewerSession::System(super::system::Inspector::new(*document).into())
         }
-        Loaded::Image(data, source) => ViewerSession::Shared(Studio::Image(Box::new(
-            ImagePreviewState::from_decoded(
-                data,
-                Some(path.clone()),
-                super::display_path(&path),
-                config,
-            )
-            .with_file_source(source),
-        ))),
+        Loaded::Image(data, source, card) => {
+            let title = super::display_path(&path);
+            let image = Box::new(
+                ImagePreviewState::from_decoded(data, Some(path), title, config)
+                    .with_file_source(source),
+            );
+            match card {
+                Some(card) => ViewerSession::CharacterCard(Box::new(
+                    super::character_card::Viewer::new(*card, image),
+                )),
+                None => ViewerSession::Shared(Studio::Image(image)),
+            }
+        }
         Loaded::Video(prepared) => ViewerSession::Video(Box::new(video::Video::new(
             path,
             prepared,
@@ -1768,6 +1813,14 @@ fn render(
         ViewerSession::Minecraft(state) => state.ui(ui, palette),
         ViewerSession::Database(state) => state.ui(ui, close, palette),
         ViewerSession::Calendar(state) => state.ui(ui, close, palette),
+        ViewerSession::Canvas(state) => state.ui(ui, close, palette),
+        ViewerSession::Base(state) => state.ui(ui, close, palette),
+        ViewerSession::Cartridge(state) => state.ui(ui, close, palette),
+        ViewerSession::CharacterCard(state) => {
+            if let Some(image) = state.ui(ui, close, palette) {
+                *viewer = ViewerSession::Shared(Studio::Image(image));
+            }
+        }
         ViewerSession::Mail(state) => state.ui(ui, close, palette),
         ViewerSession::Font(state) => state.ui(ui, close, palette),
         ViewerSession::System(state) => state.ui(ui, close, palette),
@@ -2752,7 +2805,7 @@ internal events logged
             )
             .unwrap();
             assert_eq!((thumbnail.width, thumbnail.height), (16, 8));
-            let Loaded::Image(data, _) = load(
+            let Loaded::Image(data, _, None) = load(
                 &path,
                 &AppConfig::default(),
                 &std::sync::atomic::AtomicBool::new(false),
@@ -2780,7 +2833,7 @@ internal events logged
             .save(&path)
             .unwrap();
         let original = std::fs::read(&path).unwrap();
-        let Loaded::Image(data, source) = load(
+        let Loaded::Image(data, source, None) = load(
             &path,
             &AppConfig::default(),
             &std::sync::atomic::AtomicBool::new(false),
@@ -2824,7 +2877,7 @@ internal events logged
             &std::sync::atomic::AtomicBool::new(false),
         )
         .unwrap();
-        let Loaded::Image(_, source) = loaded else {
+        let Loaded::Image(_, source, None) = loaded else {
             panic!("expected Picture Studio");
         };
         assert_eq!(source.path(), path);

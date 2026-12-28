@@ -1,4 +1,5 @@
 """Small owned inputs for Files. No samples are taken from the user's desktop."""
+import base64
 import json
 import math
 from pathlib import Path
@@ -135,6 +136,9 @@ def samples(root):
 
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
+    shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
+    reading_room(sample)
+    cartridge_examples(sample)
     for key, (name, source) in TEXT.items():
         sample(key, name).write_text(source)
     for key, name, build in [
@@ -239,6 +243,13 @@ def screen_inputs(root, paths, keys):
     # the synthetic observation named by the screen, never a host kernel path.
     viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
                'system-memory': paths['system'], 'system-sensors': paths['system']}
+    viewers['embedded-base'] = paths['base'].with_name('Index.md')
+    catalog = json.loads((ROOT / 'crates/clip-file-formats/src/license/catalog.json').read_text())
+    template = next(entry['text'] for entry in catalog if entry['id'] == 'MIT')
+    edited = paths['license'].with_name('COPYING.txt')
+    edited.write_text(template.replace('[year] [fullname]', '2026 Example Observatory')
+                      .replace('without restriction', 'for educational use only'))
+    viewers['edited-license'] = edited
     result = {}
     for key in keys:
         _, host, name = key.split('-', 2)
@@ -251,3 +262,175 @@ def screen_inputs(root, paths, keys):
         else:
             raise ValueError(f'Unknown screen {key}')
     return result
+def night_sky():
+    """An original observatory illustration for the sample card and labels."""
+    from PIL import Image, ImageDraw
+    picture = Image.new('RGB', (360, 500))
+    pen = ImageDraw.Draw(picture)
+    for y in range(500):
+        pen.line((0, y, 360, y), fill=(17 + y // 6, 22 + y // 4, 61 + y // 4))
+    for i in range(115):
+        x, y = (17 + i * 109) % 360, (23 + i * i * 47) % 310
+        r = 2 if i % 11 else 4
+        pen.ellipse((x-r, y-r, x+r, y+r), fill='#fff2cd')
+    pen.ellipse((74, 72, 282, 280), fill='#ffc990')
+    pen.ellipse((115, 48, 301, 233), fill='#272d56')
+    pen.polygon([(0, 368), (85, 251), (196, 337), (282, 263), (360, 330),
+                 (360, 500), (0, 500)], fill='#2e466e')
+    pen.polygon([(0, 420), (130, 322), (220, 380), (360, 301), (360, 500), (0, 500)], fill='#141e39')
+    pen.pieslice((114, 205, 246, 337), 180, 360, fill='#77e2e2')
+    pen.line((182, 246, 260, 168), width=19, fill='#162146')
+    pen.rectangle((106, 268, 254, 395), fill='#182547')
+    for x in range(122, 238, 23):
+        pen.rectangle((x, 277, x+9, 298), fill='#ffbf70')
+    pen.polygon([(0, 375), (220, 320), (360, 358), (360, 500), (0, 500)], fill='#0e152e')
+    return picture
+
+
+def reading_room(sample):
+    from PIL.PngImagePlugin import PngInfo
+    card = {
+        'name': 'Iona', 'creator': 'Night Shift', 'character_version': '1.2',
+        'description': 'The observatory keeper who maps drifting constellations.',
+        'personality': 'Curious, patient and precise.',
+        'scenario': 'A hilltop observatory just before a lunar eclipse.',
+        'first_mes': 'I found a star beyond the edge of our chart. Want to see?',
+        'alternate_greetings': ['Ready for the eclipse?', 'The sky is clear tonight.'],
+        'tags': ['Astronomy', 'Adventure', 'Stargazing'],
+        'mes_example': '{{user}}: Which star?\n{{char}}: The little amber one above the pines.',
+        'character_book': {'name': 'Field notes', 'entries': [
+            {'keys': ['Cairn'], 'content': 'The highest peak on the island.', 'enabled': True}]},
+    }
+    info = PngInfo()
+    data = json.dumps({'spec': 'chara_card_v3', 'spec_version': '3.0', 'data': card})
+    info.add_text('ccv3', base64.b64encode(data.encode()).decode('ascii'))
+    art = night_sky()
+    art.save(sample('character-card', 'Iona.png'), pnginfo=info)
+    board = sample('canvas', 'Observatory.canvas')
+    art.save(board.with_name('Lookout.png'))
+    board.write_text(json.dumps({'nodes': [
+        dict(id='a', type='group', label='Night shift', x=-72, y=-66, width=920, height=452, color='6'),
+        dict(id='b', type='text', text='Survey plan\n\nCheck the western ridge before the moon rises.',
+             x=-20, y=90, width=224, height=155, color='3'),
+        dict(id='c', type='file', file='Lookout.png', x=336, y=-16, width=168, height=230, color='5'),
+        dict(id='d', type='link', url='https://jsoncanvas.org/', x=317, y=272, width=213, height=64, color='4'),
+        dict(id='e', type='text', text='Field notes\n\nRecord the sky brightness and wind at midnight.',
+             x=620, y=86, width=188, height=160, color='#ee8461'),
+    ], 'edges': [
+        dict(id='ab', fromNode='b', toNode='c', fromSide='right', toSide='left', label='Location'),
+        dict(id='ac', fromNode='c', toNode='e', fromSide='right', toSide='left', label='Report'),
+        dict(id='ad', fromNode='c', toNode='d', fromSide='bottom', toSide='top', color='4'),
+    ]}, indent=2))
+    base = sample('base', 'Reading.base')
+    definition = '''filters:
+  and:
+    - 'file.hasTag("book")'
+    - 'file.ext == "md"'
+formulas:
+  progress: 'if(status == "Read", "Finished", "In progress")'
+  score: '(rating * 20).toFixed(0) + "%"'
+summaries:
+  Mean: 'values.mean().round(2)'
+properties:
+  file.name:
+    displayName: Book
+  formula.progress:
+    displayName: Progress
+  formula.score:
+    displayName: Score
+views:
+  - type: table
+    name: Reading list
+    order: [file.name, author, formula.progress, rating, formula.score]
+    sort:
+      - property: rating
+        direction: DESC
+    summaries:
+      rating: Mean
+  - type: cards
+    name: Shelf
+    order: [file.name, author, status, rating]
+'''
+    base.write_text(definition)
+    for name, author, status, rating in [('Star Atlas', 'N. Reyes', 'Reading', 4),
+                                         ('Blue Hours', 'E. Lin', 'Read', 5),
+                                         ('Field Notes', 'F. Lane', 'Read', 3),
+                                         ('Eclipse', 'J. Le', 'Reading', 5)]:
+        base.with_name(name + '.md').write_text(
+            f'---\ntags: [book]\nauthor: {author}\nstatus: {status}\nrating: {rating}\n---\n# {name}\n')
+    base.with_name('Index.md').write_text(
+        '# Observatory library\n\n![[Reading.base#Shelf]]\n\n## All books\n\n' +
+        '```base\n' + definition + '```\n')
+
+
+def ds_example(art):
+    """Store the label as a DS menu banner with a tiled 4-bit icon."""
+    cart = bytearray(131072)
+    cart[:18] = b'NIGHT SHIFT ASHE01'
+    offset = 0x2000
+    struct.pack_into('<I', cart, 0x68, offset)
+    banner = memoryview(cart)[offset:]
+    banner[0] = 1
+    icon = art.resize((32, 32)).quantize(colors=15)
+    palette = icon.getpalette()
+    for index in range(15):
+        r, g, b = palette[index * 3:index * 3 + 3]
+        color = (r >> 3) | (g >> 3) << 5 | (b >> 3) << 10
+        struct.pack_into('<H', banner, 0x222 + 2 * index, color)
+    for y in range(32):
+        for x in range(0, 32, 2):
+            tile = y // 8 * 4 + x // 8
+            pos = 0x20 + tile * 32 + y % 8 * 4 + x % 8 // 2
+            banner[pos] = (icon.getpixel((x, y)) + 1) | (icon.getpixel((x + 1, y)) + 1) << 4
+    title = 'Night Shift'.encode('utf-16le')
+    banner[0x340:0x340 + len(title)] = title
+    crc = 0xffff
+    for byte in cart[:0x15e]:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xa001 if crc & 1 else 0)
+    struct.pack_into('<H', cart, 0x15e, crc)
+    return cart
+
+
+def cartridge_examples(sample):
+    """Small synthetic headers and empty storage. No game code or console graphics."""
+    art = night_sky().crop((0, 0, 360, 360))
+    def put(ext, data, label=False):
+        path = sample('cart-' + ext, 'Night Shift.' + ext)
+        path.write_bytes(data)
+        if label:
+            art.save(path.with_suffix('.png'))
+
+    put('nes', b'NES\x1a' + bytes([1, 1, 3, 0]) + bytes(8 + 16384 + 8192), True)
+    cart = bytearray(65536)
+    cart[:4] = bytes.fromhex('80 37 12 40')
+    cart[32:43] = b'NIGHT SHIFT'
+    cart[59:63] = b'NSHE'
+    put('z64', cart, True)
+    put('nds', ds_example(art))
+    cart = bytearray(32768)
+    cart[0xa0:0xb2] = b'NIGHT SHIFT ASHE01'
+    cart[0xb2] = 0x96
+    cart[0xbd] = (-sum(cart[0xa0:0xbd]) - 25) & 255
+    put('gba', cart, True)
+    for ext, flag in [('gb', 0), ('gbc', 0xc0)]:
+        cart = bytearray(32768)
+        cart[0x134:0x13f] = b'NIGHT SHIFT'
+        cart[0x143], cart[0x147], cart[0x149], cart[0x14a] = flag, 0x13, 3, 1
+        cart[0x14d] = (-sum(cart[0x134:0x14d])-25) & 255
+        put(ext, cart, flag != 0)
+    cart = bytearray(65536)
+    cart[0xffc0:0xffcb] = b'NIGHT SHIFT'
+    cart[0xffd5], cart[0xffd7] = 0x31, 6
+    cart[0xffdc:0xffe0] = bytes.fromhex('55 55 aa aa')
+    put('sfc', cart, True)
+    cart = bytearray(32768)
+    cart[0x100:0x104] = b'SEGA'
+    cart[0x150:0x15b] = b'NIGHT SHIFT'
+    put('gen', cart, True)
+    cart = bytearray(8192)
+    cart[0x1ff0:0x1ff8] = b'TMR SEGA'
+    for ext, flag in [('gg', 0x6a), ('sms', 0x3a)]:
+        cart[0x1fff] = flag
+        put(ext, cart)

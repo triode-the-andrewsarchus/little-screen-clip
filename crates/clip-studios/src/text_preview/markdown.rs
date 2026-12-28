@@ -6,7 +6,11 @@ pub use excerpt::{MarkdownExcerptData, MarkdownExcerptView};
 mod images;
 pub(crate) use images::ImageCache;
 pub use images::MarkdownAssetScope;
+#[cfg(feature = "obsidian-bases")]
+mod bases;
 mod math;
+#[cfg(feature = "obsidian-bases")]
+pub use bases::BasePreview;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PreviewKey {
@@ -1212,6 +1216,19 @@ fn render_code_or_diagram_block(
     compact_spacing: bool,
     mut media: DocMedia<'_>,
 ) {
+    #[cfg(feature = "obsidian-bases")]
+    if language.eq_ignore_ascii_case("base")
+        && let Some(images) = media.images.as_deref_mut()
+    {
+        images.show_base(ui, path, text, false);
+        egui::CollapsingHeader::new("Base source")
+            .id_salt(("base-source", path))
+            .show(ui, |ui| {
+                render_styled_code_block(ui, text, "yaml", palette, path)
+            });
+        ui.add_space(8.);
+        return;
+    }
     if let Some(format) = little_clip_core::diagram::Format::from_language(language)
         && let Some(previews) = media.previews.as_deref_mut()
     {
@@ -1295,6 +1312,14 @@ fn render_block(
             render_heading(ui, *level, spans, palette, path, ctx, media);
         }
         MarkdownBlock::Paragraph { spans } => {
+            #[cfg(feature = "obsidian-bases")]
+            if let Some(reference) = bases::reference(spans)
+                && let Some(images) = media.images.as_deref_mut()
+            {
+                images.show_base(ui, path, reference, true);
+                ui.add_space(8.);
+                return;
+            }
             if let Some(imgs) = extract_pure_images(spans) {
                 render_image_row(ui, &imgs, palette, path, ctx, media);
             } else {

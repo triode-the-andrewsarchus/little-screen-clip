@@ -81,6 +81,11 @@ class UserGuideTests(unittest.TestCase):
         self.assertEqual(len(list(paths['screen-files-globe'].glob('*.jpg'))), 24)
         self.assertEqual(len(list(paths['screen-files-rack'].glob('*.wav'))), 36)
         self.assertEqual(paths['screen-tool-quick-palette'], fixtures['audio'])
+        self.assertIn('values.mean()', paths['screen-viewer-base'].read_text())
+        self.assertIn('![[Reading.base#Shelf]]', paths['screen-viewer-embedded-base'].read_text())
+        edited = paths['screen-viewer-edited-license']
+        self.assertNotEqual(edited, paths['screen-viewer-license'])
+        self.assertIn('for educational use only', edited.read_text())
         for key, path in paths.items():
             with self.subTest(screen=key):
                 self.assertTrue(path.is_relative_to(root))

@@ -8,6 +8,30 @@ Use **Find** on the desktop to jump to a crossing number in the sample schedule.
 
 ![Text editor in Files](screen:viewer-text)
 
+## Licenses
+
+Open a matching LICENSE or COPYING file, including Markdown versions, or a plain text license. The **License** tab groups the [Choose a License](https://choosealicense.com/licenses/) summary into permissions, conditions and limitations. Read the saved terms below the columns, or use **Preview** and **Edit text** as usual.
+
+Files compares the saved document with local copies of the templates. If a heading, copyright notice, formatting or wording differs, **Changes from template** shows what changed. Use **Previous** and **Next** to move between changes. On narrow screens the saved passage appears below the reference.
+
+![License summary in Files](screen:viewer-license)
+
+In this example, the saved text adds a restriction on use. **Closest template** reports how many three-word phrases overlap. The rule columns describe the reference template only. Check the highlighted words and **Full saved license** before relying on the terms. Weak or ambiguous matches and short identifiers keep the usual text preview.
+
+![Comparing a modified license with the template](screen:viewer-edited-license)
+
+## JSON Canvas
+
+Drag to pan, scroll over a node to zoom and double-click it to focus. Select **All nodes** to search the board again. Click a connection in the inspector to jump to the other end. **Fit** restores the whole board.
+
+The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, groups and file references in board order. The layout opens first. The preview count shows how many supported attachments have loaded. The viewer prioritizes the selected node and visible tiles. GIFs and videos show a still frame.
+
+Zoom in to see filenames above larger images. Pause briefly for sharper detail. When memory allows, Files keeps recently viewed images ready for a return visit. Toggle **Inspector** to give the board more room.
+
+Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Remote URLs, files outside that scope and attachments over the preview budget stay as references.
+
+![JSON Canvas in Files](screen:viewer-canvas)
+
 ## Markdown
 
 Open **Preview** and choose **Rendered**. In the harbor guide, expand **YAML metadata** to see the title and tags. Switch from **Outbound** to **Return** to see where to board. Click **departures** in the opening paragraph to jump to the timetable. Use **Back to document** or **Alt+Left** to return to your reading position.

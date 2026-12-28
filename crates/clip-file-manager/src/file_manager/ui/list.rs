@@ -38,6 +38,7 @@ impl<'a> ListPreviews<'a> {
     ) -> egui::Response {
         if entry.system.is_some()
             || entry.has_content_strip()
+            || (rect.height() > ROW_HEIGHT && self.files.license(entry).is_some())
             || self.files.is_binary(entry)
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()

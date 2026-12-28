@@ -58,6 +58,9 @@ pub(in crate::file_manager) enum Source {
     Notebook(PathBuf),
     Book(PathBuf),
     Calendar(PathBuf),
+    Canvas(PathBuf),
+    Base(PathBuf),
+    Cartridge(PathBuf),
     Database(PathBuf),
     Spreadsheet(PathBuf, u64),
     Geography(PathBuf),
@@ -178,6 +181,9 @@ impl Source {
             Format::Book => Source::Book(path),
             Format::Mail => Source::Mail(path),
             Format::Calendar => Source::Calendar(path),
+            Format::JsonCanvas => Source::Canvas(path),
+            Format::ObsidianBase => Source::Base(path),
+            Format::Cartridge => Source::Cartridge(path),
             Format::Database => Source::Database(path),
             Format::Spreadsheet => Source::Spreadsheet(path, revision),
             Format::Geography => Source::Geography(path),
@@ -225,6 +231,9 @@ impl Source {
             | Self::Notebook(_)
             | Self::Book(_)
             | Self::Calendar(_)
+            | Self::Canvas(_)
+            | Self::Base(_)
+            | Self::Cartridge(_)
             | Self::Spreadsheet(..)
             | Self::Database(_)
             | Self::Geography(_)
@@ -407,6 +416,9 @@ impl Source {
             }
             Source::Database(path) => super::super::database::load(&path, token),
             Source::Calendar(path) => super::super::calendar::load(&path, token),
+            Source::Canvas(path) => super::super::canvas::load(&path, token),
+            Source::Base(path) => super::super::bases::load(&path, token, scope),
+            Source::Cartridge(path) => super::super::cartridge::load(&path, token, scope),
             Source::Mail(path) => super::super::mail::load(&path, token),
             Source::Book(path) => super::super::ebook::load(&path, token),
             Source::Font(path) => super::super::font_strip::load(&path, token),

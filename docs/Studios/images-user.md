@@ -8,6 +8,14 @@ Try **Crop**, position the selection, and check its edges. **Deskew** straighten
 
 ![Image studio in Files](screen:viewer-raster)
 
+## AI character cards
+
+Files recognizes embedded profiles in PNG text chunks and supported WebP EXIF comments. Regular images and unreadable profiles keep the usual image preview. Try **Full art** to see the portrait without the foil effect. Move over the card to tilt it.
+
+Use **Dialogue** to compare greetings, **Lorebook** for world entries and **JSON** to inspect stored fields. Text and prompts remain inert. **Image Studio** opens the picture for editing. Keep the original card because image exports may remove metadata.
+
+![Character card in Files](screen:viewer-character-card)
+
 ## Layered artwork
 
 The large image is the saved composite. Choose **Top patch**, then **Hidden tint** in the source layer list. Inspect the layer properties to see why a source layer may contribute nothing to the saved picture. Check the color profile and pixel dimensions before making a flattened copy.

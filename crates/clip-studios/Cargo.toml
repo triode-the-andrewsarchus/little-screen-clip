@@ -6,10 +6,13 @@ authors.workspace = true
 license.workspace = true
 
 [features]
+obsidian-bases = ["dep:clip-file-formats"]
+license-summary = ["dep:clip-file-formats"]
 # Explicit fixtures for hosts' session-lifetime contract tests; absent in normal builds.
 test-support = ["little-clip-core/test-support"]
 
 [dependencies]
+clip-file-formats = { path = "../clip-file-formats", optional = true }
 clip-inference = { path = "../clip-inference" }
 clip-diagrams = { path = "../clip-diagrams" }
 rustix.workspace = true

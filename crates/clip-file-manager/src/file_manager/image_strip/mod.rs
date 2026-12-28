@@ -5,6 +5,7 @@ mod hover;
 mod ui;
 use super::media::PreviewData;
 use crate::{file_source::FileSource, icons::Icon};
+use clip_file_formats::character_card;
 pub(super) use hover::Hover;
 use std::{
     path::Path,
@@ -17,6 +18,7 @@ use std::{
 pub(super) use ui::show;
 
 pub(super) struct Analysis {
+    pub card: Option<character_card::Summary>,
     pub dimensions: (u32, u32),
     pub orientation: u8,
     pub hilbert_strip: Arc<hilbert::HilbertStrip>,
@@ -38,7 +40,10 @@ pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> Previe
     );
     match analyze(path, revision, cancelled) {
         Ok((image, analysis)) => {
-            data.detail = format!("{} × {}", analysis.dimensions.0, analysis.dimensions.1);
+            data.detail = match &analysis.card {
+                Some(card) => format!("{} · {} character card", card.name, card.spec),
+                None => format!("{} × {}", analysis.dimensions.0, analysis.dimensions.1),
+            };
             data.image = Some(image);
             data.photo = Some(Arc::new(analysis));
         }
@@ -72,7 +77,7 @@ fn analyze(
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    let exact = exact_hash(path, cancelled);
+    let (exact, card) = source_metadata(path, &source, cancelled)?;
     source.check()?;
     super::filesystem::check_revision(path, revision)?;
     if cancelled.load(Ordering::Relaxed) {
@@ -90,6 +95,7 @@ fn analyze(
     Ok((
         thumbnail,
         Analysis {
+            card,
             dimensions: size,
             orientation: dimensions.orientation,
             hilbert_strip,
@@ -106,13 +112,29 @@ pub(super) use little_clip_core::gallery_image::hash::{
     difference_hash, parse_dhash, straight_pixels, thumbnail,
 };
 
-// Stream the pinned source on the existing preview worker; never launch a tool.
-fn exact_hash(path: &Path, cancelled: &AtomicBool) -> Option<String> {
-    let input = little_clip_core::kernel_interface::open_content(path, true).ok()?;
-    let source = FileSource::capture_file(&input).ok()?;
-    source
+// Reuse the hash input for card chunks, including chunks after the pixels.
+fn source_metadata(
+    path: &Path,
+    source: &FileSource,
+    cancelled: &AtomicBool,
+) -> Result<(Option<String>, Option<character_card::Summary>), String> {
+    let Ok(input) = little_clip_core::kernel_interface::open_content(path, true) else {
+        return Ok((None, None));
+    };
+    source.check_file(&input)?;
+    let card = if path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("png")
+            || ext.eq_ignore_ascii_case("apng")
+            || ext.eq_ignore_ascii_case("webp")
+    }) {
+        character_card::summary(&mut std::io::BufReader::new(&input), cancelled)
+    } else {
+        None
+    };
+    let exact = source
         .sha256(&input, cancelled, Duration::from_secs(10))
-        .ok()
+        .ok();
+    Ok((exact, card))
 }
 
 #[cfg(test)]
@@ -131,6 +153,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let strip = Arc::new(hilbert::HilbertStrip::read(&img, 8, &cancelled).unwrap());
         Analysis {
+            card: None,
             dimensions: (100, 100),
             orientation: 1,
             hilbert_strip: strip,
@@ -312,6 +335,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let strip = Arc::new(hilbert::HilbertStrip::read(&img, 2, &cancelled).unwrap());
         let analysis = Analysis {
+            card: None,
             dimensions: (10, 2),
             orientation: 1,
             hilbert_strip: strip,

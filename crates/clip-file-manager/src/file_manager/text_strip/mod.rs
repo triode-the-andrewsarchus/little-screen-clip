@@ -80,6 +80,7 @@ pub(in crate::file_manager) struct Document {
     pub note: String,
     pub metadata: Option<metadata::Summary>,
     pub diagram: Option<super::diagram_strip::Document>,
+    pub license: Option<clip_file_formats::license::Match>,
     pub markdown: Option<crate::file_source::FileSource>,
     source: crate::file_source::FileSource,
     columns: usize,

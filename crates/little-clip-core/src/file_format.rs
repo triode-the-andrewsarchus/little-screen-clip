@@ -11,6 +11,42 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+/// Cartridge family suggested by the filename. Header checks belong to the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CartridgeKind {
+    Nes,
+    N64,
+    Ds,
+    Gba,
+    Gb,
+    Gbc,
+    Snes,
+    Genesis,
+    MasterSystem,
+    GameGear,
+}
+
+impl CartridgeKind {
+    pub fn for_path(path: &Path) -> Option<Self> {
+        Self::for_extension(&lowercase_extension(path)?)
+    }
+    fn for_extension(ext: &str) -> Option<Self> {
+        Some(match ext {
+            "nes" => Self::Nes,
+            "n64" | "v64" | "z64" => Self::N64,
+            "nds" => Self::Ds,
+            "gba" => Self::Gba,
+            "gb" => Self::Gb,
+            "gbc" => Self::Gbc,
+            "sfc" | "smc" => Self::Snes,
+            "gen" => Self::Genesis,
+            "sms" => Self::MasterSystem,
+            "gg" => Self::GameGear,
+            _ => return None,
+        })
+    }
+}
+
 /// Cheap semantic-document path hints; workers establish actual content support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -19,6 +55,9 @@ pub enum Format {
     Book,
     Mail,
     Calendar,
+    JsonCanvas,
+    ObsidianBase,
+    Cartridge,
     Database,
     Geography,
     Toolpath,
@@ -51,6 +90,9 @@ impl Format {
             "epub" | "cbz" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
+            "canvas" => Some(Self::JsonCanvas),
+            "base" => Some(Self::ObsidianBase),
+            ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),
             "sqlite" | "sqlite3" | "db" | "db3" => Some(Self::Database),
             "gpx" | "geojson" | "rctrk" | "poi" => Some(Self::Geography),
             "gcode" => Some(Self::Toolpath),
@@ -387,6 +429,10 @@ mod tests {
             ("a.CBZ", Format::Book),
             ("a.EML", Format::Mail),
             ("a.ICS", Format::Calendar),
+            ("Board.CANVAS", Format::JsonCanvas),
+            ("Books.base", Format::ObsidianBase),
+            ("Space.GBC", Format::Cartridge),
+            ("Adventure.z64", Format::Cartridge),
             ("a.DB3", Format::Database),
             ("a.GPX", Format::Geography),
             ("a.GEOJSON", Format::Geography),

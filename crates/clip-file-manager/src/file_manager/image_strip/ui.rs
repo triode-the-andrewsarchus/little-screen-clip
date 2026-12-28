@@ -30,6 +30,16 @@ pub(in crate::file_manager) fn show(
     if !body.is_positive() {
         return;
     }
+    if let Some(analysis) = analysis
+        && let Some(card) = &analysis.card
+    {
+        let texture = ready.and_then(|r| r.texture.as_ref());
+        let art = super::super::character_card::strip(ui, body, texture, card, colors);
+        if super::super::ui::preview_hovered(ui, art) {
+            hover.show(ui, art, entry, identity, analysis, texture, None);
+        }
+        return;
+    }
     // Reserve the same space for every image; panoramas fit by losing height.
     let thumb = Rect::from_min_size(
         body.min,

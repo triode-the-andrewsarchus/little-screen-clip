@@ -1,0 +1,556 @@
+//! Shared spatial overview and read-only JSON Canvas viewer.
+mod assets;
+mod paint;
+use super::{
+    media::{PreviewData, PreviewPayload},
+    navigation::{CanvasTransform, Wheel, hover_wheel},
+};
+use crate::{icons::Icon, shell::StudioShell, ui_appearance::WorkbenchColors};
+use assets::Assets;
+use clip_file_formats::canvas::{Body, Document, MAX_BYTES};
+use egui::{ColorImage, Pos2, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
+use little_clip_core::{
+    eda::CompanionScope, kernel_interface::DocumentResources, palette::AppPalette,
+};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub(super) struct Summary {
+    scene: paint::Scene,
+}
+
+impl Summary {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.scene.heap_bytes()
+    }
+}
+
+fn description(doc: &Document) -> String {
+    let mut label = format!(
+        "{} nodes · {} connections",
+        doc.nodes.len(),
+        doc.edges.len()
+    );
+    if doc.dangling > 0 {
+        label.push_str(&format!(" · {} unresolved", doc.dangling));
+    }
+    label
+}
+
+fn read(path: &Path, cancel: &AtomicBool) -> Result<Document, String> {
+    let bytes = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Canvas opening cancelled".into());
+    }
+    Document::parse(&bytes)
+}
+
+pub(super) fn load(path: &Path, cancel: &AtomicBool) -> PreviewData {
+    let mut data = PreviewData::new(String::new(), "JSON Canvas".into(), Icon::Text);
+    match read(path, cancel) {
+        Ok(doc) => {
+            let scene = paint::Scene::new(&doc, true);
+            data.detail = description(&doc);
+            if scene.tiles.len() < doc.nodes.len() || scene.lines.len() < doc.edges.len() {
+                data.detail.push_str(" · partial overview");
+            }
+            data.payload = PreviewPayload::JsonCanvas(Arc::new(Summary { scene }));
+        }
+        Err(error) => data.detail = error,
+    }
+    data
+}
+
+pub(super) fn show_list(
+    ui: &Ui,
+    rect: Rect,
+    summary: &Summary,
+    colors: WorkbenchColors,
+) -> Option<usize> {
+    let scene = &summary.scene;
+    if !rect.is_positive() {
+        return None;
+    }
+    let map = if rect.width() > 400. {
+        let width = (rect.width() * 0.56).min(rect.height() * 6.);
+        Rect::from_min_size(rect.min, vec2(width, rect.height()))
+    } else {
+        rect
+    };
+    let view = scene.fit(map.shrink(5.));
+    let hover = ui
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|_| super::ui::preview_hovered(ui, rect));
+    let mut hit = hover
+        .filter(|p| map.contains(*p))
+        .and_then(|p| scene.at(view, p));
+    if map != rect {
+        let legend = Rect::from_min_max(pos2(map.right() + 12., rect.top()), rect.max);
+        let painter = ui.painter_at(legend);
+        let lines = (rect.height() / 18.).floor() as usize;
+        let first = hit
+            .unwrap_or(0)
+            .min(scene.tiles.len().saturating_sub(lines));
+        for (i, tile) in scene.tiles.iter().enumerate().skip(first).take(lines) {
+            let y = legend.top() + 9. + (i - first) as f32 * 18.;
+            if hover.is_some_and(|p| legend.contains(p) && (p.y - y).abs() < 9.) {
+                hit = Some(i);
+            }
+            painter.circle_filled(
+                pos2(legend.left() + 5., y),
+                4.,
+                tile.tint.unwrap_or(colors.accent),
+            );
+            painter.text(
+                pos2(legend.left() + 16., y),
+                egui::Align2::LEFT_CENTER,
+                tile.kind,
+                egui::FontId::proportional(12.),
+                colors.text_secondary,
+            );
+            painter.text(
+                pos2(legend.left() + 72., y),
+                egui::Align2::LEFT_CENTER,
+                &tile.title,
+                egui::FontId::proportional(13.),
+                if hit == Some(i) {
+                    colors.accent
+                } else {
+                    colors.text_primary
+                },
+            );
+        }
+    }
+    scene.paint(ui, map, view, colors, hit, None);
+    if hit.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    hit.filter(|_| ui.input(|i| i.pointer.primary_clicked()))
+}
+
+pub(super) struct Viewer {
+    doc: Document,
+    scene: paint::Scene,
+    assets: Assets,
+    selected: Option<usize>,
+    center: Option<Pos2>,
+    scale: Option<f32>,
+    inspect: bool,
+    query: String,
+    filtered: Vec<usize>,
+}
+
+impl Viewer {
+    pub fn load(path: &Path, cancel: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
+        let source = crate::file_source::FileSource::capture(path)?;
+        let doc = read(path, cancel)?;
+        let assets = Assets::new(source.path(), &doc, scope);
+        source.check()?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Canvas opening cancelled".into());
+        }
+        let scene = paint::Scene::new(&doc, false);
+        Ok(Self {
+            scene,
+            doc,
+            assets,
+            selected: None,
+            center: None,
+            scale: None,
+            inspect: true,
+            query: String::new(),
+            filtered: Vec::new(),
+        })
+    }
+    pub fn select(&mut self, index: usize) {
+        if let Some(tile) = self.scene.tiles.get(index) {
+            self.selected = Some(index);
+            self.center = Some(tile.rect.center());
+            self.scale = Some(
+                (360. / tile.rect.width())
+                    .min(300. / tile.rect.height())
+                    .clamp(0.00001, 2.),
+            );
+        }
+    }
+    pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
+        let colors = WorkbenchColors::from_palette(palette);
+        self.assets.poll(ui.ctx(), &mut self.scene);
+        let mut zoom = 1.;
+        StudioShell::new("JSON Canvas", Icon::Text, palette, close)
+            .with_badge(description(&self.doc) + &self.assets.status(), None)
+            .render_header(ui, |ui| {
+                ui.toggle_value(&mut self.inspect, "Inspector");
+                if ui.button("Fit").clicked() {
+                    self.scale = None;
+                    self.center = None;
+                }
+                if ui.button("+").clicked() {
+                    zoom = 1.3;
+                }
+                if ui.button("−").clicked() {
+                    zoom = 1. / 1.3;
+                }
+            });
+        ui.allocate_ui_with_layout(
+            ui.available_size(),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                let width = ui.available_width();
+                let side = if self.inspect {
+                    (width * 0.3).clamp(180., 340.).min(width * 0.58)
+                } else {
+                    0.
+                };
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2((width - side - 8.).max(1.), ui.available_height().max(1.)),
+                    egui::Sense::click_and_drag(),
+                );
+                let mut view = self.scene.fit(rect.shrink(24.));
+                view.scale = self.scale.unwrap_or(view.scale);
+                view.world = self.center.unwrap_or(view.world);
+                if response.dragged() {
+                    view.world = view.pan_world(response.drag_delta());
+                    self.center = Some(view.world);
+                }
+                let (anchor, scroll) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
+                    .unwrap_or((rect.center(), Vec2::ZERO));
+                if scroll.y != 0. || zoom != 1. {
+                    let scale = (view.scale * zoom * (scroll.y * 0.006).exp()).clamp(0.000001, 8.);
+                    view.world = view.zoom_world(anchor, scale);
+                    view.scale = scale;
+                    self.scale = Some(scale);
+                    self.center = Some(view.world);
+                }
+                let hover = response.hover_pos().and_then(|p| self.scene.at(view, p));
+                if response.clicked() {
+                    self.selected = hover;
+                }
+                if response.double_clicked()
+                    && let Some(i) = hover
+                {
+                    self.select(i);
+                }
+                if hover.is_some() {
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                self.assets
+                    .schedule(ui.ctx(), &self.scene, view, rect, self.selected);
+                self.scene.paint(
+                    ui,
+                    rect,
+                    view,
+                    colors,
+                    hover.or(self.selected),
+                    Some(&self.assets),
+                );
+                if self.inspect {
+                    ui.allocate_ui_with_layout(
+                        vec2(side, rect.height()),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(side);
+                            self.inspector(ui);
+                        },
+                    );
+                }
+            },
+        );
+    }
+    fn attachment(&self, ui: &mut Ui, body: &Body) {
+        if let Body::File { subpath, .. } = body
+            && !subpath.is_empty()
+        {
+            ui.weak(subpath);
+        }
+        if let Some(name) = body.resource() {
+            if let Some(tex) = self.assets.texture(name) {
+                ui.add(egui::Image::new(tex).max_width(ui.available_width()));
+            } else if let Some(text) = self.assets.notes.get(name) {
+                ui.separator();
+                ui.add(egui::Label::new(text).wrap());
+            } else if self.assets.is_pending(name) {
+                ui.weak("Loading local preview…");
+            } else {
+                ui.weak("Reference only · local preview unavailable");
+            }
+        }
+    }
+
+    fn inspector(&mut self, ui: &mut Ui) {
+        let mut target = None;
+        if let Some(i) = self.selected {
+            let node = &self.doc.nodes[i];
+            ui.horizontal(|ui| {
+                if ui.button("All nodes").clicked() {
+                    self.selected = None;
+                }
+                if ui.button("Center").clicked() {
+                    target = Some(i);
+                }
+            });
+            ui.strong(node.body.kind());
+            egui::ScrollArea::vertical()
+                .id_salt(("canvas-node", i))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(node.body.content())
+                            .wrap()
+                            .selectable(true),
+                    );
+                    self.attachment(ui, &node.body);
+                    ui.separator();
+                    ui.strong("Connections");
+                    for edge in &self.doc.edges {
+                        let (other, arrow) = if edge.from.node == i {
+                            (edge.to.node, "→")
+                        } else if edge.to.node == i {
+                            (edge.from.node, "←")
+                        } else {
+                            continue;
+                        };
+                        let name = &self.scene.tiles[other].title;
+                        if ui.link(format!("{arrow} {name}  {}", edge.label)).clicked() {
+                            target = Some(other);
+                        }
+                    }
+                });
+        } else {
+            ui.strong("Nodes");
+            let changed = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("Find a node")
+                        .desired_width(ui.available_width()),
+                )
+                .changed();
+            ui.weak("Drag to pan · Scroll to zoom · Double-click to focus");
+            if changed {
+                let query = self.query.to_lowercase();
+                self.filtered.clear();
+                if !query.is_empty() {
+                    self.filtered
+                        .extend(self.scene.tiles.iter().enumerate().filter_map(|(i, tile)| {
+                            tile.title.to_lowercase().contains(&query).then_some(i)
+                        }));
+                }
+            }
+            let rows = if self.query.is_empty() {
+                self.scene.tiles.len()
+            } else {
+                self.filtered.len()
+            };
+            let mut scroll = egui::ScrollArea::vertical().id_salt("canvas-nodes");
+            if changed {
+                scroll = scroll.vertical_scroll_offset(0.);
+            }
+            scroll.show_rows(ui, ui.spacing().interact_size.y, rows, |ui, range| {
+                for row in range {
+                    let i = self.filtered.get(row).copied().unwrap_or(row);
+                    let title = &self.scene.tiles[i].title;
+                    if ui
+                        .add(egui::Button::selectable(false, title).truncate())
+                        .clicked()
+                    {
+                        target = Some(i);
+                    }
+                }
+            });
+        }
+        if let Some(i) = target {
+            self.select(i);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settle(viewer: &mut Viewer) {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.));
+        let view = viewer.scene.fit(rect);
+        let start = std::time::Instant::now();
+        while viewer.assets.loading() {
+            viewer.assets.poll(&ctx, &mut viewer.scene);
+            viewer
+                .assets
+                .schedule(&ctx, &viewer.scene, view, rect, viewer.selected);
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn board(dir: &Path, names: &[String]) -> std::path::PathBuf {
+        let nodes: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                serde_json::json!({
+                    "type":"file", "file":name, "id":i.to_string(), "x": i*30, "y":0,
+                    "width":30, "height":30
+                })
+            })
+            .collect();
+        let path = dir.join("test.canvas");
+        std::fs::write(&path, serde_json::json!({"nodes":nodes}).to_string()).unwrap();
+        path
+    }
+
+    #[test]
+    fn vault_images_stream_beyond_the_old_limit_and_reuse_duplicate_textures() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("boards");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::create_dir(root.path().join(".obsidian")).unwrap();
+        let names: Vec<_> = (0..40).map(|i| format!("boards/{i}.png")).collect();
+        for name in &names {
+            image::RgbaImage::from_pixel(16, 10, image::Rgba([10, 120, 250, 255]))
+                .save(root.path().join(name))
+                .unwrap();
+        }
+        let mut entries = names.clone();
+        entries.push(names[0].clone());
+        let path = board(&nested, &entries);
+        let cancel = AtomicBool::new(false);
+        let mut viewer = Viewer::load(&path, &cancel, CompanionScope::Local).unwrap();
+        assert!(viewer.assets.loading());
+        assert!(viewer.assets.textures.is_empty());
+        settle(&mut viewer);
+        assert_eq!(viewer.assets.textures.len(), 40);
+        assert!(
+            names
+                .iter()
+                .all(|n| viewer.assets.textures[n].size() == [16, 10])
+        );
+        let restricted = Viewer::load(&path, &cancel, CompanionScope::SourceOnly).unwrap();
+        assert!(!restricted.assets.loading());
+    }
+
+    #[test]
+    fn full_size_images_survive_revisits_and_yield_to_memory_pressure() {
+        use assets::Capacity::*;
+        let directory = tempfile::tempdir().unwrap();
+        let path = board(directory.path(), &["photo.png".into()]);
+        image::RgbaImage::from_pixel(900, 600, image::Rgba([20, 130, 50, 255]))
+            .save(directory.path().join("photo.png"))
+            .unwrap();
+        let mut viewer =
+            Viewer::load(&path, &AtomicBool::new(false), CompanionScope::Local).unwrap();
+        settle(&mut viewer);
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.));
+        viewer.scene.tiles[0].rect = Rect::from_center_size(Pos2::ZERO, vec2(800., 600.));
+        let mut refine = |world, capacity| {
+            viewer.assets.simulate_capacity(capacity);
+            let view = CanvasTransform {
+                world,
+                screen: rect.center(),
+                scale: 1.,
+            };
+            let start = std::time::Instant::now();
+            loop {
+                viewer
+                    .assets
+                    .schedule(&ctx, &viewer.scene, view, rect, None);
+                if !viewer.assets.details_pending() {
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 10);
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+            let texture = viewer.assets.texture("photo.png").unwrap();
+            (texture.size(), texture.id())
+        };
+        let away = pos2(3000., 0.);
+        let first = refine(Pos2::ZERO, Spacious);
+        assert_eq!(first.0, [900, 600]);
+        assert_eq!(refine(away, Spacious), first);
+        assert_eq!(refine(Pos2::ZERO, Spacious), first);
+        assert_eq!(refine(Pos2::ZERO, Pressured).0[0], 512);
+        assert_eq!(refine(Pos2::ZERO, Normal).0, [900, 600]);
+        assert_eq!(refine(away, Normal).0[0], 512);
+        assert_eq!(viewer.assets.upgrades().len(), 0);
+    }
+
+    #[test]
+    fn vault_boundary_requires_a_real_marker_and_confines_every_attachment() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("vault");
+        let nested = root.join("boards");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("inside.md"), "vault note").unwrap();
+        std::fs::write(outer.path().join("outside.md"), "outside").unwrap();
+        let marker = root.join(".obsidian");
+        std::fs::write(&marker, "not a directory").unwrap();
+        std::os::unix::fs::symlink(outer.path().join("outside.md"), root.join("escape.md"))
+            .unwrap();
+        let path = board(
+            &nested,
+            &[
+                "inside.md".into(),
+                "../outside.md".into(),
+                "escape.md".into(),
+                ".obsidian/config.md".into(),
+            ],
+        );
+        let open = || {
+            let mut v =
+                Viewer::load(&path, &AtomicBool::new(false), CompanionScope::Local).unwrap();
+            settle(&mut v);
+            v.assets.notes
+        };
+        assert!(open().is_empty());
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        std::fs::write(marker.join("config.md"), "settings").unwrap();
+        assert_eq!(
+            open(),
+            HashMap::from([("inside.md".into(), "vault note".into())])
+        );
+    }
+
+    #[test]
+    fn topmost_node_wins_in_both_views_and_only_local_viewers_load_notes() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("board");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(folder.path().join("outside.md"), "Outside").unwrap();
+        std::fs::write(dir.join("inside.md"), "A small note").unwrap();
+        let path = dir.join("test.canvas");
+        std::fs::write(
+            &path,
+            r#"{"nodes":[
+            {"id":"g","type":"group","x":-200,"y":-75,"width":480,"height":150},
+            {"id":"i","type":"file","x":-100,"y":-50,"width":100,"height":100,"file":"inside.md"},
+            {"id":"o","type":"file","x":100,"y":-50,"width":100,"height":100,"file":"../outside.md"}
+        ]}"#,
+        )
+        .unwrap();
+        let token = AtomicBool::new(false);
+        let mut viewer = Viewer::load(&path, &token, CompanionScope::Local).unwrap();
+        settle(&mut viewer);
+        assert_eq!(viewer.assets.notes.len(), 1);
+        assert_eq!(viewer.assets.notes["inside.md"], "A small note");
+        let strip = load(&path, &token);
+        let point = pos2(-50., 0.);
+        for scene in [&strip.canvas().unwrap().scene, &viewer.scene] {
+            let t = scene.fit(Rect::from_min_size(Pos2::ZERO, vec2(420., 70.)));
+            assert_eq!(scene.at(t, t.point(point)), Some(1));
+        }
+        viewer.select(1);
+        assert_eq!(viewer.center, Some(point));
+        let restricted = Viewer::load(&path, &token, CompanionScope::SourceOnly).unwrap();
+        assert!(restricted.assets.notes.is_empty());
+        assert!(Viewer::load(&path, &AtomicBool::new(true), CompanionScope::Local).is_err());
+    }
+}
+#[cfg(test)]
+mod bench;

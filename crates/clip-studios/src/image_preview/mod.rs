@@ -302,6 +302,16 @@ pub struct DecodedImageData {
 }
 
 impl DecodedImageData {
+    /// Original encoded source for bounded metadata readers on the loading worker.
+    pub fn encoded_bytes(&self) -> &[u8] {
+        &self.encoded_bytes
+    }
+
+    /// Borrow the initial pixels without opening or decoding the source again.
+    pub fn original_pixels(&self) -> &RgbaImage {
+        &self.original_rgba
+    }
+
     /// Prepare a generated raster for the image studio without a file-backed
     /// save target. Keep the supplied pixel buffer and encode the matching
     /// PNG for byte-level tools on a worker before installing the session.

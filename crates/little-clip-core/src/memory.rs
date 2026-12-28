@@ -1,4 +1,4 @@
-//! Process-wide admission for resident inference sessions. Only inference
+//! Memory headroom and process-wide admission for resident inference sessions. Only inference
 //! workers wait here. The UI never waits for a model or its cache lock.
 
 use std::sync::{
@@ -128,11 +128,11 @@ impl ModelLease {
     /// Refuses unknown or insufficient headroom, including cgroup limits.
     pub fn check_cpu(&self, weights: u64) -> Result<(), AdmissionError> {
         let required = cpu_requirement(weights);
-        if available_bytes().is_some_and(|free| free >= required) {
+        if available_bytes(false).is_some_and(|free| free >= required) {
             return Ok(());
         }
         GOVERNOR.trim();
-        if available_bytes().is_some_and(|free| free >= required) {
+        if available_bytes(false).is_some_and(|free| free >= required) {
             return Ok(());
         }
         Err(AdmissionError::CpuHeadroom {
@@ -152,7 +152,13 @@ fn cpu_requirement(weights: u64) -> u64 {
     HEADROOM.saturating_add(weights.saturating_mul(3).max(512 * MIB))
 }
 
-fn available_bytes() -> Option<u64> {
+/// Estimate disposable cache headroom on a worker. Respect the cgroup v2
+/// reclaim threshold as well as hard limits. Swap is never counted as RAM.
+pub fn cache_headroom() -> Option<u64> {
+    available_bytes(true)
+}
+
+fn available_bytes(include_high: bool) -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = info
         .lines()
@@ -167,10 +173,29 @@ fn available_bytes() -> Option<u64> {
     let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")) else {
         return Some(free);
     };
-    cgroup_headroom(std::path::Path::new("/sys/fs/cgroup"), path, free)
+    cgroup_headroom(
+        std::path::Path::new("/sys/fs/cgroup"),
+        path,
+        free,
+        include_high,
+    )
 }
 
-fn cgroup_headroom(root: &std::path::Path, path: &str, mut free: u64) -> Option<u64> {
+fn memory_limit(dir: &std::path::Path, key: &str) -> Option<u64> {
+    match std::fs::read_to_string(dir.join(key)) {
+        Ok(limit) if limit.trim() == "max" => Some(u64::MAX),
+        Ok(limit) => limit.trim().parse().ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(u64::MAX),
+        Err(_) => None,
+    }
+}
+
+fn cgroup_headroom(
+    root: &std::path::Path,
+    path: &str,
+    mut free: u64,
+    include_high: bool,
+) -> Option<u64> {
     let path = std::path::Path::new(path);
     if !path
         .components()
@@ -180,22 +205,15 @@ fn cgroup_headroom(root: &std::path::Path, path: &str, mut free: u64) -> Option<
     }
     for relative in path.ancestors() {
         let dir = root.join(relative);
-        let limit = match std::fs::read_to_string(dir.join("memory.max")) {
-            Ok(limit) => limit,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return None,
-        };
-        if limit.trim() == "max" {
+        let mut limit = memory_limit(&dir, "memory.max")?;
+        if include_high {
+            limit = limit.min(memory_limit(&dir, "memory.high")?);
+        }
+        if limit == u64::MAX {
             continue;
         }
         let used = std::fs::read_to_string(dir.join("memory.current")).ok()?;
-        free = free.min(
-            limit
-                .trim()
-                .parse::<u64>()
-                .ok()?
-                .saturating_sub(used.trim().parse().ok()?),
-        );
+        free = free.min(limit.saturating_sub(used.trim().parse().ok()?));
     }
     Some(free)
 }
@@ -211,11 +229,25 @@ mod tests {
         std::fs::write(group.join("app/memory.max"), "max").unwrap();
         std::fs::write(group.join("memory.max"), "300").unwrap();
         std::fs::write(group.join("memory.current"), "190").unwrap();
-        assert_eq!(cgroup_headroom(root.path(), "session/app", 500), Some(110));
-        assert_eq!(cgroup_headroom(root.path(), "session/app", 20), Some(20));
-        assert_eq!(cgroup_headroom(root.path(), "../session", 500), None);
+        std::fs::write(group.join("memory.high"), "250").unwrap();
+        assert_eq!(
+            cgroup_headroom(root.path(), "session/app", 500, true),
+            Some(60)
+        );
+        assert_eq!(
+            cgroup_headroom(root.path(), "session/app", 500, false),
+            Some(110)
+        );
+        assert_eq!(
+            cgroup_headroom(root.path(), "session/app", 20, true),
+            Some(20)
+        );
+        assert_eq!(cgroup_headroom(root.path(), "../session", 500, false), None);
         std::fs::create_dir(root.path().join("memory.max")).unwrap();
-        assert_eq!(cgroup_headroom(root.path(), "session/app", 500), None);
+        assert_eq!(
+            cgroup_headroom(root.path(), "session/app", 500, false),
+            None
+        );
     }
 
     #[test]

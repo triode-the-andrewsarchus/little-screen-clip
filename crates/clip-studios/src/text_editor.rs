@@ -16,11 +16,15 @@ use std::{
 };
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
+    #[cfg(feature = "license-summary")]
+    License,
     Preview,
     Edit,
     Diagram,
 }
 use crate::diagram_preview::GraphicalUpdate;
+#[cfg(feature = "license-summary")]
+pub mod license;
 mod mermaid;
 
 /// Owns a guarded UTF-8 source editor and its live previews.
@@ -42,6 +46,8 @@ struct CloseRequest {
 }
 
 struct SavedText {
+    #[cfg(feature = "license-summary")]
+    license: Option<license::Review>,
     source: FileSource,
     path: PathBuf,
     text: String,
@@ -63,6 +69,8 @@ enum AfterGesture {
 }
 
 struct Editor {
+    #[cfg(feature = "license-summary")]
+    license: Option<license::Review>,
     id: egui::Id,
     text: String,
     timing: Option<Box<crate::text_editor_wave::WaveEditor>>,
@@ -116,14 +124,21 @@ impl TextSession {
             .as_ref()
             .map_or(preview.content.as_str(), |editor| editor.text.as_str());
         let format = little_clip_core::diagram::Format::from_source_path(path, source);
+        let mode = if format.is_some() {
+            Mode::Diagram
+        } else {
+            Mode::Preview
+        };
+        #[cfg(feature = "license-summary")]
+        let mode = if editor.as_ref().is_some_and(|ed| ed.license.is_some()) {
+            Mode::License
+        } else {
+            mode
+        };
         Ok(Self {
             preview,
             close: None,
-            mode: if format.is_some() {
-                Mode::Diagram
-            } else {
-                Mode::Preview
-            },
+            mode,
             editor,
             diagram: format.map(|format| (format, Default::default())),
         })
@@ -398,6 +413,12 @@ impl TextSession {
             if self.diagram.is_some() {
                 tabs.insert(0, Tab::new(Mode::Diagram, "Diagram"));
             }
+            #[cfg(feature = "license-summary")]
+            if editor.license.is_some() {
+                tabs.insert(0, Tab::new(Mode::License, "License"));
+            } else if self.mode == Mode::License {
+                self.mode = Mode::Preview;
+            }
             let current = self.mode;
             let modes = |ui: &mut egui::Ui| {
                 if let Some(mode) = TabBar::new("file_text_modes", current, &tabs, palette).show(ui)
@@ -412,6 +433,19 @@ impl TextSession {
                 if let Some((_, preview)) = &mut self.diagram {
                     preview.suspend();
                 }
+            }
+            #[cfg(feature = "license-summary")]
+            if current == Mode::License
+                && let Some(license) = &mut editor.license
+            {
+                crate::shell::StudioShell::new(
+                    &license.data.matched.template.title,
+                    crate::icons::Icon::Text,
+                    palette,
+                    close,
+                )
+                .render_header_with_title_actions(ui, modes, |_| {});
+                return license.show(ui, palette, &editor.saved, editor.text != editor.saved);
             }
             if current == Mode::Preview {
                 let notice = (editor.text != editor.saved).then_some(if editor.source.is_some() {
@@ -476,6 +510,8 @@ impl Editor {
         };
         Self {
             id: egui::Id::unique(uuid::Uuid::new_v4()),
+            #[cfg(feature = "license-summary")]
+            license: license::Review::new(&path, &text),
             timing: None,
             drawing: None,
             harness: None,
@@ -659,6 +695,10 @@ impl Editor {
         self.pending = None;
         match result {
             Ok(Delivery::Saved(saved)) => {
+                #[cfg(feature = "license-summary")]
+                {
+                    self.license = saved.license;
+                }
                 self.source = Some(saved.source);
                 self.path = saved.path;
                 self.saved = saved.text;
@@ -772,6 +812,8 @@ impl Editor {
             let path = source.path().to_path_buf();
             let preview = TextPreviewState::from_file(&path, &config);
             Ok(Delivery::Saved(Box::new(SavedText {
+                #[cfg(feature = "license-summary")]
+                license: license::Review::new(&path, &text),
                 source,
                 path,
                 text,
@@ -1301,6 +1343,44 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(feature = "license-summary")]
+    #[test]
+    fn license_diff_tracks_the_saved_source_through_edits() {
+        use clip_file_formats::license::Quality;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("LICENSE.md");
+        std::fs::write(
+            &path,
+            include_str!("../../little-clip-core/LICENSE-dadaspec"),
+        )
+        .unwrap();
+        let mut session = TextSession::load(&path, &Default::default()).unwrap();
+        assert!(session.mode == Mode::License);
+        let editor = session.editor.as_mut().unwrap();
+        let context = egui::Context::default();
+        editor.text.push_str("\nExtra condition.\n");
+        assert_eq!(
+            editor.license.as_ref().unwrap().data.matched.quality,
+            Quality::Notice
+        );
+        editor.save(path.clone());
+        wait_for_save(editor, &context);
+        let report = &editor.license.as_ref().unwrap().data;
+        assert!(matches!(report.matched.quality, Quality::Similar(_)));
+        assert!(
+            report
+                .hunks
+                .iter()
+                .flat_map(|h| &h.fragments)
+                .any(|f| f.text.contains("Extra condition."))
+        );
+        editor.text = "ordinary document".into();
+        editor.save(path);
+        wait_for_save(editor, &context);
+        assert!(editor.license.is_none());
     }
 
     #[test]

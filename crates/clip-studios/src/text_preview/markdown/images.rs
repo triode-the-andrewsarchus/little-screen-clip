@@ -109,6 +109,8 @@ pub(in crate::text_preview) enum ImageStatus {
 #[derive(Default)]
 pub(crate) struct ImageCache {
     base_doc: Option<PathBuf>,
+    #[cfg(feature = "obsidian-bases")]
+    bases: super::bases::Cache,
     entries: HashMap<String, CacheEntry>,
     pub(crate) scope: MarkdownAssetScope,
 }
@@ -117,17 +119,31 @@ impl ImageCache {
     pub(super) fn set_base_path(&mut self, path: Option<&Path>) {
         if self.base_doc.as_deref() != path {
             self.base_doc = path.map(Path::to_path_buf);
-            self.entries.clear();
+            self.clear();
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        #[cfg(feature = "obsidian-bases")]
+        self.bases.clear();
+    }
+
+    #[cfg(feature = "obsidian-bases")]
+    pub(super) fn show_base(&mut self, ui: &mut egui::Ui, id: u64, text: &str, is_reference: bool) {
+        let origin = self
+            .base_doc
+            .as_deref()
+            .filter(|_| self.scope.authorize.is_none() && self.scope.source.is_some());
+        self.bases
+            .show(ui, id, text, is_reference, origin, &self.scope);
     }
 
     // Poll the whole session once per frame, including images in collapsed
     // details or inactive tabs. Their jobs must release admission slots too.
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "obsidian-bases")]
+        self.bases.poll(ctx);
         for (reference, entry) in &mut self.entries {
             let CacheEntry::Loading { task } = entry else {
                 continue;

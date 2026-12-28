@@ -4,6 +4,8 @@
 //! toggleable line-wrapping, line numbers gutter, regex find toolbar, and external editor escape hatches.
 
 mod markdown;
+#[cfg(feature = "obsidian-bases")]
+pub use markdown::BasePreview;
 pub use markdown::{
     MarkdownAssetScope, MarkdownExcerptData, MarkdownExcerptView, MarkdownNavigation,
     render_lines as render_markdown_lines,

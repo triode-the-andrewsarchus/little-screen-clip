@@ -39,9 +39,12 @@ Start with the raster image below. Move across the color strip to find where eac
 
 Brushes, fonts and embroidery have their own previews. Hover over a brush tip or font sample for details. Move across the embroidery strip to follow the stitch order and see the stitch count.
 
+For an **AI character card**, hover over the small portrait and move the pointer from side to side. Look for the moving highlight and tilt. Compare creators and tags before opening the [character profile](../Studios/images-user.md#ai-character-cards).
+
 | Format | File names | Preview |
 | --- | --- | --- |
 | [Raster images](strip:raster) | .jpg .jpeg .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
+| [AI character cards](strip:character-card) | .png .webp | Embedded profile, artwork, tags and greeting counts. Hover over the portrait. |
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
 | [Layered images](strip:layers) | .psd .kra .xcf | Saved composite or rendered canvas. XCF uses a separate GIMP renderer. |
@@ -75,6 +78,8 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
 | [Markdown](strip:markdown) | .md .markdown | Text minimap with front matter when present. |
+| [Obsidian Bases](strip:base) | .base | Saved views, filters and properties. Open the [Base viewer](../Studios/data-user.md#obsidian-bases) to see matching notes. |
+| [License summaries](strip:license) | LICENSE COPYING .md .txt | Three columns summarize a matching template. **Closest template** flags different wording. Open the [License tab](../Studios/documents-user.md#licenses) to compare edits. |
 
 ## Models, maps and fabrication
 
@@ -151,6 +156,7 @@ Compare the first two examples. Pikchr and Mermaid describe the same three steps
 | --- | --- | --- |
 | [Pikchr and ASCII drawings](strip:drawings) | .pikchr .svgbob .bob .goat .ditaa | Drawing or rendered text art. |
 | [Flowcharts and graphs](strip:graphs) | .mermaid .mmd .lini .gv .graphviz .dot .d2 | Mermaid, Lini, Graphviz or D2 graph. |
+| [JSON Canvas](strip:canvas) | .canvas | Board overview with a node list. Select a node to open the [canvas viewer](../Studios/documents-user.md#json-canvas) at its position. |
 | [BPMN](strip:bpmn) | .bpmn .bpmn2 .xml | Business process diagram. |
 | [Timing and hardware](strip:timing) | .wavejson .wavedrom .json .json5 .symbolator .symbolator.v .symbolator.vlog .symbolator.vhd .symbolator.vhdl | Signal timing or hardware ports. |
 | [Drawing editors](strip:editors) | .excalidraw .excalidraw.json .json .drawio .dio .drawio.xml .dio.xml .xml | Excalidraw or diagrams.net drawing. |
@@ -218,6 +224,27 @@ In a short window, scroll past the chart to reach the fields. Filtering brings t
 Following a link opens the related object. **Back in inspector** returns to the previous one. **Browse folder** or **Reveal in folder** takes you to Files. Passive previews never open device streams, enter namespaces or write settings.
 
 On a virtual console screen, **Capture console snapshot** requests the currently visible screen once. It can contain private text. Use **Clear snapshot** to dismiss it. The inspector highlights the cursor when it knows the grid and captured that cell. The snapshot never refreshes automatically.
+
+## Cartridge dumps
+
+### Reading a cartridge label
+
+Use the shell shape to spot a console family. Compare titles, hardware, region codes and sizes where the header provides them. Open [Cartridge details](../Studios/data-user.md#cartridge-details) to inspect the stored bytes. A header can be incomplete or incorrect.
+
+Put a matching image beside a local dump, for example `Night Shift.png` beside `Night Shift.gbc`. Files looks for the same name with a lowercase `.png`, `.jpg`, `.jpeg` or `.webp` extension. A DS banner can supply its own icon. The examples use synthetic headers and empty storage.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [NES](strip:cart-nes) | .nes | Mapper, program and character memory. |
+| [Nintendo 64](strip:cart-z64) | .n64 .v64 .z64 | Internal title, game code and byte order. |
+| [Nintendo DS](strip:cart-nds) | .nds | Title and game code, with banner artwork when available. |
+| [Game Boy Advance](strip:cart-gba) | .gba | Internal name, revision and game code. |
+| [Game Boy](strip:cart-gb) | .gb | Cartridge type, ROM and RAM sizes. |
+| [Game Boy Color](strip:cart-gbc) | .gbc | Color support, cartridge hardware and storage. |
+| [Super NES](strip:cart-sfc) | .sfc .smc | Mapping and copier header hints. |
+| [Mega Drive / Genesis](strip:cart-gen) | .gen | Internal name and region. |
+| [Master System](strip:cart-sms) | .sms | Product and region codes. |
+| [Game Gear](strip:cart-gg) | .gg | Handheld format and size. |
 
 ## Text and source code
 

@@ -334,6 +334,9 @@ impl EntryPreviews {
                 .cached(entry)
                 .is_some_and(|ready| ready.data.multisample().is_some())
     }
+    pub fn license(&self, entry: &Entry) -> Option<clip_file_formats::license::Match> {
+        self.cached(entry)?.data.document.as_ref()?.license
+    }
     pub fn solar_trajectory(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.cached(entry)
             .filter(|ready| ready.data.solar_trajectory)
@@ -615,6 +618,24 @@ impl EntryPreviews {
     ) -> Option<Option<super::DocumentPosition>> {
         use super::{DocumentPosition, document_format::Format};
         let position = match entry.document_format()? {
+            format @ (Format::JsonCanvas | Format::ObsidianBase | Format::Cartridge) => {
+                let ready = self.listing(entry);
+                let detail = ready.map_or("Loading preview…", |r| r.data.detail.as_str());
+                let strip =
+                    super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                if format == Format::Cartridge {
+                    super::cartridge::show_list(ui, strip, &entry.path, ready, colors);
+                    None
+                } else if let Some(base) = ready.and_then(|r| r.data.obsidian_base()) {
+                    super::bases::show_list(ui, strip, base, colors);
+                    None
+                } else {
+                    ready
+                        .and_then(|r| r.data.canvas())
+                        .and_then(|canvas| super::canvas::show_list(ui, strip, canvas, colors))
+                        .map(DocumentPosition::CanvasNode)
+                }
+            }
             Format::Database => {
                 super::database::show_list(ui, row, entry, columns, self.listing(entry), colors)
                     .map(DocumentPosition::DatabaseTable)
@@ -859,6 +880,10 @@ impl EntryPreviews {
                 egui::Rect::from_min_size(row.min + egui::vec2(6.0, 4.0), egui::vec2(20.0, 20.0)),
                 entry,
             );
+            return (None, false);
+        }
+        if let Some(license) = self.license(entry) {
+            super::license_strip::show(ui, row, entry, columns, colors, license);
             return (None, false);
         }
         let badge = self
@@ -1154,6 +1179,12 @@ impl EntryPreviews {
             super::ui::entry_icon(entry).paint(ui.painter(), rect, ui.visuals().text_color());
             return;
         }
+        if entry.system.is_none()
+            && entry.document_format() == Some(super::document_format::Format::Cartridge)
+        {
+            super::cartridge::paint_icon(ui, rect, &entry.path, self.listing(entry));
+            return;
+        }
         let id = self.identity(entry);
         if gallery {
             self.cache.touch(id);
@@ -1203,38 +1234,7 @@ impl EntryPreviews {
                     egui::Sense::hover(),
                 )
                 .on_hover_ui(|ui| {
-                    ui.label(&ready.data.detail);
-                    if let Some(texture) = &ready.texture {
-                        ui.image((texture.id(), texture.size_vec2()));
-                    }
-                    if !ready.data.text.is_empty() {
-                        ui.label(&ready.data.text);
-                    }
-                    if !ready.data.waveform.is_empty() {
-                        let (wave, _) =
-                            ui.allocate_exact_size(egui::vec2(180.0, 40.0), egui::Sense::hover());
-                        let step = wave.width() / ready.data.waveform.len() as f32;
-                        for (i, level) in ready.data.waveform.iter().enumerate() {
-                            let x = wave.left() + i as f32 * step;
-                            let amp = level * wave.height() / 2.0;
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(x, wave.center().y - amp),
-                                    egui::pos2(x, wave.center().y + amp),
-                                ],
-                                egui::Stroke::new(
-                                    1.0_f32,
-                                    ready
-                                        .data
-                                        .waveform_colors
-                                        .get(i)
-                                        .map_or(ui.visuals().text_color(), |rgb| {
-                                            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
-                                        }),
-                                ),
-                            );
-                        }
-                    }
+                    preview_tooltip(ui, ready);
                 });
             }
         } else {
@@ -1250,6 +1250,39 @@ impl EntryPreviews {
     }
 }
 
+fn preview_tooltip(ui: &mut egui::Ui, ready: &super::shelf::preview::Ready) {
+    ui.label(&ready.data.detail);
+    if let Some(texture) = &ready.texture {
+        ui.image((texture.id(), texture.size_vec2()));
+    }
+    if !ready.data.text.is_empty() {
+        ui.label(&ready.data.text);
+    }
+    if !ready.data.waveform.is_empty() {
+        let (wave, _) = ui.allocate_exact_size(egui::vec2(180.0, 40.0), egui::Sense::hover());
+        let step = wave.width() / ready.data.waveform.len() as f32;
+        for (i, level) in ready.data.waveform.iter().enumerate() {
+            let x = wave.left() + i as f32 * step;
+            let amp = level * wave.height() / 2.0;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(x, wave.center().y - amp),
+                    egui::pos2(x, wave.center().y + amp),
+                ],
+                egui::Stroke::new(
+                    1.0_f32,
+                    ready
+                        .data
+                        .waveform_colors
+                        .get(i)
+                        .map_or(ui.visuals().text_color(), |rgb| {
+                            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+                        }),
+                ),
+            );
+        }
+    }
+}
 fn show_trajectory_strip(
     ui: &mut egui::Ui,
     row: egui::Rect,
@@ -1419,6 +1452,44 @@ mod tests {
             &entry,
             Some(super::super::DocumentPosition::TextLine(line)),
         );
+    }
+
+    #[test]
+    fn license_strip_rechecks_changes_and_marks_modified_terms_instead_of_promising_permissions() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("COPYING.md");
+        let text = include_str!("../../../little-clip-core/LICENSE-dadaspec");
+        std::fs::write(&path, text).unwrap();
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let entry = single_entry(folder.path());
+        await_listing(&mut previews, &ctx, &entry);
+        assert_eq!(previews.license(&entry).unwrap().template.id, "MIT");
+        let frame = paint_document_row(&ctx, &mut previews, &entry, None);
+        for heading in ["Permissions", "Conditions", "Limitations"] {
+            assert!(frame.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with(heading))
+            }));
+        }
+        std::fs::write(&path, format!("{text}\nAdditional terms.")).unwrap();
+        let revised = single_entry(folder.path());
+        assert!(previews.license(&revised).is_none());
+        await_listing(&mut previews, &ctx, &revised);
+        assert!(matches!(
+            previews.license(&revised).unwrap().quality,
+            clip_file_formats::license::Quality::Similar(_)
+        ));
+        let frame = paint_document_row(&ctx, &mut previews, &revised, None);
+        let labels = frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(labels.iter().any(|s| s.contains("Closest template")));
+        assert!(!labels.iter().any(|s| s.starts_with("Permissions")));
     }
 
     #[test]

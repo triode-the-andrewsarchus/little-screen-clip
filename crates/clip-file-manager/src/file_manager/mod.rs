@@ -3,11 +3,15 @@
 mod address;
 mod app;
 mod archive_browse;
+mod bases;
 mod binary_strip;
 mod blend_preview;
 mod bookmarks;
 mod brush_strip;
 mod calendar;
+mod canvas;
+mod cartridge;
+mod character_card;
 pub(super) mod constellation;
 mod container_preview;
 mod content;
@@ -34,6 +38,7 @@ mod geography;
 pub(crate) mod geography_downloader;
 mod gl_mesh;
 mod image_strip;
+mod license_strip;
 mod mail;
 mod markdown_hover;
 mod material_strip;
@@ -153,6 +158,7 @@ pub(super) enum DocumentPosition {
     BookChapter(usize),
     MailAttachment(usize),
     CalendarEvent(usize),
+    CanvasNode(usize),
     DatabaseTable(usize),
     GeographicFeature(usize),
     MinecraftMap,

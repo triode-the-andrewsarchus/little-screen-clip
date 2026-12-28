@@ -72,6 +72,9 @@ preview_payloads! {
     spreadsheet => Spreadsheet(Arc<little_clip_core::spreadsheet::SpreadsheetSheet>),
     database => Database(Arc<super::database::Summary>),
     calendar => Calendar(Arc<super::calendar::Summary>),
+    canvas => JsonCanvas(Arc<super::canvas::Summary>),
+    obsidian_base => ObsidianBase(Arc<super::bases::Summary>),
+    cartridge => Cartridge(Arc<super::cartridge::Summary>),
     mail => Mail(Arc<super::mail::Summary>),
     book => Book(Arc<super::ebook::Summary>),
     font => Font(Arc<super::font_strip::Document>),
@@ -119,6 +122,9 @@ impl PreviewPayload {
         use little_clip_core::brushes::{BrushPreset, BrushTipKind};
         match self {
             Self::Font(font) => font.heap_bytes(),
+            Self::JsonCanvas(canvas) => canvas.heap_bytes(),
+            Self::ObsidianBase(base) => base.heap_bytes(),
+            Self::Cartridge(cartridge) => cartridge.heap_bytes(),
             Self::Binary(binary) => binary.heap_bytes(),
             Self::Embroidery(layout) => size_of_val(layout.colors()),
             Self::Spreadsheet(sheet) => {
@@ -176,6 +182,7 @@ impl PreviewData {
         let photo = self.photo.as_ref().map_or(0, |analysis| {
             let strip = &analysis.hilbert_strip;
             size_of_val(analysis.as_ref())
+                + analysis.card.as_ref().map_or(0, |card| card.buffer_bytes())
                 + size_of_val(strip.source_map.segments.as_slice())
                 + size_of_val(strip.source_colors.as_slice())
                 + size_of_val(strip.visible_segments.as_slice())

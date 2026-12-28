@@ -16,6 +16,7 @@ pub(in crate::file_manager) struct Hover {
     segment_hovered: bool,
     veil_texture: Option<(uuid::Uuid, usize, TextureHandle)>,
     veil_tint: Option<[f32; 4]>,
+    card_started: Option<f64>,
 }
 impl Hover {
     #[cfg(test)]
@@ -43,6 +44,7 @@ impl Hover {
         self.segment_hovered = false;
         self.veil_texture = None;
         self.veil_tint = None;
+        self.card_started = None;
     }
     pub fn retain(&mut self, paths: &BTreeSet<PathBuf>) {
         if !self.seen || self.key.as_ref().is_some_and(|key| !paths.contains(&key.0)) {
@@ -75,6 +77,11 @@ impl Hover {
             .ceil()
             .clamp(128.0, 4096.0) as u32;
         let edge = edge.div_ceil(128) * 128;
+        let edge = if analysis.card.is_some() {
+            edge.min(768)
+        } else {
+            edge
+        };
         if !self
             .key
             .as_ref()
@@ -105,6 +112,22 @@ impl Hover {
             .flatten()
             .or_else(|| self.cache.get(id).and_then(|ready| ready.texture.as_ref()))
             .or(fallback);
+
+        if let Some(card) = &analysis.card {
+            if let Some(texture) = texture {
+                let now = ui.input(|i| i.time);
+                let started = *self.card_started.get_or_insert(now);
+                super::super::character_card::popout(
+                    ui,
+                    thumbnail,
+                    identity,
+                    card,
+                    texture,
+                    (now - started) as f32,
+                );
+            }
+            return;
+        }
 
         if let Some(seg) = segment {
             let target = analysis

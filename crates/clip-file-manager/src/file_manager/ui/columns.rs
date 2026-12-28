@@ -87,12 +87,14 @@ fn row(ui: &mut Ui, entry: &Entry, selected: bool, colors: WorkbenchColors) -> e
             },
         );
     }
-    let icon = entry_icon(entry);
-    icon.paint(
-        &painter,
-        Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(16.0, 16.0)),
-        colors.text_secondary,
-    );
+    let icon_rect = Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(16.0, 16.0));
+    if entry.system.is_none()
+        && entry.document_format() == Some(super::super::document_format::Format::Cartridge)
+    {
+        super::super::cartridge::paint_icon(ui, icon_rect, &entry.path, None);
+    } else {
+        entry_icon(entry).paint(&painter, icon_rect, colors.text_secondary);
+    }
     paint_text(
         ui,
         rect,

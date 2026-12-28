@@ -9,6 +9,13 @@ license.workspace = true
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 serde_json.workspace = true
+serde-saphyr = { workspace = true, features = ["deserialize"] }
+sha2 = "0.10"
+similar = "3.2"
+fastrand = "2"
+flate2 = "1.1"
+kamadak-exif = "0.6.2"
+crc32fast = "1"
 url.workspace = true
 image.workspace = true
 percent-encoding.workspace = true

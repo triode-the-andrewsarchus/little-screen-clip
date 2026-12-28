@@ -62,6 +62,8 @@ pub fn known_text(path: &Path) -> bool {
             "makefile"
                 | "dockerfile"
                 | "license"
+                | "licence"
+                | "copying"
                 | "readme"
                 | ".gitignore"
                 | ".gitattributes"

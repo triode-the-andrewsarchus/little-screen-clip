@@ -20,7 +20,7 @@ clip-similarity = { path = "../clip-similarity" }
 clip-file-formats = { path = "../clip-file-formats" }
 rustix.workspace = true
 clip-search = { path = "../clip-search" }
-clip-studios = { path = "../clip-studios" }
+clip-studios = { path = "../clip-studios", features = ["obsidian-bases", "license-summary"] }
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core", features = ["office-preview"] }
 little-clip-render = { path = "../little-clip-render" }
