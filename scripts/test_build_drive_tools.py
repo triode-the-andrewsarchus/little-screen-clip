@@ -1,4 +1,5 @@
-"""Keep gated test helpers separate from production delivery and cached builds."""
+"""Check drive helper cache recovery, build serialization and test isolation."""
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -33,13 +34,64 @@ class DriveHelperDelivery(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'interrupted patch'):
                     helper.prepare_source(cache, archive, patches, fingerprint)
             self.assertEqual((source / 'previous').read_text(), 'unverified previous cache')
-            self.assertFalse((source / '.patches-applied').exists())
+            self.assertFalse((source / '.configured').exists())
             with patch.object(helper.subprocess, 'run') as run:
                 tree = helper.prepare_source(cache, archive, patches, fingerprint)
             self.assertEqual([call.args[0][-1] for call in run.call_args_list if call.args[0][0] == 'patch'], [str(item) for item in patches])
             self.assertEqual((tree / 'fixture').read_text(), 'pristine source')
-            self.assertEqual(json.loads((source / '.patches-applied').read_text()), fingerprint)
+            self.assertEqual(json.loads((source / '.configured').read_text()), fingerprint)
             self.assertFalse((source / 'previous').exists())
+
+    def test_legacy_and_interrupted_configurations_cannot_reuse_partial_makefiles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            archive = cache / helper.ARCHIVE
+            pristine = cache / ('e2fsprogs-' + helper.VERSION)
+            (pristine / 'lib').mkdir(parents=True)
+            with tarfile.open(archive, 'w:xz') as bundle:
+                bundle.add(pristine, arcname=pristine.name)
+            fingerprint = {'patch_sha256': 'a' * 64, 'test_io_gate_sha256': None}
+            source = cache / ('build-' + 'a' * 16)
+            tree = source / pristine.name
+            (tree / 'lib').mkdir(parents=True)
+            (source / '.patches-applied').write_text(json.dumps(fingerprint))
+            (tree / 'Makefile').touch()
+            header = tree / 'lib/config.h'
+            header.write_text('#define HAVE_SECURE_GETENV 1\n')
+
+            def configure(command, **kwargs):
+                self.assertEqual(command[0], './configure')
+                self.assertFalse(header.exists())
+                (tree / 'Makefile').touch()
+                header.touch()
+                if run.call_count == 1:
+                    raise RuntimeError('interrupted configure')
+                header.write_text('#define _GNU_SOURCE 1\n')
+
+            with patch.object(helper.subprocess, 'run', side_effect=configure) as run:
+                with self.assertRaisesRegex(RuntimeError, 'interrupted configure'):
+                    helper.prepare_source(cache, archive, [], fingerprint)
+                self.assertFalse((source / '.configured').exists())
+                self.assertEqual(helper.prepare_source(cache, archive, [], fingerprint), tree)
+                self.assertEqual(helper.prepare_source(cache, archive, [], fingerprint), tree)
+                self.assertEqual(run.call_count, 2)
+                self.assertIn('_GNU_SOURCE', header.read_text())
+
+    def test_native_build_excludes_other_writers_even_with_another_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / 'cache'
+            cache.mkdir()
+            with (cache / '.build.lock').open('a+b') as competitor:
+                def check_lock(*args, **kwargs):
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    raise RuntimeError('stop before download')
+
+                with patch.object(helper.subprocess, 'run', side_effect=check_lock):
+                    for profile in ('debug', 'release'):
+                        with self.assertRaisesRegex(RuntimeError, 'stop before download'):
+                            helper.build(Path(temporary) / profile, cache)
+                fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_cache_identity_distinguishes_both_build_modes_and_accepts_legacy_normal_builds(self):
         repo = Path(helper.__file__).resolve().parents[1]
