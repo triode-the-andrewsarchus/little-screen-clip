@@ -8,7 +8,10 @@ use drawing::{Inspector, Surface};
 use regex::Regex;
 use std::collections::BTreeMap;
 
+mod appearance;
+use appearance::Target;
 mod edit;
+mod mermaid;
 mod panel;
 mod source;
 #[cfg(test)]
@@ -36,6 +39,7 @@ pub(super) fn kind(f: Format, s: &str) -> Option<drawing::Kind> {
 
 fn language(f: Format, s: &str) -> Option<Language> {
     match f {
+        Format::Mermaid => mermaid::level(s).map(|_| C4),
         Format::Structurizr => Some(Workspace),
         Format::Plantuml => plant_language(s),
         _ => None,
@@ -79,6 +83,7 @@ struct Fields {
     description: Option<usize>,
     technology: Option<usize>,
     end: usize,
+    type_field: bool,
 }
 
 impl Fields {
@@ -142,23 +147,42 @@ struct Relation {
 }
 
 impl Relation {
+    fn tips(&self, s: &str) -> [Tip; 2] {
+        use Tip::{Arrow, Inheritance, Line};
+        let op = &s[self.operator.clone()];
+        if op == "Rel_Back" {
+            [Arrow, Line]
+        } else if op.starts_with("BiRel") || op.starts_with('<') && op.ends_with('>') {
+            [Arrow, Arrow]
+        } else if op.contains('|') {
+            [Line, Inheritance]
+        } else if op.ends_with('-') && !op.starts_with('<') {
+            [Line, Line]
+        } else {
+            [Line, Arrow]
+        }
+    }
+
+    fn direction(&self, s: &str, from_target: bool) -> &'static str {
+        match self.tips(s) {
+            [Tip::Arrow, Tip::Arrow] => "↔",
+            [Tip::Line, Tip::Line] => "—",
+            [a, _] if (a == Tip::Arrow) ^ from_target => "←",
+            _ => "→",
+        }
+    }
+
     fn wire(&self, s: &str) -> Wire {
         let mut wire = Wire::new(self.from, self.to, &self.name);
-        let op = &s[self.operator.clone()];
-        wire.dashed = op.contains("..");
-        if op.starts_with("BiRel") || op.starts_with('<') && op.ends_with('>') {
-            wire.tips[0] = Tip::Arrow;
-        } else if op.contains('|') {
-            wire.tips[1] = Tip::Inheritance;
-        } else if op.ends_with('-') && !op.starts_with('<') {
-            wire.tips[1] = Tip::Line;
-        }
+        wire.dashed = s[self.operator.clone()].contains("..");
+        wire.tips = self.tips(s);
         wire
     }
 }
 
 #[derive(Default)]
 struct Draft {
+    focus_name: bool,
     name: String,
     description: String,
     technology: String,
@@ -166,6 +190,7 @@ struct Draft {
 }
 
 struct Diagram {
+    native: Option<mermaid::Native>,
     language: Language,
     palette: Vec<&'static str>,
     elements: Vec<Element>,
@@ -190,6 +215,20 @@ fn friendly(kind: &str) -> &str {
         "Person_Ext" => "External person",
         "System_Ext" => "External system",
         "softwareSystem" => "System",
+        "SystemDb" => "Database system",
+        "SystemQueue" => "Queue system",
+        "ComponentQueue" => "Queue component",
+        "Node" | "Deployment_Node" => "Deployment node",
+        "Node_L" => "Node left",
+        "Node_R" => "Node right",
+        "Container_Ext" => "External container",
+        "Component_Ext" => "External component",
+        "ContainerDb_Ext" => "External database",
+        "ContainerQueue_Ext" => "External queue",
+        "SystemDb_Ext" => "External DB system",
+        "SystemQueue_Ext" => "External queue system",
+        "ComponentDb_Ext" => "External data component",
+        "ComponentQueue_Ext" => "External queue component",
         "ContainerDb" => "Database",
         "ContainerQueue" => "Queue",
         "ComponentDb" => "Data component",

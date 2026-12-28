@@ -96,7 +96,15 @@ impl Diagram {
         } else {
             Site {
                 at: self.root.end,
-                indent: String::new(),
+                indent: if self.native.is_some() {
+                    self.elements
+                        .iter()
+                        .find(|e| e.parent.is_none())
+                        .map_or("    ", |e| indent(s, e.header.start))
+                        .into()
+                } else {
+                    String::new()
+                },
                 close: String::new(),
             }
         })
@@ -136,6 +144,7 @@ impl Diagram {
                 scope,
                 None | Some("package" | "rectangle" | "cloud" | "node" | "frame" | "folder")
             ),
+            C4 if self.native.is_some() => scope.is_none_or(mermaid::scope),
             C4 => scope.is_none_or(|k| k.ends_with("Boundary")),
             Workspace => match kind {
                 "container" => scope == Some("softwareSystem"),
@@ -182,19 +191,39 @@ impl Diagram {
             (Workspace, _) => format!(r#"{id} = {kind} "{name}""#),
             _ => format!(r#"{kind} "{name}" as {id}"#),
         };
-        if kind.ends_with("Boundary") || matches!(kind, "group" | "package" | "rectangle") {
+        let container = mermaid::scope(kind) && self.native.is_some();
+        if container
+            || kind.ends_with("Boundary")
+            || matches!(kind, "group" | "package" | "rectangle")
+        {
             let prefix = self
                 .site(s, self.parent)
                 .map_or(String::new(), |site| site.indent);
-            format!("{header} {{{}{prefix}}}", newline(s))
+            let nl = newline(s);
+            let child = self.native.as_ref().map_or(String::new(), |native| {
+                format!("{prefix}    {}{nl}", native.member(id, kind))
+            });
+            format!("{header} {{{nl}{child}{prefix}}}")
         } else {
             header
         }
     }
 
+    pub(super) fn can_create(&self) -> bool {
+        // A C4 boundary in Mermaid must be born with its first member.
+        let slots = 1 + usize::from(self.native.is_some() && mermaid::scope(self.kind));
+        let fallback = self.native.is_some() && self.name.trim().is_empty();
+        self.elements.len() + slots <= 64 && (fallback || literal(&self.name))
+    }
+
+    pub(super) fn can_connect(&self, kind: &str) -> bool {
+        // A Mermaid boundary is also a valid named endpoint.
+        self.native.is_some() || endpoint(kind)
+    }
+
     pub(super) fn addressable(&self, i: usize) -> bool {
         let item = &self.elements[i];
-        item.id.is_some() && endpoint(&item.kind)
+        item.id.is_some() && self.can_connect(&item.kind)
     }
 
     pub(super) fn can_join(&self) -> bool {
@@ -236,11 +265,25 @@ impl Diagram {
     }
 
     pub(super) fn add(&self, s: &str, from: Option<usize>) -> (String, String) {
-        let id = (1..)
-            .map(|i| format!("item{i}"))
-            .find(|v| !s.contains(v))
-            .unwrap();
-        let header = self.declaration(s, &id, self.name.trim());
+        let mut name = self.name.trim();
+        if self.native.is_some() && name.is_empty() {
+            name = match self.kind {
+                "Deployment_Node" | "Node_L" | "Node_R" => "Host",
+                "Container_Boundary" => "Application",
+                "Enterprise_Boundary" => "Organization",
+                "System_Boundary" => "Platform",
+                _ => friendly(self.kind),
+            };
+        }
+        let id = if let Some(data) = &self.native {
+            data.id(name, self.kind)
+        } else {
+            (1..)
+                .map(|i| format!("item{i}"))
+                .find(|v| !s.contains(v))
+                .unwrap()
+        };
+        let header = self.declaration(s, &id, name);
         let mut edited = self.inside(s, &header);
         if let Some(a) = from.and_then(|i| self.elements[i].id.as_deref()) {
             let link = self.link_text(a, &id);
@@ -258,11 +301,9 @@ impl Diagram {
                 Some("Choose two addressable elements and a valid relationship label.".into());
             return None;
         }
-        if let Some(i) = self
-            .links
-            .iter()
-            .position(|l| l.from == a && l.to == b && l.name == self.relation.trim())
-        {
+        if let Some(i) = self.links.iter().position(|l| {
+            l.from == a && l.to == b && (self.native.is_some() || l.name == self.relation.trim())
+        }) {
             self.select(s, Some(Pick::Link(i)));
             self.note = Some("This relationship already exists.".into());
             return None;
@@ -277,6 +318,7 @@ impl Diagram {
 impl Fields {
     pub(super) fn draft(&self, s: &str, name: &str, parent: Option<usize>) -> Draft {
         Draft {
+            focus_name: false,
             name: name.into(),
             parent,
             description: self.read(s, self.description).into(),
@@ -339,8 +381,12 @@ impl Diagram {
             };
             edits.push((label.clone(), name));
         }
-        item.fields
-            .patches(self.language, s, &self.draft, &mut edits);
+        if self.native.is_some() {
+            item.fields.named_edits(s, &self.draft, &mut edits);
+        } else {
+            item.fields
+                .patches(self.language, s, &self.draft, &mut edits);
+        }
         patches(s, edits)
     }
 
@@ -352,8 +398,12 @@ impl Diagram {
             if link.name != *name {
                 edits.push((span.clone(), name.clone()));
             }
-            link.fields
-                .patches(self.language, s, &self.draft, &mut edits);
+            if self.native.is_some() {
+                link.fields.named_edits(s, &self.draft, &mut edits);
+            } else {
+                link.fields
+                    .patches(self.language, s, &self.draft, &mut edits);
+            }
         } else {
             let suffix = if self.language == Workspace {
                 let tech = &self.draft.technology;
@@ -372,15 +422,28 @@ impl Diagram {
 
     pub(super) fn move_to(&self, s: &str, i: usize) -> Result<String, &'static str> {
         let item = &self.elements[i];
-        let lines = alone(s, &item.header, &item.body)
-            .ok_or("Use Source to move an inline declaration.")?;
+        let lines = if self.native.is_some() {
+            let end = item.body.as_ref().map_or(item.header.end, |r| r.end + 1);
+            // The native C4 projection accepts a single call per physical
+            // line. An inline comment belongs to the moving declaration.
+            drawing::entry_line(s, item.header.start..end)
+        } else {
+            alone(s, &item.header, &item.body)
+        }
+        .ok_or("Use Source to move an inline declaration.")?;
         let parent = self.draft.parent;
+        if self.last_member(i) {
+            return Err(
+                "A C4 boundary needs a member. Add another or dissolve the boundary first.",
+            );
+        }
         if parent == item.parent || !self.destinations(&item.kind, Some(i)).contains(&parent) {
             return Err("Choose a different compatible parent.");
         }
         let old = indent(s, item.header.start);
         if let Some(site) = self.declaration_site(s, parent) {
             if self.language != Workspace
+                && self.native.is_none()
                 && self.links.iter().any(|e| {
                     e.header.start < site.at
                         && !lines.contains(&e.header.start)
@@ -413,9 +476,24 @@ impl Diagram {
         ))
     }
 
-    pub(super) fn removable(&self, s: &str, i: usize) -> Option<Range<usize>> {
+    pub(super) fn removable(&self, s: &str, pick: Pick) -> Option<Vec<Range<usize>>> {
+        let i = match pick {
+            Pick::Port(port) => port.node,
+            Pick::Link(i) => {
+                let e = &self.links[i];
+                if e.body.is_some() {
+                    return None;
+                }
+                if let Some(native) = &self.native {
+                    let key = Target::Link(self.elements[e.from].key(), self.elements[e.to].key());
+                    return native.output.removal(s, &key, &e.header);
+                }
+                return Some(vec![alone(s, &e.header, &e.body)?]);
+            }
+        };
         let item = &self.elements[i];
-        if self.links.iter().any(|l| l.from == i || l.to == i)
+        if self.last_member(i)
+            || self.links.iter().any(|l| l.from == i || l.to == i)
             || item
                 .body
                 .as_ref()
@@ -423,12 +501,17 @@ impl Diagram {
         {
             return None;
         }
+        if let Some(native) = &self.native {
+            return native
+                .output
+                .removal(s, &Target::Element(item.key()), &item.header);
+        }
         let r = alone(s, &item.header, &item.body)?;
         if let Some(id) = item.id.as_deref()
             && (s[..r.start].contains(id) || s[r.end..].contains(id))
         {
             return None;
         }
-        Some(r)
+        Some(vec![r])
     }
 }

@@ -3,6 +3,7 @@ use clip_diagrams::diagram::structurizr_source::{self, Model, Statement};
 use regex::Captures;
 use std::sync::LazyLock;
 
+mod c4;
 mod plant;
 
 struct Syntax {
@@ -71,6 +72,7 @@ impl Syntax {
             description,
             technology,
             end: at,
+            type_field: false,
         }
     }
 
@@ -107,6 +109,12 @@ struct Index {
     omitted: usize,
 }
 
+pub(super) fn owner(elements: &[Element], at: usize) -> Option<usize> {
+    elements
+        .iter()
+        .rposition(|item| item.body.as_ref().is_some_and(|r| r.contains(&at)))
+}
+
 impl Index {
     fn add(&mut self, item: Element) -> Result<usize, String> {
         let i = self.elements.len();
@@ -122,12 +130,6 @@ impl Index {
         }
         self.elements.push(item);
         Ok(i)
-    }
-
-    fn parent(&self, at: usize) -> Option<usize> {
-        self.elements
-            .iter()
-            .rposition(|item| item.body.as_ref().is_some_and(|r| r.contains(&at)))
     }
 
     fn resolve(
@@ -206,7 +208,7 @@ impl Index {
                     continue;
                 }
                 let mut item = syntax.element(s, row, &m);
-                item.parent = index.parent(row.head.start);
+                item.parent = owner(&index.elements, row.head.start);
                 index.add(item)?;
             } else if text.contains("->") || text.starts_with("Rel") || text.contains(" = ") {
                 index.omitted += 1;
@@ -221,29 +223,67 @@ impl Index {
 
 impl Diagram {
     pub(super) fn read(language: Language, s: &str) -> Result<Self, String> {
-        let Model { body, rows } = if language == Workspace {
-            structurizr_source::capture(s)?
-        } else {
-            plant::rows(s)?
-        };
+        let (body, index, native) =
+            if let Some(level) = mermaid::level(s).filter(|_| language == C4) {
+                let (index, data) = c4::capture(s, level)?;
+                (0..s.len(), index, Some(data))
+            } else {
+                let Model { body, rows } = if language == Workspace {
+                    structurizr_source::capture(s)?
+                } else {
+                    plant::rows(s)?
+                };
+                (body, Index::build(s, language, &rows)?, None)
+            };
         let Index {
             elements,
             links,
             omitted,
             ..
-        } = Index::build(s, language, &rows)?;
-        let cards = elements.iter().map(|n| n.card(s)).collect();
-        let wires = links.iter().map(|e| e.wire(s)).collect();
+        } = index;
+        let cards = elements
+            .iter()
+            .map(|n| {
+                let mut card = n.card(s);
+                card.section = native.is_some() && n.body.is_some();
+                if let Some(data) = &native {
+                    card.color = data.output.ink(s, &Target::Element(n.key()));
+                }
+                card
+            })
+            .collect();
+        let dynamic = native.as_ref().is_some_and(mermaid::Native::dynamic);
+        let wires = links
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut wire = e.wire(s);
+                if let Some(data) = &native {
+                    let target = Target::Link(elements[e.from].key(), elements[e.to].key());
+                    wire.stroke = data.output.ink(s, &target);
+                }
+                if dynamic {
+                    wire.label = format!("{} · {}", i + 1, wire.label);
+                }
+                wire
+            })
+            .collect();
         let parents: Vec<_> = elements.iter().map(|n| n.parent).collect();
-        let board = Board::nested(cards, wires, &parents, false)?;
-        let palette = language.palette(s);
+        // Across a C4 boundary, read from the external actor down to the
+        // system. Its member services then share a horizontal row.
+        let top_down = native.is_some() && parents.iter().any(Option::is_some);
+        let board = Board::nested(cards, wires, &parents, top_down)?;
+        let palette = native
+            .as_ref()
+            .map_or_else(|| language.palette(s), |n| mermaid::palette(n.level));
         let kind = match language {
             Workspace if elements.iter().any(|n| n.kind == "element") => "element",
             Workspace => "softwareSystem",
-            C4 => "System",
+            C4 if native.is_none() => "System",
             _ => palette[0],
         };
         Ok(Self {
+            native,
             language,
             palette,
             elements,
