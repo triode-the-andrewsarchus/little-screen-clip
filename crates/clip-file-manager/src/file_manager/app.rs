@@ -71,7 +71,7 @@ impl DropDestination {
 
 struct FileManagerApp {
     vector_runtime: Option<clip_ui::vectors::Runtime>,
-    map_runtime: Option<super::geography::gpu::Runtime>,
+    map_runtime: Option<clip_studios::geography::Runtime>,
     embroidery_runtime: Option<super::embroidery::gpu::Runtime>,
     browser: FileManager,
     viewers: super::viewers::Viewers,
@@ -103,7 +103,7 @@ impl FileManagerApp {
         let map_runtime = cc
             .gl
             .as_ref()
-            .map(|gl| super::geography::gpu::Runtime::install(ctx, gl));
+            .map(|gl| clip_studios::geography::Runtime::install(ctx, gl));
         let embroidery_runtime = cc
             .gl
             .as_ref()

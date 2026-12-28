@@ -1,6 +1,6 @@
 # Hardware tools
 
-Press **F13** or use **Ctrl+K** and type the tool name. These panels normally read physical inputs. The examples run without a keyboard device, camera or radio attached. Device discovery messages here describe the isolated session.
+Press **F13** or use **Ctrl+K** and type the tool name. These panels normally read physical inputs. The examples run without a keyboard device or camera attached. Device discovery messages here describe the isolated session.
 
 ## Keyboard tester
 
@@ -18,8 +18,4 @@ Choose a detected camera and a supported capture format. Check the live preview 
 
 ![Webcam in the Hardware section](screen:tool-webcam)
 
-## HackRF
-
-The panel is a receive-only radio. Select the input, tune the center frequency and inspect the spectrum. The waterfall preserves earlier sweeps so a sustained signal and a short burst leave different traces.
-
-![HackRF in the Hardware section](screen:tool-hackrf)
+For the HackRF receiver, open [Radio](radio-user.md#hackrf).

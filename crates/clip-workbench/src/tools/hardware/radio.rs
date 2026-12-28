@@ -50,7 +50,7 @@ impl Tuning {
     }
 }
 
-pub(super) struct Receiver {
+pub(in crate::tools) struct Receiver {
     tuning: Tuning,
     device: Arc<std::sync::Mutex<()>>,
     feed: Option<Feed<Frame>>,

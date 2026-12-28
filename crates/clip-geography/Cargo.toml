@@ -6,6 +6,10 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+clip-kernels = { path = "../clip-kernels", features = ["compute"] }
+bytemuck = "1.25"
+wgpu = "30.0"
+pollster = "1.0"
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 serde_json.workspace = true

@@ -2,16 +2,16 @@
 mod camera;
 mod keys;
 mod radio;
+pub(super) use radio::Receiver;
 mod stream;
 
 use egui::Ui;
-pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam", "HackRF"];
+pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam"];
 
 #[derive(Default)]
 pub(super) struct State {
     keyboard: keys::Tester,
     pub camera: camera::Camera,
-    radio: radio::Receiver,
     active: Option<usize>,
 }
 
@@ -41,7 +41,6 @@ impl State {
     pub fn suspend(&mut self) {
         self.keyboard.stop();
         self.camera.stop();
-        self.radio.stop();
         self.active = None;
     }
 
@@ -55,8 +54,7 @@ impl State {
         }
         match index {
             0 => self.keyboard.show(ui),
-            1 => self.camera.show(ui),
-            _ => self.radio.show(ui),
+            _ => self.camera.show(ui),
         }
     }
 }

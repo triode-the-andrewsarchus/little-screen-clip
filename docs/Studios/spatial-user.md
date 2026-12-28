@@ -4,6 +4,8 @@ Look for the scale, coordinate system and source summary before measuring anythi
 
 ## Routes and maps
 
+Open [Maps](../Workbench/maps-user.md) in Workbench to explore without a file. On Earth, **Antenna coverage** opens the [radio planner](../Workbench/radio-user.md#antenna-coverage).
+
 Choose **Coastal track** and select a position. Compare the point’s latitude, longitude, supplied elevation and time with the distance along the track. The example has two recorded segments. A gap between them means part of the route is unknown. Use **Fit map** to return to all three shapes. Try **2D Map**, **3D Globe** and the automatic transition. **Layers** controls the overlays. Desktop basemaps and terrain are managed in **Assets & Licenses**.
 
 ![Routes and maps in Files](screen:viewer-maps)

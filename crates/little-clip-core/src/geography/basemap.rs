@@ -16,7 +16,10 @@ pub mod storage;
 pub mod tiles;
 mod vectors;
 
-pub use assets::{AssetStatus, BasemapAssets, HgtStore, SrtmTile, parse_hgt_name};
+pub use assets::{
+    AssetStatus, BasemapAssets, ElevationSampler, ElevationSource, HgtStore, SrtmTile,
+    parse_hgt_name,
+};
 pub use camera::{
     GlobeCamera, MAX_MAP_ZOOM, MIN_MAP_ZOOM, ProjectionMode, choose_contour_interval_m, wrap_lon,
     wrap_lon_delta,

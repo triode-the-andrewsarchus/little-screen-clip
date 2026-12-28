@@ -20,7 +20,7 @@ fn mirror_height_scale(content_height: f32, has_audio_strip: bool) -> f32 {
 }
 
 impl WorkbenchApp {
-    pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 13] = [
+    pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 15] = [
         (
             egui::Key::F1,
             WorkbenchView::Palette,
@@ -98,6 +98,18 @@ impl WorkbenchApp {
             WorkbenchView::Tools(crate::tools::Category::Hardware),
             "Hardware [F13]",
             Icon::Plug,
+        ),
+        (
+            egui::Key::F14,
+            WorkbenchView::Tools(crate::tools::Category::Maps),
+            "Maps [F14]",
+            Icon::Globe,
+        ),
+        (
+            egui::Key::F15,
+            WorkbenchView::Tools(crate::tools::Category::Radio),
+            "Radio [F15]",
+            Icon::Signal,
         ),
     ];
     fn render_mirror_presentation_controls(&mut self, ui: &mut egui::Ui) {

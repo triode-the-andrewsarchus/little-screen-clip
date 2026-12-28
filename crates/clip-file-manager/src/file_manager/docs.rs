@@ -218,7 +218,13 @@ fn serve_screen(
             | "viewer-editors"
             | "viewer-wiring"
     ) {
-        super::geography::gpu::headless::serve(ctx, paint)
+        clip_studios::geography::serve(
+            ctx,
+            paint,
+            |gl| super::embroidery::gpu::Runtime::install(ctx, gl),
+            // SAFETY: serve keeps the installing EGL context current until cleanup.
+            |mut runtime, gl| unsafe { runtime.destroy(gl) },
+        )
     } else {
         clip_docs::serve(ctx, clip_docs::Viewport::Screen, paint)
     }

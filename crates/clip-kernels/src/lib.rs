@@ -1,5 +1,7 @@
 //! CPU-intensive preview algorithms over in-memory samples and pixels.
 pub mod analysis;
+#[cfg(feature = "compute")]
+pub mod compute;
 pub mod denoise;
 pub mod glow;
 pub mod modal;

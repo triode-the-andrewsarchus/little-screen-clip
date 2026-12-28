@@ -11,8 +11,19 @@ license-summary = ["dep:clip-file-formats"]
 # Explicit fixtures for hosts' session-lifetime contract tests; absent in normal builds.
 test-support = ["little-clip-core/test-support"]
 
+docs = ["dep:clip-docs"]
+
 [dependencies]
 clip-file-formats = { path = "../clip-file-formats", optional = true }
+clip-geography = { path = "../clip-geography" }
+clip-docs = { path = "../clip-docs", optional = true }
+clip-search = { path = "../clip-search" }
+egui_glow.workspace = true
+url.workspace = true
+zstd.workspace = true
+zip.workspace = true
+chrono = "0.4"
+csv = "1.4"
 clip-inference = { path = "../clip-inference" }
 clip-diagrams = { path = "../clip-diagrams" }
 rustix.workspace = true
@@ -46,6 +57,7 @@ ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
 ndarray = "0.17.2"
 
 [dev-dependencies]
+egui_kittest.workspace = true
 clip-inference = { path = "../clip-inference", features = ["test-support"] }
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 little-clip-core = { path = "../little-clip-core", features = ["test-support"] }

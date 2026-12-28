@@ -80,6 +80,10 @@ class UserGuideTests(unittest.TestCase):
         self.assertIn('#bit-math', self.pages['workbench--calculators.html'].links)
         self.assertEqual(len(list(paths['screen-files-globe'].glob('*.jpg'))), 24)
         self.assertEqual(len(list(paths['screen-files-rack'].glob('*.wav'))), 36)
+        self.assertIn('screen-tool-globe-and-solar-system', keys)
+        self.assertIn('screen-tool-hackrf', keys)
+        tile = paths['screen-tool-antenna-coverage'] / 'N20E000.hgt'
+        self.assertEqual(tile.stat().st_size, 1201 * 1201 * 2)
         self.assertEqual(paths['screen-tool-quick-palette'], fixtures['audio'])
         self.assertIn('values.mean()', paths['screen-viewer-base'].read_text())
         self.assertIn('![[Reading.base#Shelf]]', paths['screen-viewer-embedded-base'].read_text())

@@ -1483,17 +1483,7 @@ pub(super) fn model_thumbnail(
     }
 }
 
-pub(super) use clip_ui::ui_ext::popup_open;
-
-/// Restricts passive preview hover to the enabled, visible portion of its row.
-pub(super) fn preview_hovered(ui: &Ui, rect: Rect) -> bool {
-    ui.is_enabled()
-        && !popup_open(ui.ctx())
-        && ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|point| rect.intersect(ui.clip_rect()).contains(point))
-}
+pub(super) use clip_ui::ui_ext::{popup_open, preview_hovered};
 
 /// Paints a file-type icon and reserves the shared strip area beside it.
 pub(super) fn strip_body(ui: &Ui, row: Rect, icon: Icon, colors: WorkbenchColors) -> Rect {

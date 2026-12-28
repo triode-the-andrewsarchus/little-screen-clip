@@ -1,25 +1,47 @@
-//! Offline geography and astronomy views and browser previews.
+//! Files adapts shared geography previews to browser rows.
+use super::{
+    filesystem::Entry,
+    media::{PreviewData, PreviewPayload},
+    shelf::preview::Ready,
+    ui,
+};
+use crate::{icons::Icon, ui_appearance::WorkbenchColors};
+pub(super) use clip_studios::geography::{Preview, Strips, Viewer};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
 
-pub(super) mod detail;
-mod finder;
-use clip_geography::geometry;
-pub(super) mod gpu;
-mod labels;
-pub(super) mod lunar_terrain;
-mod map_camera;
-mod overlay;
-mod radiation;
+pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
+    let mut data = PreviewData::new(String::new(), "Geography".into(), Icon::Image);
+    match clip_studios::geography::load(path, token) {
+        Ok((detail, preview)) => {
+            data.detail = detail;
+            data.payload = PreviewPayload::Geography(Arc::new(preview));
+        }
+        Err(error) => data.detail = error,
+    }
+    data
+}
 
-pub(super) use clip_geography::sky;
-mod sky_state;
-pub(super) mod solar;
-mod strip_preview;
-mod strips;
-mod terrain_download;
-mod tiles;
-mod timeline;
-mod viewer;
-
-pub(super) use strip_preview::{Preview, load, show_list};
-pub(super) use strips::Strips;
-pub(super) use viewer::Viewer;
+pub(super) fn show_list(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    entry: &Entry,
+    columns: ui::ListColumns,
+    ready: Option<&Ready>,
+    maps: &mut Strips,
+    colors: WorkbenchColors,
+) -> Option<usize> {
+    let rect = ui::information_strip(
+        ui,
+        row,
+        entry,
+        ready.map_or("Geographic paths", |r| &r.data.detail),
+        Some(columns),
+        colors,
+    );
+    ui.painter().rect_filled(rect, 3.0, colors.recessed);
+    let preview = ready.and_then(|r| r.data.geography())?;
+    clip_studios::geography::show_list(ui, rect, preview, maps, colors)
+}

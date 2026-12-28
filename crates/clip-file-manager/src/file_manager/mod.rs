@@ -19,7 +19,6 @@ mod database;
 mod diagram_strip;
 #[cfg(feature = "docs")]
 pub mod docs;
-mod download_batch;
 use little_clip_core::file_format as document_format;
 mod drives;
 mod ebook;
@@ -35,8 +34,7 @@ pub(crate) mod fuse_binwalk;
 mod gallery;
 mod gcode;
 mod geography;
-pub(crate) mod geography_downloader;
-mod gl_mesh;
+use clip_studios::gl_mesh;
 mod image_strip;
 mod license_strip;
 mod mail;

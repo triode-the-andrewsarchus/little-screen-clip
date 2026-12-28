@@ -335,7 +335,7 @@ def build_frames(target, site, root, strips):
                 wait = 2400
             if key in {'gaussian', 'office', 'video', 'minecraft', 'screen-viewer-office'}:
                 wait = 3800
-            if key in {'screen-tool-character-lookup', 'screen-viewer-video'}:
+            if key in {'screen-tool-character-lookup', 'screen-viewer-video', 'screen-tool-antenna-coverage'}:
                 wait = 5000
             data = renderer.draw(1200 if key in screens else 900, 1, [], wait=wait)
             (frames / f'{key}.egui').write_bytes(gzip.compress(data))
