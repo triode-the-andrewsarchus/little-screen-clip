@@ -38,7 +38,9 @@ same ten-second budget as a preview. A full queue can retry admission for
 four seconds. The outer timeout covers the entire proposal, including
 admission, and a late result cannot publish over a newer draft. The session
 reuses the checked image when the edit succeeds. Escape cancels a held
-canvas gesture before the host can close the file.
+canvas gesture or an armed connection before the host can close the file.
+Surfaces with pending actions declare when they own Escape. Keyboard
+canvases lock arrow keys to the focused widget while navigating cells.
 
 For statement-oriented formats, the index records the trimmed token offset
 and the original line range separately. Label replacement keeps the line
@@ -58,6 +60,12 @@ including read-only inherited style defaults scoped by braces. Local
 overrides never write into a default declaration. Cards and wires keep
 authored colors. The working canvas uses the shared contrast adjustment
 for strokes on each background.
+
+Matrix rows and columns use the same endpoint identities as the graph.
+The sparse index keeps all link indices for each pair in source order.
+Undirected edges appear in both directions with one underlying identity.
+Headers and cells use a common viewport transform to keep picks aligned
+while scrolling. Only the visible range is painted.
 
 The D2 adapter reads original UTF-8 ranges through
 `clip_diagrams::diagram::d2_source`. Only parsing runs during indexing.
@@ -298,6 +306,14 @@ and Undo on owned fixture copies.
   node creation, connections by click and drag, and sequence editing across
   source and timeline views. It also starts a diagram by keyboard, saves
   it, then restores the exact empty file.
+- `scripts/diagram_c4_acceptance.py` checks Mermaid C4 boundaries,
+  relationships, layout and styles.
+- `scripts/diagram_requirements_acceptance.py` follows the same relationship
+  through the requirement map, coverage, matrix and source.
+- `scripts/diagram_radar_acceptance.py` checks score edits, reordering,
+  series changes and keyboard navigation.
+- `scripts/diagram_treemap_acceptance.py` checks dividers, proportional
+  changes, nesting, branch moves and exact undo.
 - `scripts/diagram_topology_acceptance.py` checks ports, junctions,
   boundaries and resolving collisions on the native service drawing.
 - `scripts/diagram_block_grid_acceptance.py` covers moving blocks,

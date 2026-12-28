@@ -19,11 +19,24 @@ pub(super) fn draw(ui: &Ui, paint: &Painter, r: Rect, name: &str, c: &WorkbenchC
         tones: [c.text_secondary, c.accent, c.success, c.warning],
     };
     match name {
+        "Disk usage" => {
+            art.bar(12., 3., 36., 37., 1);
+            art.bar(50., 3., 47., 16., 2);
+            art.bar(50., 21., 20., 19., 3);
+            art.bar(72., 21., 25., 19., 0);
+        }
         "Pie" => art.pie(),
+        "Product comparison" => art.radar(),
+        "Network" => art.network(),
+        "Blank whiteboard" => art.paper(),
+        "Connected shapes" => art.shapes(),
         "Quadrants" => art.quadrants(),
         "Energy flows" => art.ribbons(),
         "Mind map" => art.tree(),
         "Git history" => art.history(),
+        "Throughput" | "Latency" | "Scatter plot" | "Bars and targets" | "Area and line" => {
+            art.chart(name)
+        }
         "States" | "Decision" => art.states(),
         "Activity" => art.activity(),
         "C4" | "C4 model" | "Use cases" => art.actor(name == "Use cases"),
@@ -62,6 +75,78 @@ impl KeyArt<'_> {
             (1.4, color),
             StrokeKind::Inside,
         );
+    }
+
+    fn radar(&self) {
+        let angles = |i: usize, r: f32| {
+            let angle = i as f32 * std::f32::consts::TAU / 6.;
+            [54. + r * angle.sin(), 22. - r * angle.cos()]
+        };
+        for i in 0..6 {
+            self.path(&[[54., 22.], angles(i, 20.)], 0);
+        }
+        for (radii, tone) in [
+            ([20.; 6], 0),
+            ([16., 12., 9., 15., 19., 12.], 1),
+            ([8., 17., 16., 7., 9., 17.], 2),
+        ] {
+            let pts: [_; 7] = std::array::from_fn(|i| angles(i, radii[i % 6]));
+            self.path(&pts, tone);
+        }
+    }
+
+    fn network(&self) {
+        let a = [14., 22.];
+        let b = [52., 6.];
+        let c = [52., 38.];
+        let d = [94., 22.];
+        self.path(&[a, b, d, c, a], 0);
+        self.path(&[b, c], 0);
+        for ([x, y], tone) in [(a, 1), (b, 2), (c, 3), (d, 1)] {
+            self.dot(x, y, 5., tone);
+        }
+    }
+
+    fn paper(&self) {
+        self.bar(24., 2., 60., 40., 0);
+        self.path(&[[45., 22.], [63., 22.]], 1);
+        self.path(&[[54., 13.], [54., 31.]], 1);
+    }
+
+    fn shapes(&self) {
+        self.bar(10., 10., 26., 24., 1);
+        self.paint.arrow(
+            self.point(37., 22.),
+            vec2(28., 0.) * self.scale,
+            (1.8, self.tones[0]),
+        );
+        self.paint.add(Shape::ellipse_stroke(
+            self.point(84., 22.),
+            vec2(16., 12.) * self.scale,
+            (2., self.tones[2]),
+        ));
+    }
+
+    fn chart(&self, name: &str) {
+        let plot = Rect::from_min_max(self.point(18., 5.), self.point(90., 38.));
+        let kind = match name {
+            "Scatter plot" => "circle",
+            "Area and line" => "area",
+            _ => "bar",
+        };
+        chart::paint_mark(self.paint, plot, self.tones[1], kind);
+        if matches!(name, "Bars and targets" | "Area and line") {
+            chart::paint_mark(
+                self.paint,
+                plot.shrink2(vec2(0., 6. * self.scale)),
+                self.tones[3],
+                "line",
+            );
+        } else if kind == "circle" {
+            for (x, y) in [(28., 14.), (47., 21.), (67., 10.), (86., 18.)] {
+                self.dot(x, y, 3., 2);
+            }
+        }
     }
 
     fn history(&self) {
@@ -381,6 +466,25 @@ impl KeyArt<'_> {
                         self.bar(x + 4., 8. + j as f32 * 10., 15., 6., tone);
                     }
                 }
+            }
+            "Shared fields" => {
+                self.path(&[[31., 22.], [78., 22.]], 0);
+                for x in [8., 69.] {
+                    self.bar(x, 6., 30., 32., 1);
+                    self.bar(x, 6., 30., 6., 1);
+                    self.bar(x + 4., 16., 22., 4., 2);
+                    self.bar(x + 4., 24., 22., 4., 2);
+                }
+                self.dot(54., 22., 5., 2);
+            }
+            "Requirements" => {
+                for (y, tone) in [(3., 2), (24., 3)] {
+                    self.path(&[[39., y + 8.], [54., y + 8.], [54., 22.], [70., 22.]], 0);
+                    self.bar(8., y, 31., 16., tone);
+                    self.path(&[[18., y + 8.], [22., y + 12.], [29., y + 4.]], tone);
+                }
+                self.bar(70., 8., 31., 28., 1);
+                self.bar(70., 8., 31., 6., 1);
             }
             "Classes" | "Entities" | "Tables" | "People" => {
                 self.path(&[[43., 17.], [54., 17.], [54., 28.], [65., 28.]], 0);

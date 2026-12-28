@@ -13,8 +13,8 @@ draft. Use **Save As** to make a separate copy.
 
 When several examples are available, hover a card or focus it with Tab to
 preview it. On a narrow window, the cards fill the available space. Click
-one to start. You can also press Ctrl+F, type part of an example name and
-press Enter for the first match. One **Undo** restores the empty file and
+one to start. You can also press Ctrl+F, type part of an example name or a Mermaid
+header and press Enter for the first match. One **Undo** restores the empty file and
 the full set of examples. Choose **Edit text** to write your own first line.
 
 **Source** shows the highlighted draft beside the drawing. **Edit text** uses
@@ -38,11 +38,11 @@ updates. Check its notices before saving.
 ## Which tools open for my file?
 
 The table covers the 30 entries in [Kroki's diagram catalog](https://kroki.io/).
-C4 is an option inside PlantUML. The local catalog also includes draw.io.
+C4 models are available in PlantUML and Mermaid. The local catalog also includes draw.io.
 
 | Format and example suffix | Graphical workflow |
 | --- | --- |
-| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant and XY charts. Edit class members and entity relationships on cards. |
+| [Mermaid](mermaid-editor-user.md) `.mermaid` | Build flowcharts, sequences, [Git histories](mermaid-history-user.md), [C4 models](mermaid-c4-user.md), [requirements](mermaid-requirements-user.md), [service maps](mermaid-topology-user.md), [block diagrams](mermaid-blocks-user.md), [Sankey flows](mermaid-sankey-user.md), state machines, Gantt schedules, mind maps, Kanban boards, journeys, timelines, pie, quadrant, [radar](mermaid-radar-user.md), [treemaps](mermaid-treemap-user.md) and XY charts. Edit class members and entity relationships on cards. |
 | [Excalidraw](excalidraw-editing-user.md) `.excalidraw` | Draw and label shapes. Attach arrows, edit bends, style tips and arrange the drawing. |
 | Vega `.vega.json` | Choose a mark, drag fields onto the preview, edit its records and set scale domains and colors. |
 | Vega-Lite `.vl.json` | Build a chart from fields, swap axes, set summaries, change styles and edit individual layers. |
@@ -98,8 +98,18 @@ lays out recognized relationships. **Rendered** shows what the diagram
 engine draws, including custom styles and layout rules.
 
 For a dense graph, switch to **Matrix**. The row is the starting node and
-the number above a column is the destination. Hover a cell for both names.
-Click an empty cell to connect the nodes or a filled dot to inspect a link.
+the column is the destination. Names stay visible when scrolling. Narrow
+columns use the row numbers. Hover a cell for both names and the link labels.
+Select a heading to inspect its node. Select an empty cell to connect the
+two nodes or a filled dot to inspect a link. A number inside the dot counts
+parallel links. Select it again to cycle through them. Arrow keys move the
+focus and Enter activates the focused cell. In an
+[undirected graph](../examples/diagrams/network.gv), both halves of the
+grid refer to the same connections.
+
+Try the [review decision](../examples/diagrams/decision.gv) for a loop with
+two outcomes, or [D2 tables](../examples/diagrams/tables.d2) to follow
+connections between named columns.
 
 ### Arrange a Lini drawing
 
@@ -387,6 +397,11 @@ the route. Only points stored in the file have movable handles.
   endpoints in Source. Choose an arrow style in the connection inspector.
 
 ## Work with data
+
+Try [daily orders and targets](../examples/diagrams/orders.vl.json) to
+compare a bar and line layer, [cycling routes](../examples/diagrams/routes.vl.json)
+to explore a scatter plot or [packed and sent parcels](../examples/diagrams/loads.vega.json)
+for two Vega marks sharing a scale.
 
 In **Build**, choose a layer and a mark. Drag a field onto the bottom of
 the preview for X, the left for Y or the middle for color. You can also

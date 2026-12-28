@@ -10,6 +10,7 @@ mod ink;
 #[derive(Default)]
 pub(in crate::text_editor) struct Gallery {
     filter: String,
+    reset_scroll: bool,
     current: Option<&'static str>,
 }
 
@@ -97,6 +98,7 @@ fn examples(format: Format) -> Vec<Example> {
 impl Gallery {
     fn filter(&mut self, ui: &mut Ui, f: Format, entries: &mut Vec<Example>) -> bool {
         let mut focus = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F));
+        let previous = self.filter.clone();
         let enter = text_field(
             ui,
             &mut self.filter,
@@ -123,15 +125,20 @@ impl Gallery {
                 q.split_whitespace().all(|word| terms.contains(word))
             });
         }
+        self.reset_scroll |= previous != self.filter;
         enter
     }
 
     fn grid(&mut self, ui: &mut Ui, entries: &[Example], p: &AppPalette) -> Option<Example> {
         let gap = 8.;
         ui.spacing_mut().item_spacing = Vec2::splat(gap);
-        ScrollArea::vertical()
-            .id_salt(("examples", &self.filter))
-            .auto_shrink([false, false])
+        let mut scroll = ScrollArea::vertical()
+            .id_salt("examples")
+            .auto_shrink([false, false]);
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll
             .show(ui, |ui| {
                 let w = (ui.available_width() - 8.).max(1.);
                 let count = ((w + gap) / 149.).floor().clamp(1., 6.) as usize;
@@ -197,17 +204,25 @@ impl Gallery {
         if entries.len() == 1 {
             return first.preview(ui, f, preview, p).then_some(first.body);
         }
+        // With a few choices put them in a narrow rail so the preview can
+        // use the rest of the canvas. Large collections need a wider grid.
+        let wide = ui.available_width() >= 604.;
+        let rail = entries.len() <= 10;
         let layout = StudioPanelLayout {
-            right: ui.available_width() >= 604.,
-            right_width: ui.available_width() * 0.36,
+            left: wide && rail,
+            right: wide && !rail,
+            left_width: if entries.len() <= 4 { 202. } else { 336. },
+            right_width: ui.available_width() * 0.4,
             ..Default::default()
         }
         .allocate_resizable(ui, p, "diagram_templates");
+        let cards = layout.left.unwrap_or(layout.center);
+        let paper = layout.left.map(|_| layout.center).or(layout.right);
         let mut picked = None;
-        StudioPanelLayout::show_region(ui, layout.center, |ui| {
+        StudioPanelLayout::show_region(ui, cards, |ui| {
             picked = self.grid(ui, &entries, p);
         });
-        if let Some(right) = layout.right {
+        if let Some(right) = paper {
             StudioPanelLayout::show_region(ui, right, |ui| {
                 let active = entries
                     .iter()

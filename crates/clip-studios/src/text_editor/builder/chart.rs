@@ -9,6 +9,7 @@ mod build;
 mod data;
 mod edit;
 mod gallery;
+pub(super) use gallery::paint_mark;
 mod json;
 mod style;
 #[cfg(test)]

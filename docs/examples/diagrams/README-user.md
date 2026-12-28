@@ -86,7 +86,26 @@ Incomplete or failed inferred renders stay readable text on the little screen.
 Use Copy source to publish edits, or Save As to create a new file in an existing
 directory. Original clipboard bytes are retained until explicitly edited.
 
+## Graphs and charts
+
+- Try a directed [review loop](decision.gv) or an undirected [street
+  network](network.gv). Select the same link in the graph and its matrix.
+- Compare [orders and targets](orders.vl.json) across two Vega-Lite layers.
+  For a scatter plot, open [routes](routes.vl.json).
+- In Vega, [parcels](loads.vega.json) uses an area and a line for two
+  measures on the same timeline.
+
 ## Mermaid layouts
+
+- Add a database to the [store model](c4.mermaid) in the
+  [C4 editor](../../diagrams/mermaid-c4-user.md).
+- Find a missing verification in the [breaker](requirements.mermaid) with
+  the [requirements editor](../../diagrams/mermaid-requirements-user.md).
+- Move a score in the [camera comparison](comparison.mermaid) with the
+  [radar editor](../../diagrams/mermaid-radar-user.md).
+- Open the [disk usage map](storage.mermaid) in the
+  [treemap editor](../../diagrams/mermaid-treemap-user.md) and drag
+  a divider to redistribute storage.
 
 - Connect services by their side ports in [Service topology](services.mermaid).
   The [topology guide](../../diagrams/mermaid-topology-user.md) covers routing and groups.

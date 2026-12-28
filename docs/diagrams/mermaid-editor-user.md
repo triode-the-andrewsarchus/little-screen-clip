@@ -9,6 +9,18 @@ In charts, Gantt schedules, journeys and timelines, click the diagram
 title to change it or choose **+ Title** to add one. Use Source for
 titles set in front matter or embedded in a declaration.
 
+## Models and comparisons
+
+- In [C4 model](mermaid-c4-user.md), add a database inside a system
+  boundary and connect it to a service. Switch to **Rendered** to check
+  how the native layout places labels and groups.
+- Use [Requirements](mermaid-requirements-user.md) to find a missing
+  verification, add its evidence and follow the resulting link on the map.
+- Choose [Product comparison](mermaid-radar-user.md) to drag scores along
+  the spokes of a radar chart. Switch to the table for exact values.
+- Open [Disk usage](mermaid-treemap-user.md) to drill into a folder,
+  drag a divider to share space or move a file between branches.
+
 ## Services, blocks and flows
 
 - Use [Service topology](mermaid-topology-user.md) for servers, stores,

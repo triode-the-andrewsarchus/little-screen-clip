@@ -19,6 +19,21 @@ an earlier revision cannot accept edits.
 
 ## Structured diagrams
 
+The heading control checks the original document with Merman’s bounded
+front matter parser. A title there may be absent from the family model.
+Display the metadata heading when available and leave edits to Source
+for metadata, ambiguous declarations and inline headers. This prevents a
+second title from being inserted after the declaration.
+
+[Requirements](mermaid-requirements-user.md) share source identities across
+the relationship map, coverage view and matrix. [C4](mermaid-c4-user.md)
+uses the architecture canvas with a Mermaid macro index. The
+[radar chart](mermaid-radar-user.md) maps each score in the plot and table
+back to its authored position or named axis. The
+[treemap](mermaid-treemap-user.md) uses the indentation tree to resolve
+a selected rectangle to a leaf or group. A divider gesture changes both
+sides in a single edit and preserves their combined value.
+
 See [Git history](mermaid-history-dev.md),
 [block layouts](mermaid-blocks-dev.md),
 [service topologies](mermaid-topology-dev.md) and

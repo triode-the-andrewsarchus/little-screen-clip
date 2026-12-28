@@ -57,7 +57,12 @@ impl Sheet<'_> {
     }
 }
 
-fn paint_mark(paint: &egui::Painter, sample: Rect, ink: Color32, kind: &str) {
+pub(in crate::text_editor::builder) fn paint_mark(
+    paint: &egui::Painter,
+    sample: Rect,
+    ink: Color32,
+    kind: &str,
+) {
     let points = [0.33, 0.9, 0.56, 1.0].map(|a| sample.bottom() - sample.height() * a);
     let points: [_; 4] =
         std::array::from_fn(|i| pos2(sample.left() + i as f32 * sample.width() / 3., points[i]));

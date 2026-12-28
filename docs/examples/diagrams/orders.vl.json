@@ -1,0 +1,32 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Daily orders (bars) and targets (line)",
+  "width": 420,
+  "height": 230,
+  "data": {"values": [
+    {"day": "Mon", "orders": 45, "target": 48},
+    {"day": "Tue", "orders": 62, "target": 52},
+    {"day": "Wed", "orders": 56, "target": 60},
+    {"day": "Thu", "orders": 68, "target": 61},
+    {"day": "Fri", "orders": 72, "target": 65},
+    {"day": "Sat", "orders": 47, "target": 53}
+  ]},
+  "layer": [
+    {
+      "name": "Orders",
+      "mark": {"type": "bar", "color": "#295f98", "cornerRadiusEnd": 3},
+      "encoding": {
+        "x": {"field": "day", "type": "ordinal", "sort": null, "title": "Day", "axis": {"labelAngle": 0}},
+        "y": {"field": "orders", "type": "quantitative", "title": "Orders"}
+      }
+    },
+    {
+      "name": "Target",
+      "mark": {"type": "line", "color": "#d56518", "strokeWidth": 3, "point": {"filled": true, "fill": "#d56518", "size": 65}},
+      "encoding": {
+        "x": {"field": "day", "type": "ordinal", "sort": null, "title": "Day", "axis": {"labelAngle": 0}},
+        "y": {"field": "target", "type": "quantitative", "title": "Orders"}
+      }
+    }
+  ]
+}
