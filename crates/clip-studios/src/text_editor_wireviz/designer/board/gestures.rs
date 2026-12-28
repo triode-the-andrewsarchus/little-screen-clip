@@ -73,7 +73,7 @@ impl WireEditor {
         pos: Option<Pos2>,
         part: library::Placement,
     ) {
-        let dropped = part.dragging && !ui.input(|i| i.pointer.primary_down());
+        let dropped = part.dragging && !ui.input(clip_ui::ui_ext::drag_held);
         if let Some(pt) = pos {
             let board = response.rect;
             let size = clip_harness::layout::block_size(part.rows());
@@ -196,7 +196,7 @@ impl WireEditor {
             let msg = format!("Leave room for {}", m.drawing.blocks[j].name);
             hint(ui, rect, &msg, ui.visuals().error_fg_color);
         }
-        if !ui.input(|i| i.pointer.primary_down()) {
+        if !ui.input(clip_ui::ui_ext::drag_held) {
             self.designer.moving = None;
             if let Some(xy) = moving.pending
                 && moving.conflict.is_none()

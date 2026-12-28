@@ -166,9 +166,8 @@ impl Graph {
         if let Some(target) = self.lanes.reveal.take() {
             grid.reveal(ui, target);
         }
-        let pointer = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
+        let pointer =
+            clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pointer
             .filter(|pt| ui.clip_rect().contains(*pt))
             .and_then(|pt| grid.pick(pt));

@@ -144,9 +144,11 @@ impl WireEditor {
             .frame(rect, m, &self.connected, !self.model_stale);
         let camera = &mut self.designer.camera;
         camera.input(ui, &response, rect);
-        let pointer = ui.ctx().pointer_hover_pos().filter(|pt| {
-            rect.contains(*pt) && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx())
-        });
+        let pointer = ui
+            .input(|i| clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.hover_pos()))
+            .filter(|pt| {
+                rect.contains(*pt) && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx())
+            });
         let d = self.designer.overlay.as_ref().unwrap_or(&m.drawing);
         let hit = pointer
             .filter(|_| self.designer.placing.is_none())
@@ -180,16 +182,10 @@ impl WireEditor {
         self.board_gestures(ui, m, &response, hit, pointer);
     }
     fn board_tools(&mut self, ui: &mut Ui, m: &Model, palette: &AppPalette) {
-        use clip_ui::ui_ext::{ZoomAction, zoom_control_bar};
         let h = m.editable.harness();
         ui.horizontal_wrapped(|ui| {
             let camera = &mut self.designer.camera;
-            match zoom_control_bar(ui, camera.zoom_percent().round() as u32, palette) {
-                Some(ZoomAction::ZoomIn) => camera.scale = (camera.scale * 1.25).min(16.),
-                Some(ZoomAction::ZoomOut) => camera.scale = (camera.scale / 1.25).max(0.001),
-                Some(ZoomAction::Fit) => camera.fitted = false,
-                None => (),
-            }
+            camera.controls(ui, palette);
             let button = |label: &str| ButtonRole::Secondary.button(label.to_owned(), palette);
             if ui
                 .add_enabled(self.connected.len() > 1, button("Fit net"))

@@ -187,9 +187,7 @@ impl Tree {
                 view.pan(r.center() - selected.center());
             }
         }
-        let point = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
+        let point = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hit = |pt| plan.hit(view.world(pt, r));
         let hover = point.filter(|&pt| r.contains(pt)).and_then(hit);
         if response.clicked() || response.drag_started() {

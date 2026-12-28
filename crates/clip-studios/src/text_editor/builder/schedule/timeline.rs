@@ -141,9 +141,8 @@ impl Schedule {
                 if let Some(i) = self.scroll_to.take() {
                     ui.scroll_to_rect(sheet.rows[i].bar.expand(28.), None);
                 }
-                let point = response
-                    .interact_pointer_pos()
-                    .or_else(|| response.hover_pos());
+                let point =
+                    clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
                 let hit = point.and_then(|pt| sheet.hit(self, pt));
                 let hover = point.and_then(|pt| sheet.row(pt));
                 self.interaction(ui, &sheet, &response, hit, hover);

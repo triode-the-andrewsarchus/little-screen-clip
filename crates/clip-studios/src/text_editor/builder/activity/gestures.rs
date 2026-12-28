@@ -90,7 +90,7 @@ impl Activity {
         }
         let mut edit = None;
         let mouse = ui
-            .input(|i| i.pointer.interact_pos())
+            .input(|i| clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.interact_pos()))
             .filter(|&pt| r.contains(pt));
         if view.manual
             && (self.tools.drag.is_some() || self.tools.dragging_tool)

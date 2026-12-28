@@ -312,7 +312,7 @@ impl Chart {
             }
         }
         if let Some((cell, start, _)) = self.drag {
-            let pos = response.interact_pointer_pos().unwrap_or(start);
+            let pos = clip_ui::ui_ext::drag_position(ui, &response).unwrap_or(start);
             let shift = g.shift(pos - start);
             let v = self.shifted(cell, shift, ui.input(|i| i.modifiers.shift));
             self.drag = Some((cell, start, v));

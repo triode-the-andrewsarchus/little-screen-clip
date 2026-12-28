@@ -251,8 +251,7 @@ impl Slots {
         for item in &self.book.items {
             board.grids[item.place.track].item(&sc, s, item)
         }
-        let pt = response
-            .interact_pointer_pos()
+        let pt = clip_ui::ui_ext::drag_position(ui, &response)
             .or_else(|| response.hover_pos())
             .filter(|p| r.contains(*p))
             .map(|p| view.world(p, r));

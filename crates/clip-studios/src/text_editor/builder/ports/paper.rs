@@ -225,8 +225,7 @@ impl Ports {
         if matches!(self.drag, Some(Drag::Pan)) {
             view.pan(r.drag_delta());
         }
-        let pointer = r
-            .interact_pointer_pos()
+        let pointer = clip_ui::ui_ext::drag_position(ui, &r)
             .or_else(|| r.hover_pos())
             .filter(|p| sheet.r.contains(*p));
         let intent = match self.drag {

@@ -213,9 +213,7 @@ impl Chart {
         );
         let mut plane = Plane::new(r, self);
         let c = WorkbenchColors::from_palette(p);
-        let pt = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
+        let pt = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         plane.background(ui, p, r);
         plane.captions(ui, self, &c);
         let snap = view.snap || ui.input(|i| i.modifiers.shift);
@@ -247,9 +245,7 @@ impl Chart {
         view: &mut View,
         snap: bool,
     ) -> Option<String> {
-        let pt = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos())?;
+        let pt = clip_ui::ui_ext::drag_position(ui, response).or_else(|| response.hover_pos())?;
         let hit = plane.hit(pt, self);
         if response.clicked() || response.drag_started() {
             response.request_focus();

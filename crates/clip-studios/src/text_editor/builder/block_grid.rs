@@ -156,7 +156,7 @@ impl Surface for Blocks {
             view.reveal(self.map.focus(pick), r)
         }
         let pt = ui
-            .input(|i| i.pointer.interact_pos())
+            .input(|i| clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.interact_pos()))
             .filter(|&pt| r.contains(pt))
             .map(|pos| view.world(pos, r));
         let command = if self.tools.form.is_none() && ui.is_enabled() {

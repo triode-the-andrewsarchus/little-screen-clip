@@ -21,6 +21,38 @@ pub fn focus_text(ctx: &egui::Context, output: &mut egui::text_edit::TextEditOut
     output.state.clone().store(ctx, output.response.id);
 }
 
+/// The release that ends an in-progress drag, in global coordinates. A move
+/// or even a whole new click may follow the drop in the same input batch.
+pub fn primary_release(input: &egui::InputState) -> Option<Pos2> {
+    if !input.pointer.primary_released() {
+        return None;
+    }
+    input.events.iter().find_map(|event| match event {
+        egui::Event::PointerButton {
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            pos,
+            ..
+        } => Some(*pos),
+        _ => None,
+    })
+}
+
+/// An active drag ends on release even if another press is already queued.
+pub fn drag_held(input: &egui::InputState) -> bool {
+    input.pointer.primary_down() && !input.pointer.primary_released()
+}
+
+/// During a drag follow the pointer. Commit at the release, including when
+/// a palette outside the drop target owns the original drag response.
+pub fn drag_position(ui: &Ui, response: &Response) -> Option<Pos2> {
+    if let Some(point) = ui.input(primary_release) {
+        let transform = ui.ctx().layer_transform_from_global(response.layer_id);
+        return Some(transform.map_or(point, |t| t * point));
+    }
+    response.interact_pointer_pos()
+}
+
 /// Returns whether any popup or context menu is currently open or opening.
 pub fn popup_open(ctx: &egui::Context) -> bool {
     ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())
@@ -1833,6 +1865,53 @@ pub fn swatches(ui: &mut egui::Ui, selected: &str, colors: &[&str]) -> Option<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drag_ends_at_the_first_primary_release_even_if_the_pointer_moves_and_clicks_again() {
+        let ctx = egui::Context::default();
+        let button = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let start = egui::pos2(50., 55.);
+        let stop = egui::pos2(140., 90.);
+        let next = egui::pos2(310., 265.);
+        use egui::PointerButton::{Primary, Secondary};
+        let _ = crate::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![
+                    button(start, Primary, true),
+                    egui::Event::PointerMoved(stop),
+                    button(start, Secondary, false),
+                    button(stop, Primary, false),
+                    egui::Event::PointerMoved(next),
+                    button(next, Primary, true),
+                    button(next, Primary, false),
+                    egui::Event::PointerGone,
+                    button(next, Primary, true),
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(ctx.input(|i| i.pointer.primary_down()));
+                assert!(!ctx.input(drag_held));
+                assert_eq!(ctx.input(primary_release), Some(stop));
+                ctx.root_ui(|ui| {
+                    let response =
+                        ui.allocate_response(egui::vec2(300., 200.), egui::Sense::drag());
+                    let offset = egui::vec2(20., 12.);
+                    ctx.set_transform_layer(
+                        response.layer_id,
+                        egui::emath::TSTransform::from_translation(offset),
+                    );
+                    assert_eq!(drag_position(ui, &response), Some(stop - offset));
+                });
+            },
+        );
+    }
+
     #[test]
     fn plot_axes_round_trip_signed_values_and_reversed_screen_coordinates() {
         let x = super::PlotAxis::new([-5.0, 3.0], [91.0, 91.5]);

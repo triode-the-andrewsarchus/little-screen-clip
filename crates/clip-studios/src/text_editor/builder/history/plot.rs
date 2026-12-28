@@ -158,7 +158,7 @@ impl History {
                 return Some(self.commit(s, lane));
             }
         }
-        let pt = response.interact_pointer_pos().filter(|&pt| r.contains(pt));
+        let pt = clip_ui::ui_ext::drag_position(ui, response).filter(|&pt| r.contains(pt));
         if response.drag_stopped_by(Primary) {
             let point = pt.map(|p| view.world(p, r));
             return self.finish(s, view, point);

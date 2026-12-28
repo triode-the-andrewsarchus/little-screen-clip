@@ -149,9 +149,7 @@ impl Pie {
             _ => self.values(),
         };
         let ends = stops(&values);
-        let pt = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
+        let pt = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pt.and_then(|pt| wheel.sector(pt, &ends));
         if response.clicked() || response.drag_started() {
             response.request_focus();
@@ -220,7 +218,7 @@ impl Pie {
                 self.drag = Some(Drag::Amount(i));
             }
             if matches!(self.drag,Some(Drag::Amount(j)) if i==j)
-                && let Some(pt) = response.interact_pointer_pos()
+                && let Some(pt) = clip_ui::ui_ext::drag_position(ui, &response)
             {
                 let value = scale.value((pt.x - track.left()) / track.width());
                 values[i] = if counts { value.round() } else { value };

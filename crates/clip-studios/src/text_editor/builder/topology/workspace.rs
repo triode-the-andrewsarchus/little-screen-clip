@@ -321,7 +321,9 @@ impl Topology {
             self.start(hit, true);
         }
         if response.drag_stopped_by(Primary) {
-            let Some(pt) = response.interact_pointer_pos().filter(|pt| r.contains(*pt)) else {
+            let Some(pt) =
+                clip_ui::ui_ext::drag_position(ui, response).filter(|pt| r.contains(*pt))
+            else {
                 self.cancel();
                 return None;
             };

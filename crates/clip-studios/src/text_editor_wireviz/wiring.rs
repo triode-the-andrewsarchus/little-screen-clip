@@ -14,7 +14,7 @@ impl WireEditor {
                 input.pointer.button_released(egui::PointerButton::Primary),
                 input.key_pressed(egui::Key::Escape)
                     || input.pointer.button_pressed(egui::PointerButton::Middle),
-                input.pointer.interact_pos(),
+                clip_ui::ui_ext::primary_release(input).or_else(|| input.pointer.interact_pos()),
             )
         });
         if cancel && self.drag.take().is_some() {

@@ -102,8 +102,7 @@ impl Picture {
         if response.drag_stopped_by(Primary) {
             let drag = self.input.drag.take()?;
             self.input.start = None;
-            let pt = response
-                .interact_pointer_pos()
+            let pt = clip_ui::ui_ext::drag_position(ui, response)
                 .filter(|p| response.rect.contains(*p))?;
             return self.finish(s, view, plane, snap, drag, pt);
         }

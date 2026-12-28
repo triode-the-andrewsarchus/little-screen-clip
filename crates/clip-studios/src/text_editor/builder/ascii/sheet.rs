@@ -70,7 +70,9 @@ impl Tools {
                 let mut visible = sheet.visible;
                 visible.min += gutter;
                 hover = ui
-                    .input(|i| i.pointer.hover_pos())
+                    .input(|i| {
+                        clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.hover_pos())
+                    })
                     .filter(|pt| visible.contains(*pt))
                     .filter(|_| {
                         response.hovered() || self.drag.is_some() || response.drag_stopped()

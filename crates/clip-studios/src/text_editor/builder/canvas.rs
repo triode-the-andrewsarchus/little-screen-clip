@@ -15,7 +15,7 @@ const HEADER: f32 = 42.;
 const ROW: f32 = 24.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Shape {
+pub(in crate::text_editor) enum Shape {
     #[default]
     Box,
     Round,
@@ -279,6 +279,11 @@ impl Board {
             ..Default::default()
         }
     }
+    /// Read the resolved style and caption used by the drawing.
+    pub fn card(&self, index: usize) -> Option<&Card> {
+        self.cards.get(index)
+    }
+
     /// Update probe feedback in place. Neither the secondary caption nor
     /// the outline participates in card sizing or connection routing.
     pub fn node_feedback(&mut self, node: usize, detail: String, stroke: Option<Color32>) {
@@ -446,9 +451,7 @@ impl Board {
         self.reveal_selection(view, r);
         let navigator = Self::navigate(ui, view, r, bounds);
         let hit = |pt| self.pick(world(&view.camera, pt, r), view.camera.scale as f32);
-        let pt = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
+        let pt = clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
         let hover = pt.filter(|pt| r.contains(*pt)).and_then(hit);
         let origin = ui.input(|i| i.pointer.press_origin());
         if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
@@ -496,7 +499,7 @@ impl Board {
             // egui clears press_origin on the release frame.
             let (from, start) = self.drag.take()?;
             if self.moving {
-                let at = ui.input(|i| i.pointer.interact_pos())?;
+                let at = clip_ui::ui_ext::drag_position(ui, response)?;
                 if !response.rect.contains(at) {
                     return None;
                 }

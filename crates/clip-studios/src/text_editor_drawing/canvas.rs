@@ -79,8 +79,11 @@ impl DrawingEditor {
         let Some(model) = self.model.clone() else {
             return;
         };
-        let pointer = ui.input(|input| input.pointer.interact_pos());
-        if response.hovered()
+        let pointer = ui.input(|input| {
+            clip_ui::ui_ext::primary_release(input).or_else(|| input.pointer.interact_pos())
+        });
+        if self.gesture.is_none()
+            && response.hovered()
             && ui.input(|input| input.pointer.primary_pressed())
             && let Some(pointer) = pointer
         {
@@ -711,12 +714,15 @@ mod tests {
         frame(&mut editor, vec![egui::Event::PointerMoved(b)]);
         frame(
             &mut editor,
-            vec![egui::Event::PointerButton {
-                pos: b,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            }],
+            vec![
+                egui::Event::PointerButton {
+                    pos: b,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerMoved(a),
+            ],
         );
         assert!(editor.busy());
         let deadline = Instant::now() + Duration::from_secs(3);

@@ -111,22 +111,8 @@ impl DrawingEditor {
         palette: &AppPalette,
         preview: &Preview,
     ) {
-        use clip_ui::ui_ext::ZoomAction;
         ui.horizontal_wrapped(|ui| {
-            match clip_ui::ui_ext::zoom_control_bar(
-                ui,
-                self.camera.zoom_percent().round() as u32,
-                palette,
-            ) {
-                Some(ZoomAction::ZoomIn) => {
-                    self.camera.scale = (self.camera.scale * 1.25).clamp(0.001, 16.)
-                }
-                Some(ZoomAction::ZoomOut) => {
-                    self.camera.scale = (self.camera.scale / 1.25).clamp(0.001, 16.)
-                }
-                Some(ZoomAction::Fit) => self.camera.fitted = false,
-                None => {}
-            }
+            self.camera.controls(ui, palette);
             if ui
                 .add(clip_ui::buttons::ButtonRole::Secondary.button("1:1", palette))
                 .on_hover_text("Actual size")

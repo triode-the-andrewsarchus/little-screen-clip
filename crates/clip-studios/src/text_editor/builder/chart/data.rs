@@ -272,7 +272,8 @@ impl Sheet<'_> {
                 let paint = ui.painter_at(r);
                 let chart = r.shrink2(vec2(0., 22.));
                 let y = |v: f64| chart.bottom() - range.fraction(v) * chart.height();
-                if let Some((i, value)) = tools.drag_value(&response, at, &values, &range, col) {
+                if let Some((i, value)) = tools.drag_value(ui, &response, at, &values, &range, col)
+                {
                     edit = Some(replace(s, cells[i].span.clone(), &value.to_string()));
                 }
                 paint.line_segment(
@@ -330,6 +331,7 @@ fn literal(value: &str, kind: Kind) -> Option<String> {
 impl Tools {
     fn drag_value(
         &mut self,
+        ui: &Ui,
         r: &egui::Response,
         at: &mut Cursor,
         values: &[f64],
@@ -358,7 +360,7 @@ impl Tools {
         }
         let (_, value) = self.drag.as_mut()?;
         let plot = r.rect.shrink2(vec2(0., 22.));
-        let pt = r.interact_pointer_pos()?;
+        let pt = clip_ui::ui_ext::drag_position(ui, r)?;
         *value = range.value((plot.bottom() - pt.y) / plot.height());
         if !r.drag_stopped() {
             return None;

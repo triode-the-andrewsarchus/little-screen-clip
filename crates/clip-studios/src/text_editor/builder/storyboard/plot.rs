@@ -222,9 +222,8 @@ impl Board {
             .show(ui, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 let layout = Layout::new(self, rect);
-                let pt = response
-                    .interact_pointer_pos()
-                    .or_else(|| response.hover_pos());
+                let pt =
+                    clip_ui::ui_ext::drag_position(ui, &response).or_else(|| response.hover_pos());
                 let hover = pt.and_then(|point| layout.hit(self, point));
                 if std::mem::take(&mut self.reveal) {
                     ui.scroll_to_rect(layout.focus_rect(self.selected).expand(7.), None);
@@ -280,11 +279,12 @@ impl Board {
         if response.dragged() && !matches!(self.drag, None | Some(Drag::Score(..))) {
             drawing::scroll_edges(ui, response);
         }
-        self.finish_drag(layout, response, s, view)
+        self.finish_drag(ui, layout, response, s, view)
     }
 
     fn finish_drag(
         &mut self,
+        ui: &Ui,
         layout: &Layout,
         response: &egui::Response,
         s: &str,
@@ -293,7 +293,7 @@ impl Board {
         let drag = self.drag?;
         if response.drag_stopped() {
             self.cancel();
-            let pt = response.interact_pointer_pos()?;
+            let pt = clip_ui::ui_ext::drag_position(ui, response)?;
             if let Drag::Score(i, _) = drag {
                 return self.score(s, i, layout.at_y(pt.y), view);
             }

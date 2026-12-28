@@ -3,6 +3,7 @@
 //! and a requested focus survive successful validation of an edit.
 use super::*;
 use canvas::{Pick, View};
+pub(super) use clip_ui::ui_ext::drag_position;
 pub(super) mod measure;
 pub(super) mod plane;
 mod title;
@@ -10,7 +11,12 @@ pub(super) use title::Title;
 
 /// egui sizes arrowheads relative to the line. Keep the drag destination
 /// readable even if a connection spans the full width of the sheet.
-pub(super) fn drag_arrow(paint: &egui::Painter, from: egui::Pos2, to: egui::Pos2, stroke: Stroke) {
+pub(in crate::text_editor) fn drag_arrow(
+    paint: &egui::Painter,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    stroke: Stroke,
+) {
     let delta = to - from;
     let head = to - delta.normalized() * delta.length().min(42.);
     if from.distance(head) > 0.5 {
@@ -71,6 +77,10 @@ pub(super) fn kind(f: Format, s: &str) -> Option<Kind> {
             "treemap" | "treemap-beta" => Some(Kind {
                 title: "Treemap",
                 parse: treemap::parse,
+            }),
+            "packet" | "packet-beta" => Some(Kind {
+                title: "Packet",
+                parse: packet::parse,
             }),
             "gitGraph" | "gitGraph:" => Some(Kind {
                 title: "Git history",
@@ -133,7 +143,7 @@ pub(super) fn press(ui: &Ui, response: &egui::Response) -> Option<egui::Pos2> {
     }
     response.request_focus();
     ui.input(|i| i.pointer.press_origin())
-        .or_else(|| response.interact_pointer_pos())
+        .or_else(|| drag_position(ui, response))
 }
 
 /// Take one navigation command only while this chart owns keyboard focus.

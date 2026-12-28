@@ -89,7 +89,8 @@ impl Figure {
         }
         if r.drag_stopped_by(Primary) {
             let drag = self.input.drag.take()?;
-            let Some(pt) = r.interact_pointer_pos().filter(|p| r.rect.contains(*p)) else {
+            let Some(pt) = clip_ui::ui_ext::drag_position(ui, r).filter(|p| r.rect.contains(*p))
+            else {
                 self.cancel();
                 return None;
             };
