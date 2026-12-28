@@ -4,9 +4,9 @@ use crate::{file_manager::display_path, ui_appearance::WorkbenchColors};
 use egui::{RichText, Ui};
 use little_clip_core::palette::AppPalette;
 
-pub(super) fn selector(ui: &mut Ui, doc: &Document, comparison: &mut Comparison) {
+pub(super) fn selector(ui: &mut Ui, doc: &Document, comparison: &mut Comparison) -> bool {
     if comparison.numeric_rows.is_empty() {
-        return;
+        return false;
     }
     let mut selected = None;
     ui.menu_button("Track", |ui| {
@@ -34,6 +34,7 @@ pub(super) fn selector(ui: &mut Ui, doc: &Document, comparison: &mut Comparison)
     if let Some(index) = selected {
         comparison.track(doc, index);
     }
+    selected.is_some()
 }
 
 pub(super) fn panel(ui: &mut Ui, comparison: &mut Comparison, palette: &AppPalette) {

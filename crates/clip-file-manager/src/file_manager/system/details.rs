@@ -68,55 +68,82 @@ impl View {
             .iter()
             .filter(|f| f.section() != Section::Missing)
             .count();
-        ui.horizontal_wrapped(|ui| {
-            for (scope, label) in [
-                (Scope::All, "Overview".into()),
-                (Scope::Fields, format!("Fields {fields}")),
-                (Scope::Related, format!("Related {}", doc.relations.len())),
-                (Scope::Gaps, format!("Gaps {gaps}")),
-                (
-                    Scope::Changes,
-                    format!("Changes {}", self.comparison.earlier.len()),
-                ),
-            ] {
-                let choice = buttons::choice(ui, &mut self.scope, scope, label);
-                if scope == Scope::Gaps {
-                    choice.on_hover_text(
-                        "Retained values, failed reads and fields the kernel did not expose",
-                    );
-                } else if scope == Scope::Changes {
-                    choice.on_hover_text(
-                        "Compare displayed values with the first reading of this object",
-                    );
+        let compact = ui.available_width() < 825.;
+        let tracking = ui
+            .horizontal_wrapped(|ui| {
+                if compact {
+                    ui.spacing_mut().item_spacing.x = ui_ext::SPACE_XS;
+                    ui.spacing_mut().button_padding.x = 6.;
                 }
-            }
-            buttons::toggle(ui, &mut self.sources, "Sources")
-                .on_hover_text("Show source paths, raw values and observation times");
-            super::trend::selector(ui, doc, &mut self.comparison);
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .id(search)
-                    .hint_text("Filter · Ctrl+F")
-                    .desired_width(195.0),
-            );
-            if focus {
-                response.request_focus();
-            }
-            if !self.query.is_empty() && ui.small_button("Clear").clicked() {
-                self.query.clear();
-                response.request_focus();
-            }
-        });
-        if self.scope == Scope::Changes {
-            self.compare_controls(ui, doc);
-        }
+                for (scope, label) in [
+                    (Scope::All, "Overview".into()),
+                    (Scope::Fields, format!("Fields {fields}")),
+                    (Scope::Related, format!("Related {}", doc.relations.len())),
+                    (Scope::Gaps, format!("Gaps {gaps}")),
+                    (
+                        Scope::Changes,
+                        format!("Changes {}", self.comparison.earlier.len()),
+                    ),
+                ] {
+                    let choice = buttons::choice(ui, &mut self.scope, scope, label);
+                    if scope == Scope::Gaps {
+                        choice.on_hover_text(
+                            "Retained values, failed reads and fields the kernel did not expose",
+                        );
+                    } else if scope == Scope::Changes {
+                        choice.on_hover_text(
+                            "Compare displayed values with the first reading of this object",
+                        );
+                    }
+                }
+                buttons::toggle(ui, &mut self.sources, "Sources")
+                    .on_hover_text("Show source paths, raw values and observation times");
+                let tracking = super::trend::selector(ui, doc, &mut self.comparison);
+                self.filter(ui, search, focus);
+                tracking
+            })
+            .inner;
         let next = self.query.trim().to_lowercase();
         let changed = self.needle != next;
         self.needle = next;
-        changed
+        changed || tracking
     }
 
-    fn compare_controls(&mut self, ui: &mut Ui, doc: &Document) {
+    fn filter(&mut self, ui: &mut Ui, search: egui::Id, focus: bool) {
+        let clear = if self.query.is_empty() {
+            0.
+        } else {
+            ui_ext::equal_button_width(ui, &["Clear"], false) + ui.spacing().item_spacing.x
+        };
+        let remaining = ui.available_size_before_wrap().x - clear - 10.;
+        let width = if remaining < 80. {
+            195.
+        } else {
+            remaining.min(195.)
+        };
+        let hint = if width < 105. {
+            "Filter"
+        } else {
+            "Filter · Ctrl+F"
+        };
+        let response = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .id(search)
+                    .hint_text(hint)
+                    .desired_width(width),
+            )
+            .on_hover_text("Filter this view · Ctrl+F");
+        if focus {
+            response.request_focus();
+        }
+        if !self.query.is_empty() && ui.small_button("Clear").clicked() {
+            self.query.clear();
+            response.request_focus();
+        }
+    }
+
+    pub(super) fn compare_controls(&mut self, ui: &mut Ui, doc: &Document) {
         let Some(since) = self.comparison.since_ms else {
             ui.label("Comparison needs a verified object and namespace.");
             return;

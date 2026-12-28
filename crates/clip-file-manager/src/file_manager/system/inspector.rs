@@ -251,10 +251,11 @@ impl Inspector {
         // Keep the row height and the namespace button steady as the reading
         // ages. Otherwise a transient warning can move the target of a click.
         let width = ui.available_width();
-        let inline = width > 720.;
-        let path_width = if inline { width - 510. } else { width };
+        let inline = width >= 552.;
+        let reserve = (width - 196.).clamp(356., 510.);
+        let path_width = if inline { width - reserve } else { width };
         let status_width = if inline {
-            510. - ui.spacing().item_spacing.x
+            reserve - ui.spacing().item_spacing.x
         } else {
             width
         };
@@ -281,6 +282,10 @@ impl Inspector {
                 },
             );
         });
+    }
+
+    fn observation_info(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let doc = &self.document;
         if self.view.namespace {
             ui.label(format!(
                 "Mount {} · PID {} · network {} · cgroup {} · object generation {} · {}",
@@ -296,6 +301,10 @@ impl Inspector {
                 }
             ));
         }
+        if self.view.scope == details::Scope::Changes {
+            self.view.compare_controls(ui, doc);
+        }
+        super::trend::panel(ui, &mut self.view.comparison, palette);
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
@@ -356,8 +365,9 @@ impl Inspector {
         )
         .with_session_title()
         .render_header(ui, |ui| self.actions(ui, palette));
+        let was_visible = self.view.namespace;
         self.header(ui, palette);
-        self.body(ui, close, palette);
+        self.body(ui, close, palette, self.view.namespace && !was_visible);
     }
 
     /// The guides share the desktop controls for inspecting a fixed observation.
@@ -375,12 +385,23 @@ impl Inspector {
             ui.weak("Fixed example");
         });
         details::path_label(ui, &super::super::display_path(&self.document.path), false);
-        self.body(ui, &mut false, palette);
+        self.body(ui, &mut false, palette, false);
     }
 
-    fn body(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
-        let reset = self.view.controls(ui, &self.document, close);
-        super::trend::panel(ui, &mut self.view.comparison, palette);
+    fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        close: &mut bool,
+        palette: &AppPalette,
+        show_namespace: bool,
+    ) {
+        let reset = self.view.controls(ui, &self.document, close) || show_namespace;
+        // Leave the tabs and search pinned. In short windows the optional
+        // details and chart can otherwise consume the entire scroll viewport.
+        let scroll_info = ui.available_height() < 360.;
+        if !scroll_info {
+            self.observation_info(ui, palette);
+        }
         ui.separator();
         let split = self.view.overview()
             && !self.document.panoramic()
@@ -412,7 +433,7 @@ impl Inspector {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(left, size.y), column, |ui| {
                     ui.set_width(left);
-                    main.show(ui, |ui| self.contents(ui, palette, &mut focus));
+                    main.show(ui, |ui| self.contents(ui, palette, &mut focus, scroll_info));
                 });
                 ui.separator();
                 ui.allocate_ui_with_layout(egui::vec2(right, size.y), column, |ui| {
@@ -424,7 +445,7 @@ impl Inspector {
             .inner
         } else {
             main.show(ui, |ui| {
-                self.contents(ui, palette, &mut focus);
+                self.contents(ui, palette, &mut focus, scroll_info);
                 self.relations_ui(ui, palette)
             })
             .inner
@@ -449,7 +470,11 @@ impl Inspector {
         ui: &mut egui::Ui,
         palette: &AppPalette,
         focus: &mut super::overview::Focus,
+        scroll_info: bool,
     ) {
+        if scroll_info {
+            self.observation_info(ui, palette);
+        }
         let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         if let Some(error) = &self.error {
             ui.colored_label(colors.warning, format!("Observation incomplete · {error}"));
@@ -826,7 +851,7 @@ mod tests {
 
     #[test]
     fn an_aging_reading_does_not_shift_the_controls_beneath_the_header() {
-        for width in [360., 430., 720., 810., 1120.] {
+        for width in [360., 430., 580., 640., 720., 810., 1120.] {
             let mut doc = super::super::retained_provenance_fixture();
             doc.observed_ms = super::super::model::now_ms();
             let mut harness = inspector_ui(Inspector::new(doc), width, WorkbenchAppearance::Light);
@@ -1256,22 +1281,54 @@ mod tests {
         harness.get_by_label("Resume");
     }
 
+    fn changing_count() -> Inspector {
+        use super::super::model::{Fact, Value};
+        let mut doc = super::super::retained_provenance_fixture();
+        let mut count = Fact::text("Runnable tasks", "7", "/proc/loadavg".into());
+        count.origin = "procfs task counts".into();
+        count.semantic = Some(Value::Integer(7));
+        count.observed_generation = Some(doc.generation);
+        doc.facts = vec![count];
+        let mut inspector = Inspector::new(doc.clone());
+        inspector.document.facts[0].value = Some("10".into());
+        inspector.document.facts[0].semantic = Some(Value::Integer(10));
+        inspector.view.comparison.refresh(&doc, &inspector.document);
+        inspector.view.scope = details::Scope::Changes;
+        inspector
+    }
+
+    #[test]
+    fn short_window_scrolls_past_the_chart_without_losing_the_view_controls() {
+        let mut inspector = changing_count();
+        inspector.view.namespace = true;
+        inspector.view.comparison.track(&inspector.document, 0);
+        let mut h = inspector_ui(inspector, 640., WorkbenchAppearance::Light);
+        clip_ui::ui_ext::configure_workbench_style(&h.ctx);
+        h.set_size(egui::vec2(640., 356.));
+        h.run();
+        let tab = h.get_by_label("Changes 1").rect();
+        let stop = h.get_by_label("Stop tracking").rect();
+        assert!(stop.bottom() < 356., "{stop:?}");
+        assert!(h.get_by_label("Compare from now").rect().bottom() <= stop.top());
+        h.hover_at(egui::pos2(305., 328.));
+        h.event(clip_ui::test_support::scroll(egui::vec2(0., -600.)));
+        h.run();
+        let delta = h.get_by_label("+3").rect();
+        assert!(
+            delta.top() > tab.bottom() && delta.bottom() <= 356.,
+            "{tab:?}, {delta:?}"
+        );
+        assert_eq!(h.get_by_label("Changes 1").rect(), tab);
+        assert!(
+            h.query_by_label("Stop tracking")
+                .is_none_or(|button| button.rect().top() < stop.top())
+        );
+    }
+
     #[test]
     fn changes_align_in_columns_and_preserve_signed_counts_at_narrow_widths() {
-        use super::super::model::{Fact, Value};
         for width in [360., 520., 1000.] {
-            let mut doc = super::super::retained_provenance_fixture();
-            let mut count = Fact::text("Runnable tasks", "7", "/proc/loadavg".into());
-            count.origin = "procfs task counts".into();
-            count.semantic = Some(Value::Integer(7));
-            count.observed_generation = Some(doc.generation);
-            doc.facts = vec![count];
-            let mut inspector = Inspector::new(doc.clone());
-            inspector.document.facts[0].value = Some("10".into());
-            inspector.document.facts[0].semantic = Some(Value::Integer(10));
-            inspector.view.comparison.refresh(&doc, &inspector.document);
-            inspector.view.scope = details::Scope::Changes;
-            let mut h = inspector_ui(inspector, width, WorkbenchAppearance::Dark);
+            let mut h = inspector_ui(changing_count(), width, WorkbenchAppearance::Dark);
             h.run();
             let before = h.get_by_label("7").rect();
             let now = h.get_by_label("10").rect();
