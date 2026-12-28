@@ -1,7 +1,7 @@
 //! A range comes from reported limits or comparable channels. Never infer
 //! that any part of the observed span is safe or expected.
 use super::{Kind, Point, Series, Telemetry, Ui, WorkbenchColors};
-use crate::system::{attributes::decimal, model::Outcome};
+use crate::system::attributes::decimal;
 use egui::{Rect, pos2, vec2};
 
 #[derive(Clone, Copy)]
@@ -11,15 +11,9 @@ pub(super) struct Scale {
     shared: bool,
 }
 
-fn fresh(point: &Point) -> Option<f64> {
-    point
-        .value
-        .filter(|value| value.is_finite() && !point.retained && point.outcome == Outcome::Observed)
-}
-
 impl Scale {
     pub(super) fn for_row(data: &Telemetry, row: &Series) -> Option<Self> {
-        let value = fresh(&row.current)?;
+        let value = row.current.fresh_value()?;
         if let Some((low, high)) = row.range {
             if !low.is_finite()
                 || !high.is_finite()
@@ -44,7 +38,7 @@ impl Scale {
         let mut high = value;
         for series in &data.series {
             if series.current.unit == row.current.unit
-                && let Some(n) = fresh(&series.current)
+                && let Some(n) = series.current.fresh_value()
             {
                 low = low.min(n);
                 high = high.max(n);
@@ -91,7 +85,7 @@ impl Scale {
         }
         for marker in &row.markers {
             if marker.unit == row.current.unit
-                && let Some(value) = fresh(marker)
+                && let Some(value) = marker.fresh_value()
             {
                 p.vline(
                     x(value),
@@ -100,7 +94,7 @@ impl Scale {
                 );
             }
         }
-        if let Some(value) = fresh(&row.current) {
+        if let Some(value) = row.current.fresh_value() {
             let point = pos2(x(value), bar.center().y);
             let color = if row.alarm { c.danger } else { c.accent };
             p.circle_filled(point, radius, color);
@@ -113,7 +107,7 @@ pub(super) fn distance(current: &Point, marker: &Point) -> Option<String> {
     if current.unit != marker.unit || !matches!(current.unit.as_str(), "°C" | "RPM") {
         return None;
     }
-    let delta = fresh(marker)? - fresh(current)?;
+    let delta = marker.fresh_value()? - current.fresh_value()?;
     if !delta.is_finite() {
         return None;
     }

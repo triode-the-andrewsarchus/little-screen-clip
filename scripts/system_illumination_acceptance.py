@@ -7,17 +7,17 @@ from file_manager_acceptance import application_arguments, media_fixture_directo
 def fixtures(root):
     led = next(device for device in sorted(Path('/sys/class/leds').iterdir())
                if (device / 'brightness').is_file() and (device / 'trigger').is_file())
-    (root / 'a-led').symlink_to(led, target_is_directory=True)
+    (root / 'a-indicator').symlink_to(led, target_is_directory=True)
     (root / 'b-level').symlink_to(led / 'brightness')
     (root / 'c-trigger').symlink_to(led / 'trigger')
     (root / 'notes.txt').write_text('Ordinary file beside LED metadata. No outputs changed.\n')
 
 
 def exercise(session, root):
-    session.observe('01-led-strips', ['a-led', 'b-level', 'LED'])
+    session.observe('01-led-strips', ['a-indicator', 'b-level', 'LED'])
     session.hide_shelf()
-    session.observe('02-mixed-folder', ['a-led', 'b-level', 'c-trigger', 'notes.txt'])
-    x, y = session.word('02-mixed-folder', 'a-led')
+    session.observe('02-mixed-folder', ['a-indicator', 'b-level', 'c-trigger', 'notes.txt'])
+    x, y = session.word('02-mixed-folder', 'a-indicator')
     session.click(x + 32, y + 55)
     session.observe('03-led-inspector', ['Measurements and limits', 'Reported LED brightness', 'Maximum brightness', 'Selected trigger', 'Trigger/choices'])
     session.click(*session.word('03-led-inspector', 'Trigger/choices', tree=True))
@@ -28,13 +28,13 @@ def exercise(session, root):
     session.observe('03-led-policy', ['observation policy', 'read-only observations'])
     session.key('Escape')
     session.key('Escape')
-    session.observe('04-browser-return', ['a-led', 'b-level', 'c-trigger'])
+    session.observe('04-browser-return', ['a-indicator', 'b-level', 'c-trigger'])
     x, y = session.word('04-browser-return', 'b-level')
     session.click(x + 16, y, delay=0.05)
     session.click(x + 16, y)
     session.observe('05-level-inspector', ['attribute', 'Measurements and limits', 'Reported LED brightness', 'Maximum brightness'])
     session.key('Escape')
-    session.observe('06-final-folder', ['a-led', 'b-level', 'notes.txt'])
+    session.observe('06-final-folder', ['a-indicator', 'b-level', 'notes.txt'])
 
 
 def main():

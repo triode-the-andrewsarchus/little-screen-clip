@@ -59,15 +59,6 @@ fn tooltip(row: &Series) -> String {
     text
 }
 
-fn caption(point: &Point, series: &str) -> String {
-    let status = if point.retained { "Last · " } else { "" };
-    if point.label == series || point.label == "Full/design estimate" {
-        format!("{status}{}", point.display)
-    } else {
-        format!("{status}{}: {}", point.label, point.display)
-    }
-}
-
 fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c: WorkbenchColors) {
     map_panel(ui, rect, c, None);
     let body = rect.shrink2(vec2(7.0, 0.0));
@@ -81,7 +72,7 @@ fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c
     } else {
         row.label.clone()
     };
-    let display = caption(&row.current, &row.label);
+    let display = row.current.caption(Some(&row.label));
     let scale = Scale::for_row(data, row);
     if rect.width() >= 380.0
         && let Some(scale) = scale
@@ -134,7 +125,7 @@ fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c
 fn marker_text(row: &Series) -> String {
     row.markers
         .iter()
-        .map(|point| caption(point, &row.label))
+        .map(|point| point.caption(Some(&row.label)))
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -250,7 +241,7 @@ fn reading(ui: &mut Ui, row: &Series, c: WorkbenchColors, focus: &mut Focus) {
             c.text_primary
         };
         ui.label(
-            egui::RichText::new(caption(point, &row.label))
+            egui::RichText::new(point.caption(Some(&row.label)))
                 .size(22.0)
                 .color(color),
         );
@@ -294,7 +285,7 @@ fn reference_plot(ui: &mut Ui, data: &Telemetry, row: &Series, c: WorkbenchColor
             {
                 continue;
             }
-            let display = caption(marker, &row.label);
+            let display = marker.caption(Some(&row.label));
             if let Some(distance) = scale::distance(&row.current, marker) {
                 ui.vertical(|ui| {
                     ui.strong(display)
@@ -312,8 +303,10 @@ fn reference_plot(ui: &mut Ui, data: &Telemetry, row: &Series, c: WorkbenchColor
 fn power_plot(ui: &mut Ui, row: &Series, c: WorkbenchColors) -> bool {
     if row.label == "Capacity"
         && row.current.unit == "%"
-        && !row.current.retained
-        && let Some(value) = row.current.value.filter(|v| (0.0..=100.0).contains(v))
+        && let Some(value) = row
+            .current
+            .fresh_value()
+            .filter(|v| (0.0..=100.0).contains(v))
     {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
         let bar = rect.shrink2(vec2(4.0, 3.0));
@@ -339,10 +332,10 @@ fn power_plot(ui: &mut Ui, row: &Series, c: WorkbenchColors) -> bool {
     let points = std::iter::once(&row.current).chain(&row.markers);
     let readings: Option<Vec<_>> = points
         .map(|point| {
-            if point.retained || point.unit != row.current.unit {
+            if point.unit != row.current.unit {
                 return None;
             }
-            let value = point.value.filter(|v| *v >= 0.0)?;
+            let value = point.fresh_value().filter(|v| *v >= 0.0)?;
             Some((point.label.as_str(), value, point.display.as_str()))
         })
         .collect();

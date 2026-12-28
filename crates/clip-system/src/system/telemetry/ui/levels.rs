@@ -227,7 +227,11 @@ impl<'a> Levels<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{attributes::Context, collector::registered_fixture, telemetry};
+    use crate::system::{
+        attributes::Context,
+        collector::{Reads, registered_fixture},
+        telemetry,
+    };
 
     fn level_fixture(subsystem: &str, name: &str, values: &[(&str, &str)]) -> Document {
         let (_temp, root, mut reads, mut doc) = registered_fixture(subsystem, name, values);
@@ -259,6 +263,44 @@ mod tests {
                 assert!(rendered.contains("Off · 0 / 1"));
                 assert!(rendered.contains("kbd-capslock"));
             }
+        }
+    }
+
+    #[test]
+    fn failed_level_references_leave_raw_readings_and_no_stale_trigger_in_the_strip() {
+        let (_temp, root, mut reads, mut old) = registered_fixture(
+            "leds",
+            "test-led",
+            &[
+                ("brightness", "20"),
+                ("max_brightness", "100"),
+                ("trigger", "none [timer]"),
+            ],
+        );
+        let mut doc = old.clone();
+        let context = Context::discover(&root);
+        telemetry::collect(&mut old, &root, &context, &mut reads);
+        let mut next = Reads::fixture([(root.join("brightness"), b"25".to_vec())].into());
+        telemetry::collect(&mut doc, &root, &context, &mut next);
+        doc.retain_failed_values(&old);
+        assert!(telemetry::named(&doc, &root, "trigger").unwrap().retained);
+        let rebuilt = telemetry::assemble(&doc, Kind::Led, &root).unwrap();
+        assert_eq!(rebuilt.summary, "test-led · Reported: 25");
+        let row = &rebuilt.series[0];
+        assert_eq!(row.current.display, "25");
+        assert!(row.range.is_none());
+        assert!(row.markers[0].retained);
+        assert!(!row.notes.iter().any(|s| s.contains("timer")));
+        for frame in
+            crate::system::overview::testing::strips([98., 284., 740.], |ui, rect, c, p| {
+                telemetry::paint(ui, rect, &rebuilt, c, p, &doc);
+            })
+        {
+            let text = frame.labels.concat();
+            assert!(
+                text.contains("25") && !text.contains('%') && !text.contains("timer"),
+                "{text}"
+            );
         }
     }
 
