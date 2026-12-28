@@ -120,9 +120,12 @@ impl Feeling {
             .ok()
             .filter(|v| *v <= 5 && f64::from(*v) == task.score)
             .ok_or("The journey canvas uses whole scores from 0 to 5.")?;
-        let end = head.line.start + s[head.line.clone()].trim_end().len();
-        let has_colon = s[number.end..end].trim_start().starts_with(':');
-        let people = in_line("people").unwrap_or(end..end);
+        // An absent people field belongs beside the score. The end of
+        // the physical line may already be inside a Mermaid comment.
+        let after_colon = s[number.end..head.line.end].trim_start().strip_prefix(':');
+        let has_colon = after_colon.is_some();
+        let insert = after_colon.map_or(number.end, |tail| head.line.end - tail.len());
+        let people = in_line("people").unwrap_or(insert..insert);
         let actors = task.people.into_iter().filter(|n| !n.is_empty()).collect();
         Ok(Self {
             score,
@@ -188,11 +191,17 @@ impl Board {
                 ..Default::default()
             },
             drag: None,
+            form: None,
             note: None,
         };
         board.populate(s, model, &symbols)?;
-        if board.groups.is_empty() || board.groups.len() > 64 || board.items.len() > LIMIT {
-            return Err("Use 1–64 sections with up to 256 cards or tasks.".into());
+        if board.groups.len() > 64 || board.items.len() > LIMIT {
+            return Err("Use up to 64 sections and 256 cards or tasks.".into());
+        }
+        // Keep the empty canvas addressable. Its first named section
+        // replaces this placeholder without creating a synthetic source ID.
+        if board.groups.is_empty() {
+            board.section(None);
         }
         if !board.groups[0].items.is_empty() {
             board.select(Pick::from(0));

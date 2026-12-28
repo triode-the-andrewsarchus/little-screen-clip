@@ -2,7 +2,11 @@ use super::*;
 use clip_ui::buttons::ButtonRole::{Destructive, Secondary};
 
 impl Surface for Board {
+    fn owns_escape(&self) -> bool {
+        self.form.is_some()
+    }
     fn cancel(&mut self) {
+        self.form = None;
         self.drag = None;
     }
     fn selected(&self) -> Option<Pick> {
@@ -11,18 +15,22 @@ impl Surface for Board {
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
         self.restore(view);
         ui.add_space(6.);
+        if self.empty() {
+            return self.starter(ui, s, p, view);
+        }
         let edit = self.header(ui, s, p, view);
         ui.add_space(4.);
         let change = self.canvas(ui, s, p, view).or(edit);
-        if self.kind.reserved(&self.draft.new_item) {
-            ui.colored_label(ui.visuals().warn_fg_color, RESERVED);
-        } else if let Some(note) = &self.note {
+        let change = self.popup(ui, s, p, view).or(change);
+        if let Some(note) = self.warning() {
             ui.colored_label(ui.visuals().warn_fg_color, note);
         } else {
-            ui.small(match self.kind{
-                Kind::Kanban=>"Drag cards between columns · Drag headers to reorder columns · Choose a card to edit details",
-                Kind::Journey=>"Drag a face or click a score to rate a step · Drag steps between sections",
-                Kind::Timeline=>"Drag a period to move its events · Drag an event to another period or reorder it",
+            ui.small(match self.kind {
+                Kind::Kanban => "Drag cards or columns to reorder · Double-click to rename",
+                Kind::Journey => {
+                    "Drag steps or sections · Click a score or drag a face · Double-click to rename"
+                }
+                Kind::Timeline => "Drag periods or events to move them · Double-click to rename",
             });
         }
         change
@@ -35,17 +43,27 @@ impl Surface for Board {
                 ui.strong(self.kind.noun(picked));
                 panel.line(ui, label.span.clone());
             });
-            let name = label.text.clone();
-            if panel.rename(ui, &mut self.draft.title, &name) {
-                if matches!(picked, Pick::Port(Port { row: None, .. }))
-                    && self.kind.reserved(&self.draft.title)
-                {
-                    self.note = Some(RESERVED.into());
-                    return None;
-                }
-                Self::remember(panel.view, picked);
-                return self.rename(panel.source);
+            let rename = Entry::Rename(picked);
+            if ui
+                .horizontal_wrapped(|ui| self.toolbar_entry(ui, panel.palette, rename, 168.))
+                .inner
+            {
+                return rename.submit(
+                    self,
+                    panel.source,
+                    panel.view,
+                    &self.draft.title,
+                    self.draft.score,
+                );
             }
+        }
+        if self.empty() {
+            ui.weak(match self.kind {
+                Kind::Kanban => "Select a card to assign it or set its priority.",
+                Kind::Journey => "Select a step to edit its score and participants.",
+                Kind::Timeline => "Select a period to manage its events.",
+            });
+            return None;
         }
         match picked {
             Pick::Link(i) => self.section_options(ui, panel, i),
@@ -75,8 +93,6 @@ impl Surface for Board {
     }
 }
 
-const RESERVED: &str = "That name starts with a Mermaid directive. Choose another first word.";
-
 impl Kind {
     pub(super) fn reserved(self, name: &str) -> bool {
         self != Kind::Kanban
@@ -87,7 +103,7 @@ impl Kind {
             })
     }
 
-    fn noun(self, pick: Pick) -> &'static str {
+    pub(super) fn noun(self, pick: Pick) -> &'static str {
         match pick {
             Pick::Link(_) => {
                 if self == Kind::Kanban {
@@ -107,86 +123,94 @@ impl Kind {
 }
 
 impl Board {
+    fn warning(&self) -> Option<&str> {
+        self.note
+            .as_deref()
+            .or_else(|| Entry::Item(self.current()).problem(self.kind, &self.draft.new_item))
+            .or_else(|| Entry::Section.problem(self.kind, &self.draft.new_section))
+            .or_else(|| {
+                let label = self.label(self.selected)?;
+                if label.text != self.draft.title {
+                    return Entry::Rename(self.selected).problem(self.kind, &self.draft.title);
+                }
+                if let (Kind::Timeline, Pick::Port(port)) = (self.kind, self.selected) {
+                    return Entry::Event(port.node).problem(self.kind, &self.draft.extra);
+                }
+                None
+            })
+    }
+
+    fn starter(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
+        ui.add_space(16.);
+        ui.heading(match self.kind {
+            Kind::Kanban => "Name your first column",
+            Kind::Journey | Kind::Timeline => "Name your first section",
+        });
+        ui.add_space(6.);
+        let submit = ui
+            .horizontal_wrapped(|ui| self.toolbar_entry(ui, p, Entry::Section, 168.))
+            .inner;
+        if let Some(note) = self.warning() {
+            ui.colored_label(ui.visuals().warn_fg_color, note);
+        }
+        submit.then(|| self.new_group(s, view, &self.draft.new_section))
+    }
+
     fn header(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
         let mut edit = None;
         let group = self.current();
-        let target = short(self.heading(group), 19);
+        let item = Entry::Item(group);
+        let compact = ui.available_width() < 600.;
         ui.horizontal_wrapped(|ui| {
             if let Some(title) = &mut self.title {
                 edit = title.show(ui, s, p, 21);
             }
-            let (hint, label) = match self.kind {
-                Kind::Kanban => ("Card title", "Add card"),
-                Kind::Journey => ("New step", "Add step"),
-                Kind::Timeline => ("Period name", "Add period"),
-            };
-            field(ui, &mut self.draft.new_item, hint, 150.);
-            if self.kind == Kind::Journey {
-                ui.add(
-                    egui::DragValue::new(&mut self.draft.score)
-                        .range(0..=5)
-                        .prefix("Score "),
-                );
+            if compact {
+                self.compact_entry(ui, p, item);
+                self.compact_entry(ui, p, Entry::Section);
+                if let (Kind::Timeline, Pick::Port(port)) = (self.kind, self.selected) {
+                    self.compact_entry(ui, p, Entry::Event(port.node));
+                }
+                return;
             }
-            let valid = plain(&self.draft.new_item)
-                && !self.kind.reserved(&self.draft.new_item)
-                && self.items.len() < LIMIT;
-            if action(ui, p, label, valid) {
-                edit = Some(self.new_item(s, group, view));
+            if self.toolbar_entry(ui, p, item, 150.) {
+                edit = Some(self.new_item(s, group, view, &self.draft.new_item, self.draft.score));
             }
-            ui.weak(format!("in {target}"));
-            if self.kind == Kind::Kanban && self.group_entry(ui, p, "Column name", "Add column") {
-                edit = Some(self.new_group(s, view));
+            ui.weak(format!("→ {}", short(self.heading(group), 19)));
+            if self.kind == Kind::Kanban && self.toolbar_entry(ui, p, Entry::Section, 136.) {
+                edit = Some(self.new_group(s, view, &self.draft.new_section));
             }
         });
-        if self.kind != Kind::Kanban {
+        if !compact && self.kind != Kind::Kanban {
             ui.horizontal_wrapped(|ui| {
-                if self.group_entry(ui, p, "New section", "Add section") {
-                    edit = Some(self.new_group(s, view));
+                if self.toolbar_entry(ui, p, Entry::Section, 136.) {
+                    edit = Some(self.new_group(s, view, &self.draft.new_section));
                 }
-                if let Some(extra) = self.extras(ui, s, p, view) {
-                    edit = Some(extra);
+                if let (Kind::Timeline, Pick::Port(port)) = (self.kind, self.selected)
+                    && self.toolbar_entry(ui, p, Entry::Event(port.node), 148.)
+                {
+                    edit = Some(self.add_event(s, view, port.node, &self.draft.extra));
+                }
+                for (i, name) in self.actors.iter().take(4).enumerate() {
+                    ui.colored_label(drawing::series(p, i), "●");
+                    ui.small(short(name, 12));
                 }
             });
         }
         edit
     }
 
-    fn extras(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
-        match (self.kind, self.selected) {
-            (Kind::Timeline, Pick::Port(port)) => self.event_entry(ui, s, p, view, port.node),
-            (Kind::Journey, _) => {
-                for (i, name) in self.actors.iter().take(4).enumerate() {
-                    ui.colored_label(drawing::series(p, i), "●");
-                    ui.small(short(name, 12));
-                }
-                None
-            }
-            _ => None,
+    fn compact_entry(&mut self, ui: &mut Ui, p: &AppPalette, entry: Entry) {
+        let label = match (self.kind, entry) {
+            (Kind::Timeline, Entry::Section) => "+ Section",
+            (Kind::Timeline, Entry::Item(_)) => "+ Period",
+            (Kind::Timeline, Entry::Event(_)) => "+ Event",
+            _ => entry.controls(self.kind).1,
+        };
+        let button = ui.add_enabled(entry.allowed(self), Secondary.button(label, p).compact());
+        if button.clicked() {
+            self.begin(entry, button.rect);
         }
-    }
-
-    fn group_entry(&mut self, ui: &mut Ui, p: &AppPalette, hint: &str, label: &str) -> bool {
-        field(ui, &mut self.draft.new_section, hint, 136.);
-        action(
-            ui,
-            p,
-            label,
-            plain(&self.draft.new_section) && self.groups.len() < 64,
-        )
-    }
-
-    fn event_entry(
-        &mut self,
-        ui: &mut Ui,
-        s: &str,
-        p: &AppPalette,
-        view: &mut View,
-        i: usize,
-    ) -> Option<String> {
-        field(ui, &mut self.draft.extra, "Event name", 148.);
-        let valid = plain(&self.draft.extra) && self.items[i].events().len() < 64;
-        action(ui, p, "Add event", valid).then(|| self.add_event(s, view, i))
     }
 
     fn section_options(
@@ -350,34 +374,32 @@ impl Draft {
         ] {
             ui.horizontal_wrapped(|ui| {
                 ui.label(label);
-                field(ui, draft, label, 124.);
+                let enter = text_field(ui, draft, label, &mut false, 124., 80);
                 let valid = draft.trim() != saved && (plain(draft) || draft.is_empty());
-                if action(ui, p, "Set", valid) {
+                if action(ui, p, "Set", valid) || enter && valid {
                     edit = Some(meta.change(panel.source, i, draft));
                 }
             });
         }
+        let mut priority = meta.priority.as_str();
         ui.horizontal_wrapped(|ui| {
             ui.label("Priority");
             egui::ComboBox::from_id_salt("card_priority")
-                .selected_text(if meta.priority.is_empty() {
+                .selected_text(if priority.is_empty() {
                     "None"
                 } else {
-                    &meta.priority
+                    priority
                 })
                 .show_ui(ui, |ui| {
-                    for level in std::iter::once("").chain(PRIORITIES) {
-                        let same = meta.priority == level;
-                        if ui
-                            .selectable_label(same, if level.is_empty() { "None" } else { level })
-                            .clicked()
-                            && !same
-                        {
-                            edit = Some(meta.change(panel.source, 2, level));
-                        }
+                    ui.selectable_value(&mut priority, "", "None");
+                    for level in PRIORITIES {
+                        ui.selectable_value(&mut priority, level, level);
                     }
                 });
         });
+        if priority != meta.priority {
+            return Some(meta.change(panel.source, 2, priority));
+        }
         edit
     }
 
@@ -413,10 +435,10 @@ impl Draft {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            field(ui, &mut self.extra, "New person", 148.);
+            let enter = text_field(ui, &mut self.extra, "New person", &mut false, 148., 80);
             let valid =
                 plain(&self.extra) && !step.actors.iter().any(|name| name == self.extra.trim());
-            if action(ui, panel.palette, "Add", valid) {
+            if action(ui, panel.palette, "Add", valid) || enter && valid {
                 edit = Some(step.participants(panel.source, None, &self.extra));
             }
         });

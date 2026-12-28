@@ -51,8 +51,7 @@ fn duplicate_labels_and_unknown_properties_keep_independent_slots() {
     assert_eq!(changed, s.replace("Ada", "Sam"));
     check(&changed);
     board.select(Pick::from(1));
-    board.draft.title = "Verify".into();
-    let changed = board.rename(s).unwrap();
+    let changed = board.rename(s, board.selected, "Verify").unwrap();
     assert_eq!(changed, s.replace("two[Review]", "two[Verify]"));
     check(&changed);
     let reordered = board.move_group(s, &mut View::default(), 1, 0).unwrap();
@@ -133,13 +132,11 @@ fn reserved_names_cannot_silently_turn_periods_into_directives() {
 #[test]
 fn a_fresh_empty_column_accepts_renamed_cards_and_clearable_properties() {
     let s = "kanban\n  Todo\n    Plan\n  Done\n";
-    let mut board = check(s);
-    board.draft.title = "Pick date".into();
-    let labeled = board.rename(s).unwrap();
+    let board = check(s);
+    let labeled = board.rename(s, board.selected, "Pick date").unwrap();
     assert_eq!(labeled, s.replace("Plan", "Plan[Pick date]"));
     check(&labeled);
-    board.draft.new_item = "Report".into();
-    let added = board.new_item(s, 1, &mut View::default());
+    let added = board.new_item(s, 1, &mut View::default(), "Report", 3);
     let next = check(&added);
     let Details::Card(card) = &next.items[1].body else {
         panic!()
@@ -155,4 +152,88 @@ fn a_fresh_empty_column_accepts_renamed_cards_and_clearable_properties() {
     let reset = card.change(&cleared, 2, "Medium");
     assert_eq!(reset, set.replace("High", "Medium"));
     check(&reset);
+}
+
+#[test]
+fn headers_start_in_place_with_one_real_group_and_no_placeholder_id() {
+    for kind in ["kanban", "journey", "timeline"] {
+        let s = format!("{kind}\r\n  %% keep me\r\n");
+        let board = Board::read(&s).unwrap();
+        let v = &mut View::default();
+        assert!(board.empty());
+        assert!(Entry::Item(0).submit(&board, &s, v, "Orphan", 3).is_none());
+        let first = Entry::Section.submit(&board, &s, v, "Inspect", 3).unwrap();
+        let mut next = check(&first);
+        next.restore(v);
+        assert_eq!(next.groups.len(), 1);
+        assert_eq!(next.selected, Pick::Link(0));
+        assert_eq!(next.heading(0), "Inspect");
+        let task = "User's check (A+B), QA & team";
+        let numbered = Entry::Item(0).submit(&next, &first, &mut View::default(), "Bug #23", 3);
+        if kind == "kanban" {
+            assert_eq!(
+                check(&numbered.unwrap()).items[0].head.label.text,
+                "Bug #23"
+            );
+        } else {
+            assert!(numbered.is_none());
+        }
+        let added = Entry::Item(0).submit(&next, &first, v, task, 4).unwrap();
+        assert!(added.starts_with(&s));
+        assert_eq!(added.matches("\r\n").count(), 4);
+        let mut current = check(&added);
+        current.restore(v);
+        assert_eq!(current.selected, Pick::from(0));
+        assert_eq!(current.items[0].head.label.text, task);
+    }
+}
+
+#[test]
+fn indexed_event_insert_and_rename_preserve_duplicates_comments_and_crlf() {
+    let s = "timeline\r\n  section S\r\n    May : Start\r\n    %% leave here\r\n    May : Ship\r\n";
+    let v = &mut View::default();
+    let added = Entry::Event(1).submit(&check(s), s, v, "Start", 3).unwrap();
+    assert_eq!(added, s.replace("Ship", "Ship : Start"));
+    let mut board = check(&added);
+    board.restore(v);
+    assert_eq!(board.selected, event(1, 1));
+    let rename = Entry::Rename(board.selected);
+    for text in [
+        "",
+        "Start",
+        "Title : Extra",
+        "bad\nline",
+        "comment %%ignore",
+    ] {
+        assert!(rename.submit(&board, &added, v, text, 3).is_none());
+    }
+    let done = rename.submit(&board, &added, v, "Check", 3).unwrap();
+    assert_eq!(done, s.replace("Ship", "Ship : Check"));
+    check(&done);
+}
+
+#[test]
+fn comments_never_swallow_a_first_participant_or_become_an_event() {
+    for (before, after) in [("5", "5: Ada"), ("5:", "5: Ada")] {
+        let source = format!("journey\r\n  Check: {before}  # done\r\n");
+        let board = check(&source);
+        let Details::Step(step) = &board.items[0].body else {
+            panic!()
+        };
+        let next = step.participants(&source, None, "Ada");
+        assert_eq!(next, source.replace(before, after));
+        assert_eq!(check(&next).actors, ["Ada"]);
+    }
+
+    let source = "timeline\r\n  May # keep our note\r\n  June : Ship\r\n";
+    let mut board = check(source);
+    let v = &mut View::default();
+    let added = board.add_event(source, v, 0, "Plan #1");
+    assert_eq!(added, source.replace("  June", "      : Plan #1\r\n  June"));
+    let mut next = check(&added);
+    assert_eq!(next.items[0].events()[0].text, "Plan #1");
+    assert_eq!(next.move_event(&added, v, (0, 0), None).unwrap(), source);
+    let moved = board.move_event(source, v, (1, 0), Some((0, 0))).unwrap();
+    assert_eq!(check(&moved).items[0].events()[0].text, "Ship");
+    assert!(moved.contains("May # keep our note\r\n"));
 }

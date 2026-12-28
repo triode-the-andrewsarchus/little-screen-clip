@@ -8,6 +8,8 @@ use egui::{Color32, Pos2};
 use std::collections::BTreeSet;
 
 mod edits;
+mod entry;
+use entry::{Entry, Form};
 mod panel;
 mod plot;
 mod source;
@@ -102,13 +104,15 @@ struct Board {
     reveal: bool,
     draft: Draft,
     drag: Option<Drag>,
+    form: Option<Form>,
     note: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     Item(usize),
-    Score(usize, u8),
+    // Preserve the press offset inside the face on a tightly spaced scale.
+    Score(usize, u8, f32),
     Event(usize, usize),
     Group(usize),
 }
@@ -121,6 +125,9 @@ fn event(item: usize, event: usize) -> Pick {
 }
 
 impl Board {
+    fn empty(&self) -> bool {
+        self.groups.len() == 1 && self.groups[0].heading.is_none() && self.items.is_empty()
+    }
     fn group(&self, item: usize) -> usize {
         self.groups.partition_point(|g| g.items.end <= item)
     }
@@ -147,6 +154,7 @@ impl Board {
         }
     }
     fn select(&mut self, pick: Pick) {
+        self.form = None;
         self.selected = pick;
         self.note = None;
         self.draft.title = self.label(pick).map_or(String::new(), |l| l.text.clone());
@@ -160,7 +168,7 @@ impl Board {
     }
     fn shown_score(&self, i: usize, step: &Feeling) -> u8 {
         match self.drag {
-            Some(Drag::Score(j, value)) if j == i => value,
+            Some(Drag::Score(j, value, _)) if j == i => value,
             _ => step.score,
         }
     }

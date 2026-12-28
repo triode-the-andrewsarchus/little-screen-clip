@@ -63,6 +63,23 @@ impl Item {
         }
     }
 
+    fn event_patch(&self, s: &str, slot: usize, name: &str) -> (Range<usize>, String) {
+        let at = self.event_offset(slot);
+        if slot == 0
+            && let Some(line) = s[at..self.head.line.end].lines().next()
+            && line.trim_start().starts_with('#')
+        {
+            // After a period name # starts a comment. After an event it
+            // would become visible text, so place the event on its own line.
+            let end = at + line.len();
+            return (
+                end..end,
+                format!("{}{}    : {name}", newline(s), self.head.indent),
+            );
+        }
+        (at..at, format!(" : {name}"))
+    }
+
     fn removable_event(&self, s: &str, i: usize) -> Option<Range<usize>> {
         let start = self.event_offset(i);
         let end = self.events()[i].span.end;
@@ -79,13 +96,13 @@ impl Item {
 }
 
 impl Board {
-    pub(super) fn rename(&self, s: &str) -> Option<String> {
-        let label = self.label(self.selected)?;
-        let acquire = match self.selected {
+    pub(super) fn rename(&self, s: &str, pick: Pick, name: &str) -> Option<String> {
+        let label = self.label(pick)?;
+        let acquire = match pick {
             Pick::Link(i) => self.groups[i].heading.as_ref()?.implicit_id,
             Pick::Port(port) => self.items[port.node].head.implicit_id,
         };
-        let name = self.draft.title.trim();
+        let name = name.trim();
         if acquire {
             let at = label.span.end;
             Some(replace(s, at..at, &format!("[{name}]")))
@@ -100,19 +117,22 @@ impl Board {
             .find(|id| !self.ids.contains(id))
             .unwrap()
     }
-    pub(super) fn new_group(&self, s: &str, view: &mut View) -> String {
+    pub(super) fn new_group(&self, s: &str, view: &mut View, name: &str) -> String {
         let indent = self
             .groups
             .iter()
             .find_map(|g| g.heading.as_ref())
             .map_or("    ", |h| h.indent.as_str());
-        let name = self.draft.new_section.trim();
+        let name = name.trim();
         let line = if self.kind == Kind::Kanban {
             format!("{indent}{}[{name}]", self.id("column"))
         } else {
             format!("{indent}section {name}")
         };
-        Self::remember(view, Pick::Link(self.groups.len()));
+        Self::remember(
+            view,
+            Pick::Link(self.groups.len() - usize::from(self.empty())),
+        );
         insert(s, s.len(), &line)
     }
 
@@ -139,11 +159,18 @@ impl Board {
         }
         section.heading.as_ref().unwrap().line.end
     }
-    pub(super) fn new_item(&self, s: &str, group: usize, view: &mut View) -> String {
-        let name = self.draft.new_item.trim();
+    pub(super) fn new_item(
+        &self,
+        s: &str,
+        group: usize,
+        view: &mut View,
+        name: &str,
+        score: u8,
+    ) -> String {
+        let name = name.trim();
         let text = match self.kind {
             Kind::Kanban => format!("{}[{name}]", self.id("card")),
-            Kind::Journey => format!("{name}: {}", self.draft.score),
+            Kind::Journey => format!("{name}: {score}"),
             Kind::Timeline => name.to_owned(),
         };
         let end = self.groups[group].items.end;
@@ -213,12 +240,12 @@ impl Board {
         Some(replace(s, step.number.clone(), &n.to_string()))
     }
 
-    pub(super) fn add_event(&self, s: &str, view: &mut View, i: usize) -> String {
+    pub(super) fn add_event(&self, s: &str, view: &mut View, i: usize, name: &str) -> String {
         let item = &self.items[i];
         let n = item.events().len();
-        let at = item.event_offset(n);
+        let (span, line) = item.event_patch(s, n, name.trim());
         Self::remember(view, event(i, n));
-        replace(s, at..at, &format!(" : {}", self.draft.extra.trim()))
+        replace(s, span, &line)
     }
 
     pub(super) fn move_event(
@@ -241,15 +268,9 @@ impl Board {
         if i == dest {
             return self.reorder_events(s, view, i, j, slot);
         }
-        let at = self.items[dest].event_offset(slot);
+        let add = self.items[dest].event_patch(s, slot, &item.events()[j].text);
         Self::remember(view, event(dest, slot));
-        Some(patches(
-            s,
-            vec![
-                (del, String::new()),
-                (at..at, format!(" : {}", item.events()[j].text)),
-            ],
-        ))
+        Some(patches(s, vec![(del, String::new()), add]))
     }
     fn reorder_events(
         &self,

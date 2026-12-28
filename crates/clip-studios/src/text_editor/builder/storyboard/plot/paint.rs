@@ -1,4 +1,5 @@
 use super::*;
+use clip_ui::ui_ext::{CanvasBadge, fitted_line, paint_fitted_line};
 use egui::{Painter, epaint::QuadraticBezierShape};
 
 pub(super) struct Scene<'a> {
@@ -7,7 +8,7 @@ pub(super) struct Scene<'a> {
     pub paint: Painter,
     pub palette: &'a AppPalette,
     pub colors: WorkbenchColors,
-    pub hover: Option<Pick>,
+    pub hover: Option<Drag>,
 }
 
 impl Scene<'_> {
@@ -24,10 +25,10 @@ impl Scene<'_> {
             Kind::Timeline => self.timeline(),
             Kind::Kanban => {}
         }
-        if let Some(place) = target
+        if let Some(drag) = self.board.drag
             && let Some(pt) = pt
         {
-            self.placement(place, pt);
+            self.placement(drag, target, pt);
         }
     }
 
@@ -35,7 +36,7 @@ impl Scene<'_> {
         let c = &self.colors;
         let border = if self.board.selected == pick {
             Stroke::new(2., c.accent)
-        } else if self.hover == Some(pick) {
+        } else if self.hover.map(Drag::pick) == Some(pick) {
             Stroke::new(1., c.focus)
         } else {
             Stroke::new(1., c.border_subtle)
@@ -48,7 +49,7 @@ impl Scene<'_> {
         let c = &self.colors;
         let color = drawing::series(self.palette, i);
         let group = &self.board.groups[i];
-        let header = Rect::from_min_size(r.min, vec2(r.width(), HEADER - 7.));
+        let header = self.layout.header(i, p.clip_rect());
         p.rect_filled(
             r,
             6.,
@@ -56,28 +57,34 @@ impl Scene<'_> {
         );
         self.surface(header, Pick::Link(i), color.gamma_multiply(0.1));
         p.rect_filled(
-            Rect::from_min_size(r.min + vec2(9., 10.), vec2(5., 18.)),
+            Rect::from_min_size(header.min + vec2(9., 10.), vec2(5., 18.)),
             2.,
             color,
         );
-        p.text(
-            header.left_center() + vec2(23., 0.),
+        let end = if self.layout.stacked || self.board.drag.is_some() {
+            12.
+        } else {
+            86.
+        };
+        let count = header.right_center() - vec2(end, 0.);
+        fitted_line(
             Align2::LEFT_CENTER,
-            short(self.board.heading(i), ((r.width() - 66.) / 8.5) as usize),
-            FontId::proportional(15.),
+            p,
+            Rect::from_min_max(header.min + vec2(23., 0.), header.max - vec2(end + 25., 0.)),
+            self.board.heading(i),
+            15.,
             c.text_primary,
         );
         p.text(
-            header.right_center() - vec2(12., 0.),
+            count,
             Align2::RIGHT_CENTER,
             group.items.len().to_string(),
             FontId::monospace(13.),
             c.text_secondary,
         );
         if group.items.is_empty() {
-            let pos = header.center_bottom() + vec2(0., 53.);
             p.text(
-                pos,
+                header.center_bottom() + vec2(0., 64.),
                 Align2::CENTER_CENTER,
                 "Drop here",
                 FontId::proportional(14.),
@@ -89,19 +96,35 @@ impl Scene<'_> {
         }
     }
 
+    fn label(&self, r: Rect, text: &str, size: f32) {
+        let color = self.colors.text_primary;
+        let mut job = egui::text::LayoutJob::simple(
+            short(text, 180),
+            FontId::proportional(size),
+            color,
+            r.width(),
+        );
+        job.wrap.max_rows = 2;
+        let galley = self.paint.layout_job(job);
+        let pos = Align2::LEFT_CENTER
+            .align_size_within_rect(galley.size(), r)
+            .min;
+        self.paint.galley(pos, galley, color);
+    }
+
     fn card(&self, i: usize) {
         let r = self.layout.cards[i];
         let p = &self.paint;
+        if !p.clip_rect().intersects(r) {
+            return;
+        }
         let c = &self.colors;
         let item = &self.board.items[i];
         self.surface(r, Pick::from(i), c.raised);
-        let text = short(&item.head.label.text, ((r.width() - 21.) / 8.) as usize);
-        p.text(
-            r.min + vec2(12., 13.),
-            Align2::LEFT_TOP,
-            text,
-            FontId::proportional(15.),
-            c.text_primary,
+        self.label(
+            Rect::from_min_size(r.min + vec2(11., 5.), vec2(r.width() - 22., 36.)),
+            &item.head.label.text,
+            14.,
         );
         match &item.body {
             Details::Card(data) => self.metadata(r, data),
@@ -128,7 +151,7 @@ impl Scene<'_> {
             _ => c.text_secondary,
         };
         if !meta.priority.is_empty() {
-            let pt = r.left_top() + vec2(13., 42.);
+            let pt = r.left_top() + vec2(14., 48.);
             p.circle_filled(pt, 3.4, priority);
             p.text(
                 pt + vec2(9., 0.),
@@ -139,15 +162,16 @@ impl Scene<'_> {
             );
         }
         let foot = r.bottom() - 16.;
-        if !meta.ticket.is_empty() {
-            p.text(
-                pos2(r.left() + 12., foot),
-                Align2::LEFT_CENTER,
-                short(&meta.ticket, 10),
-                FontId::monospace(12.),
-                c.accent,
-            );
-        }
+        let right = r.right() - if meta.assigned.is_empty() { 12. } else { 39. };
+        let left = r.left() + 11.;
+        let width = paint_fitted_line(
+            Align2::LEFT_CENTER,
+            p,
+            Rect::from_min_max(pos2(left, foot - 8.), pos2(right, foot + 8.)),
+            &meta.ticket,
+            FontId::monospace(12.),
+            c.accent,
+        );
         if !meta.assigned.is_empty() {
             let icon = pos2(r.right() - 18., foot);
             let color = drawing::series(self.palette, meta.assigned.bytes().map(usize::from).sum());
@@ -167,18 +191,17 @@ impl Scene<'_> {
                 FontId::proportional(12.),
                 ink,
             );
-            let width = if meta.ticket.is_empty() {
-                r.width() - 49.
-            } else {
-                r.width() - 128.
-            };
-            p.text(
-                icon - vec2(16., 0.),
-                Align2::RIGHT_CENTER,
-                short(&meta.assigned, (width / 7.) as usize),
-                FontId::proportional(13.),
-                c.text_secondary,
-            );
+            let start = if width > 0. { left + width + 11. } else { left };
+            if right - start > 30. {
+                fitted_line(
+                    Align2::RIGHT_CENTER,
+                    p,
+                    Rect::from_min_max(pos2(start, foot - 8.), pos2(right, foot + 8.)),
+                    &meta.assigned,
+                    13.,
+                    c.text_secondary,
+                );
+            }
         }
     }
 
@@ -190,14 +213,15 @@ impl Scene<'_> {
                 .iter()
                 .position(|v| v == name)
                 .unwrap_or(0);
-            let point = r.min + vec2(16., 44. + j as f32 * 18.);
+            let point = r.min + vec2(16., 48. + j as f32 * 17.);
             self.paint
                 .circle_filled(point, 4., drawing::series(self.palette, index));
-            self.paint.text(
-                point + vec2(10., 0.),
+            fitted_line(
                 Align2::LEFT_CENTER,
-                short(name, ((r.width() - 61.) / 7.) as usize),
-                FontId::proportional(13.),
+                &self.paint,
+                Rect::from_min_max(point + vec2(10., -8.), pos2(r.right() - 32., point.y + 8.)),
+                name,
+                13.,
                 self.colors.text_secondary,
             );
         }
@@ -217,15 +241,18 @@ impl Scene<'_> {
         let c = &self.colors;
         let r = self.layout.scores;
         for n in 0..=5 {
-            let y = self.layout.score_y(n);
-            p.hline(r.x_range(), y, Stroke::new(1., c.border_subtle));
-            p.text(
-                pos2(r.left() - 12., y),
-                Align2::RIGHT_CENTER,
-                n.to_string(),
-                FontId::monospace(13.),
-                c.text_secondary,
+            p.hline(
+                r.x_range(),
+                self.layout.score_y(n),
+                Stroke::new(1., c.border_subtle),
             );
+        }
+        let guide = self.board.drag.or(self.hover);
+        if let Some(Drag::Score(i, n, _)) = guide {
+            let card = self.layout.cards[i];
+            let at = pos2(card.center().x, self.layout.score_y(n));
+            p.hline(card.x_range(), at.y, Stroke::new(2., c.accent));
+            p.circle_stroke(at, 15., Stroke::new(2., c.accent));
         }
         let steps: Vec<_> = self
             .board
@@ -247,8 +274,47 @@ impl Scene<'_> {
             p.line_segment([pair[0].1, pair[1].1], Stroke::new(2., c.text_muted));
         }
         for (i, (n, pt)) in steps.into_iter().enumerate() {
-            let active = self.board.selected == Pick::from(i) || self.hover == Some(Pick::from(i));
+            let active = self.board.selected == Pick::from(i)
+                || self.hover.map(Drag::pick) == Some(Pick::from(i));
             self.face(pt, n, active);
+        }
+        self.axis();
+        if let Some(Drag::Score(i, n, _)) = guide {
+            let at = pos2(self.layout.cards[i].center().x, self.layout.score_y(n));
+            let (dx, align) = if at.x + 94. > p.clip_rect().right() {
+                (-24., Align2::RIGHT_CENTER)
+            } else {
+                (24., Align2::LEFT_CENTER)
+            };
+            CanvasBadge {
+                heading: &format!("Score {n}"),
+                value: None,
+                accent: None,
+            }
+            .paint(
+                p,
+                at + vec2(dx, 0.),
+                align,
+                self.layout.rect,
+                78.,
+                self.palette,
+            );
+        }
+    }
+
+    // A scrolled journey still needs a visible rating scale.
+    fn axis(&self) {
+        let p = &self.paint;
+        let x = self.layout.axis.left();
+        p.rect_filled(self.layout.axis, 0., self.colors.recessed);
+        for n in 0..=5 {
+            p.text(
+                pos2(x + 23., self.layout.score_y(n)),
+                Align2::RIGHT_CENTER,
+                n.to_string(),
+                FontId::monospace(13.),
+                self.colors.text_secondary,
+            );
         }
     }
 
@@ -295,6 +361,10 @@ impl Scene<'_> {
             Stroke::new(2., c.border),
         );
         for (i, list) in self.layout.events.iter().enumerate() {
+            let r = self.layout.cards[i];
+            if r.right() < p.clip_rect().left() || r.left() > p.clip_rect().right() {
+                continue;
+            }
             let color = drawing::series(self.palette, self.board.group(i));
             let pt = pos2(self.layout.cards[i].left() + 5., y);
             p.circle_filled(pt, 5., color);
@@ -302,19 +372,17 @@ impl Scene<'_> {
                 p.vline(pt.x, pt.y..=last.center().y, Stroke::new(1., color));
             }
             for (j, &box_rect) in list.iter().enumerate() {
+                if !p.clip_rect().intersects(box_rect) {
+                    continue;
+                }
                 let anchor = pos2(pt.x, box_rect.center().y);
                 p.line_segment([anchor, box_rect.left_center()], Stroke::new(1., color));
                 p.circle_filled(anchor, 2.5, color);
                 self.surface(box_rect, event(i, j), c.panel);
-                p.text(
-                    box_rect.left_center() + vec2(10., 0.),
-                    Align2::LEFT_CENTER,
-                    short(
-                        &self.board.items[i].events()[j].text,
-                        ((box_rect.width() - 21.) / 8.) as usize,
-                    ),
-                    FontId::proportional(14.),
-                    c.text_primary,
+                self.label(
+                    box_rect.shrink2(vec2(10., 2.)),
+                    &self.board.items[i].events()[j].text,
+                    14.,
                 );
             }
         }
@@ -351,37 +419,74 @@ impl Scene<'_> {
         }
     }
 
-    fn placement(&self, target: Place, pt: Pos2) {
-        let p = &self.paint;
-        let c = &self.colors;
-        let ends = self.marker(target);
-        p.line_segment(ends, Stroke::new(3., c.accent));
-        for point in ends {
-            p.circle_filled(point, 4., c.accent);
+    fn destination(&self, drag: Drag, target: Place) -> (Rect, String) {
+        let b = self.board;
+        match target {
+            Place::Section(i) => {
+                let after = matches!(drag, Drag::Group(from) if from < i);
+                let prefix = if after { "After" } else { "Before" };
+                (
+                    self.layout.sections[i],
+                    format!("{prefix} {}", short(b.heading(i), 24)),
+                )
+            }
+            Place::Event(i, j) => {
+                let earlier = matches!(drag, Drag::Event(item,k) if item == i && k < j);
+                let n = j + 1 - usize::from(earlier);
+                (
+                    self.layout.cards[i],
+                    format!("{} · event {n}", short(&b.items[i].head.label.text, 20)),
+                )
+            }
+            Place::Item { group, slot } => {
+                let items = &b.groups[group].items;
+                let earlier = matches!(drag, Drag::Item(i) if items.contains(&i) && i < slot);
+                let n = slot - items.start + 1 - usize::from(earlier);
+                (
+                    self.layout.sections[group],
+                    format!("{} · position {n}", short(b.heading(group), 20)),
+                )
+            }
         }
-        let Some(label) = self
-            .board
-            .drag
-            .and_then(|drag| self.board.label(drag.pick()))
-        else {
+    }
+
+    fn placement(&self, drag: Drag, target: Option<Place>, pt: Pos2) {
+        let Some(label) = self.board.label(drag.pick()) else {
             return;
         };
-        let text = p.layout_no_wrap(
-            short(&label.text, 21),
-            FontId::proportional(14.),
-            c.text_primary,
+        if matches!(drag, Drag::Score(..)) {
+            return;
+        }
+        let p = &self.paint;
+        let c = &self.colors;
+        let caption = if let Some(place) = target {
+            let (r, caption) = self.destination(drag, place);
+            p.rect_stroke(r, 6., Stroke::new(1.5, c.accent), StrokeKind::Inside);
+            let ends = self.marker(place);
+            p.line_segment(ends, Stroke::new(3., c.accent));
+            for point in ends {
+                p.circle_filled(point, 4., c.accent);
+            }
+            caption
+        } else {
+            "No move".into()
+        };
+        CanvasBadge {
+            heading: &short(&label.text, 29),
+            value: Some(&caption),
+            accent: Some(if target.is_some() {
+                c.accent
+            } else {
+                c.text_muted
+            }),
+        }
+        .paint(
+            p,
+            pt + vec2(15., 16.),
+            Align2::LEFT_TOP,
+            self.layout.rect,
+            260.,
+            self.palette,
         );
-        let size = text.size() + vec2(26., 16.);
-        let corner = pt + vec2(15., 14.);
-        let pos = corner.min(p.clip_rect().max - size);
-        let r = Rect::from_min_size(pos, size);
-        p.rect(
-            r,
-            6.,
-            c.raised,
-            Stroke::new(1., c.accent),
-            StrokeKind::Inside,
-        );
-        p.galley(r.min + vec2(13., 8.), text, c.text_primary);
     }
 }
