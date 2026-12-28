@@ -499,13 +499,23 @@ impl Inspector {
                         ui,
                         &self.document,
                         &self.document.relations[index],
-                        false,
+                        if self.view.overview() {
+                            RelationFormat::Branch(node_title(node, &self.document))
+                        } else {
+                            RelationFormat::List { repeated: false }
+                        },
                         palette,
                     ) {
                         action = Some(next);
                     }
                 } else {
-                    ui.add(egui::Label::new(&node.label).wrap())
+                    let title = node_title(node, &self.document);
+                    let caption = if self.document.path == node.path {
+                        egui::RichText::new(title).strong().color(colors.accent)
+                    } else {
+                        egui::RichText::new(title)
+                    };
+                    ui.add(egui::Label::new(caption).wrap())
                         .on_hover_text(super::super::display_path(&node.path));
                 }
             });
@@ -568,7 +578,9 @@ impl Inspector {
                     ui,
                     &self.document,
                     relation,
-                    counts[&relation.label] > 1,
+                    RelationFormat::List {
+                        repeated: counts[&relation.label] > 1,
+                    },
                     palette,
                 )
             });
@@ -580,15 +592,41 @@ impl Inspector {
     }
 }
 
+// A class registration may use its parent's name (for example hci0 and
+// hci0/rfkill0). Keep the registration recognizable without repeating paths.
+fn node_title(node: &super::buses::Node, doc: &Document) -> String {
+    let mut caption = node.label.clone();
+    if let Some(name) = node.path.file_name() {
+        let name = super::super::display_path(name.as_ref());
+        if !caption.split_whitespace().any(|word| word == name)
+            && !caption.ends_with(&format!("/{name}"))
+        {
+            caption.push_str(" · ");
+            caption.push_str(&name);
+        }
+    }
+    if doc.path == node.path {
+        format!("Selected · {caption}")
+    } else {
+        caption
+    }
+}
+
+enum RelationFormat {
+    Branch(String),
+    List { repeated: bool },
+}
+
 fn relation_link(
     ui: &mut egui::Ui,
     relation: &Relation,
-    repeated: bool,
+    format: RelationFormat,
     button: f32,
 ) -> egui::Response {
     let width = ui.available_width();
-    let link_width = if width >= 315.0 && relation.process_start.is_none() {
-        width - button - 18.0
+    let branch = matches!(format, RelationFormat::Branch(_));
+    let link_width = if (width >= 315.0 || branch) && relation.process_start.is_none() {
+        (width - button - ui.spacing().item_spacing.x - 2.0).max(1.0)
     } else {
         width
     };
@@ -599,36 +637,76 @@ fn relation_link(
             ui.set_width(link_width);
             let path = super::super::display_path(&relation.target);
             let compact = width < 530.0;
-            let title = if !compact {
-                format!("{} → {path}", relation.label)
-            } else if repeated && let Some(name) = relation.target.file_name() {
-                format!(
-                    "{} · {}",
-                    relation.label,
-                    super::super::display_path(name.as_ref())
-                )
-            } else {
-                relation.label.clone()
+            let title = match format {
+                RelationFormat::Branch(title) => title,
+                _ if !compact => format!("{} → {path}", relation.label),
+                RelationFormat::List { repeated: true }
+                    if let Some(name) = relation.target.file_name() =>
+                {
+                    format!(
+                        "{} · {}",
+                        relation.label,
+                        super::super::display_path(name.as_ref())
+                    )
+                }
+                _ => relation.label.clone(),
             };
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.style_mut().interaction.selectable_labels = false;
             let link = ui
                 .add_enabled(relation.identity.is_some(), egui::Link::new(title))
                 .interact(egui::Sense::click_and_drag());
-            if compact {
+            if compact && !branch {
                 details::path_label(ui, &path, true);
             }
-            link
+            link.on_hover_text(path)
         },
     )
     .inner
+}
+
+fn folder_button(
+    ui: &mut egui::Ui,
+    relation: &Relation,
+    branch: bool,
+    button: f32,
+    palette: &AppPalette,
+) -> egui::Response {
+    let label = if relation.directory {
+        "Browse folder"
+    } else {
+        "Reveal in folder"
+    };
+    let control = if branch {
+        let c = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        clip_ui::ui_ext::icon_button(
+            crate::icons::Icon::Folder,
+            15.0,
+            c.panel,
+            Some(c.text_secondary),
+            palette,
+        )
+    } else {
+        ButtonRole::Secondary.button(label, palette)
+    };
+    let browse = ui.add_enabled(
+        relation.identity.is_some(),
+        control.small().min_size(egui::vec2(button, 24.0)),
+    );
+    if branch {
+        let hint = format!("{label} · {}", super::super::display_path(&relation.target));
+        browse
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, browse.enabled(), &hint));
+        return browse.on_hover_text(hint);
+    }
+    browse
 }
 
 fn relation_row(
     ui: &mut egui::Ui,
     doc: &Document,
     relation: &Relation,
-    repeated: bool,
+    format: RelationFormat,
     palette: &AppPalette,
 ) -> Option<RelationAction> {
     if let Some(reason) = relation.attachment_warning(doc) {
@@ -638,16 +716,15 @@ fn relation_row(
         return None;
     }
     let plain = ui.input(|i| !i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.command);
-    let label = if relation.directory {
-        "Browse folder"
+    let branch = matches!(format, RelationFormat::Branch(_));
+    let button = if branch {
+        26.0
     } else {
-        "Reveal in folder"
+        clip_ui::ui_ext::equal_button_width(ui, &["Reveal in folder", "Browse folder"], false)
     };
-    let button =
-        clip_ui::ui_ext::equal_button_width(ui, &["Reveal in folder", "Browse folder"], false);
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
-        let response = relation_link(ui, relation, repeated, button);
+        let response = relation_link(ui, relation, format, button);
         if response.drag_started() && relation.identity.is_some() {
             response.dnd_set_drag_payload(crate::file_manager::transfers::FileDrag {
                 paths: vec![relation.target.clone()],
@@ -672,13 +749,7 @@ fn relation_row(
         if relation.process_start.is_some() {
             return;
         }
-        let browse = ui.add_enabled(
-            relation.identity.is_some(),
-            ButtonRole::Secondary
-                .button(label, palette)
-                .small()
-                .min_size(egui::vec2(button, 24.0)),
-        );
+        let browse = folder_button(ui, relation, branch, button, palette);
         if browse.clicked() && plain {
             action = Some(RelationAction::Browse(relation.clone()));
         }
@@ -831,6 +902,61 @@ mod tests {
         assert_eq!(fact.observed_ms, 123_000);
         assert!(fact.retained);
         assert_eq!(fact.error.as_deref(), Some("refresh failed"));
+    }
+
+    #[test]
+    fn overview_tree_distinguishes_a_named_control_and_keeps_its_action_inline() {
+        use super::super::buses::{Node, Topology};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("hci0/rfkill0");
+        std::fs::create_dir_all(&path).unwrap();
+        let mut doc = super::super::retained_provenance_fixture();
+        doc.path = path.clone();
+        doc.interface_directory = true;
+        let mut tree = Topology::new("Radio hardware relationships", String::new());
+        for (i, name) in ["pci", "usb", "controller", "interface", "hci0"]
+            .into_iter()
+            .enumerate()
+        {
+            tree.nodes.push(Node {
+                path: root.path().join(name),
+                label: name.into(),
+                parent: i.checked_sub(1),
+            });
+        }
+        tree.nodes.push(Node {
+            path: path.clone(),
+            label: "hci0".into(),
+            parent: Some(4),
+        });
+        doc.relations = vec![Relation::new("hci0", path.clone())];
+        doc.topology = Some(tree);
+        for theme in [WorkbenchAppearance::Light, WorkbenchAppearance::Dark] {
+            let palette = crate::ui_appearance::palette(theme);
+            let inspector = Inspector::new(doc.clone());
+            let mut h = Harness::builder()
+                .allow_missing_glyphs()
+                .with_size(egui::vec2(350., 540.))
+                .build_ui_state(
+                    move |ui, action| {
+                        if let Some(next) = inspector.relations_ui(ui, &palette) {
+                            *action = Some(next);
+                        }
+                    },
+                    None,
+                );
+            h.run();
+            h.get_by_label("hci0");
+            let text = h.get_by_label("Selected · hci0 · rfkill0").rect();
+            let label = format!("Browse folder · {}", path.display());
+            let button = h.get_by_label(&label);
+            assert!(button.rect().right() <= 350.);
+            assert!(button.rect().left() >= text.right());
+            assert!((button.rect().center().y - text.center().y).abs() < 10.);
+            button.click();
+            h.run();
+            assert!(matches!(h.state(), Some(RelationAction::Browse(r)) if r.target == path));
+        }
     }
 
     #[test]
