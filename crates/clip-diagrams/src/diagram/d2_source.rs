@@ -1,11 +1,18 @@
 //! A bounded, read-only projection of D2's own parser. Never expand
 //! substitutions, resolve an import, lay out nodes or format the document.
 //! Ranges refer to the original UTF-8 input, including quote delimiters.
+mod artwork;
+#[cfg(test)]
+mod artwork_tests;
+pub use artwork::{Names, Target, artwork};
+
 use d2_rs_core::ast::{self, Node as _, keywords};
 use std::ops::Range;
 
 #[derive(Debug)]
 pub struct Part {
+    /// The authored identifier, including its quote delimiters.
+    pub range: Range<usize>,
     pub spelling: String,
     pub name: String,
     pub reserved: bool,
@@ -86,10 +93,11 @@ impl Reader<'_> {
             let node = text.unbox().ok_or("Missing D2 name.")?;
             let r = self.span(&node.range())?;
             let name = text.scalar_string();
-            let spelling = self.source[r].to_string();
+            let spelling = self.source[r.clone()].to_string();
             let reserved = text.unquoted_string.is_some()
                 && keywords::is_reserved_keyword(&name.to_ascii_lowercase());
             result.push(Part {
+                range: r,
                 name,
                 spelling,
                 reserved,
