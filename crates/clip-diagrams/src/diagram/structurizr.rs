@@ -93,15 +93,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
         }
         pages.push(page);
     }
-    let (svg, limitations) = super::compose_svg(
-        pages,
-        super::fonts::metric_fonts(),
-        "Arimo",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )?;
-    warnings.extend(limitations);
-    Ok((svg, warnings))
+    super::compose_metric(pages, warnings, None)
 }
 
 fn add_overview(workspace: &mut Workspace) {

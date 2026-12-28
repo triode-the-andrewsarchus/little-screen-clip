@@ -33,7 +33,7 @@ fn render(flavor: &str, source: &str, targets: bool) -> Result<(String, Vec<Stri
         adapter: BOOTSTRAP,
     }
     .call(serde_json::json!({"flavor": flavor, "source": source, "targets": targets}))?;
-    super::python::compose([svg], warnings)
+    super::compose_metric([svg], warnings, Some(16))
 }
 
 #[cfg(test)]

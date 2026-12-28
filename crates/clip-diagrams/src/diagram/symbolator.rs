@@ -5,7 +5,7 @@ const EXTRACTION_WARNING: &str = "Symbolator extracts declared interfaces; it do
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let (pages, warnings) = pages(source)?;
-    super::python::compose(pages, warnings)
+    super::compose_metric(pages, warnings, Some(16))
 }
 
 fn pages(source: &str) -> Result<(Vec<String>, Vec<String>), String> {

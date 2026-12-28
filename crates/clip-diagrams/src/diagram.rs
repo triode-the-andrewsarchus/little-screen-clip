@@ -330,6 +330,27 @@ enum ViewportPolicy {
     Preserve,
 }
 
+/// Compose locally measured Arimo layouts under the same content bounds.
+/// Python engines apply their warning budget after adding SVG limitations.
+fn compose_metric(
+    pages: impl IntoIterator<Item = String>,
+    mut warnings: Vec<String>,
+    warning_limit: Option<usize>,
+) -> Result<(String, Vec<String>), String> {
+    let (svg, limitations) = compose_svg(
+        pages,
+        fonts::metric_fonts(),
+        "Arimo",
+        ImagePolicy::Block,
+        ViewportPolicy::FitContent,
+    )?;
+    warnings.extend(limitations);
+    if let Some(limit) = warning_limit {
+        warnings.truncate(limit);
+    }
+    Ok((svg, warnings))
+}
+
 // Outline and namespace each document before stacking, so marker, gradient and
 // clipping IDs cannot cross between independently authored diagrams.
 fn compose_svg(
