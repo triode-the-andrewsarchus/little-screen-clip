@@ -111,7 +111,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 31 — Fix plain-mode `plot` variable detection for `exp`/`max`**
   - [crates/clip-workbench/src/tools/calculator/expression.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/expression.rs): Replace substring `body.contains('x')` with an AST variable check (`contains_var(&expr, "x")`) so `plot exp(t)` and `plot max(t, 0)` plot against `t` instead of `x`.
 
-- [ ] **Task 32 — Prevent `egui_plot` viewport bounds leaking across `"Clear tape"`**
+- [x] **Task 32 — Prevent `egui_plot` viewport bounds leaking across `"Clear tape"`**
   - [crates/clip-workbench/src/tools/calculator/plot.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/plot.rs) and [crates/clip-workbench/src/tools/calculator.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator.rs): Include a monotonic plot/tape generation in `Plot::new(...)` so cleared plot IDs do not inherit stale `PlotMemory` bounds.
 
 - [ ] **Task 33 — Fix Sage worker symbolic `min`/`max`, `list` matrix methods, general `piecewise`, and `limit(` warnings**

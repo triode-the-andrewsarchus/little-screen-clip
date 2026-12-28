@@ -274,7 +274,7 @@ impl Curve {
     }
 }
 impl Graph {
-    pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
+    pub fn show(&mut self, ui: &mut egui::Ui, id: usize, generation: u64) {
         if let Some(job) = &self.resample_job {
             if let Some(res) = job.poll() {
                 self.resample_job = None;
@@ -317,7 +317,7 @@ impl Graph {
             self.request_sample(ui.ctx(), domain, true);
         }
 
-        let plot = Plot::new(("calculator_plot", id))
+        let plot = Plot::new(("calculator_plot", generation, id))
             .grid_spacing(22.0..=330.0)
             .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
             .height((ui.clip_rect().height() * 0.61).clamp(215., 525.))

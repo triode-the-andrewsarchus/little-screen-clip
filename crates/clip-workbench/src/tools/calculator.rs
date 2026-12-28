@@ -34,6 +34,7 @@ pub(super) struct Calculator {
     scope: Scope,
     scope_version: u64,
     binding_row: std::collections::HashMap<String, usize>,
+    plot_generation: u64,
     tape: Vec<Row>,
     selected: usize,
     history: Option<usize>,
@@ -142,7 +143,14 @@ impl Row {
             }
         }
     }
-    fn card(&mut self, ui: &mut Ui, id: usize, selected: bool, format: panel::Format) -> bool {
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        id: usize,
+        selected: bool,
+        format: panel::Format,
+        plot_generation: u64,
+    ) -> bool {
         let mut clicked = false;
         ui.horizontal_wrapped(|ui| {
             clicked = ui
@@ -173,7 +181,7 @@ impl Row {
             self.preview.suspend();
         }
         if let Some(g) = &mut self.graph {
-            g.show(ui, id);
+            g.show(ui, id, plot_generation);
             return clicked;
         }
         if self.questionable() || self.vote == Vote::Unknown {
@@ -350,6 +358,15 @@ impl Calculator {
             latex::InputMode::Plain => latex::InputMode::Auto,
         };
     }
+    fn clear_tape(&mut self) {
+        *self = Self {
+            panel: std::mem::take(&mut self.panel),
+            input_mode: self.input_mode,
+            toolbar_controls_width: self.toolbar_controls_width,
+            plot_generation: self.plot_generation.wrapping_add(1),
+            ..Default::default()
+        };
+    }
     fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
             let reserved = if self.toolbar_controls_width > 0.0 {
@@ -413,12 +430,7 @@ impl Calculator {
                 edit.request_focus();
             }
             if clear_clicked {
-                *self = Self {
-                    panel: std::mem::take(&mut self.panel),
-                    input_mode: self.input_mode,
-                    toolbar_controls_width: self.toolbar_controls_width,
-                    ..Default::default()
-                };
+                self.clear_tape();
                 edit.request_focus();
             }
         });
@@ -600,8 +612,13 @@ impl Calculator {
                             .fill(hex_to_c32(fill))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                let clicked =
-                                    self.tape[i].card(ui, i + 1, selected, self.panel.format);
+                                let clicked = self.tape[i].card(
+                                    ui,
+                                    i + 1,
+                                    selected,
+                                    self.panel.format,
+                                    self.plot_generation,
+                                );
                                 if selected {
                                     self.details(ui);
                                 }
@@ -1214,5 +1231,25 @@ mod tests {
         assert!(calc.error.is_none());
         assert!(calc.history.is_none());
         assert!(calc.focus);
+    }
+
+    #[test]
+    fn clear_tape_increments_plot_generation_and_resets_bindings() {
+        let mut calc = Calculator {
+            prompt: "plot sin(x)".into(),
+            input_mode: latex::InputMode::Latex,
+            ..Default::default()
+        };
+        calc.submit().unwrap();
+        calc.scope.vars.insert("a".into(), "1".into());
+        calc.binding_row.insert("a".into(), 0);
+        let before = calc.plot_generation;
+
+        calc.clear_tape();
+        assert_eq!(calc.plot_generation, before + 1);
+        assert!(calc.tape.is_empty());
+        assert!(calc.binding_row.is_empty());
+        assert!(calc.scope.vars.is_empty());
+        assert_eq!(calc.input_mode, latex::InputMode::Latex);
     }
 }
