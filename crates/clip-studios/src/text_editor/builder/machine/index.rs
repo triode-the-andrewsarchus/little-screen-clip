@@ -102,6 +102,7 @@ impl Document {
             event: String::new(),
             rename: String::new(),
             note: None,
+            walk: None,
         };
         doc.index(s)?;
         if !plant {

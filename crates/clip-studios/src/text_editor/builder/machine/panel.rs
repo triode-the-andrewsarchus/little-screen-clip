@@ -2,7 +2,14 @@ use super::*;
 use clip_ui::buttons::ButtonRole::{Destructive, Secondary};
 
 impl Surface for Document {
+    fn owns_escape(&self) -> bool {
+        self.walk.is_some() || self.scope().board.connect.is_some()
+    }
+
     fn cancel(&mut self) {
+        self.note = None;
+        self.walk = None;
+        self.scopes[self.active].board.outgoing = None;
         self.scopes[self.active].board.cancel()
     }
     fn selected(&self) -> Option<Pick> {
@@ -11,24 +18,44 @@ impl Surface for Document {
     fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
         self.restore(view);
         ui.add_space(6.);
+        if self.walk.is_some() {
+            self.walk_canvas(ui, p, view);
+            return None;
+        }
         let mut edit = self.toolbar(ui, p, s, view);
         ui.add_space(4.);
         let height = drawing::height(ui, view);
-        if let Some(gesture) = self.scopes[self.active].board.show(ui, view, height, p) {
+        if let Some(gesture) = self.scopes[self.active].board.graph(ui, view, height, p) {
             match gesture {
                 Gesture::Select(pick) => self.focus(pick),
                 Gesture::Join(a, b) => edit = self.connect(s, a.node, Some(b.node), view),
+                Gesture::Reconnect(index, side, port) => {
+                    let edge = &self.scope().transitions[index];
+                    let mut ends = [edge.from, edge.to];
+                    ends[side] = port.node;
+                    edit = self.reconnect(s, view, index, ends);
+                }
                 Gesture::Move(..) => {}
             }
         }
         if let Some(warning) = &self.note {
             ui.colored_label(ui.visuals().warn_fg_color, warning);
+        } else if view.matrix {
+            ui.small("Select a numbered cell again to cycle through its events.");
+        } else if self.scope().board.connect.is_some() {
+            ui.small("Select another state to connect · Esc cancels");
+        } else if matches!(self.selected(), Some(Pick::Link(_))) {
+            ui.small("Drag either ring to reconnect · Esc cancels");
         } else {
             ui.small("Drag between states to add a transition · Click an arrow to edit its event");
         }
         edit
     }
     fn properties(&mut self, ui: &mut Ui, panel: &mut drawing::Inspector<'_>) -> Option<String> {
+        if self.walk.is_some() {
+            self.walk_panel(ui, panel.palette);
+            return None;
+        }
         match self.selected() {
             Some(Pick::Port(port)) => self.state_panel(ui, panel, port.node),
             Some(Pick::Link(i)) => self.edge_panel(ui, panel, i),
@@ -120,6 +147,11 @@ impl Document {
         ui.horizontal_wrapped(|ui| {
             ui.label("New transition");
             field(ui, &mut self.event, "Event (optional)", 188.);
+            if clip_ui::buttons::toggle(ui, &mut view.matrix, "Matrix").changed() {
+                self.cancel();
+                self.scopes[self.active].board.reveal = !view.matrix;
+            }
+            self.walk_buttons(ui, p, view);
             if !event_ok(&self.event) {
                 ui.colored_label(ui.visuals().warn_fg_color, "Use plain text for the event.");
             }
@@ -269,54 +301,120 @@ impl Document {
     ) -> Option<String> {
         let (s, p) = (panel.source, panel.palette);
         let scope = &self.scopes[self.active];
-        let e = &scope.transitions[i];
-        let a = &scope.states[e.from];
-        let b = &scope.states[e.to];
-        let mut edit = None;
+        let edge = &scope.transitions[i];
+        let mut ends = [edge.from, edge.to];
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} → {}", short(&a.label, 18), short(&b.label, 18)));
-            panel.line(ui, e.line.clone());
+            ui.strong("Transition");
+            panel.line(ui, edge.line.clone());
         });
+        let mut edit = None;
         ui.horizontal_wrapped(|ui| {
             field(ui, &mut self.rename, "Event", 148.);
             if action(
                 ui,
                 p,
                 "Apply",
-                event_ok(&self.rename) && self.rename.trim() != e.event,
+                event_ok(&self.rename) && self.rename.trim() != edge.event,
             ) {
-                edit = Some(e.label(s, self.rename.trim()));
+                edit = Some(edge.label(s, self.rename.trim()));
             }
         });
-        let index = ui
+        ui.horizontal_wrapped(|ui| {
+            scope.endpoint_menu(ui, i, 0, &mut ends[0]);
+            ui.label("→");
+            scope.endpoint_menu(ui, i, 1, &mut ends[1]);
+        });
+        let can_reverse = edge.from != edge.to
+            && !scope.states[edge.from].endpoint()
+            && !scope.states[edge.to].endpoint();
+        let remove = ui
             .horizontal_wrapped(|ui| {
-                if !a.endpoint()
-                    && !b.endpoint()
-                    && e.from != e.to
-                    && ui.add(Secondary.button("Reverse", p).compact()).clicked()
-                {
-                    edit = Some(patches(
-                        s,
-                        vec![
-                            (e.start.clone(), b.id.clone()),
-                            (e.end.clone(), a.id.clone()),
-                        ],
-                    ));
-                }
                 if ui
-                    .add(Destructive.button("Remove transition", p).compact())
+                    .add_enabled(can_reverse, Secondary.button("Reverse", p).compact())
                     .clicked()
                 {
-                    edit = Some(scope.remove(s, i, self.plant));
-                    return String::new();
+                    ends.swap(0, 1);
                 }
-                format!("#{i}")
+                ui.add(Destructive.button("Remove transition", p).compact())
+                    .clicked()
             })
             .inner;
-        if edit.is_some() {
-            self.remember(panel.view, &index)
+        if remove {
+            self.remember(panel.view, "");
+            return Some(scope.remove(s, i));
         }
-        edit
+        if ends != [edge.from, edge.to] {
+            return self.reconnect(s, panel.view, i, ends);
+        }
+        if edit.is_some() {
+            self.remember(panel.view, &format!("#{i}"));
+            return edit;
+        }
+        ui.separator();
+        self.insert_panel(ui, p, s, panel.view, i)
+    }
+
+    fn insert_panel(
+        &mut self,
+        ui: &mut Ui,
+        p: &AppPalette,
+        s: &str,
+        view: &mut View,
+        i: usize,
+    ) -> Option<String> {
+        ui.strong("Insert on this transition");
+        let mut choice = None;
+        ui.horizontal_wrapped(|ui| {
+            field(ui, &mut self.name, "New state", 120.);
+            if action(
+                ui,
+                p,
+                "Insert state",
+                plain(&self.name) && event_ok(&self.event),
+            ) {
+                choice = Some(false);
+            }
+            if ui
+                .add_enabled(
+                    event_ok(&self.event),
+                    Secondary.button("Choice", p).compact(),
+                )
+                .on_hover_text("Insert a decision after the event")
+                .clicked()
+            {
+                choice = Some(true);
+            }
+        });
+        ui.small(if self.event.trim().is_empty() {
+            "The original event stays on the first arrow."
+        } else {
+            "The original event stays on the first arrow. The toolbar event goes on the second."
+        });
+        self.split_edge(s, view, i, choice?)
+    }
+}
+
+impl Scope {
+    fn endpoint_menu(&self, ui: &mut Ui, edge: usize, side: usize, current: &mut usize) {
+        let name = &self.states[*current].label;
+        egui::ComboBox::from_id_salt(("transition", edge, side))
+            .width(125.)
+            .selected_text(short(name, 14))
+            .show_ui(ui, |ui| {
+                for (index, state) in self.states.iter().enumerate() {
+                    if state.id == [LAST, FIRST][side] {
+                        continue;
+                    }
+                    ui.selectable_value(current, index, short(&state.label, 25))
+                        .on_hover_text(state.token());
+                }
+            })
+            .response
+            .on_hover_text(if side == 0 {
+                "Source state"
+            } else {
+                "Destination state"
+            });
     }
 }
 

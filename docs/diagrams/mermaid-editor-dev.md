@@ -17,6 +17,21 @@ filters require raster painting, the bounded outlined tree still supplies
 selection geometry. A pending Fit waits for a fresh frame. A picture from
 an earlier revision cannot accept edits.
 
+## State machines
+
+Mermaid and PlantUML share the editable board, adjacency matrix and
+transition inspector. A transition holds byte ranges for both endpoint
+IDs, its event and the entire line. Each scope binds its initial dot and
+final ring separately. Reconnecting preserves the existing arrow token,
+event and any state whose last implicit declaration would disappear.
+Insertion replaces the destination and adds two lines in the same edit.
+
+The worker builds a reachability index from each explicit initial vertex.
+Walk keeps up to 512 edge indices in the current revision. It resolves
+parallel events by edge identity, highlights departures and routes clicks
+to the walk while editing controls are hidden. Source changes discard the
+walk. It evaluates no event expressions.
+
 ## Structured diagrams
 
 The heading control checks the original document with Merman’s bounded

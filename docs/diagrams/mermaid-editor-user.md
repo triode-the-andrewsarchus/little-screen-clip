@@ -80,9 +80,11 @@ share a declaration or have ambiguous endpoints.
 ## Sequences
 
 In a `sequenceDiagram`, add participants or actors. Enter the message,
-then drag from sender to receiver or click the two headings in order.
-Click the same heading twice for a self-call. **Reply** draws a dashed
-message. Select a participant to rename it or add a note.
+then drag between headings. To use clicks, choose the sender, select
+**Send from here** and click the receiver. Choose the same heading as
+receiver for a self-call. **Reply** draws a dashed message. Select a
+participant to rename it or add a note. See [Build a sequence](sequence-editor-user.md)
+for keyboard controls and insertion points.
 
 Click a message to relabel it, change the line style, insert a reply or
 remove it. Drag a message up or down to reorder it within a block.
@@ -110,17 +112,39 @@ See the [diagram editor catalog](diagram-editors-user.md) for other formats.
 
 ## States and transitions
 
-Try the [recorder](../examples/diagrams/recorder.mermaid). Select a state,
-enter a name, and choose **Add next** to create the state and its incoming
-transition together. Use **Choice** for a decision. Enter an optional event,
-then drag from one state to another. Click an arrow to edit its event,
-reverse it or remove it. **Loop** returns to the same state.
+Open the [recorder](../examples/diagrams/recorder.mermaid) or its
+[PlantUML version](../examples/diagrams/recorder.puml). Select **Recording**,
+enter a name and choose **Add next** to create a state and its incoming
+arrow together. For a decision choose **Choice**. Drag between states to
+add a transition. Type an optional event before dragging.
 
-**Set initial** points the starting dot at the selected state. **To finish**
-adds a transition to the final ring. Use **Open group** to edit a composite
-state's own transitions. Renaming a state keeps its ID. Use Source for
-concurrent regions, multiple descriptions or custom arrow syntax. The same
-controls work on simple [PlantUML states](../examples/diagrams/recorder.puml).
+- Click the **Save** arrow and drag its top ring onto **Paused**.
+  The arrow now takes you from **Recording** to **Paused** on Save.
+  Use the endpoint lists for distant states. To cancel a drag press Escape.
+- To put a step on an existing arrow, select the arrow and enter a name
+  under **Insert on this transition**. Choose **Insert state** or **Choice**.
+  The original event stays on the first arrow. The optional event in the
+  toolbar belongs to the outgoing arrow.
+- Choose **Set initial** to move the starting dot's arrow. **To finish**
+  leads to the final ring. **Loop** returns to the same state. For composite
+  states choose **Open group** to see the transitions inside.
+- Switch to **Matrix** to work by source row and target column. A number
+  means there is more than one transition. Click again to cycle through them.
+
+### Walk through a state diagram
+
+Click blank space and choose **Walk** to begin at the initial dot. Start
+from a specific state by selecting it first. The available arrows light
+up. Choose an event in the inspector, click an arrow, or click a destination
+with a single matching event. The inspector shows recent steps. Use
+**Step back**, **Restart** or **Exit walk**. On a focused canvas Left steps
+back and Right follows the only available transition.
+
+Walk stays within the current group. It leaves the file untouched and
+treats event text as a label. With an initial dot present, the **unreachable**
+menu lists states without a path from that dot. Choose one to locate it.
+Use **Source** for concurrent regions, multiple descriptions or custom
+arrow syntax.
 
 ## Gantt schedules
 

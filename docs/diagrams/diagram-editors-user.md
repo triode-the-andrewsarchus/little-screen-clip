@@ -55,7 +55,7 @@ and draw.io. C4 models open in the PlantUML and Mermaid editors.
 | TikZ `.tikz` | Draw directly on the rendered figure. Move nodes, resize circles and ellipses, reshape curves and choose connection anchors. |
 | [Structurizr](architecture-editor-user.md) `.structurizr` | Build the model, choose view members, order requests and replies, and place services on deployment hosts. |
 | [C4 with PlantUML](architecture-editor-user.md) `.puml` | Work within system or container boundaries. Edit names, descriptions, technologies and relationships. |
-| SeqDiag `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has [activity](plantuml-activity-user.md), class, state, component and use-case editors. |
+| [SeqDiag](sequence-editor-user.md) `.seqdiag`, PlantUML `.puml` | Order participants, retarget messages, group steps and edit replies. PlantUML also has [activity](plantuml-activity-user.md), class, state, component and use-case editors. |
 | DBML `.dbml` | Inspect resolved tables and partials. Drag from one field to another to define a reference. |
 | Erd `.er` | Add entities, keys and attributes. Drag between entities and choose the cardinality on the link. |
 | NwDiag `.nwdiag` | Set addresses on networks and individual hosts. Drag a host to another network to share it. |
@@ -64,7 +64,7 @@ and draw.io. C4 models open in the PlantUML and Mermaid editors.
 | RackDiag `.rackdiag` | Fit equipment into one or more racks. Drag devices between them and check free units, current and weight. |
 | PacketDiag `.packetdiag` | Place fields on a bit ruler, drag boundaries or split a field into two. |
 | Bytefield `.bytefield` | Rearrange boxes, edit runs of bytes in hex and mark gaps in the stream. |
-| Symbolator `.symbolator.v`, `.symbolator.vhdl` | Pick a pin, bus, parameter or section on a Verilog or VHDL symbol. Reorder pins, change direction and edit widths. |
+| [Symbolator](symbolator-editing-user.md) `.symbolator.v`, `.symbolator.vhdl` | Edit pins, buses and sections on a Verilog or VHDL symbol. Trace width dependencies and check a proposed change before applying it. |
 | [BPMN](layout-editor-user.md) `.bpmn` | Build a process with lanes, events, gateways and tasks. Edit paths, participants and labels. |
 | [UMLet](layout-editor-user.md) `.uxf` | Lay out classes, actors and use cases. Edit members and drag relation ends and bends. |
 | [WaveDrom](wavedrom-editing-user.md) `.wavedrom` | Paint and retime signals, edit buses and connect events. Split or resize register fields, wire logic gates and probe a one-bit circuit. |
@@ -152,11 +152,13 @@ before it enters the draft.
 Open [Request](../examples/diagrams/request.seqdiag) or
 [Browser and renderer](../examples/diagrams/sequence.puml). Enter the
 message, choose **Request** or **Reply**, then drag between participant
-headings or click them in order. **Order** changes that gesture to moving
-columns. It works with ungrouped participants and consecutive declarations.
-Headers stay visible as you scroll. Click an outline entry to reveal it.
+headings. A click inspects a participant. For a two-click connection,
+select **Send from here** before clicking the recipient. Use **Order** to
+move columns instead. The [sequence guide](sequence-editor-user.md) shows
+how to insert messages before, after or inside a call.
 
 Select a message to change the sender, receiver, text or arrow style.
+Drag an end ring onto another participant to reconnect the message.
 Use **Insert reply** for a response immediately below the selected arrow.
 Drag a message vertically to move it within a continuous run, or use
 **Earlier** and **Later**. Moves stop at activation changes, comments
@@ -375,24 +377,21 @@ and custom drawing functions.
 
 ## Edit a Symbolator interface
 
-Open a [module, entity or component](../examples/diagrams/symbolator-user.md)
-and choose **Ports**. If the file has several interfaces, pick the one you
-want from the list above the symbol. **Outline** lists the pins and their
-widths. Larger interfaces include a name filter.
+Open the [stream adapter](../examples/diagrams/stream.symbolator.v)
+and choose **Ports**. Select `DATA_WIDTH` to see which port widths change
+with it. Enter a new default to preview the widths. Press **Escape** to
+discard the proposal or **Apply default** to keep it.
 
-- Select a pin on the drawing or in the outline. Change its name, direction
-  or width and choose **Apply pin**. Pick a fixed width or a parameter.
-  Editing one pin of a shared declaration keeps its siblings' types.
-- Drop a pin on another pin on the same side to swap them. Drag across
-  the symbol to change direction. The label shows the proposed edit.
-- Choose **+ Port** to insert a pin after the selected declaration or
-  at the end of a selected section. You can change the position before
-  choosing **Add port**.
-- Select the first pin of a declaration and choose **Start section** to
-  group it with the pins below. Select a heading to rename or recolor it.
-  **Remove heading** keeps the pins.
-- Select a parameter or generic to change a decimal default. Constraints
-  such as `WIDTH-1` stay symbolic on the drawing.
+- Drag a pin across the symbol to change direction. Drop it on a pin on
+  the same side to swap them.
+- Drag a width parameter onto a bus, or drag the bus onto the parameter.
+  To change one pin of a shared declaration, select that pin first.
+- For a file with several interfaces, choose one above the drawing.
+  **Ctrl+F** searches the active interface. Try the
+  [audio interfaces](../examples/diagrams/codec.symbolator.vhdl).
+
+See [Edit Symbolator interfaces](symbolator-editing-user.md) for sections,
+related signals, keyboard shortcuts and width expressions.
 
 Symbolator extracts declarations. Check the implementation and connections
 in your HDL tools. Use **Source** for custom bounds, referenced names, changes

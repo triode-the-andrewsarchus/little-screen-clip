@@ -7,6 +7,8 @@ use drawing::Surface;
 
 mod index;
 mod panel;
+mod transitions;
+mod walk;
 
 const FIRST: &str = "•";
 const LAST: &str = "◎";
@@ -87,6 +89,7 @@ struct Scope {
     horizontal: bool,
     direction: Option<Range<usize>>,
     board: Board,
+    unreachable: Vec<usize>,
 }
 
 struct Document {
@@ -97,6 +100,7 @@ struct Document {
     event: String,
     rename: String,
     note: Option<String>,
+    walk: Option<walk::Walk>,
 }
 
 impl Scope {
@@ -108,6 +112,8 @@ impl Scope {
             .map(|e| Wire::new(e.from, e.to, &e.event))
             .collect();
         self.board = Board::new(cards, wires, !self.horizontal);
+        self.board.editable_ends = [true; 2];
+        self.unreachable = self.unreachable_states();
     }
     fn selected(&self) -> Option<usize> {
         match self.board.selected {
@@ -136,20 +142,7 @@ impl Scope {
         if starts.next().is_some() {
             return Err("Multiple starts. Select the transition you want to change.".into());
         }
-        let draft = replace(s, edge.end.clone(), token);
-        let old = &self.states[edge.to];
-        if old.token() != token
-            && old.declaration.is_none()
-            && self.references(edge.to).count() == 1
-        {
-            let keyword = if self.plant { "state " } else { "" };
-            return Ok(insert(
-                &draft,
-                edge.line.start,
-                &format!("{}{keyword}{}", self.indent, old.id),
-            ));
-        }
-        Ok(draft)
+        self.redirect(s, edge, [edge.from, target])
     }
     fn join(&self, s: &str, from: usize, to: Option<usize>, event: &str) -> Result<String, String> {
         let a = &self.states[from];
@@ -175,27 +168,17 @@ impl Scope {
         }
         Ok(self.append(s, &transition(a.token(), target, event)))
     }
-    // Removing the last reference to an implicit state must leave that state
-    // available for the next gesture. The declaration also retains PlantUML's
-    // diagram kind if the final pseudo-state was disconnected.
-    fn remove(&self, s: &str, i: usize, plant: bool) -> String {
+    fn remove(&self, s: &str, i: usize) -> String {
         let edge = &self.transitions[i];
-        let mut kept = String::new();
-        let needs_anchor =
-            plant && self.parent.is_none() && !is_state(&replace(s, edge.line.clone(), ""));
-        let mut ids = vec![edge.from, edge.to];
-        ids.dedup();
-        for j in ids {
-            let n = &self.states[j];
-            if !n.endpoint()
-                && n.declaration.is_none()
-                && (needs_anchor || self.references(j).count() == 1)
-            {
-                let keyword = if plant { "state " } else { "" };
-                kept.push_str(&format!("{}{keyword}{}{}", self.indent, n.id, newline(s)));
-            }
-        }
-        replace(s, edge.line.clone(), &kept)
+        self.keep_states(edge, &[], replace(s, edge.line.clone(), ""))
+    }
+}
+
+fn declaration(name: &str, id: &str, choice: bool) -> String {
+    if choice {
+        format!("state {id} <<choice>>")
+    } else {
+        format!("state \"{name}\" as {id}")
     }
 }
 
@@ -258,17 +241,13 @@ impl Document {
                 .map(|i| Pick::Port(i.into())),
         };
         self.focus(pick);
-        self.scopes[i].board.reveal = pick.is_some();
+        self.scopes[i].board.reveal = view.manual && pick.is_some();
     }
     fn add(&self, s: &str, view: &mut View, after: Option<usize>, choice: bool) -> String {
         let scope = self.scope();
         let name = self.name.trim();
         let id = self.unique_id(name, choice);
-        let mut text = if choice {
-            format!("state {id} <<choice>>")
-        } else {
-            format!("state \"{name}\" as {id}")
-        };
+        let mut text = declaration(name, &id, choice);
         if let Some(from) = after {
             text.push_str(newline(s));
             text.push_str(&scope.indent);
@@ -399,7 +378,7 @@ mod tests {
             (Plantuml, "@startuml\n A --> B\n@enduml\n"),
         ] {
             let m = Document::read(f, s).unwrap();
-            let removed = m.scope().remove(s, 0, m.plant);
+            let removed = m.scope().remove(s, 0);
             assert_eq!(check(f, &removed).scope().states.len(), 2);
         }
     }
@@ -411,5 +390,65 @@ mod tests {
         assert!(m.scope().join(RECORDER, 2, Some(3), "Pause").is_err());
         assert!(Document::read(Mermaid, "stateDiagram-v2\n A --> B --> C").is_err());
         assert!(!is_state("@startuml\nAlice -> Bob : Hi\n@enduml"));
+    }
+
+    #[test]
+    fn named_transition_retargeting_keeps_events_isolated_states_and_scope_markers() {
+        for (f, s) in [
+            (
+                Mermaid,
+                "stateDiagram-v2\r\n    A --> B : Arrêt\r\n    B --> C",
+            ),
+            (
+                Plantuml,
+                "@startuml\r\n    A --> B : Arrêt\r\n    B --> C\r\n@enduml",
+            ),
+        ] {
+            let m = check(f, s);
+            let scope = m.scope();
+            let draft = scope.redirect(s, &scope.transitions[0], [2, 1]).unwrap();
+            let decl = if f == Plantuml { "state A" } else { "A" };
+            assert_eq!(
+                draft,
+                s.replace("A --> B", &format!("{decl}\r\n    C --> B"))
+            );
+            assert_eq!(check(f, &draft).scope().states.len(), 3);
+        }
+        for (f, s) in [(Mermaid, RECORDER), (Plantuml, PLANT)] {
+            let m = check(f, s);
+            let scope = m.scope();
+            let save = &scope.transitions[4];
+            let draft = scope.redirect(s, save, [2, 3]).unwrap();
+            assert_eq!(draft, s.replace("Idle : Save", "Paused : Save"));
+            assert!(scope.redirect(s, save, [0, 3]).is_err());
+            assert!(scope.redirect(s, save, [4, 1]).is_err());
+            assert!(scope.redirect(s, save, [1, 0]).is_err());
+            check(f, &draft);
+        }
+    }
+
+    #[test]
+    fn insertion_splits_only_the_selected_arrow_with_no_trailing_newline_or_comment_changes() {
+        for (f, s) in [
+            (
+                Mermaid,
+                "stateDiagram-v2\r\n  %% step\r\n  A --> B : Départ",
+            ),
+            (Plantuml, "@startuml\r\n  A --> B : Départ\r\n@enduml"),
+        ] {
+            let mut doc = check(f, s);
+            doc.name = "Check input".into();
+            doc.event = "OK".into();
+            let mut view = View::default();
+            let draft = doc.split_edge(s, &mut view, 0, false).unwrap();
+            assert_eq!(draft, s.replace("B : Départ", "Checkinput : Départ\r\n  state \"Check input\" as Checkinput\r\n  Checkinput --> B : OK"));
+            let mut next = check(f, &draft);
+            next.restore(&mut view);
+            let i = next.scope().selected().unwrap();
+            assert_eq!(next.scope().states[i].label, "Check input");
+            let draft = doc.split_edge(s, &mut view, 0, true).unwrap();
+            assert!(draft.contains("Checkinput <<choice>>"));
+            check(f, &draft);
+        }
     }
 }

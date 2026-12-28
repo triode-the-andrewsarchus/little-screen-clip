@@ -88,7 +88,7 @@ into rows and remaps both ends of existing links. Arrow operators have
 separate ranges on a chain. Captions and styles have statement scope.
 The inspector only offers removal for independent statements.
 
-The sequence timeline indexes participant references separately from
+The [sequence timeline](sequence-editor-dev.md) indexes participant references separately from
 visible events. Mermaid and PlantUML track explicit activation markers.
 SeqDiag visits forward calls before nested blocks and reverse messages
 on the way out. A single statement can produce several visible arrows.
@@ -284,7 +284,7 @@ Rendering must accept that revision before it enters history.
 
 ## Symbolator pin selection
 
-The Symbolator worker tags the rendered pages, section rectangles and pin
+The [Symbolator worker](symbolator-editing-dev.md) tags rendered pages, section rectangles and pin
 groups in NuCanvas. A pin key includes the compositor page number, role,
 direction and hex-encoded name. The inspector uses an independent index of
 declaration spans in the current revision. Both indexes must agree on the
@@ -342,6 +342,12 @@ and Undo on owned fixture copies.
   and logic connections.
 - `scripts/diagram_harness_acceptance.py` checks conductor selection, clear
   routes, blocked moves and project metadata.
+- `scripts/diagram_state_acceptance.py` checks state transitions, insertion,
+  read-only navigation and Undo for Mermaid and PlantUML.
+- `scripts/diagram_sequence_acceptance.py` checks participant selection,
+  message placement, paired calls and keyboard navigation.
+- `scripts/diagram_ports_acceptance.py` checks port width gestures, name
+  changes, section edits and the scope of shared declarations.
 - `scripts/diagram_figure_acceptance.py` checks exact TikZ source and Undo
   for `anchors`, `compass`, `radii` and `numeric` with `--example`.
 - `scripts/diagram_blockdiag_acceptance.py` checks steps, groups and lane
