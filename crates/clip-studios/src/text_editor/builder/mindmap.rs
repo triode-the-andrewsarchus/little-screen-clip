@@ -1,18 +1,31 @@
-//! Mind maps are ordered trees, not general graphs. The semantic parent
-//! determines a drop target. A move carries one complete source subtree.
+//! Source-backed Mermaid mind maps. The renderer supplies parentage and
+//! shape semantics. All selections and branch edits follow its preorder.
 use super::*;
 use canvas::{Pick, View};
 use clip_diagrams::diagram::mermaid_source::{self, Model, families::mindmap::*};
+use clip_ui::{
+    buttons::ButtonRole::{Destructive, Primary, Secondary},
+    icons::Icon,
+};
 use drawing::{Inspector, Surface};
-use egui::Pos2;
+use egui::{Key, Pos2};
 
+mod edit;
+mod gestures;
+mod inspector;
 mod layout;
 mod panel;
+mod source;
+#[cfg(test)]
+mod tests;
+use edit::Change;
+use layout::Plan;
 
 pub(super) fn parse(_: Format, s: &str) -> Result<Box<dyn Surface>, String> {
     Ok(Box::new(Tree::read(s)?))
 }
 
+const LIMIT: usize = 256;
 const FORMS: &[(&str, &str, &str)] = &[
     ("Text", "", ""),
     ("Round", "(", ")"),
@@ -28,179 +41,112 @@ struct Topic {
     id: String,
     parent: Option<usize>,
     children: Vec<usize>,
+    depth: usize,
+    ink: usize,
     form: usize,
+    /// Complete topic token, its raw content (including quotes) and, when
+    /// proven unambiguous, the inner editable caption.
     body: Range<usize>,
+    payload: Range<usize>,
     text: Option<Range<usize>>,
     branch: Range<usize>,
+    /// Exclusive upper bound of this subtree in the semantic index.
+    end: usize,
     indent: String,
+    icon: Option<String>,
+    class: Option<String>,
     folded: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Intent {
+    Child,
+    Sibling,
+    Rename,
+    Remove,
+}
+
+struct Draft {
+    intent: Intent,
+    name: String,
+    form: usize,
+    focus: bool,
+}
+
+#[derive(Default)]
 struct Tree {
     topics: Vec<Topic>,
     step: String,
     selected: usize,
-    name: String,
+    root: usize,
+    details: bool,
     rename: String,
     drag: Option<usize>,
     note: Option<String>,
+    editor: Option<Draft>,
+    filter: String,
+    find: bool,
+    searching: bool,
+    result_index: usize,
     reveal: bool,
-}
-
-impl Topic {
-    fn link(
-        parents: &mut [Option<usize>],
-        i: usize,
-        topic: &MindmapNodeModel,
-    ) -> Result<Vec<usize>, String> {
-        if topic.id as usize != i || (i != 0 && parents[i].is_none()) {
-            return Err("This mind map contains an unsupported group.".into());
-        }
-        topic
-            .children
-            .iter()
-            .map(|&child| {
-                let child = child as usize;
-                let slot = parents.get_mut(child).ok_or("Missing topic.")?;
-                if child <= i || slot.replace(i).is_some() {
-                    return Err("Topics need a single earlier parent.".into());
-                }
-                Ok(child)
-            })
-            .collect()
-    }
-    fn index(s: &str, nodes: Vec<MindmapNodeModel>) -> Result<Vec<Self>, String> {
-        let mut parent = vec![None; nodes.len()];
-        let mut lines = statements(s)
-            .skip_while(|(t, ..)| t.trim_start_matches('\u{feff}') != "mindmap")
-            .skip(1)
-            .filter(|(t, ..)| !t.is_empty() && !t.starts_with("%%"))
-            .peekable();
-        let mut topics = Vec::new();
-        for (i, n) in nodes.into_iter().enumerate() {
-            let (text, at, line) = lines.next().ok_or("Use one line per mind map topic.")?;
-            let mut end = line.end;
-            while let Some((_, _, meta)) = lines.next_if(|(t, ..)| t.starts_with("::")) {
-                end = meta.end;
-            }
-            let children = Self::link(&mut parent, i, &n)?;
-            let (id, span) = caption(&n, text, at)?;
-            topics.push(Topic {
-                name: n.descr,
-                id,
-                parent: parent[i],
-                children,
-                form: n.node_type as usize,
-                body: at..at + text.len(),
-                text: span,
-                branch: line.start..end,
-                indent: s[line.start..at].to_owned(),
-                folded: false,
-            });
-        }
-        if lines.next().is_some() {
-            return Err("Use one source line for each topic and decoration.".into());
-        }
-        for i in (1..topics.len()).rev() {
-            let j = topics[i].parent.unwrap();
-            topics[j].branch.end = topics[j].branch.end.max(topics[i].branch.end);
-        }
-        Ok(topics)
-    }
+    follow: bool,
+    refit: bool,
 }
 
 impl Tree {
-    fn read(s: &str) -> Result<Self, String> {
-        let Model::Mindmap(model) = mermaid_source::parse(s)? else {
-            return Err("Expected a mind map.".into());
-        };
-        if model.nodes.is_empty() || model.nodes.len() > 256 {
-            return Err("The mind map needs one root and supports up to 256 topics.".into());
-        }
-        let topics = Topic::index(s, model.nodes)?;
-        let step = topics
-            .get(1)
-            .and_then(|n| n.indent.strip_prefix(&topics[0].indent))
-            .filter(|s| !s.is_empty())
-            .unwrap_or("  ")
-            .to_owned();
-        let rename = topics[0].name.clone();
-        Ok(Self {
-            topics,
-            step,
-            selected: 0,
-            rename,
-            name: String::new(),
-            drag: None,
-            note: None,
-            reveal: false,
-        })
-    }
     fn select(&mut self, index: usize) {
         self.selected = index;
         self.rename = self.topics[index].name.clone();
         self.note = None;
+        self.editor = None;
+        self.follow = true;
+        if !(self.root..self.topics[self.root].end).contains(&index) {
+            self.root = 0;
+            self.refit = true;
+        }
         let mut ancestor = self.topics[index].parent;
         while let Some(i) = ancestor {
             self.topics[i].folded = false;
             ancestor = self.topics[i].parent;
         }
     }
-    fn child_indent(&self, parent: usize) -> String {
-        let topic = &self.topics[parent];
-        match topic.children.first() {
-            Some(&i) => self.topics[i].indent.clone(),
-            None => format!("{}{}", topic.indent, self.step),
-        }
+
+    fn jump(&mut self, i: usize) {
+        self.select(i);
+        self.reveal = true;
     }
-    fn add(&self, s: &str, view: &mut View, sibling: bool) -> String {
-        let anchor = &self.topics[self.selected];
-        let indent = if sibling {
-            anchor.indent.clone()
-        } else {
-            self.child_indent(self.selected)
-        };
-        let position = anchor.branch.end;
-        let index = self
-            .topics
-            .partition_point(|topic| topic.branch.start < position);
-        view.focus = Some(index.to_string());
-        insert(s, position, &format!("{indent}{}", self.name.trim()))
+
+    fn isolate(&mut self, i: usize) {
+        let target = if self.root == i { 0 } else { i };
+        self.root = target;
+        self.topics[target].folded = false;
+        self.select(if target == 0 { self.selected } else { i });
+        self.reveal = false;
+        self.refit = true;
     }
-    fn target(&self, from: usize, to: usize) -> Result<(), &'static str> {
-        let moving = &self.topics[from];
-        if from == 0 {
-            return Err("The central topic is the root. Move a branch instead.");
+
+    fn fold(&mut self, i: usize) {
+        if self.topics[i].children.is_empty() {
+            return;
         }
-        if moving.branch.contains(&self.topics[to].branch.start) {
-            return Err("A topic cannot move inside its own branch.");
+        if (i..self.topics[i].end).contains(&self.selected) {
+            self.jump(i);
         }
-        if moving.parent == Some(to) {
-            return Err("This is already the parent. Use Earlier or Later to change branch order.");
-        }
-        Ok(())
+        self.topics[i].folded = !self.topics[i].folded;
     }
-    fn graft(
-        &self,
-        s: &str,
-        from: usize,
-        to: usize,
-        view: &mut View,
-    ) -> Result<String, &'static str> {
-        self.target(from, to)?;
-        let item = &self.topics[from];
-        let span = item.branch.clone();
-        let indent = self.child_indent(to);
-        let at = self.topics[to].branch.end;
-        let count = self
-            .topics
-            .iter()
-            .filter(|node| node.branch.start < at && !span.contains(&node.branch.start))
-            .count();
-        let text = drawing::move_lines(s, span, at, &item.indent, &indent)?;
-        view.focus = Some(count.to_string());
-        Ok(text)
+
+    fn fold_branches(&mut self, collapse: bool) {
+        if collapse {
+            self.select(self.root);
+        }
+        let range = self.root..self.topics[self.root].end;
+        for topic in &mut self.topics[range] {
+            topic.folded =
+                collapse && topic.parent == Some(self.root) && !topic.children.is_empty();
+        }
+        self.refit = true;
     }
+
     fn neighbor(&self, later: bool) -> Option<usize> {
         let parent = self.topics[self.selected].parent?;
         let siblings = &self.topics[parent].children;
@@ -209,118 +155,102 @@ impl Tree {
             .get(if later { pos + 1 } else { pos.checked_sub(1)? })
             .copied()
     }
-    fn reorder(&self, s: &str, view: &mut View, j: usize) -> String {
-        let a = &self.topics[self.selected].branch;
-        let b = &self.topics[j].branch;
-        let index = if j < self.selected {
-            j
-        } else {
-            self.selected
-                + self.topics[j..]
-                    .iter()
-                    .take_while(|n| b.contains(&n.branch.start))
-                    .count()
-        };
-        view.focus = Some(index.to_string());
-        swap(s, [a.clone(), b.clone()])
-    }
-    fn reshape(&self, s: &str, form: usize) -> String {
+
+    fn open(&mut self, intent: Intent) {
         let topic = &self.topics[self.selected];
-        let (_, open, close) = FORMS[form];
-        replace(
-            s,
-            topic.body.clone(),
-            &format!("{}{open}{}{close}", topic.id, topic.name),
-        )
-    }
-}
-
-fn caption(
-    n: &MindmapNodeModel,
-    line: &str,
-    offset: usize,
-) -> Result<(String, Option<Range<usize>>), String> {
-    if line.starts_with("::") {
-        return Err("A topic decoration needs a preceding topic.".into());
-    }
-    let (_, open, close) = *FORMS
-        .get(n.node_type as usize)
-        .ok_or("Unsupported topic shape.")?;
-    let id = if open.is_empty() || line.starts_with(open) {
-        ""
-    } else {
-        n.node_id.as_str()
-    };
-    let content = line
-        .strip_prefix(id)
-        .and_then(|rest| rest.strip_prefix(open))
-        .and_then(|tail| tail.strip_suffix(close))
-        .ok_or("Complex topic formatting. Use Source to edit this map.")?;
-    let start = offset + id.len() + open.len();
-    let range =
-        (content == n.descr && !n.descr_is_markdown).then_some(start..start + content.len());
-    Ok((id.to_owned(), range))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    pub(super) const IDEAS: &str =
-        include_str!("../../../../../docs/examples/diagrams/ideas.mermaid");
-    fn checked(s: &str) -> Tree {
-        let tree = Tree::read(s).unwrap_or_else(|error| panic!("{s}\n{error}"));
-        super::super::tests::render(Format::Mermaid, s);
-        tree
-    }
-    #[test]
-    fn reparent_preserves_multilevel_branches_decorations_comments_and_endings() {
-        let s = "mindmap\r\n  root((Root))\r\n    ab[Alpha]\r\n      ::icon(fa fa-book)\r\n      :::hot\r\n      Child\r\n        Leaf\r\n    %% retained\r\n    Beta\r\n      End\r\n";
-        let tree = checked(s);
-        let mut view = View::default();
-        let after = tree.graft(s, 1, 4, &mut view).unwrap();
-        assert_eq!(
-            after,
-            "mindmap\r\n  root((Root))\r\n    %% retained\r\n    Beta\r\n      End\r\n      ab[Alpha]\r\n        ::icon(fa fa-book)\r\n        :::hot\r\n        Child\r\n          Leaf\r\n"
-        );
-        let tree = checked(&after);
-        assert_eq!(view.focus.as_deref(), Some("3"));
-        assert_eq!(tree.topics[3].parent, Some(1));
-        assert_eq!(tree.topics[5].parent, Some(4));
-        assert!(tree.graft(&after, 1, 4, &mut view).is_err());
-        assert!(tree.graft(&after, 0, 1, &mut view).is_err());
-        let up = tree.graft(&after, 3, 0, &mut view).unwrap();
-        assert!(up.ends_with("    ab[Alpha]\r\n      ::icon(fa fa-book)\r\n      :::hot\r\n      Child\r\n        Leaf\r\n"));
-        checked(&up);
-    }
-    #[test]
-    fn all_shapes_keep_ids_and_explicit_title_ranges() {
-        let mut tree = checked(IDEAS);
-        tree.select(1);
-        for form in 0..FORMS.len() {
-            let changed = tree.reshape(IDEAS, form);
-            let next = checked(&changed);
-            assert_eq!(next.topics[1].form, form);
-            assert_eq!(next.topics[1].name, "Inspect");
+        self.note = None;
+        if intent == Intent::Rename && topic.text.is_none() {
+            self.note = Some(
+                "Edit rich labels in Source. Moving the branch keeps the original text.".into(),
+            );
+            return;
         }
-        let topic = &tree.topics[0];
-        let renamed = replace(IDEAS, topic.text.clone().unwrap(), "作業");
-        assert!(renamed.contains("root((作業))"));
-        checked(&renamed);
+        if intent == Intent::Remove && self.selected == 0 {
+            self.note = Some("The central topic must stay in the map.".into());
+            return;
+        }
+        let rename = intent == Intent::Rename;
+        self.editor = Some(Draft {
+            intent,
+            name: if rename {
+                topic.name.clone()
+            } else {
+                String::new()
+            },
+            form: if rename { topic.form } else { 0 },
+            focus: true,
+        });
+        self.reveal = true;
     }
-    #[test]
-    fn sibling_reorder_and_insert_work_on_whole_topics() {
-        let mut tree = Tree::read(IDEAS).unwrap();
-        let mut view = View::default();
-        tree.select(1);
-        let draft = tree.reorder(IDEAS, &mut view, tree.neighbor(true).unwrap());
-        let moved = checked(&draft);
-        assert_eq!(moved.topics[1].name, "Edit");
-        assert_eq!(moved.topics[5].name, "Preview");
-        assert_eq!(view.focus.as_deref(), Some("4"));
-        tree.name = "Search".into();
-        let next = checked(&tree.add(IDEAS, &mut view, true));
-        assert_eq!(next.topics[4].parent, Some(0));
-        let next = checked(&tree.add(IDEAS, &mut view, false));
-        assert_eq!(next.topics[4].parent, Some(1));
+}
+
+impl Surface for Tree {
+    fn owns_escape(&self) -> bool {
+        self.editor.is_some() || self.root != 0 || self.searching || !self.filter.is_empty()
+    }
+
+    fn cancel(&mut self) {
+        if self.drag.take().is_some() {
+            return;
+        }
+        self.note = None;
+        if self.editor.take().is_some() {
+            self.reveal = true;
+        } else if self.searching || !self.filter.is_empty() {
+            self.searching = false;
+            self.filter.clear();
+            self.follow = true;
+            self.reveal = true;
+        } else {
+            self.root = 0;
+            self.refit = true;
+            self.follow = true;
+            self.reveal = false;
+        }
+    }
+
+    fn selected(&self) -> Option<Pick> {
+        self.details.then(|| Pick::from(self.selected))
+    }
+
+    fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
+        if let Some(key) = view.focus.take()
+            && let Ok(cursor) = serde_json::from_str(&key)
+        {
+            self.restore(cursor);
+        }
+        ui.add_space(6.);
+        self.toolbar(ui, p, view);
+        ui.add_space(4.);
+        let edit = self.canvas(ui, s, p, view);
+        if let Some(draft) = &self.editor {
+            ui.small(match draft.intent {
+                Intent::Remove => "Remove the branch or press Esc to cancel",
+                Intent::Rename => "Enter to rename   ·   Esc to cancel",
+                _ => "Enter to apply   ·   Shift+Enter for another sibling   ·   Esc to cancel",
+            });
+        } else if let Some(note) = &self.note {
+            ui.colored_label(ui.visuals().warn_fg_color, note);
+        } else if self.root != 0 {
+            ui.small(format!(
+                "{}   ·   Esc to show the full map",
+                short(&self.topics[self.root].name, 32)
+            ));
+        } else {
+            let hint = "Drag a branch to move it   ·   Tab child   ·   Enter sibling   ·   F2 rename   ·   Space fold";
+            ui.small(hint).on_hover_text(concat!(
+                "Arrow keys navigate the map\n",
+                "F focuses a branch or returns to the full map\n",
+                "Ctrl+Up or Down moves a branch among siblings\n",
+                "Ctrl+Right indents under the previous sibling\n",
+                "Ctrl+Left or Shift+Tab outdents one level\n",
+                "Delete asks before removing a branch"
+            ));
+        }
+        edit
+    }
+
+    fn properties(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
+        self.inspector(ui, panel)
     }
 }

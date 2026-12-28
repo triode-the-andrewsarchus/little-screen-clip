@@ -1,202 +1,294 @@
+//! Keep creation and rename over the active topic. All edits return through
+//! the same proposal path as the inspector and keyboard.
 use super::*;
-use clip_ui::buttons::ButtonRole::{Destructive, Secondary};
+use egui::Color32;
 
-impl Surface for Tree {
-    fn cancel(&mut self) {
-        self.drag = None
-    }
-    fn selected(&self) -> Option<Pick> {
-        Some(Pick::from(self.selected))
-    }
-    fn show(&mut self, ui: &mut Ui, s: &str, p: &AppPalette, view: &mut View) -> Option<String> {
-        if let Some(index) = view.take_index(self.topics.len()) {
-            self.select(index);
-            self.reveal = true;
+impl Tree {
+    pub(super) fn toolbar(&mut self, ui: &mut Ui, p: &AppPalette, view: &mut View) {
+        if ui.is_enabled()
+            && self.editor.is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F))
+        {
+            self.details = false;
+            self.find = true;
+            self.reveal = false;
         }
-        ui.add_space(6.);
-        let mut edit = None;
+        let compact = ui.available_width() < 600.;
         ui.horizontal_wrapped(|ui| {
-            field(ui, &mut self.name, "New topic", 164.);
-            let valid = plain(&self.name) && self.topics.len() < 256;
-            if action(ui, p, "Add child", valid) {
-                edit = Some(self.add(s, view, false));
-            }
+            ui.spacing_mut().item_spacing.x = 5.;
+            self.topic_actions(ui, p, compact);
+            let i = self.selected;
+            let full = self.root != 0;
+            let label = if full {
+                "Whole map"
+            } else if compact {
+                "Focus"
+            } else {
+                "Focus branch"
+            };
             if ui
-                .add_enabled(
-                    valid && self.selected != 0,
-                    Secondary.button("Add sibling", p).compact(),
+                .add_enabled(full || i != 0, Secondary.button(label, p).compact())
+                .on_hover_text(
+                    "Isolate a branch to work on it   ·   F   ·   Esc for the entire map",
                 )
                 .clicked()
             {
-                edit = Some(self.add(s, view, true));
+                let root = if full { self.root } else { i };
+                self.isolate(root);
             }
-            let folded = self.topics.iter().any(|n| n.folded);
+            let nodes = &self.topics[self.root..self.topics[self.root].end];
+            let expand = nodes.iter().any(|t| t.folded);
+            let label = if expand {
+                "Expand all"
+            } else if compact {
+                "Fold"
+            } else {
+                "Fold branches"
+            };
+            let can_fold = expand || nodes.iter().skip(1).any(|node| !node.children.is_empty());
             if ui
-                .add_enabled(folded, Secondary.button("Expand all", p).compact())
+                .add_enabled(can_fold, Secondary.button(label, p).compact())
+                .on_hover_text("Collapse to first-level topics or show all descendants")
                 .clicked()
             {
-                for topic in &mut self.topics {
-                    topic.folded = false;
-                }
-                view.reset();
+                self.fold_branches(!expand);
             }
             view.controls(ui, p);
         });
-        ui.add_space(4.);
-        edit = self.canvas(ui, s, p, view).or(edit);
-        if let Some(e) = &self.note {
-            ui.colored_label(ui.visuals().warn_fg_color, e);
-        } else {
-            ui.small(
-                "Drag a branch onto a new parent · Double-click to fold or expand · Scroll to zoom",
-            );
-        }
-        edit
     }
-    fn properties(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
+
+    fn topic_actions(&mut self, ui: &mut Ui, p: &AppPalette, compact: bool) {
+        let can_add = self.topics.len() < LIMIT;
         let i = self.selected;
         let topic = &self.topics[i];
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(if i == 0 { "Root" } else { "Topic" });
-            if !topic.id.is_empty() {
-                ui.monospace(short(&topic.id, 14));
+        let mut intent = None;
+        for (kind, icon, name, tip, ok) in [
+            (
+                Intent::Child,
+                Icon::Plus,
+                "New topic",
+                "Add a child to the selected topic   ·   Tab",
+                can_add,
+            ),
+            (
+                Intent::Sibling,
+                Icon::ArrowDown,
+                "Sibling",
+                "Add a sibling after this branch   ·   Enter",
+                i != 0 && can_add,
+            ),
+            (
+                Intent::Rename,
+                Icon::Pencil,
+                "Rename",
+                "Rename the selected topic   ·   F2",
+                topic.text.is_some(),
+            ),
+        ] {
+            let role = if kind == Intent::Child {
+                Primary
+            } else {
+                Secondary
+            };
+            let label = if compact && kind == Intent::Rename {
+                ""
+            } else {
+                name
+            };
+            if ui
+                .add_enabled(ok, role.button_with_icon(Some(icon), label, p).compact())
+                .on_hover_text(tip)
+                .clicked()
+            {
+                intent = Some(kind);
             }
-            panel.line(ui, topic.body.clone());
-        });
-        if let Some(text) = topic.text.clone() {
-            if panel.rename(ui, &mut self.rename, &topic.name) {
-                panel.view.focus = Some(i.to_string());
-                return Some(replace(panel.source, text, self.rename.trim()));
-            }
-            if let Some(form) = Self::shapes(ui, topic) {
-                panel.view.focus = Some(i.to_string());
-                return Some(self.reshape(panel.source, form));
-            }
-        } else {
-            ui.small("Edit rich topic text in Source.");
         }
-        let edit = self.branch_controls(ui, panel);
-        ui.separator();
-        self.outline(ui);
-        edit
-    }
-}
-
-impl Tree {
-    fn shapes(ui: &mut Ui, topic: &Topic) -> Option<usize> {
-        let mut form = None;
-        ui.horizontal_wrapped(|ui| {
-            for (i, (name, ..)) in FORMS.iter().enumerate() {
-                if i == 0 && !topic.id.is_empty() {
-                    continue;
-                }
-                if ui.selectable_label(topic.form == i, *name).clicked() && i != topic.form {
-                    form = Some(i);
-                }
-            }
-        });
-        form
-    }
-    pub(super) fn fold(&mut self, i: usize) {
-        if !self.topics[i].children.is_empty() {
-            self.topics[i].folded = !self.topics[i].folded;
+        if let Some(action) = intent {
+            self.open(action);
         }
     }
-    pub(super) fn move_to(
+    pub(super) fn popup(
         &mut self,
+        ui: &mut Ui,
         s: &str,
-        i: usize,
-        to: usize,
+        p: &AppPalette,
         view: &mut View,
+        anchor: Rect,
     ) -> Option<String> {
-        match self.graft(s, i, to, view) {
-            Ok(draft) => Some(draft),
-            Err(e) => {
-                self.note = Some(e.into());
+        let mut draft = self.editor.take()?;
+        let mut open = true;
+        let result = drawing::edit_popup(ui, anchor, &mut open).show(|ui| {
+            ui.set_width(if matches!(draft.intent, Intent::Child | Intent::Sibling) {
+                336.
+            } else {
+                264.
+            });
+            let topic = &self.topics[self.selected];
+            let count = topic.end - self.selected;
+            if let Some(note) = &self.note {
+                ui.colored_label(ui.visuals().warn_fg_color, note);
+            }
+            draft.show(ui, p, topic, count)
+        });
+        match result?.inner {
+            Action::Apply(again) => {
+                let change = match draft.intent {
+                    Intent::Child | Intent::Sibling => Change::Add {
+                        sibling: draft.intent == Intent::Sibling,
+                        name: &draft.name,
+                        form: draft.form,
+                        again,
+                    },
+                    Intent::Rename => Change::Rename(&draft.name),
+                    Intent::Remove => Change::Remove,
+                };
+                let proposal = self.submit(s, view, change);
+                if self.note.is_some() {
+                    draft.focus = true;
+                    self.editor = Some(draft);
+                }
+                proposal
+            }
+            Action::Pending if open => {
+                self.editor = Some(draft);
+                None
+            }
+            _ => {
+                self.note = None;
+                self.reveal = true;
                 None
             }
         }
     }
-    fn branch_controls(&mut self, ui: &mut Ui, panel: &mut Inspector<'_>) -> Option<String> {
-        let i = self.selected;
-        let p = panel.palette;
-        let mut edit = None;
-        ui.horizontal_wrapped(|ui| {
-            let topic = &self.topics[i];
-            if !topic.children.is_empty() {
-                let label = if topic.folded { "Expand" } else { "Fold" };
-                if ui.add(Secondary.button(label, p).compact()).clicked() {
-                    self.fold(i);
-                    panel.view.reset();
-                }
-            }
-            for (label, later) in [("Earlier", false), ("Later", true)] {
-                let Some(j) = self.neighbor(later) else {
-                    continue;
-                };
-                if ui.add(Secondary.button(label, p).compact()).clicked() {
-                    edit = Some(self.reorder(panel.source, panel.view, j));
-                }
-            }
-            if i != 0
-                && self.topics[i].children.is_empty()
-                && ui.add(Destructive.button("Remove", p).compact()).clicked()
-            {
-                panel.view.focus = self.topics[i].parent.map(|j| j.to_string());
-                edit = Some(replace(panel.source, self.topics[i].branch.clone(), ""));
-            }
-        });
-        if let Some(to) = self.parent_choice(ui) {
-            edit = self.move_to(panel.source, i, to, panel.view)
-        }
-        edit
-    }
+}
 
-    fn parent_choice(&self, ui: &mut Ui) -> Option<usize> {
-        let i = self.selected;
-        let parent = self.topics[i].parent?;
-        let mut dest = parent;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Parent");
-            egui::ComboBox::from_id_salt("map_parent")
-                .selected_text(short(&self.topics[parent].name, 19))
-                .show_ui(ui, |ui| {
-                    for (j, n) in self.topics.iter().enumerate() {
-                        if j == parent || self.target(i, j).is_ok() {
-                            ui.selectable_value(&mut dest, j, short(&n.name, 28));
-                        }
-                    }
-                });
-        });
-        (dest != parent).then_some(dest)
-    }
-    fn outline(&mut self, ui: &mut Ui) {
+enum Action {
+    Pending,
+    Apply(bool),
+    Cancel,
+}
+
+impl Draft {
+    fn confirm(ui: &mut Ui, p: &AppPalette, count: usize) -> Action {
+        if count > 1 {
+            ui.label(format!("This removes the entire branch of {count} topics."));
+        }
         ui.horizontal(|ui| {
-            ui.strong("Outline");
-            ui.small(units(self.topics.len(), "topic"));
-        });
-        let mut selected = None;
-        let mut depths = vec![0usize; self.topics.len()];
-        for (i, t) in self.topics.iter().enumerate() {
-            if let Some(j) = t.parent {
-                depths[i] = depths[j] + 1
+            if ui.add(Destructive.button("Remove", p).compact()).clicked() {
+                Action::Apply(false)
+            } else if ui.add(Secondary.button("Cancel", p).compact()).clicked() {
+                Action::Cancel
+            } else {
+                Action::Pending
             }
-            ui.horizontal(|ui| {
-                ui.add_space(13. * depths[i].min(6) as f32);
-                if ui
-                    .selectable_label(self.selected == i, short(&t.name, 26))
+        })
+        .inner
+    }
+    fn show(&mut self, ui: &mut Ui, p: &AppPalette, topic: &Topic, count: usize) -> Action {
+        let title = short(&topic.name, 28);
+        let heading = match self.intent {
+            Intent::Child => format!("Child of {title}"),
+            Intent::Sibling => format!("Sibling after {title}"),
+            Intent::Rename => "Rename topic".to_owned(),
+            Intent::Remove => format!("Remove {title}?"),
+        };
+        ui.strong(heading);
+        if self.intent == Intent::Remove {
+            return Self::confirm(ui, p, count);
+        }
+        let add = self.intent != Intent::Rename;
+        // The user may release Shift before the next paint pass.
+        let again=add && ui.input(|input| input.events.iter().any(|event|
+            matches!(event,egui::Event::Key{key:Key::Enter,pressed:true,modifiers,..} if modifiers.shift)
+        ));
+        let enter = text_field(
+            ui,
+            &mut self.name,
+            "Topic name",
+            &mut self.focus,
+            ui.available_width(),
+            180,
+        );
+        if add && let Some(form) = tiles(ui, p, self.form, None) {
+            self.form = form;
+            self.focus = true;
+        }
+        let valid = !self.name.trim().is_empty();
+        ui.horizontal(|ui| {
+            let label = if add { "Add" } else { "Rename" };
+            let apply = ui
+                .add_enabled(valid, Primary.button(label, p).compact())
+                .clicked();
+            if add
+                && ui
+                    .add_enabled(valid, Secondary.button("Add another", p).compact())
+                    .on_hover_text("Add this topic, then start a sibling   ·   Shift+Enter")
+                    .clicked()
+            {
+                return Action::Apply(true);
+            }
+            if ui.add(Secondary.button("Cancel", p).compact()).clicked() {
+                return Action::Cancel;
+            }
+            if valid && (apply || enter) {
+                return Action::Apply(again && enter);
+            }
+            Action::Pending
+        })
+        .inner
+    }
+}
+
+pub(super) fn shape_menu(ui: &mut Ui, p: &AppPalette, topic: &Topic) -> Option<usize> {
+    let trigger = ui.add(
+        Secondary
+            .button(format!("{}  ▾", FORMS[topic.form].0), p)
+            .compact(),
+    );
+    egui::Popup::menu(&trigger)
+        .width(336.)
+        .show(|ui| tiles(ui, p, topic.form, Some(topic)))?
+        .inner
+        .filter(|&i| i != topic.form)
+}
+
+fn tiles(ui: &mut Ui, p: &AppPalette, form: usize, topic: Option<&Topic>) -> Option<usize> {
+    let mut choice = None;
+    for (row, entries) in FORMS.chunks(4).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            for (column, (name, ..)) in entries.iter().enumerate() {
+                let i = row * 4 + column;
+                let enabled = topic.is_none_or(|topic| topic.can_shape(i));
+                let tile = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        drawing::tile(ui, p, name, i == form, |painter, r, ink| {
+                            let line = Stroke::new(1.65, ink);
+                            if i == 0 {
+                                painter.hline(r.x_range(), r.center().y + 6., line);
+                                painter.text(
+                                    r.center() - vec2(0., 3.),
+                                    Align2::CENTER_CENTER,
+                                    "Aa",
+                                    FontId::proportional(14.),
+                                    ink,
+                                );
+                            } else {
+                                layout::glyph(painter, r, i, Color32::TRANSPARENT, line);
+                            }
+                        })
+                    })
+                    .inner;
+                if tile
+                    .on_disabled_hover_text(
+                        "Keep a compatible shape to preserve the ID and authored label.",
+                    )
                     .clicked()
                 {
-                    selected = Some(i)
+                    choice = Some(i);
                 }
-                if !t.children.is_empty() {
-                    ui.weak(t.children.len().to_string());
-                }
-            });
-        }
-        if let Some(i) = selected {
-            self.select(i);
-            self.reveal = true;
-        }
+            }
+        });
     }
+    choice
 }
