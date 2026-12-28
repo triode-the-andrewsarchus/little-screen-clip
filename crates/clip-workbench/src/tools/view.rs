@@ -442,7 +442,7 @@ fn trace_colors_keep_the_series_distinct_and_readable_in_each_theme() {
     for mode in [WorkbenchAppearance::Dark, WorkbenchAppearance::Light] {
         let palette = AppPalette::for_appearance(mode);
         crate::ui_appearance::apply_visuals(&ctx, &palette);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        clip_ui::test_support::run_ui(&ctx, egui::RawInput::default(), |ui| {
             for shade in [plot_bg(ui), plot_grid(ui)] {
                 assert_eq!(shade.r(), shade.g());
                 assert_eq!(shade.r(), shade.b());
@@ -473,7 +473,7 @@ fn trace_colors_keep_the_series_distinct_and_readable_in_each_theme() {
 fn translucent_fill_in_light_mode_needs_dark_lines() {
     let ctx = egui::Context::default();
     ctx.set_visuals(egui::Visuals::light());
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    clip_ui::test_support::run_ui(&ctx, egui::RawInput::default(), |ui| {
         let pastel = Color32::from_rgb(125, 228, 221);
         assert!(trace_color(ui, pastel).g() < 145);
     });

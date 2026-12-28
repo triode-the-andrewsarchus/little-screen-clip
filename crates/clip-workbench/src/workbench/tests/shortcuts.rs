@@ -451,7 +451,8 @@ fn auto_actions_escape_returns_to_palette_and_requests_search_focus() {
 }
 
 fn press_shortcut(ctx: &egui::Context, app: &mut WorkbenchApp, key: egui::Key) {
-    let mut output = ctx.run_ui(
+    clip_ui::test_support::run_ui(
+        ctx,
         egui::RawInput {
             events: vec![key_press_event(key)],
             ..Default::default()
@@ -465,7 +466,6 @@ fn press_shortcut(ctx: &egui::Context, app: &mut WorkbenchApp, key: egui::Key) {
             }
         },
     );
-    output.textures_delta.clear();
 }
 
 #[test]

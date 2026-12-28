@@ -281,7 +281,9 @@ fn selected_result_keeps_the_theme_fill_without_hover() {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run_ui(input, |ui| constants.show(ui, 550., &mut None));
+            let output = clip_ui::test_support::run_ui(&ctx, input, |ui| {
+                constants.show(ui, 550., &mut None)
+            });
             // The detail panel also uses selection colors. Check only the list.
             assert!(output.shapes.iter().any(|item| {
                 matches!(&item.shape,egui::Shape::Rect(rect)

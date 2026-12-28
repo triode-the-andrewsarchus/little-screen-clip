@@ -959,14 +959,14 @@ mod tests {
                         drums.camera3d.mode = mode;
                         drums.camera3d.apply_preset(preset);
                         drums.motion.show_mics = show_mics;
-                        let mut out = ctx.run_ui(
+                        clip_ui::test_support::run_ui(
+                            &ctx,
                             egui::RawInput {
                                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
                                 ..Default::default()
                             },
                             |ui| drums.stage_3d(ui, h - 80.0),
                         );
-                        out.textures_delta.clear();
                     }
                 }
             }
@@ -1018,7 +1018,8 @@ mod tests {
                     button: PointerButton::Primary,
                 });
             }
-            let _ = ctx.run_ui(
+            clip_ui::test_support::run_ui(
+                &ctx,
                 egui::RawInput {
                     screen_rect: Some(area),
                     events,

@@ -129,7 +129,7 @@ fn axes(ui: &Ui, r: Rect, max: f32) {
 #[test]
 fn room_modes_follow_the_measured_path_and_active_boundaries_only() {
     let ctx = egui::Context::default();
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    clip_ui::test_support::run_ui(&ctx, egui::RawInput::default(), |ui| {
         let mut kit = Kit::default();
         let mut plot = Graph::default();
         let study = |k: &Kit| {

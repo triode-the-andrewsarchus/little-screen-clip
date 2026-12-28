@@ -199,21 +199,21 @@ mod tests {
     fn shaped_wrapped_rows_keep_source_char_indices_and_click_direction() {
         let ctx = egui::Context::default();
         clip_ui::ui_ext::configure_workbench_style(&ctx);
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        clip_ui::test_support::run_ui(&ctx, Default::default(), |ui| {
             let text = "أنا أحب الموسيقى. هذا يوم جميل أصدقائي الـ23 هنا. مشينا بجانب البحيرة يوم الأحد غداً سنلعب الموسيقى مجدداً\n\nاردو 123";
             let g = layout(ui, text, 490.);
             assert!(g.rows.len() > 3);
-            assert_eq!(g.text(),text);
+            assert_eq!(g.text(), text);
             assert_eq!(g.end().index.0, text.chars().count());
             for row in &g.rows {
-                let w: f32 = row.glyphs.iter().map(|g|g.advance_width).sum();
-                assert!((w-row.size.x).abs()<2., "{w} vs {}",row.size.x);
+                let w: f32 = row.glyphs.iter().map(|g| g.advance_width).sum();
+                assert!((w - row.size.x).abs() < 2., "{w} vs {}", row.size.x);
             }
             let first = g.rows[0].rect();
-            let start = pointer_cursor(&g,first.right_center().to_vec2());
-            assert_eq!(start.index.0,0);
-            let left = pointer_cursor(&g,first.left_center().to_vec2());
-            assert!(left.index.0>10);
+            let start = pointer_cursor(&g, first.right_center().to_vec2());
+            assert_eq!(start.index.0, 0);
+            let left = pointer_cursor(&g, first.left_center().to_vec2());
+            assert!(left.index.0 > 10);
         });
     }
 
