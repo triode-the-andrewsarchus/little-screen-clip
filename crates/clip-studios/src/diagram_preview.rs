@@ -85,9 +85,13 @@ impl Pixels {
                 geometry = match format {
                     Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
                     Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
-                    Format::Mermaid => Some(Geometry::with_part_bounds(
+                    Format::Graphviz => {
+                        Some(Geometry::with_traces(tree, "graph-0-", "graph-0-edge"))
+                    }
+                    Format::Mermaid => Some(Geometry::collect(
                         tree,
                         "graph-0-clip-mermaid-",
+                        Some("graph-0-clip-mermaid-"),
                         |group| {
                             // Merman draws a service title before the icon. A long
                             // caption must not count as overlapping equipment.

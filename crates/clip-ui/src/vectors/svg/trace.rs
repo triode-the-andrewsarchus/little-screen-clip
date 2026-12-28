@@ -14,6 +14,20 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// Follow the same worker-flattened geometry used for pointer picking.
+    pub fn highlight(
+        &self,
+        paint: &egui::Painter,
+        stroke: egui::Stroke,
+        screen: impl Fn(Pos2) -> Pos2,
+    ) {
+        let ink = egui::Stroke::new(stroke.width + 2., stroke.color.gamma_multiply(0.68));
+        for path in &self.strokes {
+            let points = path.iter().copied().map(&screen).collect();
+            paint.add(egui::Shape::line(points, ink));
+        }
+    }
+
     /// Distance to the painted center line or a filled label, in SVG units.
     pub fn distance(&self, point: Pos2) -> f32 {
         let outline = self

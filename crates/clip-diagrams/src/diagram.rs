@@ -19,6 +19,10 @@ pub mod figure;
 mod fonts;
 mod goat;
 mod graphviz;
+/// Resolve DOT colors with the same palette and color spaces as the native worker.
+pub use graphviz_pure_core::color::resolve_color as graphviz_color;
+/// The renderer's DOT tokens for bounded, layout-free source indexing.
+pub use graphviz_pure_parser::lexer as graphviz_source;
 mod images;
 mod java;
 pub mod retained;

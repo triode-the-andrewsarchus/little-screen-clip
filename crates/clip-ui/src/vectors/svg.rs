@@ -84,17 +84,10 @@ impl Geometry {
     pub fn with_traces(tree: &usvg::Tree, prefix: &str, traced: &str) -> Self {
         Self::collect(tree, prefix, Some(traced), |_| None)
     }
-    /// Include extra groups whose visible handle occupies only part of
-    /// the group. Return absolute bounds in SVG coordinates or skip a group.
-    pub fn with_part_bounds(
-        tree: &usvg::Tree,
-        prefix: &str,
-        extra: impl Fn(&usvg::Group) -> Option<usvg::Rect>,
-    ) -> Self {
-        Self::collect(tree, prefix, None, extra)
-    }
-
-    fn collect(
+    /// Collect a diagram's semantic groups and optional stroke traces on
+    /// the worker. The extra bounds callback can include parts whose visible
+    /// handles occupy only a subset of the group, in absolute SVG coordinates.
+    pub fn collect(
         tree: &usvg::Tree,
         prefix: &str,
         traced: Option<&str>,

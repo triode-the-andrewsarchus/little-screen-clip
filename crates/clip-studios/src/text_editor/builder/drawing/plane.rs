@@ -232,13 +232,7 @@ impl<'a> Plane<'a> {
             if let Some(trace) = part.trace
                 && !trace.strokes.is_empty()
             {
-                for path in &trace.strokes {
-                    let points = path.iter().map(|&p| self.map * p).collect();
-                    paint.add(egui::Shape::line(
-                        points,
-                        Stroke::new(stroke.width + 2., stroke.color.gamma_multiply(0.68)),
-                    ));
-                }
+                trace.highlight(paint, stroke, |p| self.map * p);
             } else {
                 paint.rect_stroke(
                     self.map.transform_rect(part.rect).expand(4.),
@@ -333,8 +327,7 @@ impl<'a> Sheet<'a> {
         if view.snap || items.is_empty() {
             plane.grid(&paint, r, E::GRID);
         }
-        let pointer = response
-            .interact_pointer_pos()
+        let pointer = clip_ui::ui_ext::drag_position(ui, &response)
             .or_else(|| response.hover_pos())
             .filter(|pt| r.contains(*pt));
         let snap = view.snap ^ ui.input(|i| i.modifiers.shift);
