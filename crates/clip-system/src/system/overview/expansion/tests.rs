@@ -126,8 +126,40 @@ fn vfio_access_is_scoped_to_the_device_while_standalone_groups_stay_in_the_catal
     let mut ui = panel(&doc, 270.0);
     ui.run();
     ui.get_by_label_contains("Partial membership · Permission denied");
+    ui.get_by_label("Character device · 240:15");
+    ui.get_by_label_contains("Inspect IOMMU group · 15");
     ui.get_by_label_contains("Inspect Permissions · 0660");
     ui.get_by_label_contains("Inspect Owner · UID:GID · 101:102");
+}
+
+#[test]
+fn a_conventional_vfio_control_node_cannot_imply_a_registered_device_or_group() {
+    let mut doc = crate::system::worker::interface(Path::new("/dev/null")).unwrap();
+    doc.path = "/dev/vfio/vfio".into();
+    doc.relations.clear();
+    doc.kind = Kind::Character {
+        major: 10,
+        minor: 196,
+    };
+    crate::system::vfio::unmapped(&mut doc);
+    for frame in super::super::testing::full_strips(&doc, [158., 360., 640.]) {
+        assert!(frame.labels.iter().any(|s| s == "10:196"));
+        if frame.rect.width() > 300. {
+            assert!(frame.labels.iter().any(|s| s == "Not exposed"));
+        }
+    }
+    for width in [212., 860.] {
+        let mut ui = panel(&doc, width);
+        ui.run();
+        ui.get_by_label("VFIO container control");
+        ui.get_by_label_contains("Only the device node was found");
+        ui.get_by_label_contains("Inspect Sysfs registration · Not exposed")
+            .click();
+        ui.run();
+        assert_eq!(ui.state().query, "VFIO registration");
+    }
+    doc.path = "/dev/vfio/other".into();
+    assert!(page(&doc).is_none());
 }
 
 #[test]

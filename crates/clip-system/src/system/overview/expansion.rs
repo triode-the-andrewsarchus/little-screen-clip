@@ -30,7 +30,7 @@ fn page(doc: &Document) -> Option<Page<'_>> {
         Some("PCI/PCIe topology") => Some(Page::Pci(pci::Endpoint::new(doc)?)),
         Some("GPIO/PWM registration") => Some(Page::Pins(tree?)),
         Some("IOMMU group membership") if tree?.nodes.first()?.path != doc.path => Some(Page::Vfio),
-        None if doc.reading("VFIO registration").is_some()
+        None if doc.interface_fact("VFIO registration").is_some()
             || matches!(
                 doc.title.as_str(),
                 "VFIO control interface"
@@ -65,13 +65,13 @@ pub(super) fn strip(ui: &mut Ui, rect: Rect, doc: &Document, c: WorkbenchColors)
         Page::Pci(endpoint) => endpoint.strip(ui, rect, c),
         Page::Pins(tree) => pins::strip(ui, rect, doc, tree, c),
         Page::Vfio => {
-            metadata(
-                ui,
-                rect,
-                c,
-                access_readings(doc),
-                "Access metadata unavailable",
-            );
+            let identity = vfio_identity(doc);
+            let mut fields = identity
+                .iter()
+                .map(|(label, value, key)| (*label, value.as_str(), *key))
+                .collect::<Vec<_>>();
+            fields.extend(access_readings(doc));
+            metadata(ui, rect, c, fields, "Access metadata unavailable");
         }
     }
     true
@@ -130,13 +130,36 @@ fn membership(doc: &Document) -> String {
     }
 }
 
+/// The character device number identifies the access node. A registered group
+/// number is a separate observation, even when it happens to equal the minor.
+fn vfio_identity(doc: &Document) -> Vec<(&'static str, String, &'static str)> {
+    let mut fields = Vec::new();
+    if let Kind::Character { major, minor } = doc.kind {
+        fields.push(("Character device", format!("{major}:{minor}"), ""));
+    }
+    if let Some(group) = doc.reading("IOMMU group number") {
+        fields.push(("IOMMU group", group.to_owned(), "IOMMU group number"));
+    } else if doc.interface_fact("VFIO registration").is_some() {
+        fields.push((
+            "Sysfs registration",
+            "Not exposed".into(),
+            "VFIO registration",
+        ));
+    } else if doc.observed_fact("Control interface").is_some() {
+        fields.push((
+            "Sysfs registration",
+            "Control node".into(),
+            "Control interface",
+        ));
+    } else if doc.observed_fact("VFIO device").is_some() {
+        fields.push(("IOMMU group", "Not exposed".into(), "VFIO device"));
+    }
+    fields
+}
+
 fn vfio(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     if let Some(group) = doc.observed_fact("IOMMU group number") {
-        ui.heading(format!(
-            "IOMMU group {} · {}",
-            group.display_value(),
-            membership(doc)
-        ));
+        ui.heading(format!("Group access · {}", membership(doc)));
         ui.horizontal_wrapped(|ui| {
             focus.link(ui, doc, &group.source, "Group membership");
             if let Some(device) = doc
@@ -154,13 +177,33 @@ fn vfio(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
         {
             ui.colored_label(c.warning, format!("Partial membership · {}", tree.coverage));
         }
-    } else if let Some(note) = doc.reading("VFIO registration") {
-        ui.colored_label(c.warning, note);
-    } else if let Some(note) = doc
-        .reading("Control interface")
-        .or_else(|| doc.reading("VFIO device"))
-    {
-        ui.label(note);
+    } else {
+        let (role, purpose) = match doc.title.as_str() {
+            "IOMMUFD control interface" => (
+                "I/O address spaces",
+                "Programs use IOMMUFD to manage the memory mappings that devices use for I/O.",
+            ),
+            "VFIO device access interface" => (
+                "Individual device access",
+                "This interface represents a single device. No group membership was confirmed.",
+            ),
+            _ => (
+                "VFIO container control",
+                "A container lets a program manage an I/O address space for one or more IOMMU groups.",
+            ),
+        };
+        ui.heading(role);
+        ui.label(purpose);
+        if doc.interface_fact("VFIO registration").is_some() {
+            ui.colored_label(c.warning, "Only the device node was found. Its presence cannot confirm that the control interface is available.");
+        }
+        ui.weak("This view cannot establish VM assignment or container use.");
     }
+    let identity = vfio_identity(doc);
+    let fields = identity
+        .iter()
+        .map(|(label, value, key)| (*label, value.as_str(), *key))
+        .collect::<Vec<_>>();
+    visual::metrics(ui, c, focus, &fields);
     access(ui, doc, c, focus);
 }

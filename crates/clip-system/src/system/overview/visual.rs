@@ -67,11 +67,19 @@ pub fn metrics(
                 .split_top_bottom_at_fraction(0.4);
             line(ui, label, name, 13.0, colors.text_secondary);
             line(ui, value, reading, 20.0, colors.text_primary);
-            if key.is_empty() {
-                continue;
-            }
             let id = ui.next_auto_id();
             ui.skip_ahead_auto_ids(1);
+            if key.is_empty() {
+                // Painted labels need an accessible name too. Keep them out of
+                // the tab order and show the whole value if either line clips.
+                let caption = format!("{name} · {reading}");
+                let response = ui.interact(rect, id, Sense::hover());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &caption)
+                });
+                response.on_hover_text(caption);
+                continue;
+            }
             let action = ui
                 .interact(rect, id, Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
