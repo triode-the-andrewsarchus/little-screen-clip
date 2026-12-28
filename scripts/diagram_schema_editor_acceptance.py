@@ -73,6 +73,21 @@ def endpoints(session, path):
     rewired = s.replace(b"Order : places", b"Product : places")
     round_trip(session, path, "rewired", rewired, ["Relationship", "places"])
 
+    session.click(339, 481)
+    with held_drag(session, (386, 482), (703, 532)):
+        session.observe("field-handle", ["Relationship"], preserve_pointer=True)
+        assert path.read_bytes() == s
+    round_trip(session, path, "dragged", rewired, ["Relationship", "Product"])
+
+    session.click(339, 481)
+    replace_field(session, 963, 333, "delivers")
+    drag(session, (386, 482), (703, 532))
+    session.observe("staged", ["delivers", "include your other changes"])
+    save_exact(session, path, s, "an endpoint drop leaves draft edits pending")
+    session.click(866, 371)
+    relabeled = rewired.replace(b"Product : places", b"Product : delivers")
+    round_trip(session, path, "applied", relabeled, ["Relationship", "delivers"])
+
 
 def isolated(session, path):
     s = path.read_bytes()

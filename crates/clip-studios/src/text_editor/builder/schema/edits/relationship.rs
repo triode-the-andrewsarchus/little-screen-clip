@@ -61,6 +61,11 @@ impl Schema {
                 edits.push(e.role_edit(s, self.language, side, d.values[side].trim())?);
             }
         }
+        let keep = self.implicit_declarations(s, e, &[a.node, b.node]);
+        if !keep.is_empty() {
+            let at = e.remove.as_ref().ok_or(SHARED)?.start;
+            edits.push((at..at, keep));
+        }
         apply(s, edits)
     }
 
@@ -72,13 +77,20 @@ impl Schema {
         if self.language == Nomnoml {
             return Some(replace(s, span, newline(s)));
         }
+        Some(replace(s, span, &self.implicit_declarations(s, e, &[])))
+    }
+
+    // A class or entity first mentioned on this very arrow must not
+    // disappear when one of the endpoints moves to another card.
+    fn implicit_declarations(&self, s: &str, e: &Link, retained: &[usize]) -> String {
         if !matches!(self.language, Classes | Plant | Er) {
-            return Some(replace(s, span, ""));
+            return String::new();
         }
+        let span = e.remove.as_ref().unwrap_or(&e.source);
         let mut text = String::new();
         for node in [e.from.node, e.to.node] {
             let g = &self.document.groups[node];
-            if !g.references.iter().all(|r| span.contains(&r.start)) {
+            if retained.contains(&node) || !g.references.iter().all(|r| span.contains(&r.start)) {
                 continue;
             }
             let name = self.endpoint(node.into());
@@ -89,7 +101,7 @@ impl Schema {
                 break;
             }
         }
-        Some(replace(s, span, &text))
+        text
     }
 
     pub(in super::super) fn new_link(&self, s: &str) -> Revision {

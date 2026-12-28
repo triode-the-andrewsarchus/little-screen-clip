@@ -96,12 +96,15 @@ impl Diagram {
                     .map(Pick::from)
             });
             self.select(s, pick);
-            self.board.reveal = self.native.is_none() || view.manual;
+            // A fitted canvas already includes the changed relationship. Centering
+            // it again can switch to manual zoom and hide the rest on Undo.
+            self.board.reveal = view.manual;
         }
         self.color_cards(s, p);
         let mut edit = self.header(ui, p, s, view);
         ui.add_space(4.);
         let h = drawing::height(ui, view);
+        self.board.editable_ends = [true; 2];
         match self.board.graph(ui, view, h, p) {
             Some(Gesture::Select(pick)) => {
                 self.select(s, pick);
@@ -113,11 +116,20 @@ impl Diagram {
                     });
             }
             Some(Gesture::Join(a, b)) => edit = self.join(s, a.node, b.node, view),
+            Some(Gesture::Reconnect(i, side, port)) => {
+                self.ends[side] = port.node;
+                edit = self.retarget(s, view, i);
+            }
             Some(Gesture::Move(i, _, target)) if self.board.moving => {
                 edit = self.move_card(s, view, i, target)
             }
             _ => {}
         }
+        self.model_hint(ui, view);
+        edit
+    }
+
+    fn model_hint(&self, ui: &mut Ui, view: &View) {
         if let Some(note) = &self.note {
             ui.colored_label(ui.visuals().warn_fg_color, note);
         } else if self.omitted > 0 {
@@ -128,6 +140,11 @@ impl Diagram {
                     units(self.omitted, "statement")
                 ),
             );
+        } else if matches!(self.board.selected, Some(Pick::Link(_)))
+            && !view.matrix
+            && !self.board.moving
+        {
+            ui.small("Drag either ring to reconnect the relationship · Esc cancels");
         } else if self.board.connect.is_some() {
             ui.small("Click another element to connect   ·   Escape cancels");
         } else if self.board.moving {
@@ -137,8 +154,8 @@ impl Diagram {
                 "Drag between elements to connect  ·  Double-click to rename  ·  Scroll to zoom",
             );
         }
-        edit
     }
+
     pub(super) fn select(&mut self, s: &str, pick: Option<Pick>) {
         self.note = None;
         self.cancel();

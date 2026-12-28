@@ -104,3 +104,44 @@ fn inverse_associations_are_distinct_but_default_er_roles_match() {
     let model = Schema::parse(Format::Mermaid, s).unwrap();
     assert!(model.join(s, 0.into(), 1.into()).is_err());
 }
+
+#[test]
+fn reconnecting_retains_the_unreferenced_card_and_its_quoted_name() {
+    for (f, source, old, new, declaration) in [
+        (
+            Format::Mermaid,
+            "classDiagram\n    class C\n    A --> B : sends\n",
+            "B",
+            "C",
+            "    class B\n",
+        ),
+        (
+            Format::Plantuml,
+            "@startuml\nclass C\nA --> B : sends\n@enduml\n",
+            "B",
+            "C",
+            "class B\n",
+        ),
+        (
+            Format::Mermaid,
+            "erDiagram\r\n    CUSTOMER\r\n    ORDER ||--o{ \"ORDER ITEM\" : owns\r\n",
+            "\"ORDER ITEM\"",
+            "CUSTOMER",
+            "    \"ORDER ITEM\"\r\n",
+        ),
+    ] {
+        let mut m = relationship(f, source);
+        let dest = m.document.index(new).unwrap();
+        m.draft.targets[1] = Some(dest.into());
+        let result = m.revise_link(source, 0).unwrap();
+        assert!(result.contains(declaration), "{result}");
+        let again = relationship(f, &result);
+        assert_eq!(again.document.groups.len(), 3, "{result}");
+        assert_eq!(
+            again.document.groups[again.document.links[0].to.node].key,
+            new
+        );
+        assert!(result.contains(old));
+        render(f, &result);
+    }
+}

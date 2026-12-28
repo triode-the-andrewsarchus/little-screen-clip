@@ -31,7 +31,12 @@ Drag from one card to another to connect them. For precise control, choose
 starting end. You can also choose both ends from lists. Check the direction,
 add labels or choose a relationship style, then click **Add link**.
 
-Click a connector or select it under **Connections**. Use the crosshair
+Click a connector or select it under **Connections**. Drag an end ring
+onto another card, or onto a field for a database reference. The drag
+changes just that end. If you already have inspector changes, review
+the new endpoint and choose **Apply** to commit them together.
+
+Use the crosshair
 beside an endpoint to choose its replacement on the drawing. Narrow
 windows show **From** and **To** buttons instead. **Swap** exchanges the
 two targets. **Use this style for new links** changes the default for

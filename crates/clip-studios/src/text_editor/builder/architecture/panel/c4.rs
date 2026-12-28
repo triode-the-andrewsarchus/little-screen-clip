@@ -214,11 +214,21 @@ impl Diagram {
                 action(ui, panel.palette, "Retarget", self.ends != original)
             })
             .inner;
-        let ends = self.ends;
         if !changed {
             return None;
         }
-        let result = self.redirect(panel.source, i, ends);
+        self.retarget(panel.source, panel.view, i)
+    }
+
+    pub(super) fn retarget(&mut self, s: &str, view: &mut View, i: usize) -> Option<String> {
+        let link = &self.links[i];
+        if self.ends == [link.from, link.to] {
+            return None;
+        }
+        let result = self.redirect(s, i, self.ends);
+        if result.is_some() {
+            view.focus = Some(format!("#{i}"));
+        }
         if result.is_none() {
             self.note = Some(
                 "Choose two different elements without an existing relationship in this direction."

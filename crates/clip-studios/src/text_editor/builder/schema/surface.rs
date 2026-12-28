@@ -36,6 +36,15 @@ impl Schema {
         let h = (drawing::height(ui, view) - reserve).max(116.);
         let previous = self.board.selected;
         self.board.moving = self.layout.moving;
+        self.board.editable_ends = match previous {
+            Some(Pick::Link(i)) if self.mode == Mode::Inspect && self.choosing.is_none() => {
+                let link = &self.document.links[i];
+                link.targets
+                    .each_ref()
+                    .map(|slot| link.token.is_some() && slot.is_some())
+            }
+            _ => [false; 2],
+        };
         self.highlight(p);
         let (gesture, double) = if view.matrix {
             (self.board.graph(ui, view, h, p), false)
@@ -129,6 +138,8 @@ impl Schema {
             "Arrow keys move between cells · Enter inspects a connection or starts a new one"
         } else if self.layout.moving {
             "Drag a card to move it in this view · Layout resets positions · Escape finishes"
+        } else if self.board.editable_ends.contains(&true) {
+            "Drag a ring to reconnect · Use the inspector for an exact endpoint · Esc cancels"
         } else if self.mode == Mode::AddLink {
             match self.draft.targets {
                 [None, _] => "Click a source on the drawing or drag between cards · Escape cancels",
@@ -175,9 +186,44 @@ impl Schema {
                 return moved;
             }
             Gesture::Join(a, b) => return self.draw_link(s, a, b, view),
+            Gesture::Reconnect(i, side, target) => {
+                return self.drop_endpoint(s, view, i, side, target);
+            }
             Gesture::Move(i, delta, _) => self.arrange(i, delta, view),
         }
         None
+    }
+
+    fn drop_endpoint(
+        &mut self,
+        s: &str,
+        view: &mut View,
+        i: usize,
+        side: usize,
+        target: Port,
+    ) -> Option<String> {
+        if self.language.needs_field(side) && target.row.is_none() {
+            self.notice = Some("Drop on a field inside the card.".into());
+            return None;
+        }
+        // A drag must not submit an unfinished inspector form as a side effect.
+        let pending = self.draft != self.original;
+        let previous = self.draft.targets;
+        self.pick_target(side, target);
+        if previous == self.draft.targets {
+            return None;
+        }
+        if pending {
+            self.notice =
+                Some("Endpoint updated. Choose Apply to include your other changes.".into());
+            return None;
+        }
+        let Some(next) = self.submit(self.revise_link(s, i)) else {
+            self.draft.targets = previous;
+            return None;
+        };
+        view.focus = Some(i.to_string());
+        Some(next)
     }
 
     fn pick_on_board(&mut self, port: Port) {

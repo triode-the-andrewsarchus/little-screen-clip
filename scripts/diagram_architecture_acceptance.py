@@ -78,6 +78,13 @@ def deployment(session, path, source):
 
 
 def components(session, path, source):
+    session.click(462, 513)
+    with held_drag(session, (462, 544), (730, 510)):
+        session.observe("01-reconnect", ["Renders"], preserve_pointer=True)
+        assert path.read_bytes() == source
+    relink = source.replace(b"browser --> preview : Renders", b"browser --> index : Renders")
+    checked(session, path, "01-index", relink, "Renders", "Index")
+
     session.click(460, 580)
     session.observe("02-component", ["Style", "Preview worker"])
     session.click(949, 204)

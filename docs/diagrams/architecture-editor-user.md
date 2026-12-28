@@ -15,8 +15,9 @@ moves below the diagram.
 3. Set **Link** to `Exports` and drag from **Browser** to **Export**.
    Selecting a card and choosing **Connect…** also starts a connection.
    Click the destination or press **Escape** to cancel.
-4. Click the arrow to edit its label or technology. Change either endpoint
-   and choose **Retarget**, or choose **Reverse** to swap them.
+4. Click the arrow to edit its label or technology. Drag an end ring to a
+   different element, or choose both ends and click **Retarget**.
+   Choose **Reverse** to swap them.
    **Matrix** lists senders down the side and destinations across the top.
    Select a dot to inspect its connection or an empty cell to add one.
 
