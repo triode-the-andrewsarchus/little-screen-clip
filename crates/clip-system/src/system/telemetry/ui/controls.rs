@@ -8,6 +8,11 @@ use egui::{Rect, vec2};
 
 fn context<'a>(data: &Telemetry, doc: &'a Document) -> Vec<(&'static str, &'a str, &'a str)> {
     let labels: &[(&str, &str)] = match data.kind {
+        Kind::Power if doc.selected_fact().is_none() => &[
+            ("Supply type", "type"),
+            ("Manufacturer", "manufacturer"),
+            ("Model", "model_name"),
+        ],
         Kind::Regulator => &[
             ("Regulator name", "name"),
             ("Type", "type"),
@@ -35,6 +40,34 @@ fn context<'a>(data: &Telemetry, doc: &'a Document) -> Vec<(&'static str, &'a st
         .collect()
 }
 
+/// Group the supply's reported state with its identity. Leave incomplete
+/// readings to the standard panel, which preserves per-value warnings.
+pub(super) fn supply_fields<'a>(
+    doc: &'a Document,
+    data: &Telemetry,
+    row: &'a super::Series,
+) -> Option<Vec<(&'a str, &'a str, &'a str)>> {
+    if row.label != "Supply state" || doc.selected_fact().is_some() {
+        return None;
+    }
+    let states: Option<Vec<_>> = std::iter::once(&row.current)
+        .chain(&row.markers)
+        .map(|point| {
+            if point.retained || point.outcome != Outcome::Observed {
+                return None;
+            }
+            Some((
+                point.label.as_str(),
+                point.display.as_str(),
+                point.source.file_name()?.to_str()?,
+            ))
+        })
+        .collect();
+    let mut fields = states?;
+    fields.extend(context(data, doc));
+    Some(fields)
+}
+
 pub(super) fn strip(
     ui: &mut Ui,
     rect: Rect,
@@ -42,21 +75,28 @@ pub(super) fn strip(
     data: &Telemetry,
     c: WorkbenchColors,
 ) -> bool {
-    if !matches!(data.kind, Kind::Regulator | Kind::Powercap) || data.series.len() != 1 {
+    let [row] = data.series.as_slice() else {
         return false;
-    }
+    };
     let mut cells = Vec::new();
-    let row = &data.series[0];
-    if !row.current.retained && row.current.source != doc.path {
-        let color = if row.current.outcome != Outcome::Observed || row.alarm {
-            c.warning
-        } else {
-            c.text_primary
-        };
-        cells.push((row.label.as_str(), row.current.display.clone(), color));
-    }
-    for (label, value, _) in context(data, doc) {
-        cells.push((label, value.to_owned(), c.text_primary));
+    if let Some(fields) = supply_fields(doc, data, row) {
+        cells.extend(
+            fields
+                .into_iter()
+                .map(|(label, value, _)| (label, value.to_owned(), c.text_primary)),
+        );
+    } else if matches!(data.kind, Kind::Regulator | Kind::Powercap) {
+        if !row.current.retained && row.current.source != doc.path {
+            let color = if row.current.outcome != Outcome::Observed || row.alarm {
+                c.warning
+            } else {
+                c.text_primary
+            };
+            cells.push((row.label.as_str(), row.current.display.clone(), color));
+        }
+        for (label, value, _) in context(data, doc) {
+            cells.push((label, value.to_owned(), c.text_primary));
+        }
     }
     if cells.is_empty() || row.current.retained {
         return false;
@@ -73,6 +113,13 @@ pub(super) fn inspector(
     c: WorkbenchColors,
     focus: &mut Focus,
 ) -> bool {
+    if data
+        .series
+        .first()
+        .is_some_and(|s| s.label == "Supply state")
+    {
+        return false;
+    }
     let fields = context(data, doc);
     if fields.is_empty() {
         return false;

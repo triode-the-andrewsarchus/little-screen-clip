@@ -338,18 +338,15 @@ fn power_state(document: &Document, root: &Path) -> Option<Series> {
         "Supply state".into(),
         points.next()?,
         points.collect(),
-        vec![
-            "Reported supply state; kernel health is separate from full/design capacity estimates"
-                .into(),
-        ],
+        if text(document, root, "online").is_some() && text(document, root, "status").is_none() {
+            vec!["Online reports whether this supply is available. A battery reports charging separately.".into()]
+        } else {
+            Vec::new()
+        },
         false,
     ))
 }
-pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
-    let kind = text(document, root, "type").unwrap_or("supply type unavailable");
-    let status = text(document, root, "status")
-        .or_else(|| text(document, root, "online"))
-        .unwrap_or("state unavailable");
+fn capacity_readings(document: &Document, root: &Path, estimate: bool) -> Vec<Series> {
     let mut rows = Vec::new();
     if let Some(current) = point(document, root, "capacity", "Reported capacity") {
         let mut row = series("Capacity".into(), current, Vec::new(), Vec::new(), false);
@@ -361,29 +358,53 @@ pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Se
         let full = point(document, root, &format!("{prefix}_full"), "Full");
         let design = point(document, root, &format!("{prefix}_full_design"), "Design");
         if let Some(current) = now {
-            rows.push(series(
+            let mut remaining = series(
                 label.into(),
                 current,
                 full.clone().into_iter().chain(design.clone()).collect(),
-                vec![
-                    "Energy and charge are shown separately without inferred voltage conversion"
-                        .into(),
-                ],
+                Vec::new(),
                 false,
-            ));
+            );
+            // Use the same zero origin as the full viewer's bars. A partially
+            // discharged battery may be the lowest of the three observations.
+            if let Some((low, high)) = remaining.range
+                && low >= 0.0
+            {
+                remaining.range = Some((0.0, high));
+            }
+            rows.push(remaining);
         }
-        if kind == "Battery"
-            && text(document, root, "present") != Some("No")
-            && let Some(estimate) = full
-                .as_ref()
-                .zip(design.as_ref())
-                .and_then(|(full, design)| capacity_ratio(full, design, unit))
+        if estimate
+            && let Some((full, design)) = full.zip(design)
+            && let Some(estimate) = capacity_ratio(&full, &design, unit)
         {
-            let mut row=series(format!("{label} full/design ratio"),estimate,full.clone().into_iter().chain(design.clone()).collect(),vec!["Capacity estimate, separate from the kernel health state; values above 100% are preserved".into()],false);
+            let mut row = series(
+                format!("{label} full/design ratio"),
+                estimate,
+                vec![full, design],
+                vec!["Estimated from full and design capacities. The kernel reports battery health separately.".into()],
+                false,
+            );
             row.range = Some((0.0, 100.0));
             rows.push(row);
         }
     }
+    rows
+}
+
+pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Series>) {
+    let kind = text(document, root, "type").unwrap_or("supply type unavailable");
+    let absent = text(document, root, "present") == Some("No");
+    let status = if absent {
+        "Not present"
+    } else {
+        text(document, root, "status").unwrap_or_else(|| match text(document, root, "online") {
+            Some("Yes") => "Online",
+            Some("No") => "Offline",
+            _ => "state unavailable",
+        })
+    };
+    let mut rows = capacity_readings(document, root, kind == "Battery" && !absent);
     for (name, label) in [
         ("voltage_now", "Voltage"),
         ("current_now", "Current"),
@@ -394,13 +415,13 @@ pub(super) fn power(document: &Document, root: &Path) -> (String, String, Vec<Se
             rows.push(series(label.into(), current, Vec::new(), Vec::new(), false));
         }
     }
-    let summary = format!(
-        "{kind} · {status}{}",
-        rows.first()
-            .filter(|row| !row.current.retained)
-            .map(|row| format!(" · {}", row.current.display))
-            .unwrap_or_default()
-    );
+    let mut summary = format!("{kind} · {status}");
+    // A percentage derived from the battery's design rating must never be
+    // presented as the current state of charge.
+    if !absent && let Some(reported) = text(document, root, "capacity") {
+        summary.push_str(" · ");
+        summary.push_str(reported);
+    }
     if let Some(state) = power_state(document, root) {
         rows.insert(0, state);
     }
@@ -1068,7 +1089,7 @@ mod tests {
             &[("type", "Battery"), ("capacity", "82"), ("online", "1")],
         );
         let (_, summary, rows) = power(&document, &document.path);
-        assert_eq!(summary, "Battery · Yes · 82 %");
+        assert_eq!(summary, "Battery · Online · 82 %");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].label, "Supply state");
         assert_eq!(rows[0].current.label, "Online");
@@ -1077,6 +1098,80 @@ mod tests {
         let empty = fixture(Family::PowerSupply, &[("type", "Mains")]);
         assert!(power(&empty, &empty.path).2.is_empty());
     }
+    #[test]
+    fn reported_charge_is_distinct_from_design_capacity_and_absence() {
+        let doc = fixture(
+            Family::PowerSupply,
+            &[
+                ("type", "Battery"),
+                ("status", "Charging"),
+                ("energy_full", "45000000"),
+                ("energy_full_design", "50000000"),
+            ],
+        );
+        let (_, summary, rows) = power(&doc, &doc.path);
+        assert_eq!(summary, "Battery · Charging");
+        let ratio = rows
+            .iter()
+            .find(|r| r.label == "Energy full/design ratio")
+            .unwrap();
+        assert_eq!(ratio.current.value, Some(90.0));
+
+        let doc = fixture(
+            Family::PowerSupply,
+            &[("type", "Battery"), ("present", "0"), ("capacity", "0")],
+        );
+        assert_eq!(power(&doc, &doc.path).1, "Battery · Not present");
+    }
+
+    #[test]
+    fn mains_status_opens_its_own_field_even_in_a_narrow_viewer() {
+        use crate::system::overview::{Comparison, Focus, inspector, testing::full_strips};
+        use clip_ui::ui_appearance::palette_for_ui;
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        for (raw, summary, display) in [
+            ("0", "Mains · Offline", "No"),
+            ("1", "Mains · Online", "Yes"),
+        ] {
+            let mut doc = fixture(
+                Family::PowerSupply,
+                &[("type", "Mains"), ("online", raw), ("model_name", "AC-65")],
+            );
+            doc.interface_directory = true;
+            doc.telemetry = super::super::assemble(&doc, super::super::Kind::Power, &doc.path);
+            for frame in full_strips(&doc, [155., 350., 760.]) {
+                let text = frame.labels.join(" ");
+                assert!(text.contains(display), "{text}");
+                if frame.rect.width() >= 760. {
+                    assert!(text.contains(summary) && text.contains("AC-65"), "{text}");
+                }
+            }
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(280., 820.))
+                .build_ui_state(
+                    |ui, focus| {
+                        assert!(inspector(
+                            ui,
+                            &doc,
+                            palette_for_ui(ui),
+                            focus,
+                            &Comparison::default()
+                        ));
+                        assert!(ui.min_rect().width() <= 281.);
+                    },
+                    Focus::default(),
+                );
+            h.run();
+            h.get_by_label(summary);
+            h.get_by_label(&format!("Inspect Online · {display}"))
+                .click();
+            h.run();
+            assert_eq!(h.state().query, "online");
+            assert!(h.query_by_label_contains("full/design").is_none());
+        }
+    }
+
     #[test]
     fn battery_energy_and_charge_ratios_are_independent_and_not_clamped() {
         let document = fixture(
@@ -1094,14 +1189,9 @@ mod tests {
             ],
         );
         let (_, _, rows) = power(&document, &document.path);
-        assert_eq!(
-            rows.iter()
-                .find(|row| row.label == "Energy")
-                .unwrap()
-                .current
-                .unit,
-            "Wh"
-        );
+        let energy = rows.iter().find(|row| row.label == "Energy").unwrap();
+        assert_eq!(energy.range.unwrap().0, 0.);
+        assert_eq!(energy.current.unit, "Wh");
         assert_eq!(
             rows.iter()
                 .find(|row| row.label == "Charge")

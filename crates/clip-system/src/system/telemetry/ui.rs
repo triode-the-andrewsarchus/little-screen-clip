@@ -74,7 +74,11 @@ fn cell(ui: &mut Ui, rect: Rect, data: &Telemetry, row: &Series, index: usize, c
     };
     let display = row.current.caption(Some(&row.label));
     let scale = Scale::for_row(data, row);
-    if rect.width() >= 380.0
+    if let Some(value) = capacity(row) {
+        let (caption, bar) = body.split_top_bottom_at_fraction(0.44);
+        line(ui, caption, &display, 13.0, c.text_primary);
+        battery(ui, bar, c, value);
+    } else if rect.width() >= 380.0
         && let Some(scale) = scale
     {
         let (reading, diagram) = body.split_left_right_at_fraction(0.32);
@@ -176,8 +180,13 @@ pub fn inspector(
     focus: &mut Focus,
     comparison: &Comparison,
 ) -> bool {
+    let supply = matches!(data.kind, Kind::Power) && doc.selected_fact().is_none();
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Measurements and limits");
+        if supply {
+            ui.heading(&data.summary);
+        } else {
+            ui.heading("Measurements and limits");
+        }
         if data.coverage != Outcome::Observed {
             ui.colored_label(c.warning, format!("Partial · {}", data.coverage));
         }
@@ -188,27 +197,19 @@ pub fn inspector(
     }
     if !controls::inspector(ui, doc, data, c, focus) {
         if data.series.is_empty() {
-            ui.weak(&data.summary);
+            if !supply {
+                ui.weak(&data.summary);
+            }
             return false;
         }
-        if matches!(data.kind, Kind::Hwmon | Kind::Power) && doc.selected_fact().is_none() {
+        if matches!(data.kind, Kind::Hwmon) && doc.selected_fact().is_none() {
             ui.label(&data.summary);
         }
     }
     for (index, row) in data.series.iter().enumerate() {
         ui.push_id((&row.current.source, index), |ui| {
             visual::panel(ui, c, |ui| {
-                let selected = doc
-                    .selected_fact()
-                    .is_some_and(|fact| fact.source == row.current.source);
-                if !selected || row.markers.is_empty() {
-                    reading(ui, row, c, focus);
-                } else if row.alarm {
-                    ui.colored_label(c.danger, "Reported alarm");
-                }
-                if !power_plot(ui, row, c) {
-                    reference_plot(ui, data, row, c);
-                }
+                measurement(ui, data, row, doc, c, focus);
                 for note in &row.notes {
                     if note.starts_with("Trigger/choices") || note.starts_with("Source attribute") {
                         continue;
@@ -222,13 +223,43 @@ pub fn inspector(
     true
 }
 
+fn measurement(
+    ui: &mut Ui,
+    data: &Telemetry,
+    row: &Series,
+    doc: &Document,
+    c: WorkbenchColors,
+    focus: &mut Focus,
+) {
+    if let Some(fields) = controls::supply_fields(doc, data, row) {
+        visual::metrics(ui, c, focus, &fields);
+        return;
+    }
+    let selected = doc
+        .selected_fact()
+        .is_some_and(|fact| fact.source == row.current.source);
+    if !selected || row.markers.is_empty() {
+        reading(ui, row, c, focus);
+    } else if row.alarm {
+        ui.colored_label(c.danger, "Reported alarm");
+    }
+    if !power_plot(ui, row, c) {
+        reference_plot(ui, data, row, c);
+    }
+}
+
 fn reading(ui: &mut Ui, row: &Series, c: WorkbenchColors, focus: &mut Focus) {
     let point = &row.current;
     ui.horizontal_wrapped(|ui| {
         if row.alarm {
             ui.colored_label(c.danger, "Reported alarm");
         }
-        ui.strong(&row.label).on_hover_ui(|ui| {
+        let label = if row.label == "Capacity" {
+            &point.label
+        } else {
+            &row.label
+        };
+        ui.strong(label).on_hover_ui(|ui| {
             ui.label(tooltip(row));
         });
         let color = if point.retained || point.outcome != Outcome::Observed {
@@ -237,7 +268,7 @@ fn reading(ui: &mut Ui, row: &Series, c: WorkbenchColors, focus: &mut Focus) {
             c.text_primary
         };
         ui.label(
-            egui::RichText::new(point.caption(Some(&row.label)))
+            egui::RichText::new(point.caption(Some(label)))
                 .size(22.0)
                 .color(color),
         );
@@ -296,30 +327,37 @@ fn reference_plot(ui: &mut Ui, data: &Telemetry, row: &Series, c: WorkbenchColor
     });
 }
 
-fn power_plot(ui: &mut Ui, row: &Series, c: WorkbenchColors) -> bool {
-    if row.label == "Capacity"
-        && row.current.unit == "%"
-        && let Some(value) = row
-            .current
-            .fresh_value()
-            .filter(|v| (0.0..=100.0).contains(v))
-    {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-        let bar = rect.shrink2(vec2(4.0, 3.0));
-        if bar.width() > 9.0 {
-            ui.painter()
-                .rect_stroke(bar, 4.0, (1.5, c.text_secondary), egui::StrokeKind::Inside);
-            let inner = bar.shrink(3.0);
-            let fill = inner.split_left_right_at_fraction(value as f32 / 100.0).0;
-            if fill.is_positive() {
-                ui.painter().rect_filled(fill, 2.0, c.accent);
-            }
-            ui.painter().vline(
-                bar.right() + 2.0,
-                bar.y_range().shrink(7.0),
-                (3.0, c.text_secondary),
-            );
+fn capacity(row: &Series) -> Option<f64> {
+    if row.label != "Capacity" || row.current.unit != "%" {
+        return None;
+    }
+    row.current
+        .fresh_value()
+        .filter(|v| (0.0..=100.0).contains(v))
+}
+
+fn battery(ui: &Ui, rect: Rect, c: WorkbenchColors, value: f64) {
+    let bar = rect.shrink2(vec2(4.0, 3.0));
+    if bar.width() > 9.0 && bar.height() > 8.0 {
+        ui.painter()
+            .rect_stroke(bar, 4.0, (1.5, c.text_secondary), egui::StrokeKind::Inside);
+        let inner = bar.shrink(3.0);
+        let fill = inner.split_left_right_at_fraction(value as f32 / 100.0).0;
+        if fill.is_positive() {
+            ui.painter().rect_filled(fill, 2.0, c.accent);
         }
+        ui.painter().vline(
+            bar.right() + 2.0,
+            bar.y_range().shrink(bar.height() * 0.32),
+            (3.0, c.text_secondary),
+        );
+    }
+}
+
+fn power_plot(ui: &mut Ui, row: &Series, c: WorkbenchColors) -> bool {
+    if let Some(value) = capacity(row) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        battery(ui, rect, c, value);
         return true;
     }
     if !matches!(row.current.unit.as_str(), "Wh" | "Ah") || row.markers.is_empty() {
