@@ -76,7 +76,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 
 ## Round 3 Review Findings
 
-- [ ] **Task 21 — Fix sized delimiters for multi-arg calls, bracket lists, mismatched closers, and norms**
+- [x] **Task 21 — Fix sized delimiters for multi-arg calls, bracket lists, mismatched closers, and norms**
   - [crates/clip-workbench/src/tools/calculator/latex/parser.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/latex/parser.rs): Support comma-separated arguments in `\left(...\right)` function calls (`\gcd\left(12, 18\right)`), comma-separated lists in `\left[...\right]`, verify matching closing delimiters in `consume_right_delimiter`, and distinguish vector/matrix norms `\left\|v\right\|` from scalar `abs`.
 
 - [ ] **Task 22 — Fix integral parser ordering, factor-preceded differential fractions, and circle contours**

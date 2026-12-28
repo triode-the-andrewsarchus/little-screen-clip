@@ -13,6 +13,16 @@ fn eval_num(input: &str) -> f64 {
         .unwrap_or_else(|| panic!("Expected numeric value for '{input}', AST={expr:?}"))
 }
 
+fn assert_diag(input: &str, kind: DiagnosticKind) {
+    let diags = compile(input, &Scope::default())
+        .err()
+        .unwrap_or_else(|| panic!("Expected diagnostic {kind:?} for '{input}', got Ok"));
+    assert!(
+        diags.iter().any(|d| d.kind == kind),
+        "Expected {kind:?} in {diags:?} for '{input}'"
+    );
+}
+
 #[test]
 fn auto_detection_distinguishes_latex_from_plain_inputs() {
     for tex in [
@@ -339,4 +349,24 @@ fn transpose_guards_scalar_powers_and_recognizes_bound_matrix_inverse() {
 
     let two_t = compile("2^T", &scope).unwrap();
     assert_eq!(two_t.expr.source(), "(2^3)");
+}
+
+#[test]
+fn sized_delimiters_support_multi_arg_calls_lists_matching_and_norms() {
+    assert_eq!(
+        compile_ok(r"\gcd\left(12, 18\right)").source(),
+        "gcd(12,18)"
+    );
+    assert_eq!(compile_ok(r"\left[1, 2, 3\right]").source(), "[1,2,3]");
+    assert_eq!(compile_ok(r"\left[\right]").source(), "[]");
+    assert_eq!(compile_ok(r"\left\|-5\right\|").source(), "abs((-5))");
+
+    assert_diag(r"\left(x\right]", DiagnosticKind::Incomplete);
+    assert_diag(r"\left|x\right)", DiagnosticKind::Incomplete);
+    assert_diag(r"\left\lfloor x\right\rceil", DiagnosticKind::Incomplete);
+    assert_diag(r"\left\|[3, 4]\right\|", DiagnosticKind::Unsupported);
+    assert_diag(
+        r"\left\|\begin{pmatrix} 3 \\ 4 \end{pmatrix}\right\|",
+        DiagnosticKind::Unsupported,
+    );
 }

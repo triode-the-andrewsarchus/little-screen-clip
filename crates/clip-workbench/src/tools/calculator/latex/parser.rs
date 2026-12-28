@@ -1289,32 +1289,66 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn parse_sized_delimiter(&mut self, span: Range<usize>) -> Option<Expr> {
+        let (close_kind, close_start) = self.consume_left_delimiter(&span)?;
+        if matches!(close_kind, SizedDelimKind::SetBrace) {
+            let items = self.parse_sized_comma_items()?;
+            self.consume_right_delimiter(span, close_kind);
+            return Some(self.node("set", items));
+        }
+        if matches!(close_kind, SizedDelimKind::Bracket) {
+            let items = self.parse_sized_comma_items()?;
+            self.consume_right_delimiter(span, close_kind);
+            return Some(self.node("list", items));
+        }
+        let inner = self.parse_equation();
+        let end = self.peek().map_or(close_start, |t| t.span.end);
+        self.consume_right_delimiter(span.clone(), close_kind);
+        match close_kind {
+            SizedDelimKind::Pipe => inner.map(|e| self.node("abs", vec![e])),
+            SizedDelimKind::DoublePipe => {
+                let expr = inner?;
+                if self.is_matrix_like(&expr) || expr.0 == "list" {
+                    self.diag(
+                        DiagnosticKind::Unsupported,
+                        span.start..end,
+                        "Vector and matrix norms '\\|...\\|' are not supported",
+                        None,
+                    );
+                    return None;
+                }
+                Some(self.node("abs", vec![expr]))
+            }
+            SizedDelimKind::Floor => inner.map(|e| self.node("floor", vec![e])),
+            SizedDelimKind::Ceil => inner.map(|e| self.node("ceil", vec![e])),
+            SizedDelimKind::Paren
+            | SizedDelimKind::Bracket
+            | SizedDelimKind::SetBrace
+            | SizedDelimKind::Invisible
+            | SizedDelimKind::Unknown => inner,
+        }
+    }
+
+    fn consume_left_delimiter(&mut self, span: &Range<usize>) -> Option<(SizedDelimKind, usize)> {
         let Some(delim) = self.peek().cloned() else {
             self.diag(
                 DiagnosticKind::Incomplete,
-                span,
+                span.clone(),
                 "Expected delimiter after \\left",
                 None,
             );
             return None;
         };
+        let end = delim.span.end;
         self.next();
-        enum CloseKind {
-            Pipe,
-            DoublePipe,
-            Floor,
-            Ceil,
-            SetBrace,
-            ParenOrBracket,
-        }
-        let close_kind = match &delim.kind {
-            TokenKind::Pipe => CloseKind::Pipe,
-            TokenKind::DoublePipe => CloseKind::DoublePipe,
-            TokenKind::Command(c) if c == "lfloor" => CloseKind::Floor,
-            TokenKind::Command(c) if c == "lceil" => CloseKind::Ceil,
-            TokenKind::SetLBrace => CloseKind::SetBrace,
-            TokenKind::LParen | TokenKind::LBracket => CloseKind::ParenOrBracket,
-            TokenKind::Other('.') => CloseKind::ParenOrBracket,
+        let kind = match &delim.kind {
+            TokenKind::Pipe => SizedDelimKind::Pipe,
+            TokenKind::DoublePipe => SizedDelimKind::DoublePipe,
+            TokenKind::Command(c) if c == "lfloor" => SizedDelimKind::Floor,
+            TokenKind::Command(c) if c == "lceil" => SizedDelimKind::Ceil,
+            TokenKind::SetLBrace => SizedDelimKind::SetBrace,
+            TokenKind::LParen => SizedDelimKind::Paren,
+            TokenKind::LBracket => SizedDelimKind::Bracket,
+            TokenKind::Other('.') => SizedDelimKind::Invisible,
             _ => {
                 self.diag(
                     DiagnosticKind::Unsupported,
@@ -1322,15 +1356,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                     "Unsupported \\left delimiter",
                     None,
                 );
-                CloseKind::ParenOrBracket
+                SizedDelimKind::Unknown
             }
         };
-        if matches!(close_kind, CloseKind::SetBrace) {
-            let mut items = Vec::new();
+        Some((kind, end))
+    }
+
+    fn parse_sized_comma_items(&mut self) -> Option<Vec<Expr>> {
+        let mut items = Vec::new();
+        if !self.at_right_delimiter() {
             while let Some(_t) = self.peek() {
-                if self.at_right_delimiter() {
-                    break;
-                }
                 items.push(self.parse_equation()?);
                 if self.peek().is_some_and(|t| t.kind == TokenKind::Comma) {
                     self.next();
@@ -1338,17 +1373,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     break;
                 }
             }
-            self.consume_right_delimiter(span);
-            return Some(self.node("set", items));
         }
-        let inner = self.parse_equation();
-        self.consume_right_delimiter(span);
-        match close_kind {
-            CloseKind::Pipe | CloseKind::DoublePipe => inner.map(|e| self.node("abs", vec![e])),
-            CloseKind::Floor => inner.map(|e| self.node("floor", vec![e])),
-            CloseKind::Ceil => inner.map(|e| self.node("ceil", vec![e])),
-            CloseKind::ParenOrBracket | CloseKind::SetBrace => inner,
-        }
+        Some(items)
     }
 
     fn at_right_delimiter(&self) -> bool {
@@ -1361,11 +1387,23 @@ impl<'a, 'b> Parser<'a, 'b> {
         })
     }
 
-    fn consume_right_delimiter(&mut self, open_span: Range<usize>) {
+    fn consume_right_delimiter(&mut self, open_span: Range<usize>, expected: SizedDelimKind) {
         if self.at_right_delimiter() {
             self.next();
-            if self.peek().is_some() {
+            if let Some(close_tok) = self.peek().cloned() {
                 self.next();
+                if !expected.matches(&close_tok.kind) {
+                    self.diag(
+                        DiagnosticKind::Incomplete,
+                        open_span.start..close_tok.span.end,
+                        format!(
+                            "Mismatched closing delimiter '{}'; expected {}",
+                            &self.source[close_tok.span],
+                            expected.label()
+                        ),
+                        None,
+                    );
+                }
             } else {
                 self.diag(
                     DiagnosticKind::Incomplete,
@@ -1518,8 +1556,15 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl") =>
             {
                 self.next();
-                let expr = self.parse_sized_delimiter(tok.span)?;
-                Some(vec![expr])
+                if self.peek().is_some_and(|t| t.kind == TokenKind::LParen) {
+                    self.next();
+                    let args = self.parse_sized_comma_items()?;
+                    self.consume_right_delimiter(tok.span, SizedDelimKind::Paren);
+                    Some(args)
+                } else {
+                    let expr = self.parse_sized_delimiter(tok.span)?;
+                    Some(vec![expr])
+                }
             }
             TokenKind::LBrace => Some(vec![self.parse_braced_expr()?]),
             TokenKind::LBracket => {
@@ -1947,6 +1992,47 @@ pub(super) fn fold_nary(op: &str, items: Vec<Expr>) -> Option<Expr> {
 
 fn is_minus_one(e: &Expr) -> bool {
     e.0 == "neg" && e.1.len() == 1 && e.1[0].0 == "1" && e.1[0].1.is_empty()
+}
+
+#[derive(Clone, Copy)]
+enum SizedDelimKind {
+    Paren,
+    Bracket,
+    Pipe,
+    DoublePipe,
+    Floor,
+    Ceil,
+    SetBrace,
+    Invisible,
+    Unknown,
+}
+
+impl SizedDelimKind {
+    fn matches(self, kind: &TokenKind) -> bool {
+        match self {
+            Self::Paren => *kind == TokenKind::RParen,
+            Self::Bracket => *kind == TokenKind::RBracket,
+            Self::Pipe => *kind == TokenKind::Pipe,
+            Self::DoublePipe => *kind == TokenKind::DoublePipe,
+            Self::Floor => matches!(kind, TokenKind::Command(c) if c == "rfloor"),
+            Self::Ceil => matches!(kind, TokenKind::Command(c) if c == "rceil"),
+            Self::SetBrace => *kind == TokenKind::SetRBrace,
+            Self::Invisible | Self::Unknown => true,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Paren => "')'",
+            Self::Bracket => "']'",
+            Self::Pipe => "'|'",
+            Self::DoublePipe => "'\\|'",
+            Self::Floor => "'\\rfloor'",
+            Self::Ceil => "'\\rceil'",
+            Self::SetBrace => "'\\}'",
+            Self::Invisible | Self::Unknown => "delimiter",
+        }
+    }
 }
 
 fn is_matrix_ast(e: &Expr) -> bool {
