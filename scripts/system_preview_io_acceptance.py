@@ -5,6 +5,7 @@ Requires Linux strace and the existing /dev/null, /proc/uptime and loopback sysf
 interface. Does not open devices for content, change attributes or require root.
 """
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 from ui_acceptance_capture import REPO_ROOT
@@ -47,26 +48,36 @@ def targets():
         yield "/proc/pressure", pressure
 
 
+def proc_descriptors(lines):
+    """Yield successful procfs payload opens and byte counts by resolved path."""
+    for line in lines:
+        # With strace -f -o the first column identifies the caller. The runtime
+        # inspects its own mappings at startup. Other processes' maps must fail.
+        pid, _, _ = line.lstrip().partition(" ")
+        own_maps = f"/proc/{pid}/maps"
+        if "openat(" in line and "O_PATH" not in line:
+            target = re.search(r" = \d+<(/proc/[^>]+)>", line)
+            if target and target[1] != own_maps:
+                yield target[1], None
+        match = re.search(r"read\(\d+<(/proc/[^>]+)>.* = (\d+)$", line)
+        if match and match[1] != own_maps:
+            yield match[1], int(match[2])
+
+
 def report_reads(lines, path, expected):
     """Check report descriptors as well as reads, including opens via /proc/self/fd."""
     opened = set()
-    observed = {}
-    for line in lines:
-        if "openat(" in line and "O_PATH" not in line:
-            target = re.search(r" = \d+<(/proc/[^>]+)>", line)
-            if target and not re.fullmatch(r"/proc/\d+/maps", target[1]):
-                opened.add(target[1])
-        match = re.search(r"read\(\d+<(/proc/[^>]+)>.* = (\d+)$", line)
-        # The runtime may inspect the helper's own memory mappings on startup.
-        if match and not re.fullmatch(r"/proc/\d+/maps", match[1]):
-            observed[match[1]] = observed.get(match[1], 0) + int(match[2])
+    observed = Counter()
+    for report, size in proc_descriptors(lines):
+        if size is None:
+            opened.add(report)
+        else:
+            observed[report] += size
     assert opened == set(expected), f"Unexpected report opens for {path}: {opened}"
     assert set(observed) == set(expected), f"Unexpected report reads for {path}: {observed}"
     for report, count in observed.items():
-        if report in TABLES:
-            assert 0 < count <= 64 * 1024, observed
-        else:
-            assert 0 < count < 16 * 1024, observed
+        limit = 64 * 1024 if report in TABLES else 16 * 1024 - 1
+        assert 0 < count <= limit, observed
     return observed
 
 
