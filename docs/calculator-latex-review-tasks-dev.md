@@ -117,7 +117,7 @@ Follow-up fixes from deep code, safety, UI/UX, and engine review of the calculat
 - [x] **Task 33 — Fix Sage worker symbolic `min`/`max`, `list` matrix methods, general `piecewise`, and `limit(` warnings**
   - [crates/clip-workbench/src/tools/calculator/sage_worker.py](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/sage_worker.py): Use symbolic-safe `min`/`max` (e.g. `sa.min_symbolic`/`sa.max_symbolic` when arguments are symbolic), coerce Python `list`s via `to_matrix` before calling matrix `METHODS`, support general piecewise conditions and error/warn when concrete `eval_piecewise` has no matching branch, and flag `"limit("` / `"+Infinity"` / `"-Infinity"` in `warning`.
 
-- [ ] **Task 34 — Fix `check::simpson` removable endpoint holes, odd real roots, and derivative slope check**
+- [x] **Task 34 — Fix `check::simpson` removable endpoint holes, odd real roots, and derivative slope check**
   - [crates/clip-workbench/src/tools/calculator/check.rs](file:///home/vcarlson/little-screen-clip/crates/clip-workbench/src/tools/calculator/check.rs): Bridge removable endpoint holes in `simpson` (`\int_0^1 \frac{\sin x}{x}\,dx`), evaluate odd integer roots of negative reals cleanly (`\sqrt[3]{-8}`, `plot \sqrt[3]{x}`), and harden `slopes` against high-frequency false mismatches.
 
 - [ ] **Task 35 — Fix `decimal_output` spaceless complex numbers, Giac `nintegrate`, and `i`/`e` binders in calculus ops**

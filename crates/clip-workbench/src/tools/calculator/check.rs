@@ -88,15 +88,29 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -
                 s => env(s).or_else(|| s.parse().ok())?,
             },
             [a] => unary(&e.0, value_with(a, env, budget)?)?,
-            [a, b] => {
-                let (a, b) = (value_with(a, env, budget)?, value_with(b, env, budget)?);
+            [base_expr, exp_expr] => {
+                let a = value_with(base_expr, env, budget)?;
                 match e.0.as_str() {
-                    "+" => a + b,
-                    "-" => a - b,
-                    "*" => a * b,
-                    "/" => a / b,
-                    "^" => a.powf(b),
-                    "log" => a.log(b),
+                    "+" => a + value_with(exp_expr, env, budget)?,
+                    "-" => a - value_with(exp_expr, env, budget)?,
+                    "*" => a * value_with(exp_expr, env, budget)?,
+                    "/" => a / value_with(exp_expr, env, budget)?,
+                    "^" => {
+                        if a < 0.0
+                            && let Some((p, q)) = rational_exp(exp_expr, env, budget)
+                        {
+                            if q % 2 == 1 {
+                                let mag = (-a).powf(p as f64 / q as f64);
+                                if p.abs() % 2 == 1 { -mag } else { mag }
+                            } else {
+                                return None;
+                            }
+                        } else {
+                            let b = value_with(exp_expr, env, budget)?;
+                            a.powf(b)
+                        }
+                    }
+                    "log" => a.log(value_with(exp_expr, env, budget)?),
                     _ => return None,
                 }
             }
@@ -104,6 +118,43 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -
         },
     };
     v.is_finite().then_some(v)
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a.max(1)
+}
+
+fn rational_exp(
+    expr: &Expr,
+    env: &dyn Fn(&str) -> Option<f64>,
+    budget: &mut usize,
+) -> Option<(i64, i64)> {
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        ("neg", [inner]) => {
+            let (p, q) = rational_exp(inner, env, budget)?;
+            Some((-p, q))
+        }
+        ("/", [num, den]) => {
+            let p_raw = as_small_int(value_with(num, env, budget)?, -1_000_000, 1_000_000)?;
+            let q_raw = as_small_int(value_with(den, env, budget)?, -1_000_000, 1_000_000)?;
+            if q_raw == 0 {
+                return None;
+            }
+            let (p, q) = if q_raw < 0 {
+                (-p_raw, -q_raw)
+            } else {
+                (p_raw, q_raw)
+            };
+            let g = gcd_u64(p.unsigned_abs(), q.unsigned_abs()) as i64;
+            Some((p / g, q / g))
+        }
+        _ => None,
+    }
 }
 
 fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
@@ -574,13 +625,34 @@ fn slopes(e: &Expr, a: &Answer) -> Check {
     let sample = |i| a.value.or_else(|| a.samples.get(i).copied().flatten());
     let mut count = 0;
     for (i, x) in X.into_iter().enumerate() {
-        let (l, r, y) = if primitive(e) {
-            (sample(i * 2), sample(i * 2 + 1), f(x))
+        if primitive(e) {
+            let (Some(l), Some(r), Some(y)) = (sample(i * 2), sample(i * 2 + 1), f(x)) else {
+                continue;
+            };
+            let est = (r - l) / (2. * H);
+            let tol = 1e-5 * (1. + y.abs()) + 1e-10 * (l.abs() + r.abs()) / H;
+            if (est - y).abs() > tol {
+                return Check::Mismatch;
+            }
+            count += 1;
         } else {
-            (f(x - H), f(x + H), sample(i))
-        };
-        if let (Some(l), Some(r), Some(y)) = (l, r, y) {
-            if ((r - l) / (2. * H) - y).abs() > 1e-6 * (1. + y.abs()) {
+            let (Some(l1), Some(r1), Some(y)) = (f(x - H), f(x + H), sample(i)) else {
+                continue;
+            };
+            let (Some(l2), Some(r2)) = (f(x - 0.5 * H), f(x + 0.5 * H)) else {
+                continue;
+            };
+            let d1 = (r1 - l1) / (2. * H);
+            let d2 = (r2 - l2) / H;
+            let d_rich = (4. * d2 - d1) / 3.;
+            let err = (d2 - d1).abs();
+            if err > 1e-2 * (1. + d_rich.abs() + y.abs()) {
+                continue;
+            }
+            let tol = 1e-5 * (1. + y.abs() + d_rich.abs())
+                + 10. * err
+                + 1e-10 * (l1.abs() + r1.abs()) / H;
+            if (d_rich - y).abs() > tol {
                 return Check::Mismatch;
             }
             count += 1;
@@ -592,9 +664,17 @@ fn slopes(e: &Expr, a: &Answer) -> Check {
         Check::None
     }
 }
+fn endpoint_value(f: &impl Fn(f64) -> Option<f64>, x: f64, inward_delta: f64) -> Option<f64> {
+    f(x).or_else(|| {
+        let a = f(x + inward_delta)?;
+        let b = f(x + 2.0 * inward_delta)?;
+        let c = f(x + 0.5 * inward_delta)?;
+        (close(a, b) && close(a, c)).then_some(c)
+    })
+}
 pub(super) fn simpson(f: impl Fn(f64) -> Option<f64>, lo: f64, hi: f64, n: usize) -> Option<f64> {
     let step = (hi - lo) / n as f64;
-    let mut sum = f(lo)? + f(hi)?;
+    let mut sum = endpoint_value(&f, lo, step * 1e-5)? + endpoint_value(&f, hi, -step * 1e-5)?;
     for i in 1..n {
         let x = lo + i as f64 * step;
         let y = f(x).or_else(|| {
@@ -685,5 +765,32 @@ mod tests {
 
         assert_eq!(agree(&ans("[1, 2]"), &ans("list[1, 2]")), Some(true));
         assert_eq!(agree(&ans("[1, 2]"), &ans("{2, 1}")), Some(false));
+    }
+
+    #[test]
+    fn simpson_endpoint_holes_negative_odd_roots_and_high_freq_slopes() {
+        let sinc = |x: f64| (x != 0.0).then(|| x.sin() / x);
+        let val = simpson(sinc, 0.0, 1.0, 1024).unwrap();
+        assert!((val - 0.946083070367183).abs() < 1e-10, "got {val}");
+        let pole = |x: f64| (x != 0.0).then(|| 1.0 / x);
+        assert!(simpson(pole, 0.0, 1.0, 1024).is_none());
+
+        let expr_cbrt = super::super::expression::parse("(-8)^(1/3)").unwrap();
+        assert!((value(&expr_cbrt, "", 0.0).unwrap() + 2.0).abs() < 1e-12);
+        let expr_2_3 = super::super::expression::parse("(-8)^(2/3)").unwrap();
+        assert!((value(&expr_2_3, "", 0.0).unwrap() - 4.0).abs() < 1e-12);
+        let expr_neg = super::super::expression::parse("(-8)^(-1/3)").unwrap();
+        assert!((value(&expr_neg, "", 0.0).unwrap() + 0.5).abs() < 1e-12);
+        let expr_sqrt = super::super::expression::parse("(-8)^(1/2)").unwrap();
+        assert_eq!(value(&expr_sqrt, "", 0.0), None);
+
+        let diff_expr = super::super::expression::parse("diff(sin(100*x), x)").unwrap();
+        let mut good = Answer::default();
+        good.samples = X.iter().map(|&x| Some(100.0 * (100.0 * x).cos())).collect();
+        assert_eq!(test(&diff_expr, &good), Check::Passed);
+
+        let mut bad = Answer::default();
+        bad.samples = X.iter().map(|&x| Some(99.0 * (100.0 * x).cos())).collect();
+        assert_eq!(test(&diff_expr, &bad), Check::Mismatch);
     }
 }
