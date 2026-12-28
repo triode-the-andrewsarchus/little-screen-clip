@@ -58,7 +58,7 @@ pub(in crate::system) fn dashboard<'a>(
 }
 
 /// Tall workbench panels can include glyphs outside the built-in test fonts.
-pub(super) fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
+pub(in crate::system) fn panel(doc: &Document, width: f32) -> Harness<'_, Focus> {
     let builder = Harness::builder()
         .allow_missing_glyphs()
         .with_context_setup(clip_ui::ui_ext::configure_workbench_style);

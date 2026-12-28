@@ -11,10 +11,10 @@ def exercise(session, root):
     session.observe("01-reports", ["a-proc", "Available RAM", "Load"])
     session.hide_shelf()
     session.observe("02-mixed", ["a-proc", "c-memory", "d-load", "Runnable now"])
-    x, y = session.word("02-mixed", "a-proc")
-    session.click(x + 32, y + 55)
+    session.open_preview_strip("02-mixed", "a-proc")
     session.observe("03-overview", ["Processes and kernel reports", "Total RAM",
-                                    "Runnable tasks", "Memory and swap", "System load"])
+                                    "Runnable tasks", "Memory and swap", "System load",
+                                    "CPU and time", "Storage", "Kernel registrations", "Bar scale"])
     # The link goes to the actual report. The back stack should restore the index.
     session.click(*session.word("03-overview", "swap", tree=True, minimum_y=230))
     session.observe("04-memory", ["Available RAM", "Page cache", "Free swap", "Free RAM",
@@ -51,7 +51,8 @@ def exercise(session, root):
         session.observe("12-pressure-index", ["Resource pressure", "CPU pressure", "Memory pressure"])
         session.click(*session.word("12-pressure-index", "Memory", tree=True, minimum_y=235))
         session.observe("12a-stalls", ["Memory pressure", "At least one task", "All non-idle tasks",
-                                       "Recent pressure", "Explore NUMA nodes"])
+                                       "Recent pressure", "Cumulative stall time", "Bar scale",
+                                       "Explore NUMA nodes"])
         session.click(*session.word("12a-stalls", "Back", minimum_y=90))
         session.observe("12b-index", ["Resource pressure", "CPU pressure", "Memory pressure",
                                       "Time with a stalled task"])

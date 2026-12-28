@@ -22,7 +22,8 @@ const PROC: Kind = Kind::Kernel {
 const MAX_BYTES: u64 = 16 * 1024;
 // Opening the index reads just these five small reports. Additional views are
 // linked by identity and loaded individually only when requested.
-const INDEX: &[(&str, &str)] = &[
+type Report = (&'static str, &'static str);
+const INDEX: &[Report] = &[
     ("/proc/meminfo", "Memory and swap"),
     ("/proc/loadavg", "System load"),
     ("/proc/pressure/cpu", "CPU pressure"),
@@ -30,16 +31,38 @@ const INDEX: &[(&str, &str)] = &[
     ("/proc/pressure/io", "I/O pressure"),
 ];
 
-const EXTRA: &[(&str, &str)] = &[
-    ("/proc/stat", "CPU activity"),
-    (processors::PATH, "Processor information"),
-    (block::IO, "Disk activity"),
-    (block::PARTITIONS, "Disk and partition sizes"),
-    (modules::PATH, "Loaded kernel modules"),
-    (registrations::DEVICES, "Registered device majors"),
-    (registrations::FILESYSTEMS, "Filesystem types"),
-    ("/proc/uptime", "System uptime"),
+pub(super) const CATALOG: &[(&str, &[Report])] = &[
+    (
+        "CPU and time",
+        &[
+            ("/proc/stat", "CPU activity"),
+            (processors::PATH, "Processor information"),
+            ("/proc/uptime", "System uptime"),
+        ],
+    ),
+    (
+        "Storage",
+        &[
+            (block::IO, "Disk activity"),
+            (block::PARTITIONS, "Disk and partition sizes"),
+            (registrations::FILESYSTEMS, "Filesystem types"),
+        ],
+    ),
+    (
+        "Kernel registrations",
+        &[
+            (modules::PATH, "Loaded kernel modules"),
+            (registrations::DEVICES, "Registered device majors"),
+        ],
+    ),
 ];
+
+fn reports() -> impl Iterator<Item = Report> {
+    INDEX
+        .iter()
+        .chain(CATALOG.iter().flat_map(|&(_, files)| files))
+        .copied()
+}
 
 const TABLE_LIMIT: u64 = 64 * 1024;
 
@@ -133,11 +156,7 @@ fn report(doc: &Document) -> Option<(&'static str, &'static str)> {
 }
 
 fn named_report(path: &Path) -> Option<(&'static str, &'static str)> {
-    INDEX
-        .iter()
-        .chain(EXTRA)
-        .copied()
-        .find(|(name, _)| path == Path::new(name))
+    reports().find(|(name, _)| path == Path::new(name))
 }
 
 impl Document {
@@ -318,7 +337,7 @@ fn directory(document: &mut Document) -> bool {
         "Processes and kernel reports"
     }
     .into();
-    for &(path, label) in INDEX.iter().chain(EXTRA) {
+    for (path, label) in reports() {
         if pressure && !path.starts_with("/proc/pressure/") {
             continue;
         }
@@ -329,7 +348,7 @@ fn directory(document: &mut Document) -> bool {
                 .is_some_and(|(target, root)| {
                     target.kind == PROC && target.object.same_hierarchy_mount(root.object)
                 });
-        if EXTRA.iter().any(|(p, _)| *p == path) {
+        if !INDEX.contains(&(path, label)) {
             if same_mount && !link.directory {
                 document.relations.push(link);
             }
@@ -584,6 +603,27 @@ fn load(text: &str) -> io::Result<Vec<Fact>> {
     Ok(facts)
 }
 
+fn pressure_field(fields: &str, key: &str) -> io::Result<String> {
+    let mut values = fields
+        .split_whitespace()
+        .filter_map(|f| f.strip_prefix(key));
+    match (values.next(), values.next()) {
+        (Some(raw), None) => Ok(raw.to_owned()),
+        _ => Err(invalid()),
+    }
+}
+
+fn stall_time(raw: &str) -> io::Result<(Value, String)> {
+    let us = raw.parse::<u64>().map_err(|_| invalid())?;
+    let display = match us {
+        0..1000 => format!("{us} µs"),
+        1000..1_000_000 => format!("{:.2} ms", us as f64 / 1_000.),
+        1_000_000..60_000_000 => format!("{:.2} s", us as f64 / 1_000_000.),
+        _ => format!("{}.{:03}", elapsed(us / 1_000_000), us / 1_000 % 1_000),
+    };
+    Ok((Value::Integer(us.into()), display))
+}
+
 fn pressure(path: &str, text: &str) -> io::Result<Vec<Fact>> {
     let mut facts = Vec::new();
     for (scope, label) in [("some", "Some"), ("full", "Full")] {
@@ -598,18 +638,11 @@ fn pressure(path: &str, text: &str) -> io::Result<Vec<Fact>> {
             return Err(invalid());
         }
         for (key, window) in [("avg10=", "10 s"), ("avg60=", "60 s"), ("avg300=", "5 min")] {
-            let mut values = fields
-                .split_whitespace()
-                .filter_map(|f| f.strip_prefix(key));
-            let read = match (values.next(), values.next()) {
-                (Some(raw), None) => Ok(raw.to_string()),
-                _ => Err(invalid()),
-            };
             facts.push(Fact::attribute(
                 &format!("{label} · {window}"),
                 path.into(),
                 "procfs pressure",
-                read,
+                pressure_field(fields, key),
                 |raw| {
                     let n = raw.parse::<f64>().map_err(|_| invalid())?;
                     if !(0.0..=100.0).contains(&n) {
@@ -625,6 +658,13 @@ fn pressure(path: &str, text: &str) -> io::Result<Vec<Fact>> {
                 },
             ));
         }
+        facts.push(Fact::attribute(
+            &format!("{label} · cumulative stall time"),
+            path.into(),
+            "procfs pressure · total microseconds",
+            pressure_field(fields, "total="),
+            stall_time,
+        ));
     }
     Ok(facts)
 }
@@ -780,11 +820,22 @@ mod tests {
     fn pressure_never_presents_the_undefined_full_cpu_value_as_zero() {
         let sample = "some avg10=1.22 avg60=1.00 avg300=0.50 total=300\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
         let cpu = decode("/proc/pressure/cpu", sample).unwrap();
-        assert_eq!(cpu.len(), 3);
+        assert_eq!(cpu.len(), 4);
+        assert_eq!(cpu[3].display_value(), "300 µs");
+        assert!(cpu.iter().all(|f| !f.label.starts_with("Full")));
         assert_eq!(cpu[0].value.as_deref(), Some("1.22%"));
         let data = decode("/proc/pressure/io", &sample.replace("1.22", "101.0")).unwrap();
         assert_eq!(data[0].outcome, Outcome::Malformed);
-        assert_eq!(data[3].value.as_deref(), Some("0.00%"));
+        assert_eq!(data[4].value.as_deref(), Some("0.00%"));
+        let duplicate = decode(
+            "/proc/pressure/cpu",
+            &sample.replace("total=300", "total=2 total=3"),
+        )
+        .unwrap();
+        assert_eq!(duplicate[3].outcome, Outcome::Malformed);
+        assert_eq!(stall_time("3500").unwrap().1, "3.50 ms");
+        assert_eq!(stall_time("2000000").unwrap().1, "2.00 s");
+        assert_eq!(stall_time("91050000").unwrap().1, "00:01:31.050");
         assert!(decode("/proc/pressure/cpu", &sample.repeat(2)).is_err());
     }
 }
@@ -794,6 +845,76 @@ mod overview_tests {
     use super::*;
     use crate::system::{overview, retained_provenance_fixture};
     use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn unavailable_reports_expose_the_actual_gap_and_no_empty_metric_actions() {
+        for (path, directory, reason, status) in [
+            ("/proc", true, io::ErrorKind::NotFound, "Not exposed"),
+            (
+                "/proc/loadavg",
+                false,
+                io::ErrorKind::Unsupported,
+                "Unsupported",
+            ),
+            (
+                "/proc/loadavg",
+                false,
+                io::ErrorKind::InvalidData,
+                "Invalid attribute data",
+            ),
+        ] {
+            let mut doc = retained_provenance_fixture();
+            doc.path = path.into();
+            doc.interface_directory = directory;
+            doc.relations.clear();
+            doc.facts = vec![Fact::failure(
+                "System load",
+                "/proc/loadavg".into(),
+                reason.into(),
+            )];
+            for width in [286., 980.] {
+                let mut h = overview::testing::panel(&doc, width);
+                h.run();
+                h.get_by_label(status);
+                assert!(
+                    h.query_by_label_contains("Inspect Runnable tasks")
+                        .is_none()
+                );
+                if directory {
+                    h.get_by_label("Kernel registrations");
+                    h.get_by_label("CPU and time");
+                } else {
+                    h.get_by_label("System load").click();
+                    h.run();
+                    assert_eq!(h.state().query, "System load");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pressure_uses_one_labeled_scale_and_keeps_totals_out_of_the_averages() {
+        let mut doc = retained_provenance_fixture();
+        let path = "/proc/pressure/memory";
+        doc.path = path.into();
+        doc.facts = pressure(
+            path,
+            concat!(
+                "some avg10=0.03 avg60=0.10 avg300=0.01 total=91050000\n",
+                "full avg10=0.01 avg60=0.01 avg300=0.00 total=3000\n"
+            ),
+        )
+        .unwrap();
+        let mut h = overview::testing::panel(&doc, 786.);
+        h.run();
+        h.get_by_label("Bar scale  0–0.1%");
+        h.get_by_label("Full scale").click();
+        h.run();
+        h.get_by_label("Bar scale  0–100%");
+        h.get_by_label("00:01:31.050").click();
+        h.run();
+        assert_eq!(h.state().query, "Some · cumulative stall time");
+    }
 
     #[test]
     fn report_readings_open_only_the_matching_fields_and_fit_a_narrow_inspector() {

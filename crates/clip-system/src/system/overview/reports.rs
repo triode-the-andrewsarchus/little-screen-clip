@@ -20,6 +20,11 @@ impl super::Fact {
         }
         match &self.semantic {
             Some(super::Value::CpuTime(cpu)) => cpu.detail(ui, c),
+            Some(super::Value::Integer(_))
+                if self.origin == "procfs pressure · total microseconds" =>
+            {
+                return true;
+            }
             Some(super::Value::Block(row)) => match &row.metric {
                 BlockMetric::Io(io) => io.detail(ui, c),
                 BlockMetric::Capacity(bytes) => {
@@ -43,6 +48,59 @@ pub(super) fn strip(ui: &mut Ui, rect: egui::Rect, doc: &Document, c: WorkbenchC
     }
 }
 
+/// A missing report can have one diagnostic instead of any expected fields.
+/// Keep that diagnostic reachable even when the other reports are healthy.
+fn coverage(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) -> bool {
+    let current = doc
+        .facts
+        .iter()
+        .any(|f| !f.interface && !f.retained && f.outcome == super::Outcome::Observed);
+    let mut issues = doc
+        .facts
+        .iter()
+        .filter(|f| !f.interface && (f.retained || f.outcome != super::Outcome::Observed))
+        .peekable();
+    if !current && issues.peek().is_none() {
+        ui.label("No readings available for this report.");
+    }
+    for field in issues.by_ref().take(2) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .link(&field.label)
+                .on_hover_text("Show this observation")
+                .clicked()
+            {
+                focus.query.clone_from(&field.label);
+            }
+            ui.colored_label(c.warning, field.outcome.to_string());
+            if let Some(note) = &field.error {
+                ui.weak(note);
+            }
+        });
+    }
+    if issues.next().is_some() {
+        ui.weak("See Gaps for the remaining unavailable readings.");
+    }
+    current
+}
+
+fn readings(
+    ui: &mut Ui,
+    doc: &Document,
+    c: WorkbenchColors,
+    focus: &mut Focus,
+    fields: &[(&str, &str)],
+) {
+    let items: Vec<_> = fields
+        .iter()
+        .map(|&(name, key)| match doc.reading(key) {
+            Some(value) => (name, value, key),
+            None => (name, "—", ""),
+        })
+        .collect();
+    visual::metrics(ui, c, focus, &items);
+}
+
 pub(super) fn inspector(
     ui: &mut Ui,
     doc: &Document,
@@ -53,25 +111,10 @@ pub(super) fn inspector(
     let Some(guide) = doc.report_guide() else {
         return false;
     };
-    if let Some(failure) = doc.facts.iter().find(|f| {
-        !f.interface
-            && !f.retained
-            && matches!(
-                f.outcome,
-                super::Outcome::Truncated
-                    | super::Outcome::TimedOut
-                    | super::Outcome::PermissionDenied
-            )
-    }) {
-        ui.colored_label(
-            c.warning,
-            format!(
-                "{} · {} · {}",
-                failure.label,
-                failure.outcome,
-                failure.error.as_deref().unwrap_or_default()
-            ),
-        );
+    if !coverage(ui, doc, c, focus) && !doc.interface_directory {
+        ui.weak(guide);
+        navigation(ui, doc, focus);
+        return true;
     }
     match doc.path.to_str() {
         Some("/proc" | "/proc/pressure") => {
@@ -150,31 +193,16 @@ fn index(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
     if root {
         visual::panel(ui, c, |ui| {
             ui.label("Numbered folders are processes. Open one to see its CPU use, memory and related tasks.");
-            visual::metrics(
+            readings(
                 ui,
+                doc,
                 c,
                 focus,
                 &[
-                    (
-                        "Available RAM",
-                        doc.reading("Available RAM").unwrap_or("—"),
-                        "Available RAM",
-                    ),
-                    (
-                        "Total RAM",
-                        doc.reading("Total RAM").unwrap_or("—"),
-                        "Total RAM",
-                    ),
-                    (
-                        "Load · 1 minute",
-                        doc.reading("1 minute").unwrap_or("—"),
-                        "1 minute",
-                    ),
-                    (
-                        "Runnable tasks",
-                        doc.reading("Runnable tasks").unwrap_or("—"),
-                        "Runnable tasks",
-                    ),
+                    ("Available RAM", "Available RAM"),
+                    ("Total RAM", "Total RAM"),
+                    ("Load · 1 minute", "1 minute"),
+                    ("Runnable tasks", "Runnable tasks"),
                 ],
             );
             ui.horizontal_wrapped(|ui| {
@@ -190,7 +218,7 @@ fn index(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
         ui.add_space(4.0);
     }
     visual::panel(ui, c, |ui| {
-        ui.strong("Time with a stalled task · last 10 seconds");
+        let maximum = scale(ui, doc, "Time with a stalled task · last 10 seconds");
         for (resource, label) in [
             ("cpu", "CPU pressure"),
             ("memory", "Memory pressure"),
@@ -211,23 +239,36 @@ fn index(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
                     egui::vec2((ui.available_width() - 90.0).max(1.0), 10.0),
                     egui::Sense::hover(),
                 );
-                super::proportion(ui.painter(), bar, n / 100.0, c);
+                super::proportion(ui.painter(), bar, n / maximum, c);
                 ui.label(doc.reading(&name).unwrap_or("—"));
             });
         }
-        ui.weak("0–100% of time · open a resource to compare longer averages.");
+        ui.weak("Open a resource to compare longer averages and cumulative stall time.");
     });
     if root {
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            for r in &doc.relations {
-                if r.target != doc.path
-                    && r.label != "Kernel object"
-                    && !r.target.starts_with("/proc/pressure")
-                    && !matches!(r.target.to_str(), Some("/proc/meminfo" | "/proc/loadavg"))
-                {
-                    focus.link(ui, doc, &r.target, &r.label);
-                }
+        catalog(ui, doc, c, focus);
+    }
+}
+
+fn catalog(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus) {
+    use crate::system::proc_reports::CATALOG;
+    let columns = ((ui.available_width() / 230.) as usize).clamp(1, CATALOG.len());
+    for row in CATALOG.chunks(columns) {
+        ui.columns(row.len(), |columns| {
+            for (ui, &(title, reports)) in columns.iter_mut().zip(row) {
+                visual::panel(ui, c, |ui| {
+                    ui.strong(title);
+                    for &(file, name) in reports {
+                        let path = Path::new(file);
+                        if doc.relations.iter().any(|r| r.target == path && r.system) {
+                            focus.link(ui, doc, path, name);
+                        } else {
+                            ui.weak(name)
+                                .on_hover_text("Unavailable in this procfs view");
+                        }
+                    }
+                });
             }
         });
     }
@@ -336,26 +377,15 @@ fn memory(
             show(ui, &right);
         }
         ui.separator();
-        visual::metrics(
+        readings(
             ui,
+            doc,
             c,
             focus,
             &[
-                (
-                    "Dirty pages",
-                    doc.reading("Dirty pages").unwrap_or("—"),
-                    "Dirty pages",
-                ),
-                (
-                    "In writeback",
-                    doc.reading("In writeback").unwrap_or("—"),
-                    "In writeback",
-                ),
-                (
-                    "Reclaimable slab",
-                    doc.reading("Reclaimable slab").unwrap_or("—"),
-                    "Reclaimable slab",
-                ),
+                ("Dirty pages", "Dirty pages"),
+                ("In writeback", "In writeback"),
+                ("Reclaimable slab", "Reclaimable slab"),
             ],
         );
     });
@@ -377,26 +407,15 @@ fn load(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus, hist
     });
     ui.add_space(4.0);
     visual::panel(ui, c, |ui| {
-        visual::metrics(
+        readings(
             ui,
+            doc,
             c,
             focus,
             &[
-                (
-                    "Load · 1 minute",
-                    doc.reading("1 minute").unwrap_or("—"),
-                    "1 minute",
-                ),
-                (
-                    "Runnable tasks",
-                    doc.reading("Runnable tasks").unwrap_or("—"),
-                    "Runnable tasks",
-                ),
-                (
-                    "Total tasks",
-                    doc.reading("Total tasks").unwrap_or("—"),
-                    "Total tasks",
-                ),
+                ("Load · 1 minute", "1 minute"),
+                ("Runnable tasks", "Runnable tasks"),
+                ("Total tasks", "Total tasks"),
             ],
         );
         let draw = |ui: &mut Ui, key, title| {
@@ -419,6 +438,40 @@ fn load(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus, hist
     });
 }
 
+/// One common, labelled ceiling. A small nonzero value can otherwise be
+/// narrower than one pixel, especially in a side-by-side pressure comparison.
+fn scale(ui: &mut Ui, doc: &Document, title: &str) -> f64 {
+    let peak = doc
+        .facts
+        .iter()
+        .filter_map(|f| {
+            if f.origin != "procfs pressure" || f.retained || f.outcome != super::Outcome::Observed
+            {
+                return None;
+            }
+            match &f.semantic {
+                Some(super::Value::Measurement { value, unit }) if unit == "%" => Some(*value),
+                _ => None,
+            }
+        })
+        .fold(0., f64::max);
+    let fitted = [0.1, 1., 5., 10., 25., 50.]
+        .into_iter()
+        .find(|&n| peak > 0. && peak <= n)
+        .unwrap_or(100.);
+    let id = ui.make_persistent_id(("pressure scale", &doc.path));
+    let mut full = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(title);
+        ui.checkbox(&mut full, "Full scale");
+        let ceiling = if full { 100. } else { fitted };
+        ui.weak(format!("Bar scale  0–{ceiling}%"));
+        ui.data_mut(|d| d.insert_temp(id, full));
+        ceiling
+    })
+    .inner
+}
+
 fn stalls(
     ui: &mut Ui,
     doc: &Document,
@@ -428,11 +481,8 @@ fn stalls(
 ) {
     let cpu = doc.path.ends_with("cpu");
     visual::panel(ui, c, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Time with a stalled task");
-            ui.weak("Share of each window · 0–100%");
-        });
-        let windows = |ui: &mut Ui, kind: &str, explanation: &str| {
+        let maximum = scale(ui, doc, "Time with a stalled task");
+        let mut windows = |ui: &mut Ui, kind: &str, explanation: &str| {
             ui.label(explanation);
             let keys = ["10 s", "60 s", "5 min"].map(|window| format!("{kind} · {window}"));
             let rows: Vec<_> = keys
@@ -442,20 +492,33 @@ fn stalls(
             if rows.is_empty() {
                 ui.weak("Unavailable");
             }
-            visual::measures(ui, c, &rows, 100.0);
-        };
-        let some = |ui: &mut Ui| windows(ui, "Some", "At least one task");
-        let full = |ui: &mut Ui| windows(ui, "Full", "All non-idle tasks together");
-        if !cpu && ui.available_width() > 705.0 {
-            ui.columns(2, |col| {
-                some(&mut col[0]);
-                full(&mut col[1]);
-            });
-        } else {
-            some(ui);
-            if !cpu {
-                full(ui);
+            visual::measures(ui, c, &rows, maximum);
+            let total = format!("{kind} · cumulative stall time");
+            if let Some(time) = doc.reading(&total) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Cumulative stall time");
+                    if ui
+                        .link(time)
+                        .on_hover_text("Show the counter in microseconds")
+                        .clicked()
+                    {
+                        focus.query = total;
+                    }
+                });
             }
+        };
+        let series = [
+            ("Some", "At least one task"),
+            ("Full", "All non-idle tasks together"),
+        ];
+        let count = if cpu { 1 } else { 2 };
+        let columns = if ui.available_width() > 705.0 { 2 } else { 1 };
+        for row in series[..count].chunks(columns) {
+            ui.columns(row.len(), |cols| {
+                for (ui, &(kind, explanation)) in cols.iter_mut().zip(row) {
+                    windows(ui, kind, explanation);
+                }
+            });
         }
     });
     ui.add_space(4.0);
