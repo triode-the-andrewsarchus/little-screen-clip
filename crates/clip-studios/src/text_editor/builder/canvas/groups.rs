@@ -154,7 +154,11 @@ impl Board {
         self.groups
             .iter()
             .rev()
-            .find_map(|(i, r)| (self.cards[*i].section && r.contains(pt)).then_some(*i))
+            // A named system or container can be both a link endpoint
+            // and a parent. The editor validates membership on release.
+            .find_map(|(i, r)| {
+                ((self.moving || self.cards[*i].section) && r.contains(pt)).then_some(*i)
+            })
     }
     /// Keep the whole column, including its unused rows, available for a drop.
     /// Advancing the next rank together keeps a fork below its source even
@@ -261,6 +265,22 @@ mod tests {
         assert_eq!(board.section_at(r[3].center()), Some(4));
         assert_eq!(board.section_at(board.groups[2].1.center()), Some(6));
     }
+    #[test]
+    fn moving_over_linkable_groups_picks_the_innermost_occupied_region() {
+        let cards = ["System", "Container", "Service"].map(Card::new);
+        let parents = [None, Some(0), Some(1)];
+        let mut board = Board::nested(cards.into(), vec![], &parents, false).unwrap();
+        let service = board.boxes[2].center();
+        assert_eq!(board.section_at(service), None);
+        board.moving = true;
+        assert_eq!(board.section_at(service), Some(1));
+        assert_eq!(board.section_at(board.boxes[0].center()), Some(0));
+        assert_eq!(
+            board.section_at(board.groups[0].1.right_bottom() + Vec2::splat(2.)),
+            None
+        );
+    }
+
     #[test]
     fn nested_regions_keep_outer_links_in_order_and_have_clickable_headers() {
         let cards = ["Team", "App", "API", "Worker", "Database", "User"].map(Card::new);
