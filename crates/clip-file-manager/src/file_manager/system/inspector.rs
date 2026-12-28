@@ -681,7 +681,7 @@ fn folder_button(
         let c = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         clip_ui::ui_ext::icon_button(
             crate::icons::Icon::Folder,
-            15.0,
+            clip_ui::ui_ext::CONTROL_ICON_SIZE,
             c.panel,
             Some(c.text_secondary),
             palette,
@@ -718,7 +718,7 @@ fn relation_row(
     let plain = ui.input(|i| !i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.command);
     let branch = matches!(format, RelationFormat::Branch(_));
     let button = if branch {
-        26.0
+        clip_ui::ui_ext::CONTROL_ICON_SIZE + 2.0 * ui.spacing().button_padding.x
     } else {
         clip_ui::ui_ext::equal_button_width(ui, &["Reveal in folder", "Browse folder"], false)
     };
@@ -936,6 +936,7 @@ mod tests {
             let inspector = Inspector::new(doc.clone());
             let mut h = Harness::builder()
                 .allow_missing_glyphs()
+                .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
                 .with_size(egui::vec2(350., 540.))
                 .build_ui_state(
                     move |ui, action| {
