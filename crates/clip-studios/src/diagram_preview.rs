@@ -610,7 +610,8 @@ impl Preview {
             } else {
                 ui.visuals().warn_fg_color
             };
-            ui.toggle_value(notices, egui::RichText::new(label).color(color));
+            ui.toggle_value(notices, egui::RichText::new(label).color(color))
+                .on_hover_ui(|ui| self.status_ui(ui));
         }
     }
 

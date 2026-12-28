@@ -361,7 +361,7 @@ impl super::Editor {
         } else if !native {
             preview.suspend();
         }
-        if native && builder.notes_open(preview, format != Format::Symbolator) {
+        if native && builder.notes_open(preview) {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| preview.status_ui(ui));
         }
         if let Some(edit) = changed.filter(|s| s != &self.text) {
@@ -393,7 +393,7 @@ impl Builder {
             return;
         }
         let native = self.native(format);
-        if native && format == Format::Symbolator {
+        if native {
             preview.status_button(ui, &mut self.notices);
         }
         ui.checkbox(
@@ -407,8 +407,8 @@ impl Builder {
         ui.separator();
     }
 
-    fn notes_open(&self, preview: &crate::diagram_preview::Preview, expanded: bool) -> bool {
-        preview.failed() || preview.has_status() && (expanded || self.notices)
+    fn notes_open(&self, preview: &crate::diagram_preview::Preview) -> bool {
+        preview.failed() || preview.has_status() && self.notices
     }
 
     fn native_frame(
@@ -571,11 +571,23 @@ fn replace(source: &str, range: Range<usize>, text: &str) -> String {
 // Apply disjoint source ranges from right to left. Insertion offsets and
 // field spans are always relative to the same immutable revision.
 fn patches(s: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
+    // Source offsets refer to the same snapshot. Reverse the stable sort
+    // to retain the old order of insertions at one byte boundary.
     changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    let mut out = s.to_owned();
-    for (r, value) in changes {
-        out.replace_range(r, &value);
+    let mut out = String::with_capacity(s.len());
+    let mut cursor = 0;
+    for (range, value) in changes.into_iter().rev() {
+        let Some(prefix) = s.get(cursor..range.start) else {
+            return s.to_owned();
+        };
+        if s.get(range.clone()).is_none() {
+            return s.to_owned();
+        }
+        out.push_str(prefix);
+        out.push_str(&value);
+        cursor = range.end;
     }
+    out.push_str(&s[cursor..]);
     out
 }
 
@@ -704,7 +716,7 @@ impl Builder {
             self.output.controls(ui, p);
             preview.status_button(ui, &mut self.notices);
         });
-        if self.notes_open(preview, false) {
+        if self.notes_open(preview) {
             egui::ScrollArea::vertical()
                 .id_salt("render_notices")
                 .max_height(ui.available_height() * 0.30)
@@ -778,6 +790,24 @@ mod tests {
     pub(super) fn render(format: Format, source: &str) {
         clip_diagrams::diagram::render_fixture(format, source, None)
             .unwrap_or_else(|e| panic!("{format:?}: {source}\n{e}"));
+    }
+
+    #[test]
+    fn batch_edits_preserve_untouched_utf8_and_the_order_of_coincident_insertions() {
+        let s = "x → y\r\n";
+        let edits = vec![
+            (6..7, "target".into()),
+            (0..1, "start".into()),
+            (7..7, ")".into()),
+            (7..7, "(".into()),
+        ];
+        assert_eq!(patches(s, edits), "start → target()\r\n");
+        for invalid in [3..4, 4..10, 8..18, 1..5] {
+            assert_eq!(
+                patches(s, vec![(0..2, "a".into()), (invalid, "b".into())]),
+                s
+            );
+        }
     }
 
     #[test]
