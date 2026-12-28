@@ -234,17 +234,43 @@ fn observe(reads: &mut Reads, root: &Path, filesystem: Filesystem, rule: &Rule) 
     )
 }
 
+/// Only entry types are counted. Non-directory names and targets are not
+/// retained, and the sample shares the existing 128-entry traversal.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct EntryTypes {
+    pub directories: u16,
+    pub files: u16,
+    pub links: u16,
+    pub other: u16,
+    pub unknown: u16,
+}
+
+impl EntryTypes {
+    fn record(&mut self, entry: &std::fs::DirEntry) -> bool {
+        let count = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                self.directories += 1;
+                return true;
+            }
+            Ok(kind) if kind.is_file() => &mut self.files,
+            Ok(kind) if kind.is_symlink() => &mut self.links,
+            Ok(_) => &mut self.other,
+            Err(_) => &mut self.unknown,
+        };
+        *count += 1;
+        false
+    }
+}
+
 fn inventory(document: &mut Document, root: &Path, title: &str) {
     let mut topology = Topology::new(title, buses::attribute_summary(document, root));
     buses::add(&mut topology, document, root.into(), title.into(), None);
     match std::fs::read_dir(root) {
         Ok(entries) => {
-            let (children, coverage) = buses::select_children(
-                entries,
-                |entry| entry.file_type().is_ok_and(|kind| kind.is_dir()),
-                16,
-            );
+            let mut counts = EntryTypes::default();
+            let (children, coverage) = buses::select_children(entries, |e| counts.record(e), 16);
             topology.coverage = coverage;
+            topology.entry_types = Some(counts);
             for child in children {
                 buses::add_descendant(&mut topology, document, child, 0);
             }
@@ -253,7 +279,17 @@ fn inventory(document: &mut Document, root: &Path, title: &str) {
             topology.inventory_failure(document, "Interface directory inventory", root, error)
         }
     }
-    document.facts.push(Fact::text("Inventory coverage", format!("{} immediate directories retained; at most 128 entries scanned and 16 retained; no recursive traversal", topology.nodes.len().saturating_sub(1)), root.into()));
+    if let Some(counts) = &topology.entry_types {
+        document.facts.push(Fact::text(
+            "Inventory coverage",
+            format!(
+                "One level, up to 128 entries · {} directories, {} regular files, {} symbolic links, {} other, {} unknown types. {} of up to 16 directory links shown.",
+                counts.directories, counts.files, counts.links, counts.other, counts.unknown,
+                topology.nodes.len().saturating_sub(1)
+            ),
+            root.into(),
+        ));
+    }
     document.topology = Some(topology);
 }
 
@@ -501,7 +537,30 @@ mod tests {
             document.topology.as_ref().unwrap().coverage,
             Outcome::Truncated
         );
-        assert_eq!(document.topology.as_ref().unwrap().nodes.len(), 17);
+        let tree = document.topology.as_ref().unwrap();
+        assert_eq!(tree.nodes.len(), 17);
+        let counts = tree.entry_types.as_ref().unwrap();
+        assert_eq!((counts.directories, counts.files, counts.links), (20, 2, 1));
+        assert!(tree.nodes.iter().skip(1).all(|node| node.parent == Some(0)));
+    }
+
+    #[test]
+    fn a_missing_listing_has_no_counts_and_a_large_one_is_a_bounded_sample() {
+        let (_temp, root, _, mut doc) = fixture(Filesystem::Debug, &[]);
+        let missing = root.join("missing");
+        inventory(&mut doc, &missing, "Missing");
+        assert!(doc.topology.as_ref().unwrap().entry_types.is_none());
+        assert!(doc.observed_fact("Inventory coverage").is_none());
+        for index in 0..155 {
+            std::fs::write(root.join(format!("private{index}")), "not opened").unwrap();
+        }
+        inventory(&mut doc, &root, "Sample");
+        let tree = doc.topology.as_ref().unwrap();
+        let sample = tree.entry_types.as_ref().unwrap();
+        assert_eq!(sample.files + sample.links, 128);
+        assert_eq!(tree.coverage, Outcome::Truncated);
+        assert_eq!(tree.nodes.len(), 1);
+        assert!(!serde_json::to_string(&doc).unwrap().contains("private0"));
     }
     #[test]
     fn object_control_and_persistent_record_previews_are_payload_free() {

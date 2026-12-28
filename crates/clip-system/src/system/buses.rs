@@ -40,6 +40,8 @@ pub struct Topology {
     pub addresses: Option<Vec<Registration>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) directory: Option<super::device_directories::Directory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) entry_types: Option<super::kernel_state::EntryTypes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) hid_reports: Vec<super::input::Report>,
 }
@@ -53,6 +55,7 @@ impl Topology {
             retained: false,
             addresses: None,
             directory: None,
+            entry_types: None,
             hid_reports: Vec::new(),
         }
     }
@@ -178,7 +181,7 @@ pub(super) fn database_fact(
 }
 pub(super) fn select_children(
     entries: std::fs::ReadDir,
-    predicate: impl Fn(&std::fs::DirEntry) -> bool,
+    mut predicate: impl FnMut(&std::fs::DirEntry) -> bool,
     max_results: usize,
 ) -> (Vec<PathBuf>, Outcome) {
     let mut paths = Vec::new();

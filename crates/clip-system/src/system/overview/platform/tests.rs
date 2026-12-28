@@ -68,6 +68,67 @@ fn tracing_failures_are_grouped_without_exposing_retained_values() {
 }
 
 #[test]
+fn a_directory_sample_is_distinct_from_its_visible_links_or_an_unavailable_listing() {
+    use crate::system::{kernel_state::EntryTypes, overview::testing};
+    use egui_kittest::kittest::Queryable;
+    let mut doc = testing::sysfs_fixture(
+        std::path::Path::new("/fixture/config"),
+        "Interfaces",
+        "Interface directories",
+    );
+    doc.kind = Kind::Kernel {
+        filesystem: Filesystem::Config,
+    };
+    doc.facts = vec![
+        Fact::text(
+            "Passive inspection policy",
+            "Metadata only",
+            doc.path.clone(),
+        ),
+        Fact::text(
+            "Inventory coverage",
+            "At most 128 entries",
+            doc.path.clone(),
+        ),
+    ];
+    let tree = doc.topology.as_mut().unwrap();
+    tree.coverage = Outcome::Truncated;
+    tree.entry_types = Some(EntryTypes {
+        directories: 24,
+        files: 8,
+        links: 2,
+        other: 1,
+        unknown: 1,
+    });
+    assert_layout(&doc, strip, inspector);
+    for width in [248., 890.] {
+        let mut ui = testing::panel(&doc, width);
+        ui.run();
+        ui.get_by_label("Directory sample");
+        ui.get_by_label_contains("Inspect Subdirectories · 24")
+            .click();
+        ui.run();
+        assert_eq!(ui.state().query, "Inventory coverage");
+    }
+    let failed = trace();
+    let mut ui = testing::panel(&failed, 276.);
+    ui.run();
+    ui.get_by_label_contains("No directory listing");
+    assert!(ui.query_by_label("Directory sample").is_none());
+    assert!(
+        kernel::readings(&doc, Filesystem::Config)
+            .iter()
+            .any(|(label, value)| *label == "Regular files" && value == "8")
+    );
+    doc.topology.as_mut().unwrap().retained = true;
+    assert!(
+        !kernel::readings(&doc, Filesystem::Config)
+            .iter()
+            .any(|(label, _)| *label == "Regular files")
+    );
+}
+
+#[test]
 fn platform_layouts_fit_both_themes_and_narrow_views() {
     let mut wmi = snapshot(
         "Firmware/platform relationships",

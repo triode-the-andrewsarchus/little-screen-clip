@@ -53,6 +53,30 @@ fn directory_count(doc: &Document) -> Option<String> {
     })
 }
 
+/// The sampled types and the directory links have different limits. A list of
+/// 16 links may describe only part of a larger set of observed directories.
+fn entry_types(doc: &Document) -> Option<Vec<(&'static str, String)>> {
+    let tree = doc.topology.as_ref()?;
+    if tree.retained || tree.nodes.first()?.path != doc.path {
+        return None;
+    }
+    let counts = tree.entry_types.as_ref()?;
+    let mut fields = vec![
+        ("Subdirectories", counts.directories.to_string()),
+        ("Regular files", counts.files.to_string()),
+        ("Symbolic links", counts.links.to_string()),
+    ];
+    for (label, count) in [
+        ("Other types", counts.other),
+        ("Unknown types", counts.unknown),
+    ] {
+        if count > 0 {
+            fields.push((label, count.to_string()));
+        }
+    }
+    Some(fields)
+}
+
 impl Fact {
     /// The order in securityfs is also the order in which hooks are checked.
     pub(in crate::system) fn security_modules(&self) -> Option<impl Iterator<Item = &str>> {
@@ -121,7 +145,13 @@ pub(super) fn readings(doc: &Document, fs: Filesystem) -> Vec<(&'static str, Str
     if doc.reading(CONNECTION).is_none()
         && let Some(count) = directory_count(doc)
     {
-        items.push(("Subdirectories", count));
+        if items.is_empty()
+            && let Some(sample) = entry_types(doc)
+        {
+            items.extend(sample);
+        } else {
+            items.push(("Subdirectories", count));
+        }
     }
     if let Some(permissions) = doc.observed_fact("Permissions") {
         items.push((
@@ -233,6 +263,53 @@ fn connection(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus
     }
 }
 
+fn directory(ui: &mut Ui, doc: &Document, c: WorkbenchColors, focus: &mut Focus, fs: Filesystem) {
+    if doc.reading(CONNECTION).is_some() {
+        return;
+    }
+    if doc
+        .facts
+        .iter()
+        .any(|f| f.label == INVENTORY && !f.retained)
+    {
+        ui.weak("No directory listing. The number and types of entries are unknown.");
+        return;
+    }
+    let Some(count) = directory_count(doc) else {
+        return;
+    };
+    if settings(doc, fs).next().is_none()
+        && let Some(sample) = entry_types(doc)
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Directory sample");
+            ui.weak("One level · up to 128 entries");
+        });
+        let metrics = sample
+            .iter()
+            .map(|(label, value)| (*label, value.as_str(), "Inventory coverage"))
+            .collect::<Vec<_>>();
+        visual::metrics(ui, c, focus, &metrics);
+        field(
+            ui,
+            c,
+            focus,
+            "Directory links",
+            &count,
+            "Inventory coverage",
+        );
+    } else {
+        field(
+            ui,
+            c,
+            focus,
+            "Immediate subdirectories",
+            &count,
+            "Inventory coverage",
+        );
+    }
+}
+
 pub(super) fn inspector(
     ui: &mut Ui,
     doc: &Document,
@@ -255,19 +332,7 @@ pub(super) fn inspector(
             _ => {}
         }
         gaps(ui, doc, c, focus);
-        if doc.reading(CONNECTION).is_none()
-            && let Some(count) = directory_count(doc)
-            && !doc.facts.iter().any(|f| f.label == INVENTORY)
-        {
-            field(
-                ui,
-                c,
-                focus,
-                "Immediate subdirectories",
-                &count,
-                "Inventory coverage",
-            );
-        }
+        directory(ui, doc, c, focus, fs);
     });
     ui.add_space(4.);
     super::super::attributes::permissions(ui, doc, c, focus);
