@@ -1072,7 +1072,7 @@ impl EntryPreviews {
             .get(id)
             .and_then(|ready| ready.texture.as_ref())
             .map_or(16.0 / 9.0, |texture| {
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 size.x / size.y.max(1.0)
             });
         let rect = egui::Rect::from_min_size(top_left, egui::vec2(height * aspect, height));
@@ -1170,7 +1170,7 @@ impl EntryPreviews {
         }
         if let Some(ready) = self.cache.get(id) {
             if let Some(texture) = &ready.texture {
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 let full_uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
                 let (destination, uv) = if gallery {
                     let scale = (rect.width() / size.x).max(rect.height() / size.y);
@@ -1205,7 +1205,7 @@ impl EntryPreviews {
                 .on_hover_ui(|ui| {
                     ui.label(&ready.data.detail);
                     if let Some(texture) = &ready.texture {
-                        ui.image((texture.id(), texture.size_vec2()));
+                        ui.image((texture.id(), texture.resolution_vec2()));
                     }
                     if !ready.data.text.is_empty() {
                         ui.label(&ready.data.text);
@@ -1261,7 +1261,7 @@ fn show_trajectory_strip(
     let strip = super::ui::information_strip(ui, row, entry, &ready.data.detail, columns, colors);
     let texture = ready.texture.as_ref();
     let ratio = texture.map_or(1.0, |image| {
-        let [width, height] = image.size();
+        let [width, height] = image.resolution();
         width as f32 / height as f32
     });
     let thumbnail = egui::Rect::from_min_size(
@@ -1990,7 +1990,7 @@ mod tests {
                     .texture
                     .as_ref()
                     .unwrap()
-                    .size()[0],
+                    .resolution()[0],
                 width as usize
             );
             assert!(std::sync::Arc::ptr_eq(

@@ -41,7 +41,7 @@ pub(in crate::file_manager) fn show(
     let fitted = ready
         .and_then(|ready| ready.texture.as_ref())
         .and_then(|texture| {
-            super::super::ui::fitted_preview_size(thumb.size(), texture.size_vec2(), false)
+            super::super::ui::fitted_preview_size(thumb.size(), texture.resolution_vec2(), false)
                 .map(|size| (texture, size))
         });
     let symbol = thumb.shrink(16.0);

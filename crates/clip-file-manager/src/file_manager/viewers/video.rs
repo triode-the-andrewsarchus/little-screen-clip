@@ -281,7 +281,7 @@ fn picture(ui: &mut Ui, player: &Session, opening: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
     if let Some(texture) = &player.texture {
-        let image = texture.size_vec2();
+        let image = texture.resolution_vec2();
         let scale = (rect.width() / image.x).min(rect.height() / image.y);
         ui.painter().image(
             texture.id(),

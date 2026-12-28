@@ -62,7 +62,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 fearless_simd = "1.2"
 difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }
-egui_plot = "0.38"
+egui_plot = "0.39"
 tokio.workspace = true
 pest = "2.8"
 pest_derive = { version = "2.8", default-features = false }

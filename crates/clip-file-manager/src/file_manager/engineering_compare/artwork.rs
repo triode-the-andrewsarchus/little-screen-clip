@@ -231,10 +231,10 @@ impl View {
             &mut self.pan,
         );
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        let size = overview.images[0].size_vec2();
+        let size = overview.images[0].resolution_vec2();
         let fit = eda::eda_fit_rect(rect).size() / size;
         let scale = fit.x.min(fit.y) * self.zoom;
-        let texture_size = overview.images[0].size().map(|n| n as u32);
+        let texture_size = overview.images[0].resolution().map(|n| n as u32);
         let mut drawn = Rect::from_center_size(rect.center() + self.pan, size * scale);
         if let Some(point) = focus
             && let Some(mapping) = eda::RasterMapping::new(drawn, texture_size, bounds, y_down)

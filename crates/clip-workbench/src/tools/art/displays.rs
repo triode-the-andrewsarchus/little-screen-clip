@@ -12,13 +12,13 @@ pub(super) struct Selector {
     cards: Option<Result<Vec<Screen<TextureHandle>>, String>>,
 }
 fn thumbnail(image: ColorImage) -> ([usize; 2], ColorImage) {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     let scale = (320. / w as f32).min(180. / h as f32).min(1.);
     let size = [w, h].map(|v| ((v as f32 * scale).round() as usize).max(1));
     let pixels = (0..size[0] * size[1])
         .map(|i| image[(i % size[0] * w / size[0], i / size[0] * h / size[1])])
         .collect();
-    (image.size, ColorImage::new(size, pixels))
+    (image.resolution(), ColorImage::new(size, pixels))
 }
 fn snapshots(cancel: &AtomicBool) -> Result<Vec<Screen<ColorImage>>, String> {
     let x = detect_session_kind() == SessionKind::X11;
@@ -150,7 +150,7 @@ impl Screen<TextureHandle> {
         );
         let center = rect.center_top() + vec2(0., 53.);
         let detail = if let Some(([w, h], texture)) = &self.image {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let fit = size * (176. / size.x).min(90. / size.y);
             p.image(
                 texture.id(),
@@ -182,7 +182,7 @@ mod tests {
         let mut im = ColorImage::filled([400, 800], Color32::BLUE);
         im[(0, 0)] = Color32::RED;
         let (_, thumb) = thumbnail(im);
-        assert_eq!(thumb.size, [90, 180]);
+        assert_eq!(thumb.resolution(), [90, 180]);
         assert_eq!(thumb[(0, 0)], Color32::RED);
         assert_eq!(thumb[(89, 179)], Color32::BLUE);
     }

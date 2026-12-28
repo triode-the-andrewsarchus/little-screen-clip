@@ -93,7 +93,7 @@ impl FrameCopy {
         let frame = match self {
             Self::Displayed(image, time_ms) => {
                 let rgba: Vec<_> = image
-                    .pixels
+                    .pixels()
                     .iter()
                     .flat_map(egui::Color32::to_srgba_unmultiplied)
                     .collect();

@@ -109,7 +109,7 @@ impl Picture {
     }
 
     fn show(&self, ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-        let natural = self.texture.size_vec2();
+        let natural = self.texture.resolution_vec2();
         let scale = (size.x / natural.x).min(size.y / natural.y).max(0.01);
         ui.add(
             egui::Image::new((self.texture.id(), natural * scale)).sense(Sense::click_and_drag()),

@@ -199,7 +199,7 @@ pub(super) fn show(ui: &mut egui::Ui, rect: egui::Rect, id: uuid::Uuid, ready: &
             | Format::Tikz
             | Format::Umlet
             | Format::Symbolator,
-        ) => rect.height() / texture.size_vec2().y,
+        ) => rect.height() / texture.resolution_vec2().y,
         _ => 0.5,
     };
     paint(ui, rect, ready, texture, scale);
@@ -236,7 +236,7 @@ pub(super) fn hover(ui: &mut egui::Ui, ready: &Ready) -> bool {
     let screen = ui.ctx().content_rect();
     let width = (screen.width() - 40.0).clamp(160.0, 960.0);
     let max_height = (screen.height() * 0.6).clamp(100.0, 640.0);
-    let original = texture.size_vec2();
+    let original = texture.resolution_vec2();
     let scale = (width / original.x).min(1.0);
     let size = egui::vec2(original.x * scale, (original.y * scale).min(max_height));
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -251,7 +251,7 @@ fn paint(
     texture: &egui::TextureHandle,
     max_scale: f32,
 ) {
-    let original = texture.size_vec2();
+    let original = texture.resolution_vec2();
     let mut scale = (rect.width() / original.x).min(max_scale);
     // Fit short diagrams completely; tall ones keep readable artwork and crop
     // vertically instead of collapsing the whole drawing into a tiny thumbnail.

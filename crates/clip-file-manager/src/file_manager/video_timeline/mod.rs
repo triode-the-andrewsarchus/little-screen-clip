@@ -358,7 +358,7 @@ impl Previews {
                 player.frame_position_ms.unwrap_or(player.position_ms) as f64 / 1000.0
             ));
             if let Some(texture) = &player.texture {
-                let image = texture.size_vec2();
+                let image = texture.resolution_vec2();
                 let scale = (320.0 / image.x).min(240.0 / image.y).min(1.0);
                 ui.image((texture.id(), image * scale));
                 if let (Some(pixels), Some(time)) = (&player.image, player.frame_position_ms) {
@@ -449,7 +449,7 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(texture.id(), first);
-        assert_eq!(texture.size(), [2, 64]);
+        assert_eq!(texture.resolution(), [2, 64]);
         previews.retain(&[], false, &ctx);
         assert!(previews.ready.is_empty());
         assert!(previews.pending.is_empty());

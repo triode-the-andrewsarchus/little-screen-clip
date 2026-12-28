@@ -92,7 +92,7 @@ impl Session {
             Pattern::Paint => self.paint.show(&p, area),
             Pattern::Photo => {
                 if let Some(art) = &self.target.art {
-                    let size = art.original.size_vec2();
+                    let size = art.original.resolution_vec2();
                     let side = area.width() * (1. - 2. * self.border());
                     let shape =
                         Rect::from_center_size(area.center(), size * (side / size.max_elem()));

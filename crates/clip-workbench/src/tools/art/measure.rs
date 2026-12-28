@@ -12,7 +12,7 @@ impl Pixel {
         )
     }
     pub fn color(self, image: &ColorImage) -> Color32 {
-        image.pixels[self.1 * image.size[0] + self.0]
+        image[(self.0, self.1)]
     }
 }
 
@@ -73,8 +73,8 @@ impl Sample {
         let mut frequency = 0;
         let mut common = Color32::BLACK;
         for y in top..=bottom {
-            let start = y * image.size[0];
-            for &color in &image.pixels[start + left..=start + right] {
+            let start = y * image.resolution()[0];
+            for &color in &image.pixels()[start + left..=start + right] {
                 let [r, g, b, _] = color.to_array();
                 for (sum, c) in sums.iter_mut().zip([r, g, b]) {
                     *sum += u64::from(c);
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn full_screen_histogram_agrees_with_small_region() {
         let mut image = ColorImage::filled([512, 512], Color32::GREEN);
-        image.pixels[0] = Color32::RED;
+        image.pixels_mut()[0] = Color32::RED;
         let sample = Sample::calculate(&image, Region(Pixel(511, 511), Pixel(0, 0)));
         assert_eq!(
             (sample.average, sample.common, sample.frequency),

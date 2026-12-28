@@ -73,7 +73,7 @@ pub(super) fn show_strip(
     let painter = ui.painter_at(rect);
     painter.rect_filled(body, 3.0, colors.recessed);
     if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (body.width() / size.x).min(body.height() / size.y);
         let image = Rect::from_center_size(body.center(), size * scale);
         painter.image(texture.id(), image, MAP_UV, Color32::WHITE);
@@ -113,7 +113,7 @@ fn show_map_hover(ui: &Ui, id: egui::Id, image: Rect, texture: &TextureHandle) {
             painter.rect_filled(viewport, 0, popup.visuals().extreme_bg_color);
             painter.image(
                 texture.id(),
-                magnified_map_rect(image, pointer, viewport, texture.size_vec2()),
+                magnified_map_rect(image, pointer, viewport, texture.resolution_vec2()),
                 MAP_UV,
                 Color32::WHITE,
             );

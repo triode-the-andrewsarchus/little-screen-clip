@@ -135,7 +135,7 @@ impl Lab {
             "View {} · ({x:+.4}, {y:+.4}) {unit}",
             self.selected + 1
         ));
-        let size = tex.size_vec2();
+        let size = tex.resolution_vec2();
         let (area, hit) = ui.allocate_exact_size(
             ui.available_size().max(vec2(1., 1.)),
             Sense::click_and_drag(),

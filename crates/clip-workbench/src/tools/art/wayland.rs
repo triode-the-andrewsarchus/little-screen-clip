@@ -223,7 +223,7 @@ fn read_pixels(
     for y in 0..h {
         reader.read_exact(&mut row)?;
         let start = if inverted { h - 1 - y } else { y } * w;
-        for (pixel, src) in image.pixels[start..start + w]
+        for (pixel, src) in image.pixels_mut()[start..start + w]
             .iter_mut()
             .zip(row.as_chunks::<4>().0.iter())
         {
@@ -241,7 +241,7 @@ fn handles_padding_vertical_flip_and_channel_order() {
     let bytes = [1, 2, 3, 0, 0, 0, 0, 0, 4, 5, 6, 255, 0, 0, 0, 0];
     let image = read_pixels(&mut &bytes[..], 1, 2, 8, true, true).unwrap();
     assert_eq!(
-        image.pixels,
+        image.pixels(),
         [Color32::from_rgb(6, 5, 4), Color32::from_rgb(3, 2, 1)]
     );
 }
@@ -249,14 +249,14 @@ fn handles_padding_vertical_flip_and_channel_order() {
 // wl_output describes the physical buffer orientation independently of YInvert.
 fn orient(mut image: ColorImage, transform: wl_output::Transform) -> ColorImage {
     use wl_output::Transform::*;
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     if matches!(transform, Flipped | Flipped90 | Flipped180 | Flipped270) {
-        for row in image.pixels.chunks_exact_mut(w) {
+        for row in image.pixels_mut().chunks_exact_mut(w) {
             row.reverse();
         }
     }
     match transform {
-        wl_output::Transform::_180 | Flipped180 => image.pixels.reverse(),
+        wl_output::Transform::_180 | Flipped180 => image.pixels_mut().reverse(),
         wl_output::Transform::_90 | Flipped90 | wl_output::Transform::_270 | Flipped270 => {
             let mut out = ColorImage::filled([h, w], Color32::BLACK);
             let ccw = matches!(transform, wl_output::Transform::_90 | Flipped90);
@@ -278,7 +278,7 @@ fn output_transform_applies_after_frame_orientation() {
     use wl_output::Transform::*;
     let input = ColorImage::new([2, 1], vec![Color32::RED, Color32::BLUE]);
     let rotated = orient(input.clone(), wl_output::Transform::_90);
-    assert_eq!(rotated.size, [1, 2]);
+    assert_eq!(rotated.resolution(), [1, 2]);
     assert_eq!(orient(rotated.clone(), wl_output::Transform::_270), input);
-    assert_eq!(orient(rotated, Flipped180).pixels, input.pixels);
+    assert_eq!(orient(rotated, Flipped180).pixels(), input.pixels());
 }

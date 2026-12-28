@@ -257,7 +257,7 @@ impl Studio {
         for (i, slot) in self.inputs.iter().enumerate() {
             if let Some(art) = &slot.art {
                 ui.horizontal(|ui| {
-                    let size = art.original.size_vec2();
+                    let size = art.original.resolution_vec2();
                     let scale = (vec2(122., 95.) / size).min_elem();
                     let image = egui::Image::new(&art.original).fit_to_exact_size(size * scale);
                     let thumb = egui::Button::image(image).selected(self.active == i);

@@ -244,15 +244,15 @@ impl Camera {
         {
             self.export.png_export(ui, "webcam.png", move |_| {
                 Ok(image::RgbaImage::from_fn(
-                    frame.size[0] as u32,
-                    frame.size[1] as u32,
+                    frame.resolution()[0] as u32,
+                    frame.resolution()[1] as u32,
                     |x, y| image::Rgba(frame[(x as usize, y as usize)].to_array()),
                 ))
             });
         }
         ui.separator();
         if let Some(t) = &self.texture {
-            let size = t.size_vec2();
+            let size = t.resolution_vec2();
             let scale = (ui.available_width() / size.x)
                 .min(ui.available_height() / size.y)
                 .max(0.);

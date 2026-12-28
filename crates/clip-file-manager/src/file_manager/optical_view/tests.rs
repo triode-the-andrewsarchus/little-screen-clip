@@ -281,8 +281,8 @@ fn project_inspection_reads_only_the_cover_and_copy_checks_the_whole_package() {
     let Preview::Input(cover) = preview else {
         panic!("missing project preview")
     };
-    assert_eq!(cover.image.size, [3, 2]);
-    assert_eq!(cover.image.pixels[3], Color32::from_rgb(1, 2, 3));
+    assert_eq!(cover.image.resolution(), [3, 2]);
+    assert_eq!(cover.image.pixels()[3], Color32::from_rgb(1, 2, 3));
     let view = sample("instrument.LSCBENCH", &bytes).unwrap();
     assert_eq!(view.raw.as_deref(), Some(&bytes));
     assert!(viewer(view).query_by_label("Copy project").is_some());

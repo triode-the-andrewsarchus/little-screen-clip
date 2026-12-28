@@ -730,7 +730,7 @@ mod raster_size_tests {
             match texture {
                 egui::load::TexturePoll::Ready { texture } => {
                     let manager = ctx.tex_manager();
-                    let raster = manager.read().meta(texture.id).unwrap().size;
+                    let raster = manager.read().meta(texture.id).unwrap().resolution;
                     let pixels = (edge * ctx.pixels_per_point()).round() as usize;
                     assert_eq!(raster, [pixels; 2]);
                 }

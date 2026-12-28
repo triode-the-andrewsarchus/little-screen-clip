@@ -458,7 +458,7 @@ impl Cards<'_> {
             .previews
             .cached(entry)
             .and_then(|ready| ready.texture.as_ref())
-            .map(|texture| (texture.id(), texture.size_vec2()));
+            .map(|texture| (texture.id(), texture.resolution_vec2()));
         let size = ctx.content_rect().size() - vec2(32.0, 75.0);
         let limit = vec2(size.x.clamp(1.0, 460.0), size.y.clamp(1.0, 360.0));
         let edge = (limit.x.max(limit.y) * ctx.pixels_per_point()).ceil() as u32;

@@ -381,7 +381,7 @@ impl Specimen {
         let clicked = ui
             .add(
                 egui::Image::new(&result.texture)
-                    .fit_to_exact_size(result.texture.size_vec2() / scale)
+                    .fit_to_exact_size(result.texture.resolution_vec2() / scale)
                     .tint(ui.visuals().text_color())
                     .sense(egui::Sense::click()),
             )

@@ -303,7 +303,7 @@ fn card(
     if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
         let target = Rect::from_center_size(
             icon_rect.center(),
-            texture.size_vec2() * (icon_size / texture.size_vec2().max_elem()),
+            texture.resolution_vec2() * (icon_size / texture.resolution_vec2().max_elem()),
         );
         painter.image(
             texture.id(),
@@ -340,7 +340,7 @@ fn card(
         if let Some(ready) = ready {
             ui.label(&ready.data.detail);
             if let Some(texture) = &ready.texture {
-                ui.image((texture.id(), texture.size_vec2()));
+                ui.image((texture.id(), texture.resolution_vec2()));
             }
             if !ready.data.text.is_empty() {
                 ui.monospace(ready.data.text.chars().take(240).collect::<String>());

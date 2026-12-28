@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 little-clip-core = { path = "../little-clip-core" }
-ecolor = "0.37"
-emath = "0.37"
+ecolor = "0.38.1"
+emath = "0.38.1"
 serde.workspace = true
 serde_json.workspace = true
 oneyaml = "=1.2.0"

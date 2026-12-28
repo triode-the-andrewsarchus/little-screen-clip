@@ -102,7 +102,7 @@ impl Tiles {
         let pixels = vec2(size[0] as f32, size[1] as f32);
         for (at, tex) in &self.tiles {
             let min = area.min + area.size() * vec2(at[0] as f32, at[1] as f32) / pixels;
-            let rect = egui::Rect::from_min_size(min, area.size() * tex.size_vec2() / pixels);
+            let rect = egui::Rect::from_min_size(min, area.size() * tex.resolution_vec2() / pixels);
             p.image(
                 tex.id(),
                 rect,

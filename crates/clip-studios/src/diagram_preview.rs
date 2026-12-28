@@ -304,7 +304,10 @@ impl Preview {
     }
 
     fn publish(&mut self, ctx: &egui::Context, pixels: Pixels) {
-        let raster_size = egui::vec2(pixels.image.size[0] as f32, pixels.image.size[1] as f32);
+        let raster_size = egui::vec2(
+            pixels.image.resolution()[0] as f32,
+            pixels.image.resolution()[1] as f32,
+        );
         let Some(raster_aspect) = preview_aspect(raster_size) else {
             self.error = Some("Diagram preview has invalid raster dimensions.".into());
             return;
@@ -495,7 +498,7 @@ impl Preview {
                     .artwork
                     .geometry
                     .as_ref()
-                    .map_or_else(|| texture.size_vec2(), |g| g.size);
+                    .map_or_else(|| texture.resolution_vec2(), |g| g.size);
                 little_clip_render::diagram::DrawingLayout {
                     origin: [0.0; 2],
                     size: [f64::from(size.x), f64::from(size.y)],
@@ -506,7 +509,7 @@ impl Preview {
                     .artwork
                     .vector
                     .as_ref()
-                    .map_or_else(|| texture.size_vec2(), |scene| scene.size());
+                    .map_or_else(|| texture.resolution_vec2(), |scene| scene.size());
                 preview_aspect(size)?;
                 little_clip_render::diagram::DrawingLayout {
                     origin: [0.; 2],
@@ -547,7 +550,7 @@ impl Preview {
                 .artwork
                 .vector
                 .as_ref()
-                .map_or_else(|| texture.size_vec2(), |scene| scene.size());
+                .map_or_else(|| texture.resolution_vec2(), |scene| scene.size());
             if preview_aspect(size).is_some() {
                 let scale = (rect.width() / size.x).min(rect.height() / size.y);
                 let fitted = size * scale;
@@ -740,7 +743,7 @@ mod tests {
                 egui::vec2(1000.0, 800.0)
             );
             assert_eq!(
-                pixels.image.size,
+                pixels.image.resolution(),
                 [10, 8],
                 "fallback pixels must not set vector resolution"
             );

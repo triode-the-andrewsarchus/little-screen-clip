@@ -1462,7 +1462,7 @@ pub(super) fn model_thumbnail(
 ) {
     ui.painter().rect_filled(rect, 3.0, colors.recessed);
     if let Some(texture) = texture {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         ui.painter().image(
             texture.id(),

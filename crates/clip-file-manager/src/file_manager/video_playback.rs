@@ -508,7 +508,7 @@ mod tests {
         player.delivery.lock().unwrap().frame = Some((stale, vec![0; 4]));
         player.poll(&ctx);
         assert_eq!(player.frame_epoch, Some(expected));
-        assert_ne!(player.texture.as_ref().unwrap().size(), [1, 1]);
+        assert_ne!(player.texture.as_ref().unwrap().resolution(), [1, 1]);
         player.ended = true;
         player.set_playing(true);
         assert_eq!(player.position_ms, 100);

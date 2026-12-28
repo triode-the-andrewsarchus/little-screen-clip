@@ -693,7 +693,7 @@ impl ImagePreviewState {
 
     fn render_snapshot_preview(&self, ui: &mut egui::Ui, stamp: &ImageInputStamp) {
         if let Some(texture) = &self.texture {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let available = ui.available_size();
             let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
             ui.centered_and_justified(|ui| {

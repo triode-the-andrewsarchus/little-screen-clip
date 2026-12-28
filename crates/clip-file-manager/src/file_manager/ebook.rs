@@ -450,8 +450,8 @@ impl Viewer {
                     Display::Image(texture, alt) => {
                         let image = egui::Image::new(texture);
                         if matches!(&*self.book, Publication::Comic(_)) {
-                            let size = texture.size_vec2()
-                                * (ui.available_width() / texture.size_vec2().x)
+                            let size = texture.resolution_vec2()
+                                * (ui.available_width() / texture.resolution_vec2().x)
                                 * (self.zoom / 100.0);
                             ui.add(image.fit_to_exact_size(size)).on_hover_text(alt);
                         } else {
@@ -496,7 +496,7 @@ pub(super) fn show_list(
         );
     }
     if let Some(texture) = ready.and_then(|r| r.texture.as_ref()) {
-        let natural = texture.size_vec2();
+        let natural = texture.resolution_vec2();
         let size = natural * (strip.height() / natural.y).min(80.0 / natural.x);
         let image = egui::Rect::from_min_size(
             egui::pos2(strip.left(), strip.center().y - size.y * 0.5),

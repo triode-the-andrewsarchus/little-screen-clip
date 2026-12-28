@@ -349,7 +349,7 @@ fn paint_preview(ui: &Ui, rect: Rect, texture: Option<&egui::TextureHandle>, sta
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     if let Some(texture) = texture {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         painter.image(
             texture.id(),

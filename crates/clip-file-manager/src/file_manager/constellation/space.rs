@@ -552,7 +552,7 @@ mod tests {
                 assert_eq!(stem_texture(ctx).id(), stem_texture(ctx).id());
             });
         let (_, delta) = uploads.iter().find(|(_, delta)| {
-            matches!(&delta.image, egui::ImageData::Color(image) if image.size == [12, 30])
+            matches!(&delta.image, egui::ImageData::Color(image) if image.resolution() == [12, 30])
         }).unwrap();
         assert_eq!(delta.options.wrap_mode, egui::TextureWrapMode::Repeat);
         let egui::ImageData::Color(image) = &delta.image;

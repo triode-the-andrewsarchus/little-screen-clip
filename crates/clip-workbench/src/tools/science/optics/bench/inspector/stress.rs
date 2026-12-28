@@ -106,7 +106,7 @@ fn swatch(plate: Plate, angle: f64) -> ColorImage {
     const N: usize = 144;
     let mut image = ColorImage::filled([N, N], Color32::BLACK);
     let coord = |i: usize| (2. * i as f64 + 1.) / N as f64 - 1.;
-    for (i, pixel) in image.pixels.iter_mut().enumerate() {
+    for (i, pixel) in image.pixels_mut().iter_mut().enumerate() {
         let s = plate.at([coord(i % N), coord(i / N)], angle);
         let a = (2. * s.axis_deg.to_radians()).sin().powi(2);
         let [r, g, b] = [650., 550., 460.].map(|nm| {

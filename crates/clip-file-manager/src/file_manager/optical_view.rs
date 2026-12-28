@@ -34,7 +34,7 @@ impl Thumb {
             ui.ctx()
                 .load_texture("Optical input", self.image.clone(), TextureOptions::LINEAR)
         });
-        let size = handle.size_vec2();
+        let size = handle.resolution_vec2();
         let dst = Rect::from_center_size(rect.center(), size * (rect.size() / size).min_elem());
         ui.painter_at(rect).image(
             handle.id(),

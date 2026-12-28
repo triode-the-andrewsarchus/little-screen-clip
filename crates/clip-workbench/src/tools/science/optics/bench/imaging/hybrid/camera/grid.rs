@@ -61,7 +61,7 @@ impl Key {
                 };
                 // Physical +x points left when looking at the rear of the plate.
                 let pixel = ox + n - 1 - i % n + side * (oy + i / n);
-                sheet.pixels[pixel] = Color32::from_gray((255. * luminance).round() as u8);
+                sheet.pixels_mut()[pixel] = Color32::from_gray((255. * luminance).round() as u8);
             }
         }
         Ok(ctx.load_texture("camera-psfs", sheet, TextureOptions::LINEAR))
@@ -358,8 +358,8 @@ impl Tile<'_> {
             let n = self.n;
             let step = 1. / n as f32;
             let start = pos2((k % n) as f32 * step, (k / n) as f32 * step);
-            let uv =
-                Rect::from_min_size(start, vec2(step, step)).shrink(0.5 / tex.size()[0] as f32);
+            let uv = Rect::from_min_size(start, vec2(step, step))
+                .shrink(0.5 / tex.resolution()[0] as f32);
             p.image(tex.id(), r, uv, Color32::WHITE);
         } else {
             let fill = self.scale.tint(value);

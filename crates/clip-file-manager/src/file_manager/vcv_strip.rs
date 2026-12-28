@@ -141,7 +141,7 @@ impl Hover {
             .get(id)?
             .texture
             .as_ref()
-            .filter(|texture| texture.size_vec2().min_elem() > 0.0)
+            .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
             .map(TextureHandle::id)
     }
 
@@ -211,7 +211,7 @@ impl Hover {
                 ui.painter().rect_filled(rect.expand(2.0), 6.0, bg);
                 if let Some(texture) = ready
                     .and_then(|ready| ready.texture.as_ref())
-                    .filter(|texture| texture.size_vec2().min_elem() > 0.0)
+                    .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
                 {
                     ui.painter().image(
                         texture.id(),
@@ -343,7 +343,7 @@ pub(in crate::file_manager) fn show_list(
     let (lineup, full) = strip_for_preview(&doc.summary, body.size());
     let ranked = ready
         .and_then(|ready| ready.texture.as_ref())
-        .filter(|texture| texture.size_vec2().min_elem() > 0.0)
+        .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
         .map(TextureHandle::id);
     let selected = if dark && !full {
         ranked.map(|texture| (texture, lineup))

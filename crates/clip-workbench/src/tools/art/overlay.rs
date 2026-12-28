@@ -31,7 +31,7 @@ impl Overlay {
             texture,
             composition,
             frame: None,
-            cursor: Pixel(image.size[0] / 2, image.size[1] / 2),
+            cursor: Pixel(image.resolution()[0] / 2, image.resolution()[1] / 2),
             image,
             tool,
             start: None,
@@ -55,7 +55,7 @@ impl Overlay {
             return;
         }
         let screen = ui.max_rect();
-        let size = self.texture.size_vec2();
+        let size = self.texture.resolution_vec2();
         let area =
             Rect::from_center_size(screen.center(), size * (screen.size() / size).min_elem());
         let p = ui.painter();
@@ -107,7 +107,7 @@ impl Overlay {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
     fn input(&mut self, ctx: &Context, area: Rect) {
-        let [w, h] = self.image.size;
+        let [w, h] = self.image.resolution();
         let mut done = false;
         ctx.input(|i| {
             for event in &i.events {
@@ -200,7 +200,7 @@ impl Overlay {
                     Vec2::splat(10.),
                 );
                 let sample = Pixel((x + col).wrapping_sub(5), (y + row).wrapping_sub(5));
-                if sample.0 < self.image.size[0] && sample.1 < self.image.size[1] {
+                if sample.0 < self.image.resolution()[0] && sample.1 < self.image.resolution()[1] {
                     p.rect_filled(cell, 0., sample.color(&self.image));
                 }
             }

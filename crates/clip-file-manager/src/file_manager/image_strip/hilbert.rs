@@ -474,10 +474,10 @@ mod tests {
         }
 
         let veil = strip.create_veil_mask(0);
-        assert_eq!(veil.size, [4, 4]);
+        assert_eq!(veil.resolution(), [4, 4]);
         let mut uncovered = 0;
         let mut veiled = 0;
-        for &px in &veil.pixels {
+        for &px in veil.pixels() {
             if px == egui::Color32::TRANSPARENT {
                 uncovered += 1;
             } else {

@@ -185,7 +185,7 @@ fn bundled_photos_open_in_display_orientation() {
         Some(Reference::Synth),
     );
     assert_eq!(synth.full.dimensions(), (1536, 1152));
-    assert_eq!(synth.original.size(), [1536, 1152]);
+    assert_eq!(synth.original.resolution(), [1536, 1152]);
     assert_eq!(synth.small.dimensions(), (512, 384));
     assert_eq!(
         Reference::Pedals.image().unwrap().dimensions(),

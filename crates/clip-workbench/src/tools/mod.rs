@@ -825,7 +825,7 @@ fn paint(
             egui::TextureOptions::LINEAR,
         )
     });
-    let size = handle.size_vec2();
+    let size = handle.resolution_vec2();
     ui.painter().image(
         handle.id(),
         Rect::from_center_size(rect.center(), size * (rect.width() / size.max_elem())),

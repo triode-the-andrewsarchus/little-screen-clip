@@ -43,7 +43,7 @@ impl Preview {
         let Some(texture) = &self.texture else {
             return false;
         };
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let target = Rect::from_center_size(rect.center(), size * (rect.width() / size.max_elem()));
         ui.painter().image(
             texture.id(),
@@ -79,7 +79,9 @@ impl MapPreviews {
             for (&index, slot) in data.indices.iter().zip(super::map::TILES.iter()) {
                 let ch = data.catalog[index].ch;
                 let side = (slot.size().min_elem() * scale * super::GLYPH_FRACTION).ceil() as u32;
-                let existing = cache.get(&ch).map_or(super::index::SIDE, |t| t.size()[0]);
+                let existing = cache
+                    .get(&ch)
+                    .map_or(super::index::SIDE, |t| t.resolution()[0]);
                 if side as usize > existing {
                     requests.push((index, ch, side));
                 }
@@ -225,12 +227,12 @@ fn inspector_renders_curves_and_monochrome_emoji_at_display_resolution() {
     };
     for ch in ['⬅', 'ᣮ', '中', 'é', '🥲', '🦄'] {
         let image = preview(ch, 186);
-        assert_eq!(image.size, [186, 186]);
-        assert!(image.pixels.iter().any(|p| p.a() == 255));
-        assert!(image.pixels.iter().any(|p| (1..255).contains(&p.a())));
+        assert_eq!(image.resolution(), [186, 186]);
+        assert!(image.pixels().iter().any(|p| p.a() == 255));
+        assert!(image.pixels().iter().any(|p| (1..255).contains(&p.a())));
     }
     let arrow = preview('⬅', 248);
-    assert_eq!(arrow.size, [248, 248]);
+    assert_eq!(arrow.resolution(), [248, 248]);
     assert_eq!(arrow[(40, 124)].a(), 255);
     assert_eq!(arrow[(40, 65)].a(), 0);
     assert_eq!(arrow[(200, 124)].a(), 255);

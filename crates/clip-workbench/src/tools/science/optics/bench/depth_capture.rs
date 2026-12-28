@@ -423,11 +423,7 @@ impl ResultView {
         let wrap = |label, pixels| {
             ctx.load_texture(
                 label,
-                ColorImage {
-                    size: [w as usize, h as usize],
-                    source_size: egui::vec2(w as f32, h as f32),
-                    pixels,
-                },
+                ColorImage::new([w as usize, h as usize], pixels),
                 TextureOptions::NEAREST,
             )
         };

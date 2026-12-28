@@ -356,7 +356,7 @@ impl Previews {
             } else if let Some(texture) = fallback.filter(|_| ui.visuals().dark_mode) {
                 // Fit the existing white stroke into its section while the hover job runs.
                 let left = Rect::from_min_size(rect.min, vec2(h * 3.0, h));
-                let native = texture.size_vec2();
+                let native = texture.resolution_vec2();
                 let scale = (left.width() / native.x).min(left.height() / native.y);
                 paint_brush_texture(
                     ui,
