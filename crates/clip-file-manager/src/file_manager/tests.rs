@@ -755,21 +755,27 @@ fn address_completion_renders_after_a_scrolled_path_and_leaves_other_edits_liter
     let long = "long-folder".repeat(15);
     std::fs::create_dir_all(temp.path().join(&long).join("child")).unwrap();
     let (mut manager, _jobs, ctx) = rendered(temp.path());
-    press(&mut manager, &ctx, Key::L, Modifiers::CTRL);
-    let draft = format!("{}/{long}/ch", display_path(temp.path()));
-    frame(&mut manager, &ctx, vec![Event::Text(draft.clone())]);
-    wait_for_address_hint(&mut manager, &ctx, "ild/");
-    for zoom in [1.0, 1.25, 1.5, 0.9, 1.0] {
-        ctx.set_zoom_factor(zoom);
-        // Allow the margin to respond to the rescaled suggestion.
-        frame(&mut manager, &ctx, vec![]);
-        let output = frame(&mut manager, &ctx, vec![]);
-        let (hint, clip) = address_hint(&output, "ild/").unwrap();
+    let check = |output: egui::FullOutput| {
+        let (hint, clip) = address_hint(&output, "ild/").expect("visible completion");
         let right = hint.pos.x + hint.galley.mesh_bounds.right();
         assert!(
             right <= clip.right(),
-            "hint ends at {right} in {clip:?} at {zoom}×"
+            "hint ends at {right} in {clip:?} at {}×",
+            ctx.zoom_factor()
         );
+    };
+    let draft = format!("{}/{long}/ch", display_path(temp.path()));
+    for text in [format!("{long}/ch"), draft.clone()] {
+        press(&mut manager, &ctx, Key::L, Modifiers::CTRL);
+        frame(&mut manager, &ctx, vec![Event::Text(text)]);
+        check(wait_for_address_hint(&mut manager, &ctx, "ild/"));
+        for zoom in [1.25, 1.5, 0.9, 1.0] {
+            ctx.set_zoom_factor(zoom);
+            // egui first rescales the previous viewport. The next frame
+            // restores the fixed test window and can start scrolling again.
+            check(frame(&mut manager, &ctx, vec![]));
+            check(frame(&mut manager, &ctx, vec![]));
+        }
     }
 
     press(&mut manager, &ctx, Key::ArrowLeft, Modifiers::NONE);
