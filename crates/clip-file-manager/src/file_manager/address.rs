@@ -350,8 +350,16 @@ impl FileManager {
             0
         };
         if completion.suffix_space != suffix_space {
+            // TextEdit has already scrolled the caret using the old margin.
+            // When the hint needs more room, lay it out before presenting.
+            if suffix_space > completion.suffix_space {
+                ui.ctx()
+                    .request_discard("Make room for the address suggestion");
+            }
             completion.suffix_space = suffix_space;
-            ui.ctx().request_repaint();
+            if !ui.ctx().will_discard() {
+                ui.ctx().request_repaint();
+            }
         }
     }
 
