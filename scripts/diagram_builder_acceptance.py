@@ -153,20 +153,20 @@ def components(session, source):
 def c4(session, source):
     session.click(585, 444)
     session.observe("link", ["Technology", "Reverse"])
-    replace_field(session, 941, 274, "Unix socket")
-    session.click(862, 309)
+    replace_field(session, 941, 310, "Unix socket")
+    session.click(862, 345)
     return source.replace(b'"IPC"', b'"Unix socket"')
 
 
 def architecture(session, source):
-    session.click(627, 342)
+    session.click(627, 369)
     session.observe("system", ["Contains", "File manager"])
-    session.click(205, 204)
+    session.click(205, 242)
     session.observe("palette", ["Container", "Component"])
-    session.click(155, 314)
+    session.click(155, 353)
     session.observe("target", ["File manager", "Element name"])
-    replace_field(session, 431, 204, "Export")
-    session.click(533, 203)
+    replace_field(session, 431, 242, "Export")
+    session.click(533, 242)
     return source.replace(b'        }\n        reader ->',
                           b'            item1 = container "Export"\n        }\n        reader ->')
 
