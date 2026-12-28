@@ -1,19 +1,13 @@
 //! Canonical Ditaa in a separate, bounded local Java companion.
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
-    let svg = super::java::svg(
+    let svg = super::companion::svg(
         "Ditaa",
         source,
         env!("LITTLE_CLIP_DITAA_HELPER_NAME"),
         env!("LITTLE_CLIP_DITAA_HELPER_PATH"),
-        &[],
+        super::companion::Launcher::Java(&[]),
     )?;
-    super::compose_svg(
-        [svg],
-        super::fonts::metric_fonts(),
-        "Cousine",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )
+    super::compose_grid(svg)
 }
 
 #[cfg(test)]

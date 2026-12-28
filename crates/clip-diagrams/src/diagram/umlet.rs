@@ -1,13 +1,13 @@
 //! Canonical, data-only UMLet rendering in the separate local companion.
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
-    let svg = super::java::svg(
+    let svg = super::companion::svg(
         "UMLet",
         source,
         env!("LITTLE_CLIP_UMLET_HELPER_NAME"),
         env!("LITTLE_CLIP_UMLET_HELPER_PATH"),
         // This one-shot Swing export spends more time optimizing Java
         // methods than it recovers before exiting. Use the first JIT tier.
-        &["-XX:TieredStopAtLevel=1"],
+        super::companion::Launcher::Java(&["-XX:TieredStopAtLevel=1"]),
     )?;
     super::compose_svg(
         [svg],

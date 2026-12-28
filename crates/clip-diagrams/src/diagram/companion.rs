@@ -1,13 +1,44 @@
-//! One fixed resource/lifecycle boundary for separate local Java renderers.
+//! Shared deployment, resource limits and diagnostics for local SVG companions.
 use little_clip_core::{CommandError, CommandRequest};
 use std::{path::PathBuf, time::Duration};
+
+// Each adapter selects a fixed argument list. The submitted drawing is
+// always stdin, never a command, path, JVM option or class name.
+pub(super) enum Launcher {
+    Native(&'static [&'static str]),
+    Java(&'static [&'static str]),
+}
+
+impl Launcher {
+    fn command(self, helper: PathBuf) -> CommandRequest {
+        match self {
+            Self::Native(args) => CommandRequest::new(helper).args(args),
+            Self::Java(vm_options) => CommandRequest::new("java")
+                .args(vm_options)
+                .args([
+                    "-Xms16m",
+                    "-Xmx128m",
+                    "-Xss512k",
+                    "-XX:+UseSerialGC",
+                    "-XX:ReservedCodeCacheSize=32m",
+                    "-XX:MaxMetaspaceSize=96m",
+                    "-XX:CompressedClassSpaceSize=32m",
+                    "-XX:ActiveProcessorCount=1",
+                    "-XX:-UsePerfData",
+                    "-Djava.awt.headless=true",
+                    "-jar",
+                ])
+                .arg(helper),
+        }
+    }
+}
 
 pub(super) fn svg(
     name: &str,
     source: &str,
     helper_name: &str,
     helper_path: &str,
-    vm_options: &'static [&'static str],
+    launcher: Launcher,
 ) -> Result<String, String> {
     if source.len() > super::MAX_SOURCE {
         return Err(format!("{name} source exceeds the 256 KiB preview budget"));
@@ -19,27 +50,11 @@ pub(super) fn svg(
         .unwrap_or_else(|| PathBuf::from(helper_path));
     if !helper.is_file() {
         return Err(format!(
-            "Bundled {name} companion is missing; distribute {helper_name} alongside the application"
+            "The {name} companion is missing. Install {helper_name} beside the application."
         ));
     }
-    // Source is only stdin data. It never supplies a JVM option, class name,
-    // path or script. Bound JVM reservations within the existing worker limit.
-    let output = CommandRequest::new("java")
-        .args(vm_options)
-        .args([
-            "-Xms16m",
-            "-Xmx128m",
-            "-Xss512k",
-            "-XX:+UseSerialGC",
-            "-XX:ReservedCodeCacheSize=32m",
-            "-XX:MaxMetaspaceSize=96m",
-            "-XX:CompressedClassSpaceSize=32m",
-            "-XX:ActiveProcessorCount=1",
-            "-XX:-UsePerfData",
-            "-Djava.awt.headless=true",
-            "-jar",
-        ])
-        .arg(helper)
+    let output = launcher
+        .command(helper)
         .stdin_bytes(source.as_bytes().to_vec())
         .resource_limit(rustix::process::Resource::As, super::MEMORY_LIMIT)
         .resource_limit(rustix::process::Resource::Cpu, 4)
@@ -53,7 +68,7 @@ pub(super) fn svg(
                 "The {name} preview took longer than {} seconds. Try a smaller diagram.",
                 timeout.as_secs()
             ),
-            CommandError::Spawn { .. } => format!(
+            CommandError::Spawn { ref program, .. } if program == "java" => format!(
                 "{name} requires a local Java 11+ runtime. Could not launch Java ({error})."
             ),
             _ => format!("{name} companion could not run ({error})."),
@@ -62,7 +77,7 @@ pub(super) fn svg(
         return Err(format!("{name} generated SVG exceeds the preview budget"));
     }
     if output.status.code().is_none() {
-        // When the CPU limit or another signal terminates the JVM, stderr
+        // When the CPU limit or another signal terminates a helper, stderr
         // may contain only unrelated startup notices from the class loader.
         return Err(format!(
             "The {name} preview stopped ({}). Try a smaller diagram.",
@@ -70,7 +85,15 @@ pub(super) fn svg(
         ));
     }
     if !output.status.success() {
-        let diagnostic = output.stderr_lossy().chars().take(2048).collect::<String>();
+        let stderr = output.stderr_lossy();
+        let diagnostic: String = stderr
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+            .unwrap_or(&stderr)
+            .chars()
+            .take(2048)
+            .collect();
         if diagnostic.trim().is_empty() {
             return Err(format!("{name} companion failed: {}", output.status));
         }

@@ -23,8 +23,8 @@ mod graphviz;
 pub use graphviz_pure_core::color::resolve_color as graphviz_color;
 /// The renderer's DOT tokens for bounded, layout-free source indexing.
 pub use graphviz_pure_parser::lexer as graphviz_source;
+mod companion;
 mod images;
-mod java;
 pub mod retained;
 mod umlet;
 use images::Policy as ImagePolicy;
@@ -328,6 +328,18 @@ fn svg_viewbox(root: roxmltree::Node<'_, '_>) -> Result<Option<resvg::usvg::NonZ
 enum ViewportPolicy {
     FitContent,
     Preserve,
+}
+
+/// Character and bit grids use the same fixed-pitch font for SVG metrics.
+/// Include the bounds of labels that extend past the grid.
+fn compose_grid(svg: String) -> Result<(String, Vec<String>), String> {
+    compose_svg(
+        [svg],
+        fonts::metric_fonts(),
+        "Cousine",
+        ImagePolicy::Block,
+        ViewportPolicy::FitContent,
+    )
 }
 
 /// Compose locally measured Arimo layouts under the same content bounds.
