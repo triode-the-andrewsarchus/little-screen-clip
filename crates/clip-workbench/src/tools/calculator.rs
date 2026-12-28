@@ -464,6 +464,7 @@ impl Calculator {
         };
         egui::Panel::bottom("calculator_latex_preview")
             .resizable(false)
+            .max_size(220.0)
             .frame(
                 egui::Frame::new()
                     .fill(hex_to_c32(&palette.colors.surface_recessed))
@@ -473,75 +474,80 @@ impl Calculator {
                     .outer_margin(egui::Margin::symmetric(0, 4)),
             )
             .show(ui, |ui| {
-                let cached = self.current_analysis();
-                let display_tex = cached.analysis.display_tex.clone();
-                let diags = cached.analysis.diagnostics.clone();
-                let compiled_source = cached.analysis.compiled.as_ref().map(|c| c.lowered.clone());
-                let numeric_val = cached.numeric_val;
-                let first_kind = diags.first().map(|d| d.kind);
+                ScrollArea::vertical()
+                    .id_salt("calculator_latex_preview_scroll")
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        let cached = self.current_analysis();
+                        let display_tex = cached.analysis.display_tex.clone();
+                        let diags = cached.analysis.diagnostics.clone();
+                        let compiled_source =
+                            cached.analysis.compiled.as_ref().map(|c| c.lowered.clone());
+                        let numeric_val = cached.numeric_val;
+                        let first_kind = diags.first().map(|d| d.kind);
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.weak(if input_mode == latex::InputMode::Auto {
-                        "LaTeX (auto)"
-                    } else {
-                        "LaTeX"
-                    });
-                    if let Some(kind) = first_kind {
-                        let (label, color) = match kind {
-                            latex::DiagnosticKind::Ambiguous => {
-                                ("⚠ Ambiguous LaTeX", ui.visuals().error_fg_color)
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(if input_mode == latex::InputMode::Auto {
+                                "LaTeX (auto)"
+                            } else {
+                                "LaTeX"
+                            });
+                            if let Some(kind) = first_kind {
+                                let (label, color) = match kind {
+                                    latex::DiagnosticKind::Ambiguous => {
+                                        ("⚠ Ambiguous LaTeX", ui.visuals().error_fg_color)
+                                    }
+                                    latex::DiagnosticKind::Incomplete => {
+                                        ("Incomplete LaTeX", ui.visuals().warn_fg_color)
+                                    }
+                                    latex::DiagnosticKind::Unsupported => {
+                                        ("⚠ Unsupported LaTeX", ui.visuals().error_fg_color)
+                                    }
+                                };
+                                ui.colored_label(color, RichText::new(label).strong());
+                            } else if let Some(lowered) = &compiled_source {
+                                let preview_str = if lowered.chars().count() > 72 {
+                                    format!("{}…", lowered.chars().take(72).collect::<String>())
+                                } else {
+                                    lowered.clone()
+                                };
+                                ui.weak(format!("→ {preview_str}"));
+                                if let Some(v) = numeric_val {
+                                    ui.label(
+                                        RichText::new(format!("≈ {}", format.render(v)))
+                                            .color(ui.visuals().hyperlink_color),
+                                    );
+                                }
                             }
-                            latex::DiagnosticKind::Incomplete => {
-                                ("Incomplete LaTeX", ui.visuals().warn_fg_color)
-                            }
-                            latex::DiagnosticKind::Unsupported => {
-                                ("⚠ Unsupported LaTeX", ui.visuals().error_fg_color)
-                            }
-                        };
-                        ui.colored_label(color, RichText::new(label).strong());
-                    } else if let Some(lowered) = &compiled_source {
-                        let preview_str = if lowered.chars().count() > 72 {
-                            format!("{}…", lowered.chars().take(72).collect::<String>())
-                        } else {
-                            lowered.clone()
-                        };
-                        ui.weak(format!("→ {preview_str}"));
-                        if let Some(v) = numeric_val {
-                            ui.label(
-                                RichText::new(format!("≈ {}", format.render(v)))
-                                    .color(ui.visuals().hyperlink_color),
-                            );
-                        }
-                    }
-                });
+                        });
 
-                let eq_state = ui
-                    .vertical(|ui| {
-                        ui.set_min_height(32.0);
-                        self.prompt_preview.show_live_equation(ui, &display_tex)
-                    })
-                    .inner;
-                if matches!(
-                    eq_state,
-                    LiveEquationState::Error | LiveEquationState::Stale { error: true }
-                ) && diags.is_empty()
-                {
-                    ui.weak("Incomplete LaTeX…");
-                }
-                for diag in diags.iter().take(2) {
-                    let color = match diag.kind {
-                        latex::DiagnosticKind::Incomplete => ui.visuals().warn_fg_color,
-                        latex::DiagnosticKind::Ambiguous | latex::DiagnosticKind::Unsupported => {
-                            ui.visuals().error_fg_color
+                        let eq_state = ui
+                            .vertical(|ui| {
+                                ui.set_min_height(32.0);
+                                self.prompt_preview.show_live_equation(ui, &display_tex)
+                            })
+                            .inner;
+                        if matches!(
+                            eq_state,
+                            LiveEquationState::Error | LiveEquationState::Stale { error: true }
+                        ) && diags.is_empty()
+                        {
+                            ui.weak("Incomplete LaTeX…");
                         }
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(color, &diag.message);
-                        if let Some(hint) = &diag.hint {
-                            ui.weak(format!("· {hint}"));
+                        for diag in diags.iter().take(2) {
+                            let color = match diag.kind {
+                                latex::DiagnosticKind::Incomplete => ui.visuals().warn_fg_color,
+                                latex::DiagnosticKind::Ambiguous
+                                | latex::DiagnosticKind::Unsupported => ui.visuals().error_fg_color,
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(color, &diag.message);
+                                if let Some(hint) = &diag.hint {
+                                    ui.weak(format!("· {hint}"));
+                                }
+                            });
                         }
                     });
-                }
             });
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {

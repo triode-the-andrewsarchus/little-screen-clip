@@ -1612,9 +1612,17 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn parse_bare_function_arg(&mut self, fn_name: &str, fn_start: usize) -> Option<Expr> {
         // Parse tight bare argument: optional sign, optional numeric factor + single factor (like 2x or \frac{\pi}{2} or \theta^2)
         let mut neg = false;
-        if self.peek().is_some_and(|t| t.kind == TokenKind::Minus) {
-            self.next();
-            neg = true;
+        while let Some(tok) = self.peek() {
+            match &tok.kind {
+                TokenKind::Plus => {
+                    self.next();
+                }
+                TokenKind::Minus => {
+                    self.next();
+                    neg = !neg;
+                }
+                _ => break,
+            }
         }
         let mut arg = if self
             .peek()

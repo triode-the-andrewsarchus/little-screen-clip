@@ -352,15 +352,27 @@ impl Preview {
         else {
             return false;
         };
+        let max_h_scale = 120.0 / layout.height_em;
+        let available_width = ui.available_width();
         let scale = 24.0_f32
-            .min(ui.available_width() / layout.width_em)
-            .min(120.0 / layout.height_em);
-        if scale < 12.0 {
+            .min(available_width / layout.width_em)
+            .min(max_h_scale)
+            .max(14.0_f32.min(max_h_scale));
+        if !scale.is_finite() || scale <= 0.0 {
             return false;
         }
         let size = egui::vec2(layout.width_em, layout.height_em) * scale;
-        let (id, rect) = ui.allocate_space(size);
-        self.paint_math(ui, rect, source, id);
+        if size.x > available_width {
+            egui::ScrollArea::horizontal()
+                .id_salt(("tape_equation_scroll", source))
+                .show(ui, |ui| {
+                    let (id, rect) = ui.allocate_space(size);
+                    self.paint_math(ui, rect, source, id);
+                });
+        } else {
+            let (id, rect) = ui.allocate_space(size);
+            self.paint_math(ui, rect, source, id);
+        }
         true
     }
 

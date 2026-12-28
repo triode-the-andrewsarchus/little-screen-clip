@@ -614,10 +614,30 @@ fn degrees(text: &str) -> String {
     for c in text.chars() {
         if c == '°' {
             let end = result.trim_end().len();
-            let start = result[..end]
-                .rfind(|c: char| !c.is_ascii_digit() && c != '.')
-                .map_or(0, |i| i + result[i..].chars().next().unwrap().len_utf8());
+            let start = if result[..end].ends_with(')') {
+                let mut depth = 0usize;
+                let mut open_idx = end;
+                for (i, ch) in result[..end].char_indices().rev() {
+                    match ch {
+                        ')' => depth += 1,
+                        '(' => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                open_idx = i;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                open_idx
+            } else {
+                result[..end]
+                    .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '_')
+                    .map_or(0, |i| i + result[i..].chars().next().unwrap().len_utf8())
+            };
             if start < end {
+                result.truncate(end);
                 result.insert(start, '(');
                 result.push_str("*pi/180)");
                 continue;
@@ -632,7 +652,11 @@ fn degrees(text: &str) -> String {
 fn degree_and_ans() {
     let mut scope = Scope::default();
     scope.refs.insert(1, "2+3".into());
-    for (s, v) in [("ans*2", 10.), ("sin(30°)", 0.5)] {
+    for (s, v) in [
+        ("ans*2", 10.),
+        ("sin(30°)", 0.5),
+        ("sin((30+15)°)", std::f64::consts::FRAC_1_SQRT_2),
+    ] {
         assert!((scope.preview(s).unwrap() - v).abs() < 1e-10);
         let expr = scope.compile(s).unwrap().expr;
         assert!(
@@ -640,6 +664,8 @@ fn degree_and_ans() {
             "{expr:?}"
         );
     }
+    let sym = scope.compile("sin(x°)").unwrap().expr;
+    assert!((super::check::value(&sym, "x", 30.).unwrap() - 0.5).abs() < 1e-10);
 }
 
 /// Keep in sync with `clip_calc_engines::is_variable` and `sage_worker.py::is_variable`.

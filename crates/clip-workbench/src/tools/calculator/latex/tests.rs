@@ -572,3 +572,9 @@ fn slice_frac_and_choose_diagnose_trailing_tokens() {
         assert_diag(bad, DiagnosticKind::Incomplete);
     }
 }
+
+#[test]
+fn bare_function_arg_accepts_unary_plus() {
+    assert_eq!(compile_ok(r"\sin +x").source(), "sin(x)");
+    assert_eq!(compile_ok(r"\cos +-x").source(), "cos((-x))");
+}
