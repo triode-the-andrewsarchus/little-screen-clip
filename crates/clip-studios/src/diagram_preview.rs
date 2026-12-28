@@ -69,6 +69,11 @@ impl Artwork {
             Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
             Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
             Format::Graphviz => Some(Geometry::with_traces(tree, "graph-0-", "graph-0-edge")),
+            Format::Actdiag | Format::Blockdiag => Some(Geometry::with_traces(
+                tree,
+                "graph-0-bd-",
+                "graph-0-bd-edge-",
+            )),
             Format::Mermaid => Some(Geometry::collect(
                 tree,
                 "graph-0-clip-mermaid-",

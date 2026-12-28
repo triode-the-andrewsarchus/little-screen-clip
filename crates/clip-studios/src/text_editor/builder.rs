@@ -70,10 +70,10 @@ enum Design {
     Layout(layout::Book),
     Pikchr(Box<pikchr::Figure>),
     Ports(ports::Ports),
-    Schema(schema::Schema),
+    Schema(Box<schema::Schema>),
     Grid(ascii::Grid),
-    Chart(chart::Chart),
-    Graph(graph::Graph),
+    Chart(Box<chart::Chart>),
+    Graph(Box<graph::Graph>),
 }
 
 fn mermaid_header(s: &str) -> Option<(&str, Range<usize>)> {
@@ -125,14 +125,20 @@ impl Design {
         use Format::*;
         match format {
             _ if schema::language(format, source).is_some() => {
-                schema::Schema::parse(format, source).map(Self::Schema)
+                schema::Schema::parse(format, source)
+                    .map(Box::new)
+                    .map(Self::Schema)
             }
             Symbolator => ports::Ports::parse(source).map(Self::Ports),
             Pikchr => pikchr::Figure::parse(source).map(Self::Pikchr),
             Umlet | Drawio | Bpmn => layout::Book::parse(format, source).map(Self::Layout),
             Goat | Ditaa | Svgbob => ascii::Grid::parse(format, source).map(Self::Grid),
-            Vega | VegaLite => chart::Chart::parse(format, source).map(Self::Chart),
-            _ => graph::Graph::parse(format, source).map(Self::Graph),
+            Vega | VegaLite => chart::Chart::parse(format, source)
+                .map(Box::new)
+                .map(Self::Chart),
+            _ => graph::Graph::parse(format, source)
+                .map(Box::new)
+                .map(Self::Graph),
         }
     }
 }
@@ -439,7 +445,12 @@ impl Builder {
             && (matches!(format, Format::Pikchr | Format::Symbolator)
                 || matches!(
                     format,
-                    Format::Lini | Format::Tikz | Format::Graphviz | Format::D2
+                    Format::Lini
+                        | Format::Tikz
+                        | Format::Graphviz
+                        | Format::D2
+                        | Format::Blockdiag
+                        | Format::Actdiag
                 ) && !self.view.schematic
                     && !self.view.matrix)
     }
