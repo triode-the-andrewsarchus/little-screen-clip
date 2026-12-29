@@ -34,9 +34,14 @@ Local HTML opens in reader view. In Files or a focused Canvas attachment, choose
 
 ### Interacting with an attachment
 
-- In a PDF, use **Previous**, **Next** or the page number. Zooming requests a sharper page. A saved page reference such as `#page=3` selects the initial page.
+- In a PDF, handwritten notebook or paginated Office document, use **Previous**, **Next** or the page number. Zooming requests a sharper page. A saved page reference such as `#page=3` selects the initial page.
 - Drag and zoom to explore a map, mesh, Gaussian scene, SVG or rendered vector diagram. Use a spreadsheet’s tabs to change sheets.
 - While a track plays, click or drag across its waveform to seek. Toggle **Spectrogram** when available. A playlist can play one local audio file at a time from its own folder or a subfolder.
+- A MIDI attachment opens a playable piano roll. Press **Space** to play or pause. In Aseprite files, use **Animation** to loop a saved tag. The preview uses the first 64 frames and up to 32 tags.
+- For ABC, MusicXML or LilyPond files up to 4 MiB, choose **Engrave full score**. This requires LilyPond and bubblewrap. You can switch between pages and the quick excerpt. Converters may simplify parts of a score. The isolated process cannot read neighboring files, including local LilyPond includes.
+- A Base opens with **Views** and **Source**. Its queries use the local folder and up to three levels of subfolders. Merely displaying the tile does not scan notes.
+- Zoom into a circuit board or VCV rack, step through embroidery stitches, or select a brush preset and adjust its preview color. Use **Overlap** to see two strokes together.
+- A signal analysis session restores its timeline and equations. Recordings must be unchanged and referenced by relative paths inside the board. Open the session directly in Files to relink recordings or save changes.
 - A Markdown reference can open at a heading or a block ID, such as `#Landing` or `#^pier`. A nested board opens inside the same vault. You can open up to four levels including the original board. A link back to an open board stops at the overview.
 
 ### What appears on a tile
@@ -46,7 +51,7 @@ Local HTML opens in reader view. In Files or a focused Canvas attachment, choose
 - **Images and artwork** show the composite of a layered file, the embedded preview of a RAW photo or the saved thumbnail of a Blender project. Character cards show their portrait and profile. Material libraries show sample spheres and available texture maps.
 - **Documents** show the first page of a PDF, Office file or handwritten notebook, the first spreadsheet sheet, or a book cover or comic page strip. Markdown excerpts can include local images, tables and formatted code. Diagram files fall back to highlighted source if rendering fails. Jupyter tiles show cells and saved output without starting a kernel.
 - **Maps and design files** show geographic features, orbits, Minecraft terrain, a mesh or Gaussian splat view, circuit and board artwork, toolpaths, embroidery stitches, optical data or brush samples.
-- **Audio projects** show MIDI notes, multisample key and velocity ranges or a VCV Rack patch. Measurement tiles show waveforms, logic, power, RF traces, packet and CAN activity, radio channels, pulse signals, tags, flowgraphs and I/Q spectrograms. Analysis sessions summarize their recordings and equations.
+- **Audio projects** show MIDI notes, multisample key and velocity ranges or a VCV Rack patch. Measurement tiles show waveforms, logic, power, RF traces, packet and CAN activity, radio channels, pulse signals, tags, flowgraphs and I/Q spectrograms. Analysis tiles show recording intervals, channel counts, the saved time span and the number of equations. Focus a tile to load its traces.
 - **Other files** include email, calendars, subtitles, database schemas, cartridges, license matches, archive contents and binary sections. A nested canvas shows a one-level overview and leaves its own attachments unloaded, so boards can refer to each other safely.
 
 Zoom in to see filenames above larger images. Pause briefly for sharper detail. When memory allows, Files keeps recently viewed images ready for a return visit. Toggle **Inspector** to give the board more room.

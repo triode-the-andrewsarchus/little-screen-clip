@@ -57,6 +57,9 @@ Install `bubblewrap`, `mesa`, `libglvnd` and `librsvg` on Arch, or
 `python3-venv`, `bubblewrap`, `libegl-dev`, `libegl-mesa0`, `libgl1-mesa-dri`
 and `librsvg2-bin` on Ubuntu. Screen examples require permission to run
 `bwrap` with user namespaces. Office previews also need LibreOffice.
+For **Engrave full score**, install `lilypond` and `bubblewrap`. ABC and
+MusicXML use LilyPond’s `abc2ly` and `musicxml2ly` converters. The staff
+excerpt works without those packages.
 Match the `wasm-bindgen-cli` version to `wasm-bindgen` in `Cargo.lock`.
 
 ```sh

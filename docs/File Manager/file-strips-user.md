@@ -19,7 +19,7 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | --- | --- | --- |
 | [Subtitle cues](strip:subtitles) | .srt .vtt .ass .ssa | SubRip, WebVTT and SubStation Alpha cue coverage and overlaps. Hover over a bar to read its caption. Taller bars show simultaneous captions. |
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
-| [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Opening staff excerpt. Complex engraving and multiple voices may be simplified. |
+| [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Quick staff excerpt. Open the file and choose **Engrave full score** for paginated notation. |
 | [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf | Ordered track names. Open the list and select a relative local audio file to play it. |
 | [MIDI](strip:midi) | .mid .midi | Piano roll with time and pitch. Select a passage to audition it. |
 | [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
@@ -51,12 +51,12 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
 | [Layered images](strip:layers) | .psd .kra .xcf | Saved composite or rendered canvas. XCF uses a separate GIMP renderer. |
 | [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari | Embedded preview when present. SPICE waveforms also use .raw. |
-| [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Individual brush tips or sets. Gerber artwork can also use .gbr. |
-| [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. The header includes frame tags. |
+| [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Open a library to try up to 256 presets with different colors or overlapping strokes. Gerber artwork can also use .gbr. |
+| [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. Open the animation to loop an available tag. |
 | [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |
 | [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
-| [ComfyUI workflow](strip:workflow) | .json | Connections follow the saved node layout when available. Files never runs the workflow. |
-| [Image with workflow](strip:workflow-png) | .png | The graph sits beside the generated image. |
+| [ComfyUI workflow](strip:workflow) | .json | Pan and zoom the saved graph. **Original file** returns to the JSON. Files never runs the workflow. |
+| [Image with workflow](strip:workflow-png) | .png | Open the graph and choose **Original file** to see the image. |
 | [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 | Letter samples from the font or collection. |
 | [Embroidery](strip:embroidery) | .pec .pes .phb .phc .jef .ptn .jef+ .jpx .exp .stx .sew .hus .vip .dst .tap .exy .dsb .dsz .fxy .10o .inb .ksm .u01 .zxy .stc .vp3 .xxx .tbf .shv .emd .mit .pcs .pcq .pmv .spx .zhs | Thread colors and sewn paths. |
 
@@ -83,7 +83,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Books and comics](strip:books) | .epub .cbz | Book or comic preview, with navigation into the publication. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
-| [Web shortcuts](strip:shortcut) | .url .webloc | Check the address before opening a site. |
+| [Web shortcuts](strip:shortcut) | .url .webloc | Check the address, then choose **Load web page** to browse inside Files or follow the link in your browser. |
 | [Local HTML](strip:offline-html) | .html .htm .xhtml | The strip shows headings and text. Open the file for an optional offline layout with inline styles. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
@@ -128,7 +128,7 @@ Check the units in the header and on each plot first. Moving right can mean a la
 - **Traffic counts** Packet and CAN bars group traffic into time intervals. Taller bars mean more packets or frames in that interval. On a CAN strip, a warning color marks an interval with errors. Hover for counts and a sample frame when available.
 - **Radio and tag data** An I/Q waterfall puts time across the row and frequency up the side. A radio channel list uses RX and TX for receive and transmit frequencies. For a tag, compare the bytes present with the reported capacity.
 
-An analysis session can show just the recording and equation counts. Open it in desktop Files for the traces. For circuit files, see [EDA file inspection and previews](../eda_previews-user.md).
+An analysis session can show just the recording and equation counts. Open it in Files or double-click its Canvas tile for the traces. For circuit files, see [EDA file inspection and previews](../eda_previews-user.md).
 
 | Format | File names | Preview |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [KiCad](strip:kicad) | .kicad_pcb .kicad_sch .kicad_pro .kicad_mod .kicad_sym | Board, schematic, project, footprint or symbol library. |
 | [SPICE and LTspice](strip:spice) | .cir .sp .spice .asc .raw .plt | Netlist, schematic, waveform or plot settings. Files checks shared suffixes before choosing this preview. |
 | [Oscilloscope](strip:scope) | .wfm .csv .bin .trc | Signal traces. Shared names require matching measurement headers. |
-| [Analysis session](strip:analysis) | .clip-analysis | The header shows recording and equation counts. Open the session in Files to see the signal traces. |
+| [Analysis session](strip:analysis) | .clip-analysis | The header shows recording and equation counts. Focus the session to see the signal traces. |
 | [Power recording](strip:power) | .jls | Recorded measurement channels. |
 | [Touchstone](strip:touchstone) | .s1p … .s128p .ts | Network parameter sweeps for 1–128 ports. A .ts file must contain Touchstone data. |
 | [Logic analyzer](strip:logic) | .sr .sal .vcd .dsl .bin | Digital channel transitions, including identified DSView and binary captures. |
