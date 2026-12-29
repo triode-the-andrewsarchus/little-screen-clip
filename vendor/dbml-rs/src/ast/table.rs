@@ -17,12 +17,20 @@ pub struct TableBlock {
   pub note: Option<NoteBlock>,
   /// The indexes block.
   pub indexes: Option<IndexesBlock>,
+  /// Authored table checks. Expressions are retained as literal text.
+  pub checks: Vec<CheckConstraint>,
   /// Authored partial injections, in body order relative to local columns.
   pub partials: Vec<PartialInjection>,
   /// Inline record declarations (one at most after validation).
   pub records: Vec<RecordsBlock>,
   /// The settings for the table.
   pub settings: Option<TableSettings>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckConstraint {
+  pub expression: Literal,
+  pub attributes: Vec<Attribute>,
 }
 
 /// Represents settings of the table.
@@ -54,6 +62,8 @@ pub struct ColumnType {
   pub span_range: SpanRange,
   /// The raw type including type name, args, and arrays.
   pub raw: String,
+  /// Schema qualifier for a named type or enum, when authored.
+  pub schema: Option<Ident>,
   /// The parsed data type.
   pub type_name: ColumnTypeName,
   /// Type arguments.
@@ -115,6 +125,19 @@ pub enum ColumnTypeName {
   Xml,
 }
 
+impl ColumnTypeName {
+  /// PostgreSQL serial columns use an integer plus a sequence default.
+  /// The referencing column does not have to generate its own values.
+  pub(crate) fn storage_type(&self) -> &Self {
+    match self {
+      Self::SmallSerial => &Self::SmallInt,
+      Self::Serial => &Self::Integer,
+      Self::BigSerial => &Self::BigInt,
+      other => other,
+    }
+  }
+}
+
 impl FromStr for ColumnTypeName {
   type Err = ();
 
@@ -151,10 +174,10 @@ impl FromStr for ColumnTypeName {
       "bool" | "boolean" => Self::Bool,
       "bytea" => Self::ByteArray,
       "date" => Self::Date,
-      "text" => Self::Text,
+      "text" | "string" => Self::Text,
       "time" | "time without time zone" => Self::Time,
       "timetz" | "time with time zone" => Self::Timetz,
-      "timestamp" | "timestamp without time zone" => Self::Timestamp,
+      "datetime" | "timestamp" | "timestamp without time zone" => Self::Timestamp,
       "timestamptz" | "timestamp with time zone" => Self::Timestamptz,
       "uuid" => Self::Uuid,
       "json" => Self::Json,

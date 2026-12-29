@@ -6,20 +6,10 @@ pub(super) fn svg(
     display: bool,
     foreground: [u8; 3],
 ) -> Result<(String, MathLayout), String> {
-    static FALLBACKS: std::sync::LazyLock<Vec<mathra::font::FallbackFont>> =
-        std::sync::LazyLock::new(|| {
-            [
-                little_clip_core::font_assets::CJK_FONT_BYTES,
-                little_clip_core::font_assets::EMOJI_FONT_BYTES,
-            ]
-            .into_iter()
-            .filter_map(|bytes| mathra::font::FallbackFont::load(bytes.to_vec()).ok())
-            .collect()
-        });
     let options = mathra::Options {
         display,
         strict: true,
-        fallback_fonts: FALLBACKS.clone(),
+        fallback_fonts: super::fonts::MATH_FALLBACKS.clone(),
         ..Default::default()
     };
     let output = mathra::convert(source, &options).map_err(|error| error.to_string())?;

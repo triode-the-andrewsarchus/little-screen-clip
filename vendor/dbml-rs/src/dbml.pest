@@ -26,13 +26,13 @@ attribute = { spaced_var ~ (":" ~ (value | spaced_var | double_quoted_string))? 
 block_settings = { "[" ~ (attribute ~ ("," ~ attribute)*)? ~ "]" }
 
 // values
-string_value = { triple_quoted_string | single_quoted_string }
-integer = @{ ASCII_DIGIT+ }
-decimal = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* }
+string_value = { triple_quoted_string | single_quoted_string | double_quoted_string }
+integer = @{ ("+" | "-")? ~ ASCII_DIGIT+ }
+decimal = @{ ("+" | "-")? ~ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* }
 number_value = { decimal | integer }
 boolean_value = @{ "true" | "false" | "null" }
 hex_value = @{ "#" ~ (ASCII_HEX_DIGIT{3}){1,2} }
-value = { string_value | backquoted_quoted_string | boolean_value | number_value | hex_value }
+value = { record_enum | string_value | backquoted_quoted_string | boolean_value | number_value | hex_value }
 
 // top-level ident
 decl_ident = { ident ~ ("." ~ ident)? }
@@ -51,13 +51,15 @@ ref_decl = { ref_block | ref_short }
 // note block
 note_inline = { "note" ~ ":" ~ string_value }
 note_short = { ^"Note" ~ ":" ~ string_value }
-note_block = { ^"Note" ~ "{" ~ string_value ~ "}" }
+note_block = { ^"Note" ~ ident? ~ "{" ~ string_value ~ "}" }
 note_decl = { note_short | note_block }
 
 // indexes block
 indexes_settings = { "[" ~ (attribute ~ ("," ~ attribute)*)? ~ "]" }
 indexes_ident = { ident | backquoted_quoted_string }
-indexes_multi = { "(" ~ (indexes_ident ~ ("," ~ indexes_ident)*)? ~ ")" ~ indexes_settings? }
+index_direction = @{ ^"asc" | ^"desc" }
+indexes_member = { indexes_ident ~ ("[" ~ index_direction ~ "]")? }
+indexes_multi = { "(" ~ (indexes_member ~ ("," ~ indexes_member)*)? ~ ")" ~ indexes_settings? }
 indexes_single = { indexes_ident ~ indexes_settings? }
 indexes_block = { "{" ~ (indexes_single | indexes_multi)* ~ "}" }
 indexes_decl = { ^"Indexes" ~ indexes_block }
@@ -71,13 +73,15 @@ enum_decl = { ^"Enum " ~ decl_ident ~ enum_block }
 // table block
 col_attribute = { ref_inline | attribute }
 col_settings = { "[" ~ (col_attribute ~ ("," ~ col_attribute)*)? ~ "]" }
-col_type_arg = { "(" ~ (value ~ ("," ~ value)*)? ~ ")" }
+col_type_arg = !{ "(" ~ (value ~ ("," ~ value)*)? ~ ")" }
 col_type_array = { "[" ~ integer? ~ "]" }
 col_type_unquoted = ${ var ~ col_type_arg? ~ col_type_array* }
-col_type_quoted = ${ "\"" ~ spaced_var ~ col_type_arg? ~ col_type_array* ~ "\"" ~ col_type_array* }
+col_type_quoted = ${ "\"" ~ spaced_var ~ ("\"" ~ col_type_arg? | col_type_arg? ~ col_type_array* ~ "\"") ~ col_type_array* }
 col_type = ${ (ident ~ ".")? ~ (col_type_quoted | col_type_unquoted ) }
 table_col = { ident ~ col_type ~ col_settings? }
-table_block = { "{" ~ (partial_injection | records_inline | table_col | note_decl | indexes_decl)* ~ "}" }
+check_constraint = { backquoted_quoted_string ~ block_settings? }
+checks_decl = { ^"Checks" ~ "{" ~ check_constraint+ ~ "}" }
+table_block = { "{" ~ (partial_injection | records_inline | checks_decl | table_col | note_decl | indexes_decl)* ~ "}" }
 table_alias = { ^"as " ~ ident }
 table_decl = { ^"Table " ~ decl_ident ~ table_alias? ~ block_settings?  ~ table_block }
 

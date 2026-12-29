@@ -282,9 +282,7 @@ fn safe_component(value: &str, fallback: &str) -> String {
 }
 
 pub(crate) fn dirs_or_fallback_cache() -> PathBuf {
-    crate::config::absolute_env_dir("XDG_CACHE_HOME")
-        .or_else(|| crate::config::absolute_env_dir("HOME").map(|home| home.join(".cache")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
+    crate::config::user_cache_dir().unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 #[cfg(test)]

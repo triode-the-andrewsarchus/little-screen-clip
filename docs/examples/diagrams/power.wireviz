@@ -1,0 +1,17 @@
+# Fictional computer peripheral loom. No device pinout is implied.
+connectors:
+  PSU: {pins: ["01", "02", "03", "04"], pinlabels: [Rail A, Common, Common, Rail B]}
+  LOAD: {pincount: 4, pinlabels: [Rail B, Common, Common, Rail A]}
+cables:
+  PWR:
+    category: bundle
+    colors: [YE, BK, BK, RD]
+    wirelabels: [Feed A, Ground A, Ground B, Feed B]
+    length: 340
+    length_unit: mm
+    gauge: 20
+    gauge_unit: AWG
+connections:
+  - - PSU: ["01", "02", "03", "04"]
+    - PWR: [1-4]
+    - LOAD: [4-1]

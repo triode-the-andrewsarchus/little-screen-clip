@@ -600,13 +600,15 @@ fn lifeline_commands() -> Vec<Cmd> {
             IRegex::start(),
             IRegex::named("HIDE", "(hide|show)"),
             IRegex::space_one_or_more(),
-            IRegex::leaf("@?unlinked"),
+            IRegex::named("PORTION", "(@?unlinked|stereotypes?)"),
             IRegex::end(),
         ]),
         |d, _, arg| {
-            d.hide_unlinked_data = arg
-                .get("HIDE", 0)
-                .is_some_and(|h| h.eq_ignore_ascii_case("hide"));
+            let hide = arg.get("HIDE", 0).is_some_and(|h| h.eq_ignore_ascii_case("hide"));
+            match arg.get("PORTION", 0).and_then(|s| s.chars().next()) {
+                Some('s' | 'S') => d.hide_or_show(&[EntityPortion::Stereotype], !hide),
+                _ => d.hide_unlinked_data = hide,
+            }
             CommandExecutionResult::ok()
         },
     ));

@@ -589,9 +589,7 @@ fn rankdir<D: HasBase + 'static>() -> Cmd<D> {
     }))
 }
 
-/// `sprite $name [WxH/depth] { ... }` and `sprite $name [WxH/depth] DATA`
-/// (`CommandFactorySprite`). The data is validated and dropped: the port does not draw sprites yet,
-/// and a diagram that only defines them (C4-PlantUML does) renders unchanged.
+/// Inline, block, and bundled resource sprite declarations.
 fn sprite_commands<D: HasBase + 'static>() -> Vec<Cmd<D>> {
     let head = |parts: &mut Vec<IRegex>| {
         parts.push(IRegex::leaf("sprite"));
@@ -649,6 +647,25 @@ fn sprite_commands<D: HasBase + 'static>() -> Vec<Cmd<D>> {
                     // ignore the definition instead of failing the diagram.
                     None => CommandExecutionResult::ok(),
                 }
+            },
+        )),
+        Box::new(SingleLineCommand::new(
+            IRegex::concat(vec![
+                IRegex::start(),
+                IRegex::leaf(r"sprite[%s]+\$?"),
+                IRegex::named("NAME", "([-.%pLN_]+)"),
+                IRegex::leaf("[%s]+jar:archimate/"),
+                IRegex::named("ICON", "([-a-zA-Z0-9_]+)"),
+                IRegex::end(),
+            ]),
+            |d: &mut D, _, arg, _| {
+                let name = arg.get("NAME", 0).unwrap_or("");
+                let icon = arg.get("ICON", 0).unwrap_or("");
+                let Some(sprite) = crate::klimt::sprite::Sprite::archimate(name, icon) else {
+                    return CommandExecutionResult::error("Unknown ArchiMate icon");
+                };
+                d.base_mut().skin_param.add_sprite(std::rc::Rc::new(sprite));
+                CommandExecutionResult::ok()
             },
         )),
         Box::new(SingleLineCommand::new(
@@ -784,10 +801,25 @@ fn style_commands<D: HasBase + 'static>() -> Vec<Cmd<D>> {
         IRegex::leaf(r"\<style\>"),
         IRegex::end(),
     ]);
+    let selector = IRegex::concat(vec![
+        IRegex::start(),
+        IRegex::leaf(r"style[%s]+[-.\w]+[%s]*\{"),
+        IRegex::end(),
+    ]);
     vec![
         Box::new(SingleLineCommand::new(single, |d: &mut D, _, arg, _| {
             apply_style_text(d.base_mut(), arg.get("STYLE", 0).unwrap_or(""))
         })),
+        Box::new(super::MultiLineCommand::new(
+            selector,
+            crate::text::MultilinesStrategy::RemoveStartingQuote,
+            super::Trim::Both,
+            r"^[%s]*\}[%s]*$",
+            |d: &mut D, lines: &BlocLines, _| {
+                let text = lines.as_strings().join("\n");
+                apply_style_text(d.base_mut(), text.trim_start()["style".len()..].trim_start())
+            },
+        )),
         Box::new(super::MultiLineCommand::new(
             multi_start,
             crate::text::MultilinesStrategy::RemoveStartingQuote,

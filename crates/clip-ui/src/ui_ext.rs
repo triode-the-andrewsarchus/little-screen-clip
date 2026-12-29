@@ -7,6 +7,52 @@ use egui::{
 };
 use little_clip_core::palette::{AppPalette, contrast_ratio};
 
+/// Focus a just-shown text editor and select the requested character prefix.
+/// Pass the character count of a label to start a full replacement.
+pub fn focus_text(ctx: &egui::Context, output: &mut egui::text_edit::TextEditOutput, chars: usize) {
+    output.response.request_focus();
+    output
+        .state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(chars),
+        )));
+    output.state.clone().store(ctx, output.response.id);
+}
+
+/// The release that ends an in-progress drag, in global coordinates. A move
+/// or even a whole new click may follow the drop in the same input batch.
+pub fn primary_release(input: &egui::InputState) -> Option<Pos2> {
+    if !input.pointer.primary_released() {
+        return None;
+    }
+    input.events.iter().find_map(|event| match event {
+        egui::Event::PointerButton {
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            pos,
+            ..
+        } => Some(*pos),
+        _ => None,
+    })
+}
+
+/// An active drag ends on release even if another press is already queued.
+pub fn drag_held(input: &egui::InputState) -> bool {
+    input.pointer.primary_down() && !input.pointer.primary_released()
+}
+
+/// During a drag follow the pointer. Commit at the release, including when
+/// a palette outside the drop target owns the original drag response.
+pub fn drag_position(ui: &Ui, response: &Response) -> Option<Pos2> {
+    if let Some(point) = ui.input(primary_release) {
+        let transform = ui.ctx().layer_transform_from_global(response.layer_id);
+        return Some(transform.map_or(point, |t| t * point));
+    }
+    response.interact_pointer_pos()
+}
+
 /// Returns whether any popup or context menu is currently open or opening.
 pub fn popup_open(ctx: &egui::Context) -> bool {
     ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())
@@ -703,10 +749,36 @@ fn composited_rgb(fill: Color32, surface: Color32) -> (u8, u8, u8) {
     (result.r(), result.g(), result.b())
 }
 
+// Resolve label and icon colors at layout time. add_enabled can replace
+// the accent surface with a neutral one after construction.
+struct ButtonContent<'a> {
+    image: Option<egui::Image<'a>>,
+    text: Option<RichText>,
+}
+impl<'a> ButtonContent<'a> {
+    fn label(icon: Option<Icon>, text: RichText) -> Self {
+        Self {
+            image: icon.map(|i| i.image(CONTROL_ICON_SIZE)),
+            text: Some(text),
+        }
+    }
+    fn button(self, fg: Color32) -> egui::Button<'a> {
+        let text = self.text.map(|t| t.color(fg));
+        match (self.image, text) {
+            (Some(image), Some(text)) => egui::Button::image_and_text(image.tint(fg), text),
+            (Some(image), None) => egui::Button::image(image.tint(fg)),
+            (None, text) => egui::Button::new(text.unwrap_or_default()),
+        }
+    }
+}
+
 /// A native egui button with a shared clean flat surface. Native layout, input,
 /// accessibility, and disabled-state fading stay with egui.
 pub struct StyledButton<'a> {
-    button: egui::Button<'a>,
+    content: ButtonContent<'a>,
+    foreground: Color32,
+    size: Vec2,
+    small: bool,
     fill: Color32,
     hover_fill: Color32,
     shade: Color32,
@@ -755,7 +827,7 @@ fn tint_preserving_contrast(
 
 impl<'a> StyledButton<'a> {
     fn new(
-        button: egui::Button<'a>,
+        content: ButtonContent<'a>,
         fill: Color32,
         foreground: Color32,
         border: Color32,
@@ -777,7 +849,10 @@ impl<'a> StyledButton<'a> {
             foreground,
         );
         Self {
-            button,
+            content,
+            foreground,
+            size: Vec2::ZERO,
+            small: false,
             fill,
             hover_fill,
             shade,
@@ -789,7 +864,7 @@ impl<'a> StyledButton<'a> {
     }
 
     pub fn min_size(mut self, size: Vec2) -> Self {
-        self.button = self.button.min_size(size);
+        self.size = size;
         self
     }
 
@@ -798,7 +873,8 @@ impl<'a> StyledButton<'a> {
     /// Retains native horizontal padding and the shared surface. Use this for
     /// compact toolbars and footers whose existing height must stay unchanged.
     pub fn small(mut self) -> Self {
-        self.button = self.button.small().min_size(Vec2::ZERO);
+        self.small = true;
+        self.size = Vec2::ZERO;
         self
     }
 
@@ -822,8 +898,18 @@ impl<'a> StyledButton<'a> {
 impl egui::Widget for StyledButton<'_> {
     fn ui(self, ui: &mut egui::Ui) -> Response {
         let background = ui.painter().add(egui::Shape::Noop);
+        let fg = if ui.is_enabled() {
+            self.foreground
+        } else {
+            ui.visuals().text_color()
+        };
+        let mut button = self.content.button(fg);
+        if self.small {
+            button = button.small();
+        }
         let response = ui.add(
-            self.button
+            button
+                .min_size(self.size)
                 .frame(true)
                 .fill(Color32::TRANSPARENT)
                 .stroke(Stroke::NONE),
@@ -940,7 +1026,7 @@ pub fn themed_button<'a>(
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, preferred_fg, palette);
     StyledButton::new(
-        egui::Button::new(RichText::new(text.into()).color(fg)),
+        ButtonContent::label(None, RichText::new(text.into())),
         fill,
         fg,
         colors.border_subtle,
@@ -978,13 +1064,7 @@ pub fn mode_tab_button_icon<'a>(
         colors.border_subtle
     };
     let hover_border = if is_active { fg } else { colors.accent };
-    let text = RichText::new(label.into()).strong().color(fg);
-
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
 
     StyledButton::new(btn, bg, fg, border_fg, hover_border, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
@@ -1008,12 +1088,7 @@ pub fn action_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
-    let text = RichText::new(label.into()).strong().color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
     StyledButton::new(btn, fill, fg, fill, colors.accent, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
@@ -1036,12 +1111,7 @@ pub fn secondary_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_secondary), palette);
-    let text = RichText::new(label.into()).color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()));
     StyledButton::new(
         btn,
         fill,
@@ -1071,12 +1141,7 @@ pub fn danger_button_icon<'a>(
 ) -> StyledButton<'a> {
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, Some(colors.text_primary), palette);
-    let text = RichText::new(label.into()).strong().color(fg);
-    let btn = if let Some(ic) = icon {
-        egui::Button::image_and_text(ic.image_tinted(CONTROL_ICON_SIZE, fg), text)
-    } else {
-        egui::Button::new(text)
-    };
+    let btn = ButtonContent::label(icon, RichText::new(label.into()).strong());
     StyledButton::new(btn, fill, fg, colors.danger, colors.danger, colors.focus)
         .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
 }
@@ -1092,7 +1157,10 @@ pub fn icon_button<'a>(
     let colors = WorkbenchColors::from_palette(palette);
     let fg = contrast_text_c32(fill, preferred_fg.or(Some(colors.text_primary)), palette);
     StyledButton::new(
-        egui::Button::image(icon.image_tinted(size, fg)),
+        ButtonContent {
+            image: Some(icon.image(size)),
+            text: None,
+        },
         fill,
         fg,
         colors.border_subtle,
@@ -1725,8 +1793,152 @@ pub fn selectable_text_row(
     )
 }
 
+/// Paint a single line of diagram or table text with an ellipsis at the
+/// available width. Long labels remain available to the owning hover target.
+pub fn fitted_line(
+    align: egui::Align2,
+    p: &egui::Painter,
+    rect: Rect,
+    value: &str,
+    size: f32,
+    color: Color32,
+) {
+    paint_fitted_line(
+        align,
+        p,
+        rect,
+        value,
+        FontId::proportional(size.clamp(7., 60.)),
+        color,
+    );
+}
+
+/// Paint one ellipsized line and return the space it actually uses. Adjacent
+/// columns can take the leftover width without assuming a fixed glyph size.
+pub fn paint_fitted_line(
+    align: egui::Align2,
+    p: &egui::Painter,
+    rect: Rect,
+    value: &str,
+    font: FontId,
+    color: Color32,
+) -> f32 {
+    if rect.width() < 5. || value.is_empty() {
+        return 0.;
+    }
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(value.chars().take(192).collect(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let g = p.layout_job(job);
+    let width = g.size().x;
+    p.galley(align.align_size_within_rect(g.size(), rect).min, g, color);
+    width
+}
+
+/// Choose an authored color from the supplied swatches or a transparent patch.
+pub fn swatches(ui: &mut egui::Ui, selected: &str, colors: &[&str]) -> Option<String> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for &color in colors {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(27.0), egui::Sense::click());
+            if color == "transparent" {
+                ui.painter().rect_filled(rect, 4.0, Color32::WHITE);
+                for (x, y) in [(0.0, 0.0), (1.0, 1.0)] {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(
+                            rect.min + egui::vec2(x * 13.5, y * 13.5),
+                            Vec2::splat(13.5),
+                        ),
+                        0.0,
+                        Color32::LIGHT_GRAY,
+                    );
+                }
+            } else if let Ok(value) = Color32::from_hex(color) {
+                ui.painter().rect_filled(rect, 4.0, value);
+            }
+            ui.painter().rect_stroke(
+                rect,
+                4.,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let active = selected.eq_ignore_ascii_case(color);
+            if active || response.has_focus() || response.hovered() {
+                ui.painter().rect_stroke(
+                    rect.expand(2.0),
+                    5.0,
+                    egui::Stroke::new(
+                        if active { 2.0 } else { 1. },
+                        ui.visuals().selection.stroke.color,
+                    ),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), active, color)
+            });
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(color)
+                .clicked()
+            {
+                chosen = Some(color.into());
+            }
+        }
+    });
+    chosen
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drag_ends_at_the_first_primary_release_even_if_the_pointer_moves_and_clicks_again() {
+        let ctx = egui::Context::default();
+        let button = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let start = egui::pos2(50., 55.);
+        let stop = egui::pos2(140., 90.);
+        let next = egui::pos2(310., 265.);
+        use egui::PointerButton::{Primary, Secondary};
+        let _ = crate::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                events: vec![
+                    button(start, Primary, true),
+                    egui::Event::PointerMoved(stop),
+                    button(start, Secondary, false),
+                    button(stop, Primary, false),
+                    egui::Event::PointerMoved(next),
+                    button(next, Primary, true),
+                    button(next, Primary, false),
+                    egui::Event::PointerGone,
+                    button(next, Primary, true),
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(ctx.input(|i| i.pointer.primary_down()));
+                assert!(!ctx.input(drag_held));
+                assert_eq!(ctx.input(primary_release), Some(stop));
+                ctx.root_ui(|ui| {
+                    let response =
+                        ui.allocate_response(egui::vec2(300., 200.), egui::Sense::drag());
+                    let offset = egui::vec2(20., 12.);
+                    ctx.set_transform_layer(
+                        response.layer_id,
+                        egui::emath::TSTransform::from_translation(offset),
+                    );
+                    assert_eq!(drag_position(ui, &response), Some(stop - offset));
+                });
+            },
+        );
+    }
+
     #[test]
     fn plot_axes_round_trip_signed_values_and_reversed_screen_coordinates() {
         let x = super::PlotAxis::new([-5.0, 3.0], [91.0, 91.5]);
@@ -1757,6 +1969,32 @@ mod tests {
     }
     use super::*;
     use little_clip_core::config::WorkbenchAppearance;
+
+    #[test]
+    fn fitted_columns_use_actual_glyph_widths_and_respect_their_limits() {
+        let context = egui::Context::default();
+        let _ = crate::test_support::run_frame(&context, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let put = |value: &str, width| {
+                    paint_fitted_line(
+                        egui::Align2::RIGHT_CENTER,
+                        ui.painter(),
+                        Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 24.)),
+                        value,
+                        FontId::monospace(12.),
+                        Color32::WHITE,
+                    )
+                };
+                assert_eq!(put("", 60.), 0.);
+                let used = put("int", 96.);
+                assert!(used > 0. && used < 36.);
+                let name = "FK/UK  customer_id";
+                let space = 214. - used - 10.;
+                assert_eq!(put(name, space), put(name, 400.));
+                assert!(put("long type name for a column", 80.) <= 80.);
+            });
+        });
+    }
 
     #[test]
     fn canvas_edge_fade_keeps_the_center_clear_and_bounds_tiny_canvases() {

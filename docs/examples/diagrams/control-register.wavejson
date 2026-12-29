@@ -1,0 +1,11 @@
+{
+  // Fields are declared from the least significant bit.
+  reg: [
+    {bits: 1, name: 'EN',    type: 3, attr: 'R/W'},
+    {bits: 3, name: 'MODE',  type: 5, attr: '0–5'},
+    {bits: 4, name: 'DIV',   type: 4, attr: 'Clock divider'},
+    {bits: 4, name: 'FLAGS', type: 7, attr: 'W1C'},
+    {bits: 4, name: 'PORT',  type: 6, attr: 'Select'},
+  ],
+  config: {bits: 16, lanes: 2, hspace: 460},
+}

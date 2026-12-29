@@ -1,0 +1,11 @@
+C4Container
+    title Customer orders
+    Person(shopper, "Shopper", "Places an order")
+    System_Boundary(store, "Store") {
+        Container(web, "Checkout", "Browser", "Order entry")
+        Container(api, "Order API", "Rust", "Validates orders")
+        ContainerDb(db, "Orders", "PostgreSQL", "Order records")
+    }
+    Rel(shopper, web, "Orders")
+    Rel(web, api, "Submits", "HTTPS")
+    Rel(api, db, "Records", "SQL")

@@ -9,6 +9,13 @@ def validate_source(source, verilog):
     clean = clean_source(source, verilog)
     if '/*' in clean or '*/' in clean or '"' in clean:
         raise ValueError('Unterminated HDL string or block comment')
+    if verilog:
+        # Timing units and implicit net defaults do not change declared ports.
+        # Accept only complete directive lines, without running a preprocessor.
+        unit = r'10{0,2}[ \t]*[munpf]?s'
+        clean = re.sub(
+            rf'(?m)^[ \t]*`(?:resetall|default_nettype[ \t]+(?:none|wire)|'
+            rf'timescale[ \t]+{unit}[ \t]*/[ \t]*{unit})[ \t\r]*$', '', clean)
     if re.search(r'`|\bimport\s', clean):
         raise ValueError('HDL includes, macros and imports are disabled in local previews')
     pending = []
@@ -48,6 +55,57 @@ def create_canvas(surface):
     return canvas
 
 
+def selection_surface(base, renderer):
+    """Tag canonical groups without changing the vendored drawing code."""
+    draw_pin = renderer.Pin.draw
+    draw_section = renderer.PinSection.draw
+    section_width = renderer.PinSection.min_width
+
+    def min_width(self, *args):
+        # Leave one additional grid step between opposing names. This
+        # keeps left and right labels separate even at fit-to-sheet zoom.
+        gap = 20 if self.left_pins and self.right_pins else 0
+        return section_width(self, *args) + gap
+
+    def pin(self, *args):
+        group = draw_pin(self, *args)
+        group.clip_key = self.clip_key
+        return group
+
+    def section(self, *args):
+        group, bounds = draw_section(self, *args)
+        # Only the background owns the section hit. A wide type annotation
+        # on an individual pin must not make its whole row a drop target.
+        group.shapes[0].clip_key = self.clip_key
+        return group, bounds
+
+    renderer.Pin.draw = pin
+    renderer.PinSection.draw = section
+    renderer.PinSection.min_width = min_width
+
+    class IndexedSurface(base):
+        def draw_shape(self, shape, fh=None):
+            key = getattr(shape, 'clip_key', None)
+            if key is None:
+                return super().draw_shape(shape, fh)
+            target = self.fh if fh is None else fh
+            target.write('<g id="clip-hdl-' + key + '">')
+            super().draw_shape(shape, target)
+            target.write('</g>')
+
+    return IndexedSurface
+
+
+def mark_interfaces(symbol, has_parameters):
+    for index, part in enumerate(symbol.symbols):
+        role = 'generic' if index == 0 and has_parameters else 'port'
+        for number, group in enumerate(part.sections):
+            group.clip_key = role + '-section-' + str(number)
+            for pin in group.pins:
+                mode = 'io' if pin.bidir else pin.side
+                pin.clip_key = role + '-' + mode + '-' + pin.text.encode('utf-8').hex()
+
+
 def prepare(fonts):
     from nucanvas import DrawStyle, NuCanvas
     from nucanvas.shapes import PathShape, OvalShape
@@ -67,6 +125,7 @@ def prepare(fonts):
         return [0, 0, width, height, ascent]
 
     SvgSurface.text_bbox = text_bbox
+    surface_type = selection_surface(SvgSurface, symbolator)
     # Prime ElementTree's lazy output codec before resource denial.
     SvgSurface.convert_pango_markup('')
     # File/library/cache entrypoints remain unavailable even if upstream changes
@@ -83,7 +142,7 @@ def prepare(fonts):
     symbolator.file_search = denied
     symbolator.main = denied
 
-    def render(request):
+    def extract(request):
         source = request['source'].lstrip('\ufeff') + '\n'
         hint = re.sub(r'--[^\n]*', ' ', clean_source(source, True))
         is_verilog = re.search(r'\bmodule\s+\w+', hint) is not None
@@ -109,6 +168,10 @@ def prepare(fonts):
         if balance:
             raise ValueError('Incomplete HDL interface declaration')
         validate_interfaces(objects)
+        return objects, extractor
+
+    def render(request):
+        objects, extractor = extract(request)
         pages = []
         for component in objects:
             # Names/section titles are labels, never authored SVG/Pango elements.
@@ -118,11 +181,16 @@ def prepare(fonts):
             style = DrawStyle()
             style.line_color = (0, 0, 0)
             stream = io.StringIO()
-            surface = SvgSurface(stream, style, padding=8)
+            surface = surface_type(stream, style, padding=8)
             canvas = create_canvas(surface)
-            symbolator.make_symbol(component, extractor, title=True).draw(0, 0, canvas)
+            symbol = symbolator.make_symbol(component, extractor, title=True)
+            mark_interfaces(symbol, bool(component.generics))
+            symbol.draw(0, 0, canvas)
             canvas.render(False)
-            pages.append(stream.getvalue())
+            header, boundary, drawing = stream.getvalue().partition('</defs>')
+            if not boundary or not drawing.endswith('</svg>'):
+                raise ValueError('Unexpected Symbolator SVG page structure')
+            pages.append(header + boundary + '<g id="clip-hdl-page">' + drawing[:-6] + '</g></svg>')
         return json.dumps(pages)
 
     return render

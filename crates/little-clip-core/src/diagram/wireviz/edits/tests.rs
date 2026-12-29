@@ -328,3 +328,26 @@ fn editing_one_palette_conductor_materializes_colors_and_preserves_palette_sourc
     assert_eq!(after.cables[0].wires[2].color.as_deref(), Some("OG"));
     assert_eq!(source, editor.source);
 }
+
+#[test]
+fn renaming_a_conductor_preserves_its_terminations_and_comments() {
+    let source = "connectors:\n  A: {pincount: 1}\ncables:\n  W: {wirecount: 2, wirelabels: [ONE, TWO]} # retained\nconnections:\n  - [{A: 1}, {W: TWO}]\n";
+    let editor = Editable::parse(source).unwrap();
+    let next = editor
+        .apply(
+            source,
+            Edit::WireLabel {
+                cable: 0,
+                wire: 1,
+                label: "Return".into(),
+            },
+        )
+        .unwrap();
+    let updated = Editable::parse(&next).unwrap();
+    assert_eq!(editor.harness().links, updated.harness().links);
+    assert_eq!(
+        updated.harness().cables[0].wires[1].label.as_deref(),
+        Some("Return")
+    );
+    assert!(next.contains("# retained"));
+}

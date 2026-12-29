@@ -1,7 +1,7 @@
 mod err;
 mod helper;
 mod modern;
-pub(crate) use modern::resolve;
+pub(crate) use modern::{resolve, validate_records};
 
 use alloc::string::{
   String,
@@ -170,22 +170,7 @@ fn parse_table_decl(pair: Pair<Rule>) -> ParserResult<TableBlock> {
           }
         }
       }
-      Rule::table_block => {
-        for p2 in p1.into_inner() {
-          match p2.as_rule() {
-            Rule::table_col => acc.cols.push(parse_table_col(p2)?),
-            Rule::partial_injection => {
-              let span_range = s2r(p2.as_span());
-              let name = parse_ident(p2.into_inner().next().expect("injection identifier"))?;
-              acc.partials.push(PartialInjection { span_range, name, order: acc.cols.len() + acc.partials.len() });
-            }
-            Rule::records_inline => acc.records.push(modern::parse_records(p2)?),
-            Rule::note_decl => acc.note = Some(parse_note_decl(p2)?),
-            Rule::indexes_decl => acc.indexes = Some(parse_indexes_decl(p2)?),
-            _ => throw_rules(&[Rule::table_col, Rule::note_decl, Rule::indexes_decl], p2)?,
-          }
-        }
-      }
+      Rule::table_block => parse_table_body(p1, &mut acc)?,
       Rule::block_settings => {
         acc.settings = Some(parse_table_settings(p1)?);
       }
@@ -204,6 +189,43 @@ fn parse_table_decl(pair: Pair<Rule>) -> ParserResult<TableBlock> {
 
     Ok(acc)
   })
+}
+
+fn parse_table_body(pair: Pair<Rule>, acc: &mut TableBlock) -> ParserResult<()> {
+  for p2 in pair.into_inner() {
+    match p2.as_rule() {
+      Rule::table_col => acc.cols.push(parse_table_col(p2)?),
+      Rule::partial_injection => {
+        let span_range = s2r(p2.as_span());
+        let name = parse_ident(p2.into_inner().next().expect("injection identifier"))?;
+        acc.partials.push(PartialInjection { span_range, name, order: acc.cols.len() + acc.partials.len() });
+      }
+      Rule::records_inline => acc.records.push(modern::parse_records(p2)?),
+      Rule::note_decl => acc.note = Some(parse_note_decl(p2)?),
+      Rule::indexes_decl => acc.indexes = Some(parse_indexes_decl(p2)?),
+      Rule::checks_decl => {
+        for check in p2.into_inner() {
+          let mut parts = check.into_inner();
+          let expression = parts.next().expect("check expression");
+          acc.checks.push(CheckConstraint {
+            expression: Literal {
+              span_range: s2r(expression.as_span()),
+              raw: expression.as_str().to_string(),
+              value: Value::Expr(expression.into_inner().as_str().to_string()),
+            },
+            attributes: parts
+              .next()
+              .into_iter()
+              .flat_map(|settings| settings.into_inner())
+              .map(parse_attribute)
+              .collect::<ParserResult<_>>()?,
+          });
+        }
+      }
+      _ => throw_rules(&[Rule::table_col, Rule::note_decl, Rule::indexes_decl, Rule::checks_decl], p2)?,
+    }
+  }
+  Ok(())
 }
 
 fn parse_table_settings(pair: Pair<Rule>) -> ParserResult<TableSettings> {
@@ -241,14 +263,6 @@ fn parse_table_col(pair: Pair<Rule>) -> ParserResult<TableColumn> {
   })
 }
 
-fn build_type_name_with_schema(schema: Option<&Ident>, type_name: Pair<Rule>) -> String {
-  let mut type_name = type_name.as_str().to_string();
-  if let Some(schema) = schema {
-    type_name = format!("{}.{}", schema.to_string, type_name);
-  }
-  type_name
-}
-
 fn parse_col_type(pair: Pair<Rule>) -> ParserResult<ColumnType> {
   let mut out = ColumnType {
     span_range: s2r(pair.as_span()),
@@ -256,18 +270,16 @@ fn parse_col_type(pair: Pair<Rule>) -> ParserResult<ColumnType> {
     ..Default::default()
   };
 
-  let mut schema = None;
-
   for p1 in pair.into_inner() {
     match p1.as_rule() {
       Rule::ident => {
-        schema = Some(parse_ident(p1)?);
+        out.schema = Some(parse_ident(p1)?);
       }
       Rule::col_type_quoted | Rule::col_type_unquoted => {
         for p2 in p1.into_inner() {
           match p2.as_rule() {
             Rule::var | Rule::spaced_var => {
-              out.type_name = ColumnTypeName::Raw(build_type_name_with_schema(schema.as_ref(), p2))
+              out.type_name = ColumnTypeName::Raw(p2.as_str().to_string())
             }
             Rule::col_type_arg => out.args = parse_col_type_arg(p2)?,
             Rule::col_type_array => {
@@ -658,32 +670,31 @@ fn parse_rel_settings(pair: Pair<Rule>) -> ParserResult<RefSettings> {
 }
 
 fn parse_note_decl(pair: Pair<Rule>) -> ParserResult<NoteBlock> {
-  for p1 in pair.into_inner() {
-    match p1.as_rule() {
-      Rule::note_short | Rule::note_block => {
-        for p2 in p1.clone().into_inner() {
-          match p2.as_rule() {
-            Rule::string_value => {
-              return parse_string_value(p2.clone()).map(|value| {
-                NoteBlock {
-                  span_range: s2r(p1.as_span()),
-                  value: Literal {
-                    span_range: s2r(p2.as_span()),
-                    raw: p2.as_str().to_string(),
-                    value: Value::String(value),
-                  },
-                }
-              });
-            }
-            _ => throw_rules(&[Rule::string_value], p2)?,
-          }
-        }
+  let block = pair.into_inner().next().expect("note declaration");
+  if !matches!(block.as_rule(), Rule::note_short | Rule::note_block) {
+    return throw_rules(&[Rule::note_short, Rule::note_block], block);
+  }
+  let span_range = s2r(block.as_span());
+  let mut name = None;
+  for part in block.into_inner() {
+    match part.as_rule() {
+      Rule::ident => name = Some(parse_ident(part)?),
+      Rule::string_value => {
+        let value = Value::String(parse_string_value(part.clone())?);
+        return Ok(NoteBlock {
+          span_range,
+          name,
+          value: Literal {
+            span_range: s2r(part.as_span()),
+            raw: part.as_str().to_string(),
+            value,
+          },
+        });
       }
-      _ => throw_rules(&[Rule::note_short, Rule::note_block], p1)?,
+      _ => throw_rules(&[Rule::string_value], part)?,
     }
   }
-
-  unreachable!("something went wrong parsing note_decl")
+  unreachable!("a note body always has a string")
 }
 
 fn parse_indexes_decl(pair: Pair<Rule>) -> ParserResult<IndexesBlock> {
@@ -722,7 +733,21 @@ fn parse_indexes_single_multi(pair: Pair<Rule>) -> ParserResult<IndexesDef> {
 
   pair.into_inner().try_fold(init, |mut acc, p1| {
     match p1.as_rule() {
-      Rule::indexes_ident => acc.cols.push(parse_indexes_ident(p1)?),
+      Rule::indexes_ident => {
+        acc.cols.push(parse_indexes_ident(p1)?);
+        acc.directions.push(None);
+      }
+      Rule::indexes_member => {
+        let mut parts = p1.into_inner();
+        acc.cols.push(parse_indexes_ident(parts.next().expect("index member"))?);
+        acc.directions.push(parts.next().map(|direction| {
+          if direction.as_str().eq_ignore_ascii_case("asc") {
+            IndexDirection::Asc
+          } else {
+            IndexDirection::Desc
+          }
+        }));
+      }
       Rule::indexes_settings => acc.settings = Some(parse_indexes_settings(p1)?),
       _ => throw_rules(&[Rule::indexes_ident, Rule::indexes_settings], p1)?,
     }
@@ -816,11 +841,11 @@ fn parse_string_value(pair: Pair<Rule>) -> ParserResult<String> {
           }
         }
       }
-      Rule::single_quoted_string => {
+      Rule::single_quoted_string | Rule::double_quoted_string => {
         for p2 in p1.into_inner() {
           match p2.as_rule() {
-            Rule::single_quoted_value => out = modern::unescape(p2.as_str()),
-            _ => throw_rules(&[Rule::single_quoted_value], p2)?,
+            Rule::single_quoted_value | Rule::double_quoted_value => out = modern::unescape(p2.as_str()),
+            _ => throw_rules(&[Rule::single_quoted_value, Rule::double_quoted_value], p2)?,
           }
         }
       }
@@ -838,33 +863,19 @@ fn parse_value(pair: Pair<Rule>) -> ParserResult<Value> {
     .ok_or_else(|| unreachable!("something went wrong at value"))?;
 
   match p1.as_rule() {
+    Rule::record_enum => Ok(Value::Enum(
+      p1.into_inner()
+        .map(parse_ident)
+        .map(|part| part.map(|ident| ident.to_string))
+        .collect::<ParserResult<Vec<_>>>()?
+        .join("."),
+    )),
     Rule::string_value => {
       let value = parse_string_value(p1)?;
 
       Ok(Value::String(value))
     }
-    Rule::number_value => {
-      let p2 = p1
-        .into_inner()
-        .next()
-        .ok_or_else(|| unreachable!("something went wrong at value"))?;
-
-      match p2.as_rule() {
-        Rule::decimal => {
-          match p2.as_str().parse::<f64>() {
-            Ok(val) => Ok(Value::Decimal(val)),
-            Err(err) => throw_msg(err.to_string(), p2)?,
-          }
-        }
-        Rule::integer => {
-          match p2.as_str().parse::<i64>() {
-            Ok(val) => Ok(Value::Integer(val)),
-            Err(err) => throw_msg(err.to_string(), p2)?,
-          }
-        }
-        _ => throw_rules(&[Rule::decimal, Rule::integer], p2)?,
-      }
-    }
+    Rule::number_value => parse_number_value(p1),
     Rule::boolean_value => {
       if let Ok(v) = Value::from_str(p1.as_str()) {
         Ok(v)
@@ -886,6 +897,17 @@ fn parse_value(pair: Pair<Rule>) -> ParserResult<Value> {
         p1,
       )?
     }
+  }
+}
+
+fn parse_number_value(pair: Pair<Rule>) -> ParserResult<Value> {
+  let number = pair.into_inner().next().expect("number literal");
+  match number.as_rule() {
+    Rule::decimal => number.as_str().parse().map(Value::Decimal)
+      .or_else(|error: core::num::ParseFloatError| throw_msg(error.to_string(), number)),
+    Rule::integer => number.as_str().parse().map(Value::Integer)
+      .or_else(|error: core::num::ParseIntError| throw_msg(error.to_string(), number)),
+    _ => throw_rules(&[Rule::decimal, Rule::integer], number),
   }
 }
 

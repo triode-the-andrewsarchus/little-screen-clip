@@ -1,0 +1,17 @@
+{
+  signal: [
+    {name: 'clk', wave: 'P.........'},
+    ['Command',
+      {name: 'valid', wave: '0.1..0....', node: '..a.......'},
+      {name: 'address', wave: 'x.3..x....', data: '0x12'},
+    ],
+    ['Response',
+      {name: 'ready', wave: '0...1.0...', node: '....c.....'},
+      {name: 'data', wave: 'z...45..z.', data: ['0x37', '0x64']},
+    ],
+    {name: 'sample', wave: '0....1..0.', period: 1, phase: -0.5, node: '.....d....'},
+  ],
+  edge: ['a~>c Accept', 'c->d'],
+  head: {text: 'Read cycle', tick: 0},
+  config: {hscale: 2},
+}

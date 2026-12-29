@@ -1,6 +1,7 @@
 //! Connectors: where a route leaves and enters a shape, how it turns between
 //! them, the arrowheads at each end, and the label along the way.
 
+use super::source::Terminal;
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,6 +24,18 @@ impl Side {
 
     pub(super) fn horizontal(self) -> bool {
         matches!(self, Self::East | Self::West)
+    }
+
+    fn transformed(self, [a, b, c, d, _, _]: Matrix) -> Self {
+        let (x, y) = self.vector();
+        let (dx, dy) = (a * x + c * y, b * x + d * y);
+        if dx.abs() > dy.abs() {
+            if dx > 0.0 { Self::East } else { Self::West }
+        } else if dy > 0.0 {
+            Self::South
+        } else {
+            Self::North
+        }
     }
 
     pub(super) fn opposite(self) -> Self {
@@ -112,7 +125,12 @@ pub(super) struct Endpoint {
     pub(super) fixed: bool,
 }
 
-pub(super) fn endpoint(style: &Style, rect: Option<Rect>, prefix: &str) -> Option<Endpoint> {
+pub(super) fn endpoint(
+    style: &Style,
+    rect: Option<Rect>,
+    prefix: &str,
+    vertex: Option<&Style>,
+) -> Option<Endpoint> {
     let rect = rect?;
     let x = style.get(&format!("{prefix}x"))?.parse::<f64>().ok()?;
     let y = style.get(&format!("{prefix}y"))?.parse::<f64>().ok()?;
@@ -121,11 +139,28 @@ pub(super) fn endpoint(style: &Style, rect: Option<Rect>, prefix: &str) -> Optio
     }
     let dx = style.number(&format!("{prefix}dx"), 0.0);
     let dy = style.number(&format!("{prefix}dy"), 0.0);
+    let (area, transform) = vertex.map_or((rect, IDENTITY), |s| shape_placement(rect, s));
     Some(Endpoint {
-        point: (rect.x + rect.width * x + dx, rect.y + rect.height * y + dy),
-        side: fixed_side(x, y),
+        point: crate::ir::transform_point(
+            transform,
+            area.x + area.width * x + dx,
+            area.y + area.height * y + dy,
+        ),
+        side: fixed_side(x, y).map(|s| s.transformed(transform)),
         fixed: true,
     })
+}
+
+/// Preserve message height on an activation bar, and likewise the
+/// horizontal coordinate when joining from above or below.
+fn perpendicular(rect: Rect, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+    let x_inside = (rect.x..=rect.right()).contains(&x);
+    let y_inside = (rect.y..=rect.bottom()).contains(&y);
+    match (x_inside, y_inside) {
+        (false, true) => Some((x.clamp(rect.x, rect.right()), y)),
+        (true, false) => Some((x, y.clamp(rect.y, rect.bottom()))),
+        _ => None,
+    }
 }
 
 /// Where a straight edge meets a shape.
@@ -134,12 +169,7 @@ pub(super) fn endpoint(style: &Style, rect: Option<Rect>, prefix: &str) -> Optio
 /// kin — and falls back to the shape's own outline when it does not. Attaching
 /// a connector to a triangle or a hexagon at its bounding box, rather than at
 /// the outline, leaves a visible gap between the line and the shape.
-pub(super) fn perimeter_point(
-    cell: &Cell,
-    rect: Rect,
-    toward: (f64, f64),
-    shape: &str,
-) -> (f64, f64) {
+pub(super) fn perimeter_point(style: &Style, rect: Rect, toward: (f64, f64)) -> (f64, f64) {
     let (cx, cy) = rect.center();
     let (dx, dy) = (toward.0 - cx, toward.1 - cy);
     if dx.abs() < f64::EPSILON && dy.abs() < f64::EPSILON {
@@ -173,11 +203,12 @@ pub(super) fn perimeter_point(
             (cx + dx / scale, cy + dy / scale)
         }
     };
-    let named = cell.style.text("perimeter", String::new().as_str());
-    match named.as_str() {
+    let named = style.get("perimeter").unwrap_or_default();
+    match named {
         "ellipsePerimeter" => return ellipse(),
         "rhombusPerimeter" => return rhombus(),
         "centerPerimeter" => return (cx, cy),
+        "orthogonalPerimeter" => return perpendicular(rect, toward).unwrap_or_else(rectangle),
         // A lifeline hangs from the middle of its head, so a connector meets it
         // on the vertical line rather than on the box around it.
         "lifelinePerimeter" | "backbonePerimeter" => {
@@ -185,20 +216,20 @@ pub(super) fn perimeter_point(
         }
         _ => {}
     }
-    let polygon = match named.as_str() {
-        "trianglePerimeter" => perimeter_polygon("triangle", cell, rect),
-        "hexagonPerimeter" | "hexagonPerimeter2" => perimeter_polygon("hexagon", cell, rect),
-        "stepPerimeter" => perimeter_polygon("step", cell, rect),
-        "parallelogramPerimeter" => perimeter_polygon("parallelogram", cell, rect),
-        "trapezoidPerimeter" => perimeter_polygon("trapezoid", cell, rect),
-        "rectanglePerimeter" | "orthogonalPerimeter" | "calloutPerimeter" => None,
+    let polygon = match named {
+        "trianglePerimeter" => perimeter_polygon("triangle", style, rect),
+        "hexagonPerimeter" | "hexagonPerimeter2" => perimeter_polygon("hexagon", style, rect),
+        "stepPerimeter" => perimeter_polygon("step", style, rect),
+        "parallelogramPerimeter" => perimeter_polygon("parallelogram", style, rect),
+        "trapezoidPerimeter" => perimeter_polygon("trapezoid", style, rect),
+        "rectanglePerimeter" | "calloutPerimeter" => None,
         // No rule named: follow the shape that is actually drawn.
-        "" => match shape {
+        "" => match style.shape().drawn {
             "ellipse" | "doubleEllipse" | "actor" | "cloud" | "startState" | "endState" => {
                 return ellipse();
             }
             "rhombus" => return rhombus(),
-            other => perimeter_polygon(other, cell, rect),
+            other => perimeter_polygon(other, style, rect),
         },
         _ => None,
     };
@@ -210,9 +241,8 @@ pub(super) fn perimeter_point(
 
 /// The outline of a shape whose perimeter is a polygon, in page coordinates
 /// with the shape's own direction and rotation already applied.
-pub(super) fn perimeter_polygon(shape: &str, cell: &Cell, rect: Rect) -> Option<Vec<(f64, f64)>> {
-    let style = &cell.style;
-    let (drawing, turn) = directed_rect(rect, &style.text("direction", "east"));
+pub(super) fn perimeter_polygon(shape: &str, style: &Style, rect: Rect) -> Option<Vec<(f64, f64)>> {
+    let (drawing, matrix) = shape_placement(rect, style);
     let Rect { x, y, .. } = drawing;
     let width = drawing.width;
     let (right, bottom) = (drawing.right(), drawing.bottom());
@@ -250,12 +280,6 @@ pub(super) fn perimeter_polygon(shape: &str, cell: &Cell, rect: Rect) -> Option<
         "merge" => vec![(x, y), (right, y), (cx, bottom)],
         _ => return None,
     };
-    let matrix = shape_transform(
-        rect,
-        style.number("rotation", 0.0) + turn,
-        style.flag("fliph"),
-        style.flag("flipv"),
-    );
     Some(
         points
             .into_iter()
@@ -294,33 +318,10 @@ pub(super) fn ray_hits_polygon(
     })
 }
 
-pub(super) fn shape_of(cell: &Cell) -> &'static str {
-    cell.style.shape().drawn
-}
-
-pub(super) fn route_edge(scene: &Scene<'_>, position: usize) -> Vec<(f64, f64)> {
-    let cell = &scene.cells[position];
-    let style = &cell.style;
-    let origin = scene.origin(position);
-    let geometry = &cell.geometry;
-    let source_rect = scene.vertex_rect(&cell.source);
-    let target_rect = scene.vertex_rect(&cell.target);
-    let waypoints = geometry
-        .points
-        .iter()
-        .map(|(x, y)| (x + origin.0, y + origin.1))
-        .collect::<Vec<_>>();
-    let source_fixed = endpoint(style, source_rect, "exit");
-    let target_fixed = endpoint(style, target_rect, "entry");
-    let floating_source = geometry
-        .source_point
-        .map(|(x, y)| (x + origin.0, y + origin.1));
-    let floating_target = geometry
-        .target_point
-        .map(|(x, y)| (x + origin.0, y + origin.1));
+pub(super) fn uses_orthogonal(style: &Style) -> bool {
     // `segmentEdgeStyle` routes through its waypoints with square corners, the
     // same shape of route as the orthogonal styles.
-    let orthogonal = matches!(
+    matches!(
         style.get("edgestyle"),
         Some(
             "orthogonalEdgeStyle"
@@ -330,63 +331,194 @@ pub(super) fn route_edge(scene: &Scene<'_>, position: usize) -> Vec<(f64, f64)> 
         )
     ) || style.has_bare("orthogonalEdgeStyle")
         || style.has_bare("elbowEdgeStyle")
-        || style.has_bare("segmentEdgeStyle");
-    let source_cell = scene
-        .index
-        .get(cell.source.as_str())
-        .map(|position| &scene.cells[*position]);
-    let target_cell = scene
-        .index
-        .get(cell.target.as_str())
-        .map(|position| &scene.cells[*position]);
-    let source_shape = source_cell.map_or("rectangle", |cell| shape_of(cell));
-    let target_shape = target_cell.map_or("rectangle", |cell| shape_of(cell));
-    if orthogonal
-        && (source_rect.is_some() || source_fixed.is_some())
-        && let Some(route) = orthogonal_route(
-            source_rect,
-            target_rect,
-            source_fixed.as_ref(),
-            target_fixed.as_ref(),
-            floating_source,
-            floating_target,
-            &waypoints,
+        || style.has_bare("segmentEdgeStyle")
+}
+
+pub(super) fn route_edge(scene: &Scene<'_>, position: usize) -> Vec<(f64, f64)> {
+    let cell = &scene.cells[position];
+    let style = &cell.style;
+    let origin = scene.origin(position);
+    let geometry = &cell.geometry;
+    let world = |(x, y): (f64, f64)| (x + origin.0, y + origin.1);
+    let waypoints = geometry
+        .points
+        .iter()
+        .copied()
+        .map(world)
+        .collect::<Vec<_>>();
+    let terminal = |id: &str, point: Option<(f64, f64)>| Terminal {
+        vertex: scene.vertex(id),
+        point: point.map(world),
+    };
+    route_terminals(
+        style,
+        terminal(&cell.source, geometry.source_point),
+        terminal(&cell.target, geometry.target_point),
+        &waypoints,
+    )
+}
+
+impl Terminal<'_> {
+    fn fixed(&self, style: &Style, prefix: &str) -> Option<Endpoint> {
+        let (rect, vertex) = self.vertex?;
+        endpoint(style, Some(rect), prefix, Some(vertex))
+    }
+
+    fn anchor(&self, fixed: Option<&Endpoint>, toward: Option<(f64, f64)>) -> Option<(f64, f64)> {
+        if let Some(end) = fixed {
+            return Some(end.point);
+        }
+        match self.vertex {
+            Some((rect, style)) => Some(perimeter_point(style, rect, toward?)),
+            None => self.point,
+        }
+    }
+}
+
+/// Share terminal selection and routing with the live editing surface.
+pub(super) fn route_terminals(
+    style: &Style,
+    source: Terminal<'_>,
+    target: Terminal<'_>,
+    waypoints: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let exit = source.fixed(style, "exit");
+    let entry = target.fixed(style, "entry");
+    let source_rect = source.vertex.map(|(rect, _)| rect);
+    let target_rect = target.vertex.map(|(rect, _)| rect);
+    if (style.get("edgestyle") == Some("elbowEdgeStyle") || style.has_bare("elbowEdgeStyle"))
+        && let (Some(a), Some(b)) = (source_rect, target_rect)
+        && let Some(route) = elbow_route(
+            style,
+            a,
+            b,
+            exit.as_ref(),
+            entry.as_ref(),
+            waypoints.first().copied(),
         )
     {
         return route;
     }
-    // Straight or segmented: every anchor is the point where the line leaves
-    // the shape's outline.
-    let mut points = Vec::new();
-    let first_target = waypoints
+    if uses_orthogonal(style)
+        && source_rect.is_some()
+        && let Some(route) = orthogonal_route(
+            source_rect,
+            target_rect,
+            exit.as_ref(),
+            entry.as_ref(),
+            source.point,
+            target.point,
+            waypoints,
+        )
+    {
+        return route;
+    }
+    let first = waypoints
         .first()
         .copied()
-        .or(floating_target)
-        .or_else(|| target_fixed.as_ref().map(|end| end.point))
-        .or_else(|| target_rect.map(Rect::center));
-    let start = match (&source_fixed, source_rect, floating_source) {
-        (Some(fixed), _, _) => Some(fixed.point),
-        (None, Some(rect), _) => first_target
-            .zip(source_cell)
-            .map(|(toward, from)| perimeter_point(from, rect, toward, source_shape)),
-        (None, None, point) => point,
-    };
-    if let Some(start) = start {
-        points.push(start);
-    }
-    points.extend(waypoints.iter().copied());
-    let last_source = points.last().copied();
-    let end = match (&target_fixed, target_rect, floating_target) {
-        (Some(fixed), _, _) => Some(fixed.point),
-        (None, Some(rect), _) => last_source
-            .zip(target_cell)
-            .map(|(toward, to)| perimeter_point(to, rect, toward, target_shape)),
-        (None, None, point) => point,
-    };
-    if let Some(end) = end {
-        points.push(end);
-    }
+        .or_else(|| entry.as_ref().map(|end| end.point))
+        .or_else(|| target_rect.map(Rect::center))
+        .or(target.point);
+    let mut points = Vec::with_capacity(waypoints.len() + 2);
+    points.extend(source.anchor(exit.as_ref(), first));
+    points.extend_from_slice(waypoints);
+    points.extend(target.anchor(entry.as_ref(), points.last().copied()));
     simplify(points)
+}
+
+/// An elbow waypoint specifies the line of the common run. mxGraph selects
+/// top-to-bottom when it lies above or below both endpoints, and side-to-side
+/// when it lies beside them. Its other coordinate can align a floating port.
+fn elbow_route(
+    style: &Style,
+    source: Rect,
+    target: Rect,
+    exit: Option<&Endpoint>,
+    entry: Option<&Endpoint>,
+    hint: Option<(f64, f64)>,
+) -> Option<Vec<(f64, f64)>> {
+    let horizontal = hint
+        .and_then(|(x, y)| {
+            if x < source.x.min(target.x) || x > source.right().max(target.right()) {
+                Some(true)
+            } else if y < source.y.min(target.y) || y > source.bottom().max(target.bottom()) {
+                Some(false)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(style.get("elbow") != Some("vertical"));
+    let orient = |(x, y)| if horizontal { (x, y) } else { (y, x) };
+    let (s0, s1) = (
+        orient((source.x, source.y)).0,
+        orient((source.right(), source.bottom())).0,
+    );
+    let (t0, t1) = (
+        orient((target.x, target.y)).0,
+        orient((target.right(), target.bottom())).0,
+    );
+    let run = hint.map_or_else(
+        || f64::midpoint(s0.max(t0), s1.min(t1)),
+        |point| orient(point).0,
+    );
+    let terminal = |box_rect: Rect, other: Rect, near: f64, far: f64, fixed: Option<&Endpoint>| {
+        if let Some(fixed) = fixed {
+            return Some(orient(fixed.point));
+        }
+        let (low, high) = (
+            orient((box_rect.x, box_rect.y)).1,
+            orient((box_rect.right(), box_rect.bottom())).1,
+        );
+        let along = hint
+            .map(|point| orient(point).1)
+            .filter(|value| (low..=high).contains(value))
+            .unwrap_or_else(|| orient(box_rect.center()).1);
+        if run < near {
+            Some((near, along))
+        } else if run > far {
+            Some((far, along))
+        } else {
+            // The common run can meet this terminal along its other side when
+            // the authored waypoint is inside its extent along the elbow axis.
+            let across = orient(other.center()).1;
+            (!(low..=high).contains(&across)).then(|| (run, across.clamp(low, high)))
+        }
+    };
+    let a = terminal(source, target, s0, s1, exit)?;
+    let b = terminal(target, source, t0, t1, entry)?;
+    Some(simplify(
+        [a, (run, a.1), (run, b.1), b].map(orient).to_vec(),
+    ))
+}
+
+/// When a bend lines up with a vertex, use that side and coordinate first.
+/// Choosing facing sides from the centers can send the first leg back across
+/// the vertex. Keep parallel links at their distinct authored coordinates.
+fn aligned_bend(a: Rect, b: Rect, hint: (f64, f64)) -> Option<Vec<(f64, f64)>> {
+    let first = perpendicular(a, hint);
+    let last = perpendicular(b, hint);
+    let (start, target) = match (first, last) {
+        (Some(start), _) => (start, b),
+        (None, Some(start)) => (start, a),
+        _ => return None,
+    };
+    let turn = if first.is_some() && last.is_some() {
+        hint
+    } else if start.0 == hint.0 {
+        (target.center().0, hint.1)
+    } else {
+        (hint.0, target.center().1)
+    };
+    let end = perpendicular(target, turn)?;
+    // A waypoint beyond both boxes needs a detour, not a retraced segment.
+    if (hint.0 - start.0) * (end.0 - turn.0) + (hint.1 - start.1) * (end.1 - turn.1) < 0.0 {
+        return None;
+    }
+    let mut path = simplify(vec![start, hint, turn, end]);
+    if first.is_none() {
+        path.reverse();
+    }
+    Some(path)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -399,51 +531,112 @@ pub(super) fn orthogonal_route(
     floating_target: Option<(f64, f64)>,
     waypoints: &[(f64, f64)],
 ) -> Option<Vec<(f64, f64)>> {
-    let source_box = source_rect.or_else(|| {
-        floating_source.map(|(x, y)| Rect {
-            x,
-            y,
-            width: 0.0,
-            height: 0.0,
+    if let (Some(a), Some(b), None, None, [hint]) = (
+        source_rect,
+        target_rect,
+        source_fixed,
+        target_fixed,
+        waypoints,
+    ) && let Some(path) = aligned_bend(a, b, *hint)
+    {
+        return Some(path);
+    }
+    let boxes = [
+        (source_rect, floating_source),
+        (target_rect, floating_target),
+    ]
+    .map(|(rect, point)| {
+        rect.or_else(|| {
+            point.map(|(x, y)| Rect {
+                x,
+                y,
+                ..Rect::default()
+            })
         })
-    })?;
-    let target_box = target_rect.or_else(|| {
-        floating_target.map(|(x, y)| Rect {
-            x,
-            y,
-            width: 0.0,
-            height: 0.0,
-        })
-    })?;
+    });
+    let [Some(source_box), Some(target_box)] = boxes else {
+        return None;
+    };
     let (default_source_side, default_target_side) = choose_sides(source_box, target_box);
-    let source_side = source_fixed
-        .and_then(|end| end.side)
-        .unwrap_or(default_source_side);
-    let target_side = target_fixed
-        .and_then(|end| end.side)
-        .unwrap_or(default_target_side);
-    let start = source_fixed
-        .filter(|end| end.fixed)
-        .map_or_else(|| source_side.anchor(source_box), |end| end.point);
-    let end = target_fixed
-        .filter(|end| end.fixed)
-        .map_or_else(|| target_side.anchor(target_box), |end| end.point);
-    let (sx, sy) = source_side.vector();
-    let (tx, ty) = target_side.vector();
-    // mxEdgeStyle.orthBuffer: the route always clears the shape before it is
-    // allowed to turn.
-    let source_jetty = (start.0 + sx * ORTH_BUFFER, start.1 + sy * ORTH_BUFFER);
-    let target_jetty = (end.0 + tx * ORTH_BUFFER, end.1 + ty * ORTH_BUFFER);
+    let hinted_side = |rect: Rect, point: Option<&(f64, f64)>, default: Side| {
+        point
+            .copied()
+            .filter(|(x, y)| {
+                !(rect.x..=rect.right()).contains(x) || !(rect.y..=rect.bottom()).contains(y)
+            })
+            .map_or(default, |(x, y)| {
+                choose_sides(
+                    rect,
+                    Rect {
+                        x,
+                        y,
+                        ..Rect::default()
+                    },
+                )
+                .0
+            })
+    };
+    let terminal = |rect, fixed: Option<&Endpoint>, hint, default| {
+        let side = fixed
+            .and_then(|end| end.side)
+            .unwrap_or_else(|| hinted_side(rect, hint, default));
+        let point = fixed
+            .filter(|end| end.fixed)
+            .map_or_else(|| side.anchor(rect), |end| end.point);
+        let (dx, dy) = side.vector();
+        // mxEdgeStyle.orthBuffer clears the shape before the route can turn.
+        (
+            side,
+            point,
+            (point.0 + dx * ORTH_BUFFER, point.1 + dy * ORTH_BUFFER),
+        )
+    };
+    let (source_side, start, source_jetty) = terminal(
+        source_box,
+        source_fixed,
+        waypoints.first(),
+        default_source_side,
+    );
+    let (target_side, end, target_jetty) = terminal(
+        target_box,
+        target_fixed,
+        waypoints.last(),
+        default_target_side,
+    );
     // The chain has to arrive at the target's jetty travelling along the side
     // the edge enters by; the jetty-to-shape segment is already on that axis,
     // so it is appended afterwards rather than routed. Without this the turn
     // lands on the jetty instead of halfway between the two shapes.
     let mut through = vec![start, source_jetty];
-    through.extend(waypoints.iter().copied());
+    // A single perpendicular bend between two facing ports marks a
+    // parallel run. Approaching and leaving through the same corner would
+    // create a doubled-back segment, effectively a T with no visible bend.
+    if let [hint] = waypoints
+        && source_side.opposite() == target_side
+        && let Some(run) = offset_run(source_jetty, target_jetty, *hint, source_side.horizontal())
+    {
+        through.extend(run);
+    } else {
+        through.extend(waypoints.iter().copied());
+    }
     through.push(target_jetty);
     let mut route = orthogonal_chain(&through, source_side.horizontal(), target_side.horizontal());
     route.push(end);
     Some(simplify(route))
+}
+
+fn offset_run(
+    a: (f64, f64),
+    b: (f64, f64),
+    hint: (f64, f64),
+    horizontal: bool,
+) -> Option<[(f64, f64); 2]> {
+    let orient = |(x, y)| if horizontal { (x, y) } else { (y, x) };
+    let ((u, y), (v, z), (t, h)) = (orient(a), orient(b), orient(hint));
+    if !(u.min(v)..=u.max(v)).contains(&t) || (y.min(z)..=y.max(z)).contains(&h) {
+        return None;
+    }
+    Some([orient((u, h)), orient((v, h))])
 }
 
 /// Insert the corners that make every segment axis-aligned.
@@ -920,7 +1113,8 @@ pub(super) fn draw_edge(
     clips: &mut Vec<ClipPath>,
 ) {
     let style = &cell.style;
-    let look = appearance(style, route_bounds(route), "none", "#000000");
+    let line_bounds = route_bounds(route);
+    let look = appearance(style, line_bounds, "none", "#000000");
     let stroke_width = style.number("strokewidth", 1.0).max(0.0);
     let color = style
         .color("strokecolor")
@@ -993,6 +1187,13 @@ pub(super) fn draw_edge(
         ..SourceMeta::default()
     };
     let path = edge_path(&line, style.flag("rounded"), style.flag("curved"));
+    let mut label = Vec::new();
+    let mut label_bounds = None;
+    draw_edge_label(cell, route, &mut label, &mut label_bounds, clips);
+    let label_gap = label_bounds.map(|caption| {
+        extend(bounds, caption);
+        caption.grow(2.0)
+    });
     if look.shadow && !path.is_empty() {
         nodes.push(shadow_node(
             &format!("drawio-{}-shadow", cell.id),
@@ -1002,6 +1203,26 @@ pub(super) fn draw_edge(
         ));
     }
     if !path.is_empty() {
+        let clip_id = label_gap
+            .filter(|_| style.get("labelbackgroundcolor").is_none())
+            .map(|label| {
+                let mut frame = Some(label);
+                extend(&mut frame, line_bounds);
+                let id = format!("drawio-{}-caption-gap", cell.id);
+                clips.push(ClipPath {
+                    id: id.clone(),
+                    d: format!(
+                        "{} {}",
+                        rectangle_path(frame.unwrap_or(label).grow(stroke_width + 2.0)),
+                        rectangle_path(label)
+                    ),
+                    transform: IDENTITY,
+                    fill_rule: "evenodd".into(),
+                    parent_id: None,
+                    additional_paths: Vec::new(),
+                });
+                id
+            });
         nodes.push(Node::Path {
             id: format!("drawio-{}", cell.id),
             d: path,
@@ -1017,7 +1238,7 @@ pub(super) fn draw_edge(
                 ..look.stroke.clone()
             },
             transform: IDENTITY,
-            clip_id: None,
+            clip_id,
             meta: meta.clone(),
         });
     }
@@ -1061,7 +1282,7 @@ pub(super) fn draw_edge(
             });
         }
     }
-    draw_edge_label(cell, route, nodes, bounds, clips);
+    nodes.extend(label);
 }
 
 pub(super) fn route_bounds(route: &[(f64, f64)]) -> Rect {
@@ -1129,24 +1350,20 @@ pub(super) fn draw_edge_label(
     if cell.label.trim().is_empty() {
         return;
     }
-    // mxGraph places an edge label at a position in [-1, 1] along the route,
-    // with 0 at the middle. The geometry's `y` is a perpendicular offset in
-    // pixels from that point, and `offset` is an absolute one on top of it.
-    let position = if cell.geometry.relative {
-        ((cell.geometry.x + 1.0) / 2.0).clamp(0.0, 1.0)
+    // Relative captions use the distance along the route and an orthogonal
+    // offset. Legacy absolute captions start at the center of the edge bounds.
+    let (x, y) = if cell.geometry.relative {
+        let position = ((cell.geometry.x + 1.0) / 2.0).clamp(0.0, 1.0);
+        let ((x, y), (ux, uy)) = point_along(route, position);
+        (x + uy * cell.geometry.y, y - ux * cell.geometry.y)
     } else {
-        0.5
-    };
-    let ((x, y), (ux, uy)) = point_along(route, position);
-    let perpendicular = if cell.geometry.relative {
-        cell.geometry.y
-    } else {
-        0.0
+        let frame = route_bounds(route);
+        (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0)
     };
     let offset = cell.geometry.offset.unwrap_or((0.0, 0.0));
     let anchor = Rect {
-        x: x + uy * perpendicular + offset.0,
-        y: y - ux * perpendicular + offset.1,
+        x: x + offset.0,
+        y: y + offset.1,
         width: 0.0,
         height: 0.0,
     };

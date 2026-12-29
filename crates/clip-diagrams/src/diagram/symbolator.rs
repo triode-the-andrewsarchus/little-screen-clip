@@ -1,20 +1,11 @@
 //! Real Symbolator HDL interface extraction and canonical symbol rendering.
 mod sources;
 
-const EXTRACTION_WARNING: &str = "Symbolator extracts declared interfaces; it does not compile or elaborate HDL, resolve external libraries, or validate implementation behavior";
+const EXTRACTION_WARNING: &str = "Symbolator reads interface declarations. It does not compile or elaborate HDL, load external libraries or check how the design behaves.";
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
-    let (pages, mut warnings) = pages(source)?;
-    let (svg, limitations) = super::compose_svg(
-        pages,
-        super::fonts::metric_fonts(),
-        "Arimo",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )?;
-    warnings.extend(limitations);
-    warnings.truncate(16);
-    Ok((svg, warnings))
+    let (pages, warnings) = pages(source)?;
+    super::compose_metric(pages, warnings, Some(16))
 }
 
 fn pages(source: &str) -> Result<(Vec<String>, Vec<String>), String> {
@@ -97,6 +88,10 @@ mod tests {
             );
             let (svg, _) = self::svg(source).unwrap();
             assert!(svg.contains("<path"));
+            assert!(svg.contains("graph-0-clip-hdl-page"));
+            assert!(svg.contains("graph-0-clip-hdl-port-section-0"));
+            assert!(svg.contains("graph-0-clip-hdl-port-l-636c6b"));
+            assert!(svg.contains("graph-0-clip-hdl-generic-l-5749445448"));
             assert!(!svg.contains("<text"));
             super::super::rasterize_svg(svg, true, super::super::ImagePolicy::Block).unwrap();
         }
@@ -132,6 +127,23 @@ mod tests {
         let (svg, _) = self::svg(&source).unwrap();
         assert!(!svg.contains("<image"));
         assert!(!svg.contains("<script"));
+    }
+
+    #[test]
+    fn inert_verilog_directives_do_not_hide_the_declared_interface() {
+        let device = "module bridge(input wire clk, output wire data); endmodule";
+        let with_directives = format!(
+            "`resetall\n`timescale 1ns / 1ps // units\r\n`default_nettype none\n{device}\n`resetall\n"
+        );
+        assert_eq!(pages(&with_directives).unwrap(), pages(device).unwrap());
+        for directive in [
+            "`resetall `include \"x\"",
+            "`timescale `DELAY/1ps",
+            "`ifdef SIM",
+        ] {
+            let error = pages(&format!("{directive}\n{device}")).unwrap_err();
+            assert!(error.contains("disabled"), "{error}");
+        }
     }
 
     #[test]

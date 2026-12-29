@@ -1,0 +1,12 @@
+@startuml
+left to right direction
+actor "Reader" as reader
+rectangle Files {
+    usecase "Read file" as Read
+    usecase "Inspect metadata" as Info
+    usecase "Edit labels" as Edit
+}
+reader --> Read
+reader --> Edit
+Read ..> Info : <<include>>
+@enduml

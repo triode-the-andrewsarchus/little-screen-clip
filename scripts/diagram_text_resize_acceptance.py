@@ -7,6 +7,7 @@ edit is saved and undone to exact authored bytes; the original fixture ends inta
 """
 from contextlib import contextmanager
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -29,10 +30,10 @@ def element(document, identity):
     return next(value for value in document["elements"] if value.get("id") == identity)
 
 
-def painted_bounds(path, color):
+def painted_bounds(path, color, top=280):
     """Measure actual flat authored fill, excluding toolbar and source words."""
     with Image.open(path).convert("RGB") as image:
-        points = [(x, y) for y in range(280, image.height - 50)
+        points = [(x, y) for y in range(top, image.height - 50)
                   for x in range(100, image.width - 20)
                   if all(abs(a - b) <= 3 for a, b in zip(image.getpixel((x, y)), color))]
     assert len(points) > 1500, f"authored {color} artwork must be visible"
@@ -40,9 +41,9 @@ def painted_bounds(path, color):
             max(x for x, _ in points) + 1, max(y for _, y in points) + 1)
 
 
-def artwork(session, shot, expected=()):
+def artwork(session, shot, expected=(), *, property_name="Stroke"):
     def ready():
-        session.observe(shot, ["Stroke", *expected], timeout_seconds=45)
+        session.observe(shot, [property_name, *expected], timeout_seconds=45)
         try:
             blue = painted_bounds(session.output / f"{shot}.png", BLUE)
             green = painted_bounds(session.output / f"{shot}.png", GREEN)
@@ -114,20 +115,30 @@ def canvas_focus(session, screen):
     session.click(*screen(380, 265))
 
 
-def undo_exact(session, path, screen, expected, shot):
+def undo_exact(session, path, screen, expected, shot, *, outside_image=()):
     canvas_focus(session, screen)
     session.key("z", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_bytes() == expected, "shared Undo/Save restores exact prior bytes")
-    return artwork(session, shot)
+    if not outside_image:
+        return artwork(session, shot)
+
+    def restored():
+        session.observe(shot, ["Diagram"], expected_any=["Opacity", "Stroke"])
+        with Image.open(session.output / f"{shot}.png").convert("RGB") as restored_image:
+            return all(min(restored_image.getpixel(point)) > 240 for point in outside_image)
+    wait_for(restored, "the enlarged image retracts from both strips after undo")
+    return painted_bounds(session.output / f"{shot}.png", BLUE), painted_bounds(session.output / f"{shot}.png", GREEN)
 
 
 def replace_text(session, shot, value):
     session.observe(shot, ["Apply text", "Cancel"])
-    try:
-        apply = isolated_control(session, shot, "Apply", (0, 180, 360, 650))
-    except RuntimeError:
-        apply = session.word(shot, "Apply", tree=True)
+    apply = session.word(shot, "Apply", tree=True, required=False)
+    if apply is None:
+        # The light theme uses reversed type on the primary button. Its
+        # lettering is visible in the isolated single-line region below.
+        cancel = session.word(shot, "Cancel", tree=True)
+        apply = (cancel[0] - 90, cancel[1])
     assert apply[0] < 330, "text editing stays docked in the fixed sidebar"
     # The four-row docked TextEdit lies immediately above its Apply button.
     session.click(apply[0] + 120, apply[1] - 40)
@@ -138,8 +149,8 @@ def replace_text(session, shot, value):
     assert private.run_checked(["wl-paste", "--no-newline"], env=session.env) == value, \
         "the docked field must contain the exact submitted draft"
     # Defocus the field before OCR: its caret can turn a final 'e' into 'd'
-    # in light appearance. The form heading leaves the exact draft intact.
-    session.click(apply[0] + 120, apply[1] - 140)
+    # in light appearance. The Stroke heading leaves the exact draft intact.
+    session.click(124, apply[1] + 30)
     session.observe(shot + "-entered", [*value.split(), "Apply text"])
     # The form remains in the fixed sidebar while this field is edited.
     session.click(apply[0] + 8, apply[1])
@@ -229,14 +240,14 @@ def label_binding(session, path, blue):
 
 
 @contextmanager
-def held_drag(session, start, end, shot, path, before_bytes):
+def held_drag(session, start, end, shot, path, before_bytes, *, property_name="Stroke"):
     drag = subprocess.Popen(
         [str(session.pointer), "drag-held", "1280", "800", *map(str, start), *map(str, end)],
         env=session.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True)
     try:
         assert drag.stdout.readline().strip() == "holding private drag"
-        session.observe(shot, ["Stroke"], preserve_pointer=True)
+        session.observe(shot, [property_name], preserve_pointer=True)
         assert drag.poll() is None, "artwork is inspected before pointer release"
         assert path.read_bytes() == before_bytes, "held resize cannot write the source"
         yield shot
@@ -274,7 +285,7 @@ def resize_cropped_image(session, path, blue):
     image = element(ORIGINAL, "embedded-image")
     session.click(*screen(image["x"] + image["width"] / 2,
                           image["y"] + image["height"] / 2))
-    artwork(session, "17-image-selected")
+    artwork(session, "17-image-selected", ["Drag a corner"], property_name="Opacity")
     start = screen(image["x"] + image["width"], image["y"] + image["height"])
     end = (start[0] + 24, start[1] + 18)
     top_left = screen(image["x"], image["y"])
@@ -285,7 +296,7 @@ def resize_cropped_image(session, path, blue):
               ((top_left[0] + start[0]) // 2, start[1] + 9)]
     with Image.open(session.output / "17-image-selected.png").convert("RGB") as before:
         assert all(min(before.getpixel(point)) > 240 for point in strips), strips
-    with held_drag(session, start, end, "18-image-resize-held", path, SOURCE):
+    with held_drag(session, start, end, "18-image-resize-held", path, SOURCE, property_name="Opacity"):
         with Image.open(session.output / "18-image-resize-held.png").convert("RGB") as held:
             for point in strips:
                 pixel = held.getpixel(point)
@@ -296,10 +307,58 @@ def resize_cropped_image(session, path, blue):
     changed = element(resized, "embedded-image")
     assert abs(changed["width"] / changed["height"] - image["width"] / image["height"]) < 1e-8
     assert abs((changed["width"] - image["width"]) * scale - 24) < 5
-    undo_exact(session, path, screen, SOURCE, "19-image-resize-undone")
+    return undo_exact(session, path, screen, SOURCE, "19-image-resize-undone", outside_image=strips)
+
+
+def vertical_artwork(path, original):
+    """Measure the actual rotated ellipse and the dark letters inside its fill."""
+    x0, y0, x1, y1 = original
+    x, y = (x0 + x1) // 2, (y0 + y1) // 2
+    w, h = x1 - x0, y1 - y0
+    target = (x - h // 2, y - w // 2, x + h // 2, y + w // 2)
+    actual = painted_bounds(path, GREEN, top=206)
+    assert all(abs(a - b) < 5 for a, b in zip(target, actual)), (target, actual)
+    with Image.open(path).convert("RGB") as image:
+        ink = [(u, v) for u in range(x - 50, x + 50) for v in range(y - 97, y + 97)
+               if max(image.getpixel((u, v))) < 110]
+    xs, ys = zip(*ink)
+    assert max(ys) - min(ys) > 100 and max(xs) - min(xs) < 70, "the bound label must turn too"
+
+
+def rotate_box(session, path, blue, green):
+    _, screen = mapping(blue)
+    x, y = (green[0] + green[2]) // 2, (green[1] + green[3]) // 2
+    session.click(x, y)
+    session.observe("20-rotation-ring", ["Stroke", "Explore"])
+    start = (x, green[1] - 31)
+    end = (x + y - start[1], y)
+    with held_drag(session, start, end, "21-turn-held", path, SOURCE):
+        vertical_artwork(session.output / "21-turn-held.png", green)
+    _, result = save_document(session, path,
+        lambda doc: element(doc, "explore")["angle"] != 0,
+        "Turning the container and caption saves one change")
+    box = element(result, "explore")
+    assert abs(math.degrees(box["angle"]) - 90) < 2
+    assert element(result, "explore-label")["angle"] == box["angle"]
+    assert element(result, "capture") == element(ORIGINAL, "capture")
+    arrow = element(result, "connection")
+    assert (arrow["x"], arrow["y"]) == (322, 175)
+    dx, dy = arrow["points"][-1]
+    # A centered binding still faces the opposite end after a quarter turn.
+    assert abs(arrow["x"] + dx - 473) < 1 and abs(dy) < 1
+    session.observe("22-turned", ["Stroke", "Explore"])
+    vertical_artwork(session.output / "22-turned.png", green)
+    undo_exact(session, path, screen, SOURCE, "23-turn-undone")
 
 
 def exercise(session, root):
+    session.ocr_regions = [
+        ("strip-title-shape-apply.png", (110, 355, 197, 391)),
+        ("strip-title-apply.png", (110, 339, 197, 375)),
+        ("strip-title-label-fit.png", (352, 674, 892, 704)),
+        ("strip-title-scrolled.png", (110, 298, 197, 334)),
+        ("strip-title-rejected.png", (110, 362, 197, 398)),
+    ]
     path = root / "a-text-resize.excalidraw"
     session.observe("01-folder", [path.name])
     session.click(*session.word("01-folder", path.name))
@@ -314,7 +373,8 @@ def exercise(session, root):
     blue, green = artwork(session, "13-original-confirmed")
     resize_box(session, path, blue, green)
     blue, _ = artwork(session, "16-original-confirmed")
-    resize_cropped_image(session, path, blue)
+    blue, green = resize_cropped_image(session, path, blue)
+    rotate_box(session, path, blue, green)
     assert path.read_bytes() == SOURCE
 
 

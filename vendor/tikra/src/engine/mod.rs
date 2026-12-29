@@ -8,6 +8,8 @@ pub mod basic;
 pub mod calendar;
 pub mod chains;
 pub mod circuits;
+mod tkz_graph;
+mod inline_pictures;
 pub mod coords;
 pub mod datavis;
 pub mod decorations;
@@ -2061,6 +2063,9 @@ impl Engine {
                 }
                 if cmd == Cmd::Usetikzlibrary && a.split(',').any(|l| l.trim() == "positioning") {
                     self.st.positioning = true;
+                }
+                if cmd == Cmd::Usepackage && a.split(',').any(|package| package.trim() == "tkz-graph") {
+                    self.run_tokens(tikra_tokens(&tkz_graph::definitions()))?;
                 }
                 // `\usepackage[T1]{fontenc}`: text kerned as the T1 fonts kern it (the last encoding
                 // listed is the one in force)

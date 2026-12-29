@@ -12,12 +12,17 @@ pub enum Shape {
     Circle,
     Ellipse,
     Hexagon,
+    Diamond,
     Cylinder,
+    Bucket,
     Pipe,
     Person,
     Robot,
     Folder,
     WebBrowser,
+    Window,
+    Shell,
+    Terminal,
     MobileDevicePortrait,
     MobileDeviceLandscape,
     Component,
@@ -236,40 +241,20 @@ impl Styles {
 
         for style in &self.elements {
             if tags.iter().any(|t| t == &style.tag) {
-                // Merge style properties (later styles override earlier ones)
-                if style.shape.is_some() {
-                    result.shape = style.shape;
-                }
-                if style.icon.is_some() {
-                    result.icon = style.icon.clone();
-                }
-                if style.width.is_some() {
-                    result.width = style.width;
-                }
-                if style.height.is_some() {
-                    result.height = style.height;
-                }
-                if style.background.is_some() {
-                    result.background = style.background.clone();
-                }
-                if style.color.is_some() {
-                    result.color = style.color.clone();
-                }
-                if style.stroke.is_some() {
-                    result.stroke = style.stroke.clone();
-                }
-                if style.stroke_width.is_some() {
-                    result.stroke_width = style.stroke_width;
-                }
-                if style.font_size.is_some() {
-                    result.font_size = style.font_size;
-                }
-                if style.border.is_some() {
-                    result.border = style.border;
-                }
-                if style.opacity.is_some() {
-                    result.opacity = style.opacity;
-                }
+                // Later matching styles replace only the properties they supply.
+                result.shape = style.shape.or(result.shape);
+                result.icon = style.icon.clone().or(result.icon);
+                result.width = style.width.or(result.width);
+                result.height = style.height.or(result.height);
+                result.background = style.background.clone().or(result.background);
+                result.color = style.color.clone().or(result.color);
+                result.stroke = style.stroke.clone().or(result.stroke);
+                result.stroke_width = style.stroke_width.or(result.stroke_width);
+                result.font_size = style.font_size.or(result.font_size);
+                result.border = style.border.or(result.border);
+                result.opacity = style.opacity.or(result.opacity);
+                result.metadata = style.metadata.or(result.metadata);
+                result.description = style.description.or(result.description);
             }
         }
 

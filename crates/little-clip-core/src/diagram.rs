@@ -1,5 +1,5 @@
 //! Diagram syntax identities shared by Markdown and standalone file viewers.
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 /// Bounded WaveJSON parsing shared by rendering and graphical editing.
 pub mod wavejson;
@@ -18,6 +18,49 @@ pub mod mermaid;
 
 /// Maximum decoded UTF-8 source size for an explicit native drawing.
 pub const MAX_DRAWING_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum path segments in a native diagram frame, including glyph outlines.
+pub const MAX_PAINT_SEGMENTS: usize = 262_144;
+
+/// Upper bound on either axis of the character drawing canvas.
+pub const GRID_AXIS_LIMIT: usize = 256;
+
+/// Narrow GoAT and SvgBob drawings can spend more of the existing cell
+/// budget vertically. The Ditaa bridge has a separate row limit.
+pub fn fits_character_grid(format: Format, width: usize, height: usize) -> bool {
+    let max_rows = if format == Format::Ditaa {
+        128
+    } else {
+        GRID_AXIS_LIMIT
+    };
+    width <= GRID_AXIS_LIMIT && height <= max_rows && width * height <= 32_768
+}
+
+/// Apply disjoint UTF-8 byte ranges from a single source revision. Insertions
+/// at the same boundary retain input order and must precede a replacement there.
+/// Reject the whole change if a range overlaps or splits a character.
+pub fn apply_edits(
+    source: &str,
+    mut changes: Vec<(Range<usize>, impl AsRef<str>)>,
+) -> Result<String, String> {
+    changes.sort_by_key(|(span, _)| span.start);
+    let mut next = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (span, value) in changes {
+        source
+            .get(span.clone())
+            .ok_or("Invalid diagram edit range")?;
+        next.push_str(
+            source
+                .get(cursor..span.start)
+                .ok_or("Overlapping diagram edits")?,
+        );
+        next.push_str(value.as_ref());
+        cursor = span.end;
+    }
+    next.push_str(&source[cursor..]);
+    Ok(next)
+}
 
 /// A diagram syntax with an integrated native renderer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -65,37 +108,13 @@ impl Format {
             .to_ascii_lowercase()
             .as_str()
         {
-            "pikchr" => Some(Self::Pikchr),
-            "svgbob" | "bob" => Some(Self::Svgbob),
-            "mermaid" | "mmd" => Some(Self::Mermaid),
-            "lini" => Some(Self::Lini),
-            "graphviz" | "dot" => Some(Self::Graphviz),
-            "d2" => Some(Self::D2),
-            "bpmn" | "bpmn2" => Some(Self::Bpmn),
-            "wavedrom" | "wavejson" => Some(Self::Wavedrom),
-            "excalidraw" => Some(Self::Excalidraw),
-            "wireviz" => Some(Self::Wireviz),
-            "nomnoml" | "noml" => Some(Self::Nomnoml),
-            "dbml" => Some(Self::Dbml),
-            "goat" => Some(Self::Goat),
-            "bytefield" => Some(Self::Bytefield),
-            "erd" | "er" => Some(Self::Erd),
-            "plantuml" | "puml" | "c4plantuml" => Some(Self::Plantuml),
-            "drawio" | "diagramsnet" => Some(Self::Drawio),
-            "structurizr" => Some(Self::Structurizr),
-            "vega" => Some(Self::Vega),
-            "vegalite" | "vega-lite" => Some(Self::VegaLite),
-            "blockdiag" => Some(Self::Blockdiag),
-            "seqdiag" => Some(Self::Seqdiag),
-            "actdiag" => Some(Self::Actdiag),
-            "nwdiag" => Some(Self::Nwdiag),
-            "packetdiag" => Some(Self::Packetdiag),
-            "rackdiag" => Some(Self::Rackdiag),
-            "ditaa" => Some(Self::Ditaa),
-            "tikz" | "pgf" | "pgfplots" => Some(Self::Tikz),
-            "umlet" | "uxf" => Some(Self::Umlet),
-            "symbolator" => Some(Self::Symbolator),
-            _ => None,
+            "bob" => Some(Self::Svgbob),
+            "mmd" => Some(Self::Mermaid),
+            "dot" => Some(Self::Graphviz),
+            "c4plantuml" => Some(Self::Plantuml),
+            "diagramsnet" => Some(Self::Drawio),
+            "vega-lite" => Some(Self::VegaLite),
+            name => Self::shared_name(name),
         }
     }
 
@@ -153,11 +172,21 @@ impl Format {
     /// Recognizes extension candidates without treating fence aliases as paths.
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
+            "gv" => Some(Self::Graphviz),
+            "pu" | "iuml" => Some(Self::Plantuml),
+            "dio" => Some(Self::Drawio),
+            name => Self::shared_name(name),
+        }
+    }
+
+    // These spellings are unambiguous in both file names and Markdown fences.
+    fn shared_name(name: &str) -> Option<Self> {
+        match name {
             "pikchr" => Some(Self::Pikchr),
             "svgbob" => Some(Self::Svgbob),
             "mermaid" => Some(Self::Mermaid),
             "lini" => Some(Self::Lini),
-            "gv" | "graphviz" => Some(Self::Graphviz),
+            "graphviz" => Some(Self::Graphviz),
             "d2" => Some(Self::D2),
             "bpmn" | "bpmn2" => Some(Self::Bpmn),
             "wavedrom" | "wavejson" => Some(Self::Wavedrom),
@@ -168,8 +197,8 @@ impl Format {
             "goat" => Some(Self::Goat),
             "bytefield" => Some(Self::Bytefield),
             "erd" | "er" => Some(Self::Erd),
-            "plantuml" | "puml" | "pu" | "iuml" => Some(Self::Plantuml),
-            "drawio" | "dio" => Some(Self::Drawio),
+            "plantuml" | "puml" => Some(Self::Plantuml),
+            "drawio" => Some(Self::Drawio),
             "structurizr" => Some(Self::Structurizr),
             "vega" => Some(Self::Vega),
             "vegalite" => Some(Self::VegaLite),
@@ -218,9 +247,9 @@ impl Format {
             .or_else(|| match extension.to_ascii_lowercase().as_str() {
                 "dsl" => structurizr_signature(source).then_some(Self::Structurizr),
                 "tex" => tikz_signature(source).then_some(Self::Tikz),
-                "diag" => blockdiag_format(source),
+                "diag" => blockdiag_format(source).or_else(|| anonymous_diag_file(source)),
                 "edn" | "bf" => bytefield_signature(source).then_some(Self::Bytefield),
-                "bob" => svgbob_signature(source).then_some(Self::Svgbob),
+                "bob" => svgbob_file(source).then_some(Self::Svgbob),
                 "mmd" => mermaid_signature(source).then_some(Self::Mermaid),
                 "dot" => dot_signature(source).then_some(Self::Graphviz),
                 "xml" => {
@@ -241,13 +270,20 @@ impl Format {
             })
     }
 
+    /// Eligibility for both automatic and user-selected clipboard diagrams.
+    pub fn accepts_snippet(source: &str) -> bool {
+        source.len() <= 256 * 1024
+            && !source.contains('\0')
+            && !source.trim_start_matches('\u{feff}').trim().is_empty()
+    }
+
     /// Recognizes distinctive diagram syntax in extensionless clipboard text.
     ///
     /// This is a bounded hint, not validation. Callers must fall back to text
     /// when native rendering fails. Ambiguous edge-only D2 and bare math are not
     /// claimed; explicit files and Markdown fences remain available for them.
     pub fn from_snippet(source: &str) -> Option<Self> {
-        if source.len() > 256 * 1024 || source.contains('\0') {
+        if !Self::accepts_snippet(source) {
             return None;
         }
         let source = source.trim_start_matches('\u{feff}').trim();
@@ -263,6 +299,9 @@ impl Format {
             (Self::Pikchr, pikchr_signature),
             (Self::Lini, lini_signature),
             (Self::D2, d2_signature),
+            // Explicit Ditaa color tokens disambiguate otherwise identical
+            // square frames before the generic character drawing check.
+            (Self::Ditaa, ditaa_signature),
             (Self::Svgbob, svgbob_signature),
             (Self::Goat, goat_signature),
             (Self::Bytefield, bytefield_signature),
@@ -272,7 +311,6 @@ impl Format {
             (Self::Structurizr, structurizr_signature),
             (Self::Tikz, tikz_signature),
             (Self::Umlet, umlet_signature),
-            (Self::Ditaa, ditaa_signature),
         ];
         signatures
             .iter()
@@ -378,14 +416,19 @@ fn tikz_signature(source: &str) -> bool {
 }
 
 fn umlet_signature(source: &str) -> bool {
-    xml_root_matches(source, None, &[b"diagram"])
+    xml_root_matches(source, None, &[b"diagram", b"umlet_diagram"])
         && source.contains("<element>")
         && source.contains("<panel_attributes>")
         && source.contains("<coordinates>")
 }
 
-fn ditaa_signature(source: &str) -> bool {
-    source.starts_with("@startditaa") && source.lines().any(|line| line.trim() == "@endditaa")
+#[cfg(test)]
+#[test]
+fn historical_umlet_xml_is_recognized_as_a_snippet() {
+    let source = "<umlet_diagram><element><type>com.umlet.element.base.Class</type>\
+        <coordinates><x>0</x><y>0</y><w>100</w><h>50</h></coordinates>\
+        <panel_attributes>Person</panel_attributes></element></umlet_diagram>";
+    assert_eq!(Format::from_snippet(source), Some(Format::Umlet));
 }
 
 fn blockdiag_format(source: &str) -> Option<Format> {
@@ -405,6 +448,59 @@ fn blockdiag_format(source: &str) -> Option<Format> {
     // and comment rules; this remains a bounded hint, never a second parser.
     let header = format!("digraph{}", &source[end..]);
     dot_signature(&header).then_some(format)
+}
+
+// The tools in the blockdiag family also accept bare braces or a shared
+// 'diagram' header. Only infer a dialect for .diag files, never for pasted
+// text. An ordinary A -> B edge alone could be any of three languages.
+fn anonymous_diag_file(source: &str) -> Option<Format> {
+    use std::sync::LazyLock;
+    static LITERALS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?s)/\*.*?\*/|//[^\r\n]*|#[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#,
+        )
+        .expect("static diagram comment and string syntax")
+    });
+    static HINTS: LazyLock<Vec<(Format, regex::Regex)>> = LazyLock::new(|| {
+        [
+            (Format::Nwdiag, r"(?:^|[;{}])\s*network\b[^;{}=\[\]]*\{"),
+            (Format::Actdiag, r"(?:^|[;{}])\s*lane\b[^;{}=\[\]]*\{"),
+            (Format::Packetdiag, r"(?m)(?:^|[;{}])\s*\d+\s*-\s*\d+\s*:"),
+            (
+                Format::Rackdiag,
+                r"(?:^|[;{}])\s*(?:rack\b[^;{}=]*\{|\*\s+\w|\d+\s*:\s*\w)",
+            ),
+            (
+                Format::Seqdiag,
+                r"\b(?:alt|loop|opt|par)\s*\{|=>|===|\b(?:leftnote|rightnote)\s*=|\[\s*activated\b",
+            ),
+            (
+                Format::Blockdiag,
+                r"\bgroup\b[^;{}=\[\]]*\{|->[^\n;{}]*->|>-|-<|\b(?:numbered|hstyle)\s*=",
+            ),
+        ]
+        .into_iter()
+        .map(|(format, hint)| {
+            (
+                format,
+                regex::Regex::new(hint).expect("static diagram dialect hint"),
+            )
+        })
+        .collect()
+    });
+    let prefix = &source[..source.floor_char_boundary(source.len().min(32 * 1024))];
+    let text = dot_trivia(prefix.trim_start_matches('\u{feff}'))?;
+    let rest = if text.starts_with('{') {
+        text
+    } else {
+        let tail = text.strip_prefix("diagram")?;
+        dot_signature(&format!("digraph{tail}")).then_some(tail)?
+    };
+    let tokens = LITERALS.replace_all(rest, " ");
+    let (_, body) = tokens.split_once('{')?;
+    HINTS
+        .iter()
+        .find_map(|(format, hint)| hint.is_match(body).then_some(*format))
 }
 
 fn vega_format(source: &str) -> Option<Format> {
@@ -506,9 +602,17 @@ fn structurizr_signature(source: &str) -> bool {
     let Some(header) = HEADER.find(source) else {
         return false;
     };
-    let Some(body) = dot_trivia(&source[header.end()..]) else {
+    let Some(mut body) = dot_trivia(&source[header.end()..]) else {
         return false;
     };
+    // A workspace may choose the identifier scope before declaring its model.
+    if let Some(directive) = body.strip_prefix("!identifiers")
+        && directive.starts_with(char::is_whitespace)
+        && let Some((scope, rest)) = directive.split_once('\n')
+        && matches!(scope.trim(), "hierarchical" | "flat")
+    {
+        body = dot_trivia(rest).unwrap_or_default();
+    }
     ["model", "views"].iter().any(|keyword| {
         body.strip_prefix(keyword)
             .and_then(dot_trivia)
@@ -596,9 +700,27 @@ fn nomnoml_relation(line: &str) -> bool {
 }
 
 fn pikchr_signature(source: &str) -> bool {
-    let first = source.lines().next().unwrap_or_default();
+    if pikchr_shape(source.lines().next().unwrap_or_default(), false) {
+        return true;
+    }
+    // A named file or box alone could be a configuration key. Require
+    // a connection statement as well before claiming that kind of snippet.
+    let mut lines = dot_trivia(source).unwrap_or_default().lines();
+    let Some((name, object)) = lines.next().and_then(|line| line.split_once(':')) else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && pikchr_shape(object.trim_start(), true)
+        && lines
+            .map(str::trim_start)
+            .any(|line| line.starts_with("arrow from ") || line.starts_with("line from "))
+}
+
+fn pikchr_shape(first: &str, named: bool) -> bool {
     let (word, rest) = first.split_once(char::is_whitespace).unwrap_or((first, ""));
-    matches!(word, "box" | "circle" | "ellipse" | "oval" | "cylinder")
+    (matches!(word, "box" | "circle" | "ellipse" | "oval" | "cylinder")
+        || named && matches!(word, "file" | "diamond"))
         && rest.trim_start().starts_with('"')
 }
 
@@ -753,14 +875,79 @@ fn goat_signature(source: &str) -> bool {
             .any(|line| line.contains('|') || line.contains('│'))
 }
 
+/// Named fill tokens offered by the Ditaa character drawing tools.
+pub const DITAA_TINTS: [&str; 6] = ["cBLU", "cGRE", "cYEL", "cPNK", "cRED", "cBLK"];
+
+fn ascii_border(line: &str) -> bool {
+    line.starts_with('+')
+        && line.ends_with('+')
+        && line.bytes().all(|byte| matches!(byte, b'+' | b'-' | b' '))
+        && line.contains("--")
+}
+
+fn ditaa_signature(source: &str) -> bool {
+    if source.starts_with("@startditaa") {
+        return source.lines().any(|line| line.trim() == "@endditaa");
+    }
+    let mut lines = source.lines();
+    let Some(top) = lines.next().filter(|line| ascii_border(line)) else {
+        return false;
+    };
+    // A vertical wire can add a junction to the lower border. Check
+    // the width instead of requiring the two edge strings to be equal.
+    let mut tinted = false;
+    for line in lines.map(str::trim) {
+        if line.len() == top.len() && ascii_border(line) {
+            return tinted;
+        }
+        if line.starts_with('|') && line.ends_with('|') {
+            tinted |= line
+                .split('|')
+                .flat_map(str::split_whitespace)
+                .any(|token| DITAA_TINTS.contains(&token));
+        }
+    }
+    false
+}
+
 fn svgbob_signature(source: &str) -> bool {
     let first = source.lines().next().unwrap_or_default();
-    first.starts_with('+')
-        && first.ends_with('+')
-        && first.bytes().all(|byte| matches!(byte, b'+' | b'-' | b' '))
-        && first.contains("--")
+    ascii_border(first)
         && source.lines().skip(1).any(|line| line.trim() == first)
         && source.lines().any(|line| line.trim().starts_with('|'))
+}
+
+// A .bob gallery or circuit often starts with whitespace, a wire or an arc
+// instead of a rectangular frame. Keep the stricter clipboard signature.
+fn svgbob_file(source: &str) -> bool {
+    let source = &source[..source.floor_char_boundary(source.len().min(32 * 1024))];
+    let lines = source.lines().take(128);
+    if source.trim_start().starts_with("o->")
+        && lines
+            .clone()
+            .skip(1)
+            .filter(|line| {
+                line.matches([
+                    '-', '.', '|', '_', '/', '\\', '(', ')', '\'', '─', '│', '═', '║',
+                ])
+                .nth(3)
+                .is_some()
+            })
+            .nth(1)
+            .is_some()
+    {
+        return true;
+    }
+    svgbob_signature(source.trim_start())
+        || (lines
+            .clone()
+            .filter(|line| line.contains("+--") || line.contains("--+"))
+            .nth(1)
+            .is_some()
+            && lines
+                .filter(|line| line.matches('|').nth(1).is_some())
+                .nth(1)
+                .is_some())
 }
 
 fn lini_declaration(line: &str) -> bool {
@@ -912,42 +1099,35 @@ fn mermaid_signature(source: &str) -> bool {
     }
     let prefix = &source[..end];
     let metadata = crate::markdown_metadata::parse(prefix);
-    let mut body = &prefix[metadata.as_ref().map_or(0, |metadata| metadata.body_start)..];
-    body = body.trim_start_matches('\u{feff}');
-    loop {
-        body = body.trim_start();
-        if body.starts_with("%%{") {
-            let Some(end) = body.find("}%%") else {
-                return false;
-            };
-            body = &body[end + 3..];
-        } else if body.starts_with("%%") {
-            let Some((_, remaining)) = body.split_once('\n') else {
-                return false;
-            };
-            body = remaining;
-        } else {
-            break;
-        }
-    }
-    let line = body.lines().next().unwrap_or_default();
-    let word = line
-        .split(|value: char| value.is_whitespace() || value == ';')
-        .next()
-        .unwrap_or_default();
-    let rest = line[word.len()..].trim();
+    let body = &prefix[metadata.as_ref().map_or(0, |m| m.body_start)..];
+    let Some(mermaid::Header {
+        family: word,
+        arguments: rest,
+        line,
+    }) = mermaid::header(body, usize::MAX)
+    else {
+        return false;
+    };
     match word {
+        "json" | "json-beta" if rest.is_empty() => {
+            body[line.end..].trim_start().starts_with(['{', '['])
+        }
+        "yaml" | "yaml-beta" if rest.is_empty() => mermaid::yaml_signature(&body[line.end..]),
         "graph" | "flowchart" => rest
             .split(|value: char| value.is_whitespace() || value == ';')
             .next()
             .is_some_and(|direction| matches!(direction, "LR" | "RL" | "TD" | "TB" | "BT")),
         "pie" => rest.is_empty() || rest.starts_with("title ") || rest.starts_with("showData"),
         "sequenceDiagram" | "classDiagram" | "stateDiagram" | "stateDiagram-v2" | "erDiagram"
-        | "requirementDiagram" | "quadrantChart" | "C4Context" | "C4Container" | "C4Component"
-        | "C4Dynamic" | "C4Deployment" | "gitGraph" => true,
+        | "quadrantChart" | "C4Context" | "C4Container" | "C4Component" | "C4Dynamic"
+        | "C4Deployment" | "gitGraph" => true,
+        h if h.eq_ignore_ascii_case("requirementDiagram") => true,
         "gantt" | "timeline" | "journey" | "mindmap" | "kanban" | "xychart" | "xychart-beta"
-        | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta"
-        | "sankey-beta" | "radar-beta" | "treemap-beta" | "zenuml" => {
+        | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta" | "gitGraph:"
+        | "sankey" | "sankey-beta" | "radar-beta" | "radar-beta:" | "treemap-beta" | "treemap"
+        | "zenuml" | "cynefin-beta" | "eventmodeling" | "ishikawa-beta" | "railroad-beta"
+        | "railroad-abnf-beta" | "railroad-ebnf-beta" | "railroad-peg-beta" | "treeView-beta"
+        | "usecase-beta" | "venn-beta" | "wardley-beta" | "agentflow-beta" | "swimlane-beta" => {
             rest.is_empty() || rest.starts_with(';')
         }
         _ => false,
@@ -957,6 +1137,99 @@ fn mermaid_signature(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_and_fence_aliases_remain_distinct() {
+        for fence in [
+            "dot",
+            "mmd",
+            "bob",
+            "diagramsnet",
+            "c4plantuml",
+            "vega-lite",
+        ] {
+            assert!(Format::from_language(fence).is_some());
+            assert!(Format::from_extension(fence).is_none());
+        }
+        for extension in ["gv", "pu", "iuml", "dio"] {
+            assert!(Format::from_extension(extension).is_some());
+            assert!(Format::from_language(extension).is_none());
+        }
+        assert_eq!(Format::from_language("PUML theme"), Some(Format::Plantuml));
+        assert_eq!(Format::from_extension("PUML"), Some(Format::Plantuml));
+    }
+
+    #[test]
+    fn edits_share_offsets_and_reject_partial_or_overlapping_replacements() {
+        let source = "A → B\r\n";
+        assert_eq!(
+            apply_edits(
+                source,
+                vec![(6..7, "C"), (2..2, "1"), (0..1, "First"), (2..2, "2")]
+            )
+            .unwrap(),
+            "First 12→ C\r\n"
+        );
+        for span in [3..5, 0..4, 4..12, 5..99, 1..6] {
+            assert!(apply_edits(source, vec![(0..2, ""), (span, "x")]).is_err());
+        }
+    }
+
+    #[test]
+    fn bob_files_recognize_indented_wiring_without_claiming_clipboard_text() {
+        let circuit = "\n  +---o-----+\n  |         |\n  |   +-----+\n  |   |\n  +---+\n";
+        let path = Path::new("circuit.bob");
+        assert_eq!(
+            Format::from_source_path(path, circuit),
+            Some(Format::Svgbob)
+        );
+        assert_eq!(Format::from_snippet(circuit), None);
+        assert_eq!(Format::from_source_path(path, "A | B\n--|--\nC | D"), None);
+    }
+
+    #[test]
+    fn shared_headers_require_unambiguous_file_syntax() {
+        for (source, kind) in [
+            ("diagram {group {A -> B;}}", Format::Blockdiag),
+            ("diagram \"A { B\" {lane Client {A;}}", Format::Actdiag),
+            ("{ A -> B [rightnote = \"yes\"]; }", Format::Seqdiag),
+            (
+                "{ colwidth = 32\n0-7: Header\n8-9: Flags\n}",
+                Format::Packetdiag,
+            ),
+            ("{ * server 1; * server 2; }", Format::Rackdiag),
+            (
+                "{ // lane Person {\n network lan { A; B; } }",
+                Format::Nwdiag,
+            ),
+        ] {
+            assert_eq!(Format::from_source_extension("diag", source), Some(kind));
+            assert_eq!(Format::from_snippet(source), None);
+        }
+        for source in [
+            "diagram { A -> B; }",
+            r#"diagnostics { network home { A } }"#,
+            r#"{A [label = "lane Guest { a }"]; /* -> -> */}"#,
+            r#"{"name":"A => B", "contents":"0-7: test"}"#,
+        ] {
+            assert_eq!(Format::from_source_extension("diag", source), None);
+        }
+        let scoped = "workspace {\n  !identifiers hierarchical\n // Scope\n model { }\n}";
+        assert_eq!(
+            Format::from_source_extension("dsl", scoped),
+            Some(Format::Structurizr)
+        );
+        let plot = "o->  Network\n .----.\n | OK |\n '----'";
+        assert_eq!(
+            Format::from_source_extension("bob", plot),
+            Some(Format::Svgbob)
+        );
+        assert_eq!(
+            Format::from_source_extension("bob", "o-> pointer\nordinary text"),
+            None
+        );
+    }
+
     #[test]
     fn ambiguous_ascii_and_packet_suffixes_keep_unrelated_sources_as_text() {
         let ascii = "+--------+\n| Source |\n+--------+\n";
@@ -1456,6 +1729,50 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_recognizes_named_pikchr_and_colored_ditaa_examples_without_the_suffix() {
+        for (source, format) in [
+            (
+                include_str!("../../../docs/examples/diagrams/batch.pikchr"),
+                Format::Pikchr,
+            ),
+            (
+                include_str!("../../../docs/examples/diagrams/pipeline.ditaa"),
+                Format::Ditaa,
+            ),
+        ] {
+            assert_eq!(Format::from_snippet(source), Some(format));
+            let windows = source.replace('\n', "\r\n");
+            assert_eq!(
+                Format::from_snippet(&format!("\u{feff}{windows}")),
+                Some(format)
+            );
+            assert_eq!(Format::from_snippet(&format!("```\n{source}\n```")), None);
+        }
+        for tint in DITAA_TINTS {
+            let grid = format!("+------+\n|{tint} A|\n+------+");
+            assert_eq!(Format::from_snippet(&grid), Some(Format::Ditaa));
+            assert_eq!(
+                Format::from_source_extension("bob", &grid),
+                Some(Format::Svgbob)
+            );
+        }
+        assert_eq!(
+            Format::from_snippet("+------+\n|cREDit|\n+------+"),
+            Some(Format::Svgbob)
+        );
+        for other in [
+            "Title: file \"README\"",
+            "# A heading\nbox \"Example\"",
+            "read: box \"files\"\narrow from start to end",
+            "+------+\n| cRED |",
+            "+------+\n| data |\n+--+---+\n| cRED |",
+            "module test(input a, output b); endmodule",
+        ] {
+            assert_eq!(Format::from_snippet(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn clipboard_diagrams_use_distinctive_bounded_signatures() {
         for (source, format) in [
             ("flowchart LR\nA[Source] --> B[Preview]", Format::Mermaid),
@@ -1552,8 +1869,36 @@ mod tests {
         assert_eq!(Format::from_extension("graphviz"), Some(Format::Graphviz));
     }
     #[test]
+    fn diagram_header_skips_complete_directives_and_preserves_original_coordinates() {
+        let intro = "\u{feff}---\r\ntitle: graph\r\n---\r\n%% comment\r\n%%{init: {\r\n 'theme': 'dark'\r\n}}%%\r\n";
+        let line = "   gitGraph LR:\r\n";
+        let s = format!("{intro}{line}  commit");
+        let h = mermaid::header(&s, 80).unwrap();
+        assert_eq!(h.family, "gitGraph");
+        assert_eq!(h.arguments, "LR:");
+        assert_eq!(h.line, intro.len()..intro.len() + line.len());
+        assert!(mermaid::header(&s, 5).is_none());
+    }
+
+    #[test]
     fn mmd_files_need_diagram_headers_instead_of_extension_only_detection() {
         for source in [
+            "json\n{\"order\": 12}",
+            "json-beta\n[1, 2, 3]",
+            "json\n{}",
+            "yaml\nservice: api",
+            "yaml-beta\n# routes\n- /orders",
+            "eventmodeling\ntf 01 ui Shop",
+            "treeView-beta\n  root",
+            "railroad-ebnf-beta\n  version = core",
+            "wardley-beta\ntitle Map",
+            "venn-beta\n  set A:1",
+            "ishikawa-beta\n  Cause",
+            "gitGraph:\n  commit",
+            "sankey\nFarms,Market,4",
+            "radar-beta:\n  axis a,b,c",
+            "treemap\n  \"Root\"\n    \"Leaf\": 1",
+            "requirementdiagram\n    requirement Link {\n        id: R1\n    }",
             "flowchart LR; A-->B",
             "sequenceDiagram\nAlice->>Bob: Hi",
             "---\ntitle: Example\n---\n%% comment\nflowchart TD\nA-->B",
@@ -1567,6 +1912,13 @@ mod tests {
         for source in [
             "# Ordinary Markdown\n\nC4Container is a diagram type.",
             "pie recipes\n========",
+            "sankey diagrams in Markdown\n========",
+            "eventmodeling overview\n========",
+            "%%{init: {\nflowchart LR\n",
+            "json\nan essay about data",
+            "yaml\nhttps://example.org",
+            "{\"order\": 42}",
+            "service: api",
             "graph theory introduction",
             "```mermaid\nflowchart LR\nA-->B\n```",
         ] {

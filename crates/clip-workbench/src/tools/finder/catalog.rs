@@ -11,6 +11,7 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("Globe and solar system", "Explore Earth, maps, planets and the night sky", "geography globe astronomy terrain orbits"),
     ("Antenna coverage", "Estimate radio reception over terrain", "rf signal propagation path loss LoRa VHF UHF link budget"),
     ("HackRF", "Tune a receive-only radio and inspect the waterfall", "sdr spectrum radio am fm sideband"),
+    ("Harness Maker", "Design wiring harnesses, inspect connector faces and plan continuity tests", "pinout bench wireviz wires harness bom connector cable pinout continuity solder mating din trs insert xlr de9 db9 db25 eurorack usb ide sata atx dvi hdmi vga displayport dp ps2 firewire ethernet rj45 sd microsd cf cfexpress lvds edp rs232 rs422 rs485 jtag swd"),
     ("Standard", "Evaluate expressions, plot functions and convert units", "algebra integral derivative sage woxi giac conversion"),
     ("Difference equations", "Model signals and design filters", "recurrence dsp z plane sweep response pole zero biquad q15 q31 fixed point fir iir coefficients"),
     ("Bit math", "Edit bits, swap bytes and inspect IEEE floats", "endian endianness binary crc parity flags"),

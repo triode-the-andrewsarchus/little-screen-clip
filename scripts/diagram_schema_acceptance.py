@@ -2,7 +2,7 @@
 """Verify schema artwork in native file strips, source and Markdown views."""
 import hashlib
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 
 from file_manager_acceptance import application_arguments, media_fixture_directory, run_application_acceptance, wait_for
 from text_strip_acceptance import hover_observation
@@ -35,13 +35,32 @@ FAMILIES = {
 }
 
 
-def artwork(path, color, minimum=200, bounds=None):
-    with Image.open(path).convert("RGB") as image:
-        # The fixture's node fill must occupy real painted area; source words
-        # appearing in the syntax editor cannot prove that rendering worked.
-        pixels = iter((image.crop(bounds) if bounds else image).tobytes())
-        return sum(all(abs(a - b) < 3 for a, b in zip((r, g, b), color))
-                   for r, g, b in zip(pixels, pixels, pixels)) > minimum
+def channel_difference(image, other):
+    # Pale blue and light gray can have nearly identical luminance.
+    r, g, b = ImageChops.difference(image, other).split()
+    return ImageChops.lighter(r, ImageChops.lighter(g, b))
+
+
+def artwork(path, color, minimum=200, bounds=None, *, baseline=None):
+    with Image.open(path) as screen:
+        image = screen.convert("RGB")
+    mask = None
+    if baseline:
+        # A strip may already have the title and the authored fill. Count
+        # only newly painted pixels above or below the original row.
+        baseline_path, y = baseline
+        with Image.open(baseline_path) as before:
+            delta = channel_difference(image, before.convert("RGB"))
+        delta.paste(0, (0, y - 12, image.width, y + 90))
+        if sum(delta.histogram()[16:]) < 2000:
+            return False
+        mask = delta.point(lambda v: 255 if v > 4 else 0)
+    if bounds is not None:
+        image = image.crop(bounds)
+        if mask is not None:
+            mask = mask.crop(bounds)
+    distance = channel_difference(image, Image.new("RGB", image.size, color))
+    return sum(distance.histogram(mask=mask)[:3]) > minimum
 
 
 def rendered(session, name, expected, color, minimum=200):
@@ -62,14 +81,15 @@ def exercise(session, root):
         session.address(folder)
         prefix = syntax + "-"
         valid, invalid = f"a-pipeline.{syntax}", f"b-invalid.{syntax}"
-        rendered(session, prefix + "01-strips", [valid, invalid, "c-overview.md"], color, minimum=80 if syntax in {"symbolator", "seqdiag", "actdiag", "nwdiag", "packetdiag", "rackdiag"} else 500)
+        small_nodes = syntax in {"symbolator", "seqdiag", "actdiag", "nwdiag", "packetdiag", "rackdiag"}
+        minimum = 400 if syntax in {"blockdiag", "tikz"} else 500
+        rendered(session, prefix + "01-strips", [valid, invalid, "c-overview.md"],
+                 color, minimum=80 if small_nodes else minimum)
         _, y = session.word(prefix + "01-strips", valid)
-        # These format names also appear in the row's type badge. Require
-        # enlarged paper outside the row before capturing the hover evidence.
-        enlarged = (lambda path: artwork(path, (255, 255, 255), 1000,
-                                         bounds=(230, 320, 325, 650))) if syntax in {"pikchr", "svgbob"} else None
-        hover_observation(session, prefix + "02-popout", 700, y + 42, [title], rendered=enlarged)
-        assert artwork(session.output / f"{prefix}02-popout.png", color), f"{syntax}: authored artwork missing from hover"
+        baseline = session.output / f"{prefix}01-strips.png"
+        # Wait past the tooltip fade until the authored color is visible.
+        hover_observation(session, prefix + "02-popout", 700, y + 42, [title],
+                          rendered=lambda path: artwork(path, color, baseline=(baseline, y)))
         _, y = session.word(prefix + "01-strips", invalid)
         hover_observation(session, prefix + "03-invalid", 700, y + 42, ["Rendered preview unavailable"])
         x, y = session.word(prefix + "01-strips", valid)

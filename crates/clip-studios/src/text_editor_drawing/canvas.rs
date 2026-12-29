@@ -6,12 +6,12 @@ use little_clip_render::diagram::DrawingLayout;
 
 #[derive(Clone)]
 pub(super) enum Gesture {
+    Path(Box<path::RouteDrag>),
     Resize {
         id: String,
         original: Bounds,
         current: Bounds,
-        corner: usize,
-        proportional: bool,
+        grip: resize::Grip,
         grab: [f64; 2],
     },
     Move {
@@ -32,22 +32,19 @@ pub(super) enum Gesture {
     },
 }
 impl Gesture {
-    fn update(&mut self, point: [f64; 2], spacing: f64) {
+    fn update(&mut self, model: &Scene, point: [f64; 2], scale: f64, free: bool, shift: bool) {
+        let spacing = 1.5 / scale;
         match self {
+            Self::Path(d) => d.update(model, point, scale, free),
             Self::Resize {
                 original,
                 current,
-                corner,
-                proportional,
+                grip,
                 grab,
                 ..
             } => {
-                *current = super::resize::resized(
-                    *original,
-                    [point[0] + grab[0], point[1] + grab[1]],
-                    *corner,
-                    *proportional,
-                )
+                let target = [point[0] + grab[0], point[1] + grab[1]];
+                *current = grip.adjust(*original, target, shift);
             }
             Self::Move { current, .. } | Self::Marquee { current, .. } => *current = point,
             Self::Draw {
@@ -76,8 +73,11 @@ impl DrawingEditor {
         let Some(model) = self.model.clone() else {
             return;
         };
-        let pointer = ui.input(|input| input.pointer.interact_pos());
-        if response.hovered()
+        let pointer = ui.input(|input| {
+            clip_ui::ui_ext::primary_release(input).or_else(|| input.pointer.interact_pos())
+        });
+        if self.gesture.is_none()
+            && response.hovered()
             && ui.input(|input| input.pointer.primary_pressed())
             && let Some(pointer) = pointer
         {
@@ -87,16 +87,37 @@ impl DrawingEditor {
                 self.camera.world(pointer, rect),
                 ui.input(|input| input.modifiers.shift),
             );
+            self.pencil.reset();
+            self.snapping
+                .begin(self.gesture.as_ref(), &model, &self.camera, rect);
         }
         if let Some(pointer) = pointer
             && let Some(gesture) = &mut self.gesture
         {
-            gesture.update(self.camera.world(pointer, rect), 1.5 / self.camera.scale);
+            let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
+            let point =
+                self.snapping
+                    .align(self.camera.world(pointer, rect), self.camera.scale, alt);
+            gesture.update(
+                &model,
+                point,
+                self.camera.scale,
+                self.free_arrow || alt,
+                shift,
+            );
+            self.pencil
+                .update(ui.ctx(), gesture, self.camera.scale, alt);
         }
         if ui.input(|input| input.pointer.primary_released())
             && let Some(gesture) = self.gesture.take()
         {
+            let gesture = self.pencil.release(gesture);
             self.finish(&model, gesture);
+            // A click elsewhere immediately before a double-click can make
+            // egui report a triple. Keep any label draft already in progress.
+            if response.double_clicked() || response.triple_clicked() && self.text_draft.is_none() {
+                self.double_click(&model);
+            }
         }
     }
 
@@ -130,26 +151,13 @@ impl DrawingEditor {
                 self.text_draft = None;
                 self.text_selection = None;
             }
-            for (key, tool, pan) in [
-                (egui::Key::H, None, true),
-                (egui::Key::V, None, false),
-                (egui::Key::R, Some(Kind::Rectangle), false),
-                (egui::Key::D, Some(Kind::Diamond), false),
-                (egui::Key::O, Some(Kind::Ellipse), false),
-                (egui::Key::A, Some(Kind::Arrow), false),
-                (egui::Key::L, Some(Kind::Line), false),
-                (egui::Key::P, Some(Kind::Freedraw), false),
-                (egui::Key::T, Some(Kind::Text), false),
-            ] {
-                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
-                    self.choose_tool(tool, pan, ui.ctx());
-                }
-            }
+            self.layer_keys(ui, response);
+            self.tool_keys(ui);
             let delete = ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                     || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
             });
-            if delete && !self.selected.is_empty() {
+            if delete && !self.selected.is_empty() && !self.remove_bend() {
                 self.gesture = None;
                 self.ghost = None;
                 self.queue(Change::Delete {
@@ -158,19 +166,39 @@ impl DrawingEditor {
             }
         }
     }
+    fn tool_keys(&mut self, ui: &mut egui::Ui) {
+        if self.gesture.is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::S))
+        {
+            self.snapping.disabled = !self.snapping.disabled;
+        }
+        for (key, tool, pan) in [
+            (egui::Key::H, None, true),
+            (egui::Key::V, None, false),
+            (egui::Key::R, Some(Kind::Rectangle), false),
+            (egui::Key::D, Some(Kind::Diamond), false),
+            (egui::Key::O, Some(Kind::Ellipse), false),
+            (egui::Key::A, Some(Kind::Arrow), false),
+            (egui::Key::L, Some(Kind::Line), false),
+            (egui::Key::P, Some(Kind::Freedraw), false),
+            (egui::Key::T, Some(Kind::Text), false),
+        ] {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                self.choose_tool(tool, pan, ui.ctx());
+            }
+        }
+    }
     fn begin(&mut self, model: &Scene, point: [f64; 2], shift: bool) {
-        if let Some((id, original, corner, proportional)) = self.resize_handle(model, point) {
-            self.gesture = Some(Gesture::Resize {
-                id,
-                original,
-                current: original,
-                corner,
-                proportional,
-                grab: {
-                    let anchor = super::resize::corners(original)[corner];
-                    [anchor[0] - point[0], anchor[1] - point[1]]
-                },
-            });
+        if let Some(d) = self.handle_drag(point) {
+            self.gesture = Some(Gesture::Path(Box::new(d)));
+            return;
+        }
+        if self.tool == Some(Kind::Arrow) {
+            self.gesture = Some(Gesture::Path(Box::new(path::RouteDrag::new(point))));
+            return;
+        }
+        if let Some(handle) = self.resize_handle(model, point) {
+            self.gesture = Some(handle);
             return;
         }
         if self.tool == Some(Kind::Text) {
@@ -193,33 +221,15 @@ impl DrawingEditor {
             .rev()
             .find(|item| hit(item, point, 6.0 / self.camera.scale))
         {
-            self.text_selection = None;
-            self.text_draft = None;
-            if shift && self.selected.contains(&item.id) {
-                self.selected.retain(|id| id != &item.id);
-                return;
-            }
-            if !self.selected.contains(&item.id) {
-                if !shift {
-                    self.selected.clear();
-                }
-                self.selected.push(item.id.clone());
-            }
-            self.style = item.style.clone();
-            match model.composition(&self.selected) {
-                Ok(items) => {
-                    self.selected = items.iter().map(|item| item.id.clone()).collect();
-                    self.gesture = Some(Gesture::Move {
-                        start: point,
-                        current: point,
-                        ids: self.selected.clone(),
-                    });
-                }
-                Err(error) => self.edit_error = Some(error.to_string()),
+            self.pick(model, item, point, shift);
+            if item.container.is_some()
+                && !shift
+                && let Some(d) = self.handle_drag(point)
+            {
+                self.gesture = Some(Gesture::Path(Box::new(d)));
             }
         } else {
-            self.text_selection = None;
-            self.text_draft = None;
+            self.reset_selection();
             if !shift {
                 self.selected.clear();
             }
@@ -234,6 +244,16 @@ impl DrawingEditor {
         self.ghost = Some(gesture.clone());
         self.retained_move = None;
         match gesture {
+            Gesture::Path(d) => {
+                if d.changed && d.id.is_some() {
+                    self.retained_move = self.model.as_ref().map(|model| super::RetainedMove {
+                        gesture: Gesture::Path(d.clone()),
+                        model: model.clone(),
+                        lines: self.lines.clone(),
+                    });
+                }
+                self.commit_path(*d);
+            }
             Gesture::Resize {
                 ref id,
                 original,
@@ -280,17 +300,7 @@ impl DrawingEditor {
                 current,
                 add,
             } => {
-                if !add {
-                    self.selected.clear();
-                }
-                for item in &model.items {
-                    let center = item
-                        .bounds
-                        .to_world([item.bounds.width / 2.0, item.bounds.height / 2.0]);
-                    if inside(center, start, current) && !self.selected.contains(&item.id) {
-                        self.selected.push(item.id.clone());
-                    }
-                }
+                self.marquee(model, start, current, add);
                 self.ghost = None;
             }
             Gesture::Draw {
@@ -330,6 +340,9 @@ impl DrawingEditor {
                 }
                 let id = uuid::Uuid::new_v4().to_string();
                 self.selected = vec![id.clone()];
+                if self.tool != Some(Kind::Freedraw) {
+                    self.tool = None;
+                }
                 self.queue(Change::Create {
                     id,
                     kind,
@@ -350,42 +363,14 @@ impl DrawingEditor {
 
     pub(super) fn paint_feedback(&self, painter: &egui::Painter, rect: Rect, palette: &AppPalette) {
         let accent = crate::hex_to_c32(&palette.harmonies.base);
-        if let Some(model) = &self.model {
-            let by = match self.gesture.as_ref().or(self.ghost.as_ref()) {
-                Some(Gesture::Move { start, current, .. }) => {
-                    [current[0] - start[0], current[1] - start[1]]
-                }
-                _ => [0.0; 2],
-            };
-            for item in &model.items {
-                if !self.selected.contains(&item.id) {
-                    continue;
-                }
-                let b = match self.gesture.as_ref().or(self.ghost.as_ref()) {
-                    Some(Gesture::Resize { id, current, .. }) if id == &item.id => *current,
-                    _ => item.bounds,
-                };
-                let corners = [
-                    [0.0, 0.0],
-                    [b.width, 0.0],
-                    [b.width, b.height],
-                    [0.0, b.height],
-                    [0.0, 0.0],
-                ];
-                let points = corners
-                    .map(|p| {
-                        let p = b.to_world(p);
-                        self.camera.screen([p[0] + by[0], p[1] + by[1]], rect)
-                    })
-                    .to_vec();
-                painter.add(egui::Shape::line(
-                    points,
-                    egui::Stroke::new(1.5_f32, accent),
-                ));
-            }
-        }
+        self.selection_feedback(painter, rect, accent);
         self.paint_resize_handles(painter, rect, accent);
-        match self.gesture.as_ref().or(self.ghost.as_ref()) {
+        self.path_feedback(painter, rect, accent);
+        match self
+            .pencil
+            .feedback(self.gesture.as_ref())
+            .or(self.ghost.as_ref())
+        {
             Some(Gesture::Marquee { start, current, .. }) => {
                 let area = Rect::from_two_pos(
                     self.camera.screen(*start, rect),
@@ -456,50 +441,33 @@ impl DrawingEditor {
             }
             _ => {}
         }
+        if self.gesture.is_some() {
+            self.snapping.paint(painter, &self.camera, rect, palette);
+        }
     }
-}
-fn inside(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
-    (0..2).all(|i| p[i] >= a[i].min(b[i]) && p[i] <= a[i].max(b[i]))
 }
 pub(super) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
+pub(super) fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [0, 1].map(|k| b[k] - a[k]);
+    let length = d[0] * d[0] + d[1] * d[1];
+    if length == 0. {
+        return distance(a, p);
+    }
+    let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length).clamp(0., 1.);
+    distance(p, [0, 1].map(|k| a[k] + d[k] * t))
+}
+
 fn hit(item: &Item, point: [f64; 2], tolerance: f64) -> bool {
     let p = item.bounds.to_local(point);
     if [Kind::Line, Kind::Arrow, Kind::Freedraw].contains(&item.kind) {
-        return item.points.windows(2).any(|pair| {
-            let d = [pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]];
-            let length = d[0] * d[0] + d[1] * d[1];
-            let t = if length > 0.0 {
-                ((p[0] - pair[0][0]) * d[0] + (p[1] - pair[0][1]) * d[1]) / length
-            } else {
-                0.0
-            };
-            distance(
-                p,
-                [
-                    pair[0][0] + d[0] * t.clamp(0.0, 1.0),
-                    pair[0][1] + d[1] * t.clamp(0.0, 1.0),
-                ],
-            ) <= tolerance
-        });
+        return item
+            .points
+            .windows(2)
+            .any(|pair| segment_distance(p, pair[0], pair[1]) <= tolerance);
     }
-    let b = item.bounds;
-    let radii = [b.width / 2.0 + tolerance, b.height / 2.0 + tolerance];
-    if radii.into_iter().all(|radius| radius > 0.0) {
-        let x = (p[0] - b.width / 2.0).abs() / radii[0];
-        let y = (p[1] - b.height / 2.0).abs() / radii[1];
-        match item.kind {
-            Kind::Ellipse => return x * x + y * y <= 1.0,
-            Kind::Diamond => return x + y <= 1.0,
-            _ => {}
-        }
-    }
-    inside(
-        p,
-        [-tolerance, -tolerance],
-        [b.width + tolerance, b.height + tolerance],
-    )
+    item.contains(point, tolerance)
 }
 
 #[cfg(test)]
@@ -558,6 +526,45 @@ mod tests {
             );
             assert!(editor.selected.is_empty());
         }
+    }
+
+    #[test]
+    fn double_click_after_a_click_elsewhere_still_opens_the_arrow_caption() {
+        let ctx = egui::Context::default();
+        let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
+        let mut editor = DrawingEditor {
+            model: Some(Arc::new(Scene::parse(source).unwrap())),
+            ..Default::default()
+        };
+        editor.camera.zoom_to(1.);
+        let mut canvas = Rect::NOTHING;
+        let frame = |editor: &mut DrawingEditor, rect: &mut Rect, events| {
+            ui_frame(&ctx, events, |ui| {
+                let (paper, response) =
+                    ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+                *rect = paper;
+                editor.interact(ui, &response, paper);
+            });
+        };
+        frame(&mut editor, &mut canvas, vec![]);
+        let arrow = editor.camera.screen([240., 95.], canvas);
+        for pos in [canvas.center() - egui::vec2(80., 40.), arrow, arrow] {
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(
+                    &mut editor,
+                    &mut canvas,
+                    vec![egui::Event::PointerMoved(pos), click],
+                );
+            }
+        }
+        assert_eq!(editor.selected, ["connection"]);
+        assert!(editor.text_draft.is_some() && editor.text_focus);
     }
 
     #[test]
@@ -648,6 +655,33 @@ mod tests {
     }
 
     #[test]
+    fn empty_drawing_fits_at_actual_size_without_overriding_explicit_zoom() {
+        let mut editor = DrawingEditor::default();
+        let paper = Rect::from_min_size(Pos2::ZERO, egui::vec2(830., 480.));
+        let image = DrawingLayout {
+            origin: [-10.; 2],
+            size: [20.; 2],
+        };
+        editor.fit_drawing(image, paper, true);
+        assert!(!editor.camera.fitted);
+        let source = r#"{"type":"excalidraw","version":2,"elements":[]}"#;
+        editor.model = Some(Arc::new(Scene::parse(source).unwrap()));
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(
+            editor
+                .camera
+                .world(paper.center() + egui::vec2(120., 50.), paper),
+            [120., 50.]
+        );
+        editor.camera.scale = 2.;
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(editor.camera.zoom_percent(), 200.);
+        editor.camera.fitted = false;
+        editor.fit_drawing(image, paper, true);
+        assert_eq!(editor.camera.zoom_percent(), 100.);
+    }
+
+    #[test]
     fn drawing_camera_keeps_source_precision_and_round_trips_large_origins() {
         let mut camera = Camera::default();
         let rect = Rect::from_min_size(egui::pos2(20.0, 30.0), egui::vec2(900.0, 500.0));
@@ -713,12 +747,15 @@ mod tests {
         frame(&mut editor, vec![egui::Event::PointerMoved(b)]);
         frame(
             &mut editor,
-            vec![egui::Event::PointerButton {
-                pos: b,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            }],
+            vec![
+                egui::Event::PointerButton {
+                    pos: b,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerMoved(a),
+            ],
         );
         assert!(editor.busy());
         let deadline = Instant::now() + Duration::from_secs(3);

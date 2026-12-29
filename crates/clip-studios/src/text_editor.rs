@@ -23,8 +23,19 @@ enum Mode {
     Diagram,
 }
 use crate::diagram_preview::GraphicalUpdate;
+mod builder;
 #[cfg(feature = "license-summary")]
 pub mod license;
+pub use builder::starters::diagram_format_popup;
+/// Document colors shared by the graph, process and chart tools.
+const FILLS: &[&str] = &[
+    "#d0ebff", "#b2f2bb", "#ffec99", "#ffc9c9", "#e5dbff", "#dee2e6", "#ffffff",
+];
+const PAINTS: &[&str] = &[
+    "#295f98", "#158672", "#da9b42", "#c94651", "#7956aa", "#087fa4", "#404659", "#b2f2bb",
+    "#d0ebff", "#ffffff",
+];
+
 mod mermaid;
 
 /// Owns a guarded UTF-8 source editor and its live previews.
@@ -73,7 +84,8 @@ struct Editor {
     license: Option<license::Review>,
     id: egui::Id,
     text: String,
-    timing: Option<Box<crate::text_editor_wave::WaveEditor>>,
+    builder: Option<Box<builder::Builder>>,
+    gallery: builder::starters::Gallery,
     drawing: Option<Box<crate::text_editor_drawing::DrawingEditor>>,
     harness: Option<Box<crate::text_editor_wireviz::WireEditor>>,
     mermaid: Option<Box<mermaid::MermaidEditor>>,
@@ -88,17 +100,50 @@ struct Editor {
     config: little_clip_core::AppConfig,
     pending: Option<AcceptedWrite<Result<Delivery, String>>>,
 }
+
+const EDITABLE_BYTES: usize = 2 * 1024 * 1024;
+
 impl TextSession {
     pub fn load(path: &Path, config: &little_clip_core::AppConfig) -> Result<Self, String> {
         let preview =
             TextPreviewState::from_file(path, config).ok_or("Could not read text preview")?;
-        let editor = if std::fs::metadata(path).map_err(|e| e.to_string())?.len() <= 2 * 1024 * 1024
-        {
-            let source = FileSource::capture(path)?;
-            let bytes = crate::file_source::read_file_bytes(path, 2 * 1024 * 1024, true, true)
-                .map_err(|e| e.to_string())?;
-            String::from_utf8(bytes).ok().map(|text| {
-                let name = little_clip_core::diagram::Format::from_source_path(path, &text)
+        Self::from_file_preview(preview, config, None)
+    }
+
+    /// Promotes a file preview on its loading worker. The modal session owns
+    /// the save and discard prompt. Tabbed hosts use [`Self::load`] instead.
+    pub fn from_modal_preview(
+        preview: TextPreviewState,
+        config: &little_clip_core::AppConfig,
+    ) -> Result<Self, String> {
+        Self::from_file_preview(preview, config, Some(Default::default()))
+    }
+
+    fn from_file_preview(
+        preview: TextPreviewState,
+        config: &little_clip_core::AppConfig,
+        close: Option<CloseRequest>,
+    ) -> Result<Self, String> {
+        let path = preview.path.as_deref().ok_or("Missing text file path")?;
+        let observed = FileSource::capture(path)?;
+        let format = Format::from_source_path(path, &preview.content);
+        let editor = if observed.observed_size() <= EDITABLE_BYTES as u64 {
+            let (bytes, source) =
+                crate::file_source::read_file_snapshot_with_source(path, EDITABLE_BYTES)
+                    .map_err(|e| e.to_string())?;
+            let text = String::from_utf8(bytes).ok();
+            // Previews can strip the UTF-8 BOM. Keep it in the editable source.
+            let displayed = preview.content.as_str();
+            if observed != source
+                || FileSource::capture(path)? != source
+                || text.as_deref().is_some_and(|raw| {
+                    raw != displayed && raw.strip_prefix('\u{feff}') != Some(displayed)
+                })
+            {
+                return Err("Text changed while opening; open it again.".into());
+            }
+            text.map(|text| {
+                let name = format
                     .and_then(|format| {
                         if format == Format::Excalidraw {
                             Some("excalidraw")
@@ -115,15 +160,6 @@ impl TextSession {
         } else {
             None
         };
-        if let Some(editor) = &editor
-            && Some(FileSource::capture(path)?) != editor.source
-        {
-            return Err("Text changed while opening; open it again.".into());
-        }
-        let source = editor
-            .as_ref()
-            .map_or(preview.content.as_str(), |editor| editor.text.as_str());
-        let format = little_clip_core::diagram::Format::from_source_path(path, source);
         let mode = if format.is_some() {
             Mode::Diagram
         } else {
@@ -137,7 +173,7 @@ impl TextSession {
         };
         Ok(Self {
             preview,
-            close: None,
+            close,
             mode,
             editor,
             diagram: format.map(|format| (format, Default::default())),
@@ -152,7 +188,21 @@ impl TextSession {
         title: Option<String>,
         config: &little_clip_core::AppConfig,
     ) -> Option<Self> {
-        let format = little_clip_core::diagram::Format::from_snippet(&content)?;
+        let format = Format::from_snippet(&content)?;
+        Self::from_clipboard_as(content, title, config, format)
+    }
+
+    /// Open an unsaved clipboard draft in the selected diagram editor.
+    /// Manual selection uses the same size and text limits as detection.
+    pub fn from_clipboard_as(
+        content: std::sync::Arc<String>,
+        title: Option<String>,
+        config: &little_clip_core::AppConfig,
+        format: Format,
+    ) -> Option<Self> {
+        if !Format::accepts_snippet(&content) {
+            return None;
+        }
         let extension = format.source_extension()?;
         let preview = TextPreviewState::from_data(
             crate::text_preview::TextPreviewData::from_source(content.clone(), Some(extension)),
@@ -284,6 +334,7 @@ impl TextSession {
             && !self.busy()
             && self.editor.as_ref().is_some_and(|editor| {
                 editor.error.is_some()
+                    || editor.builder.as_ref().is_some_and(|b| b.error.is_some())
                     || editor
                         .drawing
                         .as_ref()
@@ -512,7 +563,8 @@ impl Editor {
             id: egui::Id::unique(uuid::Uuid::new_v4()),
             #[cfg(feature = "license-summary")]
             license: license::Review::new(&path, &text),
-            timing: None,
+            builder: None,
+            gallery: Default::default(),
             drawing: None,
             harness: None,
             mermaid: None,
@@ -657,6 +709,7 @@ impl Editor {
     }
     fn poll(&mut self, ctx: &egui::Context) -> Option<TextPreviewState> {
         let updates = [
+            self.builder.as_mut().and_then(|b| b.poll(ctx, &self.text)),
             self.drawing
                 .as_mut()
                 .and_then(|drawing| drawing.poll(ctx, &self.text)),
@@ -745,8 +798,8 @@ impl Editor {
     }
 
     fn suspend_graphics(&mut self) {
-        if let Some(timing) = &mut self.timing {
-            timing.suspend();
+        if let Some(builder) = &mut self.builder {
+            builder.suspend();
         }
         if let Some(drawing) = &mut self.drawing {
             drawing.suspend();
@@ -760,7 +813,8 @@ impl Editor {
     }
 
     fn graphic_busy(&self) -> bool {
-        self.drawing.as_ref().is_some_and(|drawing| drawing.busy())
+        self.builder.as_ref().is_some_and(|b| b.busy())
+            || self.drawing.as_ref().is_some_and(|drawing| drawing.busy())
             || self.harness.as_ref().is_some_and(|harness| harness.busy())
             || self.mermaid.as_ref().is_some_and(|mermaid| mermaid.busy())
     }
@@ -785,7 +839,7 @@ impl Editor {
         if self.pending.is_some() {
             return;
         }
-        if self.text.len() > 2 * 1024 * 1024 {
+        if self.text.len() > EDITABLE_BYTES {
             self.error = Some("Text exceeds the 2 MiB editor limit.".into());
             return;
         }
@@ -822,6 +876,22 @@ impl Editor {
         });
         self.pending = Some(receiver);
     }
+    fn reveal_source(&self, ui: &egui::Ui, id: egui::Id, span: Option<std::ops::Range<usize>>) {
+        let Some(span) = span.filter(|r| self.text.get(r.clone()).is_some()) else {
+            return;
+        };
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let cursor = |i| egui::text::CCursor::new(self.text[..i].chars().count());
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                cursor(span.start),
+                cursor(span.end),
+            )));
+        state.store(ui.ctx(), id);
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+
     fn source_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -855,6 +925,57 @@ impl Editor {
             });
     }
 
+    // During a whole-document replacement even a valid sequence temporarily
+    // looks like a different family. Preserve the mounted text field and its
+    // focus until the user leaves Source.
+    fn designer_title(&self, format: Format) -> Option<&'static str> {
+        let title = builder::title(format, &self.text);
+        if format == Format::Mermaid {
+            if self
+                .builder
+                .as_ref()
+                .is_some_and(|b| b.pane == builder::Pane::Source)
+            {
+                return title.or(Some("Design"));
+            }
+            if self.mermaid.as_ref().is_some_and(|m| m.show_source) {
+                return None;
+            }
+        }
+        title
+    }
+
+    fn start_diagram(
+        &mut self,
+        ui: &mut egui::Ui,
+        format: Format,
+        preview: &mut crate::diagram_preview::Preview,
+        palette: &AppPalette,
+    ) {
+        // History remains available on a blank draft, including after Undo.
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(format!("New {}", format.name()));
+            if format != Format::Excalidraw {
+                ui.separator();
+                self.history_ui(ui, self.id, palette);
+            }
+        });
+        if self.text.trim().is_empty()
+            && !self.graphic_busy()
+            && let Some(example) = self.gallery.choose(ui, format, palette, preview)
+        {
+            self.gallery = Default::default();
+            self.builder = None;
+            self.mermaid = None;
+            self.drawing = None;
+            self.harness = None;
+            if format == Format::Wireviz {
+                self.harness.get_or_insert_default().start_design();
+            }
+            self.apply_graphical_edit(ui.ctx(), self.id, example.to_owned());
+        }
+    }
+
     fn diagram_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -869,9 +990,16 @@ impl Editor {
                 .show(ui, &self.text, preview, palette);
             return;
         }
+        if let Some(title) = self.designer_title(format) {
+            self.designer(ui, palette, format, preview, title);
+            return;
+        }
         if format == Format::Mermaid {
-            let show_source = self.mermaid.get_or_insert_default().toolbar(ui, palette);
+            let editor = self.mermaid.get_or_insert_default();
+            let show_source = editor.toolbar(ui, palette);
             if show_source {
+                let range = editor.reveal.take();
+                self.reveal_source(ui, source_id, range);
                 ui.columns(2, |columns| {
                     self.source_ui(&mut columns[0], palette, Some(format), source_id);
                     self.mermaid.as_mut().unwrap().show(
@@ -890,7 +1018,10 @@ impl Editor {
             return;
         }
         if format == Format::Wireviz {
-            let show_source = self.harness.get_or_insert_default().toolbar(ui, palette);
+            let show_source = self
+                .harness
+                .get_or_insert_default()
+                .toolbar(ui, palette, preview);
             if show_source {
                 ui.columns(2, |columns| {
                     self.source_ui(&mut columns[0], palette, Some(format), source_id);
@@ -914,16 +1045,6 @@ impl Editor {
             egui::ScrollArea::vertical()
                 .id_salt("diagram_live_preview")
                 .show(&mut columns[1], |ui| {
-                    if format == little_clip_core::diagram::Format::Wavedrom {
-                        if let Some(text) = self
-                            .timing
-                            .get_or_insert_default()
-                            .show(ui, &self.text, palette)
-                        {
-                            self.apply_graphical_edit(ui.ctx(), source_id, text);
-                        }
-                        ui.separator();
-                    }
                     preview.show(ui, format, &self.text, palette);
                 });
         });
@@ -996,27 +1117,50 @@ impl Editor {
                 self.action_controls(ui, palette, syntax_format, source_id);
             });
         }
-        if ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
-            self.request_save();
-        }
+        // A pointer release and Ctrl+S can arrive in one frame. Reserve the
+        // shortcut now, then let the canvas submit its edit before saving.
+        let save_shortcut =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        if let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error()) {
+        if let Some(error) = self.builder.as_ref().and_then(|b| b.error.as_ref()) {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        // In Diagram mode the whiteboard shows its own error in a stable
+        // overlay. Keep a failed background edit visible in other modes.
+        if diagram.is_none()
+            && let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error())
+        {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(error) = self.mermaid.as_ref().and_then(|mermaid| mermaid.error()) {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        if let Some((format, preview)) = diagram {
-            self.diagram_ui(ui, palette, *format, preview, source_id);
+        let history_in_designer = if let Some((format, preview)) = diagram {
+            let picker = self.text.trim().is_empty()
+                && builder::starters::available(*format)
+                && !ui.memory(|m| m.has_focus(source_id));
+            if picker {
+                self.start_diagram(ui, *format, preview, palette);
+                true
+            } else {
+                let history = self.designer_title(*format).is_some();
+                self.diagram_ui(ui, palette, *format, preview, source_id);
+                history
+            }
         } else {
             self.source_ui(ui, palette, syntax_format, source_id);
+            false
+        };
+        if save_shortcut {
+            self.request_save();
         }
         if matches!(
             syntax_format,
             Some(Format::Wavedrom | Format::Wireviz | Format::Mermaid)
-        ) {
+        ) && !history_in_designer
+        {
             self.history_ui(ui, source_id, palette);
         }
         self.save_as_ui(ui, palette);
@@ -1106,6 +1250,8 @@ pub fn hold_clipboard_copy_for_test(session: &mut TextSession) -> mpsc::Sender<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clip_ui::test_support::key;
+    use egui::{Key, Modifiers};
 
     #[test]
     fn studio_workers_can_save_bare_relative_output_names() {
@@ -1425,36 +1571,20 @@ mod tests {
                 command: true,
                 ..Default::default()
             };
-            let _ = clip_ui::test_support::run_frame(
-                &ctx,
-                egui::RawInput {
-                    events: [egui::Event::ModifiersChanged(modifiers)]
-                        .into_iter()
-                        .chain(vec![egui::Event::Key {
-                            key: egui::Key::Z,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers,
-                        }])
-                        .collect(),
-                    ..Default::default()
-                },
-                |ctx| {
-                    ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            ui.interact(
-                                ui.available_rect_before_wrap(),
-                                focus,
-                                egui::Sense::click_and_drag(),
-                            );
-                            ctx.memory_mut(|memory| memory.request_focus(focus));
-                            assert!(ctx.egui_wants_keyboard_input());
-                            editor.history_ui(ui, editor.id, &Default::default());
-                        })
-                    });
-                },
-            );
+            let _ = clip_ui::test_support::run_frame(&ctx, key(Key::Z, modifiers), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.interact(
+                            ui.available_rect_before_wrap(),
+                            focus,
+                            egui::Sense::click_and_drag(),
+                        );
+                        ctx.memory_mut(|memory| memory.request_focus(focus));
+                        assert!(ctx.egui_wants_keyboard_input());
+                        editor.history_ui(ui, editor.id, &Default::default());
+                    })
+                });
+            });
             assert_eq!(editor.text, expected);
         }
     }
@@ -1472,30 +1602,33 @@ mod tests {
                 shift: redo,
                 ..Default::default()
             };
-            let _ = clip_ui::test_support::run_frame(
-                &ctx,
-                egui::RawInput {
-                    events: [egui::Event::ModifiersChanged(modifiers)]
-                        .into_iter()
-                        .chain(vec![egui::Event::Key {
-                            key: egui::Key::Z,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers,
-                        }])
-                        .collect(),
-                    ..Default::default()
-                },
-                |ctx| {
-                    ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            editor.history_ui(ui, editor.id, &Default::default())
-                        })
-                    });
-                },
-            );
+            let _ = clip_ui::test_support::run_frame(&ctx, key(Key::Z, modifiers), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        editor.history_ui(ui, editor.id, &Default::default())
+                    })
+                });
+            });
             assert_eq!(editor.text, expected);
+        }
+    }
+
+    #[test]
+    fn manual_diagram_choice_keeps_the_source_and_respects_the_clipboard_limits() {
+        let open = |text: &str| {
+            TextSession::from_clipboard_as(
+                std::sync::Arc::new(text.to_owned()),
+                None,
+                &Default::default(),
+                Format::D2,
+            )
+        };
+        let text = "\u{feff}a -> b\r\n";
+        let session = open(text).unwrap();
+        assert_eq!(session.editor.as_ref().unwrap().text, text);
+        assert_eq!(session.preview.content.as_str(), text);
+        for bad in [" ", "a\0b", &"x".repeat(256 * 1024 + 1)] {
+            assert!(open(bad).is_none());
         }
     }
 
@@ -1566,6 +1699,42 @@ mod tests {
                 format.name()
             );
         }
+    }
+
+    #[test]
+    fn keyboard_starter_selection_is_one_reversible_edit_even_with_blank_lines() {
+        use egui::Event;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.mermaid");
+        let original = "  \r\n\t\r\n";
+        std::fs::write(&path, original).unwrap();
+        let mut session = TextSession::load(&path, &Default::default()).unwrap();
+        let ctx = egui::Context::default();
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let mut frame = |input| {
+            let _ = editor_frame(&ctx, &mut session, &mut false, input);
+            session.editor.as_ref().unwrap().text.clone()
+        };
+        let query = |text: &str| egui::RawInput {
+            events: vec![
+                Event::ModifiersChanged(Modifiers::NONE),
+                Event::Text(text.to_owned()),
+            ],
+            ..Default::default()
+        };
+        frame(Default::default());
+        frame(key(Key::F, ctrl));
+        frame(query("unrelated"));
+        assert_eq!(frame(key(Key::Enter, Modifiers::NONE)), original);
+        frame(key(Key::F, ctrl));
+        frame(query("sankey ENERGY"));
+        let starter = include_str!("../../../docs/examples/diagrams/energy.mermaid");
+        assert_eq!(frame(key(Key::Enter, Modifiers::NONE)), starter);
+        frame(Default::default());
+        assert_eq!(frame(key(Key::Z, ctrl)), original);
+        frame(Default::default());
+        assert_eq!(frame(key(Key::Y, ctrl)), starter);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
     }
 
     #[test]
@@ -1788,21 +1957,7 @@ mod tests {
         let context = egui::Context::default();
         let mut close = false;
         let frame = |session: &mut TextSession, close: &mut bool| {
-            editor_frame(
-                &context,
-                session,
-                close,
-                egui::RawInput {
-                    events: vec![egui::Event::Key {
-                        key: egui::Key::Escape,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    }],
-                    ..Default::default()
-                },
-            )
+            editor_frame(&context, session, close, key(Key::Escape, Modifiers::NONE))
         };
         let output = frame(&mut session, &mut close);
         assert!(!close);
@@ -1820,6 +1975,37 @@ mod tests {
         frame(&mut session, &mut close);
         assert!(!session.editor.as_ref().unwrap().save_as);
         assert!(!close);
+    }
+
+    #[test]
+    fn modal_diagrams_keep_the_exact_file_and_reject_a_mismatched_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("route.dot");
+        let original = "\u{feff}digraph { a -> b }\r\n";
+        let replacement = "digraph { a -> c }\n";
+        std::fs::write(&file, original).unwrap();
+        let config = Default::default();
+        let open = || TextPreviewState::from_file(&file, &config).unwrap();
+        let mut session = TextSession::from_modal_preview(open(), &config).unwrap();
+        assert!(session.mode == Mode::Diagram);
+        let editor = session.editor.as_mut().unwrap();
+        assert_eq!(editor.text, original);
+        editor.text = replacement.to_owned();
+        let mut close = false;
+        editor_frame(
+            &Default::default(),
+            &mut session,
+            &mut close,
+            key(Key::Escape, Modifiers::NONE),
+        );
+        assert!(!close);
+        assert!(session.close.as_ref().unwrap().requested);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+
+        let stale = open();
+        std::fs::write(&file, replacement).unwrap();
+        assert!(TextSession::from_modal_preview(stale, &config).is_err());
+        assert!(session.file_source().unwrap().check().is_err());
     }
 
     #[test]
@@ -2059,6 +2245,9 @@ mod tests {
 #[cfg(test)]
 mod temporary_source_tests {
     use super::*;
+    use clip_ui::test_support::key;
+    use egui::{Key, Modifiers};
+
     #[test]
     fn file_save_as_dialog_consumes_escape_without_requesting_studio_close() {
         let root = tempfile::tempdir().unwrap();
@@ -2070,25 +2259,12 @@ mod temporary_source_tests {
         session.editor.as_mut().unwrap().save_as = true;
         let ctx = egui::Context::default();
         let mut close = false;
-        let _ = clip_ui::test_support::run_frame(
-            &ctx,
-            egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Escape,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-                ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default()
-                        .show(ui, |ui| session.ui(ui, &AppPalette::default(), &mut close))
-                });
-            },
-        );
+        let _ = clip_ui::test_support::run_frame(&ctx, key(Key::Escape, Modifiers::NONE), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| session.ui(ui, &AppPalette::default(), &mut close))
+            });
+        });
         assert!(!close);
         assert!(!session.editor.as_ref().unwrap().save_as);
         assert!(!ctx.input(|input| input.key_pressed(egui::Key::Escape)));

@@ -17,13 +17,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod handles;
+mod links;
+mod outline;
+mod palette;
+use links::Link;
+mod picking;
+use picking::{Part, hit};
+
 struct Model {
     editable: Editable,
     selections: HashMap<String, Target>,
+    outline: Vec<outline::Row>,
 }
 impl Model {
     fn parse(source: &str) -> Result<Self, String> {
-        let editable = Editable::parse(source)?;
+        Ok(Self::new(Editable::parse(source)?))
+    }
+
+    fn new(editable: Editable) -> Self {
         let mut selections = HashMap::new();
         for node in &editable.nodes {
             selections.insert(
@@ -36,20 +48,21 @@ impl Model {
             selections.insert(mermaid::selection_id("edge", &edge.id), target.clone());
             selections.insert(mermaid::selection_id("edge-label", &edge.id), target);
         }
-        Ok(Self {
+        Self {
+            outline: outline::Row::index(&editable),
             editable,
             selections,
-        })
+        }
     }
 }
 struct Update {
     source: Arc<str>,
     model: Arc<Model>,
     changed: bool,
-    proof: Option<(Target, bool)>,
+    proof: Option<(Target, Option<Change>)>,
 }
 struct Accepted {
-    change: Change,
+    changes: Vec<Change>,
     started: Instant,
 }
 
@@ -64,15 +77,23 @@ pub(super) struct MermaidEditor {
     error: Option<String>,
     parse_error: Option<String>,
     selected: Option<Target>,
-    delete_proved: bool,
-    connect_from: Option<String>,
+    removal: Option<Change>,
+    preview_bypass: bool,
+    link: Option<Link>,
+    drag: Option<(Link, egui::Pos2)>,
+    placing: bool,
     label: String,
     new_label: String,
     connection_label: String,
     shape: Shape,
     camera: Camera,
     focus: Option<egui::Id>,
-    show_source: bool,
+    pub(super) show_source: bool,
+    pub(super) reveal: Option<std::ops::Range<usize>>,
+    edit_label: bool,
+    finder: outline::Finder,
+    reset_scroll: bool,
+    reveal_on_canvas: bool,
     paint_notice: Option<String>,
 }
 impl Default for MermaidEditor {
@@ -88,8 +109,11 @@ impl Default for MermaidEditor {
             error: None,
             parse_error: None,
             selected: None,
-            delete_proved: false,
-            connect_from: None,
+            removal: None,
+            preview_bypass: false,
+            link: None,
+            drag: None,
+            placing: false,
             label: String::new(),
             new_label: "New step".into(),
             connection_label: String::new(),
@@ -97,6 +121,11 @@ impl Default for MermaidEditor {
             camera: Camera::default(),
             focus: None,
             show_source: false,
+            reveal: None,
+            edit_label: false,
+            finder: outline::Finder::default(),
+            reset_scroll: false,
+            reveal_on_canvas: false,
             paint_notice: None,
         }
     }
@@ -116,7 +145,7 @@ impl MermaidEditor {
             .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
     }
     pub(super) fn suspend(&mut self) {
-        self.connect_from = None;
+        self.cancel();
         if !self.busy() {
             self.pending = None;
         }
@@ -141,8 +170,11 @@ impl MermaidEditor {
                 self.source = Some(Arc::from(current));
             }
             self.selected = None;
-            self.delete_proved = false;
-            self.connect_from = None;
+            self.reveal = None;
+            self.edit_label = false;
+            self.removal = None;
+            self.cancel();
+            self.reveal_on_canvas = false;
             self.parse_error = None;
             self.error = replaced
                 .then(|| "Mermaid source changed; the graphical edit was not applied.".into());
@@ -179,13 +211,14 @@ impl MermaidEditor {
                         self.proof_due = None;
                     }
                     if self.selected.as_ref() == Some(&target) {
-                        self.delete_proved = proved;
+                        self.removal = proved;
                     }
                 }
                 if changed {
-                    self.accepted = None;
+                    if let Some(request) = self.accepted.take() {
+                        self.after_edit(&request.changes);
+                    }
                     self.error = None;
-                    self.delete_proved = false;
                     self.select(self.selected.clone());
                     ctx.request_repaint();
                     return Some(GraphicalUpdate::Changed(update.source.to_string()));
@@ -224,11 +257,11 @@ impl MermaidEditor {
             let Some(model) = self.model.clone() else {
                 return;
             };
-            let change = accepted.change.clone();
+            let changes = accepted.changes.clone();
             self.pending = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(3),
-                move |_| edit_source(model, source, change),
+                move |_| edit_source(model, source, changes),
             ));
         } else if let Some(target) = self.proof_due.clone() {
             let Some(model) = self.model.clone() else {
@@ -238,7 +271,7 @@ impl MermaidEditor {
                 BackgroundJobs::global(),
                 Duration::from_secs(3),
                 move |_| {
-                    let proved = model.editable.can_delete(&target);
+                    let proved = model.editable.checked_removal(&target);
                     Ok(Update {
                         source,
                         model,
@@ -265,27 +298,73 @@ impl MermaidEditor {
     }
 
     fn queue(&mut self, change: Change) {
-        if self.busy()
-            || self.pending.is_some()
-            || self.model.is_none()
-            || self.model_stale
-            || self.parse_error.is_some()
-        {
+        self.transaction(vec![change]);
+    }
+
+    fn transaction(&mut self, changes: Vec<Change>) {
+        if self.busy() || self.model.is_none() || self.model_stale || self.parse_error.is_some() {
             return;
         }
+        // Deletion proofs are speculative. A quick second gesture should
+        // preempt the proof, without superseding an already accepted edit.
+        self.cancel();
+        self.pending = None;
+        self.proof_due = None;
         self.error = None;
         self.retry = None;
         self.accepted = Some(Accepted {
-            change,
+            changes,
             started: Instant::now(),
         });
         self.start();
     }
 
+    fn after_edit(&mut self, changes: &[Change]) {
+        for change in changes {
+            match change {
+                Change::Direction(_) => self.camera.fitted = false,
+                Change::AddNode { id, .. } | Change::Insert { id, .. } => {
+                    self.reveal_on_canvas = true;
+                    self.selected = Some(Target::Node(id.clone()));
+                }
+                Change::Reconnect { from, to, .. } | Change::Bypass { from, to, .. } => {
+                    self.selected = self.model.as_ref().and_then(|model| {
+                        model
+                            .editable
+                            .edges
+                            .iter()
+                            .find(|edge| &edge.from == from && &edge.to == to)
+                            .map(|edge| Target::Edge(edge.id.clone()))
+                    });
+                    self.reveal_on_canvas = true;
+                }
+                Change::Delete(_) => self.selected = None,
+                _ => {}
+            }
+        }
+    }
+
+    fn handle_escape(&mut self, ui: &egui::Ui) {
+        let active = self.drag.is_some() || self.link.is_some() || self.placing || self.finder.open;
+        if active && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.cancel();
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.finder = outline::Finder::default();
+        self.link = None;
+        self.drag = None;
+        self.placing = false;
+    }
+
     fn select(&mut self, target: Option<Target>) {
+        self.finder = outline::Finder::default();
+        self.reset_scroll = true;
         self.selected = target;
         self.proof_due = self.selected.clone();
-        self.delete_proved = false;
+        self.removal = None;
+        self.preview_bypass = false;
         self.label.clear();
         if let (Some(model), Some(target)) = (&self.model, &self.selected) {
             self.label = match target {
@@ -309,23 +388,61 @@ impl MermaidEditor {
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Flowchart editor");
-            if ui
-                .add(ButtonRole::Secondary.button("Fit", palette).compact())
-                .clicked()
-            {
-                self.camera.fitted = false;
+            if self.parse_error.is_some() {
+                ui.strong("Mermaid");
+                ui.label("Source and preview");
+                if self.show_source
+                    && let Some(name) = self
+                        .source
+                        .as_deref()
+                        .and_then(|s| super::builder::title(Format::Mermaid, s))
+                    && ui
+                        .add(ButtonRole::Secondary.button(name, palette).compact())
+                        .clicked()
+                {
+                    self.show_source = false;
+                }
+                return;
             }
+            ui.strong("Flowchart editor");
+            self.camera.controls(ui, palette);
             ui.checkbox(&mut self.show_source, "Source");
+            if let Some(direction) = self
+                .model
+                .as_ref()
+                .and_then(|model| model.editable.direction())
+                .map(str::to_owned)
+            {
+                egui::ComboBox::from_id_salt("mermaid_layout")
+                    .width(112.)
+                    .selected_text(format!("Layout  {direction}"))
+                    .show_ui(ui, |ui| {
+                        for (value, name) in [
+                            ("LR", "Left to right"),
+                            ("RL", "Right to left"),
+                            ("TB", "Top to bottom"),
+                            ("BT", "Bottom to top"),
+                        ] {
+                            if ui.selectable_label(value == direction, name).clicked()
+                                && value != direction
+                            {
+                                self.queue(Change::Direction(value.into()));
+                            }
+                        }
+                    });
+            }
+            self.finder.button(ui, palette, !self.show_source);
             crate::ui_ext::loading_icon_slot(
                 ui,
                 ui.scope_id().with("mermaid_notice_busy"),
                 self.pending.is_some() || self.busy(),
                 "Updating Mermaid…",
             );
-            ui.small("Select a node · connect steps · scroll to zoom · middle-drag to pan");
+            if ui.available_width() >= 356. {
+                ui.small("Drag between steps to connect · Drop a shape on an arrow to insert");
+            }
         });
-        self.show_source
+        self.show_source || self.parse_error.is_some()
     }
 
     pub(super) fn show(
@@ -335,22 +452,23 @@ impl MermaidEditor {
         preview: &mut Preview,
         palette: &AppPalette,
     ) {
+        if self.parse_error.is_some() {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                preview.show(ui, Format::Mermaid, source, palette);
+            });
+            return;
+        }
         if self.source.is_none() {
             self.source = Some(Arc::from(source));
         }
         self.start();
+        self.handle_escape(ui);
         let frame = preview.native_frame(ui, Format::Mermaid, source);
         let current = self.source.as_deref() == Some(source)
             && self.model.is_some()
             && !self.model_stale
-            && !self.busy()
-            && self.pending.is_none()
-            && self.parse_error.is_none();
+            && !self.busy();
         let fresh = current && frame.as_ref().is_some_and(|frame| frame.fresh);
-        let has_notices = self.error.is_some()
-            || self.parse_error.is_some()
-            || self.paint_notice.is_some()
-            || preview.has_status();
         let layout = crate::shell::StudioPanelLayout::default()
             .with_right()
             .allocate_resizable(ui, palette, "mermaid");
@@ -362,33 +480,22 @@ impl MermaidEditor {
         );
         self.focus = Some(response.id);
         self.canvas(ui, rect, &response, frame.as_ref(), fresh, palette);
+        let previewed = std::mem::take(&mut self.preview_bypass);
         if let Some(right) = layout.right {
             crate::shell::StudioPanelLayout::show_region(ui, right, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("mermaid_inspector")
-                    .min_scrolled_height(0.0)
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(current, |ui| {
-                            self.inspector(ui, palette);
-                        });
-                    });
+                ui.add_enabled_ui(current, |ui| self.inspector(ui, palette));
             });
         }
-        if has_notices {
-            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
-                if let Some(error) = self.error.as_ref().or(self.parse_error.as_ref()) {
-                    if error.starts_with("Graphical editing currently supports") {
-                        ui.small(error);
-                    } else {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                }
-                if let Some(notice) = &self.paint_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui);
-            });
+        if self.preview_bypass != previewed {
+            ui.ctx().request_repaint();
         }
+        preview.editor_notices(
+            ui,
+            layout.center,
+            self.error.as_deref(),
+            self.paint_notice.as_deref(),
+            true,
+        );
     }
 
     fn canvas(
@@ -403,8 +510,25 @@ impl MermaidEditor {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 4.0, Color32::WHITE);
         let Some(frame) = frame else { return };
-        self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
+        self.camera.follow_layout(frame.layout, rect, frame.fresh);
+        let model = self.model.clone();
+        let hits = match (model.as_deref(), frame.geometry.as_deref()) {
+            (Some(model), Some(geometry)) if ready => Part::read(model, geometry),
+            _ => Vec::new(),
+        };
+        if ready
+            && std::mem::take(&mut self.reveal_on_canvas)
+            && let Some(bounds) = self
+                .selected
+                .as_ref()
+                .and_then(|t| picking::bounds(&hits, t))
+        {
+            self.camera.reveal(bounds, rect);
+        }
         self.camera.input(ui, response, rect);
+        let map = (!self.placing && self.drag.is_none())
+            .then(|| self.camera.overview(ui, rect, frame.layout))
+            .flatten();
         let image = self.camera.image_rect(frame.layout, rect);
         self.paint_notice = frame.paint(ui, rect, image, Default::default(), Color32::WHITE);
         crate::diagram_preview::paint_updating_badge(
@@ -416,123 +540,196 @@ impl MermaidEditor {
             "mermaid_canvas_updating",
             palette,
         );
-        let (Some(model), Some(geometry)) = (&self.model, &frame.geometry) else {
-            return;
-        };
-        let hits: Vec<_> = geometry
-            .groups
-            .iter()
-            .filter_map(|(id, bounds)| {
-                let base = id.strip_prefix("graph-0-")?.rsplit_once("-part-")?.0;
-                model
-                    .selections
-                    .get(base)
-                    .map(|target| (target.clone(), *bounds, base.contains("-edge-label-")))
-            })
-            .collect();
-        let hover = if ready {
-            response.hover_pos().and_then(|position| {
-                let point = self.camera.world(position, rect);
-                hit(
-                    &hits,
-                    egui::pos2(point[0] as f32, point[1] as f32),
-                    (6.0 / self.camera.scale) as f32,
-                )
-            })
-        } else {
-            None
-        };
-        if ready && response.clicked() {
-            response.request_focus();
-            if let (Some(from), Some(Target::Node(to))) = (self.connect_from.take(), hover.clone())
-            {
-                self.queue(Change::Connect {
-                    from,
-                    to,
-                    label: self.connection_label.clone(),
-                });
-            } else {
-                self.select(hover.clone());
-            }
+        if !ready {
+            self.placing = false;
+            self.drag = None;
+        } else if let Some(model) = model.as_deref()
+            && !map.as_ref().is_some_and(|m| m.captured)
+        {
+            self.canvas_tools(ui, response, rect, model, &hits, palette);
         }
+        if let Some(map) = map {
+            map.artwork(&painter, &self.camera, rect, palette, frame.texture);
+        }
+    }
+
+    fn canvas_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        rect: Rect,
+        model: &Model,
+        hits: &[Part<'_>],
+        palette: &AppPalette,
+    ) {
+        let painter = ui.painter_at(rect);
         let accent = crate::hex_to_c32(&palette.harmonies.base);
-        for (target, bounds, label) in hits {
-            if self.selected.as_ref() == Some(&target) || hover.as_ref() == Some(&target) {
-                if matches!(target, Target::Edge(_))
-                    && !label
-                    && bounds.width().min(bounds.height()) > 16.0
-                {
-                    continue;
-                }
-                let bounds = self.camera.screen_rect(bounds, rect);
-                painter.rect_stroke(
-                    bounds.expand(2.0),
-                    2.0,
-                    Stroke::new(2.0_f32, accent),
-                    egui::StrokeKind::Middle,
-                );
-            }
+        let pick = |position| {
+            let point = self.camera.world(position, rect);
+            hit(
+                hits,
+                egui::pos2(point[0] as f32, point[1] as f32),
+                (6.0 / self.camera.scale) as f32,
+            )
+        };
+        let pointer =
+            ui.input(|i| clip_ui::ui_ext::primary_release(i).or_else(|| i.pointer.interact_pos()));
+        let hover = pointer
+            .filter(|p| {
+                rect.contains(*p) && (response.hovered() || self.drag.is_some() || self.placing)
+            })
+            .and_then(pick);
+        let handles = self.handles(model, hits, rect);
+        if self.placing {
+            self.drop_step(ui, model, rect, hover.as_ref(), palette);
+        } else {
+            let origin_node = ui.input(|i| i.pointer.press_origin()).and_then(pick);
+            self.drag_connection(
+                ui,
+                response,
+                origin_node,
+                hover.as_ref(),
+                handles.as_ref(),
+                accent,
+            );
+            self.canvas_input(ui, response, &hover);
+        }
+        self.highlight(&painter, rect, accent, hover.as_ref(), hits);
+        if let Some(handles) = handles
+            && self.drag.is_none()
+        {
+            handles.paint(&painter, pointer.filter(|p| rect.contains(*p)), accent);
+        }
+    }
+
+    fn canvas_input(&mut self, ui: &egui::Ui, response: &egui::Response, hover: &Option<Target>) {
+        if let Some(target) = hover
+            && self.drag.is_none()
+        {
+            let cursor = match target {
+                Target::Node(_) => egui::CursorIcon::Crosshair,
+                Target::Edge(_) => egui::CursorIcon::PointingHand,
+            };
+            ui.ctx().set_cursor_icon(cursor);
+        }
+        if response.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
+            self.camera.pan(response.drag_delta());
+        }
+        if response.has_focus()
+            && let Some(Change::Delete(target)) = &self.removal
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+        {
+            self.queue(Change::Delete(target.clone()));
+        }
+        if response.clicked() && !response.drag_stopped() {
+            response.request_focus();
+            self.edit_label = self.link.is_none() && response.double_clicked() && hover.is_some();
+            self.choose(hover.clone(), false);
         }
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        if self.link.is_some() || self.finder.open {
+            self.outline_panel(ui, palette);
+            return;
+        }
         let Some(model) = self.model.clone() else {
             return;
         };
-        self.add_panel(ui, palette, &model);
-        ui.separator();
-        self.selection_panel(ui, palette, &model);
-        self.relationship_panel(ui, palette, &model);
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("mermaid_inspector")
+            .min_scrolled_height(0.0);
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show(ui, |ui| {
+            self.add_panel(ui, palette, &model);
+            ui.separator();
+            self.selection_panel(ui, palette, &model);
+            self.nearby(ui, &model);
+        });
     }
 
-    fn add_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
-        ui.strong("Add step");
-        ui.add(egui::TextEdit::singleline(&mut self.new_label).desired_width(ui.available_width()));
-        egui::ComboBox::from_id_salt("mermaid_new_shape")
-            .selected_text(self.shape.name())
-            .show_ui(ui, |ui| {
-                for shape in [Shape::Box, Shape::Rounded, Shape::Decision] {
-                    ui.selectable_value(&mut self.shape, shape, shape.name());
+    fn formatting(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: &Model,
+        target: &Target,
+        palette: &AppPalette,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            match target {
+                Target::Node(id) => {
+                    ui.strong(id);
+                    let current = model.editable.node_shape(id);
+                    egui::ComboBox::from_id_salt("mermaid_selected_shape")
+                        .selected_text(
+                            current.map_or("Shape".to_owned(), |s| format!("Shape  {}", s.name())),
+                        )
+                        .width(136.)
+                        .show_ui(ui, |ui| {
+                            for shape in Shape::ALL {
+                                if ui
+                                    .selectable_label(current == Some(shape), shape.name())
+                                    .clicked()
+                                    && current != Some(shape)
+                                {
+                                    self.queue(Change::Shape {
+                                        id: id.clone(),
+                                        shape,
+                                    });
+                                }
+                            }
+                        });
                 }
-            });
-        if ui
-            .add_enabled(
-                !self.new_label.trim().is_empty(),
-                ButtonRole::Secondary.button("Add node", palette),
-            )
-            .clicked()
-        {
-            let id = model.editable.next_id();
-            self.selected = Some(Target::Node(id.clone()));
-            self.queue(Change::AddNode {
-                id,
-                label: self.new_label.clone(),
-                shape: self.shape,
-            });
+                Target::Edge(id) => {
+                    if let Some(edge) = model.editable.edges.iter().find(|e| e.id == *id) {
+                        ui.strong(format!("{} → {}", edge.from, edge.to));
+                    }
+                }
+            }
+            if let Some(span) = model.editable.source_range(target) {
+                let line = model.editable.line_number(span.start);
+                if ui
+                    .add(
+                        ButtonRole::Secondary
+                            .button(format!("Line {line}"), palette)
+                            .compact(),
+                    )
+                    .on_hover_text("Select this declaration in Source")
+                    .clicked()
+                {
+                    self.show_source = true;
+                    self.reveal = Some(span);
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        match target {
+            Target::Node(id) => {
+                let fill = model.editable.node_fill(id).unwrap_or("");
+                if let Some(value) = clip_ui::ui_ext::swatches(ui, fill, super::FILLS) {
+                    self.queue(Change::Fill {
+                        id: id.clone(),
+                        value,
+                    });
+                }
+            }
+            Target::Edge(id) => self.connectors(ui, palette, model, id),
         }
     }
 
     fn selection_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
         if let Some(target) = self.selected.clone() {
-            match &target {
-                Target::Node(id) => {
-                    ui.strong(id);
-                    if let Some(node) = model.editable.nodes.iter().find(|node| node.id == *id) {
-                        ui.small(format!("Shape: {}", node.shape));
-                    }
-                }
-                Target::Edge(id) => {
-                    if let Some(edge) = model.editable.edges.iter().find(|edge| edge.id == *id) {
-                        ui.strong(format!("{} → {}", edge.from, edge.to));
-                    }
-                }
-            }
+            self.formatting(ui, model, &target, palette);
             ui.label("Label");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.label)
-                    .desired_rows(2)
-                    .desired_width(ui.available_width()),
-            );
+            let mut field = egui::TextEdit::multiline(&mut self.label)
+                .desired_rows(2)
+                .desired_width(ui.available_width())
+                .show(ui);
+            if std::mem::take(&mut self.edit_label) {
+                clip_ui::ui_ext::focus_text(ui.ctx(), &mut field, self.label.chars().count());
+            }
             if ui
                 .add_enabled(
                     !self.label.trim().is_empty() && model.editable.label_editable(&target),
@@ -552,7 +749,7 @@ impl MermaidEditor {
                 });
             }
             if !model.editable.label_editable(&target) {
-                ui.small("This label uses shared or structured syntax; edit it in Source.");
+                ui.small("Open Source to edit a shared or structured label.");
             }
             if let Target::Node(id) = &target {
                 ui.label("Connection label (optional)");
@@ -564,100 +761,48 @@ impl MermaidEditor {
                     .add(ButtonRole::Secondary.button("Connect to node…", palette))
                     .clicked()
                 {
-                    self.connect_from = Some(id.clone());
+                    self.link = Some(Link::New(id.clone()));
                 }
             }
-            if ui.add_enabled(self.delete_proved, ButtonRole::Destructive.button("Delete", palette)).on_disabled_hover_text("Delete is available for standalone declarations that can be removed without changing other items. Remove connected nodes or compound statements in Source.").clicked() {
-                self.queue(Change::Delete(target));
-                self.selected = None;
-            }
+            self.removal_button(ui, palette);
         } else {
             ui.small("Select a node or relationship to inspect it.");
         }
     }
 
-    fn relationship_panel(&mut self, ui: &mut egui::Ui, palette: &AppPalette, model: &Model) {
-        if let Some(from) = self.connect_from.clone() {
-            ui.label(format!("Connect from {from}: click a destination node"));
-            if ui
-                .add(ButtonRole::Secondary.button("Cancel connection", palette))
+    fn removal_button(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let clicked = if let Some(Change::Bypass { id, from, to }) = &self.removal {
+            ui.horizontal(|ui| {
+                let response = ui.add(ButtonRole::Destructive.button("Bypass step", palette));
+                let path = ui.add(egui::Label::new(format!("{from} → {to}")).truncate());
+                self.preview_bypass = response.hovered() || path.hovered() || response.has_focus();
+                response
+                    .on_hover_text(format!("Remove {id} and join {from} directly to {to}."))
+                    .clicked()
+            })
+            .inner
+        } else {
+            ui.add_enabled(self.removal.is_some(), ButtonRole::Destructive.button("Delete", palette))
+                .on_disabled_hover_text("Use Source for branches, shared statements or links that cannot be joined without losing labels or styles.")
                 .clicked()
-            {
-                self.connect_from = None;
-            }
-        }
-        ui.separator();
-        ui.strong("Nodes");
-        for node in &model.editable.nodes {
-            let target = Target::Node(node.id.clone());
-            if ui
-                .selectable_label(
-                    self.selected.as_ref() == Some(&target),
-                    format!("{} · {}", node.id, node.label)
-                        .chars()
-                        .take(64)
-                        .collect::<String>(),
-                )
-                .clicked()
-            {
-                if let Some(from) = self.connect_from.take() {
-                    self.queue(Change::Connect {
-                        from,
-                        to: node.id.clone(),
-                        label: self.connection_label.clone(),
-                    });
-                } else {
-                    self.select(Some(target));
-                }
-            }
-        }
-        ui.strong("Relationships");
-        for edge in &model.editable.edges {
-            let target = Target::Edge(edge.id.clone());
-            if ui
-                .selectable_label(
-                    self.selected.as_ref() == Some(&target),
-                    format!("{} → {} {}", edge.from, edge.to, edge.label)
-                        .chars()
-                        .take(64)
-                        .collect::<String>(),
-                )
-                .clicked()
-            {
-                self.select(Some(target));
-            }
+        };
+        if clicked && let Some(change) = self.removal.clone() {
+            self.queue(change);
         }
     }
 }
 
-fn hit(hits: &[(Target, Rect, bool)], point: egui::Pos2, tolerance: f32) -> Option<Target> {
-    hits.iter()
-        .filter(|(target, bounds, label)| {
-            let thin = bounds.width().min(bounds.height()) <= 2.0 * tolerance;
-            (matches!(target, Target::Node(_)) || *label || thin)
-                && bounds
-                    .expand(if thin { tolerance } else { 0.0 })
-                    .contains(point)
-        })
-        .min_by(|(a, ab, al), (b, bb, bl)| {
-            let rank = |target: &Target, label: bool| {
-                if matches!(target, Target::Node(_)) {
-                    0
-                } else if label {
-                    1
-                } else {
-                    2
-                }
-            };
-            rank(a, *al)
-                .cmp(&rank(b, *bl))
-                .then_with(|| ab.area().total_cmp(&bb.area()))
-        })
-        .map(|(target, _, _)| target.clone())
-}
-fn edit_source(model: Arc<Model>, source: Arc<str>, change: Change) -> Result<Update, String> {
-    let source: Arc<str> = Arc::from(model.editable.apply(&source, change)?);
-    let model = Arc::new(Model::parse(&source)?);
+fn edit_source(
+    mut model: Arc<Model>,
+    mut source: Arc<str>,
+    changes: Vec<Change>,
+) -> Result<Update, String> {
+    // Validate each intermediate document, publish only the complete gesture.
+    for change in changes {
+        let revised = model.editable.revised(&source, change)?;
+        source = revised.source();
+        model = Arc::new(Model::new(revised));
+    }
     Ok(Update {
         source,
         model,
@@ -673,26 +818,19 @@ pub(super) fn delayed_edit(
 ) -> (Box<MermaidEditor>, std::sync::mpsc::Sender<()>) {
     let source: Arc<str> = Arc::from(source);
     let model = Arc::new(Model::parse(&source).unwrap());
-    let (release, wait) = std::sync::mpsc::channel();
     let captured = source.clone();
     let prepared = model.clone();
     let gesture = change.clone();
-    let pending = Task::start(
-        BackgroundJobs::global(),
-        Duration::from_secs(3),
-        move |_| {
-            wait.recv_timeout(Duration::from_secs(2))
-                .map_err(|error| error.to_string())?;
-            edit_source(prepared, captured, gesture)
-        },
-    );
+    let (pending, release) = crate::diagram_preview::delayed_update(move || {
+        edit_source(prepared, captured, vec![gesture])
+    });
     (
         Box::new(MermaidEditor {
             source: Some(source),
             model: Some(model),
             pending: Some(pending),
             accepted: Some(Accepted {
-                change,
+                changes: vec![change],
                 started: Instant::now(),
             }),
             ..Default::default()
@@ -704,6 +842,44 @@ pub(super) fn delayed_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_shapes_preserve_original_source_in_one_update() {
+        let source = "flowchart LR\n%% authored\nA[Plan]\n";
+        for shape in [
+            Shape::Circle,
+            Shape::Stadium,
+            Shape::Database,
+            Shape::Subroutine,
+        ] {
+            let update = edit_source(
+                Arc::new(Model::parse(source).unwrap()),
+                source.into(),
+                vec![
+                    Change::AddNode {
+                        id: "B".into(),
+                        label: "Review".into(),
+                        shape,
+                    },
+                    Change::Connect {
+                        from: "A".into(),
+                        to: "B".into(),
+                        label: "ready".into(),
+                    },
+                ],
+            )
+            .unwrap();
+            assert!(update.source.starts_with(source));
+            assert_eq!(update.model.editable.edges.len(), 1);
+            assert!(
+                update
+                    .model
+                    .editable
+                    .label_editable(&Target::Node("B".into())),
+                "{shape:?}"
+            );
+        }
+    }
 
     #[test]
     fn fit_request_survives_stale_frames_and_fits_the_current_source_on_delivery() {
@@ -767,25 +943,6 @@ mod tests {
     }
 
     #[test]
-    fn actual_node_bounds_win_over_edges_and_diagonal_rectangles_do_not_capture_empty_space() {
-        let node = Target::Node("A".into());
-        let edge = Target::Edge("e".into());
-        let rect = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0));
-        let node_rect = Rect::from_min_max(egui::pos2(40.0, 40.0), egui::pos2(60.0, 60.0));
-        let hits = vec![
-            (edge.clone(), rect, false),
-            (node.clone(), node_rect, false),
-        ];
-        assert_eq!(hit(&hits, egui::pos2(50.0, 50.0), 4.0), Some(node));
-        assert_eq!(hit(&hits, egui::pos2(20.0, 80.0), 4.0), None);
-        let label = Rect::from_min_max(egui::pos2(15.0, 75.0), egui::pos2(25.0, 85.0));
-        assert_eq!(
-            hit(&[(edge.clone(), label, true)], egui::pos2(20.0, 80.0), 4.0),
-            Some(edge)
-        );
-    }
-
-    #[test]
     fn accepted_mermaid_edits_survive_hiding_and_reject_newer_source() {
         let source = "flowchart LR\nA[Old]\n";
         for replace in [false, true] {
@@ -839,9 +996,9 @@ mod tests {
             ..Default::default()
         };
         editor.select(Some(Target::Node("alpha".into())));
-        editor.delete_proved = true;
+        editor.removal = Some(Change::Delete(Target::Node("alpha".into())));
         editor.poll(&egui::Context::default(), "flowchart LR\nalpha[Newer]\n");
-        assert!(!editor.delete_proved);
+        assert!(editor.removal.is_none());
         assert!(editor.selected.is_none());
     }
 }

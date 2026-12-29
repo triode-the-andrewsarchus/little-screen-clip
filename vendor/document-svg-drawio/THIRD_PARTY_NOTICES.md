@@ -1,5 +1,38 @@
 # Third-party notices
 
+## Bundled draw.io geometry
+
+JGraph Ltd and draw.io AG's `arrows`, `bpmn`, `floorplan`, `lean_mapping`,
+`pid/vessels` and `signs/transportation` stencil sets come from the draw.io
+v24.7.5 source release. The mobile-controls file contains a selection of the
+generic controls from that release's `gmdl.xml`. Their geometry is unchanged.
+The source release identifies its original stencil artwork as CC BY 4.0.
+The license text is in [stencils/LICENSE](src/drawio/stencils/LICENSE).
+[draw.io v24.7.5 stencil sources](https://github.com/jgraph/drawio/tree/a2685dd63e1475fd9aea14ef52ce3f1199f38b1e/src/main/webapp/stencils)
+
+`world.xml` contains simplified, Mercator-projected outlines built from
+Natural Earth's public-domain 1:50m Admin 0 map subunits, version 5.1.2.
+`tools/world_stencils.py` records the conversion and legacy name aliases.
+The atlas uses the source dataset's geographic boundaries.
+[Natural Earth data](https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_50m_admin_0_map_subunits.geojson)
+[Natural Earth terms of use](https://www.naturalearthdata.com/about/terms-of-use/)
+
+`devices.xml` contains new, unbranded device and safety symbols.
+
+The Google Cloud Platform stencil in `material-devices.xml` uses the
+four colored paths from the `gcp` symbol in the [bundled Material Icon
+Theme](../mermaid-icons/README.md) by Material Extensions. The contours were
+translated into absolute mxStencil commands using fontTools. The
+[MIT license](../mermaid-icons/material-icon-theme-LICENSE) accompanies the pack.
+
+`material-devices.xml` adapts four of Google's Apache-2.0 Material Icons to
+the draw.io stencil format: `hardware/laptop`, `hardware/phonelink`,
+`hardware/smartphone`, and `device/storage`. The SVG paths were translated
+to absolute stencil commands and cropped to their visible bounds. The
+storage icon is scaled inside a local circular badge. The license text is
+in [LICENSE-APACHE](LICENSE-APACHE).
+[Material Icons source revision](https://github.com/google/material-design-icons/tree/abd7f5c0e179c83f068c770650bd14ebac5d5a09/src)
+
 ## Current dependency audit and notice bundle
 
 The current audit is in [docs/LICENSE_AUDIT.md](docs/LICENSE_AUDIT.md), with the

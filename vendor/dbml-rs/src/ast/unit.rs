@@ -103,6 +103,8 @@ impl ToString for Value {
 pub struct NoteBlock {
   /// The range of the span in the source text.
   pub span_range: SpanRange,
+  /// The authored identifier of a named note.
+  pub name: Option<Ident>,
   /// The literal value associated with the note block. It must be a string literal.
   pub value: Literal,
 }

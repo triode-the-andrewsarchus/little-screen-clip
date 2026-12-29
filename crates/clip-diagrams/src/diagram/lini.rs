@@ -1,4 +1,13 @@
 //! Compile the original Lini language without filesystem asset resolution.
+mod links;
+mod selection;
+mod source;
+mod tokens;
+use std::ops::Range;
+type Span = Range<usize>;
+pub const PREFIX: &str = "clip-lini-";
+pub use source::{Endpoint, Item, Kind, Scene, Style};
+
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let options = lini::Options {
         static_mode: true,
@@ -24,12 +33,22 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
         .iter()
         .map(|item| item.display_with_source(source, "diagram.lini").to_string())
         .collect();
+    let svg = Scene::read(source)
+        .ok()
+        .and_then(|scene| selection::annotate(&svg, source, &scene))
+        .unwrap_or(svg);
     Ok((svg, warnings))
 }
 
 #[cfg(test)]
-mod tests {
+mod rendering_tests {
     use super::*;
+
+    #[test]
+    fn queue_nodes_use_the_native_shape() {
+        let (image, _) = svg("|queue#inbox| \"Jobs\"").unwrap();
+        assert!(image.contains("<path"));
+    }
 
     #[test]
     fn native_lini_keeps_outlined_labels_and_reported_source_warnings() {
@@ -88,3 +107,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

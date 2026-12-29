@@ -11,6 +11,7 @@ mod ooxml;
 mod reverse;
 pub mod svg;
 
+pub use drawio::source;
 pub use error::{Error, Result};
 
 /// Resource budgets applied while parsing a document.
@@ -44,6 +45,16 @@ pub struct Rendered {
 
 /// Decode a plain or compressed mxfile, or a bare mxGraphModel.
 pub fn render(source: &[u8], limits: Limits) -> Result<Rendered> {
+    render_with_icons(source, limits, |_| None)
+}
+
+/// Match link names to bundled SVG symbols in memory. The host supplies only
+/// local artwork. All normal SVG validation and image limits still apply.
+pub fn render_with_icons(
+    source: &[u8],
+    limits: Limits,
+    symbol: fn(&str) -> Option<String>,
+) -> Result<Rendered> {
     struct Sink {
         pages: Vec<String>,
         remaining: usize,
@@ -91,7 +102,7 @@ pub fn render(source: &[u8], limits: Limits) -> Result<Rendered> {
         pages: Vec::new(),
         remaining: limits.svg_bytes,
     };
-    let warnings = drawio::convert(source, &options, &mut sink)?;
+    let warnings = drawio::convert(source, &options, &mut sink, symbol)?;
     Ok(Rendered {
         pages: sink.pages,
         warnings,

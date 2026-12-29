@@ -1,0 +1,8 @@
+\begin{tikzpicture}[thick]
+  \draw[draw=blue!75!black, fill=blue!10] (0,0) circle (8mm);
+  \draw[draw=orange!90!black, fill=orange!10] (3,0) ellipse[x radius=12mm, y radius=6mm];
+  \draw[draw=teal!85!black, fill=teal!10] (6,0) circle[radius=7mm];
+  \node at (0,-1.2) {Base};
+  \node at (3,-1.2) {Profile};
+  \node at (6,-1.2) {Gauge};
+\end{tikzpicture}

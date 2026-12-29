@@ -19,7 +19,7 @@ use crate::url::{UrlBuilder, UrlMode};
 type Cmd = Box<dyn Command<ClassDiagram>>;
 
 /// Declaration keywords of a description element (`CommandCreateElementFull.ALL_TYPES`).
-const ALL_TYPES: &str = "person|artifact|actor/|actor|folder|card|file|package|rectangle|hexagon|label|node|frame|cloud|action|process|database|queue|stack|storage|agent|usecase/|usecase|component|boundary|control|entity|interface|circle|collections|port|portin|portout";
+const ALL_TYPES: &str = "person|archimate|artifact|actor/|actor|folder|card|file|package|rectangle|hexagon|label|node|frame|cloud|action|process|database|queue|stack|storage|agent|usecase/|usecase|component|boundary|control|entity|interface|circle|collections|port|portin|portout";
 
 const CODE: &str =
     r"([%pLN_.]+|\(\)[%s]*[%pLN_.]+|\(\)[%s]*[%g][^%g]+[%g]|:[^:]+:/?|\([^()]+\)/?|\[[^\[\]]+\])";

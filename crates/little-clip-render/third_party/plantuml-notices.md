@@ -10,9 +10,12 @@ Original crate revision: e4806bd9daa7d9542d219d05788cef60a0846f24
 The released crate and the repository's original MIT notice were imported
 separately before local modifications. See `vendor/plantuml-core`.
 
-Local changes are limited to the manifest's shared Graphviz 1.2.0 pin, an
-additive render-report API retaining warnings, and an additive checked block
-splitter that reports incomplete diagrams. Original string-returning and
+Local changes include the manifest's shared Graphviz 1.2.0 pin, an
+additive render-report API retaining warnings, an additive checked block
+splitter that reports incomplete diagrams, and use-case symbols for typed
+leaves without explicit artwork. Local rendering changes also address
+map fields, labels, legends, timing tracks, notes, action markers and local
+resource aliases. Original string-returning and
 permissive splitter APIs remain available. The application adapter uses only
 bundled resources, bounded embedded images and the existing worker/SVG pipeline.
 
@@ -28,3 +31,13 @@ their existing SIL OFL notices.
 No third-party editor UI is included. Omaspec (MIT, iced) and the native port's
 VS Code preview were evaluated as editor references; the shared egui source/live
 preview editor keeps its existing guarded save/history lifecycle.
+
+
+The additional MIT license texts included here cover the following packages.
+
+- Archimate-PlantUML, copyright (c) 2019 Ebby Peter. Version
+  [12f7a14](https://github.com/plantuml-stdlib/Archimate-PlantUML/tree/12f7a140bdd4d9f82ec730b8ac51f2294e45f53e)
+  supplies macros, style definitions and icons reduced to 20-pixel masks.
+- plantuml-office, copyright (c) 2018 Roman. Version
+  [295c1f7](https://github.com/Roemer/plantuml-office/tree/295c1f7bd9159e5da6f01962e0d6554a018bda30)
+  supplies selected Office 2014 sprite definitions.

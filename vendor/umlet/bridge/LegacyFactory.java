@@ -1,9 +1,13 @@
 /* Fixed builtin constructor table. SPDX-License-Identifier: GPL-3.0-only */
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import com.baselet.element.interfaces.GridElement;
 /** Authored class names never enter reflection or a compiler. */
 final class LegacyFactory {
+    private static final String HISTORICAL_PACKAGE = "com.umlet.element.custom.";
+    private static final Set<String> HISTORICAL_BUILTINS = Set.of(
+        "InitialState", "InteractionFrame", "SeqObjectActive", "State", "Systemborder", "Text");
     private static final Map<String, Supplier<GridElement>> BUILTINS = Map.ofEntries(
         Map.entry("ActiveClass", com.baselet.element.old.element.ActiveClass::new),
         Map.entry("Actor", com.baselet.element.old.element.Actor::new),
@@ -50,16 +54,20 @@ final class LegacyFactory {
         Map.entry("UseCase", com.baselet.element.old.element.UseCase::new),
         Map.entry("ActivityDiagramText", com.baselet.element.old.allinone.ActivityDiagramText::new),
         Map.entry("SequenceDiagram", com.baselet.element.old.allinone.SequenceDiagram::new));
-    static void validate(String type) {
-        if (!type.matches("(?:com\\.umlet\\.element(?:\\.base|\\.allinone)?|com\\.baselet\\.element\\.old\\.(?:element|allinone))\\.[A-Za-z_]+")) {
+    private static Supplier<GridElement> constructor(String type) {
+        String name = type.substring(type.lastIndexOf('.') + 1);
+        boolean historical = type.equals(HISTORICAL_PACKAGE + name) && HISTORICAL_BUILTINS.contains(name);
+        if (!historical && !type.matches("(?:com\\.umlet\\.element(?:\\.base|\\.allinone)?|com\\.baselet\\.element\\.old\\.(?:element|allinone))\\.[A-Za-z_]+")) {
             throw new IllegalArgumentException("Unsupported legacy UMLet type: " + type);
         }
-        String name = type.substring(type.lastIndexOf('.') + 1);
         Supplier<GridElement> constructor = BUILTINS.get(name);
         if (constructor == null) throw new IllegalArgumentException("Unsupported legacy UMLet type: " + type);
+        return constructor;
+    }
+    static void validate(String type) {
+        constructor(type);
     }
     static GridElement create(String type) {
-        validate(type);
-        return BUILTINS.get(type.substring(type.lastIndexOf('.') + 1)).get();
+        return constructor(type).get();
     }
 }

@@ -23,22 +23,18 @@ impl WorkbenchApp {
         self.clear_status_message();
     }
 
-    pub(crate) fn start_text_preview_load(&mut self, content: String, title: Option<String>) {
+    pub(crate) fn start_text_preview_load(
+        &mut self,
+        content: impl Into<Arc<String>>,
+        title: Option<String>,
+        preferred: Option<DiagramFormat>,
+    ) {
         self.prepare_preview_load();
         self.text_load_job = Some(TextPreviewLoadJob::from_text(
-            content,
+            content.into(),
             title,
             self.config.clone(),
-        ));
-        self.clear_status_message();
-    }
-
-    pub(crate) fn start_shared_text_preview_load(&mut self, content: Arc<String>, title: String) {
-        self.prepare_preview_load();
-        self.text_load_job = Some(TextPreviewLoadJob::from_shared_text(
-            content,
-            title,
-            self.config.clone(),
+            preferred,
         ));
         self.clear_status_message();
     }
@@ -204,7 +200,7 @@ impl WorkbenchApp {
             Ok(Ok(SpreadsheetLoadResult::OpenMap(path))) => self.open_geography_file(&path),
             failure => {
                 if let Some((content, title)) = fallback {
-                    self.start_shared_text_preview_load(content, title);
+                    self.start_text_preview_load(content, Some(title), None);
                 } else {
                     self.set_status_message(match failure {
                         Ok(Err(error)) => format!("Spreadsheet: {error}"),

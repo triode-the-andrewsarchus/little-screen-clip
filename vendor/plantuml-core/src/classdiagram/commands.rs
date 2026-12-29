@@ -272,11 +272,11 @@ fn create_class(
     Ok(entity)
 }
 
-fn class_regex(with_map_and_circle: bool, multi: bool) -> IRegex {
-    let types = if with_map_and_circle {
+fn class_regex(with_circle: bool, multi: bool) -> IRegex {
+    let types = if with_circle {
         "interface|enum|annotation|abstract[%s]+class|static[%s]+class|abstract|class|object|entity|circle|diamond|protocol|struct|exception|metaclass|stereotype|dataclass|record|map"
     } else {
-        "interface|enum|annotation|abstract[%s]+class|static[%s]+class|abstract|class|object|entity|protocol|struct|exception|metaclass|stereotype|dataclass|record"
+        "interface|enum|annotation|abstract[%s]+class|static[%s]+class|abstract|class|object|entity|protocol|struct|exception|metaclass|stereotype|dataclass|record|map"
     };
     let codes = codes();
     let g = generic_pattern();

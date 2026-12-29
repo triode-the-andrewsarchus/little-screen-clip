@@ -32,13 +32,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     }) {
         return Err("Bytefield source did not draw any fields or labels".into());
     }
-    super::compose_svg(
-        [svg],
-        super::fonts::metric_fonts(),
-        "Cousine",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::FitContent,
-    )
+    super::compose_grid(svg)
 }
 
 #[cfg(test)]

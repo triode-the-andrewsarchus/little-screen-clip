@@ -15,33 +15,45 @@ use little_clip_core::{
     palette::AppPalette,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use clip_harness::{
+    layout::Drawing,
+    project::{Build, Change},
+    report::Report,
+};
 mod canvas;
+mod designer;
 mod wiring;
 
 struct Model {
     editable: Editable,
-    neighbors: HashMap<Endpoint, Vec<Endpoint>>,
+    build: Build,
+    report: Report,
+    drawing: Drawing,
+    suggested: Vec<Option<clip_harness::project::Item>>,
 }
 impl Model {
     fn parse(source: &str) -> Result<Self, String> {
         let editable = Editable::parse(source)?;
-        let mut neighbors: HashMap<_, Vec<_>> = HashMap::new();
-        for link in &editable.harness().links {
-            if matches!(link.kind, LinkKind::ConnectorMating(_)) {
-                continue;
-            }
-            let [a, b] = link.endpoints;
-            neighbors.entry(a).or_default().push(b);
-            neighbors.entry(b).or_default().push(a);
-        }
+        let build = Build::read(source, &editable)?;
+        let report = Report::new(editable.harness(), &build);
+        let suggested = editable
+            .harness()
+            .connectors
+            .iter()
+            .map(|c| clip_harness::parts::suggestion(c, &build.items[&c.name]))
+            .collect();
+        let drawing = Drawing::new(editable.harness(), &build, &Default::default());
         Ok(Self {
             editable,
-            neighbors,
+            build,
+            report,
+            drawing,
+            suggested,
         })
     }
 }
@@ -57,7 +69,7 @@ struct TerminalDrag {
 }
 
 struct Request {
-    edit: Edit,
+    edit: Change,
     started: Instant,
 }
 
@@ -79,6 +91,8 @@ pub(crate) struct WireEditor {
     label: String,
     color: String,
     show_source: bool,
+    notices: bool,
+    designer: designer::Designer,
 }
 impl WireEditor {
     pub(crate) fn busy(&self) -> bool {
@@ -89,6 +103,7 @@ impl WireEditor {
     }
     pub(crate) fn suspend(&mut self) {
         self.drag = None;
+        self.designer.cancel();
         if !self.busy() {
             self.pending = None;
         }
@@ -107,6 +122,7 @@ impl WireEditor {
                 self.model_stale = self.model.is_some();
                 self.source = Some(Arc::from(source));
             }
+            self.designer.reset();
             self.selected = None;
             self.drag = None;
             self.connected.clear();
@@ -131,15 +147,17 @@ impl WireEditor {
             self.pending = None;
             match result {
                 Ok(Ok(update)) => {
-                    self.request = None;
                     self.source = Some(update.source.clone());
+                    self.designer
+                        .refresh_report(self.model.as_deref(), &update.model);
                     self.model = Some(update.model);
                     self.model_stale = false;
                     self.parse_error = None;
                     if update.publish {
                         self.edit_error = None;
                     }
-                    self.select(self.selected);
+                    self.restore_selection();
+                    self.request = None;
                     ctx.request_repaint();
                     if update.publish {
                         return Some(GraphicalUpdate::Changed(update.source.to_string()));
@@ -161,8 +179,12 @@ impl WireEditor {
     fn fail(&mut self, error: String) -> Option<GraphicalUpdate> {
         let accepted = self.request.take().is_some();
         if accepted {
+            self.designer.after_test = None;
             self.edit_error = Some(error);
         } else {
+            // A read-only preview may still succeed. Its generated terminal
+            // indices must never resolve against a previous edited circuit.
+            self.model = None;
             self.model_stale = false;
             self.parse_error = Some(error);
         }
@@ -196,6 +218,9 @@ impl WireEditor {
                 })
             },
         ));
+        // The host already polled this frame. A previous board can still
+        // be on screen, with no spinner to drive the next poll after Undo.
+        ui.ctx().request_repaint_after(Duration::from_millis(20));
     }
 
     fn start_edit(&mut self) {
@@ -217,7 +242,7 @@ impl WireEditor {
         ));
     }
 
-    fn queue(&mut self, edit: Edit) {
+    fn queue(&mut self, edit: impl Into<Change>) {
         if self.busy()
             || self.pending.is_some()
             || self.model.is_none()
@@ -230,14 +255,36 @@ impl WireEditor {
         self.edit_error = None;
         self.retry = None;
         self.request = Some(Request {
-            edit,
+            edit: edit.into(),
             started: Instant::now(),
         });
         self.start_edit();
     }
 
-    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
+    pub(crate) fn start_design(&mut self) {
+        self.designer.active = true;
+        self.drag = None;
+    }
+
+    pub(crate) fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        preview: &Preview,
+    ) -> bool {
         ui.horizontal_wrapped(|ui| {
+            if self.designer.active {
+                ui.strong("Harness Maker");
+                if ui.button("WireViz preview").clicked() {
+                    self.designer.active = false;
+                    self.designer.cancel();
+                    self.drag = None;
+                }
+                if ui.checkbox(&mut self.show_source, "Source").changed() {
+                    self.designer.camera.fitted = false;
+                }
+                return;
+            }
             ui.strong("Harness explorer");
             if ui
                 .add(ButtonRole::Secondary.button("Fit", palette).compact())
@@ -260,7 +307,22 @@ impl WireEditor {
                     egui::RichText::new(format!("{:.0}%", self.camera.zoom_percent())).monospace(),
                 ),
             );
-            ui.small("Select to trace · drag a pin to a conductor to connect · middle-drag to pan");
+            if ui
+                .add(
+                    ButtonRole::Secondary
+                        .button("Harness Maker", palette)
+                        .compact(),
+                )
+                .clicked()
+            {
+                self.start_design();
+            }
+            preview.status_button(ui, &mut self.notices);
+            if self.parse_error.is_some() {
+                ui.small("Use Source to edit this harness");
+            } else {
+                ui.small("Select to trace · drag pin to core · middle-drag to pan");
+            }
         });
         self.show_source
     }
@@ -273,16 +335,17 @@ impl WireEditor {
         palette: &AppPalette,
     ) {
         self.prepare(ui, source);
+        if self.designer.active {
+            self.workshop(ui, palette);
+            return;
+        }
         let frame = preview.native_frame(ui, Format::Wireviz, source);
-        let ready = frame.as_ref().is_some_and(|f| f.fresh)
+        let fresh = frame.as_ref().is_some_and(|f| f.fresh);
+        let ready = fresh
             && self.model.is_some()
             && !self.model_stale
             && !self.busy()
             && self.pending.is_none();
-        let has_notices = self.edit_error.is_some()
-            || self.parse_error.is_some()
-            || self.canvas_notice.is_some()
-            || preview.has_status();
         let layout = crate::shell::StudioPanelLayout::default()
             .with_right()
             .allocate_resizable(ui, palette, "harness");
@@ -300,6 +363,15 @@ impl WireEditor {
                     .id_salt("harness_inspector")
                     .min_scrolled_height(0.0)
                     .show(ui, |ui| {
+                        if let Some(error) = &self.parse_error {
+                            if fresh {
+                                ui.heading("Read-only preview");
+                                ui.label("Use Source to edit this harness. A terminal map is unavailable for this drawing.");
+                            } else {
+                                ui.colored_label(ui.visuals().error_fg_color, error);
+                            }
+                            return;
+                        }
                         ui.add_enabled_ui(ready, |ui| {
                             if let Some(edit) = self.inspector(ui, palette) {
                                 self.queue(edit);
@@ -309,21 +381,18 @@ impl WireEditor {
                     });
             });
         }
-        if has_notices {
-            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
-                if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                if let Some(notice) = &self.canvas_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui)
-            });
-        }
+        preview.editor_notices(
+            ui,
+            layout.center,
+            self.edit_error.as_deref(),
+            self.canvas_notice.as_deref(),
+            self.notices,
+        );
     }
 
     fn select(&mut self, endpoint: Option<Endpoint>) {
         self.selected = endpoint;
+        self.designer.whole = matches!(endpoint, Some(Endpoint::Connector(_)));
         self.connected.clear();
         let Some(model) = &self.model else { return };
         let harness = model.editable.harness();
@@ -340,6 +409,10 @@ impl WireEditor {
                 cable,
                 conductor: Conductor::Wire(wire),
             }) => {
+                self.label = harness.cables[cable].wires[wire]
+                    .label
+                    .clone()
+                    .unwrap_or_default();
                 self.color = harness
                     .cables
                     .get(cable)
@@ -349,19 +422,18 @@ impl WireEditor {
             }
             _ => (),
         }
-        let mut pending: Vec<_> = endpoint.into_iter().collect();
-        while let Some(endpoint) = pending.pop() {
-            if self.connected.insert(endpoint)
-                && let Some(neighbors) = model.neighbors.get(&endpoint)
-            {
-                pending.extend(neighbors);
-            }
+        if let Some(e) = endpoint {
+            self.connected = model.report.trace(e);
         }
     }
 }
 
-fn edit_source(model: Arc<Model>, source: Arc<str>, edit: Edit) -> Result<Update, String> {
-    let output = model.editable.apply(&source, edit)?;
+fn edit_source(
+    model: Arc<Model>,
+    source: Arc<str>,
+    edit: impl Into<Change>,
+) -> Result<Update, String> {
+    let output = edit.into().apply(&model.editable, &source, &model.build)?;
     let publish = output != source.as_ref();
     let source = Arc::from(output);
     let model = Arc::new(Model::parse(&source)?);
@@ -379,25 +451,17 @@ pub(crate) fn delayed_edit(
 ) -> (Box<WireEditor>, std::sync::mpsc::Sender<()>) {
     let source: Arc<str> = Arc::from(source);
     let model = Arc::new(Model::parse(&source).unwrap());
-    let (release, wait) = std::sync::mpsc::channel();
     let captured = source.clone();
     let prepared = model.clone();
     let change = edit.clone();
-    let pending = Task::start(
-        BackgroundJobs::global(),
-        Duration::from_secs(3),
-        move |_| {
-            wait.recv_timeout(Duration::from_secs(2))
-                .map_err(|e| e.to_string())?;
-            edit_source(prepared, captured, change)
-        },
-    );
+    let (pending, release) =
+        crate::diagram_preview::delayed_update(move || edit_source(prepared, captured, change));
     (
         Box::new(WireEditor {
             source: Some(source),
             model: Some(model),
             request: Some(Request {
-                edit,
+                edit: edit.into(),
                 started: Instant::now(),
             }),
             pending: Some(pending),

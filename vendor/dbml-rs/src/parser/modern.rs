@@ -191,25 +191,21 @@ pub(crate) fn resolve(schema: &mut SchemaBlock<'_>) -> ParserResult<()> {
       }
     }
   }
-  let mut total_columns = 0;
+  let mut total_fields_and_checks = 0;
   for block in &mut schema.blocks {
     if let TopLevelBlock::Table(table) = block {
       expand(table, &partials, schema.input)?;
-      total_columns += table.cols.len();
-      if total_columns > 2048 {
+      total_fields_and_checks += table.cols.len() + table.checks.len();
+      if total_fields_and_checks > 2048 {
         return fail(
           schema.input,
           &table.span_range,
-          "DBML expansion exceeds the 2048 field budget",
+          "DBML expansion exceeds the 2048 field and check budget",
         );
       }
     }
   }
-  attach_records(schema)?;
-  for table in schema.tables() {
-    validate_records(table, &schema.enums(), schema.input)?;
-  }
-  Ok(())
+  attach_records(schema)
 }
 
 fn validate_partial(partial: &TablePartial, input: &str) -> ParserResult<()> {
@@ -275,6 +271,7 @@ fn expand(
   let mut indexes = Vec::new();
   let mut attributes = Vec::new();
   let mut note = None;
+  let mut checks = Vec::new();
   // Apply injection precedence in authored order, then local definitions last.
   for injection in &local.partials {
     let partial = match partials.get(&injection.name.to_string) {
@@ -287,11 +284,14 @@ fn expand(
       &mut attributes,
       &mut note,
     );
+    checks.extend_from_slice(&partial.definition.checks);
   }
   merge_definition(&local, &mut indexes, &mut attributes, &mut note);
+  checks.extend_from_slice(&local.checks);
   let columns = effective_columns(&local, partials, input)?;
   table.cols = columns;
   table.note = note;
+  table.checks = checks;
   if !indexes.is_empty() {
     table.indexes = Some(IndexesBlock {
       defs: indexes,
@@ -434,7 +434,15 @@ fn attach_records(schema: &mut SchemaBlock<'_>) -> ParserResult<()> {
   Ok(())
 }
 
-fn validate_records(table: &TableBlock, enums: &[&EnumBlock], input: &str) -> ParserResult<()> {
+pub(crate) fn validate_records(schema: &SchemaBlock<'_>, mut warning: Option<&mut Option<Error<Rule>>>) -> ParserResult<()> {
+  let enums = schema.enums();
+  for table in schema.tables() {
+    validate_table_records(table, &enums, schema.input, warning.as_deref_mut())?;
+  }
+  Ok(())
+}
+
+fn validate_table_records(table: &TableBlock, enums: &[&EnumBlock], input: &str, warning: Option<&mut Option<Error<Rule>>>) -> ParserResult<()> {
   if table.records.len() > 1 {
     return fail(
       input,
@@ -442,37 +450,50 @@ fn validate_records(table: &TableBlock, enums: &[&EnumBlock], input: &str) -> Pa
       "Only one records block is permitted per table",
     );
   }
-  for records in &table.records {
-    if records
-      .settings
-      .iter()
-      .any(|a| a.key.to_string != "example" || a.value.is_some())
-      || records.settings.len() > 1
-    {
+  if let Some(records) = table.records.first() {
+    validate_record_block(records, table, enums, input, warning)?;
+  }
+  Ok(())
+}
+
+fn validate_record_block(
+  records: &RecordsBlock, table: &TableBlock, enums: &[&EnumBlock], input: &str,
+  mut warning: Option<&mut Option<Error<Rule>>>,
+) -> ParserResult<()> {
+  if records
+    .settings
+    .iter()
+    .any(|a| a.key.to_string != "example" || a.value.is_some())
+    || records.settings.len() > 1
+  {
+    return fail(
+      input,
+      &records.span_range,
+      "Records only supports the [example] flag",
+    );
+  }
+  let columns = record_columns(table, records, input)?;
+  if records.rows.len() > 256 || records.rows.iter().map(Vec::len).sum::<usize>() > 4096 {
+    return fail(
+      input,
+      &records.span_range,
+      "Records exceeds the 256 row/4096 cell budget",
+    );
+  }
+  for row in &records.rows {
+    if row.len() != columns.len() {
       return fail(
         input,
         &records.span_range,
-        "Records only supports the [example] flag",
+        "Record row has a different number of values than its columns",
       );
     }
-    let columns = record_columns(table, records, input)?;
-    if records.rows.len() > 256 || records.rows.iter().map(Vec::len).sum::<usize>() > 4096 {
-      return fail(
-        input,
-        &records.span_range,
-        "Records exceeds the 256 row/4096 cell budget",
-      );
-    }
-    for row in &records.rows {
-      if row.len() != columns.len() {
-        return fail(
-          input,
-          &records.span_range,
-          "Record row has a different number of values than its columns",
-        );
-      }
-      for (value, column) in row.iter().zip(&columns) {
-        validate_cell(value, column, enums, input)?;
+    for (value, column) in row.iter().zip(&columns) {
+      if let Err(error) = validate_cell(value, column, enums, input) {
+        match warning.as_deref_mut() {
+          Some(warning) => { warning.get_or_insert(error); }
+          None => return Err(error),
+        }
       }
     }
   }

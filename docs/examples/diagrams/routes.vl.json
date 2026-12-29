@@ -1,0 +1,22 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Cycling routes",
+  "width": 420,
+  "height": 230,
+  "data": {"values": [
+    {"trail": "Lakeside", "km": 8, "climb": 68, "surface": "Paved"},
+    {"trail": "Orchard", "km": 16, "climb": 124, "surface": "Gravel"},
+    {"trail": "Harbor", "km": 22, "climb": 82, "surface": "Paved"},
+    {"trail": "Valley", "km": 12, "climb": 94, "surface": "Paved"},
+    {"trail": "Quarry", "km": 18, "climb": 206, "surface": "Gravel"},
+    {"trail": "Forest", "km": 25, "climb": 168, "surface": "Gravel"},
+    {"trail": "Lookout", "km": 28, "climb": 246, "surface": "Gravel"},
+    {"trail": "Riverside", "km": 30, "climb": 116, "surface": "Paved"}
+  ]},
+  "mark": {"type": "circle", "size": 180, "opacity": 0.86},
+  "encoding": {
+    "x": {"field": "km", "type": "quantitative", "title": "Distance (km)", "scale": {"domain": [0, 32]}},
+    "y": {"field": "climb", "type": "quantitative", "title": "Climbing (m)", "scale": {"domain": [0, 260]}},
+    "color": {"field": "surface", "type": "nominal", "title": "Surface", "scale": {"range": ["#158672", "#295f98"]}}
+  }
+}

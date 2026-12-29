@@ -5,7 +5,9 @@
 
 use crate::process::CommandRequest;
 use crate::staging::ArtifactStore;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(test, feature = "office-preview"))]
+use std::path::PathBuf;
 
 /// Returns `true` if the path has a supported office document extension.
 pub fn is_office_document(path: &Path) -> bool {

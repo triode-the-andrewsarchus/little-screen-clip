@@ -25,6 +25,9 @@ pub(crate) fn create_entity_image(
     skin: &SkinParam,
 ) -> Rc<dyn IEntityImage> {
     match entity.leaf_type() {
+        Some(crate::abel::LeafType::Note) => {
+            Rc::new(super::image_note::EntityImageNote::new(entity, cuca, skin))
+        }
         Some(_)
             if skin.is_state_diagram()
                 || cuca.base.diagram_type == crate::diagram::DiagramType::Activity =>
@@ -59,7 +62,7 @@ pub(crate) fn create_entity_image(
             };
             image
         }
-        Some(crate::abel::LeafType::Object) => Rc::new(
+        Some(crate::abel::LeafType::Object | crate::abel::LeafType::Map) => Rc::new(
             super::image_object::EntityImageObject::new(entity.clone(), cuca, skin),
         ),
         Some(t) if t.is_like_class() => Rc::new(EntityImageClass::new(entity.clone(), cuca, skin)),
@@ -83,9 +86,6 @@ pub(crate) fn create_entity_image(
         Some(crate::abel::LeafType::Association) => Rc::new(
             super::image_misc::EntityImageAssociation::new(entity, cuca, skin),
         ),
-        Some(crate::abel::LeafType::Note) => {
-            Rc::new(super::image_note::EntityImageNote::new(entity, cuca, skin))
-        }
         other => {
             log::warn!("no image for {other:?}");
             Rc::new(EntityImageSimpleEmpty)

@@ -2,22 +2,21 @@
 """Verify live filled artwork while a native drawing drag is still held."""
 import json
 import subprocess
+import time
 
 from PIL import Image
 
 from diagram_drawing_acceptance import SOURCE, open_drawing, run_scenario
-from file_manager_acceptance import (
-    private, wait_for,
-)
+from file_manager_acceptance import wait_for
 
 
-def color_bounds(path, color=(208, 235, 255)):
+def color_bounds(path, color=(208, 235, 255), *, right=None):
     with Image.open(path).convert("RGB") as image:
         mask = image.point(lambda _: 0).convert("L")
         pixels, marked = image.load(), mask.load()
         count = 0
         for y in range(280, image.height - 50):
-            for x in range(100, image.width - 20):
+            for x in range(100, right or image.width - 20):
                 if all(abs(a - b) <= 3 for a, b in zip(pixels[x, y], color)):
                     marked[x, y] = 255
                     count += 1
@@ -37,8 +36,15 @@ def exercise(session, root):
         except AssertionError:
             return False
     wait_for(filled, "the canonical filled drawing is visible")
-    before, _ = color_bounds(session.output / "03-loaded.png")
-    green_before, _ = color_bounds(session.output / "03-loaded.png", (211, 249, 216))
+    # Leave room inside the paper to move beyond the original export extent.
+    # One wheel event may carry its entire delta in the gesture's start phase.
+    with session.hover(1100, 396):
+        time.sleep(.2)
+        session.scroll(1100, 396, 160)
+    session.observe("03-space", ["Stroke"])
+    before, _ = color_bounds(session.output / "03-space.png")
+    green_before, _ = color_bounds(session.output / "03-space.png", (211, 249, 216))
+    assert before[0] > 560, "first wheel event must zoom out around the right side"
     x, y = before[0] + 15, (before[1] + before[3]) // 2
     drag = subprocess.Popen(
         [str(session.pointer), "drag-held", "1280", "800", str(x), str(y), str(x - 200), str(y + 35)],
@@ -77,7 +83,10 @@ def exercise(session, root):
     wait_for(lambda: path.read_text() == SOURCE, "shared undo restores the exact drawing source")
     session.observe("05-undone", ["Stroke", "Redo"])
     bounds, _ = color_bounds(session.output / "05-undone.png")
-    private.run_checked([str(session.pointer), "scroll", "1280", "800", str((bounds[0] + bounds[2]) // 2), str((bounds[1] + bounds[3]) // 2), "-1000"], env=session.env)
+    center = ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+    with session.hover(*center):
+        time.sleep(.2)
+        session.scroll(*center, -1000)
     session.observe("06-vector-zoom", ["1600%", "Stroke"])
 
 

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://vega.github.io/schema/vega/v6.json",
+  "background": "white",
+  "width": 440,
+  "height": 235,
+  "padding": 12,
+  "title": "Parcels packed (area) and sent (line)",
+  "data": [{"name": "parcels", "values": [
+    {"hour": 9, "packed": 16, "sent": 8},
+    {"hour": 10, "packed": 37, "sent": 21},
+    {"hour": 11, "packed": 62, "sent": 34},
+    {"hour": 12, "packed": 74, "sent": 58},
+    {"hour": 13, "packed": 85, "sent": 67},
+    {"hour": 14, "packed": 111, "sent": 80},
+    {"hour": 15, "packed": 119, "sent": 113}
+  ]}],
+  "scales": [
+    {"name": "x", "type": "linear", "domain": {"data": "parcels", "field": "hour"}, "range": "width", "zero": false},
+    {"name": "y", "type": "linear", "domain": {"data": "parcels", "fields": ["packed", "sent"]}, "range": "height", "zero": true, "nice": true}
+  ],
+  "axes": [
+    {"orient": "bottom", "scale": "x", "title": "Hour", "tickMinStep": 1},
+    {"orient": "left", "scale": "y", "title": "Parcels", "grid": true}
+  ],
+  "marks": [
+    {"name": "Packed", "type": "area", "from": {"data": "parcels"}, "encode": {"enter": {
+      "x": {"scale": "x", "field": "hour"}, "y": {"scale": "y", "field": "packed"},
+      "y2": {"scale": "y", "value": 0}, "fill": {"value": "#9acbf1"}
+    }}},
+    {"name": "Sent", "type": "line", "from": {"data": "parcels"}, "encode": {"enter": {
+      "x": {"scale": "x", "field": "hour"}, "y": {"scale": "y", "field": "sent"},
+      "stroke": {"value": "#175e57"}, "strokeWidth": {"value": 3}
+    }}}
+  ]
+}

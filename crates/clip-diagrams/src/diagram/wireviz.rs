@@ -1,19 +1,25 @@
 //! Harness tables and conductor paths laid out by the existing native engine.
-use super::graphviz::label;
+use super::graphviz::{foreground, label, rgb};
 use little_clip_core::diagram::wireviz::{
     self, Cable, Conductor, Connector, Direction, Endpoint, Harness, Link, LinkKind, Pin, PinId,
 };
 use std::{collections::HashSet, fmt::Write};
+mod pictures;
+mod routing;
+use pictures::Artwork;
+use routing::Crossings;
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
-    let harness = wireviz::parse(source)?;
-    let dot = dot(&harness)?;
+    let harness = wireviz::preview(source)?;
+    let mut artwork = Artwork::registered(&harness);
+    let (dot, crossings) = dot(&harness, &mut artwork)?;
     let (svg, mut warnings) = super::graphviz::svg(&dot)?;
+    let svg = crossings.stagger(svg)?;
     warnings.extend(harness.warnings);
-    Ok((svg, warnings))
+    Ok((artwork.embed(svg, &mut warnings), warnings))
 }
 
-fn dot(harness: &Harness) -> Result<String, String> {
+fn dot(harness: &Harness, artwork: &mut Artwork) -> Result<(String, Crossings), String> {
     let visible: HashSet<_> = harness
         .links
         .iter()
@@ -44,11 +50,25 @@ fn dot(harness: &Harness) -> Result<String, String> {
     if visible_rows > 1024 || harness.links.len() > 4096 {
         return Err("Harness exceeds the native preview geometry budget".into());
     }
-    let mut dot = String::from(
-        "digraph harness { graph [rankdir=LR bgcolor=white nodesep=0.45 ranksep=0.7]; node [shape=plain fontname=Helvetica fontsize=12]; edge [dir=none color=\"#607485\" penwidth=2];\n",
+    let crossings = Crossings::plan(harness);
+    let separation = crossings.separation(harness);
+    let mut dot = format!(
+        "digraph harness {{ graph [rankdir=LR bgcolor=white nodesep=0.45 ranksep={separation:.2}]; node [shape=plain fontname=Helvetica fontsize=12]; edge [dir=none color=\"#607485\" penwidth=2];\n",
     );
     if let Some(background) = harness.background {
         writeln!(dot, "graph [bgcolor=\"{}\"];", rgb(background)).unwrap();
+    }
+    if !harness.loose_part_notes.is_empty() {
+        let mut table = header(
+            Some("Additional parts"),
+            std::iter::empty(),
+            None,
+            None,
+            None,
+            false,
+        );
+        footer(&mut table, None, &harness.loose_part_notes);
+        writeln!(dot, "graph [labelloc=b label=<{table}>];").unwrap();
     }
     for (index, connector) in harness
         .connectors
@@ -56,7 +76,7 @@ fn dot(harness: &Harness) -> Result<String, String> {
         .enumerate()
         .filter(|(_, c)| c.used)
     {
-        let table = connector_table(connector, index, &visible)?;
+        let table = connector_table(connector, index, &visible, artwork)?;
         writeln!(
             dot,
             "c{index} [id=\"wireviz-connector-{index}\" fontcolor=\"{}\" label=<{table}>];",
@@ -65,7 +85,7 @@ fn dot(harness: &Harness) -> Result<String, String> {
         .unwrap();
     }
     for (index, cable) in harness.cables.iter().enumerate().filter(|(_, c)| c.used) {
-        let table = cable_table(cable, index)?;
+        let table = cable_table(cable, index, artwork)?;
         writeln!(
             dot,
             "w{index} [id=\"wireviz-cable-{index}\" fontcolor=\"{}\" label=<{table}>];",
@@ -80,24 +100,27 @@ fn dot(harness: &Harness) -> Result<String, String> {
     if dot.len() > 1024 * 1024 {
         return Err("Harness exceeds the generated layout budget".into());
     }
-    Ok(dot)
+    Ok((dot, crossings))
 }
 
 fn connector_table(
     connector: &Connector,
     index: usize,
     visible: &HashSet<Endpoint>,
+    artwork: &mut Artwork,
 ) -> Result<String, String> {
     let mut table = header(
         connector.show_name.then_some(connector.name.as_str()),
-        connector.description.as_deref(),
+        connector.description.iter().chain(&connector.subtype),
         connector
             .show_pincount
-            .then_some((connector.pins.len(), "pins")),
+            .then_some((connector.pincount, "pin")),
         connector.background,
         connector.title_background,
         false,
     );
+    component_color(&mut table, "Housing", connector.housing_color.as_deref());
+    artwork.row(&mut table, connector.image.as_ref());
     if !connector.simple {
         for (pin, value) in visible_pins(connector, index, visible) {
             let id = match &value.id {
@@ -114,7 +137,11 @@ fn connector_table(
             )?;
         }
     }
-    footer(&mut table, connector.notes.as_deref());
+    footer(
+        &mut table,
+        connector.notes.as_deref(),
+        &connector.part_notes,
+    );
     if connector.simple {
         Ok(format!(
             "<TABLE BORDER=\"0\" CELLBORDER=\"0\" CELLSPACING=\"0\" CELLPADDING=\"0\"><TR><TD PORT=\"p0\" ID=\"wireviz-pin-{index}-0\" TITLE=\"Terminal\">{table}</TD></TR></TABLE>"
@@ -138,20 +165,18 @@ fn visible_pins<'a>(
     })
 }
 
-fn cable_table(cable: &Cable, index: usize) -> Result<String, String> {
-    let kind = if cable.bundle {
-        "bundle wires"
-    } else {
-        "wires"
-    };
+fn cable_table(cable: &Cable, index: usize, artwork: &mut Artwork) -> Result<String, String> {
+    let kind = if cable.bundle { "bundled wire" } else { "wire" };
     let mut table = header(
         cable.show_name.then_some(cable.name.as_str()),
-        cable.description.as_deref(),
+        cable.description.iter().chain(&cable.dimensions),
         cable.show_wirecount.then_some((cable.wires.len(), kind)),
         cable.background,
         cable.title_background,
         cable.bundle,
     );
+    component_color(&mut table, "Jacket", cable.jacket_color.as_deref());
+    artwork.row(&mut table, cable.image.as_ref());
     for (wire, value) in cable.wires.iter().enumerate() {
         let number = (wire + 1).to_string();
         row(
@@ -173,7 +198,7 @@ fn cable_table(cable: &Cable, index: usize) -> Result<String, String> {
             &format!("wireviz-shield-{index}"),
         )?;
     }
-    footer(&mut table, cable.notes.as_deref());
+    footer(&mut table, cable.notes.as_deref(), &cable.part_notes);
     Ok(table)
 }
 
@@ -204,9 +229,9 @@ fn write_link(
     Ok(())
 }
 
-fn header(
+fn header<'a>(
     name: Option<&str>,
-    description: Option<&str>,
+    details: impl Iterator<Item = &'a String>,
     count: Option<(usize, &str)>,
     background: Option<[u8; 3]>,
     title_background: Option<[u8; 3]>,
@@ -224,12 +249,13 @@ fn header(
         parts.push(label(name));
     }
     if let Some((count, kind)) = count {
-        parts.push(format!("{count} {kind}"));
+        let suffix = if count == 1 { "" } else { "s" };
+        parts.push(format!("{count} {kind}{suffix}"));
     }
     if !parts.is_empty() {
         write!(table, "<TR><TD BGCOLOR=\"{title}\" ALIGN=\"LEFT\"><FONT COLOR=\"{}\"><B>{}</B></FONT></TD></TR>", foreground(title_color), parts.join(" | ")).unwrap();
     }
-    if let Some(description) = description {
+    for description in details {
         write!(
             table,
             "<TR><TD ALIGN=\"LEFT\">{}</TD></TR>",
@@ -240,14 +266,23 @@ fn header(
     table
 }
 
-fn foreground([r, g, b]: [u8; 3]) -> &'static str {
-    if little_clip_core::palette::contrast_ratio((r, g, b), (0, 0, 0))
-        >= little_clip_core::palette::contrast_ratio((r, g, b), (255, 255, 255))
-    {
-        "#000000"
-    } else {
-        "#ffffff"
+fn swatches(table: &mut String, colors: Vec<[u8; 3]>) {
+    for band in colors {
+        write!(table, "<TD WIDTH=\"12\" BGCOLOR=\"{}\"></TD>", rgb(band)).unwrap();
     }
+}
+
+fn component_color(table: &mut String, kind: &str, color: Option<&str>) {
+    let Some(code) = color.filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    // This is an annotation, never a port. Keep custom color names as
+    // escaped text when no standard swatch exists.
+    write!(table, "<TR><TD ALIGN=\"LEFT\"><TABLE BORDER=\"0\" CELLBORDER=\"0\" CELLSPACING=\"0\" CELLPADDING=\"3\"><TR><TD>{kind}</TD>").unwrap();
+    if let Ok(colors) = wireviz::colors::bands(code) {
+        swatches(table, colors);
+    }
+    write!(table, "<TD>{}</TD></TR></TABLE></TD></TR>", label(code)).unwrap();
 }
 
 fn row(
@@ -268,9 +303,7 @@ fn row(
         .unwrap();
     }
     if let Some(color) = color {
-        for band in wireviz::colors::bands(color)? {
-            write!(table, "<TD WIDTH=\"12\" BGCOLOR=\"{}\"></TD>", rgb(band)).unwrap();
-        }
+        swatches(table, wireviz::colors::bands(color)?);
     }
     write!(
         table,
@@ -281,8 +314,11 @@ fn row(
     Ok(())
 }
 
-fn footer(table: &mut String, notes: Option<&str>) {
-    if let Some(notes) = notes {
+fn footer(table: &mut String, notes: Option<&str>, part_notes: &[String]) {
+    for notes in notes
+        .into_iter()
+        .chain(part_notes.iter().map(String::as_str))
+    {
         write!(
             table,
             "<TR><TD ALIGN=\"LEFT\"><FONT POINT-SIZE=\"10\">{}</FONT></TD></TR>",
@@ -333,10 +369,6 @@ fn link_color(harness: &Harness, endpoints: &[Endpoint; 2]) -> Result<String, St
     Ok("#607485".into())
 }
 
-fn rgb([r, g, b]: [u8; 3]) -> String {
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,12 +410,38 @@ mod tests {
             "J2: {pincount: 2, notes: '<&>\" malicious; shape=box'}",
         );
         let harness = wireviz::parse(&source).unwrap();
-        let dot = dot(&harness).unwrap();
+        let (dot, _) = dot(&harness, &mut Artwork::default()).unwrap();
         assert!(!dot.contains("<IMG"));
         assert!(dot.contains("&lt;IMG"));
         assert!(svg(&source).is_ok());
         assert!(svg(&SOURCE.replace("[WH, GNYE]", "['#000000\"; image=x', GN]")).is_err());
         assert!(svg(&SOURCE.replace("connections:", "unused_connections:")).is_err());
+    }
+
+    #[test]
+    fn component_color_is_distinct_from_terminal_and_wire_colors() {
+        let source = SOURCE
+            .replace("J2: {pincount", "J2: {color: GN, pincount")
+            .replace("W1: {colors", "W1: {color: BK, colors");
+        let harness = wireviz::preview(&source).unwrap();
+        assert!(harness.warnings.is_empty());
+        let (graph, _) = dot(&harness, &mut Artwork::default()).unwrap();
+        for part in [
+            ">Housing<",
+            ">GN<",
+            ">Jacket<",
+            ">BK<",
+            "BGCOLOR=\"#000000\"",
+        ] {
+            assert!(graph.contains(part), "{part}");
+        }
+        let rendered = svg(&source).unwrap().0;
+        for id in ["wireviz-pin-1-0", "wireviz-wire-0-0", "wireviz-shield-0"] {
+            assert!(rendered.contains(id), "{id}");
+        }
+        let custom = source.replace("color: BK", "color: '<IMG SRC=\"bad\"/>'");
+        let (graph, _) = dot(&wireviz::preview(&custom).unwrap(), &mut Artwork::default()).unwrap();
+        assert!(graph.contains("&lt;IMG") && !graph.contains("<IMG"));
     }
 }
 
@@ -392,10 +450,44 @@ mod presentation_tests {
     use super::*;
 
     #[test]
+    fn table_counts_distinguish_single_wires_from_multiple_cores_and_shields() {
+        let insert = include_str!("../../../../docs/examples/diagrams/insert.wireviz");
+        let (table, _) = dot(&wireviz::parse(insert).unwrap(), &mut Artwork::default()).unwrap();
+        assert!(table.contains("MIX | 3 pins</B>"));
+        assert!(table.contains("W1 | 1 wire</B>"));
+        assert!(table.contains("W2 | 1 wire</B>"));
+
+        let source = "connectors:\n  P: {pincount: 1}\ncables:\n  B: {wirecount: 2, category: bundle}\nconnections:\n  - [{P: 1}, {B: 1}]\n";
+        let (table, _) = dot(&wireviz::parse(source).unwrap(), &mut Artwork::default()).unwrap();
+        assert!(table.contains("P | 1 pin</B>"));
+        assert!(table.contains("B | 2 bundled wires</B>"));
+    }
+
+    #[test]
+    fn captions_distinguish_connector_variants_and_preserve_wire_units() {
+        let source = "connectors:
+  J: {type: Plug, subtype: female, pincount: 1}
+  P: {type: Plug, subtype: male, pincount: 1}
+cables:
+  W: {wirecount: 1, gauge: 22, gauge_unit: AWG, length: 40 cm}
+connections:
+  - [J, {W: 1}, P]";
+        let (labels, _) = dot(&wireviz::preview(source).unwrap(), &mut Artwork::default()).unwrap();
+        for label in [">male<", ">female<", ">22 AWG<", ">40 cm<"] {
+            assert!(labels.contains(label), "{label}");
+        }
+        let metric = source.replace("22, gauge_unit: AWG, length: 40 cm", "0.5, length: 1");
+        assert_eq!(
+            wireviz::preview(&metric).unwrap().cables[0].dimensions,
+            ["0.5 mm²", "1 m"]
+        );
+    }
+
+    #[test]
     fn hidden_pins_keep_connected_and_looped_ports_and_simple_rows_stay_selectable() {
         let source = "connectors:\n  C: {pincount: 4, hide_disconnected_pins: true, loops: [[3,4]]}\n  S: {style: simple, type: Terminal}\ncables:\n  HIDE_BUNDLE_NAME: {wirecount: 1, category: bundle, color_code: BW, show_name: false, show_wirecount: false}\nconnections:\n  - [{C: 2}, {HIDE_BUNDLE_NAME: 1}, S]\n";
         let harness = wireviz::parse(source).unwrap();
-        let dot = dot(&harness).unwrap();
+        let (dot, _) = dot(&harness, &mut Artwork::default()).unwrap();
         assert!(!dot.contains("wireviz-pin-0-0"));
         for id in [
             "wireviz-pin-0-1",

@@ -36,16 +36,67 @@ pub fn render_shape(shape: Shape, bounds: &Bounds, style: &ResolvedElementStyle)
         Shape::Circle => render_circle(bounds, style),
         Shape::Ellipse => render_ellipse(bounds, style),
         Shape::Hexagon => render_hexagon(bounds, style),
+        Shape::Diamond => format!(
+            r#"<polygon points="{:.0},{:.0} {:.0},{:.0} {:.0},{:.0} {:.0},{:.0}" {}/>"#,
+            bounds.center_x(), bounds.y,
+            bounds.x + bounds.width, bounds.center_y(),
+            bounds.center_x(), bounds.y + bounds.height,
+            bounds.x, bounds.center_y(), shape_style_attrs(style),
+        ),
         Shape::Cylinder => render_cylinder(bounds, style),
+        Shape::Bucket => render_bucket(bounds, style),
         Shape::Pipe => render_pipe(bounds, style),
         Shape::Person => render_person(bounds, style),
         Shape::Robot => render_robot(bounds, style),
         Shape::Folder => render_folder(bounds, style),
         Shape::WebBrowser => render_web_browser(bounds, style),
+        Shape::Window | Shape::Shell | Shape::Terminal => render_window(shape, bounds, style),
         Shape::MobileDevicePortrait => render_mobile_device(bounds, style, true),
         Shape::MobileDeviceLandscape => render_mobile_device(bounds, style, false),
         Shape::Component => render_component(bounds, style),
     }
+}
+
+fn render_bucket(bounds: &Bounds, style: &ResolvedElementStyle) -> String {
+    let top = bounds.y + bounds.height * 0.09;
+    let bottom = bounds.y + bounds.height * 0.92;
+    let right = bounds.x + bounds.width;
+    let inset = bounds.width * 0.13;
+    let rim = bounds.height * 0.09;
+    format!(
+        r#"<path d="M {left:.0} {top:.0} L {:.0} {bottom:.0} Q {center:.0} {:.0} {:.0} {bottom:.0} L {right:.0} {top:.0} Z" {attrs}/><ellipse cx="{center:.0}" cy="{top:.0}" rx="{:.0}" ry="{rim:.0}" {attrs}/>"#,
+        bounds.x + inset, bottom + rim, right - inset, bounds.width / 2.0,
+        left = bounds.x, center = bounds.center_x(), attrs = shape_style_attrs(style),
+    )
+}
+
+fn render_window(shape: Shape, bounds: &Bounds, style: &ResolvedElementStyle) -> String {
+    let x = bounds.x;
+    let y = bounds.y;
+    let w = bounds.width;
+    let h = bounds.height;
+    let toolbar = y + h * 0.16;
+    let mut svg = render_rounded_box(bounds, style);
+    if shape != Shape::Terminal {
+        svg.push_str(&format!(
+            r#"<path d="M {x:.0} {toolbar:.0} H {:.0}" fill="none" stroke="{}" stroke-width="{}"/>"#,
+            x + w, style.stroke, style.stroke_width,
+        ));
+    }
+    if shape == Shape::Window {
+        svg.push_str(&format!(
+            r#"<path d="M {:.0} {:.0} h {:.0} m {:.0} 0 h {:.0}" fill="none" stroke="{}" stroke-width="{}"/>"#,
+            x + w * 0.05, y + h * 0.08, w * 0.06, w * 0.03, w * 0.06, style.stroke, style.stroke_width,
+        ));
+    } else {
+        let prompt_y = if shape == Shape::Shell { toolbar + h * 0.07 } else { y + h * 0.10 };
+        svg.push_str(&format!(
+            r#"<path d="M {:.0} {prompt_y:.0} l {:.0} {:.0} l {:.0} {:.0} m {:.0} 0 h {:.0}" fill="none" stroke="{}" stroke-width="{}"/>"#,
+            x + w * 0.06, w * 0.05, h * 0.04, -w * 0.05, h * 0.04, w * 0.08, w * 0.08,
+            style.color, style.stroke_width,
+        ));
+    }
+    svg
 }
 
 /// Generate common style attributes for a shape.

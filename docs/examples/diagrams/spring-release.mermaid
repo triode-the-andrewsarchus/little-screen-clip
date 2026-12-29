@@ -1,0 +1,21 @@
+gantt
+    title Spring release
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    todayMarker off
+
+    section Research and design
+    Product brief and scope review :done, brief, 2026-04-03, 4d
+    Accessibility and compliance review :active, audit, after brief, 8d
+    UI signoff :milestone, approved, after audit, 0d
+
+    section Production engineering
+    Rebuild service endpoints :crit, platform, 2026-04-06, 9d
+    Migrate historical records :crit, migrate, after platform, 5d
+    Configure deployment environments :deploy, after approved platform, 4d
+    Backward compatibility checks :test, after approved migrate deploy, 6d
+
+    section Rollout
+    Early access :canary, after test, 3d
+    Update help center :docs, 2026-04-14, 2026-05-04
+    Launch :milestone, release, after docs canary, 0d

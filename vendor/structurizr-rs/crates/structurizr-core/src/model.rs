@@ -216,6 +216,9 @@ pub struct Container {
     pub technology: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<Component>,
+    /// The source requests component discovery outside the in-memory model.
+    #[serde(skip)]
+    pub component_discovery: bool,
 }
 
 impl Container {
@@ -227,6 +230,7 @@ impl Container {
             properties: props,
             technology: None,
             components: Vec::new(),
+            component_discovery: false,
         }
     }
 
@@ -558,6 +562,8 @@ impl CustomElement {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Group {
     pub name: String,
+    #[serde(default)]
+    pub depth: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub element_ids: Vec<ElementId>,
 }
@@ -566,6 +572,7 @@ impl Group {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            depth: 0,
             element_ids: Vec::new(),
         }
     }

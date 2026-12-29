@@ -1,0 +1,11 @@
+# Shared sleeve, independent send and return shields
+connectors:
+  MIX: {type: TRS, pins: [T, R, S], pinlabels: [Send, Return, Sleeve]}
+  SEND: {type: TS, pins: [T, S], pinlabels: [Send, Sleeve]}
+  RETURN: {type: TS, pins: [T, S], pinlabels: [Return, Sleeve]}
+cables:
+  W1: {colors: [RD], wirelabels: [Send], shield: true}
+  W2: {colors: [WH], wirelabels: [Return], shield: true}
+connections:
+  - [{MIX: [T, S]}, {W1: [1, s]}, {SEND: [T, S]}]
+  - [{MIX: [R, S]}, {W2: [1, s]}, {RETURN: [T, S]}]

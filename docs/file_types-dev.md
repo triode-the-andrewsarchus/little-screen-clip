@@ -401,7 +401,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.cmake` — CMake
       - [x] `.vim` — Vim script
       - [x] `.awk` — AWK
-      - [x] `.dot`, `.gv`, `.graphviz` — native DOT source/live-preview editor with diagnostics and guarded saves; `.dot` requires a graph header to avoid claiming legacy Word templates; graphical manipulation pending
+      - [x] `.dot`, `.gv`, `.graphviz` — [Graphviz editor](diagrams/graphviz-editor-user.md) with node, port and link editing. A graph header distinguishes `.dot` from a Word template.
       - [ ] `.spdx` — Software Package Data Exchange (SBOM)
       - [ ] `.yang` — YANG data modeling language
     - [x] Graphics and shader languages
@@ -593,31 +593,32 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.fdg` — Formlabs Form 2/3 print file
   - [ ] `.ppd` — PostScript Printer Description
 - [ ] Technical diagrams, schematics, and diagram-as-code
+  - The [graphical editor catalog](diagrams/diagram-editors-user.md) covers 30 formats in Files and Workbench. These editors share highlighted source, local previews, diagnostics, undo and guarded saves.
   - [ ] GUI diagram suites and whiteboard drawings
     - [ ] `.vsd`, `.vsdx`, `.vdx` — Microsoft Visio drawing
     - [ ] `.vss` — Microsoft Visio stencil
     - [ ] `.vst` — Microsoft Visio template (May need disambiguation with VST audio plugins)
-    - [x] `.drawio`, `.dio` — native diagrams.net / draw.io previews; `.dio` requires a matching XML root. Compound `.drawio.xml` / `.dio.xml` supported; `.drawio.svg` / `.drawio.png` remain ordinary images, without embedded diagram editing.
+    - [x] `.drawio`, `.dio` — [draw.io page, shape, lane and connector editing](diagrams/layout-editor-user.md). A matching XML root is required for `.dio`. Compound `.drawio.xml` and `.dio.xml` work too. Files ending in `.drawio.svg` or `.drawio.png` open as images.
       - [ ] XML root metadata (`<mxfile>`: agent, version, etag, modified, compressed/raw boolean, page IDs/names)
-    - [x] `.excalidraw`, `.excalidraw.json` — native vector canvas, text/label editing, basic creation/movement/style/resize, guarded save and exact undo; advanced rotations/groups/reflow remain source-only
-    - [x] `.uxf`, `.umlet` — canonical UMLet previews and highlighted source/live editor; Java 11+ runtime required
+    - [x] `.excalidraw`, `.excalidraw.json` — [vector whiteboard](diagrams/excalidraw-editing-user.md) with freehand drawing, shape recognition, alignment guides, groups, rotation, resize, bound arrows and wrapped shape labels
+    - [x] `.uxf`, `.umlet` — [UMLet classes, members and relations](diagrams/layout-editor-user.md) with a local Java 11+ preview
   - [ ] Business process and architecture modeling
-    - [x] `.bpmn`, `.bpmn2` — BPMN 2.0 XML with highlighted source, live preview, diagnostics and guarded saves
-    - [x] `.structurizr`, recognized `.dsl` — native architecture/deployment views and highlighted source/live editing; unrelated DSL content remains text
+    - [x] `.bpmn`, `.bpmn2` — [BPMN 2.0 XML](diagrams/layout-editor-user.md) with tasks, gateways, events, lanes and flow routing
+    - [x] `.structurizr`, recognized `.dsl` — [architecture and deployment views](diagrams/architecture-editor-user.md) with model, membership and request editing. Unrelated DSL content remains text.
   - [ ] Diagram as code (declarative architecture, flow, and schema DSLs)
-    - [x] `.puml`, `.plantuml`, `.pu`, `.iuml` — native PlantUML / bundled C4 previews and highlighted source/live editor; external includes refused
-    - [x] `.mmd`, `.mermaid` — native Mermaid source/live-preview editor with diagnostics and guarded saves; `.mmd` requires a Mermaid header so ordinary MultiMarkdown stays Markdown; native flowchart editing available; other Mermaid families retain source/live editing
-    - [x] `.d2` — native flat-board D2 rendering and highlighted source/live editing with diagnostics (not Diablo II binary data)
-    - [x] `.dot`, `.gv`, `.graphviz` — native DOT source/live-preview editor with diagnostics and guarded saves; `.dot` requires a graph header to avoid claiming legacy Word templates; graphical manipulation pending
-    - [x] `.dbml` — native schema/partial/sample-record preview and highlighted editor; XML mapping files stay XML; unsupported newer syntax reports errors
-    - [x] `.er`, `.erd` — canonical Erd schema previews and highlighted source/live editor; Eclipse ERMaster XML retains XML presentation
-    - [x] `.nomnoml`, `.noml` — Nomnoml UML diagram; highlighted source/live preview, rendered list strips and enlarged hover
-    - [x] `.pikchr` — native Pikchr previews, highlighted source/live preview/errors and guarded saves
-    - [x] `.blockdiag`, `.seqdiag`, `.actdiag`, `.nwdiag`, `.packetdiag`, `.rackdiag`, recognized `.diag` — canonical local family previews/source editing; diagnostic logs remain text
+    - [x] `.puml`, `.plantuml`, `.pu`, `.iuml` — PlantUML editors for [sequences](diagrams/sequence-editor-user.md), [activities](diagrams/plantuml-activity-user.md), classes, states, components, use cases and [bundled C4](diagrams/architecture-editor-user.md). External includes are refused.
+    - [x] `.mmd`, `.mermaid` — [Mermaid tools](diagrams/mermaid-editor-user.md) for flowcharts, sequences, state machines, schedules, mind maps, charts and other supported families. A Mermaid header distinguishes `.mmd` from MultiMarkdown.
+    - [x] `.d2` — [D2 flat boards](diagrams/d2-editor-user.md), containers, tables, ports and individual connections
+    - [x] `.dot`, `.gv`, `.graphviz` — [Graphviz](diagrams/graphviz-editor-user.md) artwork, port and matrix views. A graph header distinguishes `.dot` from a Word template.
+    - [x] `.dbml` — table, field and reference editing with partial and sample-record previews. XML mapping files stay XML. Unsupported newer syntax reports errors.
+    - [x] `.er`, `.erd` — Erd entities, keys, attributes and cardinality editing. Eclipse ERMaster XML retains XML presentation.
+    - [x] `.nomnoml`, `.noml` — Nomnoml class cards, members and relationship editing with rendered list strips and enlarged hover
+    - [x] `.pikchr` — place, resize, reorder and connect shapes on the rendered figure
+    - [x] `.blockdiag`, `.seqdiag`, `.actdiag`, `.nwdiag`, `.packetdiag`, `.rackdiag`, recognized `.diag` — [graph and lane](diagrams/blockdiag-editor-user.md), sequence, network, bit and rack layout editors. Diagnostic logs remain text.
   - [ ] Hardware, electrical, and packet layout diagrams
-    - [x] `.bytefield`, recognized `.edn` / `.bf` — canonical Bytefield-SVG packet layouts; ordinary Brainfuck `.bf` sources retain code presentation
-    - [x] `.json`/`.json5` with distinctive WaveJSON content, `.wavejson`, `.wavedrom` — WaveDrom timing/register/logic diagrams (source editor and basic signal-cell painter; advanced operations stay in source)
-    - [x] `.wireviz`, `.wire.yaml`, `.wire.yml` — native harness source/live/graphical editor with rendered strips and hover
+    - [x] `.bytefield`, recognized `.edn` / `.bf` — Bytefield-SVG box and hexadecimal byte editing. Ordinary Brainfuck `.bf` sources retain code presentation.
+    - [x] `.json`/`.json5` with distinctive WaveJSON content, `.wavejson`, `.wavedrom` — [WaveDrom timing, register and logic editors](diagrams/wavedrom-editing-user.md) with linked source and native preview
+    - [x] `.wireviz`, `.wire.yaml`, `.wire.yml` — [Harness Maker](examples/diagrams/harness-user.md) with a parts library, wiring, assembly sheets, validation and test planning
       - [x] Initial native pin/wire/shield/loop/mating previews, Markdown fences, conservative generic YAML/clipboard inference, source/live-preview editor and rendered list strips
       - [x] Seven automatic color-code palettes and common visibility/background/bundle presentation
       - [ ] Template instances and additional font/report presentation compatibility
@@ -625,21 +626,20 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [x] Backend pin-label and wire-color transactions, reference repair, circuit/alias guards and lossless source tests
         - [x] Native inspector, typed terminal drag connect, explicit Disconnect and stale/incompatible cancellation
         - [ ] Mating edits and transactions affecting whole-body mating sets
-    - [x] `.symbolator`, `*.symbolator.v`, `*.symbolator.vhd`, `*.symbolator.vhdl` — explicit HDL interface symbol previews and source/live editing; generic HDL files retain code presentation
+    - [x] `.symbolator`, `*.symbolator.v`, `*.symbolator.vhd`, `*.symbolator.vhdl` — [Symbolator pin, section and bus editing](diagrams/symbolator-editing-user.md). Generic HDL files retain code presentation.
     - [ ] `.sym` — ambiguous symbol/debug/CAD files; no canonical Symbolator source association is assumed
   - [ ] ASCII-art and text-to-vector diagram tools
-    - [x] `.ditaa` — canonical ASCII diagram previews and source/live editing through the local Java companion
+    - [x] `.ditaa` — ASCII grid, shape and color editing with local Java previews
     - [x] `.svgbob`, recognized `.bob` — native SVG previews and highlighted source/live editing; other BOB raytracer/CAD text remains ordinary text
       - [x] `.svgbob` — native previews, highlighted source/live preview/errors and guarded saves
       - [x] Conservative `.bob` content disambiguation
-      - [ ] Graphical cell editing
-    - [x] `.bytefield` — explicit Bytefield source association; upstream `.edn` uses conservative drawing-content detection; native previews and highlighted source/live editor
-    - [x] `.goat` — GoAT ASCII/Unicode diagram; highlighted source/live preview, list strips and enlarged hover
-    - [x] `.lini` — native highlighted source/live-preview editor with diagnostics and guarded saves; graphical manipulation pending
+      - [x] Graphical cell selection, box resizing, label edits and arrow rerouting
+    - [x] `.goat` — GoAT ASCII/Unicode grid and box editing with rendered list strips and enlarged hover
+    - [x] `.lini` — move, resize, align and connect objects on the native drawing
   - [ ] Scientific and statistical charting specifications
-    - [x] `.vega`, `.vg.json`, `.vega.json` — static Vega chart previews and highlighted JSON source/live editing
-    - [x] `.vegalite`, `.vl.json`, `.vegalite.json`, `.vega-lite.json` — static Vega-Lite previews and highlighted source/live editing
-    - [x] `.tikz`, source-qualified `.pgf`, `.pgfplots` — native TikZ/PGF/plots previews and LaTeX source/live editing; binary PGF images are not decoded
+    - [x] `.vega`, `.vg.json`, `.vega.json` — [Vega](diagrams/vega-editor-user.md) marks, field mapping, records and scale controls with static previews
+    - [x] `.vegalite`, `.vl.json`, `.vegalite.json`, `.vega-lite.json` — [Vega-Lite](diagrams/vega-editor-user.md) field mapping, layers, summaries and direct point edits with static previews
+    - [x] `.tikz`, source-qualified `.pgf`, `.pgfplots` — TikZ figure editing for supported literal geometry and native PGF/plot previews. Binary PGF images are outside this editor.
 - [ ] Music and sound design
   - [ ] MIDI and notation
     - [x] `.mid`, `.midi` — piano-roll viewer

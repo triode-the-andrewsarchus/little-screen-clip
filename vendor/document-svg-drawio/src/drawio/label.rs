@@ -3,6 +3,55 @@
 
 use super::*;
 
+/// UserObject metadata is scoped to the cell and its ancestors, including
+/// non-vertex layers. Only substitute once and keep the result literal in HTML.
+pub(super) fn resolve_placeholders(cells: &mut [Cell], mut remaining: u64) -> Result<()> {
+    let enabled = |cell: &Cell| {
+        cell.label.contains('%')
+            && cell
+                .properties
+                .get("placeholders")
+                .is_some_and(|v| v == "1")
+    };
+    if !cells.iter().any(enabled) {
+        return Ok(());
+    }
+    let index: HashMap<_, _> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
+    let mut updates = Vec::new();
+    for (i, cell) in cells.iter().enumerate().filter(|(_, c)| enabled(c)) {
+        let scope: Vec<_> =
+            std::iter::successors(Some(cell), |c| index.get(c.parent.as_str()).copied())
+                .take(MAX_PARENT_DEPTH)
+                .collect();
+        let mut rest = cell.label.as_str();
+        let mut output = String::new();
+        while let Some((prefix, tail)) = rest.split_once('%') {
+            output.push_str(prefix);
+            rest = tail;
+            let entry = tail.split_once('%').and_then(|(name, end)| {
+                let value = scope.iter().find_map(|owner| owner.properties.get(name))?;
+                Some((value, end))
+            });
+            if let Some((value, end)) = entry {
+                let escaped = quick_xml::escape::escape(value);
+                remaining = remaining.checked_sub(escaped.len() as u64).ok_or_else(|| {
+                    Error::LimitExceeded("drawio placeholder expansion exceeds page budget".into())
+                })?;
+                output.push_str(&escaped);
+                rest = end;
+            } else {
+                output.push('%');
+            }
+        }
+        output.push_str(rest);
+        updates.push((i, output));
+    }
+    for (i, label) in updates {
+        cells[i].label = label;
+    }
+    Ok(())
+}
+
 pub(super) fn font_family(style: &Style) -> String {
     let requested = style.text("fontfamily", "Helvetica");
     let requested = requested.trim();

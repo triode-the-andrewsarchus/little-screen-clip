@@ -14,7 +14,7 @@ impl WireEditor {
                 input.pointer.button_released(egui::PointerButton::Primary),
                 input.key_pressed(egui::Key::Escape)
                     || input.pointer.button_pressed(egui::PointerButton::Middle),
-                input.pointer.interact_pos(),
+                clip_ui::ui_ext::primary_release(input).or_else(|| input.pointer.interact_pos()),
             )
         });
         if cancel && self.drag.take().is_some() {
@@ -47,14 +47,20 @@ impl WireEditor {
             && let Some(drag) = self.drag.take()
             && let Some(to) = hover
             && drag.from != to
-            && compatible(drag.from, to)
         {
-            self.queue(Edit::Connect {
-                from: drag.from,
-                to,
-            });
+            self.terminate(drag.from, to);
         }
         pointer
+    }
+    fn terminate(&mut self, from: Endpoint, to: Endpoint) {
+        if compatible(from, to) {
+            self.queue(Edit::Connect { from, to });
+        } else if self.designer.active
+            && matches!((from, to), (Endpoint::Pin { .. }, Endpoint::Pin { .. }))
+        {
+            self.designer.camera.fitted = false;
+            self.queue(Change::Jumper { from, to });
+        }
     }
 
     pub(super) fn paint_drag(
@@ -121,7 +127,7 @@ impl WireEditor {
     }
 }
 
-fn compatible(from: Endpoint, to: Endpoint) -> bool {
+pub(super) fn compatible(from: Endpoint, to: Endpoint) -> bool {
     matches!(
         (from, to),
         (Endpoint::Pin { .. }, Endpoint::Cable { .. })

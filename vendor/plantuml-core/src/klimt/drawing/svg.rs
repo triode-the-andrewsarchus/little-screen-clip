@@ -153,6 +153,24 @@ pub struct TextAttrs<'a> {
     pub orientation: i32,
 }
 
+impl TextAttrs<'_> {
+    fn set_content(&self, node: &mut XmlNode, text: &str) {
+        let family = match self.family {
+            Some(f) if f.eq_ignore_ascii_case("monospaced") => "monospace",
+            Some(f) => f,
+            None => DEFAULT_FONT_FAMILY,
+        };
+        if !family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+            node.set("font-family", family);
+        }
+        if family.eq_ignore_ascii_case("monospace") || family.eq_ignore_ascii_case("courier") {
+            node.set_text(&text.replace(' ', "\u{a0}"));
+        } else {
+            node.set_text(text);
+        }
+    }
+}
+
 pub struct SvgGraphics {
     option: SvgOption,
     root: XmlNode,
@@ -603,7 +621,33 @@ impl SvgGraphics {
         }
     }
 
+    // C4 uses runs of HORIZONTAL LINE EXTENSION as a separator. Paint one
+    // continuous rule with the measured advance, independent of font coverage.
+    fn separator(&mut self, text: &str, x: f64, y: f64, a: &TextAttrs) -> bool {
+        if a.orientation != 0
+            || a.text_length <= 0.0
+            || !text.starts_with("⎯⎯")
+            || !text.chars().all(|c| c == '⎯')
+        {
+            return false;
+        }
+        if !self.hidden {
+            let mut rule = XmlNode::new("rect");
+            rule.set("x", self.format(x));
+            rule.set("y", self.format(y - f64::from(a.size) * 0.35));
+            rule.set("width", self.format(a.text_length));
+            rule.set("height", self.format((f64::from(a.size) / 12.0).max(1.0)));
+            self.fill_me(&mut rule);
+            self.current().push(rule);
+        }
+        self.ensure_visible(x + a.text_length, y);
+        true
+    }
+
     pub fn text(&mut self, text: &str, x: f64, y: f64, a: &TextAttrs) {
+        if self.separator(text, x, y, a) {
+            return;
+        }
         if !self.hidden {
             let mut e = XmlNode::new("text");
             e.set("x", self.format(x));
@@ -633,20 +677,7 @@ impl SvgGraphics {
             if let Some(d) = a.decoration {
                 e.set("text-decoration", d);
             }
-            let mut content = text.to_string();
-            if let Some(f) = a.family {
-                let f = if f.eq_ignore_ascii_case("monospaced") {
-                    "monospace"
-                } else {
-                    f
-                };
-                if !f.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
-                    e.set("font-family", f);
-                }
-                if f.eq_ignore_ascii_case("monospace") || f.eq_ignore_ascii_case("courier") {
-                    content = content.replace(' ', "\u{a0}");
-                }
-            }
+            a.set_content(&mut e, text);
             if let Some(bc) = a.back_color {
                 let id = self.filter_back_color(bc);
                 e.set("filter", format!("url(#{id})"));
@@ -654,7 +685,6 @@ impl SvgGraphics {
             for (k, v) in &a.extra {
                 e.set(k, v.clone());
             }
-            e.set_text(&content);
             self.current().push(e);
         }
         self.ensure_visible(x, y);
@@ -849,6 +879,23 @@ mod tests {
 
     fn svg() -> SvgGraphics {
         SvgGraphics::new(1, SvgOption::default())
+    }
+
+    #[test]
+    fn c4_separator_is_one_measured_rule_but_mixed_content_stays_text() {
+        let mut g = svg();
+        g.set_fill_color(Some("#123456"));
+        let attrs = TextAttrs {
+            size: 12,
+            text_length: 74.0,
+            ..Default::default()
+        };
+        g.text("⎯⎯⎯⎯", 3.0, 10.0, &attrs);
+        g.text("A⎯B", 3.0, 30.0, &attrs);
+        let s = g.to_svg();
+        assert!(s.contains(r##"<rect fill="#123456" height="1" width="74" x="3""##), "{s}");
+        assert!(!s.contains("⎯⎯"));
+        assert!(s.contains("A⎯B"));
     }
 
     #[test]

@@ -2,9 +2,39 @@
 use json_five::tokenize::TokType;
 use serde_json::Value;
 
+pub mod logic;
+pub mod register;
+mod syntax;
 pub mod timing;
 
+/// A lossless source index for one of the three WaveJSON figure families.
+pub enum Figure {
+    Signals(timing::Document),
+    Register(register::Register),
+    Logic(logic::Circuit),
+}
+
+/// Validate and index a single immutable document on a bounded worker.
+/// Every resulting proposal must be re-indexed before publication.
+///
+/// # Errors
+/// Rejects invalid WaveJSON, unsupported structures and ambiguous source keys.
+pub fn for_edit(source: &str) -> Result<Figure, String> {
+    let value = parse(source)?;
+    let syntax = syntax::Syntax::parse(source)?;
+    if value.get("signal").is_some() {
+        timing::Document::read(source, &value, syntax).map(Figure::Signals)
+    } else if value.get("reg").is_some() {
+        register::Register::read(source, &value, syntax).map(Figure::Register)
+    } else if value.get("assign").is_some() {
+        logic::Circuit::read(source, &value, syntax).map(Figure::Logic)
+    } else {
+        Err("Open a single register diagram to edit its fields; the register collection is preview-only".into())
+    }
+}
+
 const MAX_SOURCE: usize = 256 * 1024;
+const SINGLE_FIGURES: [&str; 3] = ["signal", "reg", "assign"];
 
 /// Recognizes a small, structurally distinctive WaveJSON clipboard or JSON file.
 ///
@@ -22,7 +52,7 @@ pub fn signature(source: &str) -> bool {
     let Ok(value) = parse(source) else {
         return false;
     };
-    signal_lanes(&value).any(|lane| lane.get("wave").is_some_and(Value::is_string))
+    signal_lanes(&value).any(|lane| lane.get("wave").is_some())
         || value
             .get("reg")
             .and_then(Value::as_array)
@@ -31,6 +61,7 @@ pub fn signature(source: &str) -> bool {
             .get("assign")
             .and_then(Value::as_array)
             .is_some_and(|assign| assign.iter().any(Value::is_array))
+        || value.get("registers").is_some()
 }
 
 /// Visits signal objects in the same declaration order as the reference engine.
@@ -97,14 +128,52 @@ pub fn parse(source: &str) -> Result<Value, String> {
 }
 
 fn validate_figure(value: &Value) -> Result<(), String> {
-    let families = ["signal", "reg", "assign"];
-    let selected: Vec<_> = families
+    if let Some(registers) = value.get("registers") {
+        if SINGLE_FIGURES.iter().any(|key| value.get(*key).is_some()) {
+            return Err(
+                "A WaveJSON register collection cannot also declare a single figure".into(),
+            );
+        }
+        return validate_register_collection(registers);
+    }
+    validate_single_figure(value)
+}
+
+fn validate_register_collection(registers: &Value) -> Result<(), String> {
+    for register in registers
+        .as_array()
+        .filter(|entries| (1..=16).contains(&entries.len()))
+        .ok_or("WaveJSON register collections require one to sixteen registers")?
+    {
+        let diagram = &register["diagram"];
+        if !diagram.get("reg").is_some_and(Value::is_array) || diagram.get("registers").is_some() {
+            return Err("Each WaveJSON register must contain a diagram with a reg array".into());
+        }
+        for label in ["name", "offset", "access"]
+            .into_iter()
+            .filter_map(|key| register.get(key))
+        {
+            if !label
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 96)
+            {
+                return Err("WaveJSON register headings must be short text values".into());
+            }
+        }
+        validate_single_figure(diagram)?;
+    }
+    Ok(())
+}
+
+fn validate_single_figure(value: &Value) -> Result<(), String> {
+    let error = "WaveJSON requires exactly one signal, reg or assign figure";
+    let mut figures = SINGLE_FIGURES
         .into_iter()
-        .filter_map(|key| value.get(key).map(|value| (key, value)))
-        .collect();
-    let [(family, items)] = selected.as_slice() else {
-        return Err("WaveJSON requires exactly one signal, reg or assign figure".into());
-    };
+        .filter_map(|key| value.get(key).map(|items| (key, items)));
+    let (family, items) = figures.next().ok_or(error)?;
+    if figures.next().is_some() {
+        return Err(error.into());
+    }
     let items = items
         .as_array()
         .filter(|items| !items.is_empty())
@@ -112,7 +181,7 @@ fn validate_figure(value: &Value) -> Result<(), String> {
     if items.len() > 256 {
         return Err("WaveJSON exceeds the figure item budget".into());
     }
-    if *family == "signal" {
+    if family == "signal" {
         validate_signals(value)?;
     }
     if let Some(skin) = value.pointer("/config/skin") {
@@ -135,24 +204,73 @@ fn validate_signals(value: &Value) -> Result<(), String> {
             return Err("WaveJSON exceeds the signal-lane budget".into());
         }
         if let Some(wave) = item.get("wave") {
-            let wave = wave.as_str().ok_or("A WaveJSON wave must be a string")?;
-            cells += wave.chars().count();
+            cells += match wave.as_str() {
+                Some(wave) => wave.chars().count(),
+                None => piecewise_cells(wave)?,
+            };
             if cells > 8192 {
                 return Err("WaveJSON exceeds the waveform-cell budget".into());
             }
         }
-        for field in ["period", "phase"] {
-            if let Some(value) = item.get(field) {
-                let value = value
-                    .as_f64()
-                    .ok_or("WaveJSON period/phase must be numbers")?;
-                if value.abs() > 4096.0 || (field == "period" && value <= 0.0) {
-                    return Err("WaveJSON period/phase is outside the preview budget".into());
-                }
+        validate_timing(item)?;
+    }
+    Ok(())
+}
+
+fn validate_timing(item: &Value) -> Result<(), String> {
+    for field in ["period", "phase"] {
+        if let Some(value) = item.get(field) {
+            let value = value
+                .as_f64()
+                .ok_or("WaveJSON period/phase must be numbers")?;
+            if value.abs() > 4096.0 || (field == "period" && value <= 0.0) {
+                return Err("WaveJSON period/phase is outside the preview budget".into());
             }
         }
     }
     Ok(())
+}
+
+fn piecewise_cells(wave: &Value) -> Result<usize, String> {
+    let error = "A WaveJSON wave must be a string or a piecewise path ['pw', {d: '…'}]";
+    let [kind, path] = wave.as_array().ok_or(error)?.as_slice() else {
+        return Err(error.into());
+    };
+    let path = path.get("d").and_then(Value::as_str).ok_or(error)?;
+    if kind.as_str() != Some("pw") || path.len() > 16_384 {
+        return Err(error.into());
+    }
+    let invalid = "Invalid or out-of-budget WaveJSON piecewise path";
+    let mut tokens = path
+        .split(|ch: char| ch.is_ascii_whitespace() || ch == ',')
+        .filter(|part| !part.is_empty())
+        .peekable();
+    if !matches!(tokens.peek(), Some(&("M" | "m"))) {
+        return Err(invalid.into());
+    }
+    let mut cells = 0;
+    while let Some(command) = tokens.next() {
+        let arity = match command.as_bytes() {
+            [b'H' | b'h' | b'V' | b'v'] => 1,
+            [b'M' | b'm' | b'L' | b'l' | b'T' | b't'] => 2,
+            [b'Q' | b'q'] => 4,
+            [b'A' | b'a'] => 7,
+            _ => return Err(invalid.into()),
+        };
+        let mut count = 0;
+        while let Some(value) = tokens.peek().and_then(|part| part.parse::<f64>().ok()) {
+            if !value.is_finite() || value.abs() > 4096.0 {
+                return Err(invalid.into());
+            }
+            tokens.next();
+            count += 1;
+        }
+        if count == 0 || count % arity != 0 {
+            return Err(invalid.into());
+        }
+        cells += count;
+    }
+    Ok(cells)
 }
 
 #[cfg(test)]
@@ -207,5 +325,18 @@ mod tests {
             assert!(parse(&source).is_err(), "{source}");
         }
         assert!(parse(&" ".repeat(MAX_SOURCE + 1)).is_err());
+    }
+
+    #[test]
+    fn accepts_bounded_piecewise_paths_and_register_collections() {
+        let source = "{signal:[{wave:['pw',{d:'M 0,0 h 1 L 4,1'}]}]}";
+        assert!(signature(source));
+        for malformed in ["M 0,0 h", "L 1,1", "M 0,0 h 1e999", "M 0,0 L 2"] {
+            assert!(parse(&source.replace("M 0,0 h 1 L 4,1", malformed)).is_err());
+        }
+        let collection = "{registers:[{name:'Timer',diagram:{reg:[{bits:8}]}}]}";
+        assert!(signature(collection));
+        assert!(for_edit(collection).is_err());
+        assert!(parse("{registers:[{diagram:{reg:[{bits:8}],signal:[{}]}}]}").is_err());
     }
 }

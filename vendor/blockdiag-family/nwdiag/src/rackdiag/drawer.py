@@ -12,9 +12,12 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip fits labels to their equipment slots.
 
 import blockdiag.drawer
 from blockdiag.utils import Box
+from nwdiag.utils import fitted_label_font
 
 from rackdiag.metrics import DiagramMetrics
 
@@ -60,5 +63,13 @@ class DiagramDraw(blockdiag.drawer.DiagramDraw):
 
     def node(self, node, **kwargs):
         label, node.label = node.label, node.display_label
-        super(DiagramDraw, self).node(node, **kwargs)
-        node.label = label
+        fontsize = node.fontsize
+        if node.label and not node.rotate:
+            font = fitted_label_font(
+                self.drawer, self.metrics.cell(node).box, node.label,
+                self.metrics.font_for(node), self.metrics.line_spacing)
+            node.fontsize = font.size
+        try:
+            super(DiagramDraw, self).node(node, **kwargs)
+        finally:
+            node.label, node.fontsize = label, fontsize

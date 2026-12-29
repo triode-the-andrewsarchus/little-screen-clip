@@ -327,6 +327,11 @@ def exercise(session, root):
 
 
 
+def write_text(session, text):
+    """Keep the virtual keyboard alive through the final keystroke."""
+    private.run_checked(["wtype", "-d", "25", text, "-s", "160"], env=session.env)
+
+
 def wait_for(predicate, description, timeout_seconds=20):
     deadline = time.monotonic() + timeout_seconds
     while not predicate():

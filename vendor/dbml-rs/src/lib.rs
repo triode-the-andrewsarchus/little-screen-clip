@@ -34,38 +34,57 @@ pub use parser::parse as parse_dbml_unchecked;
 /// Default database schema if not specified in a DBML file.
 pub const DEFAULT_SCHEMA: &str = "public";
 
-/// Parses the given text input and performs a semantics check.
+/// Parses and validates DBML for editing.
 ///
-/// # Arguments
+/// # Errors
 ///
-/// * `input` - A reference to a string containing the text content to be parsed.
-///
-/// # Returns
-///
-/// Returns a `Result` where:
-/// - If parsing and semantic analysis are successful, it contains the resulting `analyzer::SemanticSchemaBlock`.
-/// - If an error occurs during parsing or analysis, it contains a `ParseError` indicating the specific issue.
+/// Returns a source diagnostic on a syntax, resolution or semantic error.
 ///
 /// # Examples
 ///
-/// ```rs
-/// use your_crate_name::{parse_dbml, ParseError};
-///
-/// let content = "example content";
-/// match parse_dbml(content) {
-///     Ok(sem_ast) => {
-///         // Successfully parsed and analyzed content.
-///         // Work with the semantic analysis result (sem_ast) here.
-///     }
-///     Err(parse_error) => {
-///         // Handle the parsing error.
-///         eprintln!("Parsing error: {:?}", parse_error);
-///     }
-/// }
+/// ```rust
+/// let schema = dbml_rs::parse_dbml("Table users { id int [pk] }").unwrap();
+/// assert_eq!(schema.tables().len(), 1);
 /// ```
 pub fn parse_dbml(input: &str) -> Result<SchemaBlock<'_>, ParseError<parser::Rule>> {
   let mut ast = parse_dbml_unchecked(input)?;
   parser::resolve(&mut ast)?;
+  parser::validate_records(&ast, None)?;
 
-  analyze(&ast).map(|_| ast)
+  analyze(&ast, None).map(|_| ast).map_err(|error| *error.report)
+}
+
+/// Parses a resolved DBML schema for display.
+///
+/// Returns source locations for recoverable constraints alongside the schema.
+/// Use [`parse_dbml`] to validate edits.
+///
+/// # Errors
+///
+/// Returns a source diagnostic for malformed syntax, unresolved relationship
+/// endpoints, ambiguous references or exceeded structural limits. An index
+/// referring to an undeclared column remains visible with a warning. A document
+/// containing only independent tables can show repeated names as separate
+/// declarations with an invalid-schema warning.
+///
+/// # Examples
+///
+/// ```rust
+/// let source = "Table users { id int } Table posts { user_id int [ref: > users.id] }";
+/// let (schema, warnings) = dbml_rs::parse_dbml_preview(source).unwrap();
+/// assert_eq!(schema.tables().len(), 2);
+/// assert!(warnings[0].contains("Invalid foreign key"));
+/// assert!(dbml_rs::parse_dbml(source).is_err());
+/// ```
+pub fn parse_dbml_preview(input: &str) -> Result<(SchemaBlock<'_>, alloc::vec::Vec<alloc::string::String>), ParseError<parser::Rule>> {
+  let mut ast = parse_dbml_unchecked(input)?;
+  parser::resolve(&mut ast)?;
+  let mut record_warning = None;
+  parser::validate_records(&ast, Some(&mut record_warning))?;
+  let mut warnings = Diagnostics::default();
+  if let Some(error) = record_warning {
+    warnings.push(&error);
+  }
+  analyze_preview(&ast, &mut warnings).map_err(|error| *error.report)?;
+  Ok((ast, warnings.finish()))
 }

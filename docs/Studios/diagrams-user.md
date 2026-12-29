@@ -16,7 +16,7 @@ Select a shape and try different stroke widths, backgrounds, opacity and sloppin
 
 ## Timing diagrams
 
-Choose **High** or **Low** in **Signal painter** and drag across the cells of a lane. Watch the timing drawing update below. **Hold** continues the last value. **Unknown** marks an unspecified value and **Hi-Z** marks a high-impedance state. Try **Undo** after a change.
+Open **Wave editor** and drag the rising edge on **ready** to change when the pulse begins. Double-click a bus label to change its text. Choose **Link** and drag between two signals to connect their events. The [WaveDrom guide](../diagrams/wavedrom-editing-user.md) also covers register fields and logic gates.
 
 ![Timing diagrams in Files](screen:viewer-timing)
 
@@ -58,7 +58,7 @@ Start with the header, then follow field widths across the rows. The gap represe
 
 ## Pikchr
 
-Follow the boxes and arrows from left to right. Compare each box label with the quoted text in the source. Changing a label or the order of elements lets you see how the layout follows the description.
+Follow the boxes and arrows from left to right. Double-click a box to change its label. Drag the middle box to pin the steps and keep both arrows attached. Try [placing shapes and routing links](../diagrams/diagram-editors-user.md#draw-on-a-pikchr-figure).
 
 ![Pikchr in Files](screen:viewer-drawings)
 

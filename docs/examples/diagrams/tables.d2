@@ -1,0 +1,12 @@
+direction: right
+users: Users {
+  shape: sql_table
+  id: int {constraint: primary_key}
+  name: text
+}
+posts: Posts {
+  shape: sql_table
+  post_id: int {constraint: primary_key}
+  user_id: int {constraint: foreign_key}
+}
+posts.user_id -> users.id: Author

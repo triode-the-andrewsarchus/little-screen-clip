@@ -15,6 +15,25 @@ use crate::target_ext::*;
 use crate::util::*;
 use crate::{Builder, target_geometry};
 
+/// Bounds of a tinted number preceding the caption. The compiler reserves
+/// space with two nonbreaking spaces, so the original caption stays clear.
+pub fn sequence_badge(c: &Connection) -> Option<SceneBox> {
+    let (number, _) = c.text.label.split_once("\u{a0}\u{a0}")?;
+    if !c.text.language.is_empty() || number.is_empty() || number.len() > 4
+        || !number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let point = connection_label_top_left(c)?;
+    let size = c.text.font_size as f64;
+    Some(SceneBox {
+        x: point.x.round() - 3.0,
+        y: point.y.round() - 1.0,
+        width: number.len() as f64 * size * 0.54 + 7.0,
+        height: c.text.label_height as f64 + 2.0,
+    })
+}
+
 impl Builder<'_> {
     /// buildConnectionMask: one diagram-wide luminance mask.
     pub(crate) fn build_connection_mask(&self, view_box: SceneBox) -> Result<Option<Mask>> {
@@ -165,47 +184,7 @@ impl Builder<'_> {
                 )?;
                 nodes.extend(runs);
             } else {
-                if !c.fill.is_empty() {
-                    let fill =
-                        self.paint(&c.fill, &format!("connection {} label fill", q(&c.id)))?;
-                    nodes.push(node(
-                        format!("{}:label-fill", c.id),
-                        Some(Primitive::Rect(Rect {
-                            r#box: SceneBox {
-                                x: top_left.x - 4.0,
-                                y: top_left.y - 3.0,
-                                width: (c.text.label_width + 8) as f64,
-                                height: (c.text.label_height + 6) as f64,
-                            },
-                            radius_x: 10.0,
-                            radius_y: 10.0,
-                            fill,
-                            stroke: None,
-                        })),
-                    ));
-                }
-                let font = self
-                    .font(&c.text)
-                    .map_err(|e| Error(format!("scene: connection {} label: {e}", q(&c.id))))?;
-                let mut font_color = connection_font_color(c);
-                let mut underline = c.text.underline;
-                if !c.link.is_empty() {
-                    font_color = "blue".into();
-                    underline = true;
-                }
-                let fill =
-                    self.paint(&font_color, &format!("connection {} label color", q(&c.id)))?;
-                nodes.extend(centered_text_runs(
-                    &format!("{}:label", c.id),
-                    &c.text.label,
-                    top_left,
-                    c.text.label_width,
-                    c.text.label_height,
-                    c.text.font_size,
-                    &font,
-                    fill,
-                    underline,
-                ));
+                self.build_plain_connection_label(c, top_left, &mut nodes)?;
             }
         }
         for (name, text, is_dst) in [("src", &c.src_label, false), ("dst", &c.dst_label, true)] {
@@ -246,6 +225,71 @@ impl Builder<'_> {
             ));
         }
         Ok(nodes)
+    }
+
+    fn build_plain_connection_label(
+        &mut self,
+        c: &Connection,
+        top_left: geo::Point,
+        nodes: &mut Vec<Node>,
+    ) -> Result<()> {
+        if !c.fill.is_empty() {
+            let fill = self.paint(&c.fill, &format!("connection {} label fill", q(&c.id)))?;
+            nodes.push(node(
+                format!("{}:label-fill", c.id),
+                Some(Primitive::Rect(Rect {
+                    r#box: SceneBox {
+                        x: top_left.x - 4.0,
+                        y: top_left.y - 3.0,
+                        width: (c.text.label_width + 8) as f64,
+                        height: (c.text.label_height + 6) as f64,
+                    },
+                    radius_x: 10.0,
+                    radius_y: 10.0,
+                    fill,
+                    stroke: None,
+                })),
+            ));
+        }
+        let font = self
+            .font(&c.text)
+            .map_err(|e| Error(format!("scene: connection {} label: {e}", q(&c.id))))?;
+        let mut font_color = connection_font_color(c);
+        let mut underline = c.text.underline;
+        if !c.link.is_empty() {
+            font_color = "blue".into();
+            underline = true;
+        }
+        let fill = self.paint(&font_color, &format!("connection {} label color", q(&c.id)))?;
+        if self.preview.tinted_sequence_numbers
+            && let Some(bounds) = sequence_badge(c)
+        {
+            let fill = self.paint(&c.stroke, "sequence number tint")?;
+            let mut badge = node(
+                format!("{}:sequence-badge", c.id),
+                Some(Primitive::Rect(Rect {
+                    r#box: bounds,
+                    radius_x: 4.0,
+                    radius_y: 4.0,
+                    fill,
+                    stroke: None,
+                })),
+            );
+            badge.opacity = 0.2;
+            nodes.push(badge);
+        }
+        nodes.extend(centered_text_runs(
+            &format!("{}:label", c.id),
+            &c.text.label,
+            top_left,
+            c.text.label_width,
+            c.text.label_height,
+            c.text.font_size,
+            &font,
+            fill,
+            underline,
+        ));
+        Ok(())
     }
 
     pub(crate) fn theme_is_dark(&self) -> bool {

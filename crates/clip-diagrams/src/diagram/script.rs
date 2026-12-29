@@ -1,6 +1,47 @@
 //! Shared resource boundary for trusted diagram bundles and data-only calls.
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, promise::MaybePromise};
-use std::time::{Duration, Instant};
+use rustix::time::{ClockId, Timespec, clock_gettime};
+use std::{cell::Cell, rc::Rc, time::Instant};
+
+// Preserve the interpreter's CPU allowance when it is descheduled during
+// a busy folder scan. A separate wall bound still covers stalled callbacks.
+pub(super) struct Deadline {
+    wall: Instant,
+    cpu: Timespec,
+    large_input: Cell<bool>,
+}
+
+impl Deadline {
+    fn start() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu: clock_gettime(ClockId::ThreadCPUTime),
+            large_input: Cell::new(false),
+        }
+    }
+
+    // Only the trusted loader can account for a table it actually decoded.
+    // Multiple reads never restart the clock or compound the allowance.
+    pub(super) fn record_bundled_table(&self, bytes: usize) {
+        if bytes > super::MAX_SOURCE {
+            self.large_input.set(true);
+        }
+    }
+
+    fn expired(&self) -> bool {
+        let (cpu, wall) = if self.large_input.get() {
+            (4, 7)
+        } else {
+            (3, 5)
+        };
+        let elapsed = self.wall.elapsed().as_secs();
+        elapsed >= wall
+            || elapsed >= cpu
+                && (clock_gettime(ClockId::ThreadCPUTime) - self.cpu).tv_sec >= cpu as i64
+    }
+}
+
+type Setup = for<'js> fn(&Ctx<'js>, Rc<Deadline>) -> rquickjs::Result<()>;
 
 pub(super) struct Program<'a> {
     pub name: &'a str,
@@ -11,6 +52,11 @@ pub(super) struct Program<'a> {
 }
 impl Program<'_> {
     pub fn call(&self, input: &str) -> Result<String, String> {
+        self.call_configured(input, |_, _| Ok(()))
+    }
+
+    /// Install a trusted, program-specific capability in the fresh context.
+    pub fn call_configured(&self, input: &str, setup: Setup) -> Result<String, String> {
         // Interpreter stack use varies with the embedded language (SCI has
         // deeper frames than the diagram-only bundles). Give QuickJS a known
         // native stack even when called from Rust's smaller test/worker threads.
@@ -18,42 +64,36 @@ impl Program<'_> {
             std::thread::Builder::new()
                 .name("diagram-script".into())
                 .stack_size(self.stack_bytes + 1024 * 1024)
-                .spawn_scoped(scope, || self.evaluate(input))
+                .spawn_scoped(scope, || self.evaluate(input, setup))
                 .map_err(|error| format!("{}: {error}", self.name))?
                 .join()
                 .map_err(|_| format!("{}: interpreter thread failed", self.name))?
         })
     }
 
-    fn evaluate(&self, input: &str) -> Result<String, String> {
+    fn evaluate(&self, input: &str, setup: Setup) -> Result<String, String> {
         let runtime = Runtime::new().map_err(|error| error.to_string())?;
         runtime.set_memory_limit(128 * 1024 * 1024);
         runtime.set_max_stack_size(self.stack_bytes);
-        let started = Instant::now();
-        runtime.set_interrupt_handler(Some(Box::new(move || {
-            started.elapsed() > Duration::from_secs(3)
-        })));
-        // No module loader, libc, filesystem, network, DOM or host bindings.
+        let started = Rc::new(Deadline::start());
+        let interrupt = Rc::clone(&started);
+        runtime.set_interrupt_handler(Some(Box::new(move || interrupt.expired())));
+        // No module loader, libc, filesystem, network or native DOM.
         // Only pinned trusted bundles and our bridge are evaluated; untrusted
         // diagram source is always a string argument, never script source.
         let context = Context::full(&runtime).map_err(|error| error.to_string())?;
         let output: String = context.with(|context| {
             (|| -> rquickjs::Result<String> {
+                setup(&context, Rc::clone(&started))?;
                 for script in self.scripts {
                     context.eval::<(), _>(*script)?;
                 }
                 context.eval::<(), _>(self.bridge)?;
                 let render: Function = context.globals().get(self.entry)?;
-                finish_output(&context, render.call((input,))?, started)
+                finish_output(&context, render.call((input,))?, &started)
             })()
             .catch(&context)
-            .map_err(|error| {
-                format!(
-                    "{}: {}",
-                    self.name,
-                    error.to_string().chars().take(2048).collect::<String>()
-                )
-            })
+            .map_err(|error| self.diagnostic(error))
         })?;
         if output.len() > super::MAX_SVG {
             return Err(format!(
@@ -63,13 +103,30 @@ impl Program<'_> {
         }
         Ok(output)
     }
+
+    // Preserve the error message and omit interpreter stack frames pointing
+    // into minified library code. Bound authored content on character edges.
+    fn diagnostic(&self, error: rquickjs::CaughtError<'_>) -> String {
+        let message = match error {
+            rquickjs::CaughtError::Exception(exception) => exception
+                .message()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Diagram script failed".into()),
+            other => other.to_string(),
+        };
+        format!(
+            "{}: {}",
+            self.name,
+            message.chars().take(2048).collect::<String>()
+        )
+    }
 }
 
 /// Settle synchronous or asynchronous output inside the same isolated runtime.
 fn finish_output<'js>(
     context: &Ctx<'js>,
     output: MaybePromise<'js>,
-    started: Instant,
+    started: &Deadline,
 ) -> rquickjs::Result<String> {
     // Canonical chart engines finish through promises even with inline data.
     // Drive only interpreter jobs: no event loop, timers or host hooks. The job
@@ -78,7 +135,7 @@ fn finish_output<'js>(
         if let Some(result) = output.result::<String>() {
             return result;
         }
-        if started.elapsed() > Duration::from_secs(3) {
+        if started.expired() {
             return Err(Exception::throw_message(
                 context,
                 "render deadline exceeded",
@@ -97,6 +154,22 @@ fn finish_output<'js>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clip_diagram_protocol::MAX_SOURCE;
+    use std::time::Duration;
+
+    #[test]
+    fn only_large_bundled_tables_extend_the_original_deadline_once() {
+        let mut clock = Deadline::start();
+        clock.wall -= Duration::from_secs(5);
+        clock.record_bundled_table(MAX_SOURCE);
+        assert!(clock.expired());
+        clock.record_bundled_table(MAX_SOURCE + 1);
+        assert!(!clock.expired());
+        clock.wall -= Duration::from_secs(2);
+        clock.record_bundled_table(10_000_000);
+        assert!(clock.expired());
+    }
+
     #[test]
     fn calls_are_isolated_data_only_and_have_no_external_host() {
         let program = Program {
@@ -148,7 +221,15 @@ mod tests {
             "throw Error('data')"
         );
         program.bridge = "globalThis.render = async () => { throw Error('invalid series'); };";
-        assert!(program.call("").unwrap_err().contains("invalid series"));
+        assert_eq!(
+            program.call("").unwrap_err(),
+            "async fixture: invalid series"
+        );
+        program.bridge = "globalThis.render = () => { throw Error('波'.repeat(3000)); };";
+        assert_eq!(
+            program.call("").unwrap_err(),
+            format!("async fixture: {}", "波".repeat(2048))
+        );
         program.bridge = "globalThis.render = () => new Promise(() => {});";
         assert!(
             program.call("").is_err(),

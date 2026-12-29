@@ -856,6 +856,9 @@ fn move_away_from(cl: RectangleArea, p: Placed) -> Placed {
     // (`PositionableUtils.moveAwayFrom`).
     let delta_x = p.pos.0 + p.dim.width / 2.0 - (cl.min_x + cl.max_x) / 2.0;
     let delta_y = p.pos.1 + p.dim.height / 2.0 - (cl.min_y + cl.max_y) / 2.0;
+    if delta_x.abs() + delta_y.abs() < 1.0e-9 {
+        return Placed { pos: (p.pos.0, cl.max_y + 2.0), ..p };
+    }
     let intersects = |c: f64| hits(rect(delta_x * c, delta_y * c));
     let mut min = 0.0;
     let mut max = 0.1;

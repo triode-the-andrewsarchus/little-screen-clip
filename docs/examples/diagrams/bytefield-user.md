@@ -1,5 +1,9 @@
 # Message layout
 
+Open `packet.bytefield` in [Byte layout](../../diagrams/diagram-editors-user.md).
+Try moving the boundary between Type and Flags, then change a byte in
+the second row. The payload marks a gap of unknown length.
+
 ```bytefield
 ;; Bytefield preview: a small message header with variable payload.
 (def boxes-per-row 8)

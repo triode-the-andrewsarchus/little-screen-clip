@@ -27,6 +27,32 @@ def check_tree(tree):
             pending.extend((child, depth + 1) for child in item)
 
 
+def parse_tree(parser, flavor, source):
+    source = source.lstrip('\ufeff')
+    if flavor != 'rackdiag' or '//' not in source:
+        return parser.parse_string(source)
+
+    # The upstream tokenizer consumes an end-of-line comment as part of
+    # an unquoted equipment name. Preserve quoted text and embedded URLs.
+    tokens = parser.tokenize(source)
+    for token in tokens:
+        if token.type == 'RackItem':
+            token.value = re.split(r'(?<=\s)//', token.value, maxsplit=1)[0]
+    return parser.sort_tree(parser.parse(tokens))
+
+
+def build_model(parser, builder, flavor, source, anonymous):
+    tree = parse_tree(parser, flavor, source)
+    check_tree(tree)
+    model = builder.ScreenNodeBuilder.build(tree)
+    if flavor == 'actdiag':
+        # The diagram engine would otherwise print an internal generated ID.
+        for index, lane in enumerate(model.lanes, 1):
+            if not lane.label and lane.id in anonymous:
+                lane.label = 'Lane %d' % index
+    return model
+
+
 def prepare(fonts):
     from blockdiag import imagedraw, noderenderer, plugins
     from blockdiag.imagedraw import png, svg
@@ -46,6 +72,7 @@ def prepare(fonts):
     packet_shapes = importlib.import_module('packetdiag.noderenderers')
     packet_shapes.setup(packet_shapes)
     svg.setup(svg)
+    annotated = semantic_svg(svg)
     noderenderer.init_renderers = denied
     imagedraw.init_imagedrawers = denied
     plugins.load = denied
@@ -55,8 +82,14 @@ def prepare(fonts):
     images.urlopen = denied
     svg.SVGImageDrawElement.image = denied
     # Anonymous diagram identities need no host MAC/time discovery from uuid1.
-    identities = itertools.count()
-    uuid.generate = lambda: 'clip-node-' + str(next(identities))
+    anonymous = set()
+
+    def identity():
+        key = 'clip-node-' + str(len(anonymous))
+        anonymous.add(key)
+        return key
+
+    uuid.generate = identity
 
     def bundled_font(font):
         if font.path is not None:
@@ -76,11 +109,14 @@ def prepare(fonts):
         if flavor not in modules:
             raise ValueError('Unknown BlockDiag family language')
         parser, builder, drawer = modules[flavor]
-        tree = parser.parse_string(request['source'].lstrip('\ufeff'))
-        check_tree(tree)
-        model = builder.ScreenNodeBuilder.build(tree)
+        model = build_model(parser, builder, flavor, request['source'], anonymous)
+        interactive = request['targets'] and flavor in ('actdiag', 'blockdiag')
+        if interactive:
+            imagedraw.install_imagedrawer('svg', annotated)
         drawing = drawer.DiagramDraw('SVG', model, None, fontmap=FontMap(),
                                      nodoctype=True, code=None)
+        if interactive:
+            mark_targets(drawing, flavor == 'actdiag')
         drawing.draw()
         return drawing.save()
 

@@ -2182,10 +2182,10 @@ var wavedrom = (() => {
         const { hspace, margin, fontsize, legend } = opt;
         const width = hspace - margin.left - margin.right - 1;
         const items = ["g", tt(margin.left, -10)];
-        const legendSquarePadding = 36;
-        const legendNamePadding = 24;
-        let x = width / 2 - Object.keys(legend).length / 2 * (legendSquarePadding + legendNamePadding);
-        for (const key in legend) {
+        const measure = require_text_width();
+        const entries = Object.keys(legend).map(key => [key, measure(key, fontsize)]);
+        let x = (width - entries.reduce((sum, [, size]) => sum + 24 + size, 0)) / 2;
+        for (const [key, size] of entries) {
           const value = legend[key];
           items.push(["rect", norm({
             x,
@@ -2194,13 +2194,12 @@ var wavedrom = (() => {
           }, {
             style: "fill-opacity:0.15; stroke: #000; stroke-width: 1.2;" + typeStyle(value)
           })]);
-          x += legendSquarePadding;
           items.push(text(
             key,
-            x,
+            x + 18 + size / 2,
             0.1 * fontsize + 4
           ));
-          x += legendNamePadding;
+          x += 24 + size;
         }
         return items;
       };

@@ -653,15 +653,29 @@ pub(in crate::file_manager) struct Previews {
 
 const DEFAULT_BUDGET: (usize, usize) = (512, 128 * 1024 * 1024);
 
+/// egui accounts for the base texture. Each additional level halves both
+/// dimensions, keeping the shorter side at least one texel for narrow rows.
+fn diagram_mipmap_bytes([mut width, mut height]: [usize; 2]) -> usize {
+    let mut total = 0usize;
+    while width > 1 || height > 1 {
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+        total = total.saturating_add(width.saturating_mul(height).saturating_mul(4));
+    }
+    total
+}
+
 fn retained_bytes(ready: &Ready) -> usize {
-    let handle_bytes = |h: &Option<egui::TextureHandle>| -> usize {
-        h.as_ref().map_or(0, |t| {
-            let [w, h] = t.resolution();
-            w.saturating_mul(h).saturating_mul(4)
-        })
-    };
+    let handle_bytes =
+        |h: &Option<egui::TextureHandle>| h.as_ref().map_or(0, egui::TextureHandle::byte_size);
+    let mipmaps = ready
+        .texture
+        .as_ref()
+        .filter(|_| ready.data.rendered_diagram)
+        .map_or(0, |t| diagram_mipmap_bytes(t.resolution()));
     ready.cpu_bytes
         + handle_bytes(&ready.texture)
+        + mipmaps
         + handle_bytes(&ready.spectrum_texture)
         + ready.hash_textures.iter().map(handle_bytes).sum::<usize>()
 }
@@ -884,8 +898,10 @@ impl Previews {
                 magnification: egui::TextureFilter::Nearest,
                 ..egui::TextureOptions::LINEAR
             }
-        } else if data.document.is_some() && !data.rendered_diagram || data.midi_document.is_some()
-        {
+        } else if data.rendered_diagram {
+            // The same drawing supplies a very small row and a large hover.
+            egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))
+        } else if data.document.is_some() || data.midi_document.is_some() {
             egui::TextureOptions::NEAREST
         } else {
             egui::TextureOptions::LINEAR
@@ -1380,6 +1396,13 @@ fn audio_excerpt(path: &Path) -> (Vec<f32>, Vec<[u8; 3]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagram_mipmaps_charge_only_the_levels_below_the_base_texture() {
+        assert_eq!(diagram_mipmap_bytes([1, 1]), 0);
+        assert_eq!(diagram_mipmap_bytes([1, 9]), (4 + 2 + 1) * 4);
+        assert_eq!(diagram_mipmap_bytes([10, 5]), (5 * 2 + 2 + 1) * 4);
+    }
 
     #[test]
     fn retained_cpu_buffers_count_even_without_a_texture() {

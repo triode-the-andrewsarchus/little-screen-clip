@@ -1,7 +1,10 @@
 //! BPMN semantic models and authored DI, without scripts or resource resolution.
-use bpmnkit_bpmn::{Attrs, BpmnDefinitions};
+use bpmnkit_bpmn::{
+    Attrs, BpmnBounds, BpmnDataObjectReference, BpmnDefinitions, BpmnDiPlane, BpmnFlowElement,
+    BpmnFlowNodeBase, BpmnProcess,
+};
 use bpmnkit_render::{ColorMode, FontOptions, RenderOptions, RenderWarning};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 const MODEL: &str = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 const BPMNDI: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
@@ -12,6 +15,8 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let document = preflight(source)?;
     let mut definitions = parse_model(source, &document)?;
     normalize_colors(&document, &mut definitions);
+    let data_ports = add_authored_data_ports(&document, &mut definitions);
+    place_external_captions(&document, &mut definitions, &data_ports);
     let mut warnings = Vec::new();
     if definitions
         .diagrams
@@ -34,6 +39,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     }
     let options = RenderOptions::default()
         .background(false)
+        .element_ids(!data_ports.is_empty())
         .colors(ColorMode::Di)
         .font(FontOptions {
             family: "Noto Sans CJK JP".into(),
@@ -45,33 +51,27 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     for diagram in diagrams {
         // DI IDs are optional. Isolate the chosen plane rather than inventing IDs
         // or selecting another plane when two optional IDs are both empty.
-        definitions.diagrams = vec![diagram];
+        definitions.diagrams.clear();
+        definitions.diagrams.push(diagram);
         let rendered = bpmnkit_render::bpmn_to_svg(&definitions, &options)
             .map_err(|error| error.to_string())?;
         rendered_ids.extend(rendered.elements.into_iter().map(|element| element.id));
-        for warning in rendered.warnings {
-            if let RenderWarning::ElementWithoutDi { id } = warning {
-                missing_ids.insert(id);
-            }
-        }
-        svgs.push(rendered.markup);
-    }
-    missing_ids.retain(|id| !rendered_ids.contains(id));
-    if !missing_ids.is_empty() {
-        warnings.push(format!(
-            "{} BPMN elements have no displayed geometry: {}",
-            missing_ids.len(),
-            missing_ids
-                .iter()
-                .take(12)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        missing_ids.extend(
+            rendered
+                .warnings
+                .into_iter()
+                .filter_map(|warning| match warning {
+                    RenderWarning::ElementWithoutDi { id } => Some(id),
+                    _ => None,
+                }),
+        );
+        let plane = &definitions.diagrams[0].plane;
+        svgs.push(draw_data_port_markers(rendered.markup, plane, &data_ports)?);
     }
     if rendered_ids.is_empty() {
         return Err("BPMN contains no drawable elements".into());
     }
+    warnings.extend(unshown_geometry(&document, &rendered_ids, missing_ids));
     let (svg, limitations) = super::compose_svg(
         svgs,
         super::default_fonts(),
@@ -81,6 +81,151 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     )?;
     warnings.extend(limitations);
     Ok((svg, warnings))
+}
+
+fn unshown_geometry(
+    document: &roxmltree::Document<'_>,
+    rendered: &HashSet<String>,
+    mut missing: BTreeSet<String>,
+) -> Option<String> {
+    // A visible reference represents the data definition without a second shape.
+    let visible_objects: HashSet<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name((MODEL, "dataObjectReference")))
+        .filter(|node| node.attribute("id").is_some_and(|id| rendered.contains(id)))
+        .filter_map(|node| node.attribute("dataObjectRef"))
+        .collect();
+    missing.retain(|id| !rendered.contains(id) && !visible_objects.contains(id.as_str()));
+    (!missing.is_empty()).then(|| {
+        format!(
+            "{} BPMN elements have no displayed geometry: {}",
+            missing.len(),
+            missing
+                .iter()
+                .take(12)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+struct DataPort {
+    name: Option<String>,
+    output: bool,
+}
+
+/// The render library stores process inputs and outputs as opaque XML. Reuse
+/// its data-object shape, DI colors, captions and composition for visible ports.
+fn add_authored_data_ports(
+    document: &roxmltree::Document<'_>,
+    definitions: &mut BpmnDefinitions,
+) -> HashMap<String, DataPort> {
+    let visible: HashSet<&str> = definitions
+        .diagrams
+        .iter()
+        .flat_map(|diagram| &diagram.plane.shapes)
+        .map(|shape| shape.bpmn_element.as_str())
+        .collect();
+    let mut data = BpmnProcess::default();
+    let mut markers = HashMap::new();
+    for node in document.descendants().filter(|node| {
+        node.has_tag_name((MODEL, "dataInput")) || node.has_tag_name((MODEL, "dataOutput"))
+    }) {
+        let Some(id) = node.attribute("id").filter(|id| visible.contains(id)) else {
+            continue;
+        };
+        if node
+            .ancestors()
+            .any(|ancestor| ancestor.has_tag_name((MODEL, "extensionElements")))
+        {
+            continue;
+        }
+        let name = node.attribute("name").map(str::to_owned);
+        data.contents
+            .flow_elements
+            .push(BpmnFlowElement::DataObjectReference(
+                BpmnDataObjectReference {
+                    base: BpmnFlowNodeBase {
+                        id: id.into(),
+                        name: name.clone(),
+                        ..Default::default()
+                    },
+                    is_collection: node.attribute("isCollection").map(|value| value == "true"),
+                    ..Default::default()
+                },
+            ));
+        markers.insert(
+            id.into(),
+            DataPort {
+                name,
+                output: node.has_tag_name((MODEL, "dataOutput")),
+            },
+        );
+    }
+    if !markers.is_empty() {
+        definitions.processes.push(data);
+    }
+    markers
+}
+
+fn draw_data_port_markers(
+    mut svg: String,
+    plane: &BpmnDiPlane,
+    outputs: &HashMap<String, DataPort>,
+) -> Result<String, String> {
+    if outputs.is_empty() {
+        return Ok(svg);
+    }
+    let shapes: HashMap<_, _> = plane
+        .shapes
+        .iter()
+        .filter_map(|shape| {
+            let id = shape.bpmn_element.as_str();
+            outputs.get(id).map(|port| (id, (shape, port.output)))
+        })
+        .collect();
+    let document = super::engine_document(&svg)?;
+    let mut additions = Vec::new();
+    for group in document
+        .root_element()
+        .children()
+        .filter(|node| node.has_tag_name("g"))
+    {
+        let Some((shape, output)) = group
+            .attribute("data-element-id")
+            .and_then(|id| shapes.get(id))
+        else {
+            continue;
+        };
+        let Some(child) = group.children().rfind(roxmltree::Node::is_element) else {
+            continue;
+        };
+        let size = 12.0_f64
+            .min(shape.bounds.width / 2.0)
+            .min(shape.bounds.height / 2.0);
+        if size == 0.0 {
+            continue;
+        }
+        let color = shape
+            .unknown_attributes
+            .get("bioc:stroke")
+            .and_then(|stroke| stroke.parse::<svgtypes::Color>().ok())
+            .unwrap_or(svgtypes::Color::black());
+        let stroke = format!("#{:02x}{:02x}{:02x}", color.red, color.green, color.blue);
+        let fill = if *output { stroke.as_str() } else { "none" };
+        additions.push((
+            child.range().end,
+            format!(
+                r#"<path d="M0 3H5V0L10 5L5 10V7H0Z" transform="translate(3 4) scale({})" fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>"#,
+                size / 10.0
+            ),
+        ));
+    }
+    for (position, marker) in additions.into_iter().rev() {
+        svg.insert_str(position, &marker);
+    }
+    Ok(svg)
 }
 
 // Adapt the parser's root-attribute requirement, separately from rendering and
@@ -186,32 +331,216 @@ fn validate_geometry(node: roxmltree::Node<'_, '_>) -> Result<(), String> {
 }
 
 fn normalize_colors(document: &roxmltree::Document<'_>, definitions: &mut BpmnDefinitions) {
-    let nodes: std::collections::HashMap<_, _> = document
-        .descendants()
-        .filter(|node| {
-            node.has_tag_name((BPMNDI, "BPMNShape")) || node.has_tag_name((BPMNDI, "BPMNEdge"))
-        })
-        .filter_map(|node| Some((node.attribute("id")?, node)))
-        .collect();
-    for diagram in &mut definitions.diagrams {
-        let attributes = diagram
-            .plane
-            .shapes
-            .iter_mut()
-            .map(|shape| (&shape.id, &mut shape.unknown_attributes))
-            .chain(
-                diagram
-                    .plane
-                    .edges
-                    .iter_mut()
-                    .map(|edge| (&edge.id, &mut edge.unknown_attributes)),
-            );
-        for (id, attrs) in attributes {
-            if let Some(node) = nodes.get(id.as_str()) {
-                copy_colors(*node, attrs);
+    let planes = document
+        .root_element()
+        .children()
+        .filter(|node| node.has_tag_name((BPMNDI, "BPMNDiagram")))
+        .map(|node| {
+            node.children()
+                .find(|child| child.has_tag_name((BPMNDI, "BPMNPlane")))
+        });
+    for (diagram, plane) in definitions.diagrams.iter_mut().zip(planes) {
+        let Some(plane) = plane else { continue };
+        let records = |tag| {
+            plane
+                .children()
+                .filter(move |node| node.has_tag_name((BPMNDI, tag)))
+        };
+        for (shape, node) in diagram.plane.shapes.iter_mut().zip(records("BPMNShape")) {
+            if node.attribute("bpmnElement") == Some(shape.bpmn_element.as_str()) {
+                copy_colors(node, &mut shape.unknown_attributes);
+            }
+        }
+        for (edge, node) in diagram.plane.edges.iter_mut().zip(records("BPMNEdge")) {
+            if node.attribute("bpmnElement") == Some(edge.bpmn_element.as_str()) {
+                copy_colors(node, &mut edge.unknown_attributes);
             }
         }
     }
+}
+
+enum CaptionNeighbor {
+    AttachedActivity(f64),
+    StackedPort { body_bottom: f64, next_top: f64 },
+}
+
+struct CaptionMetrics {
+    size: f64,
+    advance: f64,
+    line_height: f64,
+}
+
+fn caption_styles<'a>(
+    document: &'a roxmltree::Document<'_>,
+) -> (CaptionMetrics, HashMap<&'a str, CaptionMetrics>) {
+    let default = FontOptions::default();
+    let metrics = |size, bold| {
+        // Match bpmnkit's documented 6.5 px average glyph advance at 11 px.
+        let scale = size / default.size;
+        CaptionMetrics {
+            size,
+            advance: 6.5 * scale * if bold { 1.1 } else { 1.0 },
+            line_height: default.line_height * scale,
+        }
+    };
+    let styles = document
+        .descendants()
+        .filter(|node| node.has_tag_name((BPMNDI, "BPMNDiagram")))
+        .flat_map(|diagram| diagram.children())
+        .filter(|node| node.has_tag_name((BPMNDI, "BPMNLabelStyle")))
+        .filter_map(|node| {
+            let id = node.attribute("id")?;
+            let font = node
+                .children()
+                .find(|child| child.has_tag_name((DC, "Font")))?;
+            let size = font
+                .attribute("size")
+                .and_then(|size| size.parse().ok())
+                .unwrap_or(default.size);
+            Some((id, metrics(size, font.attribute("isBold") == Some("true"))))
+        })
+        .collect();
+    (metrics(default.size, false), styles)
+}
+
+fn place_external_captions(
+    document: &roxmltree::Document<'_>,
+    definitions: &mut BpmnDefinitions,
+    data_ports: &HashMap<String, DataPort>,
+) {
+    let boundary: HashMap<_, _> = document
+        .descendants()
+        .filter(|node| node.has_tag_name((MODEL, "boundaryEvent")))
+        .filter(|node| {
+            !node
+                .ancestors()
+                .any(|ancestor| ancestor.has_tag_name((MODEL, "extensionElements")))
+        })
+        .filter_map(|node| {
+            Some((
+                node.attribute("id")?,
+                (node.attribute("name")?, node.attribute("attachedToRef")?),
+            ))
+        })
+        .collect();
+    let (default, fonts) = caption_styles(document);
+    for diagram in &mut definitions.diagrams {
+        let ports = stacked_data_ports(&diagram.plane, data_ports);
+        let bodies: HashMap<_, _> = diagram
+            .plane
+            .shapes
+            .iter()
+            .map(|shape| (shape.bpmn_element.clone(), shape.bounds.y))
+            .collect();
+        for shape in &mut diagram.plane.shapes {
+            let id = shape.bpmn_element.as_str();
+            let Some((text, neighbor)) = boundary
+                .get(id)
+                .map(|(text, activity)| {
+                    let top = bodies.get(*activity).copied();
+                    (*text, top.map(CaptionNeighbor::AttachedActivity))
+                })
+                .or_else(|| {
+                    let (name, top) = ports.get(id)?;
+                    let port = top.map(|next_top| CaptionNeighbor::StackedPort {
+                        body_bottom: shape.bounds.y + shape.bounds.height,
+                        next_top,
+                    });
+                    Some((*name, port))
+                })
+            else {
+                continue;
+            };
+            let Some(label) = shape.label.as_mut() else {
+                continue;
+            };
+            let Some(bounds) = label.bounds.as_mut() else {
+                continue;
+            };
+            let font = label
+                .unknown_attributes
+                .as_ref()
+                .and_then(|attrs| attrs.get("labelStyle"))
+                .and_then(|id| fonts.get(id.rsplit(':').next().unwrap_or(id)))
+                .unwrap_or(&default);
+            let lines = bpmnkit_render::wrap_text(text, bounds.width, font.advance).len();
+            position_caption(bounds, neighbor, lines, font.size, font.line_height);
+        }
+    }
+}
+
+/// A wrapped caption starts halfway down the supplied box in the native
+/// renderer. Supply a baseline with zero box height when aligning its lines.
+fn position_caption(
+    bounds: &mut BpmnBounds,
+    neighbor: Option<CaptionNeighbor>,
+    lines: usize,
+    size: f64,
+    line_height: f64,
+) {
+    let wrapped = lines > 1;
+    let text_height = size + lines.saturating_sub(1) as f64 * line_height;
+    let adjusted = match neighbor {
+        Some(CaptionNeighbor::StackedPort {
+            body_bottom,
+            next_top,
+        }) if bounds.y >= body_bottom
+            && next_top - body_bottom >= text_height
+            && bounds.y + bounds.height.max(text_height) >= next_top =>
+        {
+            let center = if lines == 1 {
+                (body_bottom + next_top) / 2.0
+            } else {
+                (body_bottom + next_top - text_height - line_height + size) / 2.0
+            };
+            Some(center)
+        }
+        Some(CaptionNeighbor::AttachedActivity(top))
+            if wrapped && bounds.y + bounds.height <= top =>
+        {
+            Some(bounds.y - (lines as f64 * line_height - bounds.height).max(0.0))
+        }
+        _ => None,
+    };
+    bounds.y = adjusted.unwrap_or(bounds.y);
+    if wrapped || adjusted.is_some() {
+        bounds.height = 0.0;
+    }
+}
+
+fn stacked_data_ports<'i>(
+    plane: &BpmnDiPlane,
+    data_ports: &'i HashMap<String, DataPort>,
+) -> HashMap<String, (&'i str, Option<f64>)> {
+    let mut positions: Vec<_> = plane
+        .shapes
+        .iter()
+        .filter_map(|shape| {
+            let port = data_ports.get(&shape.bpmn_element)?;
+            Some((
+                shape.bounds.x + shape.bounds.width / 2.0,
+                shape.bounds.y,
+                shape.bpmn_element.clone(),
+                port.name.as_deref(),
+            ))
+        })
+        .collect();
+    positions.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.total_cmp(&right.1)));
+    let mut there = None;
+    let mut labels = HashMap::new();
+    for (x, top, id, name) in positions.into_iter().rev() {
+        if let Some(name) = name {
+            labels.insert(
+                id,
+                (
+                    name,
+                    there.filter(|(peer_x, _)| *peer_x == x).map(|(_, top)| top),
+                ),
+            );
+        }
+        there = Some((x, top));
+    }
+    labels
 }
 
 fn copy_colors(node: roxmltree::Node<'_, '_>, attrs: &mut Attrs) {
@@ -232,10 +561,17 @@ fn copy_colors(node: roxmltree::Node<'_, '_>, attrs: &mut Attrs) {
             "background-color",
             "border-color",
         ),
+        (
+            "http://www.omg.org/spec/BPMN/non-normative/color/1.0",
+            "background-color",
+            "border-color",
+        ),
         ("http://bpmn.io/schema/bpmn/biocolor/1.0", "fill", "stroke"),
     ] {
         for (name, key) in [(fill, "bioc:fill"), (stroke, "bioc:stroke")] {
-            if let Some(value) = node.attribute((namespace, name)) {
+            if let Some(value) = node.attribute((namespace, name))
+                && (value == "none" || value.parse::<svgtypes::Color>().is_ok())
+            {
                 attrs.insert(key.into(), value.into());
             }
         }
@@ -265,6 +601,83 @@ mod tests {
         assert!(rendered.png.len() > 1000);
         let parsed = bpmnkit_bpmn::parse_bpmn(AUTHORED).unwrap();
         assert_eq!(parsed.diagrams[0].plane.shapes[1].bounds.x, 130.0);
+    }
+
+    #[test]
+    fn omg_colors_apply_by_plane_to_di_records_without_an_id() {
+        let source = r##"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+          xmlns:di="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+          xmlns:paint="http://www.omg.org/spec/BPMN/non-normative/color/1.0" targetNamespace="urn:test">
+          <process id="p"><startEvent id="s"/></process>
+          <di:BPMNDiagram><di:BPMNPlane bpmnElement="p">
+            <di:BPMNShape bpmnElement="s" paint:background-color="#008000">
+              <dc:Bounds x="0" y="0" width="32" height="32"/>
+            </di:BPMNShape>
+          </di:BPMNPlane></di:BPMNDiagram>
+          <di:BPMNDiagram><di:BPMNPlane bpmnElement="p">
+            <di:BPMNShape bpmnElement="s" paint:background-color="#aabbcc">
+              <dc:Bounds x="0" y="0" width="32" height="32"/>
+            </di:BPMNShape>
+          </di:BPMNPlane></di:BPMNDiagram>
+        </definitions>"##;
+        let (svg, warnings) = svg(source).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(svg.contains("#008000") && svg.contains("#aabbcc"));
+    }
+
+    #[test]
+    fn authored_data_inputs_and_outputs_keep_distinct_glyphs() {
+        let source = r##"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+          xmlns:di="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+          xmlns:paint="http://www.omg.org/spec/BPMN/non-normative/color/1.0" targetNamespace="urn:test">
+          <process id="p"><ioSpecification>
+            <dataInput id="request" name="Request"/><dataOutput id="response" name="Response"/>
+            <inputSet/><outputSet/>
+          </ioSpecification></process>
+          <di:BPMNDiagram><di:BPMNPlane bpmnElement="p">
+            <di:BPMNShape bpmnElement="request" paint:background-color="#ffe500" paint:border-color="#123456">
+              <dc:Bounds x="0" y="0" width="32" height="40"/>
+            </di:BPMNShape>
+            <di:BPMNShape bpmnElement="response" paint:background-color="#ffe500" paint:border-color="#123456">
+              <dc:Bounds x="90" y="0" width="32" height="40"/>
+            </di:BPMNShape>
+          </di:BPMNPlane></di:BPMNDiagram>
+        </definitions>"##;
+        let (markup, warnings) = svg(source).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(markup.matches("#ffe500").count(), 2);
+        assert!(markup.contains(r##"fill="none" stroke="#123456""##));
+        assert!(markup.contains(r##"fill="#123456" stroke="#123456""##));
+    }
+
+    #[test]
+    fn wrapped_boundary_caption_keeps_clear_of_the_activity() {
+        let source = r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+          xmlns:di="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+          targetNamespace="urn:test"><process id="p">
+            <task id="t"/><boundaryEvent id="e" attachedToRef="t" name="A lengthy external event caption">
+              <messageEventDefinition/>
+            </boundaryEvent>
+          </process><di:BPMNDiagram><di:BPMNPlane bpmnElement="p">
+            <di:BPMNShape bpmnElement="t"><dc:Bounds x="40" y="120" width="100" height="80"/></di:BPMNShape>
+            <di:BPMNShape bpmnElement="e"><dc:Bounds x="50" y="100" width="32" height="32"/>
+              <di:BPMNLabel><dc:Bounds x="10" y="65" width="70" height="24"/></di:BPMNLabel>
+            </di:BPMNShape>
+          </di:BPMNPlane></di:BPMNDiagram></definitions>"#;
+        let doc = preflight(source).unwrap();
+        let mut model = parse_model(source, &doc).unwrap();
+        place_external_captions(&doc, &mut model, &HashMap::new());
+        let label = model.diagrams[0].plane.shapes[1]
+            .label
+            .as_ref()
+            .unwrap()
+            .bounds
+            .as_ref()
+            .unwrap();
+        assert!(label.y < 65.0);
+        assert_eq!(label.height, 0.0);
+        assert_eq!(label.x, 10.0);
+        assert_eq!(label.width, 70.0);
     }
 
     #[test]

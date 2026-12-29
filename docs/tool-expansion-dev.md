@@ -83,6 +83,7 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Data | Curve fitting | Implemented | Passed | Reviewed |
 | Hardware | Physical keyboard layout and simultaneous key testing | Implemented | Synthetic | Reviewed |
 | Hardware | Webcam discovery, preview and still capture | Implemented | Real enumeration, synthetic pictures | Reviewed |
+| Hardware | Harness Maker, part reference, WireViz design, cut lists, materials and manual test plans | Implemented | Synthetic | Reviewed |
 | Maps | [Globe and solar system](Workbench/maps-user.md) without a file | Implemented | Private desktop and GL tests | Reviewed |
 | Radio | [Antenna coverage and point-to-point links](Workbench/radio-user.md) | Implemented | Synthetic terrain and CPU/GPU comparison | Reviewed |
 | Radio | HackRF RX, click tuning, spectrum, waterfall and six demodulators | Implemented | Live RF and synthetic IQ | Reviewed |

@@ -1,0 +1,14 @@
+gitGraph
+    title Release branches
+    commit id: "Base" tag: "v1.0"
+    branch editor
+    commit id: "Layout"
+    checkout main
+    commit id: "Preview"
+    branch hotfix
+    commit id: "Focus" type: HIGHLIGHT
+    checkout main
+    merge hotfix id: "Patch" tag: "v1.1"
+    checkout editor
+    commit id: "Tools"
+    checkout main

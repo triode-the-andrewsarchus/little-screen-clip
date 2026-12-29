@@ -7,10 +7,10 @@
 //! Azure, GCP or BPMN icon exactly as the editor draws it, instead of standing
 //! a labelled rectangle in its place.
 //!
-//! The libraries themselves are not shipped here. Shapes may be carried
+//! Supported stencil sets are compiled in. A diagram can also supply shapes
 //! inline as `shape=stencil(<data>)`. External library loading is disabled.
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::HashMap, sync::OnceLock};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -110,7 +110,7 @@ pub(crate) struct Library {
 
 impl Library {
     pub(crate) fn get(&self, name: &str) -> Option<&Stencil> {
-        self.shapes.get(name)
+        self.shapes.get(name).or_else(|| builtin(name))
     }
 
     /// Parse one `shape=stencil(...)` payload, which carries a single shape.
@@ -120,14 +120,120 @@ impl Library {
         xml: &[u8],
         max_events: usize,
     ) -> Result<()> {
-        let mut wanted = HashSet::new();
-        wanted.insert(String::new());
-        let shapes = parse_library(xml, &wanted, max_events, true)?;
+        let shapes = parse_library(xml, max_events, true)?;
         if let Some((_, stencil)) = shapes.into_iter().next() {
             self.shapes.insert(name.to_owned(), stencil);
         }
         Ok(())
     }
+}
+
+struct Pack {
+    prefix: &'static str,
+    xml: &'static [u8],
+    shapes: OnceLock<HashMap<String, Stencil>>,
+}
+
+impl Pack {
+    const fn new(prefix: &'static str, xml: &'static [u8]) -> Self {
+        Self {
+            prefix,
+            xml,
+            shapes: OnceLock::new(),
+        }
+    }
+}
+
+pub(super) fn builtin(name: &str) -> Option<&'static Stencil> {
+    static DEVICES: Pack = Pack::new("devices.", include_bytes!("stencils/devices.xml"));
+    static PACKS: [Pack; 9] = [
+        Pack::new("mxgraph.arrows.", include_bytes!("stencils/arrows.xml")),
+        Pack::new("mxgraph.bpmn.", include_bytes!("stencils/bpmn.xml")),
+        Pack::new(
+            "mxgraph.floorplan.",
+            include_bytes!("stencils/floorplan.xml"),
+        ),
+        Pack::new(
+            "mxgraph.gmdl.",
+            include_bytes!("stencils/mobile-controls.xml"),
+        ),
+        Pack::new(
+            "mxgraph.gcp2.",
+            include_bytes!("stencils/material-devices.xml"),
+        ),
+        Pack::new(
+            "mxgraph.lean_mapping.",
+            include_bytes!("stencils/lean_mapping.xml"),
+        ),
+        Pack::new(
+            "mxgraph.pid.vessels.",
+            include_bytes!("stencils/pid-vessels.xml"),
+        ),
+        Pack::new(
+            "mxgraph.signs.transportation.",
+            include_bytes!("stencils/transportation.xml"),
+        ),
+        Pack::new("mxgraph.world.", include_bytes!("stencils/world.xml")),
+    ];
+    if let Some(key) = device_symbol(name) {
+        return DEVICES.get(key);
+    }
+    let pack = PACKS.iter().find(|pack| name.starts_with(pack.prefix))?;
+    if pack.prefix == "mxgraph.world." {
+        let country = name.rsplit('.').next()?;
+        pack.get(&format!("mxgraph.world.{country}"))
+    } else {
+        pack.get(name)
+    }
+}
+
+impl Pack {
+    fn get(&self, name: &str) -> Option<&Stencil> {
+        self.shapes
+            .get_or_init(|| {
+                parse_library(self.xml, 64_000, false)
+                    .expect("checked built-in draw.io stencil pack")
+                    .into_iter()
+                    .collect()
+            })
+            .get(name)
+    }
+}
+
+/// Recognizable silhouettes for common equipment in third-party icon sets,
+/// independent of the hardware manufacturer's artwork.
+pub(super) fn device_symbol(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "mxgraph.citrix.laptop" | "mxgraph.citrix.laptop_2" => "devices.laptop",
+        "mxgraph.citrix.desktop" | "mxgraph.gcp2.desktop" => "devices.desktop",
+        "mxgraph.citrix.thin_client" => "devices.thin_client",
+        "mxgraph.citrix.pda" | "mxgraph.gcp2.tablet" => "devices.tablet",
+        "mxgraph.citrix.phone" => "devices.phone",
+        "mxgraph.citrix.router" => "devices.router",
+        "mxgraph.citrix.switch" => "devices.switch",
+        "mxgraph.citrix.firewall" => "devices.firewall",
+        "mxgraph.citrix.home_office" => "devices.home",
+        "mxgraph.citrix.hq_enterprise" => "devices.office",
+        "mxgraph.citrix.site" => "devices.site",
+        "mxgraph.citrix.web_service" => "devices.web",
+        "mxgraph.citrix.chassis" => "devices.chassis",
+        "mxgraph.citrix.cache_server" => "devices.cache_server",
+        "mxgraph.citrix.proxy_server" => "devices.proxy_server",
+        "mxgraph.citrix.xenapp_server" => "devices.application_server",
+        "mxgraph.citrix.xenclient_synchronizer" => "devices.synchronizer",
+        "mxgraph.citrix.database_server"
+        | "mxgraph.citrix.directory_server"
+        | "mxgraph.citrix.dns_server"
+        | "mxgraph.citrix.file_server"
+        | "mxgraph.citrix.smtp_server"
+        | "mxgraph.citrix.tower_server"
+        | "mxgraph.citrix.web_server"
+        | "mxgraph.citrix.xendesktop_server"
+        | "mxgraph.citrix.xenserver" => "devices.server",
+        "mxgraph.signs.healthcare.first_aid" => "devices.first_aid",
+        "mxgraph.signs.safety.non-ionizing_radiation" => "devices.radio_warning",
+        _ => return None,
+    })
 }
 
 /// The name a style uses for a shape: the library's name, then the shape's own,
@@ -143,7 +249,6 @@ fn registry_key(library: &str, shape: &str) -> String {
 
 fn parse_library(
     bytes: &[u8],
-    wanted: &HashSet<String>,
     max_events: usize,
     take_first: bool,
 ) -> Result<Vec<(String, Stencil)>> {
@@ -154,7 +259,6 @@ fn parse_library(
     let mut library = String::new();
     let mut found = Vec::new();
     let mut current = None::<(String, Stencil)>;
-    let mut collecting = false;
     let mut events = 0usize;
     loop {
         events += 1;
@@ -173,7 +277,6 @@ fn parse_library(
                     && let Some(entry) = current.take()
                 {
                     found.push(entry);
-                    collecting = false;
                     if take_first {
                         break;
                     }
@@ -193,30 +296,29 @@ fn parse_library(
             b"shape" => {
                 let shape_name = attribute(start, b"name").unwrap_or_default();
                 let key = registry_key(&library, &shape_name);
-                collecting = take_first || wanted.contains(&key);
-                if collecting {
-                    let stencil = Stencil {
-                        width: number(start, b"w", 100.0).max(1.0),
-                        height: number(start, b"h", 100.0).max(1.0),
-                        fixed_aspect: attribute(start, b"aspect").as_deref() == Some("fixed"),
-                        stroke_width: match attribute(start, b"strokewidth").as_deref() {
-                            Some("inherit") | None => StrokeWidth::Inherit,
-                            Some(value) => value
-                                .parse::<f64>()
-                                .ok()
-                                .filter(|value| value.is_finite())
-                                .map_or(StrokeWidth::Inherit, StrokeWidth::Fixed),
-                        },
-                        operations: Vec::new(),
-                    };
-                    current = Some((key, stencil));
-                }
+                let stencil = Stencil {
+                    width: number(start, b"w", 100.0).max(1.0),
+                    height: number(start, b"h", 100.0).max(1.0),
+                    fixed_aspect: attribute(start, b"aspect").as_deref() == Some("fixed"),
+                    stroke_width: match attribute(start, b"strokewidth").as_deref() {
+                        Some("inherit") | None => StrokeWidth::Inherit,
+                        Some(value) => value
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|value| value.is_finite())
+                            .map_or(StrokeWidth::Inherit, StrokeWidth::Fixed),
+                    },
+                    operations: Vec::new(),
+                };
+                current = Some((key, stencil));
                 if empty && let Some(entry) = current.take() {
                     found.push(entry);
-                    collecting = false;
+                    if take_first {
+                        break;
+                    }
                 }
             }
-            _ if collecting => {
+            _ => {
                 if let Some((_, stencil)) = current.as_mut()
                     && let Some(operation) = parse_operation(&name, start)
                 {
@@ -228,7 +330,6 @@ fn parse_library(
                     stencil.operations.push(operation);
                 }
             }
-            _ => {}
         }
         buffer.clear();
     }
@@ -626,8 +727,8 @@ fn paint_node(id: &str, d: String, state: &State, filled: bool, stroked: bool) -
 /// every stencil that uses them painted black.
 fn stencil_color(color: Option<&str>, inherited: &Inherited) -> Option<String> {
     match color.map(str::trim) {
-        Some("fill") | Some("inherit") => inherited.fill.clone(),
-        Some("stroke") => inherited.stroke.clone(),
+        Some("fill" | "fillColor" | "inherit") => inherited.fill.clone(),
+        Some("stroke" | "strokeColor") => inherited.stroke.clone(),
         Some("none") | None => None,
         Some(value) => parse_color(value),
     }

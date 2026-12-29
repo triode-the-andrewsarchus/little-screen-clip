@@ -5,9 +5,16 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod edits;
+mod layers;
+pub use layers::LayerAction;
+mod outline;
+mod routing;
+pub use routing::{Route, caption_bounds};
 mod resize;
 mod text;
-pub use excalidraw_document::{Number, TextContent};
+pub use excalidraw_document::{
+    Arrowhead, FillStyle, Number, StrokeStyle, TextAlign, TextContent, VerticalAlign,
+};
 pub use resize::ResizePlan;
 pub use text::{TextCreation, TextInfo, TextStyle};
 
@@ -84,10 +91,26 @@ pub struct Item {
     pub locked: bool,
     pub points: Vec<[f64; 2]>,
     pub text: Option<String>,
+    pub container: Option<String>,
+    /// Outermost group. A layer command always acts on its whole composition.
+    pub group: Option<String>,
+    pub in_frame: bool,
+    /// Attachment targets in start-to-end order, even on noneditable routes.
+    pub attachments: [Option<String>; 2],
     pub style: Style,
     index: usize,
 }
 impl Item {
+    pub fn can_align(&self) -> bool {
+        self.can_stack()
+            && self.container.is_none()
+            && self.group.is_none()
+            && self.bounds.angle == 0.
+            && matches!(
+                self.kind,
+                Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Text | Kind::Image
+            )
+    }
     fn read(index: usize, value: &Value) -> Option<Self> {
         let invalid_points = value.get("points").is_some_and(|points| {
             points
@@ -113,6 +136,14 @@ impl Item {
                 .unwrap_or_default(),
             text: value.get("text").and_then(Value::as_str).map(str::to_owned),
             style: Style::read(value),
+            group: groups(value).last().map(str::to_owned),
+            in_frame: value["frameId"].is_string(),
+            attachments: ["startBinding", "endBinding"]
+                .map(|key| edits::binding(value, key).map(str::to_owned)),
+            container: value
+                .get("containerId")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             index,
         })
     }
@@ -134,6 +165,15 @@ pub struct MovedPath {
     pub points: Vec<[f64; 2]>,
 }
 
+/// Alignment along one axis, or equal spacing between outer edges.
+#[derive(Clone, Copy, Debug)]
+pub enum Arrangement {
+    Start,
+    Center,
+    End,
+    Space,
+}
+
 /// Basic paint controls. Existing advanced properties are preserved by edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
@@ -142,6 +182,9 @@ pub struct Style {
     pub width: f64,
     pub roughness: f64,
     pub opacity: u8,
+    pub stroke_style: StrokeStyle,
+    pub fill_style: FillStyle,
+    pub heads: [Option<Arrowhead>; 2],
 }
 impl Default for Style {
     fn default() -> Self {
@@ -151,13 +194,28 @@ impl Default for Style {
             width: 2.0,
             roughness: 1.0,
             opacity: 100,
+            stroke_style: StrokeStyle::Solid,
+            fill_style: FillStyle::Solid,
+            heads: [None, Some(Arrowhead::Arrow)],
         }
     }
 }
 impl Style {
     fn read(value: &Value) -> Self {
         let defaults = Self::default();
+        let heads = if value["type"] == "arrow" || value["type"] == "line" {
+            ["startArrowhead", "endArrowhead"].map(|k| value[k].as_str().map(Arrowhead::from_wire))
+        } else {
+            defaults.heads
+        };
         Self {
+            stroke_style: value["strokeStyle"]
+                .as_str()
+                .map_or(defaults.stroke_style, StrokeStyle::from_wire),
+            fill_style: value["fillStyle"]
+                .as_str()
+                .map_or(defaults.fill_style, FillStyle::from_wire),
+            heads,
             stroke: value
                 .get("strokeColor")
                 .and_then(Value::as_str)
@@ -194,8 +252,19 @@ impl Style {
             Paint::Width(self.width),
             Paint::Roughness(self.roughness),
             Paint::Opacity(self.opacity),
+            Paint::Pattern(self.stroke_style.clone()),
+            Paint::Shading(self.fill_style.clone()),
         ] {
             paint.apply(shape)?;
+        }
+        if shape.as_object().get("type").and_then(Value::as_str) == Some("arrow") {
+            for (start, marker) in [true, false].into_iter().zip(&self.heads) {
+                Paint::Head {
+                    start,
+                    marker: marker.clone(),
+                }
+                .apply(shape)?;
+            }
         }
         Ok(())
     }
@@ -209,10 +278,26 @@ pub enum Paint {
     Width(f64),
     Roughness(f64),
     Opacity(u8),
+    Pattern(StrokeStyle),
+    Shading(FillStyle),
+    Head {
+        start: bool,
+        marker: Option<Arrowhead>,
+    },
 }
 impl Paint {
     fn apply(&self, shape: &mut Element) -> Result<(), Error> {
         let (key, value) = match self {
+            Self::Pattern(style) => ("strokeStyle", json!(style)),
+            Self::Shading(style) => ("fillStyle", json!(style)),
+            Self::Head { start, marker } => (
+                if *start {
+                    "startArrowhead"
+                } else {
+                    "endArrowhead"
+                },
+                json!(marker),
+            ),
             Self::Stroke(value) => ("strokeColor", json!(value)),
             Self::Fill(value) => ("backgroundColor", json!(value)),
             Self::Width(value) if value.is_finite() && (0.1..=32.0).contains(value) => {
@@ -245,10 +330,33 @@ pub enum Change {
         id: String,
         content: TextContent,
     },
+    Typeset {
+        id: String,
+        content: TextContent,
+        font: TextStyle,
+        center: bool,
+    },
+    RemoveLabel {
+        id: String,
+    },
     CreateText(TextCreation),
+    Connect {
+        id: String,
+        style: Style,
+        route: Route,
+    },
+    Reroute {
+        id: String,
+        route: Route,
+    },
     Resize {
         id: String,
         bounds: Bounds,
+    },
+    Arrange {
+        ids: Vec<String>,
+        vertical: bool,
+        operation: Arrangement,
     },
     Move {
         ids: Vec<String>,
@@ -257,6 +365,10 @@ pub enum Change {
     Paint {
         ids: Vec<String>,
         paint: Paint,
+    },
+    Layers {
+        ids: Vec<String>,
+        action: LayerAction,
     },
     Delete {
         ids: Vec<String>,
@@ -330,16 +442,28 @@ impl Scene {
     pub fn apply(&self, change: Change) -> Result<Option<String>, Error> {
         let mut next = self.document.clone();
         match change {
-            Change::Text { id, content } => self.replace_text(&mut next, &id, content)?,
-            Change::CreateText(creation) => self.create_text(&mut next, creation)?,
-            Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds)?,
-            Change::Move { ids, by } => self.move_items(&mut next, &ids, by)?,
-            Change::Paint { ids, paint } => {
-                for index in self.selection(&ids)? {
-                    edit(&mut next, index, |shape| paint.apply(shape))?;
-                }
+            Change::Text { id, content } => self.replace_text(&mut next, &id, content, None, false),
+            Change::Typeset {
+                id,
+                content,
+                font,
+                center,
+            } => self.replace_text(&mut next, &id, content, Some(font), center),
+            Change::RemoveLabel { id } => self.remove_label(&mut next, &id),
+            Change::CreateText(creation) => self.create_text(&mut next, creation),
+            Change::Resize { id, bounds } => self.resize_items(&mut next, &id, bounds),
+            Change::Arrange {
+                ids,
+                vertical,
+                operation,
+            } => {
+                let movement = self.arrangement(&ids, vertical, operation)?;
+                self.apply_movement(&mut next, &movement)
             }
-            Change::Delete { ids } => self.delete_items(&mut next, &ids)?,
+            Change::Move { ids, by } => self.move_items(&mut next, &ids, by),
+            Change::Paint { ids, paint } => self.paint_items(&mut next, &ids, &paint),
+            Change::Layers { ids, action } => self.layers(&mut next, &ids, action),
+            Change::Delete { ids } => self.delete_items(&mut next, &ids),
             Change::Create {
                 id,
                 kind,
@@ -347,9 +471,16 @@ impl Scene {
                 points,
                 style,
             } => {
-                self.create(&mut next, id, kind, bounds, points, style)?;
+                let shape = self.create(&id, kind, bounds, points, style)?;
+                append(&mut next, shape)
             }
-        }
+            Change::Connect { id, style, route } => self.connect(&mut next, &id, style, &route),
+            Change::Reroute { id, route } => self.reroute(&mut next, &id, &route),
+        }?;
+        self.serialize_revision(next)
+    }
+
+    fn serialize_revision(&self, next: Document) -> Result<Option<String>, Error> {
         if next == self.document {
             return Ok(None);
         }
@@ -440,6 +571,12 @@ fn expand_composition(values: &[Value], selected: &mut BTreeSet<usize>) {
     }
 }
 
+fn append(document: &mut Document, shape: Element) -> Result<(), Error> {
+    let mut next = elements(document)?.to_vec();
+    next.push(Value::Object(shape.into_object()));
+    document.set_root("elements", Value::Array(next))
+}
+
 fn elements(document: &Document) -> Result<&[Value], Error> {
     document
         .as_object()
@@ -485,19 +622,28 @@ fn edit(
         let before = shape.clone();
         change(shape)?;
         if *shape != before {
-            let version = before
-                .as_object()
-                .get("version")
-                .map_or(Some(0), Value::as_u64)
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| invalid("Invalid element revision"))?;
-            shape.set_raw("version", json!(version));
-            shape.set_raw("versionNonce", json!(uuid::Uuid::new_v4().as_u128() as u32));
-            shape.set_raw("updated", json!(timestamp()));
+            advance_version(shape)?;
         }
         Ok(())
     })
 }
+
+fn advance_version(shape: &mut Element) -> Result<(), Error> {
+    let version = shape
+        .as_object()
+        .get("version")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| v.checked_add(1))
+        .ok_or_else(|| invalid("Invalid element revision"))?;
+    shape.set_raw("version", json!(version));
+    stamp(shape);
+    Ok(())
+}
+fn stamp(shape: &mut Element) {
+    shape.set_raw("versionNonce", json!(uuid::Uuid::new_v4().as_u128() as u32));
+    shape.set_raw("updated", json!(timestamp()));
+}
+
 fn timestamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -3,19 +3,156 @@
 //! Merman owns grammar, semantic models and original-source spans. The editor
 //! changes authored byte ranges or appends ordinary Mermaid statements, then
 //! reparses and verifies the complete semantic delta before publishing text.
-//! Other Mermaid families and unproved compound removals remain source-only.
+//! Other Mermaid tools can use the same bounded capture for source spans.
+mod bypass;
+mod connections;
+mod formatting;
+pub use formatting::Connector;
 use merman_core::{
     EditorRenamePolicy, EditorSemanticCompleteness, EditorSemanticFacts, EditorSemanticRole,
     ParsedEditorFacts, SemanticParseOutcome, SemanticParser, SemanticSnapshotCapture,
+    preprocess::SourceConfigEvidence,
 };
 use merman_model::{
-    families::flowchart::FlowchartModel, operation::OperationControl,
-    semantic::SemanticDiagramModel,
+    families::flowchart::FlowchartModel,
+    operation::OperationControl,
+    semantic::{SemanticDiagramModel, SemanticMetadata},
 };
 use serde_json::Value;
 use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
 const MAX_SOURCE: usize = 256 * 1024;
+
+/// The declaration on the first content line. Its range includes indentation
+/// and the line ending, so a structural edit can preserve the original text.
+pub struct Header<'a> {
+    pub family: &'a str,
+    pub arguments: &'a str,
+    pub line: Range<usize>,
+}
+
+/// Skip document metadata, comments and multi-line Mermaid directives without
+/// interpreting their contents. Callers on the UI thread bound the line scan.
+pub fn header(source: &str, max_lines: usize) -> Option<Header<'_>> {
+    let mut front = false;
+    let mut directive = false;
+    let mut offset = 0;
+    for raw in source.split_inclusive('\n').take(max_lines) {
+        let start = offset;
+        offset += raw.len();
+        let mut text = raw.trim().trim_start_matches('\u{feff}').trim_start();
+        if !directive && text == "---" {
+            front = !front;
+            continue;
+        }
+        if front {
+            continue;
+        }
+        while directive || text.starts_with("%%{") {
+            let Some((_, rest)) = text.split_once("}%%") else {
+                directive = true;
+                break;
+            };
+            text = rest.trim_start();
+            directive = false;
+        }
+        if directive || text.is_empty() || text.starts_with("%%") {
+            continue;
+        }
+        let family = text.split(|c: char| c.is_whitespace() || c == ';').next()?;
+        return Some(Header {
+            family,
+            arguments: text[family.len()..].trim(),
+            line: start..offset,
+        });
+    }
+    None
+}
+
+/// Distinguish a data document from prose in an ambiguous .mmd file.
+/// Only inspect its first content line on the file identification path.
+pub(super) fn yaml_signature(body: &str) -> bool {
+    let Some(first) = body
+        .lines()
+        .map(str::trim)
+        .find(|s| !s.is_empty() && !s.starts_with('#'))
+    else {
+        return false;
+    };
+    first.starts_with("- ")
+        || first.starts_with(['{', '['])
+        || first.split_once(':').is_some_and(|(k, v)| {
+            !k.is_empty() && (v.is_empty() || v.starts_with(char::is_whitespace))
+        })
+}
+
+/// Validate a Mermaid JSON/YAML document and return one JSON value. The
+/// renderer receives data only, never YAML source or markup directives.
+/// Work on the parser/preview worker, outside the UI thread.
+pub fn data_json(source: &str) -> Result<String, String> {
+    if source.len() > MAX_SOURCE {
+        return Err("Mermaid data exceeds the source limit".into());
+    }
+    let header = header(source, usize::MAX).ok_or("Expected a Mermaid data header")?;
+    if !header.arguments.is_empty() {
+        return Err("Put the data on the line after the JSON or YAML header".into());
+    }
+    let body = source[header.line.end..].trim();
+    let json = match header.family {
+        "json" | "json-beta" => {
+            serde_json::from_str::<Value>(body).map_err(|e| format!("Mermaid JSON: {e}"))?;
+            // Keep record order and number spelling. A JSON string cannot
+            // contain a literal newline, so whitespace here is structural.
+            body.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+        }
+        "yaml" | "yaml-beta" => {
+            let limits = oneyaml::Limits::untrusted()
+                .max_depth(48)
+                .max_typed_depth(48)
+                .max_documents(1)
+                .max_document_size(MAX_SOURCE)
+                .max_scalar_len(32 * 1024)
+                .alias_budget(1024)
+                .alias_byte_budget(MAX_SOURCE);
+            let settings = oneyaml::Settings::new().limits(limits);
+            let value: oneyaml::Value = oneyaml::from_str_with(body, &settings)
+                .map_err(|e| format!("Mermaid YAML: {e}"))?;
+            serde_json::to_string(&value).map_err(|e| format!("Mermaid YAML: {e}"))?
+        }
+        _ => return Err("Expected a Mermaid JSON or YAML diagram".into()),
+    };
+    if !json.starts_with(['[', '{']) || json.len() > MAX_SOURCE {
+        return Err("A Mermaid data diagram needs a bounded record or array".into());
+    }
+    Ok(json)
+}
+
+/// A document-level title can be absent from individual family models.
+/// Read only the front matter on the indexing worker. A failed or ambiguous
+/// lookup must not allow inserting a second title into the diagram body.
+pub fn frontmatter_title(source: &str) -> Result<Option<String>, String> {
+    use merman_core::preprocess::{
+        parse_frontmatter_yaml_fields_bounded_controlled, split_frontmatter_block,
+    };
+    let input = source.trim_start_matches('\u{feff}');
+    let Some(block) = split_frontmatter_block(input) else {
+        return Ok(None);
+    };
+    let control = OperationControl::new().with_deadline(Duration::from_secs(1));
+    let mut fields = parse_frontmatter_yaml_fields_bounded_controlled(
+        &block.dedented_body,
+        MAX_SOURCE,
+        48,
+        4 * MAX_SOURCE,
+        &control,
+    )
+    .map_err(|e| e.to_string())??;
+    match fields.remove("title") {
+        Some(Value::String(title)) => Ok(Some(title)),
+        Some(_) => Err("Edit this front matter title in Source.".into()),
+        None => Ok(None),
+    }
+}
 
 /// One source-authored flowchart node, excluding synthetic subgraph anchors.
 #[derive(Clone, Debug)]
@@ -48,6 +185,10 @@ pub enum Shape {
     Box,
     Rounded,
     Decision,
+    Circle,
+    Stadium,
+    Database,
+    Subroutine,
 }
 impl Shape {
     pub fn name(self) -> &'static str {
@@ -55,6 +196,10 @@ impl Shape {
             Self::Box => "Box",
             Self::Rounded => "Rounded",
             Self::Decision => "Decision",
+            Self::Circle => "Circle",
+            Self::Stadium => "Stadium",
+            Self::Database => "Database",
+            Self::Subroutine => "Subroutine",
         }
     }
     fn delimiters(self) -> (&'static str, &'static str) {
@@ -62,6 +207,10 @@ impl Shape {
             Self::Box => ("[", "]"),
             Self::Rounded => ("(", ")"),
             Self::Decision => ("{", "}"),
+            Self::Circle => ("((", "))"),
+            Self::Stadium => ("([", "])"),
+            Self::Database => ("[(", ")]"),
+            Self::Subroutine => ("[[", "]]"),
         }
     }
 }
@@ -69,6 +218,19 @@ impl Shape {
 /// A single graphical gesture; it never owns file writes or editor undo.
 #[derive(Clone, Debug)]
 pub enum Change {
+    Direction(String),
+    Shape {
+        id: String,
+        shape: Shape,
+    },
+    Fill {
+        id: String,
+        value: String,
+    },
+    Connector {
+        id: String,
+        style: Connector,
+    },
     NodeLabel {
         id: String,
         label: String,
@@ -87,6 +249,25 @@ pub enum Change {
         to: String,
         label: String,
     },
+    /// Insert a node on a single authored arrow, retaining its incoming label.
+    Insert {
+        edge: String,
+        id: String,
+        label: String,
+        shape: Shape,
+    },
+    /// Replace only the two independent endpoint references of one link.
+    Reconnect {
+        edge: String,
+        from: String,
+        to: String,
+    },
+    /// Remove a single intermediate step, leaving one link between its neighbors.
+    Bypass {
+        id: String,
+        from: String,
+        to: String,
+    },
     Delete(Target),
 }
 
@@ -101,6 +282,16 @@ struct Occurrence {
     id: String,
     span: Range<usize>,
     label: Option<Label>,
+}
+
+impl Occurrence {
+    fn declaration(&self) -> Range<usize> {
+        self.span.start
+            ..self
+                .label
+                .as_ref()
+                .map_or(self.span.end, |label| label.span.end)
+    }
 }
 
 /// One immutable source generation and its authoritative native parser facts.
@@ -177,42 +368,93 @@ impl Editable {
             Target::Edge(id) => self.edge_index(id).ok().is_some_and(|index| {
                 let edge = &self.flow.edges[index];
                 edge.label_type.as_deref() != Some("markdown")
-                    && edge.label.as_deref().is_some_and(|label| {
-                        self.labels.iter().filter(|(text, _)| text == label).count() == 1
-                            && self
-                                .flow
-                                .edges
-                                .iter()
-                                .filter(|item| item.label.as_deref() == Some(label))
-                                .count()
-                                == 1
-                    })
+                    && edge.label.as_deref().map_or_else(
+                        || self.operator(id).is_some(),
+                        |label| {
+                            self.labels.iter().filter(|(text, _)| text == label).count() == 1
+                                && self
+                                    .flow
+                                    .edges
+                                    .iter()
+                                    .filter(|item| item.label.as_deref() == Some(label))
+                                    .count()
+                                    == 1
+                        },
+                    )
             }),
         }
     }
 
     /// Checks a removal on a worker, including reparse and complete semantic equality.
     pub fn can_delete(&self, target: &Target) -> bool {
-        self.apply(&self.source, Change::Delete(target.clone()))
+        self.revised(&self.source, Change::Delete(target.clone()))
             .is_ok()
     }
 
     /// Applies a gesture only to the exact captured source, preserving every other byte.
     pub fn apply(&self, current: &str, change: Change) -> Result<String, String> {
+        Ok(self.revised(current, change)?.source.to_string())
+    }
+
+    /// Share the exact text associated with this immutable index.
+    pub fn source(&self) -> Arc<str> {
+        self.source.clone()
+    }
+
+    /// Keep the checked parser facts for the next gesture or the next part
+    /// of an atomic edit. No second parse of the same revision is needed.
+    pub fn revised(&self, current: &str, change: Change) -> Result<Self, String> {
         if current != self.source.as_ref() {
             return Err("Mermaid source changed; the graphical edit was not applied".into());
         }
-        let next = self.patch(&change)?;
-        let (after, _) = parse(&next)?;
-        self.verify(&after, &change)?;
+        let next = Self::parse(&self.patch(&change)?)?;
+        self.verify(&next.flow, &change)?;
         Ok(next)
+    }
+
+    /// The root layout, independent of any nested subgraph directions.
+    pub fn direction(&self) -> Option<&str> {
+        self.flow.direction.as_deref()
+    }
+
+    fn redirect(&self, direction: &str) -> Result<String, String> {
+        if !matches!(direction, "LR" | "RL" | "TB" | "BT") {
+            return Err("Invalid flowchart direction".into());
+        }
+        let header =
+            regex::Regex::new(r"(?m)^[\t ]*(?:flowchart|graph)[\t ]+(LR|RL|TD|TB|BT)\b").unwrap();
+        let mut headers = header.captures_iter(&self.source);
+        let span = headers
+            .next()
+            .and_then(|c| c.get(1))
+            .ok_or("Set an explicit flowchart direction in Source first.")?;
+        if headers.next().is_some() {
+            return Err("Ambiguous flowchart header. Use Source.".into());
+        }
+        let mut edited = self.source.to_string();
+        edited.replace_range(span.range(), direction);
+        Ok(edited)
     }
 
     fn patch(&self, change: &Change) -> Result<String, String> {
         match change {
+            Change::Direction(value) => self.redirect(value),
+            Change::Shape { id, shape } => self.reshape(id, *shape),
+            Change::Fill { id, value } => self.paint_node(id, value),
+            Change::Connector { id, style } => self.edit_operator(id, *style),
             Change::NodeLabel { id, label } => self.node_label(id, label),
             Change::EdgeLabel { id, label } => self.edge_label(id, label),
-            Change::AddNode { id, label, shape } => self.add_node(id, label, *shape),
+            Change::AddNode { id, label, shape } => {
+                Ok(self.append(&format!("{};", self.node_declaration(id, label, *shape)?)))
+            }
+            Change::Insert {
+                edge,
+                id,
+                label,
+                shape,
+            } => self.insert_step(edge, id, label, *shape),
+            Change::Reconnect { edge, from, to } => self.reconnect(edge, from, to),
+            Change::Bypass { id, from, to } => self.bypass(id, from, to),
             Change::Connect { from, to, label } => self.connect(from, to, label),
             Change::Delete(target) => {
                 let range = self.deletion_range(target)?;
@@ -242,9 +484,9 @@ impl Editable {
 
     fn edge_label(&self, id: &str, label: &str) -> Result<String, String> {
         let edge = &self.flow.edges[self.edge_index(id)?];
-        let old = edge.label.as_deref().ok_or(
-            "This edge has no source label; edit it in Source or add a labeled connection",
-        )?;
+        let Some(old) = edge.label.as_deref() else {
+            return self.add_edge_label(id, label);
+        };
         let matches: Vec<_> = self.labels.iter().filter(|(text, _)| text == old).collect();
         if matches.len() != 1
             || self
@@ -260,7 +502,7 @@ impl Editable {
         replace_label(&self.source, &matches[0].1, &quote(label)?)
     }
 
-    fn add_node(&self, id: &str, label: &str, shape: Shape) -> Result<String, String> {
+    fn node_declaration(&self, id: &str, label: &str, shape: Shape) -> Result<String, String> {
         identifier(id)?;
         if self.flow.nodes.iter().any(|node| node.id == id)
             || self.flow.subgraphs.iter().any(|group| group.id == id)
@@ -268,7 +510,7 @@ impl Editable {
             return Err("A Mermaid node or subgraph already uses that ID".into());
         }
         let (open, close) = shape.delimiters();
-        Ok(self.append(&format!("{id}{open}{}{close};", quote(label)?)))
+        Ok(format!("{id}{open}{}{close}", quote(label)?))
     }
 
     fn connect(&self, from: &str, to: &str, label: &str) -> Result<String, String> {
@@ -343,13 +585,8 @@ impl Editable {
                     .iter()
                     .find(|item| item.id == *id)
                     .ok_or("Node has no editable source occurrence")?;
-                self.standalone_range(
-                    occurrence.span.start,
-                    occurrence
-                        .label
-                        .as_ref()
-                        .map_or(occurrence.span.end, |label| label.span.end),
-                )
+                let declaration = occurrence.declaration();
+                self.standalone_range(declaration.start, declaration.end)
             }
             Target::Edge(id) => self.edge_deletion_range(id),
         }
@@ -419,24 +656,43 @@ impl Editable {
         let mut before = meaning(&self.flow)?;
         let mut next = meaning(after)?;
         match change {
+            Change::Shape { id, shape } => {
+                self.verify_shape(after, id, *shape, &mut before, &next)?
+            }
+            Change::Fill { id, value } => self.verify_fill(after, id, value, &mut before, &next)?,
+            Change::Connector { id, style } => {
+                self.verify_connector(after, id, *style, &mut before)?
+            }
+            Change::Direction(value) => {
+                if after.direction.as_deref() != Some(value.as_str()) {
+                    return Err("The layout is overridden by another declaration.".into());
+                }
+                before["direction"] = Value::String(value.clone());
+            }
             Change::NodeLabel { .. } | Change::EdgeLabel { .. } => {
                 self.verify_label(after, change, &mut before, &mut next)?
             }
-            Change::AddNode { .. } | Change::Connect { .. } => {
-                self.verify_addition(after, change, &mut next)?
+            Change::AddNode { .. } | Change::Connect { .. } | Change::Delete(_) => {
+                self.verify_membership(after, change, &mut before, &mut next)?
             }
-            Change::Delete(Target::Node(id)) => {
-                before["nodes"]
-                    .as_array_mut()
-                    .ok_or("Missing node model")?
-                    .remove(self.node_index(id)?);
+            Change::Insert {
+                edge,
+                id,
+                label,
+                shape,
+            } => self.verify_insertion(
+                edge,
+                id,
+                &self.node_declaration(id, label, *shape)?,
+                &mut before,
+                &mut next,
+            )?,
+            Change::Reconnect { edge, from, to } => {
+                let i = self.edge_index(edge)?;
+                before["edges"][i]["from"] = from.clone().into();
+                before["edges"][i]["to"] = to.clone().into();
             }
-            Change::Delete(Target::Edge(id)) => {
-                before["edges"]
-                    .as_array_mut()
-                    .ok_or("Missing edge model")?
-                    .remove(self.edge_index(id)?);
-            }
+            Change::Bypass { id, from, to } => self.verify_bypass(id, from, to, &mut before)?,
         }
         if before != next {
             return Err("This gesture would change other labels, styles, groups or relationships; edit it in Source".into());
@@ -482,10 +738,13 @@ impl Editable {
         Ok(())
     }
 
-    fn verify_addition(
+    /// For a single added or removed item, compare the two diagrams with
+    /// that item excluded from the side on which it exists.
+    fn verify_membership(
         &self,
         after: &FlowchartModel,
         change: &Change,
+        before: &mut Value,
         next: &mut Value,
     ) -> Result<(), String> {
         match change {
@@ -517,13 +776,45 @@ impl Editable {
                     .ok_or("Missing edge model")?
                     .pop();
             }
-            _ => return Err("Expected a Mermaid addition gesture".into()),
+            Change::Delete(target) => {
+                let (collection, index) = match target {
+                    Target::Node(id) => ("nodes", self.node_index(id)?),
+                    Target::Edge(id) => ("edges", self.edge_index(id)?),
+                };
+                before[collection]
+                    .as_array_mut()
+                    .ok_or("Missing diagram model")?
+                    .remove(index);
+            }
+            _ => return Err("Expected a Mermaid addition or deletion".into()),
         }
         Ok(())
     }
 }
 
-fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> {
+/// Read the canonical meaning and complete editor spans from one source revision.
+/// Call on a background worker. Layout and SVG rendering remain separate.
+pub fn capture(
+    source: &str,
+    family: &str,
+) -> Result<(SemanticDiagramModel, EditorSemanticFacts), String> {
+    capture_with_config(source, family).map(|(model, facts, ..)| (model, facts))
+}
+
+/// Parsed meaning, source correspondence, active settings and their provenance.
+/// Use the same snapshot for layout options and edits to source-owned keys.
+pub fn capture_with_config(
+    source: &str,
+    family: &str,
+) -> Result<
+    (
+        SemanticDiagramModel,
+        EditorSemanticFacts,
+        SemanticMetadata,
+        SourceConfigEvidence,
+    ),
+    String,
+> {
     if source.len() > MAX_SOURCE || source.contains('\0') {
         return Err("Mermaid editing source exceeds 256 KiB or contains NUL".into());
     }
@@ -534,23 +825,40 @@ fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> 
     let SemanticSnapshotCapture::Snapshot(snapshot) = capture else {
         return Err("Mermaid source could not be parsed for editing".into());
     };
-    let (metadata, outcome, facts) = snapshot.into_parts();
-    if !matches!(metadata.diagram_type.as_str(), "flowchart-v2" | "flowchart") {
-        return Err(
-            "Graphical editing currently supports Mermaid flowcharts; edit this family in Source"
-                .into(),
-        );
+    let (metadata, outcome, facts, config) = snapshot.into_parts_with_source_config();
+    let kind = metadata.diagram_type.as_str();
+    if family == "flowchart" {
+        if !matches!(kind, "flowchart" | "flowchart-v2") {
+            return Err(
+                "This editor needs Mermaid flowcharts. Choose the matching diagram tool or Source."
+                    .into(),
+            );
+        }
+    } else if kind != family {
+        return Err(format!("Expected a Mermaid {family} diagram."));
     }
-    let flow = match outcome {
-        SemanticParseOutcome::Parsed(SemanticDiagramModel::Flowchart(flow)) => flow,
+    let model = match outcome {
+        SemanticParseOutcome::Parsed(model) => model,
         SemanticParseOutcome::Failed(error) => return Err(error.to_string()),
-        _ => return Err("Mermaid flowchart could not be parsed for editing".into()),
+        _ => return Err("Mermaid source could not be parsed for editing".into()),
     };
     let ParsedEditorFacts::Available(facts) = facts else {
-        return Err("Flowchart source correspondence is unavailable".into());
+        return Err("Mermaid source correspondence is unavailable".into());
     };
-    if facts.completeness != EditorSemanticCompleteness::Complete
-        || flow.nodes.len() > 512
+    if facts.completeness != EditorSemanticCompleteness::Complete || facts.symbols.len() > 16384 {
+        return Err(
+            "Mermaid source correspondence is incomplete or exceeds the editing budget.".into(),
+        );
+    }
+    Ok((model, facts, metadata, config))
+}
+
+fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> {
+    let (model, facts) = capture(source, "flowchart")?;
+    let SemanticDiagramModel::Flowchart(flow) = model else {
+        return Err("Expected a Mermaid flowchart.".into());
+    };
+    if flow.nodes.len() > 512
         || flow.edges.len() > 1024
         || flow.nodes.iter().any(|node| {
             node.id.len() > 256 || node.label.as_ref().is_some_and(|label| label.len() > 4096)
@@ -558,7 +866,6 @@ fn parse(source: &str) -> Result<(FlowchartModel, EditorSemanticFacts), String> 
         || flow.edges.iter().any(|edge| {
             edge.id.len() > 512 || edge.label.as_ref().is_some_and(|label| label.len() > 4096)
         })
-        || facts.symbols.len() > 16384
     {
         return Err("Flowchart is incomplete or exceeds the graphical editing budget".into());
     }
@@ -718,6 +1025,19 @@ pub fn selection_id(kind: &str, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_only_changes_root_direction() {
+        let src = "%% keep\r\nflowchart LR\r\nA[Start] --> B[End]\r\n";
+        let model = Editable::parse(src).unwrap();
+        for dir in ["TB", "RL", "BT"] {
+            assert_eq!(
+                model.apply(src, Change::Direction(dir.into())).unwrap(),
+                src.replace("LR", dir)
+            );
+        }
+        assert!(model.apply(src, Change::Direction("RL; C".into())).is_err());
+    }
 
     #[test]
     fn parser_spans_preserve_bom_crlf_comments_styles_ids_and_other_shapes() {

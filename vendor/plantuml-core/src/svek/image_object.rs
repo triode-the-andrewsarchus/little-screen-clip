@@ -124,9 +124,14 @@ impl EntityImageObject {
             _ => empty_block(),
         };
 
-        let fields = entity.get().bodier.fields_to_display();
+        let mut fields = entity.get().bodier.fields_to_display();
         let body: Option<Rc<dyn TextBlock>> = if !show_fields {
             None
+        } else if entity.leaf_type() == Some(crate::abel::LeafType::Map) {
+            let data = entity.get();
+            let rows = data.bodier.map_entries();
+            fields = rows.iter().map(|(name, _)| Member::field_with(name, false)).collect();
+            Some(crate::klimt::creole::table::map(rows, &style, skin))
         } else if fields.is_empty() {
             Some(Rc::new(LineBefore {
                 block: Rc::new(EmptyBlock {

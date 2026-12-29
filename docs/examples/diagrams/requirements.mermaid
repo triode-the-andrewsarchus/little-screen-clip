@@ -1,0 +1,26 @@
+requirementDiagram
+    direction LR
+    functionalRequirement "Overload trip" {
+        id: PWR-01
+        text: "Cut power above 12 A"
+        risk: high
+        verifyMethod: test
+    }
+    performanceRequirement "Reset delay" {
+        id: PWR-02
+        text: "Wait 30 s before reset"
+        risk: medium
+        verifyMethod: analysis
+    }
+    element "Breaker" {
+        type: Hardware
+        docRef: "Design 4.2"
+    }
+    element "Load bench" {
+        type: Test rig
+        docRef: "Test TP-17"
+    }
+
+    "Breaker" - satisfies -> "Overload trip"
+    "Breaker" - satisfies -> "Reset delay"
+    "Load bench" - verifies -> "Overload trip"

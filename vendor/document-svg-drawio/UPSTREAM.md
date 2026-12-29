@@ -21,3 +21,22 @@ The import commit precedes local adaptations so those remain reviewable.
 - Public bounded SVG report retains page metadata and compatibility warnings.
 - Public page IR and SVG writer remain available for future native editing.
 - Parsing budgets and a cumulative SVG output budget constrain preview work.
+- A data-only page codec reuses the renderer’s bounded decoder. It also
+  re-encodes edited pages with URI escaping, raw DEFLATE and Base64.
+- The local editor and renderer share orthogonal routing. A single
+  waypoint outside the run between facing ports creates a detour that
+  avoids retracing the same segment.
+- Project an aligned bend onto the terminal sides for unpinned orthogonal
+  links. Parallel routes keep the coordinates of their individual bends.
+- The editor reads HTML cell labels through the renderer’s text runs.
+- The canvas and SVG share electrical symbol geometry, rotated terminals
+  and free edge endpoints. Stencil identifiers and connection conventions
+  follow the draw.io v24.7.17 electrical library.
+- Resolve object and ancestor properties for display while preserving the
+  original label template. Keep UML lifeline heads and activation bars
+  aligned with their message endpoints.
+- Read the bundled CC BY 4.0 geometry and public-domain country outlines
+  through the same stencil interpreter as inline artwork. See
+  [third-party notices](THIRD_PARTY_NOTICES.md) for sources and modifications.
+- Share elbow routing and preserve relative labels on the authored route.
+  Keep the connector stroke clear around its label.

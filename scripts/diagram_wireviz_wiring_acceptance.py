@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 import yaml
 
 from constellation_pitch_acceptance import control as isolated_control
-from diagram_wireviz_acceptance import has_rendered_headers
+from diagram_wireviz_acceptance import CANVAS, INSPECTOR, conductor_band, has_rendered_headers
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, private,
     run_application_acceptance, wait_for,
@@ -41,8 +41,6 @@ TAIL = b"# Preserve this opaque tail byte for byte, including the alias and bloc
 PREFIX, SUFFIX = SOURCE.split(TAIL, 1)
 SUFFIX = TAIL + SUFFIX
 ORIGINAL = yaml.safe_load(SOURCE)
-CANVAS = (100, 280, 915, 690)
-INSPECTOR = (920, 280, 1180, 690)
 LABELS = ["PROBE"]
 
 
@@ -179,10 +177,20 @@ def save_checked(session, path, expected, expected_links, shot, prefix=PREFIX):
     return data
 
 
-def canvas(session, shot):
+def canvas(session, shot, *, probe_connected=None):
     def ready():
         text = session.observe(shot, ["Harness explorer", *LABELS], timeout_seconds=45)
-        return has_rendered_headers(session.output / f"{shot}.png") and "updatingharness" not in "".join(text.lower().split())
+        if not has_rendered_headers(session.output / f"{shot}.png") or "updatingharness" in "".join(text.lower().split()):
+            return False
+        # OCR can miss the updating badge. In this fixture a connected
+        # PROBE moves underneath the loom, shifting the red band upwards.
+        # Wait for that geometry before using any coordinates from the shot.
+        if probe_connected is not None:
+            red = (255, 0, 0)
+            original_y = conductor_band(session, "02-canvas", red)[1]
+            current_y = conductor_band(session, shot, red)[1]
+            return current_y < original_y - 40 if probe_connected else current_y == original_y
+        return True
     wait_for(ready, "fresh native harness tables and terminal labels", timeout_seconds=60)
 
 
@@ -200,28 +208,6 @@ def locate_terminal(session, shot, label):
              session.word(name, label, tree=True, minimum_y=280))
     assert CANVAS[0] <= point[0] <= CANVAS[2] and CANVAS[1] <= point[1] <= CANVAS[3]
     return point[0] + 4, point[1]
-
-
-def conductor_band(session, shot, color):
-    """Target the real authored conductor swatch, avoiding tiny-label OCR."""
-    with Image.open(session.output / f"{shot}.png").convert("RGB") as image:
-        pixels = image.load()
-        pending = {(x, y) for y in range(CANVAS[1], CANVAS[3]) for x in range(CANVAS[0], CANVAS[2])
-                   if all(abs(first - second) <= 2 for first, second in zip(pixels[x, y], color))}
-    largest = []
-    while pending:
-        frontier, component = [pending.pop()], []
-        while frontier:
-            x, y = frontier.pop()
-            component.append((x, y))
-            for neighbor in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                if neighbor in pending:
-                    pending.remove(neighbor)
-                    frontier.append(neighbor)
-        if len(component) > len(largest):
-            largest = component
-    assert len(largest) > 80, f"authored conductor band {color} must occupy real native artwork"
-    return tuple(round(sum(point[axis] for point in largest) / len(largest)) for axis in (0, 1))
 
 
 def drag(session, start, end):
@@ -255,7 +241,7 @@ def undo_exact(session, path, data, shot):
     focus_canvas(session)
     session.key("z", "ctrl")
     save_exact(session, path, data, "shared Undo and guarded Save restore every original source byte")
-    canvas(session, shot)
+    canvas(session, shot, probe_connected=data != SOURCE)
     assert path.read_bytes() == data
 
 
@@ -298,7 +284,7 @@ def connect_and_disconnect(session, path):
             assert changed >= 3, "native connection line must be painted between terminals while held"
     connected_links = ORIGINAL_LINKS + Counter({CONNECT_EDGE: 1})
     connected = save_checked(session, path, CONNECTED_VALUE, connected_links, "05-connected")
-    canvas(session, "06-connected-canvas")
+    canvas(session, "06-connected-canvas", probe_connected=True)
     # Undo while a different valid drag is physically held. Source/model changes
     # must cancel the captured endpoint revision before its release can submit.
     with held_drag(session, locate_terminal(session, "06-connected-canvas", "PROBE"),
@@ -306,13 +292,13 @@ def connect_and_disconnect(session, path):
         session.key("z", "ctrl")
         save_exact(session, path, SOURCE, "Undo changes the exact source while the pointer remains held")
     save_exact(session, path, SOURCE, "stale connection drag cannot publish after Undo")
-    canvas(session, "07-stale-cancelled")
+    canvas(session, "07-stale-cancelled", probe_connected=False)
     assert path.read_bytes() == SOURCE
     drag(session, locate_terminal(session, "07-stale-cancelled", "PROBE"),
          locate_terminal(session, "07-stale-cancelled", "RED"))
     repeated = save_checked(session, path, CONNECTED_VALUE, connected_links, "08-connected-again")
     assert repeated == connected, "repeated typed connection has deterministic exact source bytes"
-    canvas(session, "09-disconnect-target")
+    canvas(session, "09-disconnect-target", probe_connected=True)
     session.click(*locate_terminal(session, "09-disconnect-target", "PROBE"))
     disconnect(session, "10-probe-inspector")
     save_checked(session, path, disconnected_probe_value(), ORIGINAL_LINKS, "11-probe-disconnected")
@@ -344,6 +330,28 @@ def exercise(session, root):
     connect_and_disconnect(session, path)
     parallel_disconnect(session, path)
     assert path.read_bytes() == SOURCE, "the final file must exactly match the authored fixture"
+    maker_layout(session, path)
+
+
+def maker_layout(session, path):
+    """A workshop-only edit must round-trip the complete authored circuit."""
+    x, y = session.word("18-original-restored", "Maker")
+    session.click(x + 4, y)
+    session.observe("19-maker", [], expected_any=["WireViz preview", "Materials", "Checks"])
+    # Horizontal actions share the studio's zoom control. Address the actual
+    # button in both themes so its location can follow the toolbar.
+    x, y = session.word("19-maker", "Align")
+    session.click(x + 4, y)
+    session.key("s", "ctrl")
+    wait_for(lambda: path.read_bytes().startswith(b"# clip-harness-v1 "), "save graphical positions")
+    header, body = path.read_bytes().split(b"\n", 1)
+    project = json.loads(header.removeprefix(b"# clip-harness-v1 "))
+    assert body == SOURCE and set(project["items"]) == ORIGINAL_USED
+    for item in project["items"].values():
+        assert len(item["position"]) == 2 and all(n % 16 == 0 for n in item["position"])
+    session.observe("20-layout-saved", [], expected_any=["WireViz preview", "Materials", "Checks"])
+    session.key("z", "ctrl")
+    save_exact(session, path, SOURCE, "Undo restores the full source, including opaque data")
 
 
 def self_test():

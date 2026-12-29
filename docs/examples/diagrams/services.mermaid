@@ -1,0 +1,11 @@
+architecture-beta
+    title Order processing
+    group cluster(cloud)[Private cloud]
+    service web(internet)[Shop]
+    service api(server)[Order API] in cluster
+    service db(database)[Orders] in cluster
+    service files(disk)[Receipts] in cluster
+
+    web:R -[HTTPS]-> L:api
+    api:T --> L:files
+    api:R <-[SQL]-> L:db

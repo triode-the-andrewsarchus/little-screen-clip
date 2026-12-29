@@ -32915,6 +32915,13 @@
       };
     }
     function sort$1(values, index) {
+      // Little Screen Clip: the bounded interpreter can sort finite numeric
+      // keys in one call. Keep Vega's order, permutation and fallback intact.
+      const order = typeof __clipNumericOrder === 'function' && __clipNumericOrder(values);
+      if (order) {
+        index.set(order);
+        return permute(values, index);
+      }
       values.sort.call(index, (a, b) => {
         const x = values[a],
           y = values[b];

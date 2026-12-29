@@ -1,0 +1,22 @@
+---
+title: Checkout
+---
+classDiagram
+    direction LR
+    class Customer {
+        +String name
+        -int age
+        +placeOrder(order: Order) Receipt
+        #addLine(int qty, Product product) bool$
+    }
+    class Order {
+        +int total
+    }
+    class Receipt
+    class Product {
+        <<interface>>
+        +serial() String*
+    }
+    Customer "1" --> "0..*" Order : places
+    Order o-- Product : contains
+    Order <.. Receipt

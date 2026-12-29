@@ -1,0 +1,190 @@
+<shapes name="mxgraph.gmdl">
+<shape aspect="variable" h="24" name="back" strokewidth="inherit" w="16">
+    <connections/>
+    <foreground>
+        <path>
+            <move x="0" y="12"/>
+            <line x="16" y="0"/>
+            <line x="16" y="24"/>
+            <close/>
+        </path>
+        <fillstroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="60" name="backspace" strokewidth="inherit" w="100">
+    <connections/>
+    <foreground>
+        <path>
+            <move x="0" y="30"/>
+            <line x="25" y="0"/>
+            <line x="95" y="0"/>
+            <arc large-arc-flag="0" rx="5" ry="5" sweep-flag="1" x="100" x-axis-rotation="0" y="5"/>
+            <line x="100" y="55"/>
+            <arc large-arc-flag="0" rx="5" ry="5" sweep-flag="1" x="95" x-axis-rotation="0" y="60"/>
+            <line x="25" y="60"/>
+            <close/>
+            <move x="41.5" y="40.5"/>
+            <line x="44.4" y="43.4"/>
+            <line x="55" y="32.8"/>
+            <line x="65.7" y="43.4"/>
+            <line x="68.6" y="40.5"/>
+            <line x="57.8" y="30"/>
+            <line x="68.6" y="19.5"/>
+            <line x="65.7" y="16.6"/>
+            <line x="55" y="27.2"/>
+            <line x="44.4" y="16.6"/>
+            <line x="41.5" y="19.5"/>
+            <line x="52.2" y="30"/>
+            <close/>
+        </path>
+        <fillstroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="75" name="check" strokewidth="inherit" w="100">
+    <connections/>
+    <foreground>
+        <fillcolor color="none"/>
+        <path>
+            <move x="0" y="50"/>
+            <line x="30" y="75"/>
+            <line x="100" y="0"/>
+        </path>
+        <stroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="24" name="left" strokewidth="inherit" w="24">
+    <connections/>
+    <foreground>
+        <path>
+            <move x="24" y="12"/>
+            <line x="0" y="12"/>
+        </path>
+        <fillstroke/>
+        <fillcolor color="none"/>
+        <path>
+            <move x="12" y="24"/>
+            <line x="0" y="12"/>
+            <line x="12" y="0"/>
+        </path>
+        <stroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="78" name="menu" strokewidth="inherit" w="100">
+    <connections/>
+    <foreground>
+        <rect h="24" w="24" x="0" y="0"/>
+        <fillstroke/>
+        <rect h="24" w="24" x="0" y="27"/>
+        <fillstroke/>
+        <rect h="24" w="24" x="0" y="54"/>
+        <fillstroke/>
+        <rect h="24" w="73" x="27" y="0"/>
+        <fillstroke/>
+        <rect h="24" w="73" x="27" y="27"/>
+        <fillstroke/>
+        <rect h="24" w="73" x="27" y="54"/>
+        <fillstroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="24" name="search" strokewidth="inherit" w="24">
+    <connections/>
+    <foreground>
+        <save/>
+        <fillcolor color="none"/>
+        <ellipse h="16" w="16" x="0" y="0"/>
+        <stroke/>
+        <restore/>
+        <rect/>
+        <stroke/>
+        <path>
+            <move x="13.5" y="13.5"/>
+            <line x="24" y="24"/>
+        </path>
+        <fillstroke/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="12.08" name="top bar" strokewidth="inherit" w="37">
+    <connections/>
+    <foreground>
+        <save/>
+        <save/>
+        <save/>
+        <strokecolor color="none"/>
+        <fillcolor color="#ffffff"/>
+        <alpha alpha="0.5"/>
+        <path>
+            <move x="30" y="12.08"/>
+            <line x="30" y="1.08"/>
+            <line x="32" y="1.08"/>
+            <line x="32" y="0.08"/>
+            <line x="35" y="0.08"/>
+            <line x="35" y="1.08"/>
+            <line x="37" y="1.08"/>
+            <line x="37" y="12.08"/>
+            <close/>
+        </path>
+        <fill/>
+        <restore/>
+        <rect/>
+        <stroke/>
+        <strokecolor color="none"/>
+        <fillcolor color="#ffffff"/>
+        <rect h="8" w="7" x="30" y="4.08"/>
+        <fill/>
+        <alpha alpha="0.5"/>
+        <path>
+            <move x="26" y="0.08"/>
+            <line x="26" y="12.08"/>
+            <line x="14" y="12.08"/>
+            <close/>
+        </path>
+        <fill/>
+        <restore/>
+        <rect/>
+        <stroke/>
+        <strokecolor color="none"/>
+        <fillcolor color="#ffffff"/>
+        <path>
+            <move x="14" y="12.08"/>
+            <line x="23" y="3.08"/>
+            <line x="23" y="12.08"/>
+            <close/>
+        </path>
+        <fill/>
+        <alpha alpha="0.5"/>
+        <path>
+            <move x="0" y="3.08"/>
+            <arc large-arc-flag="0" rx="9.5" ry="9.5" sweep-flag="1" x="14" x-axis-rotation="0" y="3.08"/>
+            <line x="7" y="12.08"/>
+            <close/>
+            <close/>
+        </path>
+        <fill/>
+        <restore/>
+        <rect/>
+        <stroke/>
+        <strokecolor color="none"/>
+        <fillcolor color="#ffffff"/>
+        <path>
+            <move x="1.2" y="4.58"/>
+            <arc large-arc-flag="0" rx="8" ry="8" sweep-flag="1" x="12.8" x-axis-rotation="0" y="4.58"/>
+            <line x="7" y="12.08"/>
+            <close/>
+            <close/>
+        </path>
+        <fill/>
+    </foreground>
+</shape>
+<shape aspect="variable" h="50" name="up" strokewidth="inherit" w="100">
+    <connections/>
+    <foreground>
+        <fillcolor color="none"/>
+        <path>
+            <move x="0" y="50"/>
+            <line x="50" y="0"/>
+            <line x="100" y="50"/>
+        </path>
+        <stroke/>
+    </foreground>
+</shape>
+</shapes>

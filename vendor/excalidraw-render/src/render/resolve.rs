@@ -1159,7 +1159,7 @@ pub(super) struct ResolvedTextElement {
     pub(super) render: bool,
     pub(super) coordinate_failure: Option<f64>,
     pub(super) base_element_work_units: u64,
-    container_source_order: Option<u64>,
+    pub(super) container_source_order: Option<u64>,
     pub(super) link: Option<String>,
     pub(super) width: f64,
     pub(super) height: f64,

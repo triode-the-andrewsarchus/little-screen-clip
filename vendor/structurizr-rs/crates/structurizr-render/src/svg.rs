@@ -12,6 +12,7 @@ fn color_to_marker_id(color: &str) -> String {
 use structurizr_core::model::ElementId;
 
 mod deployment;
+mod style_samples;
 use structurizr_core::style::{IconPosition, Routing};
 use structurizr_core::view::{
     ComponentView, ContainerView, CustomView, DeploymentView, DynamicView,
@@ -608,7 +609,20 @@ impl SvgRenderer {
                 rank: node.rank,
             })
             .collect();
-        apply_explicit_positions(&mut nodes, &extract_explicit_positions(properties));
+        let explicit_positions = extract_explicit_positions(properties);
+        if nodes.len() >= 4
+            && edges.is_empty()
+            && properties.auto_layout.is_none()
+            && explicit_positions.is_empty()
+            && model.groups.is_empty()
+        {
+            let columns = (nodes.len() as f64).sqrt().ceil() as usize;
+            for (index, node) in nodes.iter_mut().enumerate() {
+                node.position.x = (index % columns) as f64 * (node.size.width + 60.0);
+                node.position.y = (index / columns) as f64 * (node.size.height + 60.0);
+            }
+        }
+        apply_explicit_positions(&mut nodes, &explicit_positions);
         let active = if kind == ViewType::SystemContext {
             scope
         } else {
@@ -659,6 +673,20 @@ impl SvgRenderer {
 
     /// Render a component view to SVG.
     pub fn render_component(&self, workspace: &Workspace, view: &ComponentView) -> Result<String> {
+        use structurizr_core::ElementRef;
+        if view.properties.elements.is_empty()
+            && matches!(
+                workspace.model().find_element(view.container_id),
+                Some(ElementRef::Container(container))
+                    if container.component_discovery && container.components.is_empty()
+            )
+        {
+            return Ok(r##"<svg xmlns="http://www.w3.org/2000/svg" width="482" height="96">
+                <rect x="1" y="1" width="480" height="94" rx="6" fill="#f5f7fa" stroke="#c9d1dc"/>
+                <text x="18" y="35" font-family="Arial" font-size="18" font-weight="bold" fill="#26344b">Component discovery unavailable</text>
+                <text x="18" y="65" font-family="Arial" font-size="16" fill="#45546b">This view requires discovery from external project files.</text>
+            </svg>"##.to_owned());
+        }
         self.render_static(
             workspace,
             &view.properties,
@@ -690,16 +718,12 @@ impl SvgRenderer {
             .map(|relationship| style_resolver.resolve_relationship(&relationship.tags))
             .collect();
 
-        // Collect unique elements from steps
-        let mut element_ids: Vec<ElementId> = Vec::new();
-        for step in &view.steps {
-            if !element_ids.contains(&step.source_id) {
-                element_ids.push(step.source_id);
-            }
-            if !element_ids.contains(&step.destination_id) {
-                element_ids.push(step.destination_id);
-            }
-        }
+        // Preserve first appearance order while collecting the lifelines.
+        let mut seen = HashSet::new();
+        let element_ids: Vec<_> = view.steps.iter()
+            .flat_map(|step| [step.source_id, step.destination_id])
+            .filter(|id| seen.insert(*id))
+            .collect();
 
         // Position elements horizontally (sequence diagram style)
         let element_width = 200.0;
@@ -772,9 +796,9 @@ impl SvgRenderer {
         for id in &element_ids {
             if let Some(&(x, y)) = element_positions.get(id) {
                 // Find element info
-                let (name, element_type, tags) = self.find_element_info(model, *id);
-                let kind = element_type.to_element_kind();
-                let resolved_style = style_resolver.resolve_element(&tags, kind);
+                let element = ElementInfo::static_element(model, *id, ViewType::Dynamic, None)?;
+                let kind = element.element_type.to_element_kind();
+                let resolved_style = style_resolver.resolve_element(&element.tags, kind);
 
                 // Start element group with data-element-id for JavaScript targeting
                 svg.push_str(&format!(
@@ -795,7 +819,7 @@ impl SvgRenderer {
                 // Element name
                 svg.push_str(&format!(
                     r#"    <text x="{:.0}" y="{:.0}" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="{}">{}</text>"#,
-                    x + element_width / 2.0, y + element_height / 2.0 + 5.0, resolved_style.color, escape_xml(&name)
+                    x + element_width / 2.0, y + element_height / 2.0 + 5.0, resolved_style.color, escape_xml(&element.name)
                 ));
                 svg.push('\n');
 
@@ -1044,36 +1068,6 @@ impl SvgRenderer {
         Ok(svg)
     }
 
-    /// Find element information by ID.
-    fn find_element_info(&self, model: &structurizr_core::model::Model, id: ElementId) -> (String, ElementType, Vec<String>) {
-        // Check people
-        for person in &model.people {
-            if person.id() == id {
-                return (person.name().to_string(), ElementType::Person, person.properties.tags.clone());
-            }
-        }
-
-        // Check software systems and containers
-        for system in &model.software_systems {
-            if system.id() == id {
-                return (system.name().to_string(), ElementType::SoftwareSystem, system.properties.tags.clone());
-            }
-            for container in &system.containers {
-                if container.id() == id {
-                    return (container.name().to_string(), ElementType::Container, container.properties.tags.clone());
-                }
-                for component in &container.components {
-                    if component.id() == id {
-                        return (component.name().to_string(), ElementType::Component, component.properties.tags.clone());
-                    }
-                }
-            }
-        }
-
-        // Default
-        ("Unknown".to_string(), ElementType::SoftwareSystem, vec![])
-    }
-
     fn render_svg(
         &self,
         nodes: &[LayoutNode],
@@ -1107,7 +1101,8 @@ impl SvgRenderer {
         }
 
         // Add padding and ensure minimum size
-        let padding = self.padding as f64;
+        let group_depth = groups.iter().map(|group| group.depth).max().unwrap_or(0);
+        let padding = (self.padding as f64).max(30.0 * (group_depth + 1) as f64);
         let mut bounds = if bounds.is_valid() {
             bounds.with_padding(padding)
         } else {
@@ -1177,7 +1172,7 @@ impl SvgRenderer {
         svg.push('\n');
 
         // Render groups first (so they appear behind everything)
-        self.render_groups(&mut svg, &node_map, groups);
+        self.render_groups(&mut svg, &node_map, groups, styles, group_depth);
 
         // Deployment hosts are real containers, painted outermost first. Their
         // opaque backgrounds must never cover links or their deployed children.
@@ -1222,21 +1217,21 @@ impl SvgRenderer {
 
         // Pre-compute edge indices for port distribution
         // This allows multiple connectors to the same node to attach at different points
-        let mut edges_by_source: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-        let mut edges_by_target: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        let mut edges_by_source = std::collections::HashMap::<String, Vec<usize>>::new();
+        let mut edges_by_target = std::collections::HashMap::<String, Vec<usize>>::new();
 
-        for rel in relationships {
+        for (index, rel) in relationships.iter().enumerate() {
             let src = rel.source_id.to_string();
             let tgt = rel.destination_id.to_string();
             // Only count edges where both nodes are in the view
             if node_map.contains_key(&src) && node_map.contains_key(&tgt) {
-                edges_by_source.entry(src.clone()).or_default().push(tgt.clone());
-                edges_by_target.entry(tgt).or_default().push(src);
+                edges_by_source.entry(src).or_default().push(index);
+                edges_by_target.entry(tgt).or_default().push(index);
             }
         }
 
         // First pass: collect relationship data and render lines/paths
-        for rel in relationships {
+        for (index, rel) in relationships.iter().enumerate() {
             let source_id = rel.source_id.to_string();
             let target_id = rel.destination_id.to_string();
 
@@ -1280,10 +1275,10 @@ impl SvgRenderer {
                 let src_edges = edges_by_source.get(&source_id);
                 let tgt_edges = edges_by_target.get(&target_id);
                 let edge_idx_at_source = src_edges
-                    .and_then(|edges| edges.iter().position(|t| t == &target_id))
+                    .and_then(|edges| edges.binary_search(&index).ok())
                     .unwrap_or(0);
                 let edge_idx_at_target = tgt_edges
-                    .and_then(|edges| edges.iter().position(|s| s == &source_id))
+                    .and_then(|edges| edges.binary_search(&index).ok())
                     .unwrap_or(0);
                 let total_source_edges = src_edges.map(|e| e.len()).unwrap_or(1);
                 let total_target_edges = tgt_edges.map(|e| e.len()).unwrap_or(1);
@@ -1829,7 +1824,11 @@ impl SvgRenderer {
         svg: &mut String,
         node_map: &std::collections::HashMap<String, &LayoutNode>,
         groups: &[structurizr_core::model::Group],
+        styles: Option<&structurizr_core::style::Styles>,
+        max_depth: usize,
     ) {
+        let mut groups: Vec<_> = groups.iter().collect();
+        groups.sort_by_key(|group| group.depth);
         for group in groups {
             // Skip empty groups
             if group.element_ids.is_empty() {
@@ -1859,15 +1858,26 @@ impl SvgRenderer {
             }
 
             // Add padding around the group
-            let padding = 20.0;
+            let padding = 20.0 + 26.0 * max_depth.saturating_sub(group.depth) as f64;
             let group_x = min_x - padding;
             let group_y = min_y - padding;
             let group_width = (max_x - min_x) + (padding * 2.0);
             let group_height = (max_y - min_y) + (padding * 2.0);
 
-            // Render group boundary rectangle
+            let style = styles.map(|styles| {
+                styles.get_element_style(&["Group".into(), format!("Group:{}", group.name)])
+            }).unwrap_or_default();
+            let background = escape_xml(style.background.as_deref().unwrap_or("#f0f0f0"));
+            let color = escape_xml(style.color.as_deref().unwrap_or("#666666"));
+            let stroke = escape_xml(style.stroke.as_deref().or(style.color.as_deref()).unwrap_or("#999999"));
+            let stroke_width = style.stroke_width.unwrap_or(2);
+            let font_size = style.font_size.unwrap_or(14);
+            let dash = crate::style_resolver::border_dasharray(
+                style.border.unwrap_or(structurizr_core::style::Border::Dashed),
+            ).unwrap_or("none");
+
             svg.push_str(&format!(
-                r##"  <rect x="{:.0}" y="{:.0}" width="{:.0}" height="{:.0}" fill="#f0f0f0" fill-opacity="0.5" stroke="#999999" stroke-width="2" stroke-dasharray="10,5" rx="10"/>"##,
+                r#"  <rect x="{:.0}" y="{:.0}" width="{:.0}" height="{:.0}" fill="{background}" fill-opacity="0.5" stroke="{stroke}" stroke-width="{stroke_width}" stroke-dasharray="{dash}" rx="10"/>"#,
                 group_x, group_y, group_width, group_height
             ));
             svg.push('\n');
@@ -1876,7 +1886,7 @@ impl SvgRenderer {
             let label_x = group_x + 10.0;
             let label_y = group_y + 20.0;
             svg.push_str(&format!(
-                r##"  <text x="{:.0}" y="{:.0}" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#666666">{}</text>"##,
+                r#"  <text x="{:.0}" y="{:.0}" font-family="Arial, sans-serif" font-size="{font_size}" font-weight="bold" fill="{color}">{}</text>"#,
                 label_x, label_y, escape_xml(&group.name)
             ));
             svg.push('\n');
@@ -1930,29 +1940,46 @@ impl SvgRenderer {
             0.0
         };
 
-        // Calculate text position based on shape (with icon offset)
+        Self::render_element_text(svg, element, &bounds, &resolved_style, icon_text_offset);
+        // Close the draggable group
+        svg.push_str("  </g>\n");
+    }
+
+    fn render_element_text(
+        svg: &mut String,
+        element: &ElementInfo,
+        bounds: &Bounds,
+        resolved_style: &crate::style_resolver::ResolvedElementStyle,
+        icon_text_offset: f64,
+    ) {
+        let Bounds { x, y, width, height } = *bounds;
+        let font_size = resolved_style.font_size.max(6);
+        let line_height = (font_size as f64 * 1.24).max(16.0);
+        let text_color = &resolved_style.color;
+        let name_chars = (width * 0.84 / (font_size as f64 * 0.61)).max(1.0) as usize;
+        let name_lines = wrap_text(&element.name, name_chars);
+
+        // Keep the label inside the usable body of each shape.
         let text_y = if element.element_type == ElementType::DeploymentNode {
             y + 40.0 + icon_text_offset
         } else { match resolved_style.shape {
-            structurizr_core::style::Shape::Person => y + height - 80.0,
-            structurizr_core::style::Shape::Robot => y + height - 60.0,
-            structurizr_core::style::Shape::Cylinder => y + height * 0.35,
-            structurizr_core::style::Shape::WebBrowser => y + height * 0.25,
-            structurizr_core::style::Shape::MobileDevicePortrait |
-            structurizr_core::style::Shape::MobileDeviceLandscape => y + height * 0.35,
-            structurizr_core::style::Shape::Folder => y + height * 0.35,
-            _ => y + 40.0 + icon_text_offset,
+            structurizr_core::style::Shape::Person => y + height * 0.74 + font_size as f64 * 0.45,
+            structurizr_core::style::Shape::Robot => y + height * 0.78 + font_size as f64 * 0.45,
+            _ if !resolved_style.show_metadata && !resolved_style.show_description => {
+                y + height * 0.5 + font_size as f64 * 0.35 - line_height * name_lines.len().saturating_sub(1) as f64 / 2.0
+            }
+            _ => y + height * 0.30 + icon_text_offset,
         }};
 
-        let text_color = &resolved_style.color;
-        let font_size = resolved_style.font_size;
-
-        // Name
-        svg.push_str(&format!(
-            r#"    <text x="{:.0}" y="{:.0}" text-anchor="middle" font-family="Arial, sans-serif" font-size="{}" font-weight="bold" fill="{}">{}</text>"#,
-            x + width / 2.0, text_y, font_size + 2, text_color, escape_xml(&element.name)
-        ));
-        svg.push('\n');
+        for (index, line) in name_lines.iter().enumerate() {
+            svg.push_str(&format!(
+                r#"    <text x="{:.0}" y="{:.0}" text-anchor="middle" font-family="Arial, sans-serif" font-size="{}" font-weight="bold" fill="{}">{}</text>"#,
+                x + width / 2.0, text_y + index as f64 * line_height,
+                font_size.saturating_add(2), text_color, escape_xml(line)
+            ));
+            svg.push('\n');
+        }
+        let last_name_y = text_y + line_height * name_lines.len().saturating_sub(1) as f64;
 
         // Type label (only if metadata is enabled)
         if resolved_style.show_metadata {
@@ -1970,7 +1997,7 @@ impl SvgRenderer {
             };
             svg.push_str(&format!(
                 r#"    <text x="{:.0}" y="{:.0}" text-anchor="middle" font-family="Arial, sans-serif" font-size="{}" fill="{}">{}</text>"#,
-                x + width / 2.0, text_y + 18.0, font_size - 3, text_color, type_label
+                x + width / 2.0, last_name_y + line_height, font_size - 3, text_color, type_label
             ));
             svg.push('\n');
 
@@ -1978,7 +2005,7 @@ impl SvgRenderer {
             if let Some(ref tech) = element.technology {
                 svg.push_str(&format!(
                     r#"    <text x="{:.0}" y="{:.0}" text-anchor="middle" font-family="Arial, sans-serif" font-size="{}" fill="{}">[{}]</text>"#,
-                    x + width / 2.0, text_y + 34.0, font_size - 3, text_color, escape_xml(tech)
+                    x + width / 2.0, last_name_y + line_height * 2.0, font_size - 3, text_color, escape_xml(tech)
                 ));
                 svg.push('\n');
             }
@@ -1988,11 +2015,11 @@ impl SvgRenderer {
         if resolved_style.show_description {
             if let Some(ref desc) = element.description {
                 let desc_y = if element.technology.is_some() && resolved_style.show_metadata {
-                    text_y + 52.0
+                    last_name_y + line_height * 3.0
                 } else if resolved_style.show_metadata {
-                    text_y + 38.0
+                    last_name_y + line_height * 2.3
                 } else {
-                    text_y + 22.0
+                    last_name_y + line_height * 1.3
                 };
 
                 // Simple word wrap
@@ -2007,9 +2034,6 @@ impl SvgRenderer {
                 }
             }
         }
-
-        // Close the draggable group
-        svg.push_str("  </g>\n");
     }
 }
 
@@ -2072,13 +2096,13 @@ impl ElementInfo {
             ));
         }
         let (element_type, technology) = match element {
-            ElementRef::CustomElement(custom) if kind == ViewType::Custom => (
+            ElementRef::CustomElement(custom) if matches!(kind, ViewType::Custom | ViewType::Dynamic) => (
                 ElementType::Custom,
                 (!custom.metadata.is_empty()).then(|| custom.metadata.clone()),
             ),
             ElementRef::Person(_) => (ElementType::Person, None),
             ElementRef::SoftwareSystem(_) => {
-                let internal = kind == ViewType::SystemLandscape || Some(id) == scope;
+                let internal = matches!(kind, ViewType::SystemLandscape | ViewType::Dynamic) || Some(id) == scope;
                 (
                     if internal {
                         ElementType::SoftwareSystem

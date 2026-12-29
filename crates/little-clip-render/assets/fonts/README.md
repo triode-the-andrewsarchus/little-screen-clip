@@ -25,7 +25,7 @@ License is `NotoEmoji-OFL.txt` (SIL OFL 1.1).
 
 Together the bundled assets add about 16.6 MiB to each executable using them.
 They follow the normal Latin fonts in the proportional and monospace families
-to keep those metrics stable. Desktop eframe 0.37 can also find system fonts
+to keep those metrics stable. Desktop eframe can also find system fonts
 for missing glyphs, including installed color emoji fonts. The available glyphs
 depend on the system font inventory.
 
@@ -40,3 +40,15 @@ notices and SIL Open Font License.
 [Kode Mono](https://github.com/google/fonts/tree/main/ofl/kodemono) by Isa Ozler
 is bundled unmodified as `KodeMono[ROND,wdth,wght].ttf` for the astronomical
 epilogue. See `KodeMono-OFL.txt` for its copyright notice and SIL OFL 1.1.
+
+Bundled SVG previews also use these unmodified regular faces from Arch's
+`noto-fonts` package, version `1:2026.12.01-1`. They supply arrows, technical
+symbols, bracket pieces and math alphabets after the normal SVG faces.
+See [NotoSans-symbols-OFL.txt](NotoSans-symbols-OFL.txt) for the copyright
+notices and SIL Open Font License 1.1.
+
+| Font | Version | SHA-256 |
+| --- | --- | --- |
+| NotoSansSymbols-Regular.ttf | 2.003 | `d0e98e9a2c046594c5021437273943be7e79e0fd980fde125279e22302212595` |
+| NotoSansSymbols2-Regular.ttf | 2.008 | `c4a0a80f0041ce4be81e2478faad22776d23edb98ae3f0d19bd37044820ecf9d` |
+| NotoSansMath-Regular.ttf | 3.000 | `d51afd5739c7ba6c44fcab35a88160e25dfb69a2d4ad0bd99533f8d894af1f96` |

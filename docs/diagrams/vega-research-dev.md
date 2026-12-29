@@ -1,9 +1,9 @@
 # Vega and Vega-Lite renderer review
 
 Reviewed 2026-11-13. The implementation uses canonical Vega 6.4.0 and Vega-Lite
-6.5.0 in the application's existing bounded QuickJS interpreter, with no browser,
-DOM, filesystem, network, canvas, Node installation or second script engine.
-Vega-Lite compiles the actual JSON grammar to Vega; Vega executes that dataflow
+6.5.0 in the application's existing bounded QuickJS interpreter. It uses a
+limited text and glyph adapter without a browser, DOM or Node installation.
+Vega-Lite compiles the actual JSON grammar to Vega. Vega executes that dataflow
 and exports SVG through its public `View.toSVG()` API. The shared SVG composer
 then outlines labels with bundled metric-compatible fonts and applies the common
 image and dimension policies.
@@ -38,34 +38,55 @@ field-to-channel specification and chart recommendations, with a browser
 React/Redux interface. None is an existing egui/Rust editor that can be imported
 without bringing a browser engine.
 
-The practical native editor is the application's existing source/live-preview
-and error workflow. A future optional inspector can edit a simple Vega-Lite
-`mark`, width/height and encoding field/type properties while retaining the full
-JSON document. It must not claim arbitrary layered/faceted/conditional charts
-are reversible to a small visual editor. No pointer interaction, selection
-binding or visual mark editor is claimed by this adapter.
+The [chart designer](vega-editor-dev.md) now shares the text session's
+revision tracking and native preview. It edits bindings, layers, styles
+and individual inline records. General dataflow expressions stay in Source.
 
 ## Boundaries and fidelity
 
-- The custom loader is supplied in the `View` constructor, before initial data
-  requests can begin, as required by the [canonical View API](https://vega.github.io/vega/docs/api/view/).
-  It denies all URI loading and sanitization: file, HTTP, relative, inline data
-  URLs, computed image URLs and hyperlinks. Inline JSON data and named inline
-  datasets remain available. A denied load reports an error rather than a
-  plausible empty chart.
-- Canonical expression parsing is retained. Authored source is parsed as JSON
-  and passed as data; it is never appended to executable script source.
-- The shared interpreter supplies its memory, deadline, stack and output bounds;
-  the shared composer supplies SVG structural, viewport, font and image bounds.
-  There is no timer, canvas or DOM host. Timer-dependent animated transforms
-  cannot run; a force layout needs explicit static configuration. Canvas-only
-  transforms such as word clouds and label raster collision placement can fail
-  with a visible diagnostic.
-- Headless Vega estimates text widths without a canvas. Final label outlines use
-  the existing bundled fonts, so layout is not advertised as pixel-identical to
-  browser canvas metrics. Each result carries this limitation and the inactive
-  pointer/tooltips/input-binding limitation as warnings. Preserve viewport
-  composition retains chart padding rather than tightly cropping plot content.
+- The worker installs its loader in the `View` constructor before data
+  requests begin. It accepts inline data, named inline datasets and exact
+  [Vega example keys](../../vendor/vega-datasets/README.md). Filesystem,
+  network and image requests are disabled. Missing data fails the render
+  with a diagnostic so an incomplete plot cannot look like a valid result.
+- The worker recognizes `data/`, `./data/`, the official Vega dataset
+  site and the pinned jsDelivr 3.3.1 prefix. It can decompress at most
+  12 MiB of bundled data per request. A separate optional catalog matches
+  literal URL entries to fixed filenames before interpreter execution.
+  It reads at most eight entries totaling 2 MiB through
+  `DocumentResources` under the user's Vega sample cache. Only bytes
+  matching the pinned SHA-256 and valid UTF-8 can reach the interpreter.
+  JavaScript has no file access. See [installing an optional sample](vega-editor-user.md).
+- JSON enters the interpreter as data. Vega-Lite compiles to Vega and
+  Vega evaluates the chart. The worker settles dynamic force transforms
+  and runs up to 48 virtual 17 ms ticks for immediate layout timers.
+  The queue holds 128 timers with a 512-callback ceiling. At most 60
+  playback steps are available when every timer has the same integer
+  interval between 100 and 60,000 ms. Passive views, mixed periods and
+  unsupported intervals keep the first frame. The view is finalized on
+  every exit. The interpreter normally stops after three seconds of thread
+  CPU time or five seconds of elapsed time. Once the built-in loader has
+  decoded a table larger than the 256 KiB chart source limit, it permits
+  four seconds of CPU time and seven seconds of elapsed time in total.
+  This covers charts that bin and filter 200,000 rows. The clock starts
+  once per render. Repeated loads cannot reset it. The outer worker keeps
+  its six-second CPU and eight-second elapsed limits.
+- For crossfilter indexes of 4,096 to 262,144 finite numeric entries, the
+  worker supplies a stable permutation of row numbers. Equal values keep
+  their input order, including positive and negative zero. Vega applies the
+  permutation and evaluates its original filters and aggregates. Mixed,
+  missing and non-finite values use the original JavaScript comparison.
+  Only Vega-Lite requests evaluate the Vega-Lite compiler.
+- A narrow canvas adapter measures text and rasterizes glyph masks for
+  word placement with bundled fonts. It limits the long edge to 2,048
+  pixels and total raster work to 16 megapixels. It supplies no DOM or
+  general browser graphics environment. A cramped fit chart may rerun
+  with outer padding to preserve its plot and title.
+- For a single projected geometry transform in compiled Vega-Lite,
+  `clipVegaProject` retains the projected path between layout and SVG
+  output. This avoids a second pass over large county maps. The common
+  SVG compositor preserves the chart viewport and its authored padding.
+  Tooltips, input bindings and pointer events stay inactive.
 - QuickJS lacks browser `structuredClone`, which Lite 6.5 calls. The local prelude
   preserves JSON values, undefined, non-finite numbers, dates, regular
   expressions, arrays/holes, maps, sets, typed arrays/buffers, cycles and shared
@@ -82,7 +103,9 @@ text is retained. The conservative dependency license closure is recorded in
 `vendor/vega-js/licenses/inventory.json`, with exact package/archive/license-file
 hashes. It retains CLI/type dependency notices even when Rollup omits that code.
 The Vega-Lite UMD sourcemap lists its own 181 source files and its only UMD
-external is Vega. Bundles remain byte-for-byte pristine.
+external is Vega. The preview uses the readable Vega bundle with the
+[local crossfilter change](../../vendor/vega-js/PROVENANCE.md#local-change).
+The upstream minified bundles are unchanged.
 
 Review fixtures:
 
@@ -91,12 +114,6 @@ Review fixtures:
 - `docs/examples/diagrams/native-vega-lite.vl.json`: aggregation, grouped bars,
   field offset, legend, rounded marks and authored colors.
 
-Empty-host JavaScript probes exercise both fixtures, layered line/point marks,
-facets, rejected URL data/images and invalid/runtime expressions. Rust unit tests
-cover those behaviors, native rasterization and clone-value preservation. In the
-centrally serialized build window,
-`cargo test -p little-clip-render -j4 --lib diagram::vega::tests` passed all five
-tests (0.52 seconds runtime). The two canonical fixture SVGs were also rendered
-with the installed `rsvg-convert` and visually reviewed. Host registry/editor
-integration and native light/dark acceptance belong to the primary integration
-pass; this adapter-level result does not claim those checks.
+Run `cargo test -p clip-diagrams --lib diagram::vega` for rendering,
+offline data, timer, canvas and loader tests. Use the
+[chart acceptance checks](vega-editor-dev.md) for native editing.

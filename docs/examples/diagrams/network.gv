@@ -1,0 +1,12 @@
+graph Neighborhood {
+    node [shape=ellipse, style=filled, fontname="Helvetica", color="#205378", fillcolor="#d0ebff"];
+    station [label="Station"];
+    market [label="Market", fillcolor="#ffec99"];
+    library [label="Library", fillcolor="#e5dbff"];
+    park [label="Park", fillcolor="#b2f2bb"];
+    station -- market [label="5 min"];
+    station -- library [label="6 min"];
+    market -- park [label="4 min"];
+    library -- park [label="7 min"];
+    market -- library [label="3 min", style=dashed];
+}

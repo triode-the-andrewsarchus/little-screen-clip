@@ -1,0 +1,12 @@
+seqdiag {
+  client [label="Browser", color="#d9e8fb"];
+  group { label="API tier"; color="#d9f0df"; api; cache; }
+  client => api [label="Open file", return="HTML"] {
+    api => cache [label="Find source", return="Hit"];
+  }
+  === Background ===
+  loop refresh {
+    api ->> cache [label="Update", color="#007c83", note="Async"];
+    api <-- cache [label="Updated"];
+  }
+}

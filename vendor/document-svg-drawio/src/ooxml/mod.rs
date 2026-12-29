@@ -1,5 +1,5 @@
 mod xml;
-pub(crate) use xml::{attribute, local_name};
+pub(crate) use xml::{attribute, attribute_text, local_name};
 /// Resolve an XML entity reference such as `&amp;` to the text it stands for.
 ///
 /// quick-xml reports these as `Event::GeneralRef` rather than as text, so a

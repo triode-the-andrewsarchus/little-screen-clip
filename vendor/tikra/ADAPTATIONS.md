@@ -28,9 +28,20 @@ Only the following boundaries differ from upstream:
   Font data remains Mathra-owned. The distinct Latin Modern GUST Font License is
   retained verbatim in `third_party/` alongside the upstream font README; this
   font is not labeled OFL.
+- The optional label fallbacks reuse the application's bundled CJK and emoji
+  faces. Each slide sets the list alongside the existing kerning setting.
+  SVG definitions retain the face of each glyph. Computer Modern metrics and
+  Times substitutions apply only to the primary face.
+- The bundled `tkz-graph` subset lowers named vertices, relative placement,
+  and styled edges to native TikZ nodes and paths. Node labels can include
+  bounded inline TikZ pictures and keep the font sizes of individual lines.
+  Signed angle anchors also work with numeric node names. Default curved-edge
+  labels can move a short distance along the same curve to avoid other nodes.
+  For text-only annotations the collision check uses the visible text box
+  and keeps the label on the same side of its curve. The plain `\tt` switch
+  and `\ttfamily` retain fixed-pitch spacing in colored runs and inline pictures.
 
 No command runner, network client, source include resolver, file cache, external
-TeX fallback, custom diagram grammar or parallel raster path was added. Upstream
-geometry, PGF/TikZ parsing, bounded TeX expansion and SVG glyph outlining remain
-intact. The application's existing disposable diagram worker still supplies
-process memory/CPU/output/cancellation limits.
+TeX fallback or parallel raster path was added. The preview uses the native
+engine for locally supported commands and the existing disposable worker for
+memory, CPU, output and cancellation limits.

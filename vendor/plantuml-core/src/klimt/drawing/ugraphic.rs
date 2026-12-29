@@ -542,6 +542,7 @@ pub struct UGraphic {
     param: Param,
     stencil: Option<Rc<StencilLayer>>,
     default_background: HColor,
+    monochrome: bool,
     /// When set, drawing only measures bounds (`LimitFinder`).
     limit: Option<Rc<RefCell<MinMax>>>,
     /// Whether tiles draw their background layer (`Context2D.isBackground`).
@@ -595,6 +596,7 @@ impl UGraphic {
             },
             stencil: None,
             default_background: HColor::WHITE,
+            monochrome: false,
             limit: None,
             background_layer: false,
             footprint: None,
@@ -637,6 +639,11 @@ impl UGraphic {
 
     pub fn default_background(&self) -> &HColor {
         &self.default_background
+    }
+
+    pub(crate) fn with_monochrome(mut self, monochrome: bool) -> Self {
+        self.monochrome = monochrome;
+        self
     }
 
     pub fn with_default_background(mut self, bg: HColor) -> Self {
@@ -768,32 +775,32 @@ impl UGraphic {
         self.svg.close_group();
     }
 
-    fn apply_fill(&self, color: &HColor) {
+    fn svg_paint(&self, color: &HColor) -> String {
         match color {
             HColor::Gradient { c1, c2, policy } => {
-                let id = self
-                    .svg
-                    .create_gradient(&c1.to_svg(), &c2.to_svg(), *policy);
-                self.svg.set_fill_color(Some(&format!("url(#{id})")));
+                let id = self.svg.create_gradient(
+                    &c1.svg_paint(self.monochrome),
+                    &c2.svg_paint(self.monochrome),
+                    *policy,
+                );
+                format!("url(#{id})")
             }
+            _ => color.rgba().svg_paint(self.monochrome),
+        }
+    }
+
+    fn apply_fill(&self, color: &HColor) {
+        match color {
             HColor::Simple {
                 fill: TransparentFillBehavior::WithFillOpacity,
                 ..
             } if color.is_transparent() => self.svg.set_fill_color_opacity("#00000000"),
-            _ => self.svg.set_fill_color(Some(&color.to_svg())),
+            _ => self.svg.set_fill_color(Some(&self.svg_paint(color))),
         }
     }
 
     fn apply_stroke_color(&self, color: &HColor) {
-        match color {
-            HColor::Gradient { c1, c2, policy } => {
-                let id = self
-                    .svg
-                    .create_gradient(&c1.to_svg(), &c2.to_svg(), *policy);
-                self.svg.set_stroke_color(Some(&format!("url(#{id})")));
-            }
-            _ => self.svg.set_stroke_color(Some(&color.to_svg())),
-        }
+        self.svg.set_stroke_color(Some(&self.svg_paint(color)));
     }
 
     fn apply_stroke_width(&self) {
@@ -1064,7 +1071,7 @@ impl UGraphic {
         }
         let (c, b) = (self.param.color.clone(), self.param.backcolor.clone());
         if c == b && !matches!(c, HColor::Gradient { .. }) {
-            self.svg.set_fill_color(Some(&c.to_svg()));
+            self.svg.set_fill_color(Some(&self.svg_paint(&c)));
             self.svg.set_stroke_color(Some(""));
             self.svg.set_stroke_width(0.0, None);
         } else {
@@ -1134,11 +1141,8 @@ impl UGraphic {
         let mut back = None;
         if fc.contains_style(FontStyle::BackColor) {
             if let Some(b) = ext {
-                if let HColor::Gradient { c1, c2, policy } = b {
-                    let id = self
-                        .svg
-                        .create_gradient(&c1.to_svg(), &c2.to_svg(), *policy);
-                    self.svg.set_fill_color(Some(&format!("url(#{id})")));
+                if matches!(b, HColor::Gradient { .. }) {
+                    self.apply_fill(b);
                     self.svg.set_stroke_color(None);
                     self.svg.rectangle(
                         x,
@@ -1150,11 +1154,11 @@ impl UGraphic {
                         0.0,
                     );
                 } else {
-                    back = Some(b.to_svg());
+                    back = Some(self.svg_paint(b));
                 }
             }
         }
-        self.svg.set_fill_color(Some(&fc.color().to_svg()));
+        self.svg.set_fill_color(Some(&self.svg_paint(fc.color())));
         let family = font.svg_family();
         let attrs = TextAttrs {
             family: Some(&family),
@@ -1169,7 +1173,7 @@ impl UGraphic {
         };
         self.svg.text(text, x, y, &attrs);
         for (c, dy) in extra_lines {
-            self.svg.set_stroke_color(Some(&c.to_svg()));
+            self.apply_stroke_color(&c);
             self.svg.set_stroke_width(font.size2d() / 28.0, None);
             self.svg.line(x, y + dy, x + dim.width, y + dy, 0.0);
         }

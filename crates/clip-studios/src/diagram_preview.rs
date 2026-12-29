@@ -5,7 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 mod camera;
+mod playback;
 pub(crate) use camera::Camera;
+
+/// Rendered proposals and ordinary previews use the same native workers.
+/// The outer job must allow time for the worker's own bounded process.
+pub(crate) const RENDER_BUDGET: Duration = Duration::from_secs(10);
 
 /// Delivery from a graphical source transaction to the session's undo owner.
 pub(crate) enum GraphicalUpdate {
@@ -14,14 +19,33 @@ pub(crate) enum GraphicalUpdate {
     Failed,
 }
 
+/// Let an editor test exercise navigation or Save before its edit completes.
+#[cfg(test)]
+pub(crate) fn delayed_update<T: Send + 'static>(
+    edit: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> (Task<Result<T, String>>, std::sync::mpsc::Sender<()>) {
+    let (release, wait) = std::sync::mpsc::channel();
+    let task = Task::start(
+        BackgroundJobs::global(),
+        Duration::from_secs(3),
+        move |_| {
+            wait.recv_timeout(Duration::from_secs(2))
+                .map_err(|error| error.to_string())?;
+            edit()
+        },
+    );
+    (task, release)
+}
+
 #[derive(Default)]
 struct Artwork {
+    chart_frame: Option<little_clip_render::diagram::ChartFrame>,
     math: Option<little_clip_render::diagram::MathLayout>,
     drawing: Option<little_clip_render::diagram::DrawingLayout>,
     vector: Option<Arc<clip_ui::vectors::svg::Scene>>,
     geometry: Option<Arc<clip_ui::vectors::svg::Geometry>>,
 }
-struct Pixels {
+pub(crate) struct Pixels {
     image: egui::ColorImage,
     warnings: Vec<String>,
     artwork: Artwork,
@@ -35,50 +59,137 @@ fn preview_aspect(size: egui::Vec2) -> Option<f32> {
     (aspect.is_finite() && aspect > 0.0).then_some(aspect)
 }
 
+impl Artwork {
+    /// Keep picking coordinates even when the native SVG needs the canonical
+    /// raster for painting. Geometry and pixels always belong to one result.
+    fn prepare(&mut self, svg: &str, format: Format) -> Result<(), String> {
+        use clip_diagrams::diagram::{d2_source, retained};
+        use clip_ui::vectors::svg::{Geometry, Scene};
+        if format == Format::D2 {
+            if svg.starts_with("<svg data-d2-boards=\"true\" ") {
+                return Ok(());
+            }
+            // D2 lays out its labels in HTML. Its simplified geometry tree
+            // describes hit areas only and must never replace the full image.
+            let paper = d2_source::artwork(svg)?;
+            self.geometry = Some(Arc::new(Geometry::with_traces(
+                &paper.tree,
+                "d2-clip-",
+                "d2-clip-edge_",
+            )));
+            return Ok(());
+        }
+        let prepared = if matches!(
+            format,
+            Format::Excalidraw | Format::Wireviz | Format::Mermaid
+        ) {
+            retained::prepare(svg)
+        } else {
+            retained::prepare_preview(svg)
+        }?;
+        let tree = &prepared.tree;
+        self.geometry = match format {
+            Format::Symbolator => Some(Geometry::from_tree(tree, "graph-")),
+            Format::Wireviz => Some(Geometry::from_tree(tree, "graph-0-")),
+            Format::Graphviz => Some(Geometry::with_traces(tree, "graph-0-", "graph-0-edge")),
+            Format::Actdiag | Format::Blockdiag => Some(Geometry::with_traces(
+                tree,
+                "graph-0-bd-",
+                "graph-0-bd-edge-",
+            )),
+            Format::Mermaid => Some(Geometry::collect(
+                tree,
+                "graph-0-clip-mermaid-",
+                Some("graph-0-clip-mermaid-"),
+                |group| {
+                    // Merman draws a service title before the icon. A long
+                    // caption must not count as overlapping equipment.
+                    if !group.id().starts_with("graph-0-architecture-service-") {
+                        return None;
+                    }
+                    group.children().last()?.abs_bounding_box()
+                },
+            )),
+            Format::Lini => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::lini::PREFIX,
+                "clip-lini-part_",
+            )),
+            Format::Pikchr => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::pikchr::PREFIX,
+                "clip-pikchr-object_",
+            )),
+            Format::Tikz => Some(Geometry::with_traces(
+                tree,
+                clip_diagrams::diagram::tikz::PREFIX,
+                "graph-0-clip-tikz-part_",
+            )),
+            _ => None,
+        }
+        .map(Arc::new);
+        let scene = Scene::new(prepared.tree, prepared.images)?;
+        if preview_aspect(scene.size()).is_none() {
+            self.geometry = None;
+            return Err("Diagram vector dimensions cannot form a usable aspect ratio.".into());
+        }
+        self.vector = Some(scene);
+        Ok(())
+    }
+}
+
 impl Pixels {
+    pub(crate) fn geometry(&self) -> Option<&clip_ui::vectors::svg::Geometry> {
+        self.artwork.geometry.as_deref()
+    }
+
+    pub(crate) fn render(
+        format: Format,
+        source: &str,
+        foreground: Option<[u8; 3]>,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        // The unit-test binary uses the Rust harness and cannot dispatch
+        // the host's --internal-diagram-worker mode. Use the same renderer
+        // on owned fixture text only in that binary.
+        #[cfg(test)]
+        let rendered = {
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Diagram preview cancelled".into());
+            }
+            clip_diagrams::diagram::render_fixture(format, source, foreground)?
+        };
+        #[cfg(not(test))]
+        let rendered = if let Some(color) = foreground {
+            little_clip_render::diagram::render_math(
+                source,
+                format == Format::Math,
+                color,
+                cancelled,
+            )?
+        } else {
+            little_clip_render::diagram::render(format, source, cancelled)?
+        };
+        Pixels::from_rendered(rendered, format)
+    }
+
     // Both derived representations share one bounded preparation job. The UI
     // only receives ready pixels/geometry, never a decoder or source resolver.
     fn from_rendered(
         mut rendered: little_clip_render::diagram::Rendered,
         format: Format,
     ) -> Result<Self, String> {
-        let mut geometry = None;
-        let prepared = if matches!(
-            format,
-            Format::Excalidraw | Format::Wireviz | Format::Mermaid
-        ) {
-            clip_diagrams::diagram::retained::prepare(&rendered.svg)
-        } else {
-            clip_diagrams::diagram::retained::prepare_preview(&rendered.svg)
+        let mut artwork = Artwork {
+            chart_frame: rendered.chart_frame,
+            math: rendered.math,
+            drawing: rendered.drawing,
+            ..Default::default()
         };
-        let vector = {
-            match prepared.and_then(|prepared| {
-                if matches!(format, Format::Wireviz | Format::Mermaid) {
-                    geometry = Some(Arc::new(clip_ui::vectors::svg::Geometry::from_tree(
-                        &prepared.tree,
-                        if format == Format::Mermaid {
-                            "graph-0-clip-mermaid-"
-                        } else {
-                            "graph-0-"
-                        },
-                    )));
-                }
-                let scene = clip_ui::vectors::svg::Scene::new(prepared.tree, prepared.images)?;
-                if preview_aspect(scene.size()).is_none() {
-                    geometry = None;
-                    return Err(
-                        "Diagram vector dimensions cannot form a usable aspect ratio.".into(),
-                    );
-                }
-                Ok(scene)
-            }) {
-                Ok(scene) => Some(scene),
-                Err(error) => {
-                    rendered.warnings.push(error);
-                    None
-                }
-            }
-        };
+        if let Err(error) = artwork.prepare(&rendered.svg, format)
+            && !rendered.warnings.contains(&error)
+        {
+            rendered.warnings.push(error);
+        }
         let mut reader = image::ImageReader::with_format(
             std::io::Cursor::new(&rendered.png),
             image::ImageFormat::Png,
@@ -99,12 +210,7 @@ impl Pixels {
         Ok(Pixels {
             image: pixels,
             warnings: rendered.warnings,
-            artwork: Artwork {
-                math: rendered.math,
-                drawing: rendered.drawing,
-                vector,
-                geometry,
-            },
+            artwork,
         })
     }
 }
@@ -156,6 +262,7 @@ pub enum LiveEquationState {
 /// Owns debouncing, cancellation and the last valid image for one diagram source.
 #[derive(Default)]
 pub struct Preview {
+    playback: playback::Playback,
     source: Option<(Format, String, Option<[u8; 3]>)>,
     pending: Option<Task<Result<Pixels, String>>>,
     due: Option<Instant>,
@@ -214,6 +321,8 @@ impl Preview {
 
     /// Cancels hidden reads and releases GPU pixels, retaining only layout geometry.
     pub fn suspend(&mut self) {
+        self.playback = playback::Playback::default();
+        self.artwork.chart_frame = None;
         let pending = self.pending.take().is_some();
         let texture = self.texture.take().is_some();
         let vector = self.artwork.vector.take().is_some();
@@ -233,8 +342,14 @@ impl Preview {
         {
             return;
         }
-        self.pending = None;
         self.source = Some((format, source.to_owned(), foreground));
+        self.invalidate();
+    }
+
+    fn invalidate(&mut self) {
+        self.playback = playback::Playback::default();
+        self.artwork.chart_frame = None;
+        self.pending = None;
         self.due = Some(Instant::now() + Duration::from_millis(120));
         self.prepared_at = None;
         self.error = None;
@@ -242,43 +357,60 @@ impl Preview {
         self.stale = true;
     }
 
+    /// Use the checked result of a graphical edit without another debounce or render.
+    pub(crate) fn accepted(
+        &mut self,
+        ctx: &egui::Context,
+        format: Format,
+        source: &str,
+        pixels: Pixels,
+    ) {
+        self.update_source(format, source, None);
+        self.pending = None;
+        self.due = None;
+        self.publish(ctx, pixels);
+    }
+
+    fn publish(&mut self, ctx: &egui::Context, pixels: Pixels) {
+        let raster_size = egui::vec2(
+            pixels.image.resolution()[0] as f32,
+            pixels.image.resolution()[1] as f32,
+        );
+        let Some(raster_aspect) = preview_aspect(raster_size) else {
+            self.error = Some("Diagram preview has invalid raster dimensions.".into());
+            return;
+        };
+        self.playback.requested = None;
+        self.warnings = pixels.warnings;
+        self.artwork = pixels.artwork;
+        self.prepared_at = Some(Instant::now());
+        self.aspect = Some(
+            self.artwork
+                .vector
+                .as_ref()
+                .and_then(|scene| preview_aspect(scene.size()))
+                .unwrap_or(raster_aspect),
+        );
+        self.texture =
+            Some(ctx.load_texture("native diagram", pixels.image, egui::TextureOptions::LINEAR));
+        self.error = None;
+        self.stale = false;
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(result) = self.pending.as_ref().and_then(Task::poll) {
             self.pending = None;
             ctx.request_repaint();
             match result {
-                Ok(Ok(pixels)) => {
-                    let raster_size = egui::vec2(
-                        pixels.image.resolution()[0] as f32,
-                        pixels.image.resolution()[1] as f32,
-                    );
-                    let Some(raster_aspect) = preview_aspect(raster_size) else {
-                        self.error = Some("Diagram preview has invalid raster dimensions.".into());
-                        return;
-                    };
-                    self.warnings = pixels.warnings;
-                    self.artwork = pixels.artwork;
-                    self.prepared_at = Some(Instant::now());
-                    self.aspect = Some(
-                        self.artwork
-                            .vector
-                            .as_ref()
-                            .and_then(|scene| preview_aspect(scene.size()))
-                            .unwrap_or(raster_aspect),
-                    );
-                    self.texture = Some(ctx.load_texture(
-                        "native diagram",
-                        pixels.image,
-                        egui::TextureOptions::LINEAR,
-                    ));
-                    self.error = None;
-                    self.stale = false;
-                }
+                Ok(Ok(pixels)) => self.publish(ctx, pixels),
                 Ok(Err(error)) => self.error = Some(error),
                 Err(little_clip_core::JobError::QueueFull) => {
                     self.due = Some(Instant::now() + Duration::from_millis(250));
                 }
                 Err(error) => self.error = Some(error.to_string()),
+            }
+            if self.error.is_some() {
+                self.playback = playback::Playback::default();
             }
         }
     }
@@ -297,32 +429,43 @@ impl Preview {
         {
             self.due = Some(Instant::now());
         }
-        if self.due.is_some_and(|due| Instant::now() >= due)
-            && self.pending.is_none()
-            && let Some((format, source, foreground)) = self.source.clone()
-        {
+        self.start_due(ctx, |preview| {
+            let (format, source, foreground) = preview.source.clone()?;
+            let frame = preview.playback.requested;
+            Some(Task::start(
+                BackgroundJobs::global(),
+                RENDER_BUDGET,
+                move |cancelled| {
+                    let Some(frame) = frame else {
+                        return Pixels::render(format, &source, foreground, cancelled);
+                    };
+                    #[cfg(test)]
+                    let rendered =
+                        clip_diagrams::diagram::render_chart_fixture(format, &source, frame)?;
+                    #[cfg(not(test))]
+                    let rendered = little_clip_render::diagram::render_chart_frame(
+                        format, &source, frame, cancelled,
+                    )?;
+                    Pixels::from_rendered(rendered, format)
+                },
+            ))
+        });
+    }
+
+    fn start_due(
+        &mut self,
+        ctx: &egui::Context,
+        start: impl FnOnce(&Self) -> Option<Task<Result<Pixels, String>>>,
+    ) {
+        if self.due.is_some_and(|due| Instant::now() >= due) && self.pending.is_none() {
             self.due = None;
             // Count failed refreshes too, so an expired image cannot cause a
             // render attempt every frame after a transient worker failure.
             self.prepared_at = Some(Instant::now());
-            self.stale = true;
-            self.pending = Some(Task::start(
-                BackgroundJobs::global(),
-                Duration::from_secs(10),
-                move |cancelled| {
-                    let rendered = if let Some(color) = foreground {
-                        little_clip_render::diagram::render_math(
-                            &source,
-                            format == Format::Math,
-                            color,
-                            cancelled,
-                        )?
-                    } else {
-                        little_clip_render::diagram::render(format, &source, cancelled)?
-                    };
-                    Pixels::from_rendered(rendered, format)
-                },
-            ));
+            // The displayed tick is still current for this source during
+            // playback. A source change clears the request in invalidate().
+            self.stale = self.playback.requested.is_none();
+            self.pending = start(self);
         }
         if self.pending.is_some() || self.due.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -485,7 +628,7 @@ impl Preview {
         ui.interact(rect, id, egui::Sense::click())
     }
 
-    pub(crate) fn math_error(&self) -> Option<&str> {
+    pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
@@ -498,21 +641,43 @@ impl Preview {
         source: &str,
     ) -> Option<NativeFrame> {
         self.prepare(ui, format, source, None);
+        self.frame(format)
+    }
+
+    /// Paint-only proposals share the normal debounce, cancellation and
+    /// queue retry. Retire the previous request before polling its channel.
+    pub(crate) fn draft_frame(
+        &mut self,
+        ctx: &egui::Context,
+        format: Format,
+        changed: bool,
+        start: impl FnOnce() -> Task<Result<Pixels, String>>,
+    ) -> Option<NativeFrame> {
+        if changed {
+            self.invalidate();
+        }
+        self.poll(ctx);
+        self.start_due(ctx, |_| Some(start()));
+        self.frame(format)
+    }
+
+    pub(crate) fn frame(&self, format: Format) -> Option<NativeFrame> {
         let texture = self.texture.as_ref()?;
-        let layout = match format {
-            Format::Excalidraw => self.artwork.drawing?,
-            Format::Wireviz | Format::Mermaid => {
-                let size = self
-                    .artwork
-                    .geometry
-                    .as_ref()
-                    .map_or_else(|| texture.resolution_vec2(), |g| g.size);
-                little_clip_render::diagram::DrawingLayout {
-                    origin: [0.0; 2],
-                    size: [f64::from(size.x), f64::from(size.y)],
-                }
+        let layout = if format == Format::Excalidraw {
+            self.artwork.drawing?
+        } else {
+            let size = self
+                .artwork
+                .geometry
+                .as_ref()
+                .map(|g| g.size)
+                .or_else(|| self.artwork.vector.as_ref().map(|scene| scene.size()))
+                .unwrap_or_else(|| texture.resolution_vec2());
+            preview_aspect(size)?;
+            little_clip_render::diagram::DrawingLayout {
+                origin: [0.; 2],
+                size: [size.x.into(), size.y.into()],
             }
-            _ => return None,
         };
         Some(NativeFrame {
             texture: texture.id(),
@@ -587,8 +752,50 @@ impl Preview {
         }
     }
 
+    pub(crate) fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     pub(crate) fn has_status(&self) -> bool {
         self.error.is_some() || !self.warnings.is_empty()
+    }
+
+    pub(crate) fn status_button(&self, ui: &mut egui::Ui, notices: &mut bool) {
+        if self.has_status() {
+            let label = if self.failed() { "Error" } else { "Notes" };
+            let color = if self.failed() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().warn_fg_color
+            };
+            ui.toggle_value(notices, egui::RichText::new(label).color(color))
+                .on_hover_ui(|ui| self.status_ui(ui));
+        }
+    }
+
+    pub(crate) fn editor_notices(
+        &self,
+        ui: &egui::Ui,
+        viewport: egui::Rect,
+        edit_error: Option<&str>,
+        notice: Option<&str>,
+        show_warnings: bool,
+    ) {
+        let show_status = self.failed() || show_warnings && self.has_status();
+        if edit_error.is_none() && notice.is_none() && !show_status {
+            return;
+        }
+        show_notices(ui, viewport, |ui| {
+            if let Some(error) = edit_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            if let Some(notice) = notice {
+                ui.small(notice);
+            }
+            if show_status {
+                self.status_ui(ui);
+            }
+        });
     }
 
     pub(crate) fn status_ui(&self, ui: &mut egui::Ui) {
@@ -701,6 +908,40 @@ mod tests {
         assert_eq!(preview_aspect(egui::vec2(240.0, 120.0)), Some(2.0));
     }
 
+    fn preview_pair(svg: &str, width: u32, height: u32) -> little_clip_render::diagram::Rendered {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        little_clip_render::diagram::Rendered {
+            svg: svg.into(),
+            png: png.into_inner(),
+            width,
+            height,
+            warnings: Vec::new(),
+            math: None,
+            drawing: None,
+            chart_frame: None,
+        }
+    }
+
+    #[test]
+    fn labels_that_exceed_the_vector_budget_show_one_notice() {
+        let mut preview = preview_pair(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><text y="20">Read</text></svg>"#,
+            80,
+            60,
+        );
+        let note = clip_diagrams::diagram::retained::prepare_preview(&preview.svg)
+            .err()
+            .unwrap();
+        preview.warnings.push(note.clone());
+        let pixels = Pixels::from_rendered(preview, Format::Umlet).unwrap();
+        assert!(pixels.artwork.vector.is_none());
+        assert_eq!(pixels.image.resolution(), [80, 60]);
+        assert_eq!(pixels.warnings, [note]);
+    }
+
     #[test]
     fn passive_formats_prepare_vectors_at_logical_size_independent_of_thumbnail_pixels() {
         for format in [
@@ -710,15 +951,12 @@ mod tests {
             Format::Dbml,
             Format::Math,
         ] {
-            let mut png = std::io::Cursor::new(Vec::new());
-            image::RgbaImage::new(10, 8)
-                .write_to(&mut png, image::ImageFormat::Png)
-                .unwrap();
-            let pixels = Pixels::from_rendered(little_clip_render::diagram::Rendered {
-                svg: r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800"><path d="M1 2C4 8 10 3 40 50" fill="none" stroke="black"/></svg>"#.into(),
-                png: png.into_inner(), width: 10, height: 8,
-                warnings: Vec::new(), math: None, drawing: None,
-            }, format).unwrap();
+            let preview = preview_pair(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800"><path d="M1 2C4 8 10 3 40 50" fill="none" stroke="black"/></svg>"#,
+                10,
+                8,
+            );
+            let pixels = Pixels::from_rendered(preview, format).unwrap();
             assert_eq!(
                 pixels.artwork.vector.unwrap().size(),
                 egui::vec2(1000.0, 800.0)
@@ -733,20 +971,54 @@ mod tests {
     }
 
     #[test]
+    fn native_d2_keeps_html_labels_in_the_raster_and_picks_in_the_svg_viewport() {
+        let pixels = Pixels::render(
+            Format::D2,
+            "one: Start\ntwo: Finish\none -> two: route\n",
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        let geometry = pixels.geometry().unwrap();
+        assert!(pixels.artwork.vector.is_none());
+        assert!(
+            geometry
+                .groups
+                .keys()
+                .any(|id| id.starts_with("d2-clip-edge_"))
+        );
+        assert!(!geometry.traces.is_empty());
+        let ratio = preview_aspect(geometry.size).unwrap();
+        let [width, height] = pixels.image.resolution();
+        assert!((width as f32 - height as f32 * ratio).abs() <= 1. + ratio);
+    }
+
+    #[test]
+    fn architecture_geometry_tracks_icons_independently_of_their_caption() {
+        let rendered=clip_diagrams::diagram::render_fixture(
+            Format::Mermaid,
+            "architecture-beta\n    service api(server)[A long title on a short icon]\n    service db(database)[Storage]\n    api:R --> L:db\n",
+            None,
+        ).unwrap();
+        let pixels = Pixels::from_rendered(rendered, Format::Mermaid).unwrap();
+        let groups = &pixels.geometry().unwrap().groups;
+        let api = groups["graph-0-architecture-service-api"];
+        let db = groups["graph-0-architecture-service-db"];
+        assert!(api.is_positive() && db.is_positive());
+        assert!(
+            (api.aspect_ratio() - 1.).abs() < 0.2,
+            "icon bounds include the label: {api:?}"
+        );
+        assert!(!api.intersects(db));
+    }
+
+    #[test]
     fn raster_effect_fallback_retains_mermaid_semantic_hit_geometry() {
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::new(100, 80)
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let rendered = little_clip_render::diagram::Rendered {
-            svg: r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><defs><mask id="m"><rect width="100" height="80" fill="white"/></mask></defs><g id="graph-0-clip-mermaid-node-61-part-0" transform="translate(10 20)"><g mask="url(#m)"><path d="M0 0h10v8h-10Z"/></g></g></svg>"##.into(),
-            png: png.into_inner(),
-            width: 100,
-            height: 80,
-            warnings: Vec::new(),
-            math: None,
-            drawing: None,
-        };
+        let rendered = preview_pair(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><defs><mask id="m"><rect width="100" height="80" fill="white"/></mask></defs><g id="graph-0-clip-mermaid-node-61-part-0" transform="translate(10 20)"><g mask="url(#m)"><path d="M0 0h10v8h-10Z"/></g></g></svg>"##,
+            100,
+            80,
+        );
         let pixels = Pixels::from_rendered(rendered, Format::Mermaid).unwrap();
         assert!(pixels.artwork.vector.is_none());
         assert!(

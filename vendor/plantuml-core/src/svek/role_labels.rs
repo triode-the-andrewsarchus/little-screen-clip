@@ -157,6 +157,44 @@ fn search_free_position(
     best
 }
 
+/// Keep an end label on its own end of a short link. Graphviz may put
+/// both cardinalities on the same side, or over the opposite class. Try
+/// both sides of the local tangent before displacing the label further.
+pub(crate) fn cardinality(
+    preferred: Point,
+    dim: Dimension,
+    endpoint: Point,
+    other: Point,
+    path: &[Point],
+    obstacles: &[RectangleArea],
+) -> Point {
+    let free = |pos| is_free(pos, dim, obstacles, Some(path));
+    if free(preferred) {
+        return preferred;
+    }
+    let towards = point_away_from(endpoint, other, path);
+    let dx = towards.0 - endpoint.0;
+    let dy = towards.1 - endpoint.1;
+    let (x, y) = endpoint;
+    let mut choices = Vec::new();
+    for along in [5.0, 12.0, 22.0] {
+        for gap in [7.0, 16.0, 26.0] {
+            if dx.abs() > dy.abs() {
+                let left = if dx > 0.0 { x + along } else { x - along - dim.width };
+                choices.extend([(left, y + gap), (left, y - gap - dim.height)]);
+            } else {
+                let top = if dy > 0.0 { y + along } else { y - along - dim.height };
+                choices.extend([(x + gap, top), (x - gap - dim.width, top)]);
+            }
+        }
+    }
+    choices.into_iter().filter(|&pos| free(pos))
+        .min_by(|&a, &b| distance(a, preferred).total_cmp(&distance(b, preferred)))
+        .unwrap_or_else(|| obstacles.iter().fold(preferred, |pos, &area| {
+            super::edge::move_label_away(area, pos, dim)
+        }))
+}
+
 fn is_free(
     pos: Point,
     dim: Dimension,
@@ -207,6 +245,22 @@ fn sample_segment(p1: Point, p2: Point) -> Vec<Point> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crowded_cardinalities_stay_off_the_class_and_opposite_label() {
+        let (start, end) = ((40., 40.), (82., 40.));
+        let samples = sample_segment(start, end);
+        let dim = Dimension::new(14., 12.);
+        let obstacles = [
+            RectangleArea::new(0., 0., 40., 80.),
+            RectangleArea::new(82., 0., 120., 80.),
+            RectangleArea::new(47., 45., 78., 60.),
+        ];
+        let pos = cardinality((44., 46.), dim, start, end, &samples, &obstacles);
+        assert!(is_free(pos, dim, &obstacles, Some(&samples)));
+        assert!(pos.0 < (start.0 + end.0) / 2.0);
+        assert_eq!(cardinality(pos, dim, start, end, &samples, &obstacles), pos);
+    }
 
     #[test]
     fn mirrors_to_other_side() {

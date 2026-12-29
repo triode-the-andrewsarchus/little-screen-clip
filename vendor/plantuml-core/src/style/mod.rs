@@ -412,8 +412,16 @@ impl Style {
         skin: &crate::skin::SkinParam,
         line_break: &crate::klimt::creole::LineBreakStrategy,
     ) -> std::rc::Rc<dyn crate::klimt::shape::TextBlock> {
-        use crate::klimt::shape::{with_margin, TextBlockBordered};
-        let text_block = note.create_block(
+        self.bordered(self.text_block(note, skin, line_break))
+    }
+
+    pub(crate) fn text_block(
+        &self,
+        note: &crate::klimt::creole::display::Display,
+        skin: &crate::skin::SkinParam,
+        line_break: &crate::klimt::creole::LineBreakStrategy,
+    ) -> std::rc::Rc<dyn crate::klimt::shape::TextBlock> {
+        note.create_block(
             &self.font_configuration(None),
             self.horizontal_alignment(),
             &skin.skin_simple(),
@@ -423,7 +431,14 @@ impl Style {
             None,
             0.0,
             0.0,
-        );
+        )
+    }
+
+    pub(crate) fn bordered(
+        &self,
+        text_block: std::rc::Rc<dyn crate::klimt::shape::TextBlock>,
+    ) -> std::rc::Rc<dyn crate::klimt::shape::TextBlock> {
+        use crate::klimt::shape::{with_margin, TextBlockBordered};
         let bordered = std::rc::Rc::new(TextBlockBordered {
             text_block,
             stroke: Some(self.stroke()),

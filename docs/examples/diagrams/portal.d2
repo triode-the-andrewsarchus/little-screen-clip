@@ -1,0 +1,12 @@
+direction: right
+reader: Reader { shape: person }
+desktop: File manager {
+  browser: Browser
+  preview: Preview { style.fill: "#a9d5eb" }
+  browser -> preview: Inspect
+}
+store: Cache { shape: cylinder }
+reader -> desktop.browser: Browse
+desktop.preview <-> store: Images {
+  style.stroke-dash: 4
+}

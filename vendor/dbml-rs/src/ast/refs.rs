@@ -80,7 +80,7 @@ impl FromStr for ReferentialAction {
   type Err = String;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    match s {
+    match s.to_ascii_lowercase().as_str() {
       "no action" => Ok(Self::NoAction),
       "cascade" => Ok(Self::Cascade),
       "restrict" => Ok(Self::Restrict),

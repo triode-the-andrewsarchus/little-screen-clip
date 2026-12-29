@@ -1,0 +1,68 @@
+<mxfile host="local">
+  <diagram id="release" name="Release">
+    <mxGraphModel pageWidth="800" pageHeight="480">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" value="Delivery" parent="0"/>
+        <mxCell id="build" value="Build" style="swimlane;startSize=32;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="40" y="30" width="690" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="deploy" value="Deploy" style="swimlane;startSize=32;rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="40" y="230" width="690" height="160" as="geometry"/>
+        </mxCell>
+        <object id="source" label="Repository" owner="Source control">
+          <mxCell style="shape=folder;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="build">
+            <mxGeometry x="40" y="60" width="140" height="70" as="geometry"/>
+          </mxCell>
+        </object>
+        <mxCell id="test" value="Build and test" style="shape=process;rounded=0;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="build">
+          <mxGeometry x="270" y="60" width="150" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="image" value="Signed image" style="shape=document;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="build">
+          <mxGeometry x="510" y="60" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="registry" value="Registry" style="shape=cylinder;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="deploy">
+          <mxGeometry x="510" y="50" width="140" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="stage" value="Staging" style="rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="deploy">
+          <mxGeometry x="270" y="60" width="150" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="live" value="Production" style="shape=cloud;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="deploy">
+          <mxGeometry x="30" y="45" width="160" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="a" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="source" target="test" parent="build">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="b" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="test" target="image" parent="build">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="c" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="image" target="registry" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="d" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="registry" target="stage" parent="deploy">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e" value="Approved" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="stage" target="live" parent="deploy">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="rollback" name="Rollback">
+    <mxGraphModel pageWidth="800" pageHeight="480">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" value="Recovery" parent="0"/>
+        <mxCell id="snapshot" value="Previous image" style="shape=cylinder;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="40" y="80" width="140" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="live" value="Production" style="shape=cloud;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="340" y="80" width="160" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="restore" value="Restore" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" source="snapshot" target="live" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

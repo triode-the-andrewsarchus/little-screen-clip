@@ -106,17 +106,19 @@ fn relocated_application_uses_its_bundled_goat_companion() {
         )
         .unwrap()
     };
-    // A marker proves sibling discovery won over the development-path fallback.
+    // Consume stdin before exiting, as the real helper does. Otherwise
+    // the writer can race the marker and report a broken pipe instead.
     for helper in &helpers {
         let path = deployment.path().join(helper.file_name().unwrap());
         fs::write(
             &path,
-            "#!/bin/sh\nprintf 'owned GoAT deployment marker' >&2\nexit 7\n",
+            "#!/bin/sh\nwhile IFS= read -r row; do :; done\nprintf 'owned GoAT deployment marker' >&2\nexit 7\n",
         )
         .unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    assert!(run().unwrap_err().contains("owned GoAT deployment marker"));
+    let marker = run().unwrap_err();
+    assert!(marker.contains("owned GoAT deployment marker"), "{marker}");
     for helper in &helpers {
         fs::copy(helper, deployment.path().join(helper.file_name().unwrap())).unwrap();
     }

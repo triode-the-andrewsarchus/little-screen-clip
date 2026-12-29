@@ -1,0 +1,35 @@
+{
+  "$schema": "https://vega.github.io/schema/vega/v6.json",
+  "title": "Workshop hours used (bars) and planned (diamonds)",
+  "width": 410,
+  "height": 230,
+  "background": "white",
+  "padding": 12,
+  "data": [{"name": "jobs", "values": [
+    {"stage": "Cutting", "used": 12, "planned": 16},
+    {"stage": "Folding", "used": 18, "planned": 20},
+    {"stage": "Welding", "used": 23, "planned": 18},
+    {"stage": "Painting", "used": 10, "planned": 12},
+    {"stage": "Packing", "used": 16, "planned": 15}
+  ]}],
+  "scales": [
+    {"name": "hours", "type": "linear", "domain": {"data": "jobs", "fields": ["used", "planned"]}, "range": "width", "zero": true, "nice": true},
+    {"name": "tasks", "type": "band", "domain": {"data": "jobs", "field": "stage"}, "range": [0, {"signal": "height"}], "padding": 0.32}
+  ],
+  "axes": [
+    {"orient": "bottom", "scale": "hours", "title": "Hours", "grid": true},
+    {"orient": "left", "scale": "tasks", "tickSize": 0, "labelPadding": 8}
+  ],
+  "marks": [
+    {"name": "Logged", "type": "rect", "from": {"data": "jobs"}, "encode": {"enter": {
+      "x": {"scale": "hours", "field": "used"}, "x2": {"scale": "hours", "value": 0},
+      "y": {"scale": "tasks", "field": "stage"}, "height": {"scale": "tasks", "band": 1},
+      "fill": {"value": "#8ac2eb"}, "cornerRadius": {"value": 3}
+    }}},
+    {"name": "Plan", "type": "symbol", "from": {"data": "jobs"}, "encode": {"enter": {
+      "x": {"scale": "hours", "field": "planned"}, "y": {"scale": "tasks", "field": "stage", "band": 0.5},
+      "shape": {"value": "diamond"}, "size": {"value": 240}, "fill": {"value": "#944619"},
+      "stroke": {"value": "#ffffff"}, "strokeWidth": {"value": 1.4}
+    }}}
+  ]
+}

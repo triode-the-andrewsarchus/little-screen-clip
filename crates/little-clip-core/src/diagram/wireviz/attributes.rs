@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn read(root: &Mapping) -> Result<Harness, String> {
+pub(super) fn read(root: &Mapping, preview: bool) -> Result<Harness, String> {
     let connector_definitions = components(root, "connectors")?;
     let cable_definitions = components(root, "cables")?;
     if connector_definitions.len() + cable_definitions.len() > MAX_COMPONENTS {
@@ -9,7 +9,7 @@ pub(super) fn read(root: &Mapping) -> Result<Harness, String> {
     let mut terminals = 0;
     let mut connectors = Vec::new();
     for (name, attributes) in connector_definitions {
-        let connector = connector(name, attributes)?;
+        let connector = connector(name, attributes, preview)?;
         terminals += connector.pins.len();
         if terminals > MAX_TERMINALS {
             return Err("WireViz exceeds the terminal budget".into());
@@ -37,14 +37,21 @@ pub(super) fn read(root: &Mapping) -> Result<Harness, String> {
         connectors,
         cables,
         links: Vec::new(),
+        loose_part_notes: Vec::new(),
         background: None,
         warnings: Vec::new(),
     };
+    if harness.connectors.iter().any(|c| c.pins.len() < c.pincount) {
+        harness.warnings.push("Only explicitly listed connector terminals are shown. Unlisted pin identities are not inferred.".into());
+    }
     presentation::apply(root, &mut harness)?;
     Ok(harness)
 }
 
-fn components<'a>(root: &'a Mapping, key: &str) -> Result<Vec<(&'a str, &'a Mapping)>, String> {
+pub(super) fn components<'a>(
+    root: &'a Mapping,
+    key: &str,
+) -> Result<Vec<(&'a str, &'a Mapping)>, String> {
     let Some(value) = root.get_str(key) else {
         return Ok(Vec::new());
     };
@@ -63,17 +70,26 @@ fn components<'a>(root: &'a Mapping, key: &str) -> Result<Vec<(&'a str, &'a Mapp
         .collect()
 }
 
-fn connector(name: &str, attrs: &Mapping) -> Result<Connector, String> {
+fn connector(name: &str, attrs: &Mapping, preview: bool) -> Result<Connector, String> {
     let simple = match text(attrs, "style")?.as_deref() {
         None => false,
         Some("simple") => true,
         Some(style) => return Err(format!("Unsupported connector style {style:?}")),
     };
+    let (pincount, pins) = connector_pins(name, attrs, simple, preview)?;
     Ok(Connector {
         name: name.to_owned(),
+        housing_color: text(attrs, "color")?,
         description: text(attrs, "type")?,
+        subtype: attrs
+            .get_str("subtype")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         notes: text(attrs, "notes")?,
-        pins: connector_pins(name, attrs, simple)?,
+        part_notes: Vec::new(),
+        image: None,
+        pincount,
+        pins,
         simple,
         show_name: presentation::flag(attrs, "show_name", !simple && !name.starts_with("__"))?,
         show_pincount: presentation::flag(attrs, "show_pincount", !simple)?,
@@ -84,23 +100,39 @@ fn connector(name: &str, attrs: &Mapping) -> Result<Connector, String> {
     })
 }
 
-fn connector_pins(name: &str, attrs: &Mapping, simple: bool) -> Result<Vec<Pin>, String> {
+fn connector_pins(
+    name: &str,
+    attrs: &Mapping,
+    simple: bool,
+    preview: bool,
+) -> Result<(usize, Vec<Pin>), String> {
     let ids = list(attrs, "pins")?;
     let labels = list(attrs, "pinlabels")?;
     let colors = list(attrs, "pincolors")?;
-    let inferred = if !ids.is_empty() {
-        ids.len().max(labels.len()).max(colors.len())
-    } else {
-        labels.len().max(colors.len()).max(usize::from(simple))
-    };
+    let inferred = ids
+        .len()
+        .max(labels.len())
+        .max(colors.len())
+        .max(usize::from(simple));
     let count = count(attrs, "pincount", inferred)?;
-    if (!ids.is_empty() && ids.len() != count) || labels.len() > count || (simple && count != 1) {
+    let represented = if preview && !ids.is_empty() {
+        ids.len().min(count)
+    } else {
+        count
+    };
+    if (!ids.is_empty() && ids.len() != represented)
+        || labels.len() > represented
+        || (simple && count != 1)
+    {
         return Err(format!("Inconsistent pin count on {name}"));
     }
-    if colors.len() > count {
+    if colors.len() > represented {
         return Err(format!("Too many pin colors on {name}"));
     }
-    numbered_pins(name, ids, labels, colors, count)
+    Ok((
+        count,
+        numbered_pins(name, ids, labels, colors, represented)?,
+    ))
 }
 
 fn numbered_pins(
@@ -131,14 +163,18 @@ fn numbered_pins(
 
 fn cable(name: &str, attrs: &Mapping) -> Result<Cable, String> {
     let bundle = match text(attrs, "category")?.as_deref() {
-        None => false,
+        None | Some("cable") => false,
         Some("bundle") => true,
         Some(category) => return Err(format!("Unsupported cable category {category:?}")),
     };
     Ok(Cable {
         name: name.to_owned(),
+        jacket_color: text(attrs, "color")?,
         description: text(attrs, "type")?,
+        dimensions: presentation::dimensions(attrs),
         notes: text(attrs, "notes")?,
+        part_notes: Vec::new(),
+        image: None,
         wires: cable_wires(name, attrs)?,
         shield: shield(attrs)?,
         bundle,

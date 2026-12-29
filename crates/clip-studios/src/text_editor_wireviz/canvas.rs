@@ -57,18 +57,21 @@ impl WireEditor {
         if !ready {
             return;
         }
-        let hover = response.hover_pos().and_then(|position| {
-            let point = self.camera.world(position, rect);
-            let point = egui::pos2(point[0] as f32, point[1] as f32);
-            hits.iter()
-                .filter(|(_, bounds)| bounds.contains(point))
-                .min_by(|(_, a), (_, b)| {
-                    a.center()
-                        .distance_sq(point)
-                        .total_cmp(&b.center().distance_sq(point))
-                })
-                .map(|(target, _)| *target)
-        });
+        let hover = clip_ui::ui_ext::drag_position(ui, response)
+            .or_else(|| response.hover_pos())
+            .filter(|p| rect.contains(*p))
+            .and_then(|position| {
+                let point = self.camera.world(position, rect);
+                let point = egui::pos2(point[0] as f32, point[1] as f32);
+                hits.iter()
+                    .filter(|(_, bounds)| bounds.contains(point))
+                    .min_by(|(_, a), (_, b)| {
+                        a.center()
+                            .distance_sq(point)
+                            .total_cmp(&b.center().distance_sq(point))
+                    })
+                    .map(|(target, _)| *target)
+            });
         let pointer = self.terminal_input(ui, response, hover);
         if response.clicked() {
             response.request_focus();
@@ -120,27 +123,25 @@ impl WireEditor {
             ui.heading("Explore the harness");
             ui.label("Select a pin or conductor to highlight its electrical path and inspect its mapping.");
             ui.small(format!(
-                "{} connectors · {} cables",
+                "Connectors  {}  ·  Cables  {}",
                 harness.connectors.iter().filter(|c| c.used).count(),
                 harness.cables.iter().filter(|c| c.used).count()
             ));
             return None;
         };
         ui.strong(endpoint_name(harness, target));
-        ui.small(format!("{} linked terminals", self.connected.len()));
+        if self.connected.len() <= 1 {
+            ui.small("No linked terminals");
+        } else {
+            ui.small(format!(
+                "{} terminals on this circuit",
+                self.connected.len()
+            ));
+        }
         ui.separator();
         let mut edit = match target {
             Endpoint::Pin { connector, pin } => {
-                ui.label("Pin label");
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.label)
-                        .id_salt("harness_pin_label")
-                        .desired_width(ui.available_width()),
-                );
-                let apply = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                (ui.add(ButtonRole::Secondary.button("Apply label", palette))
-                    .clicked()
-                    || apply)
+                self.label_editor(ui, palette, "Pin label")
                     .then(|| Edit::PinLabel {
                         connector,
                         pin,
@@ -150,7 +151,17 @@ impl WireEditor {
             Endpoint::Cable {
                 cable,
                 conductor: Conductor::Wire(wire),
-            } => self.color_editor(ui, palette, cable, wire),
+            } => {
+                if self.designer.active && self.label_editor(ui, palette, "Wire label") {
+                    Some(Edit::WireLabel {
+                        cable,
+                        wire,
+                        label: self.label.clone(),
+                    })
+                } else {
+                    self.color_editor(ui, palette, cable, wire)
+                }
+            }
             Endpoint::Cable {
                 conductor: Conductor::Shield,
                 ..
@@ -186,6 +197,19 @@ impl WireEditor {
             ui.small(format!("…and {} more", connected.len() - 12));
         }
         edit
+    }
+
+    fn label_editor(&mut self, ui: &mut egui::Ui, palette: &AppPalette, title: &str) -> bool {
+        ui.label(title);
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.label)
+                .id_salt(title)
+                .desired_width(ui.available_width()),
+        );
+        let apply = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add(ButtonRole::Secondary.button("Apply label", palette))
+            .clicked()
+            || apply
     }
 
     fn color_editor(

@@ -212,7 +212,7 @@ fn terminal_drag_submits_one_typed_connection_only_on_valid_release() {
     gesture_frame(&ctx, &mut editor, vec![pointer(false)], Some(to));
     assert!(editor.drag.is_none());
     assert!(
-        matches!(editor.request.as_ref().map(|request| &request.edit), Some(Edit::Connect { from: a, to: b }) if *a == from && *b == to)
+        matches!(editor.request.as_ref().map(|request| &request.edit), Some(Change::Native(Edit::Connect { from: a, to: b })) if *a == from && *b == to)
     );
 }
 
@@ -269,4 +269,76 @@ fn changing_model_snapshot_cancels_an_in_progress_drag() {
     );
     assert!(editor.drag.is_none());
     assert!(!editor.busy());
+}
+
+#[test]
+fn designer_pin_drag_is_one_project_transaction() {
+    let ctx = egui::Context::default();
+    let source: Arc<str> = clip_harness::examples::example(0).into();
+    let mut editor = WireEditor {
+        source: Some(source.clone()),
+        model: Some(Arc::new(Model::parse(&source).unwrap())),
+        ..Default::default()
+    };
+    editor.designer.active = true;
+    let from = Endpoint::Pin {
+        connector: 0,
+        pin: 1,
+    };
+    let to = Endpoint::Pin {
+        connector: 1,
+        pin: 2,
+    };
+    gesture_frame(&ctx, &mut editor, vec![pointer(true)], Some(from));
+    gesture_frame(&ctx, &mut editor, vec![pointer(false)], Some(to));
+    let change = editor.request.as_ref().unwrap().edit.clone();
+    let update = edit_source(editor.model.clone().unwrap(), source, change).unwrap();
+    assert!(update.publish);
+    assert!(update.model.report.trace(from).contains(&to));
+    assert_eq!(update.model.report.cuts.rows.len(), 2);
+    assert_eq!(update.model.report.wiring.rows.len(), 4);
+}
+
+#[test]
+fn rejected_source_drops_the_previous_terminal_map_even_when_it_can_be_previewed() {
+    let mut editor = unwired_editor();
+    let source = "connectors: {F: {style: simple}}\ncables: {W: {wirecount: 2}}\nconnections: [[F., {W: [1,2]}]]";
+    assert!(editor.poll(&egui::Context::default(), source).is_none());
+    assert!(editor.model_stale);
+    let Err(error) = Model::parse(source) else {
+        panic!("generated instances must be read-only")
+    };
+    editor.fail(error);
+    assert!(editor.model.is_none());
+    assert!(editor.parse_error.is_some());
+    assert!(little_clip_core::diagram::wireviz::preview(source).is_ok());
+}
+
+#[test]
+fn replacing_the_source_starts_a_repaint_even_if_a_stale_board_hides_the_spinner() {
+    let mut editor = WireEditor {
+        source: Some(Arc::from(SOURCE)),
+        model: Some(Arc::new(Model::parse(SOURCE).unwrap())),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let frame = |e: &mut WireEditor, src: &str| {
+        let mut output = ctx.run_ui(Default::default(), |ui| e.prepare(ui, src));
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    for _ in 0..4 {
+        frame(&mut editor, SOURCE);
+    }
+    assert!(frame(&mut editor, SOURCE) > Duration::from_millis(100));
+    let replacement = clip_harness::examples::example(0);
+    assert!(editor.poll(&ctx, &replacement).is_none());
+    assert!(editor.model_stale);
+    editor.retry = None; // The quiet period for a replacement has elapsed.
+    let delay = frame(&mut editor, &replacement);
+    assert!(editor.pending.is_some());
+    assert!(
+        delay <= Duration::from_millis(50),
+        "needs a poll after admitting the read, got {delay:?}"
+    );
 }

@@ -1,0 +1,12 @@
+digraph Review {
+    rankdir=LR;
+    node [shape=box, style="rounded,filled", fontname="Helvetica", color="#205378", fillcolor="#d0ebff"];
+    draft [label="Draft"];
+    approve [label="Ready?", shape=diamond, fillcolor="#ffec99"];
+    publish [label="Publish", fillcolor="#b2f2bb"];
+    revise [label="Revise", fillcolor="#ffc9c9"];
+    draft -> approve;
+    approve -> publish [label="yes", color="#158672"];
+    approve -> revise [label="no", color="#c94651"];
+    revise -> draft [style=dashed];
+}

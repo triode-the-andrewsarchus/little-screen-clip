@@ -6,6 +6,7 @@ tags: [Pikchr, SvgBob, Mermaid, Lini, Graphviz, D2, BPMN, WireViz]
 # From source to preview
 
 These diagrams also have standalone source files beside this document.
+See the [graphical editor catalog](../../diagrams/diagram-editors-user.md) for supported gestures.
 
 ![Mermaid flowchart in List view](strip:graphs)
 
@@ -85,7 +86,76 @@ Incomplete or failed inferred renders stay readable text on the little screen.
 Use Copy source to publish edits, or Save As to create a new file in an existing
 directory. Original clipboard bytes are retained until explicitly edited.
 
+## Graphs and charts
+
+- Reconnect the equation in the [TikZ pipeline](native-tikz.tikz) or
+  resize the [circles and ellipse](gauges.tikz) using their rim handles.
+  See [Draw on a TikZ figure](../../diagrams/diagram-editors-user.md#draw-on-a-tikz-figure).
+- Insert a step in [Pipeline](pipeline.blockdiag) or move an activity in
+  [Review](review.actdiag) with the [BlockDiag and ActDiag editors](../../diagrams/blockdiag-editor-user.md).
+- Choose the members of a [workspace view](architecture.structurizr) or
+  reorder [requests](requests.structurizr) in the
+  [architecture editor](../../diagrams/architecture-editor-user.md).
+
+- Try the [publishing whiteboard](publishing.excalidraw) to align a card
+  between its neighbors with [Excalidraw guides](../../diagrams/excalidraw-editing-user.md).
+- Drag a point in the [forecast range](weather-band.vl.json) or compare
+  planned and actual [workshop hours](workshop.vega.json) with the
+  [chart editor](../../diagrams/vega-editor-user.md).
+- Connect named ports in the [delivery graph](delivery.gv) or change the
+  [order routing flowchart](fulfillment.mermaid) by dropping a decision on
+  an arrow.
+- Try pages and swimlanes in the [release drawing](release.drawio) or
+  adjust a route in the [dispatch process](dispatch.bpmn).
+- Split, move or resize a field in the [packet header](datagram.mermaid).
+- Try a directed [review loop](decision.gv) or an undirected [street
+  network](network.gv). Select the same link in the graph and its matrix.
+- Compare [orders and targets](orders.vl.json) across two Vega-Lite layers.
+  For a scatter plot, open [routes](routes.vl.json).
+- In Vega, [parcels](loads.vega.json) uses an area and a line for two
+  measures on the same timeline.
+
+## Mermaid layouts
+
+- Navigate [Field study](field-study.mermaid) with the
+  [mind map editor](../../diagrams/mermaid-mindmap-user.md). This example
+  includes a named topic, a class, an icon and Markdown.
+- Compare the [Mermaid recorder](recorder.mermaid) and its
+  [PlantUML equivalent](recorder.puml). Select **Walk** and try the paths
+  in the [state editor](../../diagrams/mermaid-editor-user.md).
+- Move a task in the [shift handoff](shift-handoff.mermaid) to see the
+  effect on the next few hours. The [spring release](spring-release.mermaid)
+  uses milestones and skips weekends. Both open in the
+  [schedule editor](../../diagrams/mermaid-gantt-user.md).
+
+- Add a database to the [store model](c4.mermaid) in the
+  [C4 editor](../../diagrams/mermaid-c4-user.md).
+- Find a missing verification in the [breaker](requirements.mermaid) with
+  the [requirements editor](../../diagrams/mermaid-requirements-user.md).
+- Move a score in the [camera comparison](comparison.mermaid) with the
+  [radar editor](../../diagrams/mermaid-radar-user.md).
+- Open the [disk usage map](storage.mermaid) in the
+  [treemap editor](../../diagrams/mermaid-treemap-user.md) and drag
+  a divider to redistribute storage.
+
+- Connect services by their side ports in [Service topology](services.mermaid).
+  The [topology guide](../../diagrams/mermaid-topology-user.md) covers routing and groups.
+- Move [blocks](blocks.mermaid) and change their spans with the
+  [block grid editor](../../diagrams/mermaid-blocks-user.md).
+- Trace [energy flows](energy.mermaid), edit a quantity and check the balance
+  in the [Sankey editor](../../diagrams/mermaid-sankey-user.md).
+
+## Branch history
+
+Use [Release branches](changes.mermaid) to try a merge or a cherry-pick
+in the [Mermaid Git history editor](../../diagrams/mermaid-history-user.md).
+
 ## Digital timing
+
+Select a port in [Stream adapter](stream.symbolator.v) or switch between
+the entities in [Audio interfaces](codec.symbolator.vhdl). The
+[Symbolator guide](../../diagrams/symbolator-editing-user.md) covers bus
+widths, names, sections and pin order.
 
 ```wavedrom
 {signal:[{name:'clock',wave:'p.......'},{name:'data',wave:'x3..4..x',data:['Address','Payload']}]}
@@ -96,13 +166,17 @@ files need a distinctive WaveJSON structure; ordinary JSON stays text. Explicit
 `.wavejson` and `.wavedrom` files select the renderer even while source is invalid.
 Register (`reg`) and logic (`assign`) figures also render.
 
-Timing files also have a direct signal-cell painter. Choose a state and click or
-drag a lane; use Undo/Redo or Ctrl+Z/Ctrl+Shift+Z while the canvas is focused.
-The source and rendered timing stay linked, including comments and unrelated
-properties. Gaps/subcycles, adding lanes and editing bus labels/arcs still use
-the highlighted source editor.
+Use the [Wave editor](../../diagrams/wavedrom-editing-user.md) to drag signal
+transitions, change bus labels and link events. Try a grouped
+[bus transfer](bus-handshake.wavejson), a [control register](control-register.wavejson)
+or a [logic circuit](read-enable.wavejson). Each edit updates the same source
+and has one Undo step.
 
 ## UML compartments
+
+Compare the checkout model as [Mermaid classes](checkout-classes.mermaid),
+[Mermaid entities](checkout-entities.mermaid) or [PlantUML](checkout-model.puml).
+Select a member to inspect its type and the relationships between records.
 
 [Nomnoml example](nomnoml-user.md) embeds `pipeline.nomnoml`. Both `.nomnoml` and
 `.noml` open highlighted source with a live native preview. Classifiers,
@@ -153,6 +227,9 @@ also opens this language; Eclipse ERMaster XML with that suffix remains XML.
 These previews use the original bracket/entity syntax, not Rusterd's separate DSL.
 
 ### PlantUML and C4
+
+Open [Review a change](activity.puml) and use the [activity editor](../../diagrams/plantuml-activity-user.md)
+to insert a decision, move a step to another branch or add a swimlane.
 
 `sequence.puml` shows native sequence messages and activation; `architecture.puml`
 uses the bundled C4 library, including its person sprite. `plantuml-user.md` embeds

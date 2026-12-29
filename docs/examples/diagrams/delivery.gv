@@ -1,0 +1,35 @@
+digraph Delivery {
+    rankdir=LR;
+    graph [pad="0.22", nodesep="0.45", ranksep="0.55", fontname="Helvetica", fontsize=13];
+    node [shape=box, fontname="Helvetica", fontsize=12, style="rounded,filled", color="#286587", fillcolor="#d9f0ff"];
+    edge [fontname="Helvetica", fontsize=11, color="#335c76", arrowsize=0.76];
+
+    subgraph cluster_orders {
+        label="Order desk";
+        color="#77b6d9";
+        style=rounded;
+        basket [label="Basket"];
+        charge [label="Payment"];
+        orders [shape=Mrecord, label="{Orders|{<ok> Paid|<hold> Hold}}"];
+        basket -> charge -> orders;
+    }
+
+    subgraph cluster_delivery {
+        label="Delivery";
+        color="#65b99c";
+        style=rounded;
+        node [color="#217d66", fillcolor="#d3f7e9"];
+        pack [label="Pack"];
+        route [label="Local?", shape=diamond, fillcolor="#fff0b5"];
+        courier [label="Courier"];
+        post [label="Post"];
+        pack -> route;
+        route -> courier [label="yes"];
+        route -> post [label="no"];
+    }
+
+    // Reconcile held orders without blocking shipment.
+    review [label="Review", shape=note, color="#9c5a26", fillcolor="#ffe6c9"];
+    orders:ok -> pack [color="#217d66", penwidth=1.6];
+    orders:hold -> review [color="#b35824", style=dashed];
+}

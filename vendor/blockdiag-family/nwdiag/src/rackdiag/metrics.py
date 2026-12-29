@@ -12,6 +12,8 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip improves layout defaults for tall racks.
 
 from __future__ import division
 
@@ -30,14 +32,17 @@ class DiagramMetrics(blockdiag.metrics.DiagramMetrics):
         self.span_height = 0
         self.span_width = 0
         super(DiagramMetrics, self).__init__(diagram, **kwargs)
+        # Full-height racks are scaled to fit vertically. Give their
+        # default labels more of each unit and reserve matching width.
+        self.tall_default_font = (
+            diagram.colheight >= 32 and diagram.fontsize is None)
+        if self.tall_default_font and diagram.node_width is None:
+            self.node_width = self.cellsize * 24
 
-        labelsize = [self.textsize(r.display_label, font=self.font_for(r))
-                     for r in diagram.racks if r.display_label]
-        if labelsize:
-            labelheight = (max(size.height for size in labelsize) +
-                           self.line_spacing * 2)
-        else:
-            labelheight = 0
+        labelheight = max(
+            (self.textsize(r.display_label, font=self.font_for(r)).height +
+             self.line_spacing * 2 for r in diagram.racks if r.display_label),
+            default=0)
 
         # reset node_width FORCE
         self.spreadsheet.node_width = defaultdict(lambda: self.node_width)
@@ -47,13 +52,20 @@ class DiagramMetrics(blockdiag.metrics.DiagramMetrics):
         self.spreadsheet.set_span_width(0, span_width)
 
         for rack in diagram.racks:
-            x = rack.xy.x + rack.colwidth
-            self.spreadsheet.set_span_width(x, span_width)
+            start = rack.xy.x
+            self.spreadsheet.set_span_width(start + rack.colwidth, span_width)
 
             if rack.colwidth > 1:
                 node_width = self.node_width // rack.colwidth
-                for i in range(rack.colwidth):
-                    self.spreadsheet.set_node_width(rack.xy.x + i, node_width)
+                for x in range(start, start + rack.colwidth):
+                    self.spreadsheet.set_node_width(x, node_width)
+
+    def font_for(self, element):
+        font = super(DiagramMetrics, self).font_for(element)
+        if self.tall_default_font and (element is None or element.fontsize is None):
+            font = font.duplicate()
+            font.size = max(font.size, min(24, self.node_height * 2 // 5))
+        return font
 
     def racklabel(self, rack):
         cell = self.cell(rack)

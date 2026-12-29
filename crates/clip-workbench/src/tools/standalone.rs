@@ -41,6 +41,7 @@ fn lookup(name: &str) -> Option<&'static Entry> {
     let key = match id.as_str() {
         "calculator" | "standard-calculator" => "standard",
         "optics-bench" => "optical-bench",
+        "pinout-bench" => "harness-maker",
         "data" => "table",
         _ => &id,
     };
@@ -439,6 +440,8 @@ mod tests {
             ("antenna-coverage", Category::Radio, 0),
             ("hackrf", Category::Radio, 1),
             ("webcam", Category::Hardware, 1),
+            ("harness-maker", Category::Hardware, 2),
+            ("pinout-bench", Category::Hardware, 2),
         ] {
             let entry = lookup(id).unwrap();
             assert_eq!((entry.category, entry.index), (section, index));

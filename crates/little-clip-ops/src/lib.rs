@@ -1040,31 +1040,34 @@ fn op_diff(hand: &ClipItem, slot: &ClipItem) -> Result<ClipItem, OpError> {
 
 /// Determines whether a given filesystem path contains readable text (valid UTF-8, non-binary, no null bytes in sample).
 pub fn is_text_file<P: AsRef<std::path::Path>>(path: P) -> bool {
-    let p = path.as_ref();
+    inspect_text_file(path, |_| ()).is_some()
+}
+
+/// Inspects the same bounded UTF-8 prefix used by [`is_text_file`].
+///
+/// Use this for hints on a worker. The sample can end mid-line and is not
+/// authoritative for loading or saving a document.
+pub fn inspect_text_file<T>(
+    path: impl AsRef<std::path::Path>,
+    inspect: impl FnOnce(&str) -> T,
+) -> Option<T> {
     use std::io::Read;
-    let Ok(mut file) = little_clip_core::kernel_interface::open_content(p, true) else {
-        return false;
-    };
+    let mut file = little_clip_core::kernel_interface::open_content(path.as_ref(), true).ok()?;
     let mut buffer = [0u8; 8192];
-    let Ok(n) = file.read(&mut buffer) else {
-        return false;
-    };
-    if n == 0 {
-        return true; // empty file is valid text
-    }
+    let n = file.read(&mut buffer).ok()?;
     let sample = &buffer[..n];
-    // Check for null bytes which indicate binary data
     if sample.contains(&0) {
-        return false;
+        return None;
     }
-    // Check if sample is valid UTF-8
-    match std::str::from_utf8(sample) {
-        Ok(_) => true,
-        Err(e) => {
-            // If error is at the very end of buffer due to truncated UTF-8 char, it's valid so far
-            e.valid_up_to() > 0 && e.error_len().is_none()
+    let text = match std::str::from_utf8(sample) {
+        Ok(text) => text,
+        // A multibyte character can straddle the sample boundary.
+        Err(e) if e.valid_up_to() > 0 && e.error_len().is_none() => {
+            std::str::from_utf8(&sample[..e.valid_up_to()]).ok()?
         }
-    }
+        Err(_) => return None,
+    };
+    Some(inspect(text))
 }
 
 /// Reads the contents of a text file up to `max_bytes` (or full if smaller).
@@ -1226,6 +1229,13 @@ mod tests {
 
         let preview = read_text_file_preview(&txt_path, 1024).unwrap();
         assert!(preview.contains("Hello, world!"));
+
+        let prefix = "a".repeat(8191);
+        std::fs::write(&txt_path, format!("{prefix}π end")).unwrap();
+        assert_eq!(inspect_text_file(&txt_path, str::to_owned), Some(prefix));
+        assert_eq!(inspect_text_file(&bin_path, str::len), None);
+        std::fs::write(&txt_path, "").unwrap();
+        assert_eq!(inspect_text_file(&txt_path, str::len), Some(0));
 
         let _ = std::fs::remove_file(&txt_path);
         let _ = std::fs::remove_file(&bin_path);

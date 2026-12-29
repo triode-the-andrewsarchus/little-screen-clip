@@ -85,7 +85,7 @@ impl Resolver for MemoryResolver {
     }
 }
 
-/// Resolver with the themes bundled in the library and nothing else.
+/// Offline resolver restricted to bundled themes and standard library files.
 pub struct BundledResolver;
 
 impl Resolver for BundledResolver {
@@ -97,8 +97,12 @@ impl Resolver for BundledResolver {
         super::stdlib::read(name)
     }
 
+    fn read_url(&self, url: &str) -> Option<String> {
+        super::stdlib::read_url(url)
+    }
+
     fn all_stdlib_names(&self) -> Vec<String> {
-        vec!["c4".to_string()]
+        vec!["archimate".into(), "c4".into(), "office".into()]
     }
 
     fn read_theme(

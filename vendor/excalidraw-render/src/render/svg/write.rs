@@ -782,6 +782,7 @@ impl SvgPlan {
                     source,
                     text,
                     color,
+                    bound,
                 } => {
                     if source.id().is_empty() || source.pointer().is_empty() {
                         return Err(FormatEncodeError::Encoding(
@@ -807,7 +808,7 @@ impl SvgPlan {
                     }
                     svg.push('>');
                     push_svg_link_hit_rect(&mut svg, link.as_deref(), *width, *height)?;
-                    push_text(&mut svg, text, *color, *width)?;
+                    push_text(&mut svg, text, *color, *width, *height, *bound)?;
                     svg.push_str("</g>");
                 }
                 SvgElementKind::Image {
@@ -1405,17 +1406,75 @@ mod tests {
     }
 }
 
+/// Some imported scenes replace a bound label without remeasuring its box.
+/// Keep the authored anchor and line spacing, adjusting only the glyph layer
+/// so the editor still sees the original source group and hit rectangle.
+fn bound_text_fit(
+    text: &super::super::text::ResolvedText,
+    width: f64,
+    anchor: f64,
+    height: f64,
+) -> Option<(f64, f64, f64)> {
+    let longest = text
+        .lines
+        .iter()
+        .map(|line| line.advance)
+        .fold(0.0, f64::max);
+    if width <= 0.0 || longest <= width + 1.0 {
+        return None;
+    }
+    let scale = width / longest;
+    Some((anchor * (1.0 - scale), height * (1.0 - scale) / 2.0, scale))
+}
+
+fn push_text_outlines<W: SvgSink + ?Sized>(
+    svg: &mut W,
+    text: &super::super::text::ResolvedText,
+    color: CanonicalColor,
+    width: f64,
+    height: f64,
+    anchor: f64,
+    bound: bool,
+) -> Result<(), FormatEncodeError> {
+    let fit = if bound {
+        bound_text_fit(text, width, anchor, height)
+    } else {
+        None
+    };
+    if let Some((x, y, scale)) = fit {
+        svg.push_str("<g transform=\"translate(");
+        push_svg_number(svg, x, "bound text x")?;
+        svg.push(' ');
+        push_svg_number(svg, y, "bound text y")?;
+        svg.push_str(") scale(");
+        push_svg_number(svg, scale, "bound text scale")?;
+        svg.push_str(")\">");
+    }
+    for line in &text.lines {
+        push_label_outline(svg, line, color, 0.0)?;
+    }
+    if fit.is_some() {
+        svg.push_str("</g>");
+    }
+    Ok(())
+}
+
 /// Write one resolved text element, retaining native contours when requested.
 fn push_text<W: SvgSink + ?Sized>(
     svg: &mut W,
     text: &super::super::text::ResolvedText,
     color: CanonicalColor,
     width: f64,
+    height: f64,
+    bound: bool,
 ) -> Result<(), FormatEncodeError> {
+    let (line_x, text_anchor) = match text.text_align {
+        ResolvedTextAlign::Left => (0.0, "start"),
+        ResolvedTextAlign::Center => (width / 2.0, "middle"),
+        ResolvedTextAlign::Right => (width, "end"),
+    };
     if cfg!(feature = "svg-text-outlines") {
-        for line in &text.lines {
-            push_label_outline(svg, line, color, 0.0)?;
-        }
+        push_text_outlines(svg, text, color, width, height, line_x, bound)?;
     } else {
         svg.push_str("<text data-source-text=\"");
         for line in &text.lines {
@@ -1429,11 +1488,6 @@ fn push_text<W: SvgSink + ?Sized>(
         push_escaped_attribute(svg, Bundle::font_family_list(text.font_family));
         svg.push_str("\" font-size=\"");
         push_svg_number(svg, text.font_size, "SVG text font size")?;
-        let (line_x, text_anchor) = match text.text_align {
-            ResolvedTextAlign::Left => (0.0, "start"),
-            ResolvedTextAlign::Center => (width / 2.0, "middle"),
-            ResolvedTextAlign::Right => (width, "end"),
-        };
         svg.push_str("\" text-anchor=\"");
         svg.push_str(text_anchor);
         svg.push_str("\">");

@@ -12,12 +12,16 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip reserves room for whole words in messages.
 
 from __future__ import division
 
 from collections import defaultdict, namedtuple
+import re
 
 import blockdiag.metrics
+from blockdiag.imagedraw.textfolder import splitlabel
 from blockdiag.utils import XY, Box
 from blockdiag.utils.logging import warning
 
@@ -46,69 +50,64 @@ class DiagramMetrics(blockdiag.metrics.DiagramMetrics):
             self.span_width = span_width
 
         for edge in diagram.edges:
-            edge.textwidth, edge.textheight = self.edge_textsize(edge)
+            if edge.label:
+                self.reserve_label_width(edge)
 
-            height = self.edge_height + edge.textheight
-            if edge.diagonal:
-                height += self.node_height * 3 // 4
-            elif edge.direction == 'self':
-                height += self.cellsize * 2
+        for edge in diagram.edges:
+            self.measure_edge(edge)
+        self.reserve_fragment_space(diagram.altblocks)
 
-            font = self.font_for(edge)
-            if edge.leftnote:
-                edge.leftnotesize = self.textsize(edge.leftnote, font=font)
-                if height < edge.leftnotesize.height:
-                    height = edge.leftnotesize.height
+    def measure_edge(self, edge):
+        edge.textwidth, edge.textheight = self.edge_textsize(edge)
+        height = self.edge_height + edge.textheight
+        if edge.diagonal:
+            height += self.node_height * 3 // 4
+        elif edge.direction == 'self':
+            height += self.cellsize * 2
 
-            if edge.rightnote:
-                edge.rightnotesize = self.textsize(edge.rightnote, font=font)
-                if height < edge.rightnotesize.height:
-                    height = edge.rightnotesize.height
+        font = self.font_for(edge)
+        if edge.leftnote:
+            edge.leftnotesize = self.textsize(edge.leftnote, font=font)
+            height = max(height, edge.leftnotesize.height)
+        if edge.rightnote:
+            edge.rightnotesize = self.textsize(edge.rightnote, font=font)
+            height = max(height, edge.rightnotesize.height)
 
-            self.spreadsheet.set_node_height(edge.order + 1, height)
-            self.expand_pagesize_for_note(edge)
+        self.spreadsheet.set_node_height(edge.order + 1, height)
+        self.expand_pagesize_for_note(edge)
 
-        span_width = defaultdict(int)
-        span_height = defaultdict(int)
-        for block in diagram.altblocks:
+    def reserve_fragment_space(self, blocks):
+        widths = defaultdict(lambda: defaultdict(int))
+        top_levels = defaultdict(int)
+        bottom_levels = defaultdict(int)
+        for block in blocks:
             x1, y1 = block.xy
             x2 = x1 + block.colwidth
             y2 = y1 + block.colheight
 
             for y in range(y1, y2):
-                span_width[(x1, y)] += 1
-                span_width[(x2, y)] += 1
+                widths[x1][y] += 1
+                widths[x2][y] += 1
 
-            for x in range(x1, x2):
-                if block.type != 'else':
-                    span_height[(x, y1)] += 1
-                span_height[(x, y2)] += 1
+            first, last = block.edges[0].order, block.edges[-1].order
+            top_levels[first] = max(top_levels[first], block.ylevel_top)
+            bottom_levels[last] = max(bottom_levels[last], block.ylevel_bottom)
 
         for x in range(self.node_count + 1):
-            widths = [span_width[xy] for xy in span_width if xy[0] == x]
-            if widths:
-                width = self.span_width + max(widths) * self.cellsize
-                self.spreadsheet.set_span_width(x, width)
+            if x in widths:
+                width = self.span_width + max(widths[x].values()) * self.cellsize
+                self.spreadsheet.set_span_width(
+                    x, max(self.spreadsheet.span_width[x], width))
 
-        for y in range(0, len(self.edges) + 1):
-            blocks = [b for b in diagram.altblocks if b.edges[0].order == y]
-            span_height = self.spreadsheet.span_height[y]
-            span_height = 0
-
-            if blocks:
-                max_ylevel_top = max(b.ylevel_top for b in blocks)
-                span_height = (self.spreadsheet.span_height[y + 1] +
-                               self.cellsize * 5 // 2 * (max_ylevel_top - 1) +
-                               self.cellsize)
-                self.spreadsheet.set_span_height(y + 1, span_height)
-
-            blocks = [b for b in diagram.altblocks if b.edges[-1].order == y]
-            if blocks:
-                max_ylevel_bottom = max(b.ylevel_bottom for b in blocks)
-                span_height = (self.spreadsheet.span_height[y + 2] +
-                               self.cellsize // 2 * (max_ylevel_bottom - 1))
-
-                self.spreadsheet.set_span_height(y + 2, span_height)
+        for y in range(len(self.edges) + 1):
+            if y in top_levels:
+                extra = self.cellsize * 5 // 2 * (top_levels[y] - 1) + self.cellsize
+                self.spreadsheet.set_span_height(
+                    y + 1, self.spreadsheet.span_height[y + 1] + extra)
+            if y in bottom_levels:
+                extra = self.cellsize // 2 * (bottom_levels[y] - 1)
+                self.spreadsheet.set_span_height(
+                    y + 2, self.spreadsheet.span_height[y + 2] + extra)
 
     def pagesize(self, width=None, height=None):
         width = self.node_count
@@ -185,21 +184,54 @@ class DiagramMetrics(blockdiag.metrics.DiagramMetrics):
                    box[3] + self.shadow_offset.y)
 
     def edge_textsize(self, edge):
-        width = 0
-        height = 0
-        if edge.label:
-            if edge.direction == 'self':
-                cell = self.cell(edge.node1)
-                width = self.edge(edge).right - cell.center.x
-            else:
-                width = (self.cell(edge.right_node).center.x -
-                         self.cell(edge.left_node).center.x -
-                         edge.label_margin * 2 -
-                         self.cellsize * 4)  # 4: width of activity and padding
-            width, height = self.textsize(edge.label, width=width,
-                                          font=self.font_for(edge))
+        if not edge.label:
+            edge.draw_label = ''
+            return XY(0, 0)
+        font = self.font_for(edge)
+        width = max(self.label_width(edge), edge.minimum_label_width)
+        lines = []
+        for line in splitlabel(edge.label):
+            current = ''
+            for word in re.findall(r'\S+\s*', line):
+                if current and self.drawer.textlinesize(
+                        (current + word).rstrip(), font).width > width - 16:
+                    lines.append(current.rstrip())
+                    current = ''
+                current += word
+            lines.append(current.rstrip())
+        edge.draw_label = '\n'.join(lines).replace('\\', '\\\\')
+        return self.textsize(edge.draw_label, width=width, font=font)
 
-        return XY(width, height)
+    def label_width(self, edge):
+        if edge.direction == 'self':
+            return self.edge(edge).right - self.cell(edge.node1).center.x
+        return (self.cell(edge.right_node).center.x -
+                self.cell(edge.left_node).center.x -
+                edge.label_margin * 2 - self.cellsize * 4)
+
+    def reserve_label_width(self, edge):
+        font = self.font_for(edge)
+        edge.minimum_label_width = min(1024, 16 + max(
+            (self.drawer.textlinesize(word, font).width
+             for line in splitlabel(edge.label) for word in line.split()),
+            default=0))
+        if edge.direction == 'self':
+            line_width = 16 + max(
+                (self.drawer.textlinesize(line, font).width
+                 for line in splitlabel(edge.label)), default=0)
+            edge.minimum_label_width = max(
+                edge.minimum_label_width, min(line_width, 256))
+        extra = edge.minimum_label_width - self.label_width(edge)
+        if extra > 0:
+            # A self call uses half the next column's gutter. On the
+            # last lane the same space is reserved as a right margin.
+            index = edge.right_node.xy.x
+            if edge.direction == 'self' and index + 1 == self.node_count:
+                index = self.node_count
+            if edge.direction == 'self':
+                extra *= 2
+            self.spreadsheet.set_span_width(
+                index, self.spreadsheet.span_width[index] + extra)
 
     def expand_pagesize_for_note(self, edge):
         if edge.leftnote:

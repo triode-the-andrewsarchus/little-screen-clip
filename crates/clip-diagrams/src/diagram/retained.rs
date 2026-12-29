@@ -1,12 +1,14 @@
 //! Worker-side retained SVG preparation for native interactive views.
 //!
-//! Inputs are the canonical, outlined SVG produced by the diagram renderer.
+//! Inputs are canonical SVG produced by the diagram renderer. Dense text
+//! planes can defer outlining until this worker, keeping the wire size small.
 //! The existing source/structure limits and raster admission policy apply;
 //! no filesystem, network or font-discovery resolver is installed.
 
 pub mod compare;
 
 use super::images;
+use little_clip_core::diagram::MAX_PAINT_SEGMENTS;
 use resvg::usvg;
 use std::{
     borrow::Cow,
@@ -28,7 +30,7 @@ pub struct Svg {
 ///
 /// # Errors
 ///
-/// Returns an error for oversized/invalid SVG, unoutlined text, unavailable
+/// Returns an error for oversized/invalid SVG, unnormalized text, unavailable
 /// images, or a retained scene exceeding the structure/geometry budgets.
 pub fn prepare(svg: &str) -> Result<Svg, String> {
     prepare_viewport(svg, true)
@@ -41,7 +43,7 @@ pub fn prepare(svg: &str) -> Result<Svg, String> {
 ///
 /// # Errors
 ///
-/// Returns the same resource, geometry and outlined-text errors as [`prepare`].
+/// Returns the same resource, geometry and label errors as [`prepare`].
 pub fn prepare_preview(svg: &str) -> Result<Svg, String> {
     prepare_viewport(svg, false)
 }
@@ -74,21 +76,49 @@ pub fn outline_document(svg: &str) -> Result<Cow<'_, str>, String> {
     Ok(Cow::Owned(outlined))
 }
 
+/// Accept the compositor's normalized text spans only. Bound shaping work
+/// before usvg expands glyphs, and exclude references that can instantiate
+/// the same run many times. Ordinary outlined artwork needs no fonts.
+pub(super) fn compact_labels(document: &roxmltree::Document<'_>) -> Result<bool, String> {
+    if !document.descendants().any(|node| node.has_tag_name("text")) {
+        return Ok(false);
+    }
+    let mut bytes = 0;
+    for node in document.descendants() {
+        if node.is_text() {
+            bytes += node.text().unwrap_or_default().len();
+        } else if matches!(node.tag_name().name(), "use" | "textPath" | "style")
+            || (node.has_tag_name("text")
+                && !node
+                    .first_element_child()
+                    .is_some_and(|span| span.has_tag_name("tspan")))
+        {
+            return Err(super::LABEL_RASTER_NOTE.into());
+        }
+    }
+    if bytes > 32 * 1024 {
+        return Err(super::LABEL_RASTER_NOTE.into());
+    }
+    Ok(true)
+}
+
 fn prepare_viewport(svg: &str, expand_export_planes: bool) -> Result<Svg, String> {
     let document = super::svg_document(svg)?;
-    if document.descendants().any(|node| node.has_tag_name("text")) {
-        return Err("Interactive diagram SVG must contain native text outlines.".into());
-    }
+    let compact = compact_labels(&document)?;
     let images::RetainedImages {
         resolver,
         budget,
         rasters,
     } = images::retained_resolver();
-    let options = usvg::Options {
+    let mut options = usvg::Options {
         image_href_resolver: resolver,
         max_depth: 64,
         ..Default::default()
     };
+    if compact {
+        options.fontdb = Arc::clone(super::default_fonts());
+        options.font_family = "Noto Sans CJK JP".into();
+    }
     let interactive = if expand_export_planes {
         interactive_planes(&document)
     } else {
@@ -101,7 +131,10 @@ fn prepare_viewport(svg: &str, expand_export_planes: bool) -> Result<Svg, String
     if budget.rejected.load(Ordering::Relaxed) || images::invalid_declarations(&document) {
         return Err("Interactive diagram contains an unavailable or oversized image.".into());
     }
-    let mut limits = Limits::default();
+    let mut limits = Limits {
+        glyphs: compact.then_some(0),
+        ..Default::default()
+    };
     limits.group(tree.root(), 0)?;
     // All retained definitions share the same depth/geometry policy and are
     // counted once, even when many elements reference them.
@@ -168,6 +201,9 @@ fn interactive_planes<'a>(document: &roxmltree::Document<'a>) -> Cow<'a, str> {
 struct Limits {
     nodes: usize,
     segments: usize,
+    // One extra frame of offscreen glyphs can be held in memory. The
+    // painter still admits at most MAX_PAINT_SEGMENTS in each viewport.
+    glyphs: Option<usize>,
 }
 impl Limits {
     fn group(&mut self, group: &usvg::Group, depth: usize) -> Result<(), String> {
@@ -178,11 +214,20 @@ impl Limits {
             self.nodes += 1;
             match node {
                 usvg::Node::Group(group) => self.group(group, depth + 1)?,
-                usvg::Node::Path(path) => self.segments += path.data().segments().count(),
+                usvg::Node::Path(path) => self.segments += path.data().verbs().len(),
+                usvg::Node::Text(text) if self.glyphs.is_some() => {
+                    let mut run = Self::default();
+                    run.group(text.flattened(), depth + 1)?;
+                    self.nodes += run.nodes;
+                    self.glyphs = self.glyphs.map(|n| n + run.segments);
+                }
                 usvg::Node::Text(text) => self.group(text.flattened(), depth + 1)?,
                 usvg::Node::Image(_) => {}
             }
-            if self.nodes > 32_768 || self.segments > 262_144 {
+            if self.nodes > 32_768
+                || self.segments > MAX_PAINT_SEGMENTS
+                || self.segments + self.glyphs.unwrap_or_default() > 2 * MAX_PAINT_SEGMENTS
+            {
                 return Err("Interactive diagram exceeds its retained geometry budget.".into());
             }
         }
@@ -355,6 +400,20 @@ mod tests {
         let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><g><svg width="100" height="100" overflow="hidden"><path d="M0 0h140v20H0Z"/></svg></g></svg>"#;
         assert_eq!(prepare_preview(source).unwrap().tree.clip_paths().len(), 1);
         assert!(prepare(source).unwrap().tree.clip_paths().is_empty());
+    }
+
+    #[test]
+    fn compact_spans_cannot_amplify_label_shaping_work() {
+        let example = |label: &str, extra: &str| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="80"><text id="title"><tspan x="3" y="30"><tspan font-family="Arimo">{label}</tspan></tspan></text>{extra}</svg>"#
+            )
+        };
+        let prepared = prepare_preview(&example("North", "")).unwrap();
+        assert!(prepared.tree.has_text_nodes());
+        assert!(prepared.tree.root().abs_bounding_box().unwrap().width() > 12.);
+        assert!(prepare_preview(&example("North", r##"<use href="#title"/>"##)).is_err());
+        assert!(prepare_preview(&example(&"W".repeat(32_769), "")).is_err());
     }
 
     #[test]

@@ -19,6 +19,10 @@ Local changes:
   returning ordinary errors. Native hosts do not construct JavaScript exceptions
   or run JavaScript/WASM. The parser, measurement and layout implementations are
   unchanged.
+- Native hosts can opt into the bundled ELK engine for SQL field connections
+  using the sql_row_ports option. It only applies when compiled edge metadata
+  names a column and no engine was specified. Explicit API and source choices
+  and the public WASM default remain unchanged.
 - The facade builds an rlib only, avoiding an unused shared-library artifact.
 - Both manifests accept compatible wasm-bindgen releases instead of pinning
   0.2.128, preserving the workspace's existing 0.2.130 binding family. The scene

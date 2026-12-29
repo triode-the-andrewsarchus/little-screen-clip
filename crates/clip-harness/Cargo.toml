@@ -1,0 +1,19 @@
+[package]
+name = "clip-harness"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+ecolor = "0.38.1"
+emath = "0.38.1"
+serde.workspace = true
+serde_json.workspace = true
+oneyaml = "=1.2.0"
+sha2 = "0.10"
+svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+
+[lints]
+workspace = true

@@ -11,6 +11,9 @@ use super::*;
 /// last segment where the library is one whose shapes are plain flowchart or
 /// basic geometry; everything else falls through to the caller's placeholder.
 pub(super) fn canonical_shape(name: &str) -> Option<&'static str> {
+    if name.starts_with("mxgraph.electrical.") {
+        return electrical::Circuit::from_name(name).map(electrical::Circuit::name);
+    }
     let tail = name.rsplit('.').next().unwrap_or(name);
     let library_shape = name.starts_with("mxgraph.flowchart.")
         || name.starts_with("mxgraph.basic.")
@@ -228,11 +231,21 @@ pub(super) fn canonical_shape(name: &str) -> Option<&'static str> {
     })
 }
 
+pub(super) fn lifeline_head(rect: Rect, style: &Style) -> Rect {
+    Rect {
+        height: style.number("size", 40.0).min(rect.height).max(0.0),
+        ..rect
+    }
+}
+
 /// Build the geometry for one shape in its own upright bounding box.
 ///
 /// Returns `None` for a name this module does not draw, which the caller turns
 /// into a placeholder rectangle plus a warning.
 pub(super) fn shape_paths(name: &str, rect: Rect, style: &Style) -> Option<Paths> {
+    if let Some(symbol) = electrical::Circuit::from_name(name) {
+        return Some(symbol.paths(rect));
+    }
     let Rect { x, y, .. } = rect;
     let (width, height) = (rect.width, rect.height);
     let (right, bottom) = (rect.right(), rect.bottom());
@@ -1431,8 +1444,10 @@ pub(super) fn shape_paths(name: &str, rect: Rect, style: &Style) -> Option<Paths
         // may be curved, in which case its control point is given separately.
         "polyShape" => {
             let corners = numbers(&style.text("polycoords", ""))
-                .chunks_exact(2)
-                .map(|pair| (x + pair[0] * width, y + pair[1] * height))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[u, v]| (x + u * width, y + v * height))
                 .collect::<Vec<_>>();
             if corners.len() < 2 {
                 return Some(Paths::new(String::new()));
@@ -2639,17 +2654,16 @@ pub(super) fn shape_paths(name: &str, rect: Rect, style: &Style) -> Option<Paths
             Paths::fill_only(rectangle_path(rect), sides)
         }
         "umlLifeline" => {
-            let head = style.number("size", 40.0).min(height).max(0.0);
-            let head_rect = Rect {
-                height: head,
-                ..rect
-            };
+            let head_rect = lifeline_head(rect, style);
             let outline = if style.flag("rounded") {
                 rounded_rect_path(head_rect, corner_radius(head_rect, style))
             } else {
                 rectangle_path(head_rect)
             };
-            Paths::with(outline, vec![line_path((cx, y + head), (cx, bottom))])
+            Paths::with(
+                outline,
+                vec![line_path((cx, head_rect.bottom()), (cx, bottom))],
+            )
         }
         "umlFrame" => Paths::with(
             rectangle_path(rect),

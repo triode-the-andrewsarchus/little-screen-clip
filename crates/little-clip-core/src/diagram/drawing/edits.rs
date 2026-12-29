@@ -1,22 +1,38 @@
 use super::*;
 
+impl Paint {
+    /// Mixed selections keep properties that have no visible effect on an
+    /// element, including image strokes and text fill styles.
+    fn applies_to(&self, value: &Value) -> bool {
+        let kind = value["type"].as_str();
+        match self {
+            Self::Opacity(_) => true,
+            Self::Stroke(_) => kind != Some("image"),
+            Self::Head { .. } => matches!(kind, Some("arrow" | "line")),
+            Self::Fill(_) | Self::Shading(_) => matches!(
+                kind,
+                Some("rectangle" | "ellipse" | "diamond" | "line" | "freedraw")
+            ),
+            _ => !value["containerId"].is_string() && !matches!(kind, Some("image" | "text")),
+        }
+    }
+}
 impl Scene {
     pub(super) fn create(
         &self,
-        document: &mut Document,
-        id: String,
+        id: &str,
         kind: Kind,
         bounds: Bounds,
         points: Vec<[f64; 2]>,
         style: Style,
-    ) -> Result<(), Error> {
-        let values = elements(document)?;
+    ) -> Result<Element, Error> {
+        let values = elements(&self.document)?;
         if values.len() >= MAX_ELEMENTS
             || id.is_empty()
             || id.len() > 128
             || values
                 .iter()
-                .any(|value| value.get("id").and_then(Value::as_str) == Some(&id))
+                .any(|value| value.get("id").and_then(Value::as_str) == Some(id))
         {
             return Err(invalid(
                 "A new element needs an unused identity and space in the scene",
@@ -26,13 +42,8 @@ impl Scene {
             return Err(invalid("Unsupported creation tool or invalid geometry"));
         }
         let path = PATH_KINDS.contains(&kind);
-        let mut shape = Element::new(
-            kind,
-            Profile::V0_18_1,
-            id.as_str().into(),
-            timestamp().into(),
-        )?;
-        set_bounds(&mut shape, bounds)?;
+        let mut shape = Element::new(kind, Profile::V0_18_1, id.into(), timestamp().into())?;
+        set_bounds(&mut shape, bounds, None)?;
         style.apply(&mut shape)?;
         shape.set_raw(
             "seed",
@@ -41,9 +52,24 @@ impl Scene {
         if path {
             set_path(&mut shape, points)?;
         }
-        let mut values = values.to_vec();
-        values.push(Value::Object(shape.into_object()));
-        document.set_root("elements", Value::Array(values))
+        Ok(shape)
+    }
+
+    pub(super) fn paint_items(
+        &self,
+        document: &mut Document,
+        ids: &[String],
+        paint: &Paint,
+    ) -> Result<(), Error> {
+        let values = elements(&self.document)?;
+        for index in self.selection(ids)? {
+            let value = &values[index];
+            if !paint.applies_to(value) {
+                continue;
+            }
+            edit(document, index, |shape| paint.apply(shape))?;
+        }
+        Ok(())
     }
 
     pub(super) fn move_items(
@@ -62,34 +88,14 @@ impl Scene {
         movement: &Movement,
     ) -> Result<(), Error> {
         for item in &self.items {
-            let path = movement.paths.get(&item.id);
-            if path.is_none() && movement.offsets.get(&item.id) == Some(&[0.0; 2]) {
-                continue;
-            }
-            let position = path.map(|path| path.origin).or_else(|| {
-                movement
-                    .offsets
-                    .get(&item.id)
-                    .map(|[x, y]| [item.bounds.x + x, item.bounds.y + y])
-            });
-            let Some(position) = position else {
-                continue;
-            };
-            if position
-                .into_iter()
-                .any(|v| !v.is_finite() || v.abs() > MAX_COORDINATE)
+            if let Some(path) = movement.paths.get(&item.id) {
+                edit(document, item.index, |shape| path.write(shape))?;
+            } else if let Some(&[x, y]) = movement.offsets.get(&item.id)
+                && [x, y] != [0., 0.]
             {
-                return Err(invalid("Element exceeds the canvas coordinate limits"));
+                let position = [item.bounds.x + x, item.bounds.y + y];
+                edit(document, item.index, |shape| set_position(shape, position))?;
             }
-            edit(document, item.index, |shape| {
-                for (key, value) in [(element::X, position[0]), (element::Y, position[1])] {
-                    shape.set(key, Number::from_f64(value)?)?;
-                }
-                if let Some(path) = path {
-                    set_path(shape, path.points.clone())?;
-                }
-                Ok(())
-            })?;
         }
         Ok(())
     }
@@ -121,43 +127,98 @@ impl Scene {
                 movement.offsets.insert(item.id.clone(), by);
             }
         }
-        let moved_ids: HashSet<_> = selected
-            .iter()
-            .filter_map(|i| original[*i].get("id").and_then(Value::as_str))
-            .collect();
-        for arrow in self.items.iter().filter(|item| item.kind == Kind::Arrow) {
-            self.move_arrow(&mut movement, arrow, &selected, &moved_ids, by)?;
-        }
+        self.route_arrows(&mut movement, &selected, by)?;
         Ok(movement)
+    }
+
+    /// Arrange ungrouped shapes as a single gesture. Compute all offsets first
+    /// so a connector shared by two moving boxes is stretched exactly once.
+    pub(super) fn arrangement(
+        &self,
+        ids: &[String],
+        vertical: bool,
+        operation: Arrangement,
+    ) -> Result<Movement, Error> {
+        let selected = self.selection(ids)?;
+        let values = elements(&self.document)?;
+        let boxes = self.arrangeable(&selected, values, vertical)?;
+        let mut movement = operation.position(boxes, vertical)?;
+        for item in self.items.iter().filter(|i| selected.contains(&i.index)) {
+            if let Some(id) = item.container.as_ref()
+                && let Some(offset) = movement.offsets.get(id).copied()
+            {
+                movement.offsets.insert(item.id.clone(), offset);
+            }
+        }
+        self.route_arrows(&mut movement, &selected, [0.; 2])?;
+        Ok(movement)
+    }
+
+    fn arrangeable(
+        &self,
+        selected: &BTreeSet<usize>,
+        values: &[Value],
+        vertical: bool,
+    ) -> Result<Vec<(&Item, f64, f64)>, Error> {
+        let mut boxes = Vec::new();
+        for item in self.items.iter().filter(|i| selected.contains(&i.index)) {
+            let record = &values[item.index];
+            if groups(record).next().is_some()
+                || record["frameId"].is_string()
+                || item.bounds.angle != 0.0
+            {
+                return Err(invalid(
+                    "Arrange ungrouped, unrotated shapes outside frames",
+                ));
+            }
+            if record["containerId"].is_string() || item.kind == Kind::Arrow {
+                continue;
+            }
+            if !item.can_align() {
+                return Err(invalid("Select shapes, images, or text to arrange."));
+            }
+            let b = item.bounds;
+            boxes.push(if vertical {
+                (item, b.y, b.height)
+            } else {
+                (item, b.x, b.width)
+            });
+        }
+        Ok(boxes)
+    }
+    fn route_arrows(
+        &self,
+        movement: &mut Movement,
+        selected: &BTreeSet<usize>,
+        by: [f64; 2],
+    ) -> Result<(), Error> {
+        for arrow in self.items.iter().filter(|item| item.kind == Kind::Arrow) {
+            self.move_arrow(movement, arrow, selected.contains(&arrow.index), by)?;
+        }
+        Ok(())
     }
 
     fn move_arrow(
         &self,
         movement: &mut Movement,
         arrow: &Item,
-        selected: &BTreeSet<usize>,
-        moved_ids: &HashSet<&str>,
+        moving: bool,
         by: [f64; 2],
     ) -> Result<(), Error> {
         let value = &elements(&self.document)?[arrow.index];
-        let bindings = [binding(value, "startBinding"), binding(value, "endBinding")];
-        let endpoint_moved = bindings.map(|id| id.is_some_and(|id| moved_ids.contains(id)));
-        let moving = selected.contains(&arrow.index);
-        if !moving && !endpoint_moved.into_iter().any(|moved| moved) {
+        let bindings = arrow.attachments.each_ref().map(Option::as_deref);
+        let base = if moving { by } else { [0.; 2] };
+        let endpoint_delta = bindings.map(|id| {
+            id.map_or(base, |id| {
+                movement.offsets.get(id).copied().unwrap_or_default()
+            })
+        });
+        if !moving && endpoint_delta == [[0.; 2]; 2] {
             return Ok(());
         }
         if arrow.locked {
             return Err(invalid("A connected arrow is locked"));
         }
-        let base = if moving { by } else { [0.0; 2] };
-        let endpoint_delta = bindings.map(|id| {
-            id.map_or(
-                base,
-                |id| {
-                    if moved_ids.contains(id) { by } else { [0.0; 2] }
-                },
-            )
-        });
         if endpoint_delta == [base, base]
             || bindings.iter().all(Option::is_some) && endpoint_delta[0] == endpoint_delta[1]
         {
@@ -207,10 +268,9 @@ impl Scene {
             ];
         }
         let origin = world[0];
-        let center_delta = [
-            (world[0][0] + world[last][0] - old[0][0] - old[last][0]) / 2.0 - arrow.bounds.x,
-            (world[0][1] + world[last][1] - old[0][1] - old[last][1]) / 2.0 - arrow.bounds.y,
-        ];
+        let [x, y] = routing::midpoint(&world);
+        let [ox, oy] = routing::midpoint(&old);
+        let center_delta = [x - ox - arrow.bounds.x, y - oy - arrow.bounds.y];
         let local = world
             .into_iter()
             .map(|point| [point[0] - origin[0], point[1] - origin[1]])
@@ -225,7 +285,7 @@ impl Scene {
         self.move_arrow_labels(movement, arrow, center_delta)
     }
 
-    fn move_arrow_labels(
+    pub(super) fn move_arrow_labels(
         &self,
         movement: &mut Movement,
         arrow: &Item,
@@ -272,30 +332,31 @@ impl Scene {
                 continue;
             }
             edit(document, index, |shape| {
-                for key in ["startBinding", "endBinding"] {
-                    if binding(value, key).is_some_and(|id| deleted.contains(id)) {
-                        shape.set_raw(key, Value::Null);
-                    }
-                }
-                if let Some(bound) = value.get("boundElements").and_then(Value::as_array) {
-                    let kept: Vec<_> = bound
-                        .iter()
-                        .filter(|entry| {
-                            !entry
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| deleted.contains(id))
-                        })
-                        .cloned()
-                        .collect();
-                    if kept.len() != bound.len() {
-                        shape.set_raw("boundElements", Value::Array(kept));
-                    }
-                }
+                retain_links(shape, value, |id| !deleted.contains(id));
                 Ok(())
             })?;
         }
         Ok(())
+    }
+}
+
+/// A copy keeps links only within its selection. On deletion, surviving
+/// records keep links only to objects outside the selection.
+pub(super) fn retain_links(shape: &mut Element, value: &Value, keep: impl Fn(&str) -> bool) {
+    for key in ["startBinding", "endBinding"] {
+        if binding(value, key).is_some_and(|id| !keep(id)) {
+            shape.set_raw(key, Value::Null);
+        }
+    }
+    if let Some(bound) = value.get("boundElements").and_then(Value::as_array) {
+        let kept: Vec<_> = bound
+            .iter()
+            .filter(|entry| entry.get("id").and_then(Value::as_str).is_none_or(&keep))
+            .cloned()
+            .collect();
+        if kept.len() != bound.len() {
+            shape.set_raw("boundElements", Value::Array(kept));
+        }
     }
 }
 
@@ -305,15 +366,43 @@ fn arrow_container<'a>(value: &Value, items: &'a [Item]) -> Option<&'a Item> {
         .iter()
         .find(|item| item.id == id && item.kind == Kind::Arrow)
 }
-pub(super) fn set_bounds(shape: &mut Element, bounds: Bounds) -> Result<(), Error> {
-    for (key, value) in [
-        (element::X, bounds.x),
-        (element::Y, bounds.y),
-        (element::WIDTH, bounds.width),
-        (element::HEIGHT, bounds.height),
-        (element::ANGLE, bounds.angle),
-    ] {
+impl MovedPath {
+    pub(super) fn write(&self, shape: &mut Element) -> Result<(), Error> {
+        set_position(shape, self.origin)?;
+        set_path(shape, self.points.clone())
+    }
+}
+
+pub(super) fn set_position(shape: &mut Element, position: [f64; 2]) -> Result<(), Error> {
+    for (key, value) in [(element::X, position[0]), (element::Y, position[1])] {
+        if !value.is_finite() || value.abs() > MAX_COORDINATE {
+            return Err(invalid("Element exceeds the canvas coordinate limits"));
+        }
         shape.set(key, Number::from_f64(value)?)?;
+    }
+    Ok(())
+}
+
+/// Patching an existing box must leave the spelling of unchanged coordinates
+/// alone, including missing defaults and integer-valued positions.
+pub(super) fn set_bounds(
+    shape: &mut Element,
+    bounds: Bounds,
+    old: Option<Bounds>,
+) -> Result<(), Error> {
+    let fields = |b: Bounds| [b.x, b.y, b.width, b.height, b.angle];
+    let prior = old.map(fields);
+    let keys = [
+        element::X,
+        element::Y,
+        element::WIDTH,
+        element::HEIGHT,
+        element::ANGLE,
+    ];
+    for (i, (key, value)) in keys.into_iter().zip(fields(bounds)).enumerate() {
+        if prior.is_none_or(|v| v[i] != value) {
+            shape.set(key, Number::from_f64(value)?)?;
+        }
     }
     Ok(())
 }
@@ -349,4 +438,41 @@ pub(super) fn path_values(points: Vec<[f64; 2]>) -> Result<Vec<[Number; 2]>, Err
         .into_iter()
         .map(|[x, y]| Ok([Number::from_f64(x)?, Number::from_f64(y)?]))
         .collect()
+}
+
+impl Arrangement {
+    fn position(
+        self,
+        mut boxes: Vec<(&Item, f64, f64)>,
+        vertical: bool,
+    ) -> Result<Movement, Error> {
+        let count = boxes.len();
+        if count < 2 || (count < 3 && matches!(self, Arrangement::Space)) {
+            return Err(invalid("Select two shapes to align or three to space"));
+        }
+        boxes.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let start = boxes[0].1;
+        let end = boxes.iter().map(|(_, x, w)| x + w).fold(start, f64::max);
+        let gap = (end - start - boxes.iter().map(|(_, _, w)| w).sum::<f64>()) / (count - 1) as f64;
+        if gap < 0. && matches!(self, Arrangement::Space) {
+            return Err(invalid(
+                "Spread the selection further apart before spacing it",
+            ));
+        }
+        let mut movement = Movement::default();
+        let mut next = start;
+        for (item, x, w) in boxes {
+            let target = match self {
+                Arrangement::Start => start,
+                Arrangement::End => end - w,
+                Arrangement::Center => (start + end - w) / 2.,
+                Arrangement::Space => next,
+            };
+            next += w + gap;
+            let mut offset = [0.; 2];
+            offset[usize::from(vertical)] = target - x;
+            movement.offsets.insert(item.id.clone(), offset);
+        }
+        Ok(movement)
+    }
 }

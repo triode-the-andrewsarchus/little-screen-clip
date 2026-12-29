@@ -162,8 +162,8 @@ existing transaction. The original `color_code`, comments and unrelated source
 remain intact; explicit colors then take precedence. Tests verify unchanged
 electrical links. Fonts, color-name text formatting and additional-component/BOM
 metadata have visible omission diagnostics rather than claims of full visual
-compatibility. Template instances remain explicit errors pending origin-aware
-normalization and editing.
+compatibility. Template instances still produced explicit errors at this
+checkpoint. The current preview path is described below.
 
 Validation: 29 core WireViz model/edit tests and four renderer tests passed.
 Strict library/test Clippy passed for core and render. A review fixture is
@@ -229,3 +229,65 @@ Disconnect9→8, and a middle parallel-lane cut8→7. Duplicate links, loops, ot
 lanes, opaque values and singleton visibility remain exact. Incompatible,
 Escape and stale-held cancellation pass; every Undo/Save restores exact bytes.
 Earlier pending-GUI notes are superseded; mating and template limits remain.
+
+## Read-only template preview
+
+The renderer calls `wireviz::preview`. When direct parsing fails, the
+preview can resolve named and automatic instances in a temporary YAML value.
+It honors `template_separator`, checks parallel widths and rejects shadowing,
+conflicting definitions and ambiguous references. A bare instance repeats
+per lane. A mapping with a selector targets several pins on one instance.
+The component limit and a separate 1 MiB expansion budget bound the copies,
+including repeated pin-mating arrows.
+
+The editor and manufacturing tools continue to use the authored model
+through `parse` and `Editable`. They release stale maps on a failed revision.
+Connector subtypes and cable dimensions are display data in the drawing.
+
+The preview groups wire links by connector and cable in pin order. A group
+of three or more links gets extra space between ranks when the wire number
+drops by at least two from the highest seen. For a reversed run of three or
+more consecutive pins and wires, the renderer shifts both control points
+of each direct left-to-right cubic horizontally to stagger the crossings.
+Each color band and its outline move together. The endpoints, link IDs and
+multi-segment routes around components stay as Graphviz laid them out.
+
+The same read-only preview recognizes repeated block merge keys containing
+aliases and literal `-` and boolean-like names in pin label lists. For a
+connector with fewer explicit pin IDs than its stated capacity, it displays
+the authored capacity and resolves only the listed IDs. Catalog numbers keep
+their source spelling. The preview includes supplier and additional-part text
+and derives populated-pin counts from the resolved connections. Linked images
+retain their captions in the drawing. The worker can reserve a table row
+for a [registered picture](diagram-editors-user.md#offline-pictures) and
+place a verified PNG in its outlined rectangle after Graphviz layout.
+Neither the DOT text nor the SVG contains the referenced path. The worker
+fits illustrations proportionally within 240 by 136 points, including
+any smaller requested dimension. Unregistered images leave no empty row.
+
+## Harness Maker
+
+`clip-harness` shares the parts catalogue, project metadata, routing geometry, checks and manufacturing reports between desktop hosts. The circuit remains Little Clip's native WireViz `Harness`. The Files Wiring editor retains its original preview, source split, undo and guarded save. Workbench owns its scratch history, guarded import and new-file exports. Both front ends use the same `clip-studios` editor and connector renderer.
+
+Component edits go through the YAML document patcher and reparse on a worker. An isolated part has a singleton connection set. A pin-to-pin jumper adds a cable and both terminations as a single host edit. Range edits publish only after the entire batch succeeds. Component removal requires disconnection. Unsupported selectors, shared YAML changes and lost comments can prevent visual editing. In that case the original source is retained.
+
+The imported `type` can supply a housing preview when it matches a unique catalogue identifier and the complete pin set maps one-to-one to non-key cavities. A preview never enters `Build`, the parts list or electrical checks. Use the physical mating renderer with neutral contacts until the user accepts a binding. Cable headings use the component inspector. Their first core is an owner key only and must not start a network trace.
+
+The optional first line begins with `# clip-harness-v1 ` followed by JSON. Component data is keyed by designator. The comment stores physical bindings, custom roles, positions, allowances, notes, test state and project favorites. Scalar manufacturer, mpn, gauge with AWG units and length with explicit units come from the YAML. Editing dimensions writes millimetres. Structured supplier data, imported additional components, other gauges and WireViz template expansion are outside the generated parts list. The plain export removes the workshop comment.
+
+The board and assembly exports share `clip_harness::layout::Drawing`. Core rows are ranked by the heights of connected pins at both ends. A port keeps its original `Endpoint` through this permutation. A separate routing pass fans out shared terminals and searches horizontal and vertical tracks around the component rectangles. It reserves both axes at each elbow, charges for crossings and nearby parallel runs and leaves the approaches of pending wires clear. The search grid depends on contacts and part edges. Above the work budget or if no path fits, the deterministic lane allocator takes over. Crowded or overlapping manual placements can still require adjustment.
+
+The part library indexes contact names, profiles and products for both ends. Dragging a catalogue row uses the pictured end and the first profile. Choosing the row opens the editable template instead. Both gestures use the same `Change::Place` as automatic placement, including the singleton connection set. The conflict check reserves expanded cable heights and a routing gutter for both moves and drops. Only automatic items contribute to centered column heights. Their layout skips fixed footprints, including those of collapsed cables.
+
+Continuity uses connected components of actual electrical links, including loops and splice terminals. Mating annotations do not establish continuity. One probe pair per non-root pin spans each net. Isolation uses one representative per pair of nets up to 64 nets and adjacent samples beyond that. The recorded revision tracks circuit and material changes independently of canvas movement. The test runner never accesses hardware.
+
+Both hosts display the worker-built tables through the workspace’s
+`egui_extras` table. Filtering and stable natural sorting produce a list
+of report indices. Clicks, traces, probe results and row jumps resolve
+through those indices. CSV export still iterates the original table.
+The cached order is invalidated on model publication. A changed circuit
+revision also discards the previous probe selection. Results advance to
+the next pending pair after the source transaction succeeds. A failed
+edit clears the deferred advance.
+
+The project tests use the four guide circuits, round-trip the quick cable presets, check route geometry and regenerate all export formats. Run `cargo test -p clip-harness`, the WireViz tests in core and studios, and the pinout tests in Workbench. The private Wayland wiring acceptance script covers the original explorer and its file transactions.

@@ -39,7 +39,11 @@ impl Sprite {
         if width == 0 || height == 0 || depth != 16 {
             return None;
         }
-        let mut pixels = Vec::with_capacity(width * height);
+        let count = width.checked_mul(height)?;
+        if count > rows.iter().map(String::len).sum::<usize>() {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity(count);
         for row in rows {
             let row = row.trim();
             if row.is_empty() {
@@ -50,16 +54,26 @@ impl Sprite {
                 pixels.push(Pixel(level * 17));
             }
         }
-        if pixels.len() < width * height {
+        if pixels.len() < count {
             return None;
         }
-        pixels.truncate(width * height);
+        pixels.truncate(count);
         Some(Self {
             name: name.to_string(),
             width,
             height,
             pixels,
         })
+    }
+
+    /// A bundled ArchiMate icon. JAR syntax is only an alias for these
+    /// in-memory glyphs, never a file name or a request for a Java resource.
+    pub fn archimate(name: &str, icon: &str) -> Option<Self> {
+        const ICONS: &str = include_str!("../../stdlib/archimate/sprites.txt");
+        let (_, row) = ICONS.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| *key == icon)?;
+        Self::new(name, &[row.to_string()], 20, 20, 16)
     }
 
     pub fn name(&self) -> &str {

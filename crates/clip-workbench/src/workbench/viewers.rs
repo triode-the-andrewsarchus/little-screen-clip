@@ -540,7 +540,7 @@ impl WorkbenchApp {
         // A distinctive diagram header takes precedence over delimiter-based
         // table inference, but all actual parsing/layout stays on the workers.
         if little_clip_core::diagram::Format::from_snippet(&text).is_some() {
-            self.start_text_preview_load(text, Some(title.into()));
+            self.start_text_preview_load(text, Some(title.into()), None);
             return;
         }
         if text.len() <= MAX_FILE_PATH_TEXT_BYTES {
@@ -571,7 +571,7 @@ impl WorkbenchApp {
         ) {
             if let Some(text) = item.to_clipboard_text() {
                 if little_clip_core::diagram::Format::from_snippet(&text).is_some() {
-                    self.start_text_preview_load(text, Some(item.title.clone()));
+                    self.start_text_preview_load(text, Some(item.title.clone()), None);
                 } else {
                     self.prepare_preview_load();
                     self.text_load_job = Some(TextPreviewLoadJob::route_clipboard(
@@ -644,8 +644,11 @@ impl WorkbenchApp {
             let Some(item) = self.state.get(*slot) else {
                 return false;
             };
-            if self
-                .palette_item(item)
+            let discovered = self.palette_item(item);
+            if discovered.is_some_and(|item| item.diagram.is_some()) {
+                return false;
+            }
+            if discovered
                 .and_then(|item| item.file.as_deref())
                 .is_some_and(is_spreadsheet_file)
             {

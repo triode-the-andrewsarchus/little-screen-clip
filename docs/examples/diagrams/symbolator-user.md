@@ -1,6 +1,9 @@
 # Symbolator previews
 
-Local source and rendered views of the same diagrams.
+Use [Ports](../../diagrams/diagram-editors-user.md#edit-a-symbolator-interface)
+to edit these files. In the mixer, select **right_in** and choose an
+eight-bit output. **left_in** keeps its parameterized input width. In
+the packet buffer, drop **enable** on **reset_n** to swap the two pins.
 
 ## entity.symbolator.vhdl
 

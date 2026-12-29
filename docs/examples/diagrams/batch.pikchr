@@ -1,0 +1,11 @@
+# Processing a batch
+Input: file "Input" fill 0xd0ebff color 0x295f98
+Queue: cylinder "Queue" at (1.6,0) fill 0xb2f2bb color 0x158672
+Check: diamond "Valid?" at (3.2,0) fill 0xffec99 color 0x88531b
+Report: box "Report" at (4.9,0) fill 0xe5dbff color 0x7956aa
+Audit: oval "Review" at (3.2,-1.1) fill 0xffc9c9 color 0xb03443
+arrow from Input to Queue chop
+arrow from Queue to Check chop
+arrow from Check to Report chop "Yes" above
+arrow from Check to Audit chop "  No" ljust
+arrow from Audit.w to (1.6,-1.1) then to Queue.s dashed color 0x295f98

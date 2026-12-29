@@ -5,7 +5,7 @@ use little_clip_core::{
     BackgroundJobs, JobError,
     diagram::{
         Format,
-        drawing::{Bounds, Change, Item, Kind, Paint, Scene, Style},
+        drawing::{Bounds, Change, Item, Kind, LayerAction, Paint, Scene, Style},
     },
     jobs::task::Task,
     palette::AppPalette,
@@ -18,7 +18,13 @@ use std::{
 mod canvas;
 mod connections;
 mod controls;
+mod ink;
+mod layers;
+mod path;
 mod resize;
+mod samples;
+mod selection;
+mod snapping;
 mod text;
 use crate::diagram_preview::Camera;
 use canvas::{Gesture, distance};
@@ -30,6 +36,18 @@ struct Update {
     scene: Arc<Scene>,
     publish: bool,
     lines: Arc<Lines>,
+}
+impl Update {
+    fn parse(source: String, publish: bool) -> Result<Self, String> {
+        let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
+        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?);
+        Ok(Self {
+            source,
+            scene,
+            publish,
+            lines,
+        })
+    }
 }
 struct RetainedMove {
     gesture: Gesture,
@@ -53,9 +71,16 @@ pub(crate) struct DrawingEditor {
     parse_error: Option<String>,
     edit_error: Option<String>,
     camera: Camera,
+    snapping: snapping::Snapping,
+    pencil: ink::Pencil,
     tool: Option<Kind>,
     panning: bool,
     selected: Vec<String>,
+    layers_open: bool,
+    layer_filter: String,
+    bend: Option<usize>,
+    free_arrow: bool,
+    notices: bool,
     gesture: Option<Gesture>,
     ghost: Option<Gesture>,
     retained_move: Option<RetainedMove>,
@@ -63,6 +88,7 @@ pub(crate) struct DrawingEditor {
     connections: Connections,
     style: Style,
     text_draft: Option<TextDraft>,
+    text_preview: Option<Box<text::LiveText>>,
     text_focus: bool,
     text_selection: Option<String>,
     resize_available: bool,
@@ -87,6 +113,7 @@ impl DrawingEditor {
 
     pub(crate) fn suspend(&mut self) {
         self.gesture = None;
+        self.text_preview = None;
         self.connections.clear();
         // Accepted edits keep their owner and publish through Editor::poll even
         // after switching tabs. Hidden read-only model preparation can retire.
@@ -102,12 +129,14 @@ impl DrawingEditor {
             self.queued = None;
             self.source = None;
             self.model = None;
+            self.bend = None;
             self.connections.clear();
             self.gesture = None;
             self.ghost = None;
             self.retained_move = None;
             self.parse_error = None;
             self.text_draft = None;
+            self.text_preview = None;
             self.text_selection = None;
             self.text_notice = None;
             return accepted.then_some(Poll::Replaced);
@@ -130,10 +159,10 @@ impl DrawingEditor {
             match result {
                 Ok(Ok(update)) => {
                     if let Some(edit) = self.queued.take() {
-                        self.accept_text(edit.change);
+                        self.accept_edit(edit.change, &update.scene);
                     }
-                    self.selected
-                        .retain(|id| update.scene.items.iter().any(|item| &item.id == id));
+                    self.selected =
+                        selection::roots(&update.scene, &self.selected).unwrap_or_default();
                     if self.tool.is_none()
                         && let Some(item) = self
                             .selected
@@ -168,6 +197,7 @@ impl DrawingEditor {
 
     fn task_error(&mut self, error: String) -> Option<Poll> {
         if let Some(edit) = self.queued.take() {
+            self.text_preview = None;
             self.reject_text(edit.change);
             self.ghost = None;
             self.retained_move = None;
@@ -195,9 +225,7 @@ impl DrawingEditor {
     }
 
     fn prepare_model(&mut self, source: &str) {
-        if self.source.is_none() {
-            self.source = Some(Arc::from(source));
-        }
+        let source = self.source.get_or_insert_with(|| Arc::from(source));
         if self.pending.is_some()
             || self.model.is_some()
             || self.parse_error.is_some()
@@ -205,19 +233,11 @@ impl DrawingEditor {
         {
             return;
         }
-        let source = self.source.clone().unwrap_or_else(|| Arc::from(source));
+        let source = Arc::clone(source);
         self.pending = Some(Task::start(
             BackgroundJobs::global(),
             Duration::from_secs(3),
-            move |_| {
-                let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
-                Ok(Update {
-                    source: source.to_string(),
-                    scene,
-                    publish: false,
-                    lines: Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?),
-                })
-            },
+            move |_| Update::parse(source.to_string(), false),
         ));
     }
 
@@ -226,8 +246,13 @@ impl DrawingEditor {
             return;
         }
         self.edit_error = None;
+        let change = change.into();
+        self.text_preview = self
+            .text_preview
+            .take()
+            .filter(|live| live.matches(&change));
         self.queued = Some(PendingEdit {
-            change: change.into(),
+            change,
             started: Instant::now(),
         });
         self.start_edit();
@@ -246,7 +271,7 @@ impl DrawingEditor {
         egui::Panel::bottom(ui.scope_id().with("drawing_nav"))
             .resizable(false)
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.navigation(ui, palette));
+            .show(ui, |ui| self.navigation(ui, palette, preview));
         let layout = crate::shell::StudioPanelLayout::default()
             .with_left()
             .allocate_resizable(ui, palette, "drawing");
@@ -256,6 +281,10 @@ impl DrawingEditor {
                     .corner_radius(8.0)
                     .inner_margin(12.0)
                     .show(ui, |ui| {
+                        if self.layers_open {
+                            self.layers_panel(ui, palette, layout.center);
+                            return;
+                        }
                         egui::ScrollArea::vertical()
                             .id_salt("drawing_properties")
                             .min_scrolled_height(0.0)
@@ -272,8 +301,26 @@ impl DrawingEditor {
         if has_notices {
             crate::diagram_preview::show_notices(ui, layout.center, |ui| {
                 self.footer(ui);
-                preview.status_ui(ui);
+                if self.notices || preview.failed() {
+                    preview.status_ui(ui);
+                }
             });
+        }
+    }
+
+    fn fit_drawing(
+        &mut self,
+        layout: little_clip_render::diagram::DrawingLayout,
+        rect: Rect,
+        fresh: bool,
+    ) {
+        let ready = self.model.is_some() || self.parse_error.is_some();
+        let fit = self.camera.needs_fit(rect);
+        self.camera.fit_if_ready(layout, rect, fresh && ready);
+        // The renderer returns a tiny, valid image for an empty board. Its
+        // padding is not a drawing extent. New strokes start at actual size.
+        if fit && self.camera.fitted && self.model.as_ref().is_some_and(|m| m.items.is_empty()) {
+            self.camera.scale = 1.;
         }
     }
 
@@ -292,46 +339,97 @@ impl DrawingEditor {
         painter.rect_filled(rect, 4.0, Color32::WHITE);
         self.resize_available = frame.as_ref().is_some_and(|frame| frame.vector.is_some());
         if let Some(frame) = frame {
-            self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
+            if response.double_clicked_by(egui::PointerButton::Middle) {
+                self.camera.fitted = false;
+            }
+            self.fit_drawing(frame.layout, rect, frame.fresh);
             self.camera.input(ui, &response, rect);
-            let image = self.camera.image_rect(frame.layout, rect);
-            let tint = Color32::WHITE;
-            let ready = frame.fresh && self.model.is_some() && !self.busy();
-            if frame.fresh && !self.busy() {
+            let map = self
+                .gesture
+                .is_none()
+                .then(|| self.camera.overview(ui, rect, frame.layout))
+                .flatten();
+            let ready = frame.fresh && !self.busy();
+            if ready {
                 self.ghost = None;
                 self.retained_move = None;
             }
-            if self.panning {
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    self.camera.pan(ui.input(|input| input.pointer.delta()));
-                }
-                if response.clicked() {
-                    response.request_focus();
-                }
-                response.clone().on_hover_cursor(egui::CursorIcon::Grab);
-            } else if ready {
-                self.interact(ui, &response, rect);
+            // The draft can cover a bend or extend beyond the committed label.
+            // Only show and hit-test handles that belong to the visible artwork.
+            let draft = self.text_frame(ui.ctx(), ready);
+            if draft.is_none() && !map.as_ref().is_some_and(|m| m.captured) {
+                self.canvas_input(ui, &response, rect, ready);
             }
-            let motion = self.vector_motion(ui.ctx(), frame.layout.origin);
-            if let Some(error) = frame.paint(ui, rect, image, motion, tint) {
+            let art = draft.as_ref().unwrap_or(&frame);
+            let image = self.camera.image_rect(art.layout, rect);
+            let motion = self.vector_motion(ui.ctx(), art.layout.origin);
+            if let Some(error) = art.paint(ui, rect, image, motion, Color32::WHITE) {
                 self.parse_error = Some(error);
             }
             crate::diagram_preview::paint_updating_badge(
                 &painter,
                 ui,
                 rect,
-                !frame.fresh,
-                "Updating drawing…",
+                !frame.fresh || draft.is_some(),
+                match (&draft, ready) {
+                    (Some(art), true) if art.fresh => "Text preview",
+                    (Some(_), true) => "Updating text…",
+                    _ => "Updating drawing…",
+                },
                 "drawing_canvas_updating",
                 palette,
             );
-            self.paint_feedback(&painter, rect, palette);
-            if response.double_clicked_by(egui::PointerButton::Middle) {
-                self.camera.fitted = false;
-                self.camera.fit_if_ready(frame.layout, rect, frame.fresh);
+            if draft.is_none() {
+                self.paint_feedback(&painter, rect, palette);
             }
+            if let Some(map) = map {
+                map.artwork(&painter, &self.camera, rect, palette, frame.texture);
+            }
+        } else {
+            crate::diagram_preview::paint_updating_badge(
+                &painter,
+                ui,
+                rect,
+                !preview.failed() && self.parse_error.is_none(),
+                "Loading drawing…",
+                "drawing_canvas_updating",
+                palette,
+            );
         }
         self.keyboard(ui, &response);
+    }
+
+    fn canvas_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        rect: Rect,
+        ready: bool,
+    ) {
+        if response.clicked() {
+            response.request_focus();
+        }
+        if self.panning {
+            if response.dragged_by(egui::PointerButton::Primary) {
+                self.camera.pan(ui.input(|input| input.pointer.delta()));
+            }
+        } else if ready {
+            self.interact(ui, response, rect);
+        } else {
+            return;
+        }
+        if let Some(pointer) = response.hover_pos() {
+            let cursor = if self.panning {
+                egui::CursorIcon::Grab
+            } else if self.tool.is_some() {
+                egui::CursorIcon::Crosshair
+            } else if self.handle_drag(self.camera.world(pointer, rect)).is_some() {
+                egui::CursorIcon::Grab
+            } else {
+                egui::CursorIcon::Default
+            };
+            ui.ctx().set_cursor_icon(cursor);
+        }
     }
 
     fn vector_motion(
@@ -350,6 +448,26 @@ impl DrawingEditor {
             .map(|retained| &retained.model)
             .or(self.model.as_ref());
         let lines = retained.map_or(&self.lines, |retained| &retained.lines);
+        if let (Some(Gesture::Path(d)), Some(model)) = (gesture, model)
+            && d.changed
+            && let Some(id) = &d.id
+        {
+            match model.route_motion(id, &d.route) {
+                Ok(movement) => {
+                    return self.movement_artwork(
+                        ctx,
+                        &model.clone(),
+                        &lines.clone(),
+                        movement,
+                        origin,
+                    );
+                }
+                Err(error) => {
+                    self.edit_error = Some(error.to_string());
+                    return changes;
+                }
+            }
+        }
         if let (Some(Gesture::Resize { id, current, .. }), Some(model)) = (gesture, model) {
             let model = model.clone();
             let lines = lines.clone();
@@ -377,7 +495,7 @@ impl DrawingEditor {
                 Ok(movement) => {
                     let model = model.clone();
                     let lines = lines.clone();
-                    changes = self.movement_artwork(ctx, &model, &lines, movement);
+                    changes = self.movement_artwork(ctx, &model, &lines, movement, origin);
                 }
                 Err(error) => self.edit_error = Some(error.to_string()),
             }
@@ -397,6 +515,9 @@ impl DrawingEditor {
             Paint::Width(v) => self.style.width = *v,
             Paint::Roughness(v) => self.style.roughness = *v,
             Paint::Opacity(v) => self.style.opacity = *v,
+            Paint::Pattern(v) => self.style.stroke_style = v.clone(),
+            Paint::Shading(v) => self.style.fill_style = v.clone(),
+            Paint::Head { start, marker } => self.style.heads[usize::from(!start)] = marker.clone(),
         }
         if self.tool.is_none() && !self.selected.is_empty() {
             self.queue(Change::Paint {
@@ -410,21 +531,20 @@ impl DrawingEditor {
             || self.edit_error.is_some()
             || self.connections.error.is_some()
             || self.text_notice.is_some()
-            || preview.has_status()
-            || self
-                .model
-                .as_ref()
-                .zip(self.selected.first())
-                .and_then(|(model, id)| {
-                    model
-                        .items
-                        .iter()
-                        .find(|item| &item.id == id)
-                        .map(|item| (model, id, item))
-                })
-                .is_some_and(|(model, id, item)| {
-                    model.resize(id, item.bounds).is_err() || !self.resize_available
-                })
+            || preview.failed()
+            || (self.notices && preview.has_status())
+            || self.handle_notice().is_some()
+    }
+
+    fn handle_notice(&self) -> Option<String> {
+        let (model, item) = (self.model.as_ref()?, self.single()?);
+        if item.is_connector() {
+            return model.route(&item.id).err().map(|e| e.message);
+        }
+        if !self.resize_available {
+            return Some("Resize needs native vector artwork. Use Source for this effect.".into());
+        }
+        model.resize(&item.id, item.bounds).err().map(|e| e.message)
     }
 
     fn footer(&self, ui: &mut egui::Ui) {
@@ -439,16 +559,10 @@ impl DrawingEditor {
         if let Some(notice) = &self.text_notice {
             ui.small(notice);
         }
-        if let (Some(model), Some(id)) = (&self.model, self.selected.first())
-            && let Some(item) = model.items.iter().find(|item| &item.id == id)
+        if let Some(message) = self.handle_notice()
+            && self.text_notice.as_ref() != Some(&message)
         {
-            if let Err(error) = model.resize(id, item.bounds) {
-                ui.small(format!("Resize: {error}"));
-            } else if !self.resize_available {
-                ui.small(
-                    "Resize needs native vector artwork; use Source for this effect fallback.",
-                );
-            }
+            ui.small(message);
         }
         if crate::ui_ext::debounced_busy(
             ui.ctx(),
@@ -464,16 +578,8 @@ impl DrawingEditor {
 }
 
 fn edit_source(model: Arc<Scene>, change: Action) -> Result<Update, String> {
-    let change = change.resolve(&model)?;
-    if let Some(source) = model.apply(change).map_err(|error| error.to_string())? {
-        let scene = Arc::new(Scene::parse(&source).map_err(|error| error.to_string())?);
-        let lines = Arc::new(clip_diagrams::diagram::retained::drawing_lines(&source)?);
-        Ok(Update {
-            source,
-            scene,
-            publish: true,
-            lines,
-        })
+    if let Some(source) = change.apply(&model)? {
+        Update::parse(source, true)
     } else {
         Ok(Update {
             source: model.source().into(),
@@ -492,18 +598,11 @@ pub(crate) fn delayed_edit(
     change: Change,
 ) -> (Box<DrawingEditor>, std::sync::mpsc::Sender<()>) {
     let model = Arc::new(Scene::parse(source).unwrap());
-    let (release, wait) = std::sync::mpsc::channel();
     let worker_model = Arc::clone(&model);
     let worker_change = change.clone();
-    let task = Task::start(
-        BackgroundJobs::global(),
-        Duration::from_secs(3),
-        move |_| {
-            wait.recv_timeout(Duration::from_secs(2))
-                .map_err(|error| error.to_string())?;
-            edit_source(worker_model, worker_change.into())
-        },
-    );
+    let (task, release) = crate::diagram_preview::delayed_update(move || {
+        edit_source(worker_model, worker_change.into())
+    });
     (
         Box::new(DrawingEditor {
             source: Some(Arc::from(source)),

@@ -1,0 +1,14 @@
+sequenceDiagram
+    actor Dev as Developer
+    participant App as Workbench
+    participant IO as Files
+    Dev->>+App: Open diagram
+    App->>+IO: Read document
+    IO-->>-App: Source
+    alt valid
+        App-->>Dev: Diagram
+    else invalid
+        App-->>Dev: Source error
+    end
+    Note over App,IO: Preview is local
+    App-->>-Dev: Done

@@ -1,0 +1,12 @@
+@startuml
+left to right direction
+actor "Reader" as reader
+package "Files" {
+    [Browse] as browser
+    [Preview worker] as preview
+}
+database "Index" as index
+reader --> browser : Selects
+browser --> preview : Renders
+preview ..> index : Query
+@enduml

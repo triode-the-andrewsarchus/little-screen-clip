@@ -24,8 +24,9 @@ preview editing, not dbdiagram's graphical relationship editing or layout storag
 
 ## Scope of the local extension
 
-`TablePartial` definitions, `~name` injection positions, standalone/inline `records`
-and endpoint `?` markers are represented in the existing grammar and typed AST.
+`TablePartial` definitions, `~name` injection positions, standalone/inline `records`,
+endpoint `?` markers, index member sort order, table checks and qualified enum
+defaults are represented in the existing grammar and typed AST.
 The parsed source and authored spans remain intact. Checked parsing retains an
 `authored_blocks` snapshot alongside the resolved table definitions; unchecked
 parsing still exposes the original blocks directly.
@@ -45,7 +46,8 @@ partial expansion. Duplicate record blocks/columns, missing targets/columns,
 incorrect row arity, required nulls, invalid numeric/boolean forms and unknown
 members of declared enums are errors. `[example]` is retained and displayed.
 All rows are displayed as sample data below the table, with a 256-row/4096-cell
-per-table limit. Nothing generates SQL or executes expressions.
+per-table limit. Long display lines wrap. Nothing generates SQL or executes
+expressions.
 
 The local parser preserves dates and custom SQL values as source text; it does
 not perform canonical Luxon date coercion or full database-specific type/range
@@ -58,30 +60,44 @@ Explicit `?` markers on either end of all four relationship operators preserve
 the authored endpoint and add an open circle to its one/many glyph. Composite
 references retain individual field ports. Unmarked operators retain their maximum
 cardinality symbols; nullable-column inference is not separately added to their
-minimum cardinality. Presentation settings, groups, project/free-standing notes,
-relationship names/actions retain the existing visible limitations.
+minimum cardinality. The renderer uses a valid hex `headerColor` for table
+headings and chooses contrasting text. It displays standalone notes, authored
+relationship names, colors and referential actions, and index order. The parser
+resolves aliases and treats unqualified tables as belonging to the default
+`public` schema. Table groups, project metadata and other presentation settings
+remain available in source.
 
-Current DBML also has features outside this extension, including module imports,
-table-level checks, diagram views and index sort-order syntax. Unsupported syntax
-fails whole-source parsing instead of disappearing from the preview. There is no
-file/network import fallback. Column-level metadata remains in the authored AST;
-its presence is not a promise of SQL constraint execution or complete styling.
+The preview packs disconnected components in large schemas and wraps long
+record lines. Large enums flow across multiple columns in authored order.
+Graphviz scales oversized layouts to the preview viewport. The existing
+SVG and raster budgets still apply.
+
+Both paths parse and resolve the entire document. Browsing a schema can draw
+explicitly named fields and references with validation warnings for non-key
+targets, conflicting constraints, invalid sample values and indexes that name
+undeclared columns. An index row retains its authored members and notes. A file
+containing only independent tables can show repeated names as separate cards
+in source order. The cards identify the declaration lines and the preview warns
+that the schema is invalid. Edit validation still rejects duplicate names.
+Malformed syntax, ambiguous relationships and exceeded budgets prevent the
+preview. The source remains available with the diagnostic. Module imports and
+diagram views remain unsupported.
 
 ## Validation
 
-The centrally serialized checks passed:
+The focused verification uses these commands.
 
-- `cargo test -p dbml-rs -j4 --lib`: 6/6, including five modern grammar/semantic
-  regressions and the prior string-default analyzer regression.
-- `cargo test -p little-clip-render -j4 --lib diagram::dbml::tests`: 8/8.
-- Strict library Clippy passed for both packages (`-- -D warnings`).
+- `cargo test --locked -p dbml-rs -j4 --lib`
+- `cargo test --locked -p dbml-rs -j4 --doc`
+- `cargo test --locked -p clip-diagrams -j4 --lib diagram::dbml`
 
 Parser checks cover precedence/field order and authored-block retention, CRLF,
 comments and literal whitespace, quoted/escaped/empty/exponent values, explicit
 record targets and declared enum members, every optional operator/end pairing,
 invalid partials/records and rejected import syntax. Renderer checks use actual
 retained edge geometry and raster pixels, with the existing schema/reference
-checks retained.
+checks retained. Regression cases also cover safe text in notes and checks,
+index sort order, packed schemas and a hard error after a recoverable warning.
 
 The authored `modern-schema.dbml` and its Markdown counterpart exercise both
 partial field precedence and record forms. Actual native output was saved to
