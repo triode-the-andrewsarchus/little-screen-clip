@@ -576,6 +576,18 @@ pub(super) fn graph(
         return;
     }
     let p = ui.painter_at(rect);
+    let rect = if graph.limited && rect.height() > 24. {
+        p.text(
+            rect.left_top(),
+            Align2::LEFT_TOP,
+            "Partial graph",
+            FontId::proportional(12.),
+            c.warning,
+        );
+        Rect::from_min_max(rect.min + vec2(0., 16.), rect.max)
+    } else {
+        rect
+    };
     let node_size = vec2(174., 58.);
     let bounds = graph.nodes.iter().fold(Rect::NOTHING, |bounds, (_, pos)| {
         bounds.union(Rect::from_min_size(pos2(pos[0], pos[1]), node_size))

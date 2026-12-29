@@ -26,7 +26,7 @@ pub(super) fn page(
     struct Page {
         info: String,
         columns: Vec<[String; 3]>,
-        values: Vec<Vec<String>>,
+        values: Vec<Vec<Option<String>>>,
         count: usize,
         sections: Vec<String>,
         more: bool,
@@ -82,7 +82,8 @@ mod tests {
             let Visual::Table(rows) = report.visual else {
                 panic!()
             };
-            assert_eq!(rows[0], ["A", "12"]);
+            assert_eq!(rows[0], [Some("A".into()), Some("12".into())]);
+            assert!(rows.iter().any(|row| row[1].is_none()));
             assert!(report.rows[1].detail.contains("1 nulls"));
         }
     }

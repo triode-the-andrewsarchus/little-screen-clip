@@ -73,9 +73,10 @@ impl Reader {
         self.progress(ui, c);
         match &report.visual {
             Visual::Table(rows) => {
-                inspector.controls(ui, report, c);
-                inspector.table(ui, report, rows, ui.available_height() * 0.63);
-                inspector.records(ui, report);
+                if inspector.controls(ui, report, c) {
+                    inspector.table(ui, report, rows, ui.available_height() * 0.63);
+                    inspector.records(ui, report);
+                }
             }
             Visual::Frames(f) => {
                 if let Some(frame) = self.frames(ui, f) {
@@ -168,15 +169,8 @@ impl Reader {
     }
     fn frames(&mut self, ui: &mut Ui, f: &Frames) -> Option<usize> {
         let frame = if f.fps > 0. {
-            if self.task.is_some() {
-                let playing = self.transport.playing;
-                self.transport.playing = false;
-                let frame = self.transport.show(ui, f.total, f.fps);
-                self.transport.playing = playing;
-                frame
-            } else {
-                self.transport.show(ui, f.total, f.fps)
-            }
+            self.transport
+                .show_buffered(ui, f.total, f.fps, self.task.is_some())
         } else {
             0
         };

@@ -124,11 +124,6 @@ impl MidiData {
     pub fn parse_bytes(bytes: &[u8], default_title: String) -> Result<Self, String> {
         let smf = Smf::parse(bytes).map_err(|e| format!("Failed to parse MIDI: {}", e))?;
 
-        let ticks_per_beat = match smf.header.timing {
-            Timing::Metrical(tpb) => (tpb.as_int() as f64).max(1.0),
-            Timing::Timecode(fps, sub) => ((fps.as_f32() * sub as f32) as f64).max(1.0),
-        };
-
         let mut tempo_events: Vec<(u64, f64)> = Vec::new();
         let mut title = default_title;
 
@@ -176,11 +171,18 @@ impl MidiData {
             tempo_events.first().map(|&(_, us)| us).unwrap_or(500_000.0); // 120 BPM default
         let bpm = (60_000_000.0 / initial_tempo_us_per_beat) as f32;
 
-        // Piecewise-linear tempo map: (start_tick, start_sec, sec_per_tick)
-        let mut tempo_segments: Vec<(u64, f64, f64)> =
-            vec![(0, 0.0, (500_000.0 / 1_000_000.0) / ticks_per_beat)];
+        // Tempo events apply only to metrical divisions. SMPTE is a fixed
+        // rate even when the file includes a tempo for notation.
+        let seconds_per_tick = match smf.header.timing {
+            Timing::Metrical(tpb) => 0.5 / f64::from(tpb.as_int()).max(1.0),
+            Timing::Timecode(fps, sub) => {
+                tempo_events.clear();
+                1.0 / (f64::from(fps.as_f32()) * f64::from(sub)).max(1.0)
+            }
+        };
+        let mut tempo_segments = vec![(0, 0.0, seconds_per_tick)];
         for (tick, us_per_beat) in tempo_events {
-            let sec_per_tick = (us_per_beat / 1_000_000.0) / ticks_per_beat;
+            let sec_per_tick = seconds_per_tick * us_per_beat / 500_000.0;
             let &(last_tick, last_sec, last_spt) =
                 tempo_segments.last().expect("tempo map is non-empty");
             if tick == last_tick {
@@ -1245,6 +1247,14 @@ mod tests {
         assert!(wav_solo1.len() > 44);
         assert!(wav_full.len() > 44);
         assert_ne!(wav_solo0, wav_solo1);
+    }
+
+    #[test]
+    fn smpte_division_ignores_tempo_events() {
+        // -25 fps × 40 ticks/frame, 1000 ticks between note-on and note-off.
+        let bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28MTrk\0\0\0\x14\0\xff\x51\x03\x03\xd0\x90\0\x90\x3c\x64\x87\x68\x80\x3c\0\0\xff\x2f\0";
+        let data = MidiData::parse_bytes(bytes, "fixed".into()).unwrap();
+        assert!((data.notes[0].duration_sec - 1.).abs() < 0.0001);
     }
 
     #[test]

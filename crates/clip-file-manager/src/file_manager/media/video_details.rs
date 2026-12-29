@@ -36,6 +36,9 @@ pub(super) fn describe(
 }
 
 fn duration(milliseconds: u64) -> String {
+    if (1..1000).contains(&milliseconds) {
+        return format!("0:00.{milliseconds:03}");
+    }
     let seconds = milliseconds / 1000;
     let minutes = seconds / 60;
     let hours = minutes / 60;

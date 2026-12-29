@@ -286,6 +286,12 @@ pub(in crate::inspection) fn material(
             Ok(texture) => {
                 report.summary += &format!(" · {}", texture.report.summary);
                 report.visual = texture.report.visual;
+                // The material rows describe shader parameters, not texture levels.
+                if let inspection::Visual::Asset(asset) = &mut report.visual
+                    && let inspection::visual::Kind::Texture(base) = &mut asset.kind
+                {
+                    base.mip_rows = false;
+                }
                 report.limited |= texture.report.limited;
                 image = texture.image;
             }

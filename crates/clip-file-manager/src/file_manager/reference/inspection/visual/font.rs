@@ -14,7 +14,7 @@ impl Specimen {
             self.codes = font.glyphs.keys().copied().collect();
             self.sample = if SAMPLE
                 .chars()
-                .any(|ch| font.glyphs.contains_key(&(ch as u32)))
+                .all(|ch| font.glyphs.contains_key(&(ch as u32)))
             {
                 SAMPLE.to_string()
             } else {

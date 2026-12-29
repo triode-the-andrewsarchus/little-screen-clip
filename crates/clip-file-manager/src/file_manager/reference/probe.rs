@@ -50,23 +50,9 @@ fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
             Some("mat")
         }
         "json" if clip_file_formats::inspection::blocks::detect_json(bytes) => Some("blocks"),
-        "xml" if block_xml(bytes) => Some("blocks"),
+        "xml" if clip_file_formats::inspection::blocks::detect_xml(bytes) => Some("blocks"),
         _ => None,
     }
-}
-
-fn block_xml(input: &[u8]) -> bool {
-    let Ok(xml) = std::str::from_utf8(input) else {
-        return false;
-    };
-    if !xml.contains("<block") {
-        return false;
-    }
-    let Some(start) = xml.split('<').skip(1).find(|s| !s.starts_with(['?', '!'])) else {
-        return false;
-    };
-    start.split([' ', '\t', '\r', '\n', '>']).next() == Some("xml")
-        && (start.contains("blockly") || xml.contains("<block type="))
 }
 
 #[cfg(test)]
@@ -75,6 +61,18 @@ mod tests {
     use std::io::{Seek, Write};
     #[test]
     fn ambiguous_extensions_need_structural_evidence_and_preserve_offset() {
+        assert_eq!(
+            identify("xml", br#"<xml><block id="a" type="text_print"/></xml>"#),
+            Some("blocks")
+        );
+        assert_eq!(
+            identify("json", br#"{"blocks":[{"type":"text_print"}]}"#),
+            Some("blocks")
+        );
+        assert_eq!(
+            identify("xml", br#"<xml><!-- <block type="x"/> --></xml>"#),
+            None
+        );
         for (name, data, expected) in [
             (
                 "plain.json",

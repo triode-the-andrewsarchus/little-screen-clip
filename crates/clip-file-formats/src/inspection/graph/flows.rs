@@ -138,7 +138,7 @@ fn red(nodes: &[Value], cancel: &AtomicBool) -> Result<Diagram, String> {
         if let Some(id) = n["type"].as_str().and_then(|s| s.strip_prefix("subflow:")) {
             d.graph.nodes[i].target = sheets.get(id).copied();
         }
-        connect(&mut d, i, &n["wires"])?;
+        connect(&mut d, i, &n["wires"], None)?;
     }
     Ok(d)
 }
@@ -160,13 +160,14 @@ fn n8n(d: &mut Diagram, value: &Value, cancel: &AtomicBool) -> Result<(), String
         };
         add(d, key, node, [coord(0)?, coord(1)?])?;
     }
+    let mut ports = Ports::default();
     for (name, output) in value["connections"].as_object().ok_or("No connections")? {
         let Some(&a) = d.ids.get(name) else {
             d.report.limited = true;
             continue;
         };
-        for sockets in output.as_object().ok_or("Invalid output group")?.values() {
-            connect(d, a, sockets)?;
+        for (kind, sockets) in output.as_object().ok_or("Invalid output group")? {
+            connect(d, a, sockets, Some((kind, &mut ports)))?;
         }
     }
     Ok(())
@@ -201,7 +202,36 @@ fn add(d: &mut Diagram, key: &str, node: &Value, pos: [f32; 2]) -> Result<usize,
     Ok(i)
 }
 
-fn connect(d: &mut Diagram, a: usize, outputs: &Value) -> Result<(), String> {
+// n8n numbers each kind of socket independently. Allocate a distinct
+// visible jack for each (kind, index) on the corresponding side of a node.
+type SocketSlots<'a> = HashMap<(&'a str, usize), usize>;
+#[derive(Default)]
+struct Ports<'a> {
+    slots: HashMap<(usize, bool), SocketSlots<'a>>,
+}
+impl<'a> Ports<'a> {
+    fn slot(
+        &mut self,
+        node: usize,
+        output: bool,
+        kind: &'a str,
+        index: usize,
+    ) -> Result<usize, String> {
+        if index >= 4096 || kind.len() > 128 {
+            return Err("Invalid n8n socket".into());
+        }
+        let ports = self.slots.entry((node, output)).or_default();
+        let next = ports.len();
+        Ok(*ports.entry((kind, index)).or_insert(next))
+    }
+}
+
+fn connect<'a>(
+    d: &mut Diagram,
+    a: usize,
+    outputs: &'a Value,
+    mut typed: Option<(&'a str, &mut Ports<'a>)>,
+) -> Result<(), String> {
     for (out, group) in array(outputs).iter().enumerate() {
         for endpoint in array(group) {
             let name = endpoint
@@ -210,12 +240,25 @@ fn connect(d: &mut Diagram, a: usize, outputs: &Value) -> Result<(), String> {
                 .ok_or("Malformed destination")?;
             if let Some(&b) = d.ids.get(name) {
                 let input = endpoint["index"].as_u64().unwrap_or(0);
-                d.cable(
-                    a,
-                    out,
-                    b,
-                    input.try_into().map_err(|_| "Invalid socket index")?,
-                )?;
+                let input = input.try_into().map_err(|_| "Invalid socket index")?;
+                if let Some((from, ports)) = &mut typed {
+                    let to = endpoint["type"].as_str().unwrap_or(from);
+                    let slots = [
+                        ports.slot(a, true, from, out)?,
+                        ports.slot(b, false, to, input)?,
+                    ];
+                    d.wire(
+                        a,
+                        slots,
+                        b,
+                        [
+                            format!("{} {out}", display(from)),
+                            format!("{} {input}", display(to)),
+                        ],
+                    )?;
+                } else {
+                    d.cable(a, out, b, input)?;
+                }
             } else {
                 d.report.limited = true;
             }

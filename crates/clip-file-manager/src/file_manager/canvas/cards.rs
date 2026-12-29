@@ -464,7 +464,7 @@ fn source_excerpt(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> 
     if let Some(g) = &text.workflow {
         return Some(Output::Card(Card::Workflow(g.clone(), None)));
     }
-    if let Some(matched) = text.license {
+    if let Some(matched) = text.license.clone() {
         return Some(Output::Card(Card::License(matched)));
     }
     if let Some(diagram) = &text.diagram {

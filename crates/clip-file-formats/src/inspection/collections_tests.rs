@@ -15,6 +15,15 @@ fn inspect(name: &str) -> Inspection {
 fn material_parameters_share_the_confined_texture_reader() {
     let doc = inspect("harbor.vmt");
     assert!(doc.report.title.contains("LightmappedGeneric"));
+    for (report, mip_rows) in [(&doc.report, false), (&inspect("harbor.vtf").report, true)] {
+        let Visual::Asset(asset) = &report.visual else {
+            panic!()
+        };
+        let visual::Kind::Texture(texture) = &asset.kind else {
+            panic!()
+        };
+        assert_eq!(texture.mip_rows, mip_rows);
+    }
     assert!(doc.image.is_some());
     assert!(
         doc.report
@@ -134,4 +143,71 @@ fn applications_and_volumes_have_metadata_and_trees() {
         assert!(doc.report.rows.iter().any(|r| r.name == "Storage"), "{ext}");
         assert_eq!(doc.image.is_some(), art, "{ext}");
     }
+}
+
+#[test]
+fn dbc_layout_preserves_payload_size_and_counts_only_signals() {
+    let input = br#"VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Node
+
+BO_ 1 Small: 1 Node
+ SG_ Low : 0|8@1+ (1,0) [0|255] "" Node
+
+BO_ 2 Large: 64 Node
+ SG_ First : 0|1@1+ (1,0) [0|1] "" Node
+ SG_ Last : 511|1@1+ (1,0) [0|1] "" Node
+
+BO_ 3 Empty: 8 Node
+
+"#;
+    let doc = dbc(input, &AtomicBool::new(false)).unwrap();
+    assert!(doc.summary.starts_with("3 fields"));
+    let Visual::Bits(layouts) = doc.visual else {
+        panic!()
+    };
+    assert_eq!(
+        layouts.iter().map(|l| l.payload_bytes).collect::<Vec<_>>(),
+        [1, 64, 64, 8]
+    );
+    assert_eq!(layouts[2].bits, [511]);
+    assert!(layouts[3].bits.is_empty());
+}
+
+#[test]
+#[ignore = "uses the isolated layout reader"]
+fn grouped_indesign_frames_preserve_parent_coordinates_and_story_breaks() {
+    use std::io::{Seek, Write};
+    let source = tempfile::NamedTempFile::new().unwrap();
+    let mut zip = zip::ZipWriter::new(source.as_file());
+    for (path, xml) in [
+        ("designmap.xml", "<Document/>"),
+        (
+            "Spreads/one.xml",
+            r#"<Spread><Group ItemTransform="1 0 0 1 150 50"><Group ItemTransform="2 0 0 2 0 0"><TextFrame Name="Label" ParentStory="a" GeometricBounds="0 0 4 6"/></Group></Group></Spread>"#,
+        ),
+        (
+            "Stories/one.xml",
+            r#"<Story Self="a"><CharacterStyleRange><Content>Se</Content></CharacterStyleRange><CharacterStyleRange><Content>a</Content><Br/><Br/><Content>Sky</Content></CharacterStyleRange></Story>"#,
+        ),
+    ] {
+        zip.start_file(path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    let mut file = zip.finish().unwrap();
+    file.rewind().unwrap();
+    let doc = artwork::read(file, "idml", &AtomicBool::new(false))
+        .unwrap()
+        .report;
+    let row = doc.rows.iter().position(|r| r.name == "Label").unwrap();
+    assert!(doc.rows[row].detail.starts_with("Sea\n\nSky"));
+    let Visual::Artwork(layout) = doc.visual else {
+        panic!()
+    };
+    assert_eq!(layout.elements[row].bounds, Some([150., 50., 12., 8.]));
 }

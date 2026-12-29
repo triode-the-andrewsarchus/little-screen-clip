@@ -212,6 +212,9 @@ impl View {
                         .prefix("Sample row "),
                 );
             }
+            if plane.magnitude {
+                ui.strong("Complex values shown as magnitude");
+            }
             ui.weak(format!(
                 "{} × {} samples  ·  {}",
                 plane.width,
@@ -361,7 +364,17 @@ pub(super) fn strip(ui: &Ui, rect: Rect, arrays: &Arrays, c: WorkbenchColors) {
     p.text(
         info.left_top() + vec2(0., 17.),
         Align2::LEFT_TOP,
-        format!("{}   {}  {}", d.dimensions(), d.dtype, d.units),
+        format!(
+            "{}   {}  {}{}",
+            d.dimensions(),
+            d.dtype,
+            d.units,
+            if arrays.first.as_ref().is_some_and(|p| p.magnitude) {
+                " · magnitude"
+            } else {
+                ""
+            }
+        ),
         FontId::proportional(12.),
         c.text_secondary,
     );

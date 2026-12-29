@@ -195,8 +195,8 @@ impl Walker<'_> {
             _ => return self.other(input, ty, ctx),
         };
         match key {
-            380 | 687 => obj.start = n,
-            38 | 149 | 381 => obj.length = n,
+            380 | 687 => obj.start = n.or(obj.start),
+            38 | 149 | 381 => obj.length = n.or(obj.length),
             31..=34 | 36 | 39..=42 => obj.value = n,
             _ => {}
         }
@@ -274,8 +274,16 @@ fn object_stream_distinguishes_arrangement_from_launcher_slots() {
         word(&mut data, 252);
         for (key, value) in [(380, 2_f64), (381, 4.)] {
             word(&mut data, key);
+            if key == 380 {
+                data.push(9); // Nested position object, without a scalar fallback.
+                word(&mut data, 42);
+                word(&mut data, 687);
+            }
             data.push(7);
             data.extend(value.to_be_bytes());
+            if key == 380 {
+                word(&mut data, 0);
+            }
         }
         word(&mut data, 0);
         word(&mut data, 3);

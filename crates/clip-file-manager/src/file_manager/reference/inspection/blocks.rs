@@ -54,7 +54,8 @@ impl State {
         ui.horizontal_wrapped(|ui| {
             go = selectors(ui, doc, program, selected, &range);
             if art.is_none() && sound.is_none() && !bricks.is_empty() {
-                self.camera.tools(ui);
+                self.camera
+                    .tools(ui, bricks.iter().any(|brick| brick.row == selected));
             }
         });
         let (rect, response) = ui.allocate_exact_size(

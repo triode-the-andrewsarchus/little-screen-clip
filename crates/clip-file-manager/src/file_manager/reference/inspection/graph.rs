@@ -25,9 +25,14 @@ impl View {
             return None;
         }
         if self.last != Some(selected) || self.sheet >= g.sheets.len() {
+            if self.last.is_none() && g.inventory_start.is_some() && g.nodes.len() > 16 {
+                self.folded
+                    .extend(g.nodes.iter().filter_map(|node| node.parent));
+            }
             if self.sheet != g.nodes[selected].sheet {
                 self.camera = Camera::default();
             }
+            self.camera.locate = g.inventory_start.is_some() && g.nodes.len() > 6;
             self.last = Some(selected);
             self.sheet = g.nodes[selected].sheet;
             let mut parent = g.nodes[selected].parent;
@@ -89,12 +94,15 @@ impl View {
                         "Collapse branch"
                     })
                     .clicked()
-                    && !self.folded.remove(&selected)
                 {
-                    self.folded.insert(selected);
+                    if !self.folded.remove(&selected) {
+                        self.folded.insert(selected);
+                    }
+                    self.camera.locate = true;
                 }
             }
-            self.camera.tools(ui);
+            self.camera
+                .tools(ui, !self.scene || g.nodes[selected].scene.is_some());
         });
         if self.sheet != sheet {
             self.sheet = sheet;
@@ -107,14 +115,14 @@ impl View {
         let mut coords = Vec::with_capacity(g.nodes.len());
         let mut y = 0.;
         for n in &g.nodes {
-            if self.scene {
-                coords.push(n.scene.map(|[x, y]| vec2(x, y)));
-                continue;
-            }
             let visible = n.sheet == self.sheet
                 && !n.parent.is_some_and(|p| {
                     coords.get(p).is_none_or(Option::is_none) || self.folded.contains(&p)
                 });
+            if self.scene {
+                coords.push(n.scene.filter(|_| visible).map(Vec2::from));
+                continue;
+            }
             coords.push(visible.then(|| {
                 let mut p = vec2(n.pos[0], n.pos[1]);
                 if !self.folded.is_empty() {
@@ -288,11 +296,11 @@ pub(super) struct Camera {
 }
 
 impl Camera {
-    pub(super) fn tools(&mut self, ui: &mut Ui) {
+    pub(super) fn tools(&mut self, ui: &mut Ui, can_locate: bool) {
         if ui.button("Fit").clicked() {
             *self = Self::default();
         }
-        if ui.button("Locate").clicked() {
+        if can_locate && ui.button("Locate").clicked() {
             self.locate = true;
         }
         ui.weak("Drag to pan · scroll to zoom");
@@ -331,4 +339,28 @@ impl Camera {
             scale,
         ))
     }
+}
+
+#[test]
+fn scene_positions_respect_folded_ancestors() {
+    use clip_file_formats::inspection::graph::Node;
+    let mut graph = Graph::default();
+    for (i, parent) in [None, Some(0), Some(1)].into_iter().enumerate() {
+        graph.nodes.push(Node {
+            ports: [0, 0],
+            size: None,
+            scene: Some([i as f32, 0.]),
+            target: None,
+            sheet: 0,
+            parent,
+            pos: [0., 0.],
+        });
+    }
+    let mut view = View {
+        scene: true,
+        ..Default::default()
+    };
+    assert_eq!(view.layout(&graph).iter().flatten().count(), 3);
+    view.folded.insert(0);
+    assert_eq!(view.layout(&graph), [Some(Vec2::ZERO), None, None]);
 }

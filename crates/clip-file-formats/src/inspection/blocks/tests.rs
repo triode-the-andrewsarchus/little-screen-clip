@@ -201,3 +201,18 @@ fn scratch_reporters_keep_saved_coordinates_and_procedure_names() {
     assert!(found("samples", [180., 120.]));
     assert!(found("measure %s", [260., 200.]));
 }
+
+#[test]
+fn n8n_distinguishes_socket_types_sharing_a_numeric_index() {
+    let mut value = json(include_bytes!("../../../tests/fixtures/harbor-n8n.json")).unwrap();
+    value["connections"]["Inspect"]["ai_tool"] =
+        serde_json::json!([[{"node":"Check","type":"ai_tool","index":0}]]);
+    let doc = parse(&serde_json::to_vec(&value).unwrap(), "blocks").unwrap();
+    let Visual::Graph(graph) = doc.report.visual else {
+        panic!()
+    };
+    assert_eq!(graph.nodes[0].ports[1], 2);
+    assert_eq!(graph.nodes[1].ports[0], 2);
+    assert!(doc.report.rows[1].detail.contains("ai_tool 0"));
+    assert!(doc.report.rows[1].detail.contains("main 0"));
+}

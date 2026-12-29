@@ -70,6 +70,8 @@ impl Dataset {
 
 #[derive(Deserialize)]
 pub struct Plane {
+    #[serde(default)]
+    pub magnitude: bool,
     pub width: usize,
     pub height: usize,
     pub values: Vec<Option<f64>>,

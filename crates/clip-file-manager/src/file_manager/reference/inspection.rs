@@ -24,6 +24,7 @@ pub(in crate::file_manager) struct Inspector {
     query: String,
     matches: Vec<usize>,
     selected: usize,
+    initialized: bool,
     seek: bool,
     zoom: f32,
     stretch: f32,
@@ -32,6 +33,11 @@ pub(in crate::file_manager) struct Inspector {
 
 impl Inspector {
     fn select(&mut self, i: usize) {
+        // An explicit jump from the diagram or dataset picker can leave the filtered list.
+        if !self.query.is_empty() && self.matches.binary_search(&i).is_err() {
+            self.query.clear();
+            self.matches.clear();
+        }
         self.selected = i;
         self.seek = true
     }
@@ -54,9 +60,19 @@ impl Inspector {
             self.pager = pager;
             return;
         }
+        if !self.initialized {
+            self.initialized = true;
+            if let Visual::Graph(g) = &doc.visual
+                && let Some(root) = g.nodes.iter().position(|node| node.sheet == 0)
+            {
+                self.select(root);
+            }
+        }
         self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
         self.matches.retain(|i| *i < doc.rows.len());
-        self.controls(ui, doc, c);
+        if !self.controls(ui, doc, c) {
+            return;
+        }
         if !doc.summary.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 if matches!(doc.visual, Visual::Graph(_))
@@ -103,6 +119,38 @@ impl Inspector {
         c: WorkbenchColors,
     ) {
         match &doc.visual {
+            Visual::Family(links) => {
+                let family = Family::new(links, self.selected);
+                let rows = family.levels.iter().map(Vec::len).max().unwrap_or(1);
+                let content_height = (rows as f32 * 24.).max(height);
+                if content_height > height {
+                    let hidden: usize = family
+                        .levels
+                        .iter()
+                        .map(|level| level.len().saturating_sub((height / 24.) as usize))
+                        .sum();
+                    ui.weak(format!(
+                        "{hidden} additional family records · scroll to explore"
+                    ));
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt(("family", self.selected))
+                    .max_height(height)
+                    .min_scrolled_height(0.)
+                    .show(ui, |ui| {
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(ui.available_width().max(1.), content_height),
+                            egui::Sense::click(),
+                        );
+                        let pointer = response
+                            .clicked()
+                            .then(|| response.interact_pointer_pos())
+                            .flatten();
+                        if let Some(i) = family.paint(ui, rect, doc, pointer, c) {
+                            self.select(i);
+                        }
+                    });
+            }
             Visual::Table(rows) => self.table(ui, doc, rows, height),
             Visual::Sky {
                 width,
@@ -137,7 +185,7 @@ impl Inspector {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) {
+    fn controls(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) -> bool {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
@@ -167,22 +215,15 @@ impl Inspector {
             } else {
                 self.matches.len()
             };
-            ui.weak(format!("{count} records"));
+            ui.weak(format!(
+                "{count} record{}",
+                if count == 1 { "" } else { "s" }
+            ));
             if doc.limited {
                 ui.colored_label(c.warning, "Partial preview");
             }
             if !doc.rows.is_empty() {
-                let mut i = self.selected + 1;
-                if ui.button("◀").clicked() {
-                    i = i.saturating_sub(1).max(1);
-                }
-                ui.add(egui::DragValue::new(&mut i).range(1..=doc.rows.len()));
-                if ui.button("▶").clicked() {
-                    i = (i + 1).min(doc.rows.len());
-                }
-                if i != self.selected + 1 {
-                    self.select(i - 1);
-                }
+                self.navigation(ui, count);
             }
             if matches!(doc.visual, Visual::Timeline { .. }) {
                 self.zoom = self.zoom.max(1.);
@@ -193,6 +234,46 @@ impl Inspector {
                 );
             }
         });
+        if !self.query.is_empty() && self.matches.is_empty() {
+            ui.weak("No matching records");
+            return false;
+        }
+        true
+    }
+
+    fn navigation(&mut self, ui: &mut Ui, count: usize) {
+        let filtered = !self.query.is_empty();
+        let position = if filtered {
+            self.matches
+                .binary_search(&self.selected)
+                .unwrap_or_default()
+        } else {
+            self.selected
+        };
+        let mut number = (position + 1).min(count);
+        if ui.add_enabled(number > 1, egui::Button::new("◀")).clicked() {
+            number -= 1;
+        }
+        ui.add_enabled(
+            count > 0,
+            egui::DragValue::new(&mut number).range(usize::from(count > 0)..=count),
+        );
+        if ui
+            .add_enabled(number < count, egui::Button::new("▶"))
+            .clicked()
+        {
+            number += 1;
+        }
+        if number > 0 {
+            let index = if filtered {
+                self.matches[number - 1]
+            } else {
+                number - 1
+            };
+            if self.selected != index {
+                self.select(index);
+            }
+        }
     }
 
     fn records(&mut self, ui: &mut Ui, doc: &Report) {
@@ -225,10 +306,7 @@ impl Inspector {
         } else {
             doc.rows.len()
         };
-        if n == 0 {
-            ui.weak("No matching records");
-            return;
-        }
+
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("records")
             .min_scrolled_height(0.);
@@ -261,7 +339,7 @@ impl Inspector {
         });
     }
 
-    fn table(&mut self, ui: &mut Ui, doc: &Report, rows: &[Vec<String>], height: f32) {
+    fn table(&mut self, ui: &mut Ui, doc: &Report, rows: &[Vec<Option<String>>], height: f32) {
         egui::ScrollArea::both()
             .id_salt("sample")
             .max_height(height)
@@ -285,13 +363,8 @@ impl Inspector {
                             })
                             .min(32)
                         {
-                            let text = if i == 0 {
-                                &doc.rows[j].name
-                            } else {
-                                let Some(v) = rows[i - 1].get(j) else { break };
-                                v
-                            };
                             if i == 0 {
+                                let text = &doc.rows[j].name;
                                 if ui
                                     .add_sized(
                                         [132., 20.],
@@ -302,9 +375,18 @@ impl Inspector {
                                 {
                                     self.select(j);
                                 }
-                            } else {
-                                ui.add_sized([132., 20.], egui::Label::new(text).truncate())
-                                    .on_hover_text(text);
+                            } else if let Some(value) = rows[i - 1].get(j) {
+                                let (label, tip) = match value {
+                                    Some(text) => (
+                                        egui::RichText::new(text.replace('\n', "↵")),
+                                        text.as_str(),
+                                    ),
+                                    None => {
+                                        (egui::RichText::new("NULL").weak().italics(), "Null value")
+                                    }
+                                };
+                                ui.add_sized([132., 20.], egui::Label::new(label).truncate())
+                                    .on_hover_text(tip);
                             }
                         }
                     });
@@ -456,7 +538,9 @@ fn draw(
                 );
             }
         }
-        Visual::Family(links) => return family(ui, rect, doc, links, selected, pointer, c),
+        Visual::Family(links) => {
+            return Family::new(links, selected).paint(ui, rect, doc, pointer, c);
+        }
         Visual::Board(positions) => board(ui, rect, c, doc, positions, selected),
         Visual::Bits(bits) => bit_map(&p, rect, c, bits, selected),
         Visual::Timeline { unit } => {
@@ -469,73 +553,110 @@ fn draw(
 
 // Show a local three-column pedigree. Navigation changes the root, so cycles
 // and missing references cannot cause a recursive walk or a runaway layout.
-fn family(
-    ui: &Ui,
-    rect: Rect,
-    doc: &Report,
-    links: &[Vec<usize>],
-    selected: usize,
-    pointer: Option<egui::Pos2>,
-    c: WorkbenchColors,
-) -> Option<usize> {
-    let mut levels = vec![vec![selected]];
-    let mut seen = std::collections::HashSet::from([selected]);
-    let limit = (rect.height() / 23.).clamp(1., 16.) as usize;
-    let mut edges = Vec::new();
-    for layer in 0..2 {
-        let mut next = Vec::new();
-        for &parent in &levels[layer] {
-            for &i in &links[parent] {
-                if next.len() == limit {
-                    break;
-                }
-                if seen.insert(i) {
-                    edges.push((parent, i));
-                    next.push(i);
+struct Family {
+    levels: Vec<Vec<usize>>,
+    edges: Vec<(usize, usize)>,
+}
+impl Family {
+    fn new(links: &[Vec<usize>], selected: usize) -> Self {
+        let mut levels = vec![vec![selected]];
+        let mut seen = std::collections::HashSet::from([selected]);
+        let mut edges = Vec::new();
+        for layer in 0..2 {
+            let mut next = Vec::new();
+            for &parent in &levels[layer] {
+                for &i in &links[parent] {
+                    if seen.insert(i) {
+                        edges.push((parent, i));
+                        next.push(i);
+                    }
                 }
             }
+            if next.is_empty() {
+                break;
+            }
+            levels.push(next);
         }
-        if next.is_empty() {
-            break;
-        }
-        levels.push(next);
+        Self { levels, edges }
     }
-    let width = rect.width() / levels.len() as f32;
-    let mut positions = std::collections::BTreeMap::new();
-    for (col, level) in levels.iter().enumerate() {
-        let step = rect.height() / level.len() as f32;
-        for (row, &id) in level.iter().enumerate() {
-            let center = rect.min + vec2(width * (col as f32 + 0.5), step * (row as f32 + 0.5));
-            positions.insert(
-                id,
-                Rect::from_center_size(center, vec2((width - 18.).max(12.), step.min(30.) - 1.)),
+
+    fn paint(
+        self,
+        ui: &Ui,
+        rect: Rect,
+        doc: &Report,
+        pointer: Option<egui::Pos2>,
+        c: WorkbenchColors,
+    ) -> Option<usize> {
+        let Self { levels, edges } = self;
+        let selected = levels[0][0];
+        let width = rect.width() / levels.len() as f32;
+        let limit = (rect.height() / 23.).floor().max(1.) as usize;
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 3., c.recessed);
+        let mut positions = std::collections::BTreeMap::new();
+        for (col, level) in levels.iter().enumerate() {
+            let count = level.len().min(limit);
+            let mut area = rect;
+            let x = rect.left() + width * (col as f32 + 0.5);
+            if count < level.len() {
+                p.text(
+                    pos2(x, rect.bottom()),
+                    Align2::CENTER_BOTTOM,
+                    format!("+{} more", level.len() - count),
+                    FontId::proportional(11.),
+                    c.text_secondary,
+                );
+                area.max.y -= 14.;
+            }
+            let step = area.height().max(4.) / count as f32;
+            for (row, &id) in level.iter().take(count).enumerate() {
+                let mut center = pos2(x, area.top() + step * (row as f32 + 0.5));
+                if count == 1 {
+                    center.y = p.clip_rect().center().y;
+                }
+                positions.insert(
+                    id,
+                    Rect::from_center_size(
+                        center,
+                        vec2((width - 18.).max(12.), step.min(30.) - 1.),
+                    ),
+                );
+            }
+        }
+        for (a, b) in edges {
+            let (Some(a), Some(b)) = (positions.get(&a), positions.get(&b)) else {
+                continue;
+            };
+            let (from, to) = (a.right_center(), b.left_center());
+            if !b.intersects(p.clip_rect()) {
+                continue;
+            }
+            let x = (from.x + to.x) / 2.;
+            p.add(egui::Shape::line(
+                vec![from, pos2(x, from.y), pos2(x, to.y), to],
+                egui::Stroke::new(1.3, c.text_secondary),
+            ));
+        }
+        for (i, box_rect) in positions {
+            if !p.clip_rect().intersects(box_rect) {
+                continue;
+            }
+            let active = i == selected;
+            p.rect_filled(box_rect, 4., if active { c.hover } else { c.raised });
+            p.with_clip_rect(box_rect.intersect(rect)).text(
+                box_rect.left_center() + vec2(4., 0.),
+                Align2::LEFT_CENTER,
+                &doc.rows[i].name,
+                FontId::proportional(12.),
+                if active { c.link } else { c.text_primary },
             );
+            if pointer.is_some_and(|pos| box_rect.contains(pos)) {
+                return Some(i);
+            }
         }
+        None
     }
-    let p = ui.painter_at(rect);
-    for (a, b) in edges {
-        let (from, to) = (positions[&a].right_center(), positions[&b].left_center());
-        let x = (from.x + to.x) / 2.;
-        p.add(egui::Shape::line(
-            vec![from, pos2(x, from.y), pos2(x, to.y), to],
-            egui::Stroke::new(1.3, c.text_secondary),
-        ));
-    }
-    for (i, box_rect) in positions {
-        let active = i == selected;
-        p.rect_filled(box_rect, 4., if active { c.hover } else { c.raised });
-        p.with_clip_rect(box_rect.intersect(rect)).text(
-            box_rect.left_center() + vec2(4., 0.),
-            Align2::LEFT_CENTER,
-            &doc.rows[i].name,
-            FontId::proportional(12.),
-            if active { c.link } else { c.text_primary },
-        );
-        if pointer.is_some_and(|pos| box_rect.contains(pos)) {
-            return Some(i);
-        }
-    }
-    None
 }
 
 fn board(
@@ -610,17 +731,33 @@ fn board(
         }
     }
 }
-fn bit_map(p: &egui::Painter, rect: Rect, c: WorkbenchColors, bits: &[Vec<u16>], selected: usize) {
+fn bit_map(
+    p: &egui::Painter,
+    rect: Rect,
+    c: WorkbenchColors,
+    bits: &[clip_file_formats::inspection::SignalLayout],
+    selected: usize,
+) {
     if let Some(active) = bits.get(selected) {
-        let bytes = active.iter().copied().max().unwrap_or_default() as usize / 8 + 1;
-        let cell = vec2(rect.width() / 8., rect.height() / bytes.max(8) as f32);
-        for n in 0..bytes.max(8) * 8 {
+        if !(1..=64).contains(&active.payload_bytes) {
+            p.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{} bytes · no supported CAN layout", active.payload_bytes),
+                FontId::proportional(13.),
+                c.text_secondary,
+            );
+            return;
+        }
+        let bytes = active.payload_bytes as usize;
+        let cell = vec2(rect.width() / 8., rect.height() / bytes as f32);
+        for n in 0..bytes * 8 {
             let r = Rect::from_min_size(
                 rect.min + vec2((7 - n % 8) as f32 * cell.x, (n / 8) as f32 * cell.y),
                 cell,
             )
-            .shrink(0.6);
-            let on = active.contains(&(n as u16));
+            .shrink(0.6_f32.min(cell.y * 0.12));
+            let on = active.bits.contains(&(n as u16));
             p.rect_filled(r, 1., if on { c.accent } else { c.panel });
             if cell.y > 13. && cell.x > 22. {
                 p.text(
@@ -683,15 +820,15 @@ fn timeline(
         if !block.is_positive() {
             continue;
         }
-        let color = if selected == i {
-            c.text_primary
-        } else {
-            doc.lane_colors
-                .get(&s.lane)
-                .map(|&[r, g, b]| Color32::from_rgb(r, g, b))
-                .unwrap_or(colors[s.lane % colors.len()])
-        };
+        let color = doc
+            .lane_colors
+            .get(&s.lane)
+            .map(|&[r, g, b]| Color32::from_rgb(r, g, b))
+            .unwrap_or(colors[s.lane % colors.len()]);
         p.rect_filled(block, 1.5, color);
+        if selected == i {
+            p.rect_stroke(block, 1.5, (2., c.text_primary), egui::StrokeKind::Inside);
+        }
         if pointer.is_some_and(|v| block.contains(v)) {
             hit = Some(i);
         }
@@ -701,7 +838,7 @@ fn timeline(
                 Align2::LEFT_CENTER,
                 &r.name,
                 FontId::proportional(11.),
-                c.canvas,
+                clip_ui::ui_ext::trace_ink(color, c.canvas),
             );
         }
     }
@@ -718,4 +855,110 @@ fn fixture(name: &str) -> Report {
     clip_file_formats::inspection::read(&mut file, ext, &std::sync::atomic::AtomicBool::new(false))
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_navigation_uses_result_positions_and_hides_unmatched_details() {
+        let doc = fixture("harbor.wad");
+        let ctx = egui::Context::default();
+        let mut inspector = Inspector {
+            query: "example".into(),
+            matches: vec![1, 4],
+            selected: 1,
+            ..Default::default()
+        };
+        let draw = |inspector: &mut Inspector, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let colors = WorkbenchColors::from_palette(&AppPalette::default());
+                    if inspector.controls(ui, &doc, colors) {
+                        inspector.records(ui, &doc);
+                    }
+                },
+            )
+        };
+        let output = draw(&mut inspector, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "▶" => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        output.drop_without_applying_deltas();
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for _ in 0..2 {
+            draw(
+                &mut inspector,
+                vec![egui::Event::PointerMoved(pos), click(true), click(false)],
+            )
+            .drop_without_applying_deltas();
+            assert_eq!(inspector.selected, 4);
+        }
+        inspector.matches.clear();
+        let output = draw(&mut inspector, vec![]);
+        let has = |name: &str| {
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()==name))
+        };
+        assert!(has("No matching records"));
+        assert!(!has("Copy details"));
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn nested_patch_opens_at_the_root_and_allows_subpatch_selection() {
+        use std::io::{Seek, Write};
+        let mut source = tempfile::Builder::new().suffix(".pd").tempfile().unwrap();
+        let file = source.as_file_mut();
+        file.write_all(b"#N canvas 0 0 500 300 10;\n#N canvas 0 0 20 20 sub 0;\n#X obj 1 2 outlet;\n#X restore 8 100 pd sub;\n").unwrap();
+        file.rewind().unwrap();
+        let ready = Ready::new(
+            super::super::inspect(file, "pd", &std::sync::atomic::AtomicBool::new(false), None)
+                .unwrap(),
+        );
+        let clip_file_formats::reference::Content::Inspection(report) =
+            ready.data.reference().unwrap().as_ref()
+        else {
+            panic!()
+        };
+        let mut inspector = Inspector::default();
+        let ctx = egui::Context::default();
+        for expected in [1, 0] {
+            ctx.run_ui(Default::default(), |ui| {
+                inspector.show(ui, &ready, report, &AppPalette::default())
+            })
+            .drop_without_applying_deltas();
+            assert_eq!(inspector.selected, expected);
+            inspector.select(0);
+        }
+    }
+
+    #[test]
+    fn pedigree_retains_large_families_and_deduplicates_cycles() {
+        let mut links = vec![vec![0]; 32];
+        links[0] = (1..32).collect();
+        let family = Family::new(&links, 0);
+        assert_eq!(family.levels.len(), 2);
+        assert_eq!(family.levels[1].len(), 31);
+        assert_eq!(family.edges.len(), 31);
+    }
 }

@@ -572,6 +572,9 @@ impl Drop for Video {
 }
 
 fn clock(ms: u64) -> String {
+    if (1..1000).contains(&ms) {
+        return format!("0:00.{ms:03}");
+    }
     let seconds = ms / 1000;
     if seconds >= 3600 {
         format!(

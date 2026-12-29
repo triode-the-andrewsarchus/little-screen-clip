@@ -91,8 +91,13 @@ impl Panel {
                 .unwrap_or(path.as_os_str())
                 .to_string_lossy();
             ui.label(name).on_hover_text(format!(
-                "{} messages · {}",
+                "{} message{} · {}",
                 database.message_count(),
+                if database.message_count() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
                 path.display()
             ));
             "Change DBC"

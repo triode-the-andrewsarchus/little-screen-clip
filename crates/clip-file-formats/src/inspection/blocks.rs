@@ -125,12 +125,11 @@ impl<'a> Project<'a> {
 }
 
 fn workspace(doc: &Value) -> Option<&[Value]> {
-    let root = if doc["languageVersion"].is_number() {
-        doc
-    } else {
-        &doc["blocks"]
-    };
-    root["blocks"].as_array().map(Vec::as_slice)
+    let blocks = &doc["blocks"];
+    blocks
+        .as_array()
+        .or_else(|| blocks.get("blocks")?.as_array())
+        .map(Vec::as_slice)
 }
 
 fn json(data: &[u8]) -> Result<Value, String> {
@@ -166,6 +165,16 @@ pub fn detect_json(data: &[u8]) -> bool {
         })
 }
 
+pub fn detect_xml(input: &[u8]) -> bool {
+    crate::xml(input).is_ok_and(|doc| {
+        let root = doc.root_element();
+        root.has_tag_name("xml")
+            && root
+                .children()
+                .any(|n| n.has_tag_name("block") && n.has_attribute("type"))
+    })
+}
+
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     if ext == "sb3" {
         return scratch::read(file, cancel);
@@ -182,7 +191,7 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
             image: None,
         });
     }
-    if let Some(items) = workspace(&doc).or_else(|| doc["blocks"].as_array().map(Vec::as_slice)) {
+    if let Some(items) = workspace(&doc) {
         return layout::blockly(items, cancel);
     }
     Ok(Inspection {

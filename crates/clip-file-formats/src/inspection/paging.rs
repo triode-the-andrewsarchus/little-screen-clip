@@ -272,7 +272,7 @@ mod tests {
             };
             assert_eq!(rows.len(), n);
             assert_eq!(rows[0].len(), 3);
-            assert_eq!(rows[0][0], (32000 + start).to_string());
+            assert_eq!(rows[0][0], Some((32000 + start).to_string()));
             assert_eq!(doc.navigation.unwrap().more, page == 1);
         }
     }

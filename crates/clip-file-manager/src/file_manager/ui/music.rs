@@ -2,6 +2,21 @@
 use super::super::BrowserView;
 use super::*;
 
+fn track_caption(m: &super::super::media::MusicMetadata) -> String {
+    let mut fields: Vec<&str> = [&m.title, &m.artist, &m.album]
+        .into_iter()
+        .map(String::as_str)
+        .filter(|text| !text.is_empty())
+        .collect();
+    let duration = if m.duration > 0.0 && m.duration < 1.0 {
+        format!("{:.0} ms", (m.duration * 1000.).max(1.))
+    } else {
+        format!("{:.0} s", m.duration)
+    };
+    fields.push(&duration);
+    fields.join(" · ")
+}
+
 #[derive(Clone, PartialEq)]
 pub(in crate::file_manager) struct MusicRange {
     pub path: PathBuf,
@@ -201,16 +216,7 @@ fn music_card<'a>(
     );
     let details = metadata
         .filter(|_| columns.is_none_or(|columns| columns.metadata_fields().is_empty()))
-        .map(|m| {
-            let mut fields: Vec<&str> = [&m.title, &m.artist, &m.album]
-                .into_iter()
-                .map(String::as_str)
-                .filter(|text| !text.is_empty())
-                .collect();
-            let duration = format!("{:.0} s", m.duration);
-            fields.push(&duration);
-            fields.join(" · ")
-        });
+        .map(track_caption);
     media_header(ui, text, entry, details, columns, colors);
     if let Some(metadata) = metadata {
         let wave = Rect::from_min_max(

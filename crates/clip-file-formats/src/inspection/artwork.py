@@ -174,7 +174,7 @@ def sketch(d, z):
         sketch_page(d,z,key,keys)
     if "previews/preview.png" in keys:
         d.preview(0, d.entry(z, "previews/preview.png"))
-    count = sum(kind == "artboard" for _,kind,_,_ in d.rows)
+    count = sum(kind.partition(" · ")[0] == "artboard" for _,kind,_,_ in d.rows)
     d.summary = f"{len(pages)} pages · {count} artboards · {len(d.fonts)} fonts · {len(d.swatches)} colors"
 
 
@@ -186,8 +186,25 @@ def numbers(raw):
     return list(map(float, raw.split()))
 
 
-def frame_bounds(node):
-    a, b, c, d, tx, ty = numbers(node.get("ItemTransform", "1 0 0 1 0 0"))
+IDENTITY = (1, 0, 0, 1, 0, 0)
+
+
+def transformed_items(root):
+    """Accumulate each parent transform once, including nested groups."""
+    stack = [(root, IDENTITY)]
+    while stack:
+        item, transform = stack.pop()
+        if "ItemTransform" in item.attrib:
+            a, b, c, d, tx, ty = transform
+            e, f, g, h, x, y = numbers(item.get("ItemTransform"))
+            transform = (a*e + c*f, b*e + d*f, a*g + c*h, b*g + d*h,
+                         a*x + c*y + tx, b*x + d*y + ty)
+        yield item, transform
+        stack.extend((child, transform) for child in reversed(item))
+
+
+def frame_bounds(node, transform):
+    a, b, c, d, tx, ty = transform
     if "GeometricBounds" in node.attrib:
         top, left, bottom, right = numbers(node.get("GeometricBounds"))
         points = [(left, top), (left, bottom), (right, top), (right, bottom)]
@@ -205,13 +222,13 @@ def spread(d, xml, path, stories, colors):
     name = next((p.get("Name") for p in xml.iter() if p.get("Name") and tag(p) in ("Spread", "MasterSpread")), None)
     sheet = d.page(f"{kind} {name or len(d.sheets)+1}")
     d.row(d.sheets[sheet], kind, path, sheet)
-    for item in xml.iter():
+    for item, transform in transformed_items(xml):
         role = tag(item)
         if role == "Link":
             uri = urllib.parse.unquote(item.get("LinkResourceURI", ""))
             d.row(uri.removeprefix("file:"), "Linked asset", uri, sheet)
         elif role in ("Page", "Rectangle", "TextFrame", "Oval", "Polygon", "GraphicLine"):
-            bounds = frame_bounds(item)
+            bounds = frame_bounds(item, transform)
             title = item.get("Name") or item.get("Self", role)
             detail = stories.get(item.get("ParentStory"), "")
             if bounds:
@@ -248,7 +265,8 @@ def idml_resources(d,z,keys):
         if path.startswith("Stories/") and path.endswith(".xml"):
             xml = ET.fromstring(d.entry(z, path))
             key = next((s.get("Self") for s in xml.iter() if tag(s) == "Story" and s.get("Self")), path)
-            stories[key] = "\n".join(n.text for n in xml.iter() if tag(n) == "Content" and n.text)[:32768]
+            stories[key] = "".join("\n" if tag(n) == "Br" else n.text or ""
+                                   for n in xml.iter() if tag(n) in ("Content", "Br"))[:32768]
     return stories, colors
 
 

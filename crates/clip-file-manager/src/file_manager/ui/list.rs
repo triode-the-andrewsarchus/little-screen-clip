@@ -39,10 +39,14 @@ impl<'a> ListPreviews<'a> {
         if entry.system.is_some()
             || entry.has_content_strip()
             || (rect.height() > ROW_HEIGHT && self.files.license(entry).is_some())
-            || self
-                .files
-                .cached(entry)
-                .is_some_and(|ready| ready.data.reference().is_some())
+            || self.files.cached(entry).is_some_and(|ready| {
+                ready.data.reference().is_some()
+                    || ready
+                        .data
+                        .document
+                        .as_ref()
+                        .is_some_and(|doc| doc.workflow.is_some())
+            })
             || self.files.is_binary(entry)
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()
@@ -57,7 +61,13 @@ impl<'a> ListPreviews<'a> {
                         .data
                         .document
                         .as_ref()
-                        .map(|doc| format!("{} lines", doc.lines))
+                        .map(|doc| {
+                            format!(
+                                "{} {}",
+                                doc.lines,
+                                if doc.lines == 1 { "line" } else { "lines" }
+                            )
+                        })
                         .or_else(|| {
                             ready
                                 .data

@@ -64,14 +64,19 @@ pub enum Visual {
     },
     Board(Vec<[u8; 64]>),
     Score(Vec<Vec<crate::reference::score::Mark>>),
-    Table(Vec<Vec<String>>),
+    Table(Vec<Vec<Option<String>>>),
     Family(Vec<Vec<usize>>),
-    Bits(Vec<Vec<u16>>),
+    Bits(Vec<SignalLayout>),
     Sky {
         width: usize,
         height: usize,
         samples: Vec<f32>,
     },
+}
+
+pub struct SignalLayout {
+    pub payload_bytes: u64,
+    pub bits: Vec<u16>,
 }
 
 pub struct Row {
@@ -197,11 +202,11 @@ impl Report {
             Visual::Frames(f) => f.pixels.capacity(),
             Visual::Asset(asset) => asset.heap_bytes(),
             Visual::Table(v) => {
-                v.capacity() * size_of::<Vec<String>>()
+                v.capacity() * size_of::<Vec<Option<String>>>()
                     + v.iter()
                         .map(|r| {
-                            r.capacity() * size_of::<String>()
-                                + r.iter().map(String::capacity).sum::<usize>()
+                            r.capacity() * size_of::<Option<String>>()
+                                + r.iter().flatten().map(String::capacity).sum::<usize>()
                         })
                         .sum::<usize>()
             }
@@ -219,8 +224,8 @@ impl Report {
                         .sum::<usize>()
             }
             Visual::Bits(v) => {
-                v.capacity() * size_of::<Vec<u16>>()
-                    + v.iter().map(|a| a.capacity() * 2).sum::<usize>()
+                v.capacity() * size_of::<SignalLayout>()
+                    + v.iter().map(|a| a.bits.capacity() * 2).sum::<usize>()
             }
             Visual::Sky { samples, .. } => samples.capacity() * 4,
             _ => 0,
@@ -341,16 +346,24 @@ fn decode_text(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report
 
 fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
     let db = little_clip_core::engineering::can::dbc::Database::parse(input, cancel)?;
-    let mut report = Report::new(format!("CAN database · {} messages", db.message_count()));
+    let count = db.message_count();
+    let mut report = Report::new(format!(
+        "CAN database · {count} message{}",
+        if count == 1 { "" } else { "s" }
+    ));
+    let mut fields = 0;
     let mut bits = Vec::new();
     'messages: for msg in db.messages() {
-        let id = format!("{} · {}", msg.id, msg.name);
+        let id = format!("{} · {} · {} B", msg.id, msg.name, msg.payload_bytes);
         if msg.signals.is_empty() && report.row(&id, "No signals", "") {
-            bits.push(Vec::new());
+            bits.push(SignalLayout {
+                payload_bytes: msg.payload_bytes,
+                bits: Vec::new(),
+            });
         }
         for field in &msg.signals {
             let detail = format!(
-                "Physical value = raw × {} + {} {}\nBit positions, least significant first · {:?}",
+                "Physical value = raw × {} {:+} {}\nBit positions, least significant first · {:?}",
                 field.factor,
                 field.offset,
                 field.unit,
@@ -368,13 +381,18 @@ fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
             ) {
                 break 'messages;
             }
-            bits.push(field.bits().to_vec());
+            fields += 1;
+            bits.push(SignalLayout {
+                payload_bytes: msg.payload_bytes,
+                bits: field.bits().to_vec(),
+            });
         }
     }
-    report.summary = format!(
-        "{} fields · select a signal to highlight its bit positions",
-        bits.len()
-    );
+    report.summary = match fields {
+        0 => "No signal definitions".to_owned(),
+        1 => "1 field · highlighted bits show the signal position".to_owned(),
+        _ => format!("{fields} fields · select a signal to highlight its bit positions"),
+    };
     report.visual = Visual::Bits(bits);
     Ok(report)
 }

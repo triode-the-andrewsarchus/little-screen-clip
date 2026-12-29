@@ -79,6 +79,16 @@ fn parameters(shape: &[u64]) -> R<u64> {
             .ok_or_else(|| "Oversized tensor shape".to_owned())
     })
 }
+fn payload_axis(bytes: u64, padded: bool) -> (f64, &'static str) {
+    let (scale, unit, padding) = match bytes {
+        0..1024 => (1., "B", "B incl. padding"),
+        1024..1048576 => (1024., "KiB", "KiB incl. padding"),
+        1048576..1073741824 => (1048576., "MiB", "MiB incl. padding"),
+        _ => (1073741824., "GiB", "GiB incl. padding"),
+    };
+    (scale, if padded { padding } else { unit })
+}
+
 fn safe(r: &mut Reader<'_>) -> R<Report> {
     let size = r.u64()?;
     let header = r.bytes(size, 8 << 20)?;
@@ -89,7 +99,6 @@ fn safe(r: &mut Reader<'_>) -> R<Report> {
         "SafeTensors · {} tensors",
         obj.len() - usize::from(obj.contains_key("__metadata__"))
     ));
-    report.visual = Visual::Timeline { unit: "MiB" };
     if let Some(meta) = obj.remove("__metadata__") {
         if !meta.is_object() {
             return Err("Invalid tensor metadata".into());
@@ -104,6 +113,8 @@ fn safe_ranges(
     obj: serde_json::Map<String, serde_json::Value>,
     data_size: u64,
 ) -> R<()> {
+    let (scale, unit) = payload_axis(data_size, false);
+    report.visual = Visual::Timeline { unit };
     let mut total = 0u128;
     let mut tensors = Vec::new();
     #[derive(serde::Deserialize)]
@@ -136,7 +147,7 @@ fn safe_ranges(
                 parameters(&t.shape)?
             ),
         ) {
-            report.span(i % 8, start as f64 / 1048576., end as f64 / 1048576.);
+            report.span(i % 8, start as f64 / scale, end as f64 / scale);
         }
     }
     if pos != data_size {
@@ -157,6 +168,16 @@ mod tests {
         f.rewind().unwrap();
         read(&mut f, ext, &AtomicBool::new(false))
     }
+    #[test]
+    fn small_tensor_uses_the_full_byte_axis() {
+        let header = br#"{"a":{"dtype":"F32","shape":[8],"data_offsets":[0,32]}}"#;
+        let mut buf = (header.len() as u64).to_le_bytes().to_vec();
+        buf.extend(header);
+        let doc = run("safetensors", &buf, 32).unwrap();
+        assert!(matches!(doc.visual, Visual::Timeline { unit: "B" }));
+        assert_eq!(doc.rows[0].span.unwrap().end, 32.);
+    }
+
     #[test]
     fn large_sparse_weights_only_need_the_header() {
         let header = br#"{"a":{"dtype":"F32","shape":[1073741824],"data_offsets":[0,4294967296]}}"#;

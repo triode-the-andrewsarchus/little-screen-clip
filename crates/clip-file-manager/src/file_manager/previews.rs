@@ -338,8 +338,8 @@ impl EntryPreviews {
                 .cached(entry)
                 .is_some_and(|ready| ready.data.multisample().is_some())
     }
-    pub fn license(&self, entry: &Entry) -> Option<clip_file_formats::license::Match> {
-        self.cached(entry)?.data.document.as_ref()?.license
+    pub fn license(&self, entry: &Entry) -> Option<&clip_file_formats::license::Match> {
+        self.cached(entry)?.data.document.as_ref()?.license.as_ref()
     }
     pub fn solar_trajectory(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.cached(entry)
@@ -927,7 +927,18 @@ impl EntryPreviews {
             .listing(entry)
             .and_then(|r| r.data.document.as_ref()?.workflow.as_ref())
         {
-            let rect = super::ui::information_strip(ui, row, entry, "ComfyUI", columns, colors);
+            let rect = super::ui::information_strip(
+                ui,
+                row,
+                entry,
+                if graph.limited {
+                    "ComfyUI · partial graph"
+                } else {
+                    "ComfyUI"
+                },
+                columns,
+                colors,
+            );
             super::reference::graph(ui, rect, graph, colors);
             return (None, false);
         }
@@ -1515,11 +1526,35 @@ mod tests {
         await_listing(&mut previews, &ctx, &entry);
         assert_eq!(previews.license(&entry).unwrap().template.id, "MIT");
         let frame = paint_document_row(&ctx, &mut previews, &entry, None);
-        for heading in ["Permissions", "Conditions", "Limitations"] {
+        for heading in ["Template only", "Permissions", "Conditions", "Limitations"] {
             assert!(frame.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with(heading))
             }));
         }
+        let restriction = "Commercial use is strictly prohibited.";
+        let amended = text.replace("dadabots", &format!("dadabots · {restriction}"));
+        std::fs::write(&path, &amended).unwrap();
+        let modified = single_entry(folder.path());
+        await_listing(&mut previews, &ctx, &modified);
+        let frame = paint_document_row(&ctx, &mut previews, &modified, None);
+        let labels = frame
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    Some(text.galley.text())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            labels.iter().any(|label| label.contains(restriction))
+                || (labels
+                    .iter()
+                    .any(|label| label.starts_with("Notice differs"))
+                    && !labels.iter().any(|label| label.starts_with("Permissions")))
+        );
         std::fs::write(&path, format!("{text}\nAdditional terms.")).unwrap();
         let revised = single_entry(folder.path());
         assert!(previews.license(&revised).is_none());

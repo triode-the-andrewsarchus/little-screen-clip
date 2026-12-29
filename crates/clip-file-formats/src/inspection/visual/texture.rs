@@ -11,6 +11,7 @@ const MAX_LAYERS: usize = 64;
 const MAX_EXPANDED: usize = 128 << 20;
 
 pub struct Texture {
+    pub mip_rows: bool,
     pub mips: Vec<Mip>,
     pub format: String,
     pub faces: usize,
@@ -147,6 +148,7 @@ pub(super) fn read(
     let layers = h.layers.min(MAX_LAYERS);
     let faces = h.faces.min(6); // VTF 7.0-7.4 can include a legacy sphere map.
     let mut texture = Texture {
+        mip_rows: true,
         format: h.format.name(),
         layers,
         faces,

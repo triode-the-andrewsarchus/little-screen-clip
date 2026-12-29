@@ -12,23 +12,7 @@ pub(super) struct Selection {
     handles: Vec<egui::TextureHandle>,
 }
 impl Selection {
-    pub(super) fn show(
-        &mut self,
-        ui: &mut Ui,
-        t: &Texture,
-        height: f32,
-        c: WorkbenchColors,
-        selected: Option<usize>,
-    ) -> Option<usize> {
-        if t.mips.is_empty() {
-            return None;
-        }
-        let prev = (self.layer, self.mip, self.channel);
-        // Row zero describes the encoding. Subsequent rows each select a mip.
-        if let Some(row @ 1..) = selected {
-            self.mip = (row - 1).min(t.mips.len() - 1);
-        }
-        let initial = self.mip;
+    fn controls(&mut self, ui: &mut Ui, t: &Texture) {
         ui.horizontal_wrapped(|ui| {
             if t.mips.len() > 1 {
                 ui.add(egui::Slider::new(&mut self.mip, 0..=t.mips.len() - 1).text("Mip"));
@@ -54,6 +38,28 @@ impl Selection {
                 }
             }
         });
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        t: &Texture,
+        height: f32,
+        c: WorkbenchColors,
+        selected: Option<usize>,
+    ) -> Option<usize> {
+        if t.mips.is_empty() {
+            return None;
+        }
+        let prev = (self.layer, self.mip, self.channel);
+        // Row zero describes the encoding. Subsequent rows each select a mip.
+        if t.mip_rows
+            && let Some(row @ 1..) = selected
+        {
+            self.mip = (row - 1).min(t.mips.len() - 1);
+        }
+        let initial = self.mip;
+        self.controls(ui, t);
         if self.handles.is_empty() || prev != (self.layer, self.mip, self.channel) {
             let start = self.layer * t.faces;
             self.handles = t.mips[self.mip].surfaces[start..start + t.faces]
@@ -85,7 +91,7 @@ impl Selection {
         } else {
             draw(&p, rect, &self.handles[self.face.saturating_sub(1)], c);
         }
-        (initial != self.mip).then_some(self.mip + 1)
+        (t.mip_rows && initial != self.mip).then_some(self.mip + 1)
     }
 }
 fn channel(source: &image::RgbaImage, channel: usize) -> egui::ColorImage {

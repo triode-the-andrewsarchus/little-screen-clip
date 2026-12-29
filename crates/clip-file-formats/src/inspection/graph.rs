@@ -99,6 +99,16 @@ impl Diagram {
         Ok(())
     }
     fn cable(&mut self, a: usize, out: usize, b: usize, input: usize) -> Result<(), String> {
+        self.wire(a, [out, input], b, [out.to_string(), input.to_string()])
+    }
+
+    fn wire(
+        &mut self,
+        a: usize,
+        [out, input]: [usize; 2],
+        b: usize,
+        [from, to]: [String; 2],
+    ) -> Result<(), String> {
         if out >= 4096 || input >= 4096 {
             return Err("Port number exceeds diagram limit".into());
         }
@@ -109,8 +119,8 @@ impl Diagram {
         let destination = &mut self.graph.nodes[b].ports[0];
         *destination = (*destination).max(input as u16 + 1);
         for (node, link) in [
-            (a, format!("\nOutlet {out} → #{} inlet {input}", b + 1)),
-            (b, format!("\nInlet {input} ← #{} outlet {out}", a + 1)),
+            (a, format!("\nOutlet {from} → #{} inlet {to}", b + 1)),
+            (b, format!("\nInlet {to} ← #{} outlet {from}", a + 1)),
         ] {
             let detail = &mut self.report.rows[node].detail;
             if detail.len() < 4096 && self.report.text_bytes + link.len() <= MAX_TEXT {

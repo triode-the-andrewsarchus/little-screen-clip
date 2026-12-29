@@ -160,6 +160,12 @@ def application(inv, f):
             if key:
                 names[key] = info
 
+        # Required metadata may be after the truncated display inventory.
+        # Resolve exact paths through ZipFile’s existing directory index.
+        for path in ("META-INF/MANIFEST.MF", "AndroidManifest.xml", "manifest.json"):
+            if path in archive.NameToInfo:
+                names[path] = archive.getinfo(path)
+
         def read(name):
             info = names.get(name)
             if info is None or info.file_size > 2 << 20 or info.compress_size > 4 << 20:

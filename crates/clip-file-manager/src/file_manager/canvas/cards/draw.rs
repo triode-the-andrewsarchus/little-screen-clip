@@ -48,7 +48,7 @@ impl Card {
                     ui,
                     rect.shrink2(vec2(0., 12.)).translate(vec2(0., 12.)),
                     c,
-                    *matched,
+                    matched,
                 );
             }
             Self::Sheet(sheet) => {

@@ -110,7 +110,14 @@ pub(in crate::file_manager) fn trace_header<T: Copy + Send + Sync + 'static>(
     visible: bool,
 ) -> (bool, bool) {
     use egui::{Button, CursorIcon, Label, Sense};
-    let handle = ui.add_sized([21.0, 18.0], Button::new("⠿").sense(Sense::drag()));
+    let (rect, handle) = ui.allocate_exact_size(vec2(21., 18.), Sense::drag());
+    let grip_color = ui.style().interact(&handle).fg_stroke.color;
+    for x in [-2.5, 2.5] {
+        for y in [-5., 0., 5.] {
+            ui.painter()
+                .circle_filled(rect.center() + vec2(x, y), 1.4, grip_color);
+        }
+    }
     handle.dnd_set_drag_payload(key);
     if handle.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -132,6 +139,7 @@ pub(in crate::file_manager) fn trace_header<T: Copy + Send + Sync + 'static>(
                 active,
                 clip_ui::ui_appearance::palette_for_ui(ui),
             )
+            .min_size(vec2(0., 18.))
             .truncate(),
         )
         .on_hover_text("Select this trace for measurements, spectrum and export")

@@ -12,10 +12,16 @@ offset, section, left = int(sys.argv[2]) * size, int(sys.argv[3]), int(sys.argv[
 
 def clean(v):
     if v is None:
-        return "∅"
+        return None
     if isinstance(v, bytes):
-        return f"{len(v)} bytes"
-    return str(v)[:120].replace("\n", " ")
+        return f"{len(v)} bytes · {v[:128].hex()}" + (" … [clipped]" if len(v) > 128 else "")
+    text = str(v)
+    # Keep a full 128 x 32 page below the process output limit even for
+    # strings with JSON escapes, while preserving newlines in the tooltip.
+    prefix = text[:768]
+    while len(json.dumps(prefix, ensure_ascii=False).encode()) > 768:
+        prefix = prefix[:len(prefix) // 2]
+    return prefix + " … [clipped]" if len(prefix) < len(text) else text
 
 
 def window(batches, skip):

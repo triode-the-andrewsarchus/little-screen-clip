@@ -31,7 +31,7 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | [Max patches](strip:maxpatch) | .maxpat | Follow each cable to its inlet or outlet and open saved subpatches. The patch stays stopped. |
 | [Synth presets](strip:presets) | .vstpreset .sysx .vcvs .vcvm | View saved identifiers, parameter data or packet boundaries. Files does not load the plug-in or send MIDI. |
 | [Wavetables](strip:wavetable) | .wt | Compare cycles and move through the table to inspect the waveform. |
-| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Bitwig shows recognized arranger clips and falls back to saved metadata for unsupported structures. |
+| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Ableton track colors approximate the saved palette indices shown in track details. Bitwig shows recognized arranger clips and falls back to saved metadata for unsupported structures. |
 | [MuseScore packages](strip:score-package) | .mscz | Score metadata and counts for parts, measures and notes. |
 | [Multisample instruments](strip:instruments) | .sfz .sf2 .nki .dspreset .dslibrary .multisample .xrni .exs .xml | [Keyboard and velocity mapping](../multisample_readers-user.md). EXS and XML need a recognized instrument with mapped regions. |
 | [VCV Rack](strip:rack) | .vcv .vcvss | Patch or selection with modules and cables. |

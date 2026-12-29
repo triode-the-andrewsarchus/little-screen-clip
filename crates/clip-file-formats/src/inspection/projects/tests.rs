@@ -20,12 +20,12 @@ fn entry(report: &Report, name: &str) -> (usize, f64, f64) {
 }
 
 #[test]
-fn reaper_items_fx_and_envelopes_share_track_lanes() {
+fn reaper_items_and_overlapping_envelopes_have_separate_lanes() {
     let bytes = br#"<REAPER_PROJECT 0.1 "7.0"
   TEMPO 118 7 8
   <TRACK {fixture}
     NAME "Field group"
-    PEAKCOL 16711680
+    PEAKCOL 33488896
     <ITEM
       POSITION 1.25
       LENGTH 3.5
@@ -48,7 +48,8 @@ fn reaper_items_fx_and_envelopes_share_track_lanes() {
     let report = read(&mut file, "rpp", &AtomicBool::new(false)).unwrap();
     assert!(matches!(report.visual, Visual::Timeline { unit: "s" }));
     assert_eq!(entry(&report, "Owned sample"), (1, 1.25, 4.75));
-    assert_eq!(entry(&report, "VOLENV2"), (1, 1.25, 3.0));
+    assert_eq!(entry(&report, "VOLENV2"), (2, 1.25, 3.0));
+    assert_eq!(report.lane_colors[&1], report.lane_colors[&2]);
     assert!(
         report
             .rows
@@ -87,7 +88,8 @@ fn ableton_arrangement_ignores_launcher_spans_and_keeps_sample_paths_passive() {
     let mut file = source(&gzip.finish().unwrap());
     let report = read(&mut file, "als", &AtomicBool::new(false)).unwrap();
     assert_eq!(entry(&report, "Gull clip"), (1, 4.0, 12.0));
-    assert_eq!(entry(&report, "Automation"), (1, 5.0, 8.0));
+    assert_eq!(entry(&report, "Automation"), (2, 5.0, 8.0));
+    assert_eq!(report.lane_colors[&1], report.lane_colors[&2]);
     assert!(report.rows.iter().any(|row| row.name == "Utility"));
     assert!(
         report
@@ -121,7 +123,8 @@ fn dawproject_uses_arrangement_lanes_and_skips_conflicting_time_units() {
     let mut file = source(&archive.finish().unwrap().into_inner());
     let report = read(&mut file, "dawproject", &AtomicBool::new(false)).unwrap();
     assert_eq!(entry(&report, "Recorder"), (1, 4.0, 12.0));
-    assert_eq!(entry(&report, "Automation"), (1, 5.0, 10.0));
+    assert_eq!(entry(&report, "Automation"), (2, 5.0, 10.0));
+    assert_eq!(report.lane_colors[&1], report.lane_colors[&2]);
     assert!(
         report
             .rows

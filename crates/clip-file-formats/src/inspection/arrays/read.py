@@ -273,9 +273,10 @@ def sample(item, read):
     height, width = ([1, 1] + samples)[-2:]
     if np.size(result) != height * width:
         raise ValueError("Unexpected slice dimensions")
-    if np.iscomplexobj(result):
+    magnitude = bool(np.iscomplexobj(result))
+    if magnitude:
         item["detail"] += "\nComplex values shown as magnitude"
-    return dict(height=height, width=width, values=packed(result), **coords)
+    return dict(height=height, width=width, values=packed(result), magnitude=magnitude, **coords)
 
 
 def main():

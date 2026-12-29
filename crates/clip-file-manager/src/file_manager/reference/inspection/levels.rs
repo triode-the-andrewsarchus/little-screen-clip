@@ -30,21 +30,9 @@ impl State {
                 ..Default::default()
             };
         }
-        let texture = levels
-            .textures
-            .iter()
-            .position(|t| t.row == selected)
-            .or_else(|| (levels.maps.is_empty() && !levels.textures.is_empty()).then_some(0));
-        let map = levels
-            .maps
-            .iter()
-            .find(|m| m.row == selected)
-            .or_else(|| levels.maps.first());
-        if map.is_none() && texture.is_none() {
-            ui.weak("Resource directory only · no supported geometry or textures");
-            return None;
-        }
-        let mut go = self.tools(ui, doc, levels, selected, map.filter(|_| texture.is_none()));
+        let texture = levels.textures.iter().position(|t| t.row == selected);
+        let map = levels.maps.iter().find(|m| m.row == selected);
+        let mut go = self.tools(ui, doc, levels, selected, map, texture.is_some());
         let gallery_height = if self.gallery.is_empty() {
             0.
         } else {
@@ -75,6 +63,18 @@ impl State {
             );
         } else if let Some(plan) = map {
             draw(ui, rect, plan, c, self.pan, self.zoom, 32768);
+        } else {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                if doc.limited {
+                    "Preview unavailable · resource skipped or beyond preview limits"
+                } else {
+                    "No supported image or plan for this resource"
+                },
+                FontId::proportional(13.),
+                c.text_secondary,
+            );
         }
         if !self.gallery.is_empty() {
             egui::ScrollArea::horizontal()
@@ -120,6 +120,7 @@ impl State {
         levels: &Levels,
         selected: usize,
         map: Option<&Plan>,
+        has_texture: bool,
     ) -> Option<usize> {
         let mut go = None;
         ui.horizontal_wrapped(|ui| {
@@ -137,10 +138,12 @@ impl State {
                         }
                     });
             }
-            if ui.button("Fit").clicked() {
-                self.reset();
+            if has_texture || map.is_some() {
+                if ui.button("Fit").clicked() {
+                    self.reset();
+                }
+                ui.weak("Drag to pan · scroll to zoom");
             }
-            ui.weak("Drag to pan · scroll to zoom");
         });
         go
     }

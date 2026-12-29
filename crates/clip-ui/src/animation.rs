@@ -35,6 +35,17 @@ impl Transport {
     }
     /// Draw the controls and return the selected zero-based frame.
     pub fn show(&mut self, ui: &mut egui::Ui, frames: usize, fps: f32) -> usize {
+        self.show_buffered(ui, frames, fps, false)
+    }
+
+    /// Keep controls live while waiting for decoded frames, without advancing the clock.
+    pub fn show_buffered(
+        &mut self,
+        ui: &mut egui::Ui,
+        frames: usize,
+        fps: f32,
+        buffering: bool,
+    ) -> usize {
         if frames < 2 {
             self.frame = 0;
             self.playing = false;
@@ -42,7 +53,7 @@ impl Transport {
         }
         let fps = fps.clamp(0.01, 1000.);
         let dt = ui.input(|i| i.stable_dt.min(0.25));
-        self.advance(frames, f64::from(dt * fps));
+        self.advance(frames, if buffering { 0. } else { f64::from(dt * fps) });
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(if self.playing { "Pause" } else { "Play" })
@@ -74,7 +85,7 @@ impl Transport {
                     .suffix("×"),
             );
         });
-        if self.playing {
+        if self.playing && !buffering {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f32(
                     (1. / (fps * self.speed)).clamp(0.008, 0.1),
@@ -87,6 +98,26 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn buffering_preserves_play_intent_without_advancing() {
+        let mut transport = Transport {
+            frame: 5,
+            playing: true,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(transport.show_buffered(ui, 10, 120., true), 5);
+        });
+        assert!(transport.playing);
+        assert!(
+            output.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text()=="Pause")
+            )
+        );
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn fractional_frames_loop_and_stop_at_last_frame() {
         let mut t = Transport {

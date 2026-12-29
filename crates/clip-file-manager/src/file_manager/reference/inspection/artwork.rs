@@ -94,7 +94,12 @@ impl State {
             {
                 self.camera = Camera::default();
             }
-            self.camera.tools(ui);
+            let target = self.selected.and_then(|i| art.elements.get(i));
+            self.camera.tools(
+                ui,
+                !self.preview
+                    && target.is_some_and(|e| e.sheet == Some(self.sheet) && e.bounds.is_some()),
+            );
         });
         go
     }
