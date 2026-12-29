@@ -133,6 +133,7 @@ fn automatic_small_folder_expansion_and_manual_override_have_separate_meanings()
         complete: true,
         omitted: 0,
         archive: false,
+        package: None,
         notice: None,
         source: None,
         archive_source: None,
@@ -151,6 +152,7 @@ fn automatic_small_folder_expansion_and_manual_override_have_separate_meanings()
         complete: true,
         omitted: 0,
         archive: false,
+        package: None,
         notice: None,
         source: None,
         archive_source: None,
@@ -799,5 +801,21 @@ fn inline_layout_stops_after_three_progressively_smaller_layers() {
             .map(|tile| strip::edge(tile.level))
             .collect::<Vec<_>>(),
         [64.0, 44.0, 32.0]
+    );
+}
+
+#[test]
+fn disguised_epub_is_labeled_in_both_the_inventory_and_canvas_excerpt() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("unknown.zip");
+    let bytes = include_bytes!("../../../../little-clip-core/tests/fixtures/ebooks/journey.epub");
+    std::fs::write(&path, bytes).unwrap();
+    let token = AtomicBool::new(false);
+    let ready = inventory::load(&entry(root.path(), "unknown.zip"), &token).unwrap();
+    assert_eq!(ready.package, Some("EPUB package"));
+    assert!(
+        inventory::excerpt(&path, &token)
+            .unwrap()
+            .starts_with("EPUB package")
     );
 }

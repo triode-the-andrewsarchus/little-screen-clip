@@ -1,4 +1,5 @@
-//! Lazy archive pages. Only the ZIP index and selected member enter memory.
+//! Lazy comic pages retain the ordinary source and decode selected members on demand.
+use crate::file_manager::container_preview::inventory::comic::Sequential;
 use crate::file_source::FileSource;
 use clip_file_formats::ebook::Chapter;
 use little_clip_core::{natural_sort::natural_cmp, zip_content};
@@ -11,8 +12,33 @@ use std::{
     },
 };
 
+enum Archive {
+    Zip(zip::ZipArchive<File>),
+    Other(Sequential),
+}
+impl Archive {
+    fn open(file: File, path: &Path, token: &AtomicBool) -> Result<(Self, Vec<String>), String> {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cbz"))
+        {
+            let archive = zip_content::archive_file(file, 2 * 1024 * 1024 * 1024)?;
+            let pages = archive
+                .file_names()
+                .filter_map(Result::ok)
+                .map(std::borrow::Cow::into_owned)
+                .collect();
+            Ok((Self::Zip(archive), pages))
+        } else {
+            let archive = Sequential::load(file, path, token)?;
+            let pages = archive.names().collect();
+            Ok((Self::Other(archive), pages))
+        }
+    }
+}
+
 pub(super) struct Document {
-    archive: Mutex<zip::ZipArchive<File>>,
+    archive: Mutex<Archive>,
     source_file: File,
     source: Mutex<FileSource>,
     pub chapters: Vec<Chapter>,
@@ -24,13 +50,8 @@ impl Document {
         let source = FileSource::capture_file(&file)?;
         // This duplicate is used only for identity/metadata, never for seeking or reading.
         let source_file = file.try_clone().map_err(|e| e.to_string())?;
-        let archive = zip_content::archive_file(file, 2 * 1024 * 1024 * 1024)?;
-        let mut pages: Vec<_> = archive
-            .file_names()
-            .filter_map(Result::ok)
-            .filter(|name| page_name(name))
-            .map(std::borrow::Cow::into_owned)
-            .collect();
+        let (archive, mut pages) = Archive::open(file, path, token)?;
+        pages.retain(|name| page_name(name));
         pages.sort_by(|a, b| natural_cmp(a, b));
         if token.load(Ordering::Relaxed) {
             return Err("Comic loading cancelled".into());
@@ -65,13 +86,16 @@ impl Document {
         }
         Ok(())
     }
-    pub fn image(&self, resource: &str) -> Result<Vec<u8>, String> {
+    pub fn image(&self, resource: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
         let mut archive = self
             .archive
             .lock()
             .map_err(|_| "Comic archive lock failed")?;
         self.check()?;
-        let bytes = zip_content::entry(&mut archive, resource, 32 * 1024 * 1024)?;
+        let bytes = match &mut *archive {
+            Archive::Zip(zip) => zip_content::entry(zip, resource, 32 * 1024 * 1024)?,
+            Archive::Other(reader) => reader.page(resource, token)?,
+        };
         self.check()?;
         Ok(bytes)
     }
@@ -118,18 +142,21 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["page1.png", "page2.png", "page10.png"]
         );
-        let page = comic.image("page2.png").unwrap();
+        let page = comic.image("page2.png", &AtomicBool::new(false)).unwrap();
         let pixels = image::load_from_memory(&page).unwrap().to_rgb8();
         assert_eq!(pixels.get_pixel(100, 100).0, [30, 170, 70]);
         let renamed = dir.path().join("renamed.cbz");
         std::fs::rename(&path, &renamed).unwrap();
         comic.relocate(FileSource::capture(&renamed).unwrap());
-        assert_eq!(comic.image("page2.png").unwrap(), page);
+        assert_eq!(
+            comic.image("page2.png", &AtomicBool::new(false)).unwrap(),
+            page
+        );
         assert_eq!(std::fs::read(&renamed).unwrap(), COMIC);
         std::fs::write(&renamed, b"external modification").unwrap();
         assert!(
             comic
-                .image("page2.png")
+                .image("page2.png", &AtomicBool::new(false))
                 .unwrap_err()
                 .contains("changed outside")
         );
@@ -139,7 +166,7 @@ mod tests {
         let (_dir, path, comic) = fixture();
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, COMIC).unwrap();
-        assert!(comic.image("page1.png").is_err());
+        assert!(comic.image("page1.png", &AtomicBool::new(false)).is_err());
         assert!(Document::load(&path, &AtomicBool::new(true)).is_err());
     }
 }

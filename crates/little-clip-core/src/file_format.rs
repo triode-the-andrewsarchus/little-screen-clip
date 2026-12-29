@@ -88,7 +88,7 @@ impl Format {
         match lowercase_extension(path)?.as_ref() {
             "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" => Some(Self::Font),
             "ipynb" => Some(Self::Notebook),
-            "epub" | "cbz" => Some(Self::Book),
+            "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"

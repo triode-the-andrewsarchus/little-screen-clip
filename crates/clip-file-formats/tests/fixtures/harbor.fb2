@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description><title-info>
+    <author><first-name>Ada</first-name><last-name>Bay</last-name></author>
+    <book-title>Coast</book-title>
+    <coverpage><image l:href="#cover"/></coverpage>
+  </title-info></description>
+  <body><section>
+    <title><p>Departure</p></title><p>A <emphasis>small</emphasis> boat</p>
+    <image l:href="#cover" alt="Sun"/>
+    <image l:href="https://example.invalid/cover"/>
+    <section><title><p>Harbor</p></title><p>We arrived.</p></section>
+  </section></body>
+  <body name="notes"><section><title><p>Notes</p></title><p>Calm sea</p></section></body>
+  <binary id="cover" content-type="image/png">
+    iVBORw0KGgoAAAANSUhEUgAAABAAAAAYCAIAAAB8wupbAAAAHklEQVR4nGP4v56BJESa6lENo6E0mjRG8wMDqaUGAFX9hR+KxA1WAAAAAElFTkSuQmCC
+  </binary>
+</FictionBook>

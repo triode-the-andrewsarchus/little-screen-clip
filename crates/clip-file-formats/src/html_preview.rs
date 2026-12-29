@@ -1,6 +1,6 @@
 //! Inert, bounded HTML blocks shared by document readers. No scripts or resource fetching.
 /// Inert document elements. Scripts, styles and embedded objects are omitted.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     /// A heading and its level.
     Heading(u8, String),

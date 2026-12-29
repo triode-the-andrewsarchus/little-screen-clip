@@ -5,11 +5,10 @@ use super::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn epub(entry: &Entry) -> bool {
-    entry
-        .path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"))
+fn reflowable_book(entry: &Entry) -> bool {
+    entry.path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("epub") || extension.eq_ignore_ascii_case("fb2")
+    })
 }
 pub(super) fn supported(entry: &Entry) -> bool {
     little_clip_core::audio::is_audio_path(&entry.path)
@@ -19,7 +18,7 @@ pub(super) fn supported(entry: &Entry) -> bool {
         || entry.is_brush()
         || entry.is_geography()
         || little_clip_core::pdf::is_pdf_path(&entry.path)
-        || epub(entry)
+        || reflowable_book(entry)
         || little_clip_core::notebook::is_candidate_path(&entry.path)
 }
 pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
@@ -123,7 +122,7 @@ fn document(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
             pages: metadata.page_count.try_into().ok(),
             ..Default::default()
         })
-    } else if epub(entry) {
+    } else if reflowable_book(entry) {
         let metadata = clip_file_formats::ebook::read_metadata(&entry.path, cancel)?;
         Ok(Summary {
             title: metadata.title,

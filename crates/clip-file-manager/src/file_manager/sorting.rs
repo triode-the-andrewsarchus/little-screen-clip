@@ -168,7 +168,13 @@ fn format_family(entry: &Entry) -> Category {
 fn extension_category(entry: &Entry) -> Category {
     use super::document_format::Format;
     match entry.document_format() {
-        Some(Format::Reference | Format::JsonCanvas | Format::ObsidianBase | Format::Toolpath) => {
+        Some(
+            Format::Book
+            | Format::Reference
+            | Format::JsonCanvas
+            | Format::ObsidianBase
+            | Format::Toolpath,
+        ) => {
             return Category::Document;
         }
         Some(Format::Cartridge) => return Category::Binary,
@@ -205,8 +211,8 @@ fn extension_category(entry: &Entry) -> Category {
         .map(|v| v.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     match extension.as_str() {
-        "pdf" | "epub" | "cbz" | "sfz" | "sf2" | "nki" | "sqlite" | "sqlite3" | "db" | "db3"
-        | "ics" | "eml" | "ipynb" => Category::Document,
+        "pdf" | "sfz" | "sf2" | "nki" | "sqlite" | "sqlite3" | "db" | "db3" | "ics" | "eml"
+        | "ipynb" => Category::Document,
         "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst"
         | "7z" | "rar" => Category::Archive,
         _ => Category::Other,

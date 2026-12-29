@@ -20,6 +20,8 @@ enum View {
     Session(Box<StudioSession>, TempDir),
     Midi(Box<crate::midi_view::MidiViewerState>),
     Score(Box<files::reference::Viewer>),
+    Book(Box<files::ebook::Viewer>, TempDir),
+    Archive(Box<files::container_preview::archive::Viewer>, TempDir),
     Analysis(Box<files::signal_view::Viewer>),
     Brushes(Box<files::brush_strip::Viewer>),
     Base(Box<files::bases::Viewer>),
@@ -133,6 +135,14 @@ impl Interaction {
                     score.render_playback(ui, palette, &mut back);
                 }
                 View::Score(view) => view.ui(ui, &mut back, palette),
+                View::Book(view, _dir) => {
+                    view.poll(ui.ctx());
+                    view.ui(ui, &mut back, palette);
+                }
+                View::Archive(view, _dir) => {
+                    view.tick(ui.ctx());
+                    view.ui(ui, &mut back, palette);
+                }
                 View::Analysis(view) => view.ui(ui, &mut back, palette, copies),
                 View::Brushes(view) => view.ui(ui, &mut back, palette),
                 View::Base(view) => view.ui(ui, &mut back, palette),

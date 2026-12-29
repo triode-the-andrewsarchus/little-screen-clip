@@ -1,4 +1,4 @@
-//! Chapter navigation and reflowed reading, sharing one bounded EPUB model with rows.
+//! Chapter navigation and reflowed reading, sharing one bounded publication model with rows.
 use super::{media::PreviewData, preview_job::Task};
 use crate::{icons::Icon, shell::StudioShell};
 use clip_file_formats::ebook::{Block, Book};
@@ -15,49 +15,49 @@ use std::{
 
 mod comic;
 enum Publication {
-    Epub(Book),
+    Text(Book),
     Comic(comic::Document),
 }
 impl Publication {
     fn title(&self) -> &str {
         match self {
-            Self::Epub(book) => &book.title,
+            Self::Text(book) => &book.title,
             Self::Comic(_) => "Comic",
         }
     }
     fn authors(&self) -> &[String] {
         match self {
-            Self::Epub(book) => &book.authors,
+            Self::Text(book) => &book.authors,
             Self::Comic(_) => &[],
         }
     }
     fn chapters(&self) -> &[clip_file_formats::ebook::Chapter] {
         match self {
-            Self::Epub(book) => &book.chapters,
+            Self::Text(book) => &book.chapters,
             Self::Comic(comic) => &comic.chapters,
         }
     }
     fn cover(&self) -> Option<&str> {
         match self {
-            Self::Epub(book) => book.cover.as_deref(),
+            Self::Text(book) => book.cover.as_deref(),
             Self::Comic(comic) => comic.chapters.first().map(|c| c.resource.as_str()),
         }
     }
     fn unit(&self) -> &str {
         match self {
-            Self::Epub(_) => "Chapter",
+            Self::Text(_) => "Chapter",
             Self::Comic(_) => "Page",
         }
     }
-    fn image(&self, path: &str) -> Result<Vec<u8>, String> {
+    fn image(&self, path: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
         match self {
-            Self::Epub(book) => book.image(path),
-            Self::Comic(comic) => comic.image(path),
+            Self::Text(book) => book.image(path),
+            Self::Comic(comic) => comic.image(path, token),
         }
     }
     fn chapter(&self, index: usize) -> Result<Vec<Block>, String> {
         match self {
-            Self::Epub(book) => book.chapter(index),
+            Self::Text(book) => book.chapter(index),
             Self::Comic(comic) => {
                 let page = comic.chapters.get(index).ok_or("Unknown comic page")?;
                 Ok(vec![Block::Image(
@@ -70,28 +70,35 @@ impl Publication {
 }
 
 fn read(path: &Path, token: &AtomicBool) -> Result<Publication, String> {
-    if path
+    let extension = path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cbz"))
-    {
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase);
+    if matches!(extension.as_deref(), Some("cbz" | "cbt" | "cbr" | "cb7")) {
         return comic::Document::load(path, token).map(Publication::Comic);
     }
     let source = crate::file_source::FileSource::capture(path)?;
-    let bytes = crate::file_source::read_file_bytes(path, 64 * 1024 * 1024, true, true)
+    let fiction = extension.as_deref() == Some("fb2");
+    let limit = if fiction { 16 } else { 64 };
+    let bytes = crate::file_source::read_file_bytes(path, limit * 1024 * 1024, true, true)
         .map_err(|e| e.to_string())?;
     if token.load(Ordering::Relaxed) {
         return Err("Book opening cancelled".into());
     }
-    let book = Book::parse(bytes)?;
+    let book = if fiction {
+        Book::fiction_book(&bytes)?
+    } else {
+        Book::parse(bytes)?
+    };
     source.check()?;
-    Ok(Publication::Epub(book))
+    Ok(Publication::Text(book))
 }
 pub(super) struct Summary {
     pub chapters: Vec<String>,
     comic_pages: Vec<usize>,
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
-    let mut data = PreviewData::new(String::new(), "EPUB".into(), Icon::Text);
+    let mut data = PreviewData::new(String::new(), "Book".into(), Icon::Text);
     match read(path, token) {
         Ok(book) => {
             let mut details = vec![book.title().to_string()];
@@ -121,7 +128,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                         return data;
                     }
                     if let Ok(image) = book
-                        .image(&book.chapters()[*index].resource)
+                        .image(&book.chapters()[*index].resource, token)
                         .and_then(|bytes| thumbnail(&bytes, 160))
                     {
                         let image = image::DynamicImage::ImageRgba8(image)
@@ -136,7 +143,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                     }
                 }
                 data.image = Some(little_clip_core::ImageThumbnail::from_rgba(sheet));
-            } else if let Some(cover) = book.cover().and_then(|p| book.image(p).ok()) {
+            } else if let Some(cover) = book.cover().and_then(|p| book.image(p, token).ok()) {
                 data.image = thumbnail(&cover, 160)
                     .ok()
                     .map(little_clip_core::ImageThumbnail::from_rgba);
@@ -183,7 +190,7 @@ fn prepare(book: &Publication, index: usize, token: &AtomicBool) -> Result<Vec<E
                 if image_bytes >= 32 * 1024 * 1024 {
                     Element::Text(format!("Image omitted: {alt}"))
                 } else {
-                    match book.image(&path).and_then(|bytes| {
+                    match book.image(&path, token).and_then(|bytes| {
                         thumbnail(
                             &bytes,
                             if matches!(book, Publication::Comic(_)) {
@@ -287,7 +294,7 @@ impl Viewer {
                         Element::Text(text) => Display::Text(text),
                         Element::Image(image, alt) => Display::Image(
                             ctx.load_texture(
-                                format!("epub-{}-{i}", self.selected),
+                                format!("book-{}-{i}", self.selected),
                                 egui::ColorImage::from_rgba_unmultiplied(
                                     [image.width() as usize, image.height() as usize],
                                     &image,
@@ -316,7 +323,7 @@ impl Viewer {
         let mut nav_target = None;
         let mut shell = StudioShell::new("Book", Icon::Text, palette, close)
             .with_badge(format!("{unit} {} / {count}", selected + 1), None);
-        if matches!(&*self.book, Publication::Epub(_)) {
+        if matches!(&*self.book, Publication::Text(_)) {
             shell = shell.with_badge(
                 [
                     self.book.title().to_string(),
@@ -423,7 +430,7 @@ impl Viewer {
             clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
         );
         scroll.show(ui, |ui| {
-            if matches!(&*self.book, Publication::Epub(_)) {
+            if matches!(&*self.book, Publication::Text(_)) {
                 ui.set_max_width(900.0_f32.min(ui.available_width()));
             }
             if show_initial {
@@ -480,7 +487,7 @@ pub(super) fn show_list(
         ui,
         row,
         entry,
-        ready.map_or("EPUB chapters", |r| &r.data.detail),
+        ready.map_or("Book chapters", |r| &r.data.detail),
         Some(columns),
         colors,
     );
@@ -640,26 +647,46 @@ mod tests {
         assert_eq!(viewer.selected, 1);
     }
     #[test]
+    fn fictionbook_includes_embedded_cover_and_navigable_notes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/harbor.fb2");
+        let token = AtomicBool::new(false);
+        let preview = load(&path, &token);
+        assert!(preview.image.is_some());
+        assert!(preview.detail.contains("Ada Bay"));
+        let viewer = Viewer::load(&path, &token).unwrap();
+        let second = prepare(&viewer.book, 1, &token).unwrap();
+        assert!(
+            second
+                .iter()
+                .any(|e| matches!(e,Element::Text(text) if text=="Calm sea"))
+        );
+    }
+
+    #[test]
     fn comic_contact_sheet_and_reader_share_natural_page_order() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/comic.cbz");
-        let preview = load(&path, &AtomicBool::new(false));
-        let summary = preview.book().unwrap();
-        assert_eq!(summary.chapters, ["page1.png", "page2.png", "page10.png"]);
-        assert_eq!(summary.comic_pages, [0, 1, 2]);
-        let sheet = preview.image.unwrap();
-        for (x, color) in [
-            (60, [220, 60, 40, 255]),
-            (180, [30, 170, 70, 255]),
-            (300, [40, 80, 220, 255]),
-        ] {
-            let offset = (65 * sheet.width as usize + x) * 4;
-            assert_eq!(&sheet.premultiplied_rgba[offset..offset + 4], color);
-        }
-        let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
-        viewer.select(1);
-        assert_eq!(viewer.book.unit(), "Page");
-        assert!(prepare(&viewer.book,1,&AtomicBool::new(false)).unwrap().iter().any(|element|
+        for extension in ["cbz", "cbt", "cb7", "cbr"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/comic.{extension}"));
+            let preview = load(&path, &AtomicBool::new(false));
+            let summary = preview.book().unwrap();
+            assert_eq!(summary.chapters, ["page1.png", "page2.png", "page10.png"]);
+            assert_eq!(summary.comic_pages, [0, 1, 2]);
+            let sheet = preview.image.unwrap();
+            for (x, color) in [
+                (60, [220, 60, 40, 255]),
+                (180, [30, 170, 70, 255]),
+                (300, [40, 80, 220, 255]),
+            ] {
+                let offset = (65 * sheet.width as usize + x) * 4;
+                assert_eq!(&sheet.premultiplied_rgba[offset..offset + 4], color);
+            }
+            let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
+            viewer.select(1);
+            assert_eq!(viewer.book.unit(), "Page");
+            assert!(prepare(&viewer.book,1,&AtomicBool::new(false)).unwrap().iter().any(|element|
             matches!(element,Element::Image(image,_) if image.get_pixel(100,100).0 == [30,170,70,255])));
+        }
     }
     #[test]
     fn list_summary_shares_order_and_cover_with_the_reader() {

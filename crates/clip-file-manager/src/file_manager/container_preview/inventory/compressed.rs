@@ -1,4 +1,4 @@
-//! Streaming compressed TAR inventories with separate encoded/decoded budgets.
+//! Compressed TAR and single-stream inventories with separate encoded/decoded budgets.
 use super::{ARCHIVE_SIZE, Inventory, LIMIT, Members};
 use std::{
     cell::Cell,
@@ -18,6 +18,20 @@ pub(super) enum Format {
     Xz,
     Zstd,
 }
+fn stream(path: &Path) -> Option<Format> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "gz" => Some(Format::Gzip),
+        "bz2" => Some(Format::Bzip2),
+        "xz" => Some(Format::Xz),
+        "zst" => Some(Format::Zstd),
+        _ => None,
+    }
+}
+
+pub(super) fn supported(path: &Path) -> bool {
+    format(path).is_some() || stream(path).is_some()
+}
+
 pub(super) fn format(path: &Path) -> Option<Format> {
     // Classification only: the original lossless path is used for all reads.
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
@@ -73,12 +87,16 @@ impl<R: Read> Read for Bounded<'_, R> {
         Ok(read)
     }
 }
-pub(super) fn load_with(
+pub(super) fn load_path(
     file: &mut File,
+    path: &Path,
     cancel: &AtomicBool,
-    format: Format,
     members: Members,
 ) -> Result<Inventory, String> {
+    let tar = format(path);
+    let format = tar
+        .or_else(|| stream(path))
+        .ok_or("Unsupported compression type")?;
     let limits = Limits {
         cancel,
         deadline: Instant::now() + Duration::from_secs(5),
@@ -107,8 +125,51 @@ pub(super) fn load_with(
             Box::new(decoder)
         }
     };
-    inventory_with(decoder, &limits, DECODED, members)
+    if tar.is_some() {
+        inventory_with(decoder, &limits, DECODED, members)
+    } else {
+        single_stream(decoder, &limits, members, path)
+    }
 }
+// Never treat an embedded gzip filename as a path. The displayed member is
+// named after the source itself, with its final compression suffix stripped.
+fn single_stream(
+    decoder: impl Read,
+    limits: &Limits<'_>,
+    mut members: Members,
+    path: &Path,
+) -> Result<Inventory, String> {
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("contents");
+    let mut decoded = Bounded {
+        inner: decoder,
+        limits,
+        remaining: DECODED,
+        label: "Compressed stream exceeds the 64 MiB decoding limit",
+    };
+    if members.output.is_none() && members.target.is_none() {
+        let size = io::copy(&mut decoded, &mut io::sink()).map_err(|e| e.to_string())?;
+        members.add(name, false, size)?;
+    } else {
+        let mut bytes = Vec::new();
+        let max_size = if members.output.is_some() {
+            DECODED
+        } else {
+            members.payload_limit() as u64
+        };
+        decoded
+            .take(max_size + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let size = bytes.len() as u64;
+        members.add(name, false, size)?;
+        members.read_payload(&mut bytes.as_slice(), size, limits.cancel)?;
+    }
+    Ok(members.finish(true))
+}
+
 #[cfg(test)]
 fn inventory(input: impl Read, limits: &Limits<'_>, limit: u64) -> Result<Inventory, String> {
     inventory_with(input, limits, limit, Members::default())
@@ -259,6 +320,37 @@ mod tests {
             assert!(format(Path::new(name)).is_none());
         }
     }
+    #[test]
+    fn bare_streams_use_only_the_source_stem_and_verify_integrity() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        for (kind, suffix) in [
+            (Format::Gzip, "gz"),
+            (Format::Bzip2, "bz2"),
+            (Format::Xz, "xz"),
+            (Format::Zstd, "ZST"),
+        ] {
+            let path = dir.path().join(format!("data.txt.{suffix}"));
+            let encoded = encode(kind, b"Notes");
+            std::fs::write(&path, &encoded).unwrap();
+            assert!(super::super::archive(&path));
+            let listing = inventory_file(&path).unwrap();
+            assert_eq!(listing.children[0].name(), "data.txt");
+            let source = super::super::FileSource::capture(&path).unwrap();
+            let selected = super::super::read_archive(&source, Some(0), &cancel).unwrap();
+            assert_eq!(selected.payload.unwrap(), b"Notes");
+            let snapshot =
+                super::super::extract::Snapshot::load(&path, &cancel, 1024 * 1024).unwrap();
+            assert_eq!(
+                std::fs::read(snapshot.root.join("data.txt")).unwrap(),
+                b"Notes"
+            );
+            assert!(!dir.path().join("data.txt").exists());
+            std::fs::write(&path, &encoded[..encoded.len() / 2]).unwrap();
+            assert!(inventory_file(&path).is_err(), "{kind:?}");
+        }
+    }
+
     #[test]
     fn complete_scans_validate_compressed_trailers_and_concatenated_members() {
         let directory = tempfile::tempdir().unwrap();

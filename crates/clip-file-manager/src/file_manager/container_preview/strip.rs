@@ -194,7 +194,7 @@ impl Previews {
             format!(
                 "{} · {}{} items",
                 if ready.archive {
-                    "Archive contents"
+                    ready.package.unwrap_or("Archive contents")
                 } else {
                     "Inside folder"
                 },

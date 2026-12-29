@@ -1,6 +1,8 @@
 //! Bounded, read-only inventories. Archive member names never become host paths.
+pub(in crate::file_manager) mod comic;
 mod compressed;
 pub(in crate::file_manager) mod extract;
+mod packed;
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -51,6 +53,7 @@ pub(super) struct Inventory {
     /// Entries observed but deliberately excluded from actionable cards.
     pub omitted: usize,
     pub archive: bool,
+    pub package: Option<&'static str>,
     pub notice: Option<String>,
     pub source: Option<clip_search::source::SourceRoot>,
     pub archive_source: Option<FileSource>,
@@ -59,9 +62,9 @@ pub(super) struct Inventory {
 }
 
 pub(in crate::file_manager) fn archive(path: &Path) -> bool {
-    compressed::format(path).is_some()
+    compressed::supported(path)
         || path.extension().is_some_and(|ext| {
-            ["zip", "tar"]
+            ["zip", "tar", "7z", "rar"]
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
         })
@@ -72,7 +75,8 @@ pub(in crate::file_manager) fn excerpt(path: &Path, cancel: &AtomicBool) -> Opti
     let source = FileSource::capture(path).ok()?;
     let contents = read_archive(&source, None, cancel).ok()?;
     let suffix = if contents.complete { "" } else { "+" };
-    let mut text = format!("Archive  ·  {}{suffix} entries\n", contents.observed);
+    let label = contents.package.unwrap_or("Archive");
+    let mut text = format!("{label}  ·  {}{suffix} entries\n", contents.observed);
     for child in contents.children.iter().take(16) {
         text.push('\n');
         text.push_str(if child.directory() { "▸  " } else { "    " });
@@ -143,6 +147,7 @@ fn folder(entry: &Entry, cancel: &AtomicBool) -> Result<Inventory, String> {
         complete,
         omitted: directory.skipped,
         archive: false,
+        package: None,
         notice: None,
         source,
         archive_source: None,
@@ -199,15 +204,16 @@ fn scan(
     if file.metadata().map_err(|e| e.to_string())?.len() > ARCHIVE_SIZE {
         return Err("Archive inventory exceeds the 512 MiB source limit".into());
     }
-    if path
+    let extension = path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-    {
-        zip(file, cancel, members)
-    } else if let Some(format) = compressed::format(path) {
-        compressed::load_with(file, cancel, format, members)
-    } else {
-        tar(file, cancel, members)
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "zip" => zip(file, cancel, members),
+        "7z" | "rar" => packed::load(file, &extension, cancel, members),
+        "tar" => tar(file, cancel, members),
+        _ => compressed::load_path(file, path, cancel, members),
     }
 }
 
@@ -230,7 +236,51 @@ fn zip(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<In
             members.read_payload(&mut member, size, cancel)?;
         }
     }
-    Ok(members.finish(true))
+    let package = package_hint(&members.names);
+    let mut listing = members.finish(true);
+    listing.package = package;
+    Ok(listing)
+}
+
+// Structural hints only. Never launch a specialized decoder, execute a
+// manifest, or trust an attachment just because a ZIP has familiar names.
+fn package_hint(names: &BTreeSet<String>) -> Option<&'static str> {
+    const MARKERS: &[(&str, &[&str])] = &[
+        ("EPUB package", &["mimetype", "META-INF/container.xml"]),
+        ("Krita image", &["mimetype", "maindoc.xml"]),
+        ("OpenRaster image", &["mimetype", "stack.xml"]),
+        (
+            "Word package",
+            &["[Content_Types].xml", "word/document.xml"],
+        ),
+        ("Excel package", &["[Content_Types].xml", "xl/workbook.xml"]),
+        (
+            "PowerPoint package",
+            &["[Content_Types].xml", "ppt/presentation.xml"],
+        ),
+        ("3MF package", &["[Content_Types].xml", "3D/3dmodel.model"]),
+        (
+            "OpenDocument package",
+            &["mimetype", "content.xml", "META-INF/manifest.xml"],
+        ),
+        ("Android package", &["AndroidManifest.xml", "classes.dex"]),
+        ("Java archive", &["META-INF/MANIFEST.MF"]),
+        (
+            "XMind package",
+            &["content.json", "metadata.json", "manifest.json"],
+        ),
+        ("Comic package", &["ComicInfo.xml"]),
+    ];
+    let mut hints = MARKERS
+        .iter()
+        .filter(|(_, markers)| markers.iter().all(|name| names.contains(*name)));
+    let (label, _) = hints.next()?;
+    // Android packages commonly contain a Java manifest as well.
+    if *label == "Android package" || hints.next().is_none() {
+        Some(label)
+    } else {
+        None
+    }
 }
 
 fn tar(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<Inventory, String> {
@@ -267,6 +317,7 @@ struct Members {
     notice: Option<String>,
     display_limit: Option<usize>,
     target: Option<usize>,
+    comic_page: bool,
     payload: Option<Vec<u8>>,
     output: Option<extract::Output>,
 }
@@ -327,6 +378,14 @@ impl Members {
         Ok(())
     }
 
+    fn payload_limit(&self) -> usize {
+        if self.comic_page {
+            32 * 1024 * 1024
+        } else {
+            8 * 1024 * 1024
+        }
+    }
+
     fn read_payload(
         &mut self,
         input: &mut impl Read,
@@ -336,9 +395,12 @@ impl Members {
         if let Some(output) = &mut self.output {
             return output.copy(input, size, cancel);
         }
-        const BYTES: usize = 8 * 1024 * 1024;
-        if size > BYTES as u64 {
-            return Err("Member exceeds the 8 MiB preview limit".into());
+        let budget = self.payload_limit();
+        if size > budget as u64 {
+            return Err(format!(
+                "Member exceeds the {} MiB preview limit",
+                budget / (1024 * 1024)
+            ));
         }
         let mut bytes = Vec::with_capacity(size as usize);
         copy_payload(input, &mut bytes, size, cancel)?;
@@ -402,6 +464,7 @@ impl Members {
             children: self.children,
             observed: self.observed,
             archive: true,
+            package: None,
             notice: self.notice,
             source: None,
             archive_source: None,

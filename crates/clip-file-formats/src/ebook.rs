@@ -1,4 +1,5 @@
-//! EPUB package/spine inspection and inert reflowed chapter content.
+//! EPUB and FictionBook metadata, chapters and inert reading-order content.
+mod fiction;
 use crate::xml;
 use little_clip_core::zip_content::{archive, entry};
 use roxmltree::{Document as Xml, Node};
@@ -16,15 +17,19 @@ pub struct Chapter {
 }
 /// A read-only publication, retaining its bounded container for lazy chapters.
 pub struct Book {
-    bytes: Arc<[u8]>,
-    /// Dublin Core title.
+    contents: Contents,
+    /// Publication title.
     pub title: String,
-    /// Dublin Core creators.
+    /// Publication authors.
     pub authors: Vec<String>,
-    /// Reading-order documents from the package spine.
+    /// Chapters in reading order.
     pub chapters: Vec<Chapter>,
     /// Optional archive-local cover resource.
     pub cover: Option<String>,
+}
+enum Contents {
+    Epub(Arc<[u8]>),
+    Fiction(fiction::Content),
 }
 /// Publication tags read from the package without retaining the book container.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +40,7 @@ pub struct Metadata {
     pub authors: Vec<String>,
 }
 
-/// Reads only the EPUB package tags through a guarded seekable archive.
+/// Reads EPUB package or FictionBook tags through a guarded file handle.
 ///
 /// Shares package validation with [`Book::parse`]. No chapters or artwork are
 /// decoded, and no archive resources are resolved as filesystem paths. Container
@@ -49,20 +54,27 @@ pub fn read_metadata(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Metadata, String> {
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("EPUB metadata cancelled".into());
+        return Err("Book metadata cancelled".into());
     }
     let source = little_clip_core::file_source::FileSource::capture(path)?;
     let file = little_clip_core::file_source::open_regular_file(path, true)
         .map_err(|error| error.to_string())?;
     source.check_file(&file)?;
-    let mut archive = little_clip_core::zip_content::archive_file(file, 64 * 1024 * 1024)?;
-    let (_, bytes) = package(&mut archive)?;
-    let document = xml(&bytes)?;
-    let metadata = publication_metadata(&document)?;
-    source.check_file(&archive.into_inner())?;
+    let metadata = if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("fb2"))
+    {
+        fiction::read_metadata(&file)?
+    } else {
+        let mut archive = little_clip_core::zip_content::archive_file(file, 64 * 1024 * 1024)?;
+        let (_, bytes) = package(&mut archive)?;
+        let metadata = publication_metadata(&xml(&bytes)?)?;
+        source.check_file(&archive.into_inner())?;
+        metadata
+    };
     source.check()?;
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("EPUB metadata cancelled".into());
+        return Err("Book metadata cancelled".into());
     }
     Ok(metadata)
 }
@@ -119,6 +131,13 @@ fn resource(base: &str, href: &str) -> Result<String, String> {
     Ok(path)
 }
 impl Book {
+    /// Reads a UTF-8 FictionBook 2 publication. Only local binary IDs can become images.
+    ///
+    /// # Errors
+    /// Rejects invalid, oversized or unsupported XML and missing reading sections.
+    pub fn fiction_book(bytes: &[u8]) -> Result<Self, String> {
+        fiction::parse(bytes)
+    }
     /// Reads package metadata, navigation labels and the explicit spine order.
     ///
     /// # Errors
@@ -143,7 +162,7 @@ impl Book {
         }
         drop(zip);
         Ok(Self {
-            bytes: bytes.into(),
+            contents: Contents::Epub(bytes.into()),
             title,
             authors,
             chapters,
@@ -155,7 +174,10 @@ impl Book {
     /// # Errors
     /// Returns an error for missing or oversized members.
     pub fn image(&self, path: &str) -> Result<Vec<u8>, String> {
-        entry(&mut archive(&self.bytes)?, path, 16 * 1024 * 1024)
+        match &self.contents {
+            Contents::Epub(bytes) => entry(&mut archive(bytes)?, path, 16 * 1024 * 1024),
+            Contents::Fiction(book) => book.image(path),
+        }
     }
     /// Prepares the selected chapter as reflowed text and local image references.
     ///
@@ -163,7 +185,10 @@ impl Book {
     /// Rejects unavailable chapters and malformed or oversized XHTML.
     pub fn chapter(&self, index: usize) -> Result<Vec<Block>, String> {
         let chapter = self.chapters.get(index).ok_or("Unknown EPUB chapter")?;
-        let bytes = entry(&mut archive(&self.bytes)?, &chapter.resource, XML_LIMIT)?;
+        let bytes = match &self.contents {
+            Contents::Epub(bytes) => entry(&mut archive(bytes)?, &chapter.resource, XML_LIMIT)?,
+            Contents::Fiction(book) => return Ok(book.sections[index].clone()),
+        };
         little_clip_core::xml_content::validate(&bytes, 100_000, 128)?;
         crate::html_preview::parse(
             std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,

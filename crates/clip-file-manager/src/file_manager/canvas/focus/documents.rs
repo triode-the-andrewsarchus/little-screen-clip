@@ -36,12 +36,14 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
         format,
         Some(
             Format::Spreadsheet
+                | Format::Book
                 | Format::Geography
                 | Format::VcvPatch
                 | Format::Embroidery
                 | Format::Eda
         )
-    ) || files::reference::is_score(path)
+    ) || files::container_preview::inventory::archive(path)
+        || files::reference::is_score(path)
         || brushes::is_brush_file(path)
         || document::is_office_document(path)
         || notebook::is_candidate_path(path)
@@ -63,22 +65,42 @@ pub(super) fn open_named(
         return Ok(View::Eda(Box::new(eda), dir));
     }
     match format {
+        Some(Format::Book) => Ok(View::Book(
+            Box::new(files::ebook::Viewer::load(path, token)?),
+            dir,
+        )),
+        _ if files::container_preview::inventory::archive(path) => Ok(View::Archive(
+            Box::new(files::container_preview::archive::Viewer::load(
+                path, token,
+            )?),
+            dir,
+        )),
         Some(Format::Embroidery) => Ok(View::Embroidery(Box::new(
             files::embroidery::Viewer::load(path, token)?,
         ))),
         Some(Format::VcvPatch) => Ok(View::Rack(Box::new(
             files::vcv_strip::Viewer::load(path, token)?.without_panel_actions(),
         ))),
-        _ if files::reference::is_score(path) => Ok(View::Score(Box::new(
+        _ => other_document(path, dir, sub, token),
+    }
+}
+fn other_document(
+    path: &Path,
+    dir: TempDir,
+    sub: &str,
+    token: &AtomicBool,
+) -> Result<View, String> {
+    match path {
+        path if files::reference::is_score(path) => Ok(View::Score(Box::new(
             files::reference::Viewer::load(path, token, CompanionScope::SourceOnly)?,
         ))),
-        _ if brushes::is_brush_file(path) => Ok(View::Brushes(Box::new(
+        path if brushes::is_brush_file(path) => Ok(View::Brushes(Box::new(
             files::brush_strip::Viewer::load(path, token)?,
         ))),
-        _ if notebook::is_candidate_path(path) => {
+        path if notebook::is_candidate_path(path) => {
             Ok(View::Paper(paper::Paper::notebook(path, dir, sub, token)?))
         }
-        _ if document::is_office_document(path) => office(path, sub, token),
+        path if document::is_office_document(path) => office(path, sub, token),
         _ => Ok(View::Preview),
     }
 }

@@ -234,7 +234,8 @@ impl Viewer {
             self.inventory.observed,
             if self.inventory.verified { "" } else { "+" }
         );
-        StudioShell::new("Archive", Icon::Folder, palette, close)
+        let title = self.inventory.package.unwrap_or("Archive");
+        StudioShell::new(title, Icon::Folder, palette, close)
             .with_badge(members_badge, None)
             .render_header(ui, |ui| {
                 if nav_in_header {
