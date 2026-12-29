@@ -1278,6 +1278,7 @@ enum Kind {
     Model,
     Text,
     Video,
+    Binary,
     External,
 }
 fn image_kind(path: &Path) -> Option<Kind> {
@@ -1306,7 +1307,15 @@ fn kind(path: &Path) -> Kind {
         Kind::Text
     } else if let Some(format) = Format::for_path(path) {
         Kind::Document(format)
-    } else if super::midi_strip::is_midi(path) {
+    } else {
+        media_or_fallback(path)
+    }
+}
+
+// Resolve media and container signatures before falling back to the generic
+// text and byte viewers. Ambiguous captures are handled by checked_file_kind.
+fn media_or_fallback(path: &Path) -> Kind {
+    if super::midi_strip::is_midi(path) {
         Kind::Midi
     } else if let Some(image) = image_kind(path) {
         image
@@ -1326,6 +1335,8 @@ fn kind(path: &Path) -> Kind {
         || little_clip_ops::is_text_file(path)
     {
         Kind::Text
+    } else if super::binary_strip::raw(path) {
+        Kind::Binary
     } else {
         Kind::External
     }
@@ -1654,6 +1665,10 @@ fn load_scoped(
             })
         }
         Kind::Video => load_video(path, cancelled),
+        Kind::Binary => super::binary_strip::inspection(path, cancelled)
+            .map(super::reference::Viewer::from_inspection)
+            .map(Box::new)
+            .map(Loaded::Reference),
         Kind::External => Ok(Loaded::External),
         Kind::Pdf | Kind::Scene | Kind::Model => FileSource::capture(path).map(|_| Loaded::Path),
     }

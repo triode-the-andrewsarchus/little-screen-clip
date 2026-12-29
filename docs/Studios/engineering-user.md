@@ -36,6 +36,74 @@ Switch between **A**, **B**, **Overlay** and **Changes only**. The bend moved in
 
 ![Compare artwork in Files](screen:viewer-compare)
 
+## Inspect firmware memory
+
+Select any colored range to see its target address, size and first bytes. **Fit selection** zooms to that range. Drag across the map to pan and use **Fit all** to return. A double slash marks a shortened gap between banks. **True scale** restores the full distance.
+
+The Intel HEX and Motorola examples below contain the same calibration data. Filter for `2080` to find the second range. The record totals differ because these files encode the data differently.
+
+![Intel HEX address map](screen:viewer-hex)
+
+![Motorola S-record address map](screen:viewer-srec)
+
+UF2 blocks carry target addresses. A non-flashing block contributes no bytes to the map. Files lists each target family separately when a file contains several images. Check for incomplete or unverifiable data before interpreting a match.
+
+![UF2 block map](screen:viewer-uf2)
+
+## Compare firmware by address
+
+Select two firmware files and choose **Compare**. **Addresses** aligns valid single-target images by their declared locations. Select a changed range to jump to its first byte. A pair of dots means that side supplies no byte there. The values `00` and `FF` both count as present.
+
+In this example, compare the HEX file with **Revised.uf2**. The version and a calibration value changed. Switch B to **Same data.uf2** to see identical mapped bytes in a different container. Check the entry point and target family separately. **Decoded fields** compares the descriptions, and **Sources** works in file offsets.
+
+![Compare Intel HEX and UF2 by target address](screen:viewer-firmware-compare)
+
+## Read a linker map
+
+The example has flash and RAM far apart. Select the RAM block in the upper band and choose **Fit selection**. Inspect the sections below it or filter by symbol name. The detail panel preserves the linker line. Only some tables give a size for each symbol.
+
+![Linker regions and sections](screen:viewer-linker-map)
+
+## Inspect peripheral registers
+
+Select **CONTROL** and hover over a numbered bit to see its field. Click bit 0 to select **ENABLE**. Each line places the least significant bit on the right. Unassigned cells have no field declaration. The reset values and access modes come from the SVD file. Files never queries the device.
+
+Use **Filter records** to find a name or address, then **Locate** to center it in the hierarchy. A partial view can contain unexpanded arrays or inherited definitions.
+
+![Microcontroller registers and bit fields](screen:viewer-svd)
+
+## Follow a device tree
+
+Select the serial port to inspect its bus address and clock reference. The source and compiled samples describe the same board. Compare the source label with the numeric handle in the compiled tree. A bus address is relative to its parent.
+
+![Device tree source](screen:viewer-dts)
+
+![Flattened device tree](screen:viewer-dtb)
+
+An include can refer to labels defined elsewhere. Files reads the current document alone. Includes, macros and overlay changes can leave a partial view.
+
+![Device tree include fragment](screen:viewer-dtsi)
+
+## Inspect FPGA configurations and scans
+
+Select a range to see the stored metadata or configuration size. Check the declared part before comparing builds. These views describe the container and leave the configuration payload opaque.
+
+![Xilinx configuration file](screen:viewer-bit)
+
+![Altera SRAM object file](screen:viewer-sof)
+
+In a Serial Vector Format file, the horizontal axis counts commands. Select a step to inspect the declared scan width and vector text. Long vectors show a prefix. No JTAG operations run.
+
+![Serial Vector Format commands](screen:viewer-svf)
+
+## Inspect a raw binary
+
+Click the colored chart to select a byte range. The white line shows Shannon entropy in bits per byte, sampled at each window center and across the boundary between neighboring windows. A constant block measures zero. A window containing every byte value equally often measures eight. The histogram below counts each byte value across the whole file. Hover over a bar for the exact count.
+
+A high reading alone cannot identify compression or encryption. Raw offsets start at zero because a generic binary has no declared load address. Recognized measurement captures still open in their own viewers.
+
+![Binary entropy and byte classes](screen:viewer-binary)
+
 ## Oscilloscope traces
 
 Drag across part of the waveform to measure it. Scroll to zoom and middle-drag to pan. **Fit** shows the full interval. Select **Spectrum** to compare frequency content. Use **Add equation** for a derived trace and check the input channel units. The sample includes both volts and amperes.

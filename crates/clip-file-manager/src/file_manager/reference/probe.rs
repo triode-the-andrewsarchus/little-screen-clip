@@ -10,7 +10,23 @@ pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
     little_clip_core::file_format::artwork_probe_extension(path).is_some()
         || matches!(
             little_clip_core::file_format::lowercase_extension(path).as_deref(),
-            Some("xml" | "json" | "mat" | "nc" | "pfm" | "fnt" | "mpd" | "img" | "key")
+            Some(
+                "dts"
+                    | "map"
+                    | "bit"
+                    | "sof"
+                    | "svf"
+                    | "hex"
+                    | "xml"
+                    | "json"
+                    | "mat"
+                    | "nc"
+                    | "pfm"
+                    | "fnt"
+                    | "mpd"
+                    | "img"
+                    | "key"
+            )
         )
 }
 
@@ -82,6 +98,28 @@ fn dash(bytes: &[u8]) -> bool {
         })
 }
 
+fn embedded(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+    use clip_file_formats::inspection::{engineering, hardware};
+    match ext {
+        "hex" => {
+            let bytes = bytes
+                .strip_prefix(b"\xef\xbb\xbf")
+                .unwrap_or(bytes)
+                .trim_ascii_start();
+            bytes
+                .strip_prefix(b":")?
+                .get(..10)?
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+                .then_some("hex")
+        }
+        "dts" => hardware::recognizes(ext, bytes).then_some("dts"),
+        _ => ["map", "bit", "sof", "svf"]
+            .into_iter()
+            .find(|s| *s == ext && engineering::recognizes(ext, bytes)),
+    }
+}
+
 fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
     match ext {
         "pfm" | "fnt" => windows_font(ext, bytes),
@@ -104,7 +142,8 @@ fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
         }
         "json" if clip_file_formats::inspection::blocks::detect_json(bytes) => Some("blocks"),
         "xml" if clip_file_formats::inspection::blocks::detect_xml(bytes) => Some("blocks"),
-        _ => little_clip_core::file_format::artwork_signature(ext, bytes),
+        _ => embedded(ext, bytes)
+            .or_else(|| little_clip_core::file_format::artwork_signature(ext, bytes)),
     }
 }
 
@@ -141,6 +180,16 @@ mod tests {
                 br#"<?xml version="1.0"?><dash:MPD />"#,
                 Some("mpd"),
             ),
+            ("audio.dts", b"\x7f\xfe\x80\x01", None),
+            ("board.dts", b"/dts-v1/;\n/ {};", Some("dts")),
+            ("source.map", br#"{"version":3,"mappings":"AAAA"}"#, None),
+            ("tag.hex", b"00112233445566778899AABBCCDDEEFF", None),
+            (
+                "flash.hex",
+                b":04200000FF010002DA\n:00000001FF\n",
+                Some("hex"),
+            ),
+            ("unknown.bit", b"unrelated bit array", None),
             ("bitmap.img", b"\x00\x01\x00\x08", None),
             ("record.xml", b"<xml><note>block</note></xml>", None),
             (

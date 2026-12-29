@@ -43,6 +43,10 @@ pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -
 }
 
 pub(super) fn binary(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if files::binary_strip::raw(path) {
+        let data = files::binary_strip::inspection(path, token).ok()?;
+        return record(None, Some(Format::Reference), data, edge);
+    }
     let mut data = files::binary_strip::load(path, token);
     let doc = data.binary()?;
     data.text = doc.section_list();

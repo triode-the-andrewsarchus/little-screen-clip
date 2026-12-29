@@ -1,9 +1,11 @@
 mod arrays;
 mod artwork;
+pub(in crate::file_manager) mod binary;
 mod blocks;
 mod graph;
 mod levels;
 mod paging;
+mod register;
 mod storage;
 mod visual;
 mod voxel;
@@ -33,6 +35,23 @@ pub(in crate::file_manager) struct Inspector {
     zoom: f32,
     stretch: f32,
     sky: Option<egui::TextureHandle>,
+}
+
+fn matching_rows(doc: &Report, needle: &str) -> Vec<usize> {
+    let details = !doc.reading_order.is_empty()
+        || !doc.branches.is_empty()
+        || doc.storage.map.is_some()
+        || matches!(doc.visual, Visual::Binary(_));
+    doc.rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            (r.name.to_lowercase().contains(needle)
+                || r.value.to_lowercase().contains(needle)
+                || details && r.detail.to_lowercase().contains(needle))
+            .then_some(i)
+        })
+        .collect()
 }
 
 impl Inspector {
@@ -70,7 +89,11 @@ impl Inspector {
             if let Visual::Graph(g) = &doc.visual
                 && let Some(root) = g.nodes.iter().position(|node| node.sheet == 0)
             {
-                self.select(root);
+                let first_register = doc
+                    .register_bits
+                    .iter()
+                    .position(|r| r.width > 0 && r.bits.is_empty());
+                self.select(first_register.unwrap_or(root));
             }
         }
         self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
@@ -122,7 +145,13 @@ impl Inspector {
                 c,
                 self.selected,
             ),
-            Visual::Graph(g) => self.graph.show(ui, doc, g, height, c, self.selected),
+            Visual::Binary(profile) => binary::show(ui, doc, profile, height, c, self.selected),
+            Visual::Graph(g) => {
+                let (used, clicked) = register::show(ui, doc, g, c, self.selected, height);
+                self.graph
+                    .show(ui, doc, g, (height - used).max(40.), c, self.selected)
+                    .or(clicked)
+            }
             Visual::Asset(asset) => self.asset.show(ui, self.selected, asset, height, c),
             _ => {
                 self.show_record(ui, ready, doc, height, c);
@@ -295,18 +324,7 @@ impl Inspector {
                 .changed()
             {
                 let needle = self.query.to_lowercase();
-                self.matches = doc
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, r)| {
-                        (r.name.to_lowercase().contains(&needle)
-                            || r.value.to_lowercase().contains(&needle)
-                            || (!doc.reading_order.is_empty()
-                                && r.detail.to_lowercase().contains(&needle)))
-                        .then_some(i)
-                    })
-                    .collect();
+                self.matches = matching_rows(doc, &needle);
                 if let Some(i) = self.matches.first() {
                     self.select(*i);
                 }
@@ -621,6 +639,9 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         );
     }
     let n = match &doc.visual {
+        Visual::Binary(profile) => {
+            return binary::ribbon(ui, with_summary(ui, rect, doc, c), profile, c);
+        }
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
         Visual::Arrays(data) => return arrays::strip(ui, rect, data, c),
         Visual::Voxel(data) => return voxel::strip(ui, rect, data, c),

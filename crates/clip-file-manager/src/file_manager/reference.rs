@@ -26,7 +26,7 @@ pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<Previ
     }))
 }
 
-mod inspection;
+pub(super) mod inspection;
 pub(super) use inspection::{Inspector, canvas_image};
 
 pub(super) fn inspect(

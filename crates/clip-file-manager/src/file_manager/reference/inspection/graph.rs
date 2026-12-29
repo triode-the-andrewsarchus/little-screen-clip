@@ -25,21 +25,7 @@ impl View {
             return None;
         }
         if self.last != Some(selected) || self.sheet >= g.sheets.len() {
-            if self.last.is_none() && g.inventory_start.is_some() && g.nodes.len() > 16 {
-                self.folded
-                    .extend(g.nodes.iter().filter_map(|node| node.parent));
-            }
-            if self.sheet != g.nodes[selected].sheet {
-                self.camera = Camera::default();
-            }
-            self.camera.locate = g.inventory_start.is_some() && g.nodes.len() > 6;
-            self.last = Some(selected);
-            self.sheet = g.nodes[selected].sheet;
-            let mut parent = g.nodes[selected].parent;
-            while let Some(p) = parent {
-                self.folded.remove(&p);
-                parent = g.nodes[p].parent;
-            }
+            self.focus(doc, g, selected);
         }
         let go = self.toolbar(ui, doc, g, selected);
         let (rect, response) = ui.allocate_exact_size(
@@ -53,6 +39,27 @@ impl View {
             .flatten();
         self.draw(ui, rect, doc, g, c, clicked).or(go)
     }
+    fn focus(&mut self, doc: &Report, g: &Graph, selected: usize) {
+        let hierarchy = g.inventory_start.is_some() || !doc.branches.is_empty();
+        if self.last.is_none() && hierarchy && g.nodes.len() > 16 {
+            self.folded
+                .extend(g.nodes.iter().filter_map(|node| node.parent).filter(|&i| {
+                    doc.branches.is_empty() || (g.nodes[i].parent.is_some() && i != selected)
+                }));
+        }
+        if self.sheet != g.nodes[selected].sheet {
+            self.camera = Camera::default();
+        }
+        self.camera.locate = hierarchy && g.nodes.len() > 6;
+        self.last = Some(selected);
+        self.sheet = g.nodes[selected].sheet;
+        let mut parent = g.nodes[selected].parent;
+        while let Some(p) = parent {
+            self.folded.remove(&p);
+            parent = g.nodes[p].parent;
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut Ui, doc: &Report, g: &Graph, selected: usize) -> Option<usize> {
         let mut go = None;
         let mut sheet = self.sheet;
@@ -230,9 +237,45 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, g: &Graph, c: WorkbenchCo
         }
     } else {
         let area = super::with_summary(ui, rect, doc, c);
-        View::default().draw(ui, area, doc, g, c, None);
+        if doc.branches.len() > 12 {
+            outline(ui, area, doc, c);
+        } else {
+            View::default().draw(ui, area, doc, g, c, None);
+        }
     }
 }
+// Large SVDs can contain thousands of fields. Fit the first four levels
+// across the strip instead of shrinking an entire circuit tree into a line.
+fn outline(ui: &Ui, area: Rect, doc: &Report, c: WorkbenchColors) {
+    let p = ui.painter_at(area);
+    let step = area.width() / doc.branches.len() as f32;
+    let h = area.height() / 4.;
+    let fills = [c.link, c.accent, c.text_secondary, c.text_muted];
+    let mut right = [f32::NEG_INFINITY; 4];
+    for (i, b) in doc.branches.iter().enumerate().filter(|(_, b)| b.depth < 4) {
+        let end = area.left() + step * b.end as f32;
+        if end - right[b.depth] < 1. {
+            continue;
+        }
+        right[b.depth] = end;
+        let x = area.left() + step * i as f32;
+        let top = area.top() + h * b.depth as f32;
+        let width = (end - x - 0.8).max(0.8);
+        let rect = Rect::from_min_size(pos2(x, top), vec2(width, (h - 1.).max(0.5)));
+        let color = fills[b.depth].gamma_multiply(if i % 2 == 0 { 0.85 } else { 0.65 });
+        p.rect_filled(rect, 1, color);
+        if width > 40. && h > 10. {
+            p.with_clip_rect(rect).text(
+                pos2(x + 3., rect.center().y),
+                Align2::LEFT_CENTER,
+                &doc.rows[i].name,
+                FontId::monospace(10.),
+                c.canvas,
+            );
+        }
+    }
+}
+
 fn port(r: Rect, vertical: bool, output: bool, index: u16, count: u16) -> egui::Pos2 {
     let t = (f32::from(index) + 0.5) / f32::from(count.max(1));
     if vertical {

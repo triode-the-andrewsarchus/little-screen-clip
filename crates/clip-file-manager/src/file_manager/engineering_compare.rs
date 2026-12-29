@@ -3,7 +3,9 @@ mod artwork;
 mod cad;
 mod eda_fields;
 mod facts;
+mod firmware;
 mod fonts;
+use super::reference::probe;
 mod raw;
 mod records;
 mod tag_memory;
@@ -57,6 +59,7 @@ struct Input {
     facts: Facts,
     font: Option<fonts::Font>,
     cad: Option<cad::Snapshot>,
+    firmware: Option<clip_file_formats::inspection::firmware::Image>,
     decoded_fields: bool,
     eda: Option<little_clip_core::eda::EdaFormat>,
 }
@@ -76,6 +79,7 @@ pub(super) struct Viewer {
     mode: Mode,
     show_matches: bool,
     keys: Vec<String>,
+    flash: Vec<Option<firmware::Diff>>,
     tags: Option<tag_memory::View>,
     models: cad::View,
     artwork: artwork::View,
@@ -88,6 +92,7 @@ enum Mode {
     Sources,
     Fields,
     Memory,
+    Firmware,
     Artwork,
     Waveforms,
 }
@@ -118,6 +123,18 @@ impl Viewer {
             .fold(1e-12_f64, f64::max);
         let keys = diff_keys(&sources[0].facts, &sources[1].facts, false);
         let tags = tag_memory::View::compare([sources[0].memory(), sources[1].memory()]);
+        // Firmware pairs always use the first source as the base. Build
+        // the compact range indices here, off the UI thread.
+        let flash = (0..sources.len())
+            .map(|i| {
+                if i == 0 {
+                    return Ok(None);
+                }
+                firmware::pair(&sources, 0, i)
+                    .map(|images| firmware::Diff::new(images, cancel))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let mode = match (sources[0].eda, sources[1].eda) {
             (Some(a), Some(b)) if a == b => preview_mode(a).unwrap_or_else(|| {
                 if eda_fields::supported(a) {
@@ -126,6 +143,7 @@ impl Viewer {
                     Mode::Sources
                 }
             }),
+            _ if flash[1].is_some() => Mode::Firmware,
             _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
             _ if cad::available(&sources, 0, 1) => Mode::Models,
             _ if sources[0].decoded_fields && sources[1].decoded_fields => Mode::Fields,
@@ -147,6 +165,7 @@ impl Viewer {
             show_matches: false,
             keys,
             tags,
+            flash,
             models: cad::View::default(),
             artwork: artwork::View::new(),
             raw: raw::View::default(),
@@ -160,6 +179,11 @@ impl Viewer {
                 Mode::Models,
                 "Geometry",
                 cad::available(&self.sources, self.base, self.other),
+            ),
+            (
+                Mode::Firmware,
+                "Addresses",
+                self.flash[self.other].is_some(),
             ),
             (Mode::Fields, "Decoded fields", true),
             (Mode::Artwork, "Artwork", preview == Some(Mode::Artwork)),
@@ -255,6 +279,14 @@ impl Viewer {
                 pair.map(|input| input.title.as_str()),
                 crate::ui_appearance::WorkbenchColors::from_palette(palette),
             ),
+            Mode::Firmware => {
+                if let (Some(diff), Some(images)) = (
+                    &mut self.flash[self.other],
+                    firmware::pair(&self.sources, self.base, self.other),
+                ) {
+                    diff.show(ui, images, pair.map(|source| source.title.as_str()));
+                }
+            }
             Mode::Memory => {
                 if let Some(tags) = &mut self.tags {
                     let names =
@@ -283,7 +315,10 @@ impl Viewer {
             if self.sources.len() > 2 && self.task.is_none() {
                 self.select_pair(ui);
             }
-            if matches!(self.mode, Mode::Models | Mode::Artwork | Mode::Waveforms) {
+            if matches!(
+                self.mode,
+                Mode::Models | Mode::Artwork | Mode::Waveforms | Mode::Firmware
+            ) {
                 return;
             }
             let max = self.sources[self.base]
@@ -354,6 +389,9 @@ impl Viewer {
         self.models = cad::View::default();
         let pair = [self.base, self.other].map(|index| &self.sources[index]);
         self.tags = tag_memory::View::compare(pair.map(Input::memory));
+        if self.mode == Mode::Firmware && self.flash[self.other].is_none() {
+            self.mode = Mode::Fields;
+        }
         if self.mode == Mode::Memory && self.tags.is_none() {
             self.mode = Mode::Sources;
         }
@@ -665,7 +703,8 @@ fn engineering_format(path: &Path, cancel: &AtomicBool) -> Option<Format> {
 }
 
 pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> bool {
-    records::candidate(path, cancel)
+    super::binary_strip::raw(path)
+        || records::candidate(path, cancel)
         || fonts::candidate(path, cancel)
         || cad::model(path)
         || engineering_format(path, cancel).is_some()
@@ -686,23 +725,21 @@ impl Input {
             .as_ref()
             .map(|data| Facts::prepare(data, &path, cancel))
             .unwrap_or_default();
-        let mut eda = None;
-        if format.is_none() && super::eda::identified(&path, cancel) {
-            match read_document_with_source(&path, cancel) {
-                Ok((document, observed)) => {
-                    if observed != file {
-                        return Err("Comparison source changed".into());
-                    }
-                    eda = Some(document.format());
-                    facts.eda(&document);
-                    eda_fields::prepare(&mut facts, &document);
-                }
-                Err(error) => facts.add("EDA preview unavailable", error),
-            }
-        }
+        let eda = if format.is_none() {
+            Self::eda_document(&path, &file, &mut facts, cancel)?
+        } else {
+            None
+        };
         let font = fonts::load(&path, &mut handle, cancel, &mut facts);
         let (cad, saved_cad) = cad::load(&path, &handle, cancel, &mut facts);
-        let decoded_fields = saved_cad || records::load(&path, &mut handle, cancel, &mut facts);
+        let firmware = firmware::load(&path, &mut handle, cancel, &mut facts);
+        let decoded_fields = if format.is_none() && super::binary_strip::raw(&path) {
+            let doc = super::binary_strip::inspect_held(&mut handle, cancel)?;
+            records::add(&mut facts, doc.into_report());
+            true
+        } else {
+            firmware.is_some() || saved_cad || records::load(&path, &mut handle, cancel, &mut facts)
+        };
         if cancel.load(Ordering::Relaxed) {
             return Err("Comparison cancelled".into());
         }
@@ -730,9 +767,33 @@ impl Input {
             facts,
             font,
             cad,
+            firmware,
             decoded_fields,
             eda,
         })
+    }
+
+    fn eda_document(
+        path: &Path,
+        file: &FileSource,
+        facts: &mut Facts,
+        cancel: &AtomicBool,
+    ) -> Result<Option<EdaFormat>, String> {
+        let mut eda = None;
+        if super::eda::identified(path, cancel) {
+            match read_document_with_source(path, cancel) {
+                Ok((document, observed)) => {
+                    if &observed != file {
+                        return Err("Comparison source changed".into());
+                    }
+                    eda = Some(document.format());
+                    facts.eda(&document);
+                    eda_fields::prepare(facts, &document);
+                }
+                Err(error) => facts.add("EDA preview unavailable", error),
+            }
+        }
+        Ok(eda)
     }
 
     fn memory(&self) -> Option<&Memory> {

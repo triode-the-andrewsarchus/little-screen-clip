@@ -239,6 +239,34 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [GNU Radio](strip:flowgraph) | .grc | Flowgraph blocks and connections. |
 | [I/Q samples](strip:iq) | .sigmf-meta .sigmf-data | Paired SigMF recording and metadata. |
 
+## Firmware and hardware
+
+### Reading an address map
+
+Each block of color represents a run of bytes with a known address. The end labels are hexadecimal. A gap means the file supplies no data there. A double slash marks a large gap that Files shortened to keep separate memory banks visible. Open the file and enable **True scale** to restore the gap.
+
+- **Firmware** The six Coast station files below describe the same four ranges. Compare the shapes even though the file sizes differ. Check the record or block count on the right. A multi-target UF2 lists each family separately.
+- **Linker reports** When the linker supplies both, the upper band shows memory regions and the lower band shows the sections assigned to them. A region can be larger than the sections it holds.
+- **Hardware trees** The diagram connects parents to children. In a large tree, the top four levels appear as bands. Wider branches have more entries under them. The counts and first few names appear alongside.
+- **FPGA files** Configuration files show offsets within the file. A scan sequence uses command order. No preview sends commands to a board.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [Intel HEX](strip:hex) | .hex | Mapped data, gaps and record checksums. |
+| [Motorola S-record](strip:srec) | .srec | Address ranges reconstructed from data records. |
+| [Motorola S1](strip:s19) | .s19 | A sample with 16-bit addresses. |
+| [Motorola S2](strip:s28) | .s28 | The same data with 24-bit addresses. |
+| [Motorola S3](strip:s37) | .s37 | The same data with 32-bit addresses. |
+| [UF2](strip:uf2) | .uf2 | Flash blocks grouped by target family. |
+| [Linker memory map](strip:linker-map) | .map | Recognized GNU ld, LLVM lld, Keil or IAR reports. |
+| [Peripheral registers](strip:svd) | .svd | Device, peripheral, register and field counts. |
+| [Device tree source](strip:dts) | .dts | Hardware nodes and their properties. |
+| [Device tree include](strip:dtsi) | .dtsi | Local definitions and references in the fragment. |
+| [Flattened device tree](strip:dtb) | .dtb | The compiled hierarchy and property inventory. |
+| [FPGA bitstream](strip:bit) | .bit | Recognized Xilinx and Lattice headers and configuration data. |
+| [Altera SRAM object](strip:sof) | .sof | Declared records and their byte ranges. |
+| [Serial Vector Format](strip:svf) | .svf | Scan commands and control steps in order. |
+
 ## Diagrams
 
 ### Reading the drawing and its source
@@ -282,7 +310,8 @@ Folder and archive strips show items inside a container. Binary strips show posi
 - **Contents** The **Open** tile refers to the whole folder or archive. Each smaller card represents an entry. Hover to read its name and inspect a preview when available. In desktop Files, scroll sideways to reach more cards.
 - **Counts and limits** A plus sign after the item count means Files has seen at least that many entries. **More inside** signals an incomplete listing. An omitted count explains why fewer cards may appear than the total suggests.
 - **Binary thumbnail** An executable can supply its own icon. Otherwise the square shows a pattern made from the file’s SHA-256 hash. Hover over either to read the full fingerprint.
-- **Byte values** Read from the start of the file on the left to the end on the right. Darker marks mean lower byte values and brighter marks mean higher ones. Dense regions show averages. The example repeats the values 0 through 255.
+- **Byte values** Read from the start of the file on the left to the end on the right. Darker marks mean lower byte values and brighter marks mean higher ones. Dense regions show averages. The example includes text, zeroes, repeated ramps from 0 through 255 and a run of FF bytes.
+- **Byte distribution** Colors along the lower edge show the proportions of different byte classes. The white line rises as the byte values in a region become more evenly distributed. Hover for the local entropy and counts.
 - **Offsets and sections** Hover over the byte strip to find a position. The prefix `0x` means the byte offset is in hexadecimal. Colored spans identify named sections when Files recognizes the file structure.
 - **Sizes** Compare the listed, unpacked sizes of files and directories by area. Open a folder in the treemap to see its contents. The file tree also includes empty files.
 - **Disk layout** Follow byte offsets from left to right. Colored regions describe the image structure or guest mappings. A mapped sector can still be free inside the guest filesystem.
@@ -315,7 +344,7 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. Recognized ZIP documents can switch between their reader and **Archive contents**. |
 | [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
 | [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |
-| [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
+| [Binary and executable files](strip:binary) | .bin .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 
 ### Exploring Linux system entries

@@ -7,7 +7,12 @@ use std::{collections::BTreeMap, os::unix::fs::FileExt};
 
 fn matches_source(path: &Path, ext: &str, token: &AtomicBool, held: Option<&File>) -> bool {
     let playlist = matches!(ext, "m3u" | "m3u8");
-    if !playlist && !matches!(ext, "key" | "mpd" | "img") {
+    if !playlist
+        && !matches!(
+            ext,
+            "key" | "mpd" | "img" | "hex" | "map" | "bit" | "sof" | "svf" | "dts"
+        )
+    {
         return matches!(
             ext,
             "deb"
@@ -41,6 +46,14 @@ fn matches_source(path: &Path, ext: &str, token: &AtomicBool, held: Option<&File
                 | "qcow2"
                 | "chd"
                 | "torrent"
+                | "srec"
+                | "s19"
+                | "s28"
+                | "s37"
+                | "uf2"
+                | "dtsi"
+                | "dtb"
+                | "svd"
         );
     }
     let opened;
@@ -83,7 +96,7 @@ pub(super) fn load(path: &Path, file: &mut File, token: &AtomicBool, facts: &mut
     true
 }
 
-fn add(facts: &mut Facts, report: inspection::Report) {
+pub(super) fn add(facts: &mut Facts, report: inspection::Report) {
     facts.add("Document", report.title);
     facts.add("Summary", report.summary);
     if report.limited {

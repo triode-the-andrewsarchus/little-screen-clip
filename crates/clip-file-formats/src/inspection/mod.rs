@@ -4,10 +4,14 @@ mod appliance;
 pub mod arrays;
 pub mod artwork;
 mod bibliography;
+pub mod binary;
 pub mod blocks;
 mod chd;
 #[cfg(test)]
 mod collections_tests;
+pub mod engineering;
+pub mod firmware;
+pub mod hardware;
 pub mod levels;
 mod software;
 pub mod storage;
@@ -60,6 +64,8 @@ pub struct Report {
     pub reading_order: Vec<usize>,
     pub visual: Visual,
     pub storage: storage::Storage,
+    pub branches: Vec<hardware::Branch>,
+    pub register_bits: Vec<hardware::RegisterLayout>,
     pub limited: bool,
     pub offline: Option<std::sync::Arc<str>>,
     pub navigation: Option<paging::Navigation>,
@@ -88,6 +94,7 @@ pub enum Visual {
     Table(Vec<Vec<Option<String>>>),
     Family(Vec<Vec<usize>>),
     Bits(Vec<SignalLayout>),
+    Binary(Box<binary::Profile>),
     Sky {
         width: usize,
         height: usize,
@@ -244,6 +251,7 @@ impl Report {
                         .map(|a| a.capacity() * size_of::<usize>())
                         .sum::<usize>()
             }
+            Visual::Binary(profile) => profile.heap_bytes(),
             Visual::Bits(v) => {
                 v.capacity() * size_of::<SignalLayout>()
                     + v.iter().map(|a| a.bits.capacity() * 2).sum::<usize>()
@@ -265,6 +273,13 @@ impl Report {
                 .sum::<usize>()
             + self.lane_colors.len() * 32
             + self.storage.heap_bytes()
+            + self.branches.capacity() * size_of::<hardware::Branch>()
+            + self.register_bits.capacity() * size_of::<hardware::RegisterLayout>()
+            + self
+                .register_bits
+                .iter()
+                .map(|v| v.bits.capacity() * size_of::<u16>())
+                .sum::<usize>()
             + self.summary.capacity()
             + self.title.capacity()
             + self.rows.capacity() * size_of::<Row>()
@@ -345,6 +360,9 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         "ova" | "ovf" | "vbox" => appliance::read(file, ext, cancel),
         "vdi" | "vmdk" | "qcow2" => virtual_disk::read(file, ext, cancel),
         "chd" => chd::read(file, cancel),
+        "hex" | "srec" | "s19" | "s28" | "s37" | "uf2" => firmware::read(file, ext, cancel),
+        "dts" | "dtsi" | "dtb" | "svd" => hardware::read(file, ext, cancel),
+        "map" | "svf" | "bit" | "sof" => engineering::read(file, ext, cancel),
         "torrent" => torrent::read(file, cancel),
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
         "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"

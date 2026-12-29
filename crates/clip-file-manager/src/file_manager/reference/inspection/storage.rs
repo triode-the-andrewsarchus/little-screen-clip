@@ -25,17 +25,55 @@ pub(super) struct State {
 struct Window {
     zoom: f64,
     center: f64,
+    linear: bool,
+}
+
+fn domain(map: &Layout) -> (u64, f64) {
+    let origin = if map.unit == "address" {
+        map.ranges.iter().map(|r| r.start).min().unwrap_or(0)
+    } else {
+        0
+    };
+    (origin, (map.size - origin).max(1) as f64)
+}
+
+// FLASH and RAM can be hundreds of MiB apart. Break just the largest empty
+// interval at fit-all, keeping both banks at the same scale.
+fn bank_gap(map: &Layout, window: &Window) -> Option<(f64, f64)> {
+    if map.unit != "address" || window.linear || window.zoom > 1. {
+        return None;
+    }
+    let (origin, width) = domain(map);
+    let mut ranges: Vec<_> = map.ranges.iter().map(|r| (r.start, r.end)).collect();
+    ranges.sort_unstable();
+    let mut end = origin;
+    for (a, b) in ranges {
+        if a.saturating_sub(end) as f64 > width * 0.75 {
+            return Some(((end - origin) as f64, (a - origin) as f64));
+        }
+        end = end.max(b);
+    }
+    None
 }
 
 impl Window {
     fn visible(&self, map: &Layout) -> (f64, f64) {
-        let width = map.size as f64 / self.zoom.max(1.);
-        let start = (self.center * map.size as f64 - width / 2.).clamp(0., map.size as f64 - width);
+        let (_, span) = domain(map);
+        let width = (span / self.zoom.max(1.)).max(1.);
+        let start = (self.center * span - width / 2.).clamp(0., span - width);
         (start, start + width)
     }
     fn fit(&mut self, map: &Layout, region: &Region) {
-        self.zoom = (map.size as f64 / (region.end - region.start) as f64 * 0.9).clamp(1., 65536.);
-        self.center = (region.start as f64 + region.end as f64) / (2. * map.size as f64);
+        let (origin, span) = domain(map);
+        self.zoom = (span / (region.end - region.start) as f64 * 0.9).clamp(1., Self::limit(map));
+        self.center = ((region.start - origin) as f64 + (region.end - origin) as f64) / (2. * span);
+    }
+    fn limit(map: &Layout) -> f64 {
+        if map.unit == "address" {
+            domain(map).1.max(2.)
+        } else {
+            65536.
+        }
     }
     fn controls(&mut self, ui: &mut Ui, map: &Layout, selected: usize) {
         if self.zoom < 1. {
@@ -43,7 +81,7 @@ impl Window {
             self.zoom = 1.;
         }
         ui.add(
-            egui::Slider::new(&mut self.zoom, 1.0..=65536.0)
+            egui::Slider::new(&mut self.zoom, 1.0..=Self::limit(map))
                 .logarithmic(true)
                 .suffix("×")
                 .max_decimals(1)
@@ -52,6 +90,10 @@ impl Window {
         if ui.button("Fit all").clicked() {
             self.zoom = 1.;
             self.center = 0.5;
+        }
+        if map.unit == "address" && self.zoom <= 1. {
+            ui.checkbox(&mut self.linear, "True scale")
+                .on_hover_text("Keep the full gap between distant memory banks");
         }
         let target = map.ranges.iter().find(|r| r.row == selected);
         if ui
@@ -127,6 +169,8 @@ impl State {
                 let label = match (map.piece, map.unit.as_str()) {
                     (Some(_), _) => "Pieces",
                     (_, "frames") => "Tracks",
+                    (_, "address") => "Addresses",
+                    (_, "bytes") if doc.title.contains("FPGA") => "File layout",
                     _ => "Disk layout",
                 };
                 choice(ui, &mut self.mode, Mode::Layout, label);
@@ -339,18 +383,20 @@ impl Plot<'_> {
         }
     }
 
-    fn layout(&mut self, rect: Rect, map: &Layout, window: &Window) {
-        let (start, end) = window.visible(map);
+    fn axis(&self, rect: Rect, map: &Layout, start: f64, end: f64, origin: u64) -> Rect {
         let mut body = rect;
         let p = self.ui.painter_at(rect);
         if rect.height() > 46. && rect.width() > 110. {
             body.min.y += 19.;
             let format = |v: f64| match map.piece {
                 Some(size) => format!("Piece {}", v as u64 / size),
+                None if map.unit == "address" => {
+                    format!("0x{:08X}", origin.saturating_add(v as u64))
+                }
                 None if map.unit == "bytes" => format_size(v as u64),
                 None => format!("{} {}", v as u64, map.unit),
             };
-            let last = if map.piece.is_some() {
+            let last = if map.piece.is_some() || map.unit == "address" {
                 end.ceil() - 1.
             } else {
                 end
@@ -370,23 +416,48 @@ impl Plot<'_> {
                 self.c.text_secondary,
             );
         }
+        body
+    }
+
+    fn layout(&mut self, rect: Rect, map: &Layout, window: &Window) {
+        let (start, end) = window.visible(map);
+        let (origin, _) = domain(map);
+        let gap = bank_gap(map, window);
+        let body = self.axis(rect, map, start, end, origin);
+        let p = self.ui.painter_at(rect);
         p.rect_filled(body, 3, self.c.recessed);
-        let x = |v: f64| body.left() + body.width() * ((v - start) / (end - start)) as f32;
-        let (upper, lower) = if map.ranges.iter().any(|r| r.kind == "Partition")
-            && map.ranges.iter().any(|r| r.kind != "Partition")
-        {
+        let x = |v: f64| {
+            let t = if let Some((a, b)) = gap {
+                let span = a + (end - b);
+                if v <= a {
+                    0.92 * v / span
+                } else {
+                    0.08 + 0.92 * (a + (v - b)) / span
+                }
+            } else {
+                (v - start) / (end - start)
+            };
+            body.left() + body.width() * t as f32
+        };
+        if let Some((a, b)) = gap {
+            p.text(
+                pos2((x(a) + x(b)) / 2., body.center().y),
+                Align2::CENTER_CENTER,
+                "//",
+                FontId::monospace(12.),
+                self.c.text_secondary,
+            );
+        }
+        let top = |r: &Region| matches!(r.kind.as_str(), "Partition" | "Region");
+        let (upper, lower) = if map.ranges.iter().any(top) && map.ranges.iter().any(|r| !top(r)) {
             body.split_top_bottom_at_fraction(0.38)
         } else {
             (body, body)
         };
         for (i, region) in map.ranges.iter().enumerate() {
-            let mut tile = if region.kind == "Partition" {
-                upper
-            } else {
-                lower
-            };
-            tile.min.x = x(region.start as f64).max(body.left());
-            tile.max.x = x(region.end as f64).min(body.right());
+            let mut tile = if top(region) { upper } else { lower };
+            tile.min.x = x((region.start - origin) as f64).max(body.left());
+            tile.max.x = x((region.end - origin) as f64).min(body.right());
             if tile.width() <= 0. {
                 continue;
             }
@@ -461,6 +532,39 @@ mod tests {
             let (a, b) = window.visible(&map);
             assert!(a >= 0. && a <= start as f64 && b >= (start + 40) as f64 && b <= 1000.);
         }
+    }
+
+    #[test]
+    fn high_absolute_addresses_and_distant_ram_are_selectable() {
+        let mut window = Window::default();
+        let base = 0x0800_0000;
+        let ram = 0x2000_0000;
+        let map = Layout {
+            size: ram + 32,
+            unit: "address".into(),
+            piece: None,
+            ranges: vec![
+                Region {
+                    start: ram,
+                    end: ram + 32,
+                    row: 1,
+                    kind: "Section".into(),
+                },
+                Region {
+                    start: base,
+                    end: base + 1024,
+                    row: 0,
+                    kind: "Region".into(),
+                },
+            ],
+        };
+        assert_eq!(domain(&map).0, base);
+        assert_eq!(bank_gap(&map, &window), Some((1024., (ram - base) as f64)));
+        window.fit(&map, &map.ranges[0]);
+        let (start, end) = window.visible(&map);
+        assert!(start <= (ram - base) as f64 && end >= (ram + 32 - base) as f64);
+        assert!(end - start < 40.);
+        assert!(bank_gap(&map, &window).is_none());
     }
 
     #[test]

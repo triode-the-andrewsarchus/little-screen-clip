@@ -848,16 +848,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.trace` — classified as CAN when the content is a supported CAN logging format.
     - [x] `.candump`, identified `.log` — SocketCAN candump logs. The CAN viewer links the traffic timeline, ID filter and frame bytes, with CSV range copy.
   - [ ] Firmware, memory maps, and hardware descriptions
-    - [ ] `.hex` — Intel HEX firmware memory dump (record types, base address offsets, memory map, and Flash/ROM allocation)
-    - [ ] `.srec`, `.s19`, `.s28`, `.s37` — Motorola S-record firmware format (header, 16/24/32-bit address data records, termination, and Flash/ROM allocation)
-    - [x] `.uf2` — firmware strip with block count, first target and family fields, and payload visualization.
-      - [ ] Full block sequence validation and flash memory layout
-    - [ ] `.svd` — CMSIS-SVD (System View Description) XML; microcontroller peripheral registers, field bitmasks, and memory-mapped address spaces
-    - [ ] `.bit`, `.svf` — FPGA bitstream binaries (Xilinx, Altera, Lattice) and Serial Vector Format (JTAG testing and programming vectors)
-    - [ ] `.bin` — raw firmware binaries and extensionless ROM images (memory layout inspection, interrupt vector tables across ARM Cortex-M/RISC-V/AVR/x86, and string/entropy analysis)
-    - [ ] `.dts`, `.dtsi` — Device Tree Source / include (node hierarchy, properties, phandles, bus addresses, and peripheral bindings)
-    - [ ] `.dtb` — Compiled Device Tree blob (FDT header, memory reservation block, device node structure, and string table)
-    - [ ] `.map` — Toolchain linker memory map (GNU ld, LLVM lld, Keil, IAR); Flash/RAM memory sections, symbol addresses, segment sizes, and cross-reference tables (distinguish from JS/CSS source maps)
+    - [x] Shared read-only Files strips, inspectors, Canvas cards, decoded comparisons and interactive examples. No flashing, JTAG execution, preprocessing or hardware I/O.
+    - [x] `.hex` — Intel HEX data, segment and linear base records, entry points, termination and checksums. Require a record prefix to distinguish unrelated hex dumps.
+    - [x] `.srec`, `.s19`, `.s28`, `.s37` — Motorola S-record headers, data, counts, termination, 16/24/32-bit addresses and checksums.
+    - [x] `.uf2` — block magic, numbering, payload bounds, flags, target families, non-flash records, extension tags, covered MD5 regions and sparse flash layouts. Multi-family files have separate inventories. UF2 file containers are unsupported.
+    - [x] Compare single-target HEX, S-record and UF2 images by absolute address, preserving holes. Show conflicting bytes and one-sided ranges, entry addresses and UF2 families separately. The 32 MiB reader rejects incomplete images and ambiguous or unverifiable comparisons. Range counts include changes beyond the first 8,192 displayed runs.
+    - [x] `.svd` — CMSIS-SVD peripheral, cluster, register and field hierarchy, offsets, inherited defaults, access and reset declarations and clickable bit fields up to 256 bits. Unexpanded arrays and derived declarations are marked partial.
+    - [x] `.bit`, `.sof` — recognized Xilinx, Lattice and Altera FPGA headers, records and configuration ranges. Payloads stay opaque.
+    - [x] `.svf` — JTAG command timeline with scan widths and bounded vector previews. No execution or state simulation.
+    - [x] `.dts`, `.dtsi`, `.dtb` — device trees, property values, local handles and references, bus-relative ranges and compiled header and reservation metadata. Source includes, macros and overlay changes stay unexpanded.
+    - [x] `.map` — recognized GNU ld, LLVM lld ELF and COFF, Keil armlink and IAR ELF reports. Regions and sections have separate address bands. Symbol sizes and cross-references depend on available tables. JSON source maps stay on their usual path.
+    - [ ] Architecture-specific raw firmware and extensionless ROM load addresses, vector tables, string extraction and instruction interpretation. Generic `.bin` statistics are covered below.
     - [ ] `openocd.cfg` — OpenOCD JTAG / SWD target configuration (interface drivers, transport protocols [swd/jtag], target architecture, Flash memory banks, and GDB server ports)
     - [ ] `keymap.json`, `vial.json`, `.vil` — QMK / VIA / Vial keyboard layout definitions (switch matrix row/col wiring, layer definitions, keycode bindings, rotary encoder mappings, tap-dance macros, and binary/JSON backup state)
 - [ ] Networking and messages
@@ -1077,8 +1078,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.dmp`, `.mdmp` — Windows Minidump crash capture (minidump header, stream directory, system info, exception records, thread execution contexts, loaded modules, and stack memory dumps)
   - [ ] Generic binary and unrecognized file previews
     - [x] Byte brightness and SHA-256 identification for binary strips, including `.bin`, `.a` and `.wasm`. Canvas can show byte and section previews.
-    - [ ] Byte-class distribution visualizations (ASCII/printable, zero/null, whitespace, high-entropy/compressed/encrypted, control bytes)
-    - [ ] Byte entropy maps and sliding-window entropy profiles
+    - [x] Streaming six-class distributions and a 50%-overlap Shannon entropy trace in binary strips. Raw `.bin` gets a selectable profile, 256-bin histogram, SHA-256, decoded comparisons and Canvas support. Keep recognized scope, logic and multisample formats on specialized paths. Entropy alone cannot classify compression or encryption.
     - [ ] Additional BLAKE3 and MD5 identifiers
 - [x] System packages, disk images, and virtualization
   - [x] Shared strips, Files viewers, Canvas previews and decoded comparisons. Size treemaps count listed files once. Zoomable maps distinguish physical image sections, guest allocation and readable MBR/GPT partitions. Uninspected ranges stay unknown. No mounting, execution, external media access or tracker requests.

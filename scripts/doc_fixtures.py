@@ -12,6 +12,9 @@ from zipfile import ZipFile
 import zlib
 
 from doc_disk_samples import disk_examples
+from doc_engineering_samples import engineering_examples
+from doc_firmware_samples import firmware_examples, binary_example
+from doc_hardware_samples import hardware_examples
 from doc_storage_samples import storage_examples
 from doc_appliance_samples import appliance_examples
 from doc_virtual_disks import virtual_disk_examples
@@ -558,7 +561,10 @@ def samples(root):
     new_media_examples(sample, paths['audio'])
     inspection_examples(sample)
     sample('rack', 'filter.vcv').write_text(rack())
-    sample('binary', 'ramp.bin').write_bytes(bytes(range(256)) * 10)
+    firmware_examples(sample)
+    engineering_examples(sample)
+    hardware_examples(sample)
+    binary_example(sample)
     sample('system', 'null').write_bytes(b'')
     sample('power', 'sensor.jls').write_bytes(recording())
     sample('analysis', 'clock.clip-analysis').with_suffix('.vcd').write_text(TEXT['logic'][1])
@@ -652,6 +658,7 @@ def screen_inputs(root, paths, keys):
     # the synthetic observation named by the screen, never a host kernel path.
     viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
                'system-memory': paths['system'], 'system-sensors': paths['system']}
+    viewers['firmware-compare'] = paths['hex']
     viewers['embedded-base'] = paths['base'].with_name('Index.md')
     catalog = json.loads((ROOT / 'crates/clip-file-formats/src/license/catalog.json').read_text())
     template = next(entry['text'] for entry in catalog if entry['id'] == 'MIT')
