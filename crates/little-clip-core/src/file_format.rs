@@ -119,7 +119,8 @@ impl Format {
             }
             "vcv" | "vcvss" => Some(Self::VcvPatch),
             ext if crate::eda::supports_extension(ext) => Some(Self::Eda),
-            "csv" | "tsv" | "xlsx" | "xls" | "xlsb" | "ods" => Some(Self::Spreadsheet),
+            "csv" | "tsv" | "xlsx" | "xls" | "xlsb" | "xlsm" | "xltx" | "xltm" | "xlam" | "ods"
+            | "ots" => Some(Self::Spreadsheet),
             _ => crate::subtitles::is_subtitle_path(path).then_some(Self::Subtitle),
         }
     }
@@ -474,7 +475,12 @@ mod tests {
             ("budget.XLS", Format::Spreadsheet),
             ("budget.XLSX", Format::Spreadsheet),
             ("budget.XLSB", Format::Spreadsheet),
+            ("budget.XLSM", Format::Spreadsheet),
+            ("budget.XLTX", Format::Spreadsheet),
+            ("budget.XLTM", Format::Spreadsheet),
+            ("budget.XLAM", Format::Spreadsheet),
             ("budget.ODS", Format::Spreadsheet),
+            ("budget.OTS", Format::Spreadsheet),
         ] {
             assert_eq!(Format::for_path(Path::new(name)), Some(format));
         }

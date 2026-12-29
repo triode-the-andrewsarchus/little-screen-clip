@@ -2988,6 +2988,24 @@ internal events logged
     }
 
     #[test]
+    fn office_template_and_sheet_route_to_their_own_viewers() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/office");
+        let config = AppConfig::default();
+        let token = std::sync::atomic::AtomicBool::new(false);
+        let template = fixtures.join("preview.dotx");
+        assert!(matches!(
+            load(&template, &config, &token),
+            Ok(Loaded::OfficePdf { original_path, .. }) if original_path == template
+        ));
+        let sheet = fixtures.join("forecast.ots");
+        assert!(matches!(
+            load(&sheet, &config, &token),
+            Ok(Loaded::Sheet(data)) if data.sheets[0].cell(0, 0) == "Native office preview sample"
+        ));
+    }
+
+    #[test]
     fn office_document_loads_in_file_manager_viewers() {
         let dir = tempfile::tempdir().unwrap();
         let rtf_path = dir.path().join("document.rtf");

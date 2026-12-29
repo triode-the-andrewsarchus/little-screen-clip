@@ -8,24 +8,19 @@ use crate::staging::ArtifactStore;
 use std::path::Path;
 #[cfg(any(test, feature = "office-preview"))]
 use std::path::PathBuf;
+use std::time::Duration;
+
+mod formats;
 
 /// Returns `true` if the path has a supported office document extension.
 pub fn is_office_document(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "docx" | "doc" | "odt" | "rtf" | "pptx" | "ppt" | "odp"
-    )
+    formats::identify(path).is_some()
 }
 
-/// Returns `true` if the path is a Word document (`.docx` or `.doc`).
+/// Returns `true` if the path is a supported Microsoft Word document or template.
 pub fn is_word_document(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(ext.to_ascii_lowercase().as_str(), "docx" | "doc")
+    formats::identify(path)
+        .is_some_and(|format| matches!(format.extension, "doc" | "docx" | "docm" | "dotx" | "dotm"))
 }
 
 /// Returns `true` if the path is a modern Word document (`.docx`).
@@ -56,45 +51,24 @@ pub fn is_rtf(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("rtf"))
 }
 
-/// Returns `true` if the path is a presentation document (`.pptx`, `.ppt`, `.odp`).
+/// Returns `true` if the path is a supported presentation, slideshow, or template.
 pub fn is_presentation(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(ext.to_ascii_lowercase().as_str(), "pptx" | "ppt" | "odp")
+    formats::identify(path).is_some_and(|format| {
+        matches!(
+            format.extension,
+            "ppt" | "pptx" | "pptm" | "potx" | "potm" | "pps" | "ppsx" | "ppsm" | "odp" | "otp"
+        )
+    })
 }
 
 /// Returns the standard MIME type for a given office document path.
 pub fn guess_office_mime(path: &Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "doc" => "application/msword",
-        "odt" => "application/vnd.oasis.opendocument.text",
-        "rtf" => "application/rtf",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "ppt" => "application/vnd.ms-powerpoint",
-        "odp" => "application/vnd.oasis.opendocument.presentation",
-        _ => "application/octet-stream",
-    }
+    formats::identify(path).map_or("application/octet-stream", |format| format.mime)
 }
 
 /// Returns `true` if the MIME type corresponds to an office document.
 pub fn is_office_mime(mime: &str) -> bool {
-    matches!(
-        mime.to_ascii_lowercase().as_str(),
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            | "application/msword"
-            | "application/vnd.oasis.opendocument.text"
-            | "application/rtf"
-            | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            | "application/vnd.ms-powerpoint"
-            | "application/vnd.oasis.opendocument.presentation"
-    )
+    formats::has_mime(mime)
 }
 
 mod cache;
@@ -104,19 +78,18 @@ pub use cache::{RenderedPdf, ensure_rendered_pdf};
 ///
 /// Uses headless LibreOffice if available on the system for maximum fidelity.
 /// If LibreOffice is unavailable or fails, falls back to native pure-Rust
-/// rendering via `rdocx` for `.docx`, `.odt`, and `.rtf`.
+/// rendering via `rdocx` for modern Word packages, `.odt`, and `.rtf`.
+///
+/// # Errors
+///
+/// Returns an error if the input is unreadable, its package type is invalid, or
+/// conversion fails.
 pub fn render_to_pdf(input: &Path, output_pdf: &Path) -> Result<(), String> {
-    // 1. Try headless LibreOffice if installed (handles doc, docx, odt, rtf, ppt, pptx)
-    if let Ok(()) = render_with_libreoffice(input, output_pdf)
-        && std::fs::metadata(output_pdf)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false)
-    {
-        return Ok(());
+    match render_with_libreoffice(input, output_pdf) {
+        Ok(()) => Ok(()),
+        Err(error) => render_with_rdocx(input, output_pdf)
+            .map_err(|native_error| format!("{error}. {native_error}")),
     }
-
-    // 2. Fallback to native pure-Rust rdocx layout engine
-    render_with_rdocx(input, output_pdf)
 }
 
 /// Attempts conversion using a system-installed LibreOffice / soffice binary.
@@ -135,15 +108,26 @@ fn render_with_libreoffice(input: &Path, output_pdf: &Path) -> Result<(), String
         return Err("Neither libreoffice nor soffice found on system".to_string());
     };
 
-    let user_install = format!("-env:UserInstallation=file://{}/user", out_dir.display());
-    let request = workspace
+    let format = formats::identify(input).ok_or("Unsupported office document format")?;
+    let source = crate::kernel_interface::open_content(input, true)
+        .map_err(|error| format!("Cannot open office input: {error}"))?;
+    format.check_file(&source)?;
+    let profile_uri = preview_profile(out_dir)?;
+    let mut request = workspace
         .guard_command(CommandRequest::new(binary))
         .map_err(|error| error.to_string())?
-        .arg(user_install)
+        .arg(format!("-env:UserInstallation={profile_uri}"))
         .arg("--headless")
+        .timeout(Duration::from_secs(30))
+        .resource_limit(rustix::process::Resource::Fsize, 128 * 1024 * 1024)
+        .max_output_bytes(64 * 1024);
+    if matches!(format.package, formats::Package::LegacySlideshow) {
+        request = request.arg("--infilter=MS PowerPoint 97");
+    }
+    let request = request
         .arg("--convert-to")
         .arg("pdf")
-        .arg_content_file(input)
+        .arg_owned_content_file(source)
         .map_err(|error| format!("Cannot open office input: {error}"))?
         .arg("--outdir")
         .arg(out_dir);
@@ -160,22 +144,42 @@ fn render_with_libreoffice(input: &Path, output_pdf: &Path) -> Result<(), String
         ));
     }
 
-    // Descriptor input names are opaque. This private workspace contains one
-    // conversion, so discover its PDF rather than relying on the source basename.
-    if let Ok(entries) = std::fs::read_dir(out_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-                if let Some(parent) = output_pdf.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                std::fs::copy(&p, output_pdf).map_err(|e| e.to_string())?;
-                return Ok(());
+    copy_converted_pdf(out_dir, output_pdf)
+}
+
+fn preview_profile(out_dir: &Path) -> Result<url::Url, String> {
+    let profile = out_dir.join("profile");
+    let settings = profile.join("user");
+    std::fs::create_dir_all(&settings).map_err(|error| error.to_string())?;
+    std::fs::write(
+        settings.join("registrymodifications.xcu"),
+        include_str!("document/preview_profile.xcu"),
+    )
+    .map_err(|error| error.to_string())?;
+    url::Url::from_directory_path(profile).map_err(|_| "Invalid office profile path".into())
+}
+
+// The inherited descriptor has an opaque name. Each workspace holds one
+// conversion and must contain a nonempty, regular PDF.
+fn copy_converted_pdf(out_dir: &Path, output_pdf: &Path) -> Result<(), String> {
+    let entries = std::fs::read_dir(out_dir).map_err(|e| e.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            && entry.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+        {
+            if let Some(parent) = output_pdf.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
+            return std::fs::copy(path, output_pdf)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
         }
     }
-
-    Err("LibreOffice finished but no PDF output was found".to_string())
+    Err("LibreOffice finished but no PDF output was found".into())
 }
 
 /// Fallback native pure-Rust PDF layout rendering via `rdocx`.
@@ -191,13 +195,27 @@ fn render_with_rdocx(input: &Path, output_pdf: &Path) -> Result<(), String> {
     }
 
     match ext.as_str() {
-        "docx" => {
-            let doc = rdocx::Document::open(input).map_err(|e| format!("rdocx open error: {e}"))?;
+        "docx" | "docm" | "dotx" | "dotm" => {
+            let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
+            let format = formats::identify(input).ok_or("Unsupported Word document format")?;
+            if matches!(format.package, formats::Package::Opc(_)) {
+                format.check_archive(crate::zip_content::archive(&bytes)?)?;
+            }
+            let doc = rdocx::Document::from_bytes_with_limits(
+                &bytes,
+                rdocx::PackageReadLimits {
+                    max_entries: 8192,
+                    max_part_uncompressed_bytes: 64 * 1024 * 1024,
+                    max_total_uncompressed_bytes: 128 * 1024 * 1024,
+                },
+            )
+            .map_err(|e| format!("rdocx open error: {e}"))?;
             doc.save_pdf(output_pdf)
                 .map_err(|e| format!("rdocx PDF rendering error: {e}"))
         }
         "odt" => {
-            let read_result = rdocx::Document::open_odt(input)
+            let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
+            let read_result = rdocx::Document::from_odt_bytes(&bytes)
                 .map_err(|e| format!("rdocx ODT read error: {e}"))?;
             read_result
                 .document
@@ -205,7 +223,8 @@ fn render_with_rdocx(input: &Path, output_pdf: &Path) -> Result<(), String> {
                 .map_err(|e| format!("rdocx ODT PDF rendering error: {e}"))
         }
         "rtf" => {
-            let read_result = rdocx::Document::open_rtf(input)
+            let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
+            let read_result = rdocx::Document::from_rtf_bytes(&bytes)
                 .map_err(|e| format!("rdocx RTF read error: {e}"))?;
             read_result
                 .document
@@ -219,10 +238,27 @@ fn render_with_rdocx(input: &Path, output_pdf: &Path) -> Result<(), String> {
 }
 
 /// Converts an office document into clean Markdown using `anydoc`.
+///
+/// # Errors
+///
+/// Returns an error if the input exceeds the read limit, its package type is
+/// invalid, or no Markdown converter can read it.
 #[cfg(any(test, feature = "office-preview"))]
 pub fn render_to_markdown(input: &Path) -> Result<String, String> {
     let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
-    let format = anydoc::Format::from_bytes(&bytes).or_else(|| anydoc::Format::from_path(input));
+    let format = anydoc::Format::from_bytes(&bytes);
+    if let Some(document) = formats::identify(input) {
+        match document.package {
+            formats::Package::Opc(_) | formats::Package::OpenDocument => {
+                document.check_archive(crate::zip_content::archive(&bytes)?)?;
+            }
+            formats::Package::LegacySlideshow if format != Some(anydoc::Format::Ppt) => {
+                return Err("Expected a binary PowerPoint slideshow".into());
+            }
+            formats::Package::Existing | formats::Package::LegacySlideshow => (),
+        }
+    }
+    let format = format.or_else(|| anydoc::Format::from_path(input));
     anydoc::to_markdown_bytes(&bytes, format).map_err(|e| format!("anydoc markdown error: {e}"))
 }
 
@@ -321,8 +357,20 @@ mod tests {
         assert!(is_office_document(Path::new("slides.pptx")));
         assert!(is_office_document(Path::new("slides.ppt")));
         assert!(is_office_document(Path::new("presentation.odp")));
+        for extension in [
+            "DOCM", "DOTX", "DOTM", "OTT", "ODG", "OTG", "PPTM", "POTX", "POTM", "PPS", "PPSX",
+            "PPSM", "OTP",
+        ] {
+            let name = format!("sample.{extension}");
+            let path = Path::new(&name);
+            assert!(is_office_document(path));
+            assert!(is_office_mime(
+                &guess_office_mime(path).to_ascii_lowercase()
+            ));
+        }
         assert!(!is_office_document(Path::new("plain.txt")));
         assert!(!is_office_document(Path::new("image.png")));
+        assert!(!is_office_document(Path::new("diagram.dot")));
 
         assert!(is_word_document(Path::new("doc.docx")));
         assert!(is_word_document(Path::new("doc.doc")));
@@ -339,6 +387,40 @@ mod tests {
 
         assert!(is_rtf(Path::new("file.RTF")));
         assert!(!is_rtf(Path::new("file.odt")));
+    }
+
+    #[test]
+    fn word_package_variants_render_without_rewriting_the_source() {
+        use rdocx::WordPackageClass;
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("preview.pdf");
+        let mut document = rdocx::Document::new();
+        document.add_paragraph("A letter for a customer");
+        for (extension, package) in [
+            ("docm", WordPackageClass::MacroEnabledDocument),
+            ("dotx", WordPackageClass::Template),
+            ("dotm", WordPackageClass::MacroEnabledTemplate),
+        ] {
+            let bytes = document.to_bytes_as(package).unwrap();
+            let path = root.path().join(format!("letter.{extension}"));
+            std::fs::write(&path, &bytes).unwrap();
+            render_with_rdocx(&path, &output).unwrap();
+            assert!(std::fs::read(&output).unwrap().starts_with(b"%PDF-"));
+            assert!(
+                render_to_markdown(&path)
+                    .unwrap()
+                    .contains("A letter for a customer")
+            );
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        let wrong = root.path().join("incorrect.dotm");
+        std::fs::write(
+            &wrong,
+            document.to_bytes_as(WordPackageClass::Template).unwrap(),
+        )
+        .unwrap();
+        assert!(render_to_pdf(&wrong, &output).is_err());
+        assert!(render_to_markdown(&wrong).is_err());
     }
 
     #[test]
@@ -435,11 +517,14 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --convert-to) shift ;;
         --outdir) shift; outdir="$1" ;;
-        --headless|-env:*) ;;
+        --headless) ;;
+        -env:UserInstallation=file://*) profile="${1#-env:UserInstallation=file://}" ;;
         *) input="$1" ;;
     esac
     shift
 done
+/bin/grep -q 'DisableMacrosExecution.*<value>true</value>' "$profile/user/registrymodifications.xcu" || exit 2
+/bin/grep -q 'DisableActiveContent.*<value>true</value>' "$profile/user/registrymodifications.xcu" || exit 3
 /bin/mv "$LITTLE_CLIP_OFFICE_PIN_TEST/source.rtf" "$LITTLE_CLIP_OFFICE_PIN_TEST/moved.rtf"
 printf 'replacement input' > "$LITTLE_CLIP_OFFICE_PIN_TEST/source.rtf"
 /bin/cat "$input" > "$LITTLE_CLIP_OFFICE_PIN_TEST/observed"

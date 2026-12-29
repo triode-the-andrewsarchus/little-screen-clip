@@ -2,7 +2,7 @@
 //!
 //! Provides parsing for delimiter-separated text (CSV, TSV, semicolon-delimited), heuristic
 //! tabular clipboard detection that guards against prose punctuation false-positives, and workbook
-//! loading for Excel / OpenDocument formats (`.xlsx`, `.xls`, `.xlsb`, `.ods`) using `calamine`.
+//! loading for Excel and OpenDocument workbooks, templates, and add-ins using `calamine`.
 
 use calamine::{
     Cell, CellType, Data, DataRef, DataType, Dimensions, Range as WorksheetRange, Reader,
@@ -347,7 +347,7 @@ fn load(
             preview,
             cancelled,
         )?],
-        "xlsx" | "xls" | "xlsb" | "ods" => load_workbook(path, preview, cancelled)?,
+        _ if is_spreadsheet_file(path) => load_workbook(path, preview, cancelled)?,
         _ => return Err(format!("Unsupported spreadsheet format: .{extension}")),
     };
     Ok(SpreadsheetData { title, sheets })
@@ -613,6 +613,77 @@ pub fn is_spreadsheet_file(path: &Path) -> bool {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn excel_variants_preview_cached_cell_values_without_using_vba() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, kind) in [
+            (
+                "xlsm",
+                "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+            ),
+            (
+                "xltx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml",
+            ),
+            (
+                "xltm",
+                "application/vnd.ms-excel.template.macroEnabled.main+xml",
+            ),
+            (
+                "xlam",
+                "application/vnd.ms-excel.addin.macroEnabled.main+xml",
+            ),
+        ] {
+            let path = dir.path().join(format!("forecast.{extension}"));
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let content_types = format!(
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="{kind}"/></Types>"#
+            );
+            for (name, xml) in [
+                ("[Content_Types].xml", content_types.as_str()),
+                (
+                    "_rels/.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Forecast" sheetId="1" r:id="r1"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1+1</f><v>12</v></c></row></sheetData></worksheet>"#,
+                ),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(xml.as_bytes()).unwrap();
+            }
+            if extension != "xltx" {
+                zip.start_file(
+                    "xl/vbaProject.bin",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"inert unrelated macro project bytes")
+                    .unwrap();
+            }
+            zip.finish().unwrap();
+            let original = std::fs::read(&path).unwrap();
+            assert!(is_spreadsheet_file(&path));
+            let full = load_spreadsheet(&path).unwrap();
+            let preview = load_spreadsheet_preview(&path, 1, 1, &AtomicBool::new(false)).unwrap();
+            for data in [full, preview] {
+                assert_eq!(data.sheets[0].name, "Forecast");
+                assert_eq!(data.sheets[0].cell(0, 0), "12");
+            }
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
+    }
 
     #[test]
     fn workbook_corner_keeps_offset_merge_and_full_dimensions() {

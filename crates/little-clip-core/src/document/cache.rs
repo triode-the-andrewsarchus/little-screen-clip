@@ -69,6 +69,9 @@ impl Drop for RenderedPdf {
 pub fn ensure_rendered_pdf(input: &Path) -> Result<RenderedPdf, String> {
     let source = FileSource::capture(input)?;
     let mut hasher = Sha256::new();
+    hasher.update(b"office-preview-v2");
+    hasher.update(super::formats::identify(input).map_or("", |format| format.extension));
+    hasher.update([0]);
     hasher.update(source.path().as_os_str().as_bytes());
     hasher.update(source.revision_key());
     let name = format!("{:x}.pdf", hasher.finalize());
