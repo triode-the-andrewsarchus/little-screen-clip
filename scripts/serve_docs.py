@@ -90,6 +90,13 @@ def screen_command(target, key, path):
         command.extend(['--ro-bind', folder, '/Examples'])
         command.extend(['--setenv', 'PATH', '/bin'])
         isolated_readers(command, target, name)
+        if name == 'viewer-raw' and (exiftool := shutil.which('exiftool')):
+            command.extend(['--ro-bind', exiftool, '/bin/exiftool',
+                            '--ro-bind', '/usr/bin/perl', '/bin/perl',
+                            '--ro-bind', '/usr/bin/perl', '/usr/bin/perl',
+                            '--ro-bind', '/usr/bin/env', '/usr/bin/env',
+                            '--ro-bind-try', '/usr/share/perl', '/usr/share/perl',
+                            '--ro-bind-try', '/usr/share/perl5', '/usr/share/perl5'])
         if name == 'viewer-video':
             worker = '/bin/clip-media-worker'
             command.extend(['--ro-bind', target / 'debug/clip-media-worker', worker,

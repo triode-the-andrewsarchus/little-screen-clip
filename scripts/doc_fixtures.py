@@ -437,6 +437,11 @@ def samples(root):
 
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
+    paths['raw'].with_suffix('.xmp').write_text(
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        'xmp:Rating="4" xmp:Label="Harbor"/>'
+        '</rdf:RDF></x:xmpmeta>')
     shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
     shutil.copyfile(FORMATS / 'harbor.vtf', paths['valvematerials'].with_suffix('.vtf'))
     model_examples(paths, sample)

@@ -76,7 +76,7 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Clip Studio Paint](strip:illustration) | .clip | Zoom into the saved canvas preview. Select a layer to inspect its visibility and opacity. |
 | [Sketch layouts](strip:sketch) | .sketch | Choose a page or artboard and switch between the saved image and layer bounds. Select a swatch to read its color. |
 | [InDesign layouts](strip:indesign) | .idml | Choose a spread and select a text frame to read its story. Search for fonts, colors and linked artwork. The outlines show frame bounds. |
-| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari | Embedded preview when present. SPICE waveforms also use .raw. |
+| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari .bay .cap .drf .k25 .gpr .rwl | Embedded photograph or camera details. Open for sensor development and metadata. Coverage depends on the camera. Phase One .cap needs a camera header. SPICE waveforms also use .raw. |
 | [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Open a library to try up to 256 presets with different colors or overlapping strokes. Gerber artwork can also use .gbr. |
 | [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. Open the animation to loop an available tag. |
 | [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |

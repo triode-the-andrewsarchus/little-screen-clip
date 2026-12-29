@@ -75,6 +75,7 @@ class UserGuideTests(unittest.TestCase):
         fixtures = samples(root)
         paths = screen_inputs(root, fixtures, keys)
         self.assertEqual(set(paths), keys)
+        self.assertIn('xmp:Rating="4"', paths['screen-viewer-raw'].with_suffix('.xmp').read_text())
         for name, readers in ARTWORK_READERS.items():
             key = 'screen-viewer-' + name
             command = screen_command(self.output, key, paths[key])

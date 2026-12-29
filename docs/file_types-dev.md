@@ -10,10 +10,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 
 - [ ] Images
   - [ ] Camera RAW
-    - [ ] EXIF, IPTC, and XMP metadata extraction
+    - [x] Selected embedded EXIF, IPTC and XMP fields via ExifTool, plus native sensor metadata.
     - [x] Embedded JPEG preview extraction
-    - [x] Explicit sensor development in Picture Studio for supported FlashRAW inputs. Folder and Canvas previews use embedded images where available.
-    - [ ] Sidecar `.xmp` metadata association
+    - [x] Explicit sensor development in Picture Studio and focused Canvas cards via FlashRAW with isolated LibRaw fallback. Oversized sensors can open at half size. Passive previews use embedded pictures or camera details.
+    - [x] Read-only .xmp or .XMP metadata associated by stem or full filename. Embedded and sidecar records are displayed separately. No adjustment processing.
     - [x] `.arw` — Sony
     - [x] `.cr2`, `.cr3` — Canon
     - [x] `.dng` — Adobe Digital Negative
@@ -26,17 +26,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.srw` — Samsung
     - [x] `.3fr`, `.fff` — Hasselblad
     - [x] `.ari` — ARRI
-    - [ ] `.bay` — Casio
+    - [x] `.bay` — Casio. LibRaw recognizes certain headerless sensor sizes. Verified with a synthetic QV-2000UX buffer only.
     - [x] `.iiq` — Phase One
-    - [ ] `.cap` — Phase One camera RAW. Packet captures also use this extension.
+    - [ ] `.cap` — Phase One camera RAW. Both PRONOM raw headers route to the camera reader. Packet captures retain their own reader. Real camera development unverified.
     - [x] `.dcs`, `.dcr`, `.kdc` — Kodak
-    - [ ] `.drf`, `.k25` — Kodak
+    - [ ] `.drf`, `.k25` — Kodak candidates routed to RAW readers. No verified original available to confirm camera compatibility.
     - [x] `.erf` — Epson
-    - [ ] `.gpr` — GoPro
+    - [x] `.gpr` — GoPro. VC-5 conversion via gpr_tools and LibRaw. Six camera samples tested, all without embedded images.
     - [x] `.mef` — Mamiya
     - [x] `.mrw` — Minolta
     - [x] `.nrw` — Nikon
-    - [ ] `.rwl` — Leica
+    - [x] `.rwl` — Leica. Embedded images and sensor development verified on D-LUX 6 and 7.
     - [x] `.x3f` — Sigma
     - [x] `.crw`, `.sr2`, `.mos`, `.mdc` — additional RAW preview candidates. Camera and embedded preview support varies.
   - [ ] Raster and vector images

@@ -52,6 +52,16 @@ automatically. Without a USB display it runs in virtual mode.
 
 ## Optional file readers
 
+Camera RAW previews use embedded images. Install ExifTool for EXIF, IPTC
+and XMP, and LibRaw tools with bubblewrap for additional cameras and
+thumbnail formats. On Arch install `perl-image-exiftool libraw bubblewrap`.
+On Ubuntu install `libimage-exiftool-perl libraw-bin bubblewrap`.
+
+For GoPro VC-5 files, run `./scripts/prepare_gpr.sh` once to build the
+pinned GoPro decoder under `target/gpr-tools` using curl, CMake and a C++
+compiler. Alternatively set `LITTLE_CLIP_GPR_TOOLS` to a trusted absolute
+path to `gpr_tools`. Development uses `dcraw_emu` inside bubblewrap.
+
 Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
 install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.

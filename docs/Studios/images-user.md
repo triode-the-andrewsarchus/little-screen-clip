@@ -24,7 +24,11 @@ The large image is the saved composite. Choose **Top patch**, then **Hidden tint
 
 ## Camera RAW
 
-Open **Metadata** and find the synthetic camera name. The browser uses the photograph embedded in this file. Its dimensions and color can differ from a full development of the sensor data. Compare the orientation here with the [RAW strip](strip:raw).
+Compare the [RAW strip](strip:raw) with Picture Studio. The strip and Canvas use the camera’s embedded picture. With no usable embedded picture they show file and camera details. Open the file or double-click its Canvas card to develop the sensor data. Color, framing and dimensions can differ from the camera preview.
+
+Open **Metadata** and find the synthetic camera name. With ExifTool installed, look for the four-star rating in the separate **XMP sidecar** group. Files checks both `photo.xmp` and `photo.dng.xmp`, including uppercase `.XMP`. Sidecar information stays separate from embedded EXIF, IPTC and XMP. Adjustment settings in a sidecar don’t change the developed pixels.
+
+Save edits to a new image to keep the sensor file intact. Very large sensors can open at half size. Check **RAW development** in Metadata for that notice.
 
 ![Camera RAW in Files](screen:viewer-raw)
 
