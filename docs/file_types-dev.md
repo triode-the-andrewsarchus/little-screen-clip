@@ -1,13 +1,18 @@
-# Supported Types — Viewable
+# File support and remaining targets
 
-`[x]` means the app can currently open the format for viewing or playback. Some current formats rely on external tools such as FFmpeg, ExifTool, ImageMagick, or librsvg. Unchecked entries are candidates for future viewers. Extensions that are ambiguous are described by their intended format so they are not confused with unrelated uses.
+[Files preview strips](File%20Manager/file-strips-user.md) lists interactive examples. [Canvas attachments](Studios/documents-user.md#json-canvas) describes what opens on a board. This inventory also tracks work that remains.
+
+- `[x]` marks the specific behavior described. A strip or saved composite can be available without a dedicated editor. Edits to a flattened image do not rewrite its source layers.
+- `[ ]` marks an outstanding feature or an incomplete family. Generic text and byte views do not count as a format-specific reader. Ambiguous suffixes may need a matching header.
+- Files uses local helpers for some formats. Canvas resolves attachments within the board or vault, loads previews on demand and keeps focused readers read-only. External sites require an explicit load action.
 
 Select two to eight ordinary files and choose **File → Compare selected files**. Waveforms share an elapsed time axis and a scale for channels in the same unit. **Decoded fields** compares available properties, while **Compare bytes** opens an aligned diff at the chosen offset. The comparison views label properties based on an initial preview when the entire capture has yet to be scanned.
 
 - [ ] Images
   - [ ] Camera RAW
     - [ ] EXIF, IPTC, and XMP metadata extraction
-    - [ ] Embedded JPEG preview extraction
+    - [x] Embedded JPEG preview extraction
+    - [x] Explicit sensor development in Picture Studio for supported FlashRAW inputs. Folder and Canvas previews use embedded images where available.
     - [ ] Sidecar `.xmp` metadata association
     - [x] `.arw` — Sony
     - [x] `.cr2`, `.cr3` — Canon
@@ -19,18 +24,21 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.raw`, `.srf` — generic / Sony RAW
     - [x] `.rw2` — Panasonic
     - [x] `.srw` — Samsung
-    - [ ] `.3fr`, `.fff` — Hasselblad
-    - [ ] `.ari` — ARRI
+    - [x] `.3fr`, `.fff` — Hasselblad
+    - [x] `.ari` — ARRI
     - [ ] `.bay` — Casio
-    - [ ] `.cap`, `.iiq` — Phase One
-    - [ ] `.dcs`, `.dcr`, `.drf`, `.k25`, `.kdc` — Kodak
-    - [ ] `.erf` — Epson
+    - [x] `.iiq` — Phase One
+    - [ ] `.cap` — Phase One camera RAW. Packet captures also use this extension.
+    - [x] `.dcs`, `.dcr`, `.kdc` — Kodak
+    - [ ] `.drf`, `.k25` — Kodak
+    - [x] `.erf` — Epson
     - [ ] `.gpr` — GoPro
-    - [ ] `.mef` — Mamiya
-    - [ ] `.mrw` — Minolta
-    - [ ] `.nrw` — Nikon
+    - [x] `.mef` — Mamiya
+    - [x] `.mrw` — Minolta
+    - [x] `.nrw` — Nikon
     - [ ] `.rwl` — Leica
-    - [ ] `.x3f` — Sigma
+    - [x] `.x3f` — Sigma
+    - [x] `.crw`, `.sr2`, `.mos`, `.mdc` — additional RAW preview candidates. Camera and embedded preview support varies.
   - [ ] Raster and vector images
     - [x] `.avif`
       - [ ] ISOBMFF metadata items (`meta` box, EXIF, XMP) and HDR color profiles
@@ -52,8 +60,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] AI generation metadata (prompts, seeds, parameters in EXIF UserComment, IPTC, or XMP packets)
     - [x] `.png`, `.apng`
       - [ ] Textual metadata chunks (`tEXt`, `zTXt`, `iTXt`, including AI generation prompts, seeds, and generation parameters)
-      - [ ] AI character cards (`chara` and `ccv3` JSON metadata chunks; extract character definitions, personality, and worldbook metadata)
-      - [ ] ComfyUI-generated images (workflow JSON and prompt graph extraction; node layout and connection visualization)
+      - [x] AI character cards — PNG `chara` and `ccv3` payloads, portrait strip, character details and lore entries.
+      - [x] ComfyUI — embedded workflow or prompt graph, saved connections and a zoomable viewer. Switch back to the original picture in Files.
       - [ ] Embedded ICC color profile (`iCCP`) and EXIF chunk (`eXIf`)
       - [ ] Animation control metadata chunks (`acTL`, `fcTL`)
     - [x] `.pnm`, `.pbm`, `.pgm`, `.ppm`
@@ -67,6 +75,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] GeoTIFF cartographic projection tags
       - [ ] Multi-page image directories (IFDs)
     - [x] `.webp` — still and animated
+      - [x] Embedded AI character cards — portrait and character details when recognized.
       - [ ] EXIF, XMP, and ICC profile chunks
       - [ ] AI generation metadata (prompts, seeds, and parameters in EXIF or XMP chunks)
       - [ ] Animation frame timing and canvas size metadata
@@ -82,7 +91,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.cdr` — CorelDRAW
     - [ ] `.eps` — Encapsulated PostScript
     - [ ] `.emf`, `.wmf` — Enhanced / Windows Metafile
-    - [ ] `.brush`, `.brushset` — Procreate brush and brush set
+    - [x] `.brush`, `.brushset` — Procreate brush and brush set previews
+    - [x] `.abr`, `.kpp`, `.bundle`, `.sut`, `.gbr`, `.gih`, `.vbr`, `.myb`, `.mpyb`, `.afbrushes` — brush tips and approximate strokes. Browse up to 256 presets in Files and Canvas and adjust ink color and overlap. Gerber data takes precedence for identified `.gbr` artwork.
     - [ ] `.clip` — Clip Studio Paint / Manga Studio illustration
       - [ ] SQLite 3 database header, canvas dimensions, resolution (DPI), and layer names
       - [ ] Embedded canvas preview thumbnail (`CanvasPreview` record)
@@ -101,7 +111,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.drm` — Procreate Dreams animation project
     - [ ] `.heics`, `.heifs` — HEIC / HEIF image sequence
     - [ ] `.icc`, `.icm` — ICC color profile / Image Color Matching profile
-    - [ ] `.cube` — 3D LUT (Look-Up Table) color grading transform (Adobe Premiere, DaVinci Resolve, Blender; `LUT_3D_SIZE` dimensions, domain bounds, 3D RGB lattice transform values, and swatch/histogram preview)
+    - [x] `.cube` — compare a reference chart before and after a 3D LUT with domain bounds.
     - [x] `.jfif` — JPEG File Interchange Format; photo/list previews, Image Studio editing and quality-controlled JPEG export
     - [ ] `.jxr`, `.wdp` — JPEG XR / Windows Media Photo
     - [ ] `.ktx`, `.ktx2` — Khronos Texture format (ASTC/BCn and Basis Universal)
@@ -111,9 +121,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.sgi`, `.rgb` — Silicon Graphics Image
     - [x] `.svgz` — gzip-compressed SVG; bounded photo/list previews and Image Studio editing with raster export (requires `rsvg-convert`; preserves compressed originals, limits expanded XML to 64 MiB)
     - [ ] `.xpm`, `.xbm` — X11 pixmap / bitmap
-    - [ ] `.aseprite`, `.ase` — Aseprite animated pixel art sprite (canvas dimensions, color depth, layers, frame timing, animation tags, embedded color palette, and user slices)
-    - [ ] `.gpl` — GIMP / Krita / Aseprite color palette (palette name, column count, RGB color channels, and color labels)
-    - [ ] `.ase` — Adobe Swatch Exchange color palette (RGB, CMYK, Lab, and grayscale swatch definitions and color groups; distinguish from Aseprite sprites)
+    - [x] `.aseprite`, `.ase` — timed preview of up to 64 frames. Select a tag within the preview from up to 32 tags, including reverse and ping-pong playback.
+      - [ ] Editable layers, slices, source palette and playback outside the preview range.
+    - [x] `.gpl` — labeled RGB swatches from GIMP-style palettes.
+    - [x] `.ase` — Adobe Swatch Exchange colors from ASEF data, distinguished from Aseprite animation.
+    - [x] `.act`, `.pal` — Adobe color tables, RIFF and text palettes.
 - [ ] Fonts
   - [x] `.ttf`, `.ttc` — TrueType font / collection; interactive specimens, character coverage, collection faces, and list strips
     - [ ] Naming table metadata (`name` table: family, subfamily, designer, license, version)
@@ -182,7 +194,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Vorbis comments, embedded cover art (`METADATA_BLOCK_PICTURE`), and cue sheets
   - [x] `.mp3`
     - [ ] ID3v1, ID3v2.3, ID3v2.4 tags (title, artist, album, track, cover art, replaygain) and APEv2 tags
-    - [ ] Colored waveform and frequency spectrum preview
+    - [x] Frequency-colored audio waveform strips and spectrogram previews
   - [x] `.oga`, `.ogg`, `.opus` — Vorbis and mono/stereo Opus; Audio Studio, waveform strips, playback and region export
     - [ ] Vorbis comments and Opus identification / comment headers
   - [x] `.wav`, `.wave`
@@ -204,7 +216,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.au`, `.snd` — Sun/NeXT audio (May need disambiguation with Akai MPC sound samples on `.snd`)
   - [x] `.caf` — Apple Core Audio Format; PCM and Apple Lossless in Audio Studio, playback, waveform strips and region export
   - [ ] `.dts`, `.dtshd` — DTS / DTS-HD audio (May need disambiguation with Device Tree Source files on `.dts`)
-  - [ ] `.m3u` — audio playlist
+  - [x] `.m3u`, `.m3u8`, `.pls`, `.xspf` — playlist entries and user-selected playback of relative local audio. HLS streams are outside this reader.
   - [x] `.m4b` — MPEG-4 audiobook; Audio Studio, playback, waveform strips, and region export
     - [ ] Chapter markers, bookmark metadata, and audiobook tags
   - [x] `.mka` — Matroska audio; Audio Studio, playback, waveform strips and region export for FLAC, PCM, AAC-LC, Vorbis, MP3 and mono/stereo Opus tracks
@@ -227,7 +239,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.log` — plain text logs
       - [ ] Timestamp prefix parsing, log level classification, and stack trace folding
   - [ ] Markup and structured data
-    - [x] `.html`, `.htm`, `.xhtml` — HTML syntax highlighting
+    - [x] `.html`, `.htm`, `.xhtml` — headings and text preview plus an offline page view.
       - [ ] `<head>` metadata (`<meta>` tags, Open Graph, Twitter Cards, canonical URL)
       - [ ] Embedded JSON-LD structured data (`<script type="application/ld+json">`)
     - [x] `.md`, `.markdown` — Markdown syntax highlighting
@@ -262,18 +274,20 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [x] WireViz wiring harnesses (`wireviz`) — native model/renderer and preserving label/color/connect/disconnect editing; template instances remain unsupported; mating edits stay in source
         - [x] Symbolator circuit symbols (`symbolator`) — canonical local HDL interface extraction and symbol rendering, not HDL compilation/simulation
     - [x] `.json` — JSON syntax highlighting
+    - [x] `.base` — Obsidian Bases view definitions, filters, formulas, local results and source. Markdown embeds and focused Canvas queries use local resources.
+    - [x] `.url`, `.webloc` — HTTP(S) address preview with opt-in embedded loading in Files and Canvas.
     - [x] `.toml` — TOML syntax highlighting
     - [x] `.xml`, `.svg` — XML syntax highlighting
     - [x] `.yaml`, `.yml` — YAML syntax highlighting
     - [x] `.kdl`
     - [x] `.xsd` — XML Schema
-    - [ ] `.conf`, `.ini` — configuration and INI files
+    - [x] `.conf`, `.ini`, `.cfg`, `.properties` — configuration source highlighting, minimap and text editing
     - [ ] `.dtd` — XML Document Type Definition
     - [ ] `.hbs` — Handlebars template
     - [ ] `.hjson` — Human JSON
     - [x] `.ipynb` — Jupyter Notebook v4; interactive cell map, source/Markdown viewer, saved text and PNG/JPEG results, and list-preview cell strips
       - [x] Notebook metadata (`kernelspec`, language info, authors) and cell execution counts / metadata
-    - [ ] `.json5` — JSON5 data interchange
+    - [x] `.json5` — source highlighting, minimap and text editing. Identified WaveJSON content also gets a timing diagram.
     - [ ] `.jsonld` — JSON-LD linked data
     - [ ] `.map` — JavaScript / CSS source map (May need disambiguation with game engine level / GIS map files)
     - [ ] `.mdx` — Markdown with embedded JSX components
@@ -411,6 +425,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] `.wgsl` — WebGPU Shading Language
       - [ ] `.fs`, `.vs` (ISF) — Interactive Shader Format for real-time video synthesis and VJ effects (GLSL shader with embedded JSON header: inputs, parameter sliders, color uniforms, audio FFT textures, and multi-pass rendering)
     - [ ] Visual and node-based programming
+      - [x] ComfyUI `.json` — graph strip, pan and zoom in Files and Canvas, and access to the original JSON. Graphs are displayed without running nodes.
       - [ ] `.pd` — Pure Data patch
       - [ ] `.maxpat` — Max/MSP patch
       - [ ] vvvv project / patch (format varies by generation)
@@ -473,8 +488,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Package contents (stories, spreads, master spreads, fonts, swatches, page count)
     - [ ] `.indd` — Adobe InDesign document
       - [ ] Embedded XMP packet (title, page count, document geometry, fonts, swatches)
-    - [ ] `.canvas` — Obsidian visual canvas
-      - [ ] Node count (cards, markdown notes, files), edge / connector count, group count
+    - [x] `.canvas` — JSON Canvas board with pan, zoom, groups, edges, text, file attachments and opt-in web embeds. Nested boards have a four-level limit and cycle checks.
+      - [x] Node list, board overview and connector information
     - [ ] `.xmind` — XMind mind-map workbook (topic hierarchy, central topic, subtopic branches, sheet navigation, notes, and relationship connectors)
 - [ ] Spreadsheets
   - [x] `.csv`
@@ -503,7 +518,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.x3d` — X3D model (Low Priority)
     - [ ] `.3ds`
     - [ ] `.dae`
-    - [ ] `.fbx`
+    - [x] `.fbx` — static FBX scenes using ufbx, with model strips and orbit views.
     - [ ] `.iges`
     - [ ] `.step`, `.stp` — CAD / DesignaKnit use of `.stp`
       - [ ] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
@@ -512,10 +527,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.usd`, `.usdz`
     - [ ] `.usda` — Universal Scene Description ASCII
       - [ ] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
-    - [ ] `.blend`
+    - [x] `.blend` — embedded Blender thumbnail in Files and Canvas
+      - [ ] Native Blender scene import and editing
     - [ ] `.bvh` — Biovision Hierarchy motion capture animation (skeleton joint hierarchy, root offsets, motion frame count, frame timing, and rotational channel curves)
     - [ ] `.abc` — Alembic 3D animation cache (HDF5 or Ogawa binary container: animated point clouds, mesh deformations, camera tracks, transformations, and bounding box hierarchy)
-    - [ ] `.mtl` — Wavefront Material Template Library (companion to `.obj`)
+    - [x] `.mtl` — Wavefront material library samples in Files and Canvas
     - [ ] `.x_t`, `.x_b` — Parasolid CAD model (text / binary)
     - [ ] `.jt` — Siemens JT lightweight CAD visualization (ISO 14306)
     - [ ] `.dwf` — Autodesk Design Web Format
@@ -642,10 +658,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.tikz`, source-qualified `.pgf`, `.pgfplots` — TikZ figure editing for supported literal geometry and native PGF/plot previews. Binary PGF images are outside this editor.
 - [ ] Music and sound design
   - [ ] MIDI and notation
-    - [x] `.mid`, `.midi` — piano-roll viewer
+    - [x] `.mid`, `.midi` — piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.
       - [ ] Track names, copyright notices, tempo events, time signature, and lyric meta-events
-    - [ ] `.musicxml`, `.mxl` — MusicXML score (uncompressed and compressed)
+    - [x] `.musicxml`, `.mxl` — MusicXML score excerpts and optional paginated engraving
       - [ ] Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)
+    - [x] `.abc`, `.ly`, `.ily` — ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.
     - [ ] `.kar`, `.rmi` — Karaoke MIDI / RIFF MIDI
     - [ ] `.mscz` — MuseScore compressed score
     - [ ] `.orca` — ORCA live-coding music sequencer
@@ -679,7 +696,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.sysx` — MIDI System Exclusive preset dump
     - [ ] `.pgm` — MIDI program-change / synth patch bank (extension conflicts with supported PGM grayscale images)
     - [ ] `.pd` — Pure Data patch (objects, signal/control connection wires, subpatches/abstractions, and canvas layout rendering)
-    - [ ] `.vcv`, `.vcvs`, `.vcvss` — VCV Rack patch (module layout, parameters, and multi-colored patch cable topology)
+    - [x] `.vcv`, `.vcvss` — VCV Rack patch and selection previews, module layout, cables, pan and zoom.
+    - [ ] `.vcvs` — VCV Rack preset
     - [ ] `.pj8` — synthesizer patch (device-specific)
     - [ ] `.vstpreset` — Steinberg VST3 audio plugin preset (plugin class ID, parameter chunk XML/binary, bank names, and preset state)
     - [ ] `.clap` — Clever Audio Plugin (plugin binary bundle descriptor metadata, audio/note event ports, polyphonic parameter automation, and latency reporting)
@@ -699,7 +717,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.sfz` — literal SFZ v1/v2/ARIA region maps with global/master/group inheritance, guarded includes/defines, note names, sample references and raw-sample audition; bounded clickable folder maps and guarded rename
       - [ ] DSP, keyswitch/round-robin/trigger synthesis, generated/embedded samples and advanced preprocessing. Uninterpreted opcodes remain inspectable. Input/expanded text: 16 MiB; 32 include files, 128 defines, 8 variable-expansion levels and 8,192 regions; inherited display metadata is capped at 16 MiB. Audition is explicit, capped at 10 seconds / 2 million interleaved samples, and stops on selection/navigation.
     - [ ] `.dls` — Downloadable Sounds instrument bank (DLS Level 1/2 multisample mappings, key/velocity regions, articulations, and embedded RIFF wave pool)
-    - [ ] Shared multisample instrument model (unified representation of key ranges, velocity layers, root notes, sample regions, loops, and articulations across SF2, SFZ, DLS, DecentSampler, EXS24, Bitwig multisample, and Kontakt; interactive piano-roll and Tonnetz harmonic lattice exploration)
+    - [x] Shared sample-map model for supported readers, including key ranges, velocity layers, root notes, sample references and loops. Canvas shows the mapped regions. Files provides audition controls.
   - [ ] Scales
     - [ ] .scala
 - [ ] Radio, RF, and embedded-device captures
@@ -724,6 +742,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.sal`, identified `.bin` — Saleae digital captures and digital channel exports.
     - [x] `.vcd` — digital Value Change Dumps. Logic viewers link waveforms and transitions with configurable I²C, SPI and UART decoders and CSV range copy.
   - [ ] Signal analysis
+    - [x] `.clip-analysis` — recording intervals, saved time window and equations. Focus to restore traces from unchanged relative recordings. Save and relink in Files.
     - [ ] `.vcfd` — VCF dump
     - [x] `.sigmf-meta`, `.sigmf-data` — paired SigMF recordings. Time activity, annotations, waterfall, spectrum and I/Q range copy.
     - [x] `.cs8`, `.cu8`, `.iq`, `.bin` — unlabelled recordings can use **Open as raw I/Q** with user-specified sample encoding and optional sample rate and center frequency.
@@ -752,7 +771,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Firmware, memory maps, and hardware descriptions
     - [ ] `.hex` — Intel HEX firmware memory dump (record types, base address offsets, memory map, and Flash/ROM allocation)
     - [ ] `.srec`, `.s19`, `.s28`, `.s37` — Motorola S-record firmware format (header, 16/24/32-bit address data records, termination, and Flash/ROM allocation)
-    - [ ] `.uf2` — USB Flashing Format (UF2 blocks, target family ID, block sequence, and flash memory layout)
+    - [x] `.uf2` — firmware strip with block count, first target and family fields, and payload visualization.
+      - [ ] Full block sequence validation and flash memory layout
     - [ ] `.svd` — CMSIS-SVD (System View Description) XML; microcontroller peripheral registers, field bitmasks, and memory-mapped address spaces
     - [ ] `.bit`, `.svf` — FPGA bitstream binaries (Xilinx, Altera, Lattice) and Serial Vector Format (JTAG testing and programming vectors)
     - [ ] `.bin` — raw firmware binaries and extensionless ROM images (memory layout inspection, interrupt vector tables across ARM Cortex-M/RISC-V/AVR/x86, and string/entropy analysis)
@@ -773,7 +793,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `winmail.dat` — Microsoft Outlook TNEF attachment (Transport Neutral Encapsulation Format; extraction of wrapped MAPI message properties, rich-text body, and encapsulated PDF/Word attachments)
   - [ ] `.pst`, `.ost` — Microsoft Outlook Personal Storage Table and Offline Storage Table (folder trees [Inbox, Sent, Archive], message count, sender/subject indices, and unread flags)
   - [ ] `.oft` — Microsoft Outlook email template
-  - [ ] `.vcf` — vCard electronic business card / contact (vCard 2.1/3.0/4.0 name, organization, job title, phone numbers, email addresses, postal addresses, and embedded base64 photo; distinguish from genomic Variant Call Format)
+  - [x] `.vcf`, `.vcard` — contact name, organization, phone, email, address and embedded portrait when present.
   - [ ] `.mbox` — mbox email mailbox archive
     - [ ] `From ` separator lines and per-message header indices
   - [ ] `.har` — HTTP Archive (HAR 1.2 JSON; network request/response waterfall, timing metrics, HTTP headers, cookies, query parameters, and payload inspection)
@@ -796,19 +816,21 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] WireGuard VPN configuration (`wg0.conf`, `.conf`) — `[Interface]` parameters (`PrivateKey`, `Address`, `ListenPort`) and `[Peer]` blocks (`PublicKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive`)
 - [ ] Sewing, embroidery, and cutting machines
   - [ ] Machine embroidery stitch formats
-    - [ ] `.dst` — Tajima
+    - [x] `.dst` — Tajima
     - [ ] `.emb` — Wilcom
-    - [ ] `.exp` — Melco
-    - [ ] `.hus` — Husqvarna
-    - [ ] `.jef` — Janome
-    - [ ] `.pec` — Brother stitch data
-    - [ ] `.pes` — Brother / Babylock
-    - [ ] `.pcs` — Pfaff
-    - [ ] `.sew` — Janome
-    - [ ] `.shv` — Husqvarna Viking
-    - [ ] `.ud1`, `.u01` — Barudan
-    - [ ] `.vp3` — Husqvarna Viking / Pfaff
-    - [ ] `.xxx` — Singer
+    - [x] `.exp` — Melco
+    - [x] `.hus` — Husqvarna
+    - [x] `.jef` — Janome
+    - [x] `.pec` — Brother stitch data
+    - [x] `.pes` — Brother / Babylock
+    - [x] `.pcs` — Pfaff
+    - [x] `.sew` — Janome
+    - [x] `.shv` — Husqvarna Viking
+    - [x] `.u01` — Barudan
+    - [ ] `.ud1` — Barudan
+    - [x] `.vp3` — Husqvarna Viking / Pfaff
+    - [x] `.xxx` — Singer
+    - [x] `.phb`, `.phc`, `.ptn`, `.jef+`, `.jpx`, `.stx`, `.vip`, `.tap`, `.exy`, `.dsb`, `.dsz`, `.fxy`, `.10o`, `.inb`, `.ksm`, `.zxy`, `.stc`, `.tbf`, `.emd`, `.mit`, `.pcq`, `.pmv`, `.spx`, `.zhs` — additional stitch streams. The strip and Canvas show thread paths. Open the design to inspect stitch progress.
   - [ ] Cross-stitch patterns
     - [ ] `.oxs`
     - [ ] `.pat` — cross-stitch pattern
@@ -816,6 +838,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.fcm` — Brother ScanNCut
     - [ ] `.studio`, `.studio3` — Silhouette Studio
 - [ ] Geographic data and GPS tracks
+  - [x] `.rctrk` — RadiaCode survey tracks. `.poi` — Mapsforge points and folder overlays.
+  - [x] Identified trajectory tables, including Horizons ephemerides — orbit previews and geographic views.
   - [ ] `.fit` — activity / GPS recording
     - [ ] File ID and device metadata (manufacturer, serial, device type, timestamp)
   - [x] `.geojson` — offline WGS84 points, lines and polygon ring outlines, selectable multipart shapes and properties, linked supplied-elevation profiles, bounded clickable folder maps and guarded rename
@@ -877,9 +901,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.cbx` — comic-book archive (format varies by application)
 - [ ] Game engines, interactive fiction, and game assets
   - [ ] Minecraft worlds, regions, structures, and resource packs
+    - [x] Java save folders, `level.dat`, `level.dat_old` and Anvil `.mca` — terrain previews in Files and Canvas. Generic NBT inspection remains a separate target.
     - [ ] `.nbt` — Named Binary Tag (GZIP/ZLIB compressed tree)
       - [ ] Level metadata (`level.dat`: world name, game mode, seed, spawn coordinates, generator version, player data)
-    - [ ] `.mca`, `.mcr` — Minecraft Anvil / Region chunk storage
+    - [ ] `.mcr` — legacy Minecraft Region chunk storage
       - [ ] Region coordinates (X, Z), chunk modification timestamps, present chunk count
     - [ ] `.schematic`, `.schem`, `.litematic` — WorldEdit / Sponge / Litematica schematic structures
       - [ ] Bounding dimensions (X × Y × Z), block volume, palette count, tile entity count
@@ -939,24 +964,26 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.ulx` — Glulx interactive fiction VM story file
     - [ ] `.blorb`, `.blb` — Blorb interactive fiction resource container
     - [ ] `.gam` — TADS interactive fiction story file
-  - [ ] Retro video game ROMs and cartridge dumps (Low Priority)
-    - [ ] `.nes` — Nintendo Entertainment System / Famicom ROM (iNES / NES 2.0 header: PRG/CHR ROM sizes, mapper ID number, mirroring mode, battery-backed RAM flags)
-    - [ ] `.sfc`, `.smc` — Super Nintendo / Super Famicom cartridge ROM (internal header, game title, ROM makeup, chipset, checksum, and legacy copier SMC header detection)
-    - [ ] `.gb`, `.gbc` — Game Boy / Game Boy Color cartridge ROM (cartridge title, licensee code, MBC mapper type, ROM/RAM size, CGB color mode flag, and Nintendo logo validation check)
-    - [ ] `.gba` — Game Boy Advance cartridge ROM (header checksum, game title, game code, maker code, entrypoint, and save-chip type identification)
-    - [ ] `.nds` — Nintendo DS cartridge ROM (arm9/arm7 binary offsets, entrypoint addresses, ROM title, game code, and embedded icon/banner preview extraction)
-    - [ ] `.z64`, `.n64`, `.v64` — Nintendo 64 cartridge ROM (byte-order detection [Big-endian `.z64`, Little-endian `.n64`, Byte-swapped `.v64`], internal header title, media format, and CRC checksums)
+  - [x] Retro cartridge dumps — header inspection, cartridge artwork and previews without emulation
+    - [x] `.nes` — iNES or NES 2.0 mapper, PRG/CHR sizes, trainer and battery flags.
+    - [x] `.sfc`, `.smc` — SNES title, mapping, copier prefix and stored checksum.
+    - [x] `.gb`, `.gbc` — Game Boy title, display mode, cartridge type, ROM and RAM sizes.
+    - [x] `.gba` — Game Boy Advance title, game code, maker code and revision.
+    - [x] `.nds` — Nintendo DS title, game and maker codes, capacity and banner artwork when available.
+    - [x] `.z64`, `.n64`, `.v64` — Nintendo 64 byte order, title, revision and stored CRC fields.
+    - [x] `.gen`, `.sms`, `.gg` — Mega Drive / Genesis, Master System and Game Gear headers.
+    - [ ] Additional fields such as NES mirroring, SNES chipset, Game Boy licensee, GBA save-chip identification and DS ARM entry points.
 - [ ] Executables and compiled binaries
   - [ ] `.apk` — Android application package
     - [ ] Android manifest metadata (`AndroidManifest.xml`: package name, version, permissions, min/target SDK)
   - [ ] `.dex` — Android Dalvik / ART executable (header magic, checksum, string IDs, type IDs, method IDs, class definitions, and bytecode structures)
   - [ ] `.class` — Java bytecode class
-  - [ ] `.elf`, `.so` — Executable and Linkable Format binary / shared library (extension is optional; ELF header, program headers, section headers, symbol tables `.symtab` / `.dynsym`, dynamic linking tags, relocations, and imports/exports)
-  - [ ] `.exe`, `.dll` — Windows Portable Executable (PE/COFF; DOS/PE headers, optional header, section table, import address table IAT, export table, and embedded resources)
-  - [ ] Mach-O binaries (extensionless, `.dylib`, `.bundle`) — macOS/iOS executable structure (Mach-O header, load commands `LC_SEGMENT` / `LC_LOAD_DYLIB`, sections, symbol tables, and code signature slices)
+  - [x] `.elf`, `.so`, versioned shared objects — ELF architecture, section names and byte strip.
+  - [x] `.exe`, `.dll` — Windows PE section strip and an embedded icon when available.
+  - [x] Mach-O `.dylib` — object sections and byte strip when recognized.
   - [ ] `.jar`, `.war`, `.ear` — Java application/archive / Web Archive / Enterprise Archive
     - [ ] JAR manifest metadata (`META-INF/MANIFEST.MF`: Main-Class, Implementation-Version, Bundle-SymbolicName)
-  - [ ] `.o` — Unix object file
+  - [x] `.o` — object section and byte strips
   - [ ] `.obj` — Windows/COFF object file (extension conflicts with supported Wavefront OBJ meshes)
   - [ ] Reverse engineering databases and crash dumps
     - [ ] `.bndb` — Binary Ninja database (disassembly analysis, function prototypes, variable and type propagation, structs, comments, and cross-references)
@@ -964,9 +991,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.idb`, `.i64` — IDA Pro 32-bit and 64-bit database (disassembly listings, segment definitions, type libraries, flirt signatures, and annotations)
     - [ ] `.dmp`, `.mdmp` — Windows Minidump crash capture (minidump header, stream directory, system info, exception records, thread execution contexts, loaded modules, and stack memory dumps)
   - [ ] Generic binary and unrecognized file previews
+    - [x] Byte brightness and SHA-256 identification for binary strips, including `.bin`, `.a` and `.wasm`. Canvas can show byte and section previews.
     - [ ] Byte-class distribution visualizations (ASCII/printable, zero/null, whitespace, high-entropy/compressed/encrypted, control bytes)
     - [ ] Byte entropy maps and sliding-window entropy profiles
-    - [ ] Hash-based identifiers and cryptographic digest fingerprinting (SHA-256, BLAKE3, MD5)
+    - [ ] Additional BLAKE3 and MD5 identifiers
 - [ ] System packages, disk images, and virtualization
   - [ ] `.deb` — Debian software package
     - [ ] Debian control metadata (Package, Version, Architecture, Maintainer, Depends, Description)
@@ -997,9 +1025,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.cab` — Windows Cabinet archive
   - [ ] `.gz`
   - [ ] `.rar`
-  - [ ] `.tar`
+  - [x] `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tzst` — TAR archive inventories, including compressed TAR. Standalone compressed streams are tracked separately.
   - [ ] `.xz`
-  - [ ] `.zip`
+  - [x] `.zip` — archive members and previews
     - [ ] Central directory file comments and archive comment metadata
     - [ ] Content-based recognition of ZIP-derived application formats by internal members (e.g. EPUB, CBZ, APK, JAR, OOXML, XMind, KRA, 3MF) rather than treating them solely as generic archives
   - [ ] `.zst`
@@ -1108,7 +1136,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `profile`, `bashrc`, `zshrc`, `zprofile` — Shell initialization scripts, environment variable exports, aliases, and shell options
   - [ ] Standard project documentation and metadata files
     - [ ] `README` — Project overview, installation, usage, and quick start documentation
-    - [ ] `LICENSE`, `COPYING` — Open source license terms and copyright notices
+    - [x] `LICENSE`, `LICENCE`, `COPYING`, Markdown variants and matching `.txt` files — permissions, conditions and limitations, plus a diff for close matches.
     - [ ] `NOTICE` — Third-party software notices and attribution statements
     - [ ] `AUTHORS`, `CONTRIBUTORS` — Project authors and contributor attribution rosters
     - [ ] `CHANGELOG`, `NEWS`, `HISTORY` — Release notes, version history, and bugfix/feature summaries
