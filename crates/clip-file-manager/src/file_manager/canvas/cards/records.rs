@@ -63,7 +63,16 @@ fn record(
     mut data: PreviewData,
     edge: u32,
 ) -> Option<Output> {
-    let image = data.image.take().and_then(|image| bounded(image, edge));
+    let image = data.image.take().and_then(|image| {
+        bounded(
+            image,
+            if data.reference().is_some() {
+                1024
+            } else {
+                edge
+            },
+        )
+    });
     let ready = Ready::new(data);
     Some(Output::Card(Card::Record(Box::new(Record {
         entry,

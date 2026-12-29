@@ -1,6 +1,9 @@
 //! Passive document previews. Parsing never follows URLs, opens playlist entries
 //! or evaluates embedded scripts. Only a user-selected local track can play.
+mod colors;
+pub mod sprite;
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub use colors::Swatch;
 use little_clip_core::ImageThumbnail;
 use std::{io::Cursor, path::Path};
 
@@ -16,6 +19,9 @@ pub struct Track {
 pub enum Content {
     Lines(Vec<(String, String)>),
     Link(String),
+    Swatches(Vec<Swatch>),
+    Chart,
+    Sprite(sprite::Animation),
     Playlist(Vec<Track>),
 }
 impl Preview {
@@ -37,6 +43,12 @@ impl Content {
                         .map(|(k, v)| k.capacity() + v.capacity())
                         .sum::<usize>()
             }
+            Self::Swatches(colors) => {
+                colors.capacity() * size_of::<Swatch>()
+                    + colors.iter().map(|v| v.name.capacity()).sum::<usize>()
+            }
+            Self::Chart => 0,
+            Self::Sprite(anim) => anim.heap_bytes(),
             Self::Link(s) => s.capacity(),
             Self::Playlist(t) => {
                 t.capacity() * size_of::<Track>()
@@ -53,6 +65,12 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    if ext == "cube" {
+        return colors::cube(std::str::from_utf8(bytes).map_err(|_| "Invalid LUT")?);
+    }
+    if matches!(ext.as_str(), "gpl" | "act" | "ase" | "pal") {
+        return colors::read(&ext, bytes);
+    }
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("Document exceeds the preview limit".into());
     }

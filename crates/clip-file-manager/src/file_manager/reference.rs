@@ -19,11 +19,36 @@ use std::{
     },
 };
 
+fn sprite(bytes: Vec<u8>, token: &AtomicBool) -> Result<reference::Preview, String> {
+    use little_clip_core::process::CommandRequest;
+    use rustix::process::Resource;
+    let output = CommandRequest::new("/proc/self/exe")
+        .arg("--internal-sprite")
+        .stdin_bytes(bytes)
+        .resource_limit(Resource::As, 1024 * 1024 * 1024)
+        .resource_limit(Resource::Cpu, 6)
+        .timeout(std::time::Duration::from_secs(9))
+        .max_output_bytes(5 * 1024 * 1024)
+        .run_cancellable(token)
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("Sprite decoder failed or exceeded its preview limit".into());
+    }
+    reference::sprite::decode(&output.stdout).ok_or_else(|| "Invalid sprite preview".into())
+}
 fn read(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
     let (bytes, source) =
-        little_clip_core::file_source::read_file_snapshot_with_source(path, 4 * 1024 * 1024)
+        little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
             .map_err(|e| e.to_string())?;
-    let doc = reference::parse(path, &bytes)?;
+    let sprite_file = path.extension().is_some_and(|e| {
+        e.eq_ignore_ascii_case("aseprite")
+            || e.eq_ignore_ascii_case("ase") && !bytes.starts_with(b"ASEF")
+    });
+    let doc = if sprite_file {
+        sprite(bytes, token)?
+    } else {
+        reference::parse(path, &bytes)?
+    };
     if token.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
@@ -41,6 +66,13 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         return;
     };
     let p = ui.painter_at(rect);
+    if matches!(
+        content.as_ref(),
+        Content::Swatches(_) | Content::Chart | Content::Sprite(_)
+    ) {
+        artwork(ui, rect, ready, content);
+        return;
+    }
     if let Some(tex) = &ready.texture {
         let size = tex.resolution_vec2();
         let scaled = size * (rect.height() / size.y).min(rect.width() * 0.35 / size.x);
@@ -66,6 +98,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         rect.top() < rect.bottom()
     };
     match content.as_ref() {
+        Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {}
         Content::Lines(rows) => {
             for (key, value) in rows {
                 if !row(key, value) {
@@ -199,6 +232,10 @@ impl Viewer {
             return;
         };
         match content.as_ref() {
+            Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {
+                let rect = ui.available_rect_before_wrap().shrink(8.0);
+                artwork(ui, rect, &self.ready, content);
+            }
             Content::Playlist(t) => self.player.show(ui, t, Path::new(""), self.root.clone()),
             Content::Link(s) => {
                 ui.hyperlink(s);
@@ -230,4 +267,62 @@ impl Viewer {
             }
         }
     }
+}
+
+fn artwork(ui: &Ui, rect: Rect, ready: &Ready, content: &Content) {
+    if !rect.is_positive() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    if let Content::Swatches(colors) = content {
+        let cols = ((rect.aspect_ratio() * colors.len() as f32).sqrt().ceil() as usize)
+            .clamp(1, colors.len());
+        let rows = colors.len().div_ceil(cols);
+        let size = rect.size() / egui::vec2(cols as f32, rows as f32);
+        for (i, s) in colors.iter().enumerate() {
+            let at = rect.min + egui::vec2((i % cols) as f32, (i / cols) as f32) * size;
+            let cell = Rect::from_min_size(at, size);
+            let [r, g, b] = s.rgb;
+            p.rect_filled(cell, 0., egui::Color32::from_rgb(r, g, b));
+            if size.x > 58. && size.y > 19. {
+                let ink = if 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 144000 {
+                    egui::Color32::BLACK
+                } else {
+                    egui::Color32::WHITE
+                };
+                p.with_clip_rect(cell.intersect(p.clip_rect())).text(
+                    cell.center(),
+                    Align2::CENTER_CENTER,
+                    &s.name,
+                    FontId::proportional(12.),
+                    ink,
+                );
+            }
+        }
+        return;
+    }
+    let Some(tex) = &ready.texture else { return };
+    let mut uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+    if let Content::Sprite(anim) = content {
+        let (i, wait) = anim.frame(ui.input(|i| (i.time * 1000.) as u64));
+        let cols = anim.columns;
+        let rows = anim.durations.len().div_ceil(cols);
+        let size = egui::vec2(1. / cols as f32, 1. / rows as f32);
+        uv = Rect::from_min_size(
+            egui::Pos2::ZERO + egui::vec2((i % cols) as f32, (i / cols) as f32) * size,
+            size,
+        );
+        if anim.durations.len() > 1 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(wait));
+        }
+    }
+    let size = tex.resolution_vec2() * uv.size();
+    let fit = size * (rect.size() / size).min_elem();
+    p.image(
+        tex.id(),
+        Rect::from_center_size(rect.center(), fit),
+        uv,
+        egui::Color32::WHITE,
+    );
 }

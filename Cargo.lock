@@ -157,6 +157,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ah-asefile"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc384aa77b7b8266e814a2afd47905a35de772c48f2fc6e8bcf0b505df5a8e40"
+dependencies = [
+ "bitflags 2.13.2",
+ "byteorder",
+ "flate2",
+ "image 0.25.10",
+ "log",
+ "nohash",
+]
+
+[[package]]
 name = "ahash"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1830,6 +1844,7 @@ dependencies = [
 name = "clip-file-formats"
 version = "0.1.0"
 dependencies = [
+ "ah-asefile",
  "base64 0.23.1",
  "chrono",
  "crc32fast",
@@ -1840,6 +1855,7 @@ dependencies = [
  "kamadak-exif",
  "little-clip-core",
  "mail-parser",
+ "palette",
  "percent-encoding",
  "plist",
  "regex",
@@ -8797,6 +8813,12 @@ checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "nohash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0f889fb66f7acdf83442c35775764b51fed3c606ab9cee51500dbde2cf528ca"
 
 [[package]]
 name = "nohash-hasher"

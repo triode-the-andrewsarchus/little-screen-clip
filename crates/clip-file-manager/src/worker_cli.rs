@@ -12,7 +12,9 @@ pub fn run() -> bool {
     };
     let expected = match flag {
         "--download-nasadem" | "--internal-fuse-binwalk-daemon" => args.len(),
-        "--internal-file-search-reader" | "--internal-file-extraction-plan" => 1,
+        "--internal-sprite"
+        | "--internal-file-search-reader"
+        | "--internal-file-extraction-plan" => 1,
         "--internal-system-console-snapshot" | "--internal-system-processes" => 2,
         "--internal-system-inspector" => 3,
         _ => return false,
@@ -42,6 +44,7 @@ fn dispatch(flag: &str, args: &[std::ffi::OsString]) -> Result<(), String> {
             crate::file_manager::fuse_binwalk::run_fuse_binwalk_daemon(source, directory, writable)
         }
         "--download-nasadem" => clip_studios::geography::download_nasadem(args),
+        "--internal-sprite" => clip_file_formats::reference::sprite::worker(),
         "--internal-file-search-reader" => crate::file_manager::search::run_reader(),
         "--internal-file-extraction-plan" => crate::file_manager::search::run_extraction(),
         "--internal-system-console-snapshot" => args[0]

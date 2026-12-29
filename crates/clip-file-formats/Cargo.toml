@@ -18,6 +18,8 @@ kamadak-exif = "0.6.2"
 crc32fast = "1"
 url.workspace = true
 image.workspace = true
+palette = { version = "0.7", default-features=false, features=["std"] }
+ah-asefile = "0.4.1"
 plist = "1.8"
 percent-encoding.workspace = true
 chrono = "0.4"
