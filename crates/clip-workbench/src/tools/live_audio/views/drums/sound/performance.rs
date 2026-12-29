@@ -435,6 +435,13 @@ mod tests {
         live.kit.pieces[HAT].open = 0.41;
         live.kit.pieces[HAT].foot_pressure = 0.35;
         live.kit.pieces[SNARE].damping = 0.9;
+        // Damping changes the voice. As in dispatch_inputs, mount the
+        // prepared retune before replay overlays the recorded controls.
+        let plates = Plates::default();
+        let mut banks = scene::Cache::new(&engine.state)
+            .update(&live, &plates, &plates)
+            .expect("snare retune");
+        engine.mount(&mut banks, &live.kit);
         replay.advance(
             &mut engine,
             Some(Message {
