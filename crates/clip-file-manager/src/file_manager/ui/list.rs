@@ -953,10 +953,7 @@ fn group_header(
                     group_sorts
                         .get(&family)
                         .copied()
-                        .unwrap_or(super::super::sorting::Sort {
-                            column: super::super::sorting::Column::Name,
-                            descending: false,
-                        }),
+                        .unwrap_or_else(|| super::super::sorting::default_group_sort(family)),
                 )
             },
             |_| None,
@@ -964,10 +961,11 @@ fn group_header(
     } else {
         metadata.sort(family).map_or(sort, |_| None)
     };
+    let show_type = group_sorts.is_some() && family != super::super::sorting::Category::Folder;
     let clicked = ui
         .push_id(("family_header", family), |ui| {
             let file = columns
-                .sort_header(ui, header, file_sort, colors, false)
+                .sort_header(ui, header, file_sort, colors, show_type)
                 .map(|column| {
                     if group_sorts.is_some() {
                         GroupSort::GroupFile(family, column)
@@ -1703,9 +1701,11 @@ mod tests {
     fn subgroup_file_sorts_preserve_global_type_grouping_and_other_groups() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("alpha.txt"), "1").unwrap();
+        std::fs::write(root.path().join("beta.md"), "111").unwrap();
         std::fs::write(root.path().join("zeta.txt"), "111111").unwrap();
         std::fs::write(root.path().join("alpha.png"), "1").unwrap();
         std::fs::write(root.path().join("beta.png"), "11").unwrap();
+        std::fs::write(root.path().join("zeta.jpg"), "1111").unwrap();
 
         let mut manager = FileManager {
             pending: None,
@@ -1727,52 +1727,53 @@ mod tests {
                 .map(|&index| directory.entries[index].name.clone())
                 .collect::<Vec<_>>()
         };
-        let initial = visible_names(&manager);
-        let initial_images: Vec<_> = initial
-            .iter()
-            .filter(|n| n.ends_with(".png"))
-            .cloned()
-            .collect();
-        let initial_texts: Vec<_> = initial
-            .iter()
-            .filter(|n| n.ends_with(".txt"))
-            .cloned()
-            .collect();
-        assert_eq!(initial_images, vec!["alpha.png", "beta.png"]);
-        assert_eq!(initial_texts, vec!["alpha.txt", "zeta.txt"]);
+        let group_items = |manager: &FileManager, cat: Category| {
+            let directory = manager.directory.as_ref().unwrap();
+            manager
+                .visible
+                .iter()
+                .filter(|&&index| {
+                    super::super::super::sorting::family(&directory.entries[index]) == cat
+                })
+                .map(|&index| directory.entries[index].name.clone())
+                .collect::<Vec<_>>()
+        };
+        let initial_images = group_items(&manager, Category::Image);
+        let initial_texts = group_items(&manager, Category::Text);
+        assert_eq!(initial_images, vec!["zeta.jpg", "alpha.png", "beta.png"]);
+        assert_eq!(initial_texts, vec!["beta.md", "alpha.txt", "zeta.txt"]);
 
-        // Clicking Name in the Images subgroup reverses ONLY Images and keeps Column::Type!
-        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        // Clicking Type in the Images subgroup reverses ONLY Images extensions and keeps Column::Type!
+        GroupSort::GroupFile(Category::Image, Column::Type).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Type);
         assert!(manager.grouped_by_type());
-        let after_rev = visible_names(&manager);
         assert_eq!(
-            after_rev
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["beta.png", "alpha.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
+
+        // Clicking Name in the Images subgroup overrides ONLY Images to ascending Name, then descending Name.
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Type);
         assert_eq!(
-            after_rev
-                .iter()
-                .filter(|n| n.ends_with(".txt"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            initial_texts
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(
+            group_items(&manager, Category::Image),
+            vec!["zeta.jpg", "beta.png", "alpha.png"]
+        );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
 
         // Switching Images subgroup to Size keeps global Type grouping intact.
         GroupSort::GroupFile(Category::Image, Column::Size).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Type);
         assert_eq!(
-            visible_names(&manager)
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["alpha.png", "beta.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
 
         // Switching from a metadata sort back to Name gives ascending Name and keeps Type grouping.
@@ -1781,18 +1782,131 @@ mod tests {
         assert_eq!(manager.sort.column, Column::Type);
         assert!(manager.metadata.sort(Category::Image).is_none());
         assert_eq!(
-            visible_names(&manager)
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["alpha.png", "beta.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
 
+        // Clicking Type returns Images to the default extension ascending order and clears its override.
+        GroupSort::GroupFile(Category::Image, Column::Type).apply(&mut manager);
+        assert_eq!(group_items(&manager, Category::Image), initial_images);
+        assert!(!manager.group_sorts.contains_key(&Category::Image));
+
         // Clicking the global Name header still changes global sort and clears subgroup overrides.
+        GroupSort::GroupFile(Category::Image, Column::Size).apply(&mut manager);
         GroupSort::File(Column::Name).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Name);
         assert!(!manager.grouped_by_type());
+        assert!(manager.group_sorts.is_empty());
+        assert_eq!(
+            visible_names(&manager),
+            vec![
+                "alpha.png",
+                "alpha.txt",
+                "beta.md",
+                "beta.png",
+                "zeta.jpg",
+                "zeta.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn type_subgroup_extension_order_packs_interleaved_diagrams_and_reverses_single_family() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "a.rackdiag",
+            "b.seqdiag",
+            "c.rackdiag",
+            "d.rackdiag",
+            "photo.png",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), true);
+        manager.sort_by(Column::Type);
+
+        // In a mixed folder, default extension order groups the three .rackdiag files consecutively.
+        let names_in = |manager: &FileManager| {
+            let directory = manager.directory.as_ref().unwrap();
+            manager
+                .visible
+                .iter()
+                .map(|&index| directory.entries[index].name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names_in(&manager),
+            vec![
+                "photo.png",
+                "a.rackdiag",
+                "c.rackdiag",
+                "d.rackdiag",
+                "b.seqdiag"
+            ]
+        );
+        assert_eq!(manager.list_rows.len(), 3);
+        assert!(manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 1..4);
+
+        // Overriding Text & code to Name separates a.rackdiag from c.rackdiag/d.rackdiag.
+        GroupSort::GroupFile(Category::Text, Column::Name).apply(&mut manager);
+        assert_eq!(
+            names_in(&manager),
+            vec![
+                "photo.png",
+                "a.rackdiag",
+                "b.seqdiag",
+                "c.rackdiag",
+                "d.rackdiag"
+            ]
+        );
+        assert_eq!(manager.list_rows.len(), 4);
+        assert!(!manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 1..2);
+        assert!(!manager.list_rows[2].side_by_side);
+        assert_eq!(manager.list_rows[2].entries, 2..3);
+        assert!(manager.list_rows[3].side_by_side);
+        assert_eq!(manager.list_rows[3].entries, 3..5);
+
+        // Single-family folder: clicking Type twice toggles extension ascending/descending.
+        let single_root = tempfile::tempdir().unwrap();
+        for name in ["a.rackdiag", "b.seqdiag", "c.rackdiag"] {
+            std::fs::write(single_root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut single = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        single.commit(
+            filesystem::read_directory(
+                single_root.path(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap(),
+            Navigation::New,
+        );
+        assert_eq!(single.single_family, Some(Category::Text));
+        single.sort_by(Column::Type);
+        assert_eq!(
+            names_in(&single),
+            vec!["a.rackdiag", "c.rackdiag", "b.seqdiag"]
+        );
+        single.sort_by(Column::Type);
+        assert_eq!(
+            names_in(&single),
+            vec!["b.seqdiag", "a.rackdiag", "c.rackdiag"]
+        );
     }
 
     #[test]

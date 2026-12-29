@@ -990,6 +990,11 @@ impl FileManager {
             if self.single_family.is_some() || self.grouped_by_type() {
                 if self.grouped_by_type() {
                     sorting::apply_group_sorts(&self.group_sorts, directory, &mut self.visible);
+                } else if self.single_family.is_some()
+                    && self.sort.column == sorting::Column::Type
+                    && self.sort.descending
+                {
+                    self.sort.apply_in_group(directory, &mut self.visible);
                 }
                 self.metadata.order(directory, &mut self.visible);
             }
