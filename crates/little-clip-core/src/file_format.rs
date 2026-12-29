@@ -85,12 +85,59 @@ pub enum Format {
 /// Formats whose readers can inspect one already-open file, including large
 /// weights and packages that should not be copied to a Canvas workspace.
 pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
+    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+        for ext in ["pkg.tar.zst", "pkg.tar.xz", "psf.gz", "psfu.gz", "pcf.gz"] {
+            if name
+                .get(name.len().saturating_sub(ext.len() + 1)..)
+                .is_some_and(|s| {
+                    s.strip_prefix('.')
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
+                })
+            {
+                return Some(Cow::Borrowed(ext));
+            }
+        }
+    }
     lowercase_extension(path).filter(|ext| is_inspection(ext))
 }
 fn is_inspection(ext: &str) -> bool {
     matches!(
         ext,
-        "dbc"
+        "ktx"
+            | "ktx2"
+            | "vtf"
+            | "icc"
+            | "icm"
+            | "psf"
+            | "psfu"
+            | "bdf"
+            | "pcf"
+            | "lottie"
+            | "djvu"
+            | "djv"
+            | "xps"
+            | "oxps"
+            | "bib"
+            | "ris"
+            | "vstpreset"
+            | "vcvs"
+            | "vcvm"
+            | "sysx"
+            | "wt"
+            | "wad"
+            | "pk3"
+            | "pk4"
+            | "xmind"
+            | "pd"
+            | "tscn"
+            | "tres"
+            | "godot"
+            | "deb"
+            | "rpm"
+            | "appimage"
+            | "pkg.tar.zst"
+            | "pkg.tar.xz"
+            | "dbc"
             | "har"
             | "mbox"
             | "mht"
@@ -119,13 +166,15 @@ fn is_inspection(ext: &str) -> bool {
 impl Format {
     /// Returns the shared filename hint without reading or admitting the source.
     pub fn for_path(path: &Path) -> Option<Self> {
+        if inspection_extension(path).is_some() {
+            return Some(Self::Reference);
+        }
         match lowercase_extension(path)?.as_ref() {
             "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" => Some(Self::Font),
             "ipynb" => Some(Self::Notebook),
             "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
-            ext if is_inspection(ext) => Some(Self::Reference),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
             | "asx" | "cue" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html"

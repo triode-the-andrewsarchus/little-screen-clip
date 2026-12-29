@@ -1,9 +1,18 @@
+mod graph;
+mod levels;
+mod paging;
+mod visual;
 use super::{AppPalette, Ready, WorkbenchColors};
 use clip_file_formats::inspection::{Report, Visual};
 use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
 
 #[derive(Default)]
 pub(in crate::file_manager) struct Inspector {
+    offline: super::Offline,
+    graph: graph::View,
+    pager: paging::Reader,
+    levels: levels::State,
+    asset: visual::State,
     query: String,
     matches: Vec<usize>,
     selected: usize,
@@ -26,14 +35,54 @@ impl Inspector {
         palette: &AppPalette,
     ) {
         let c = WorkbenchColors::from_palette(palette);
+        if let Some(source) = &doc.offline
+            && self.offline.show(ui, source)
+        {
+            return;
+        }
+        if doc.navigation.is_some() {
+            let mut pager = std::mem::take(&mut self.pager);
+            pager.show(self, ui, doc, c);
+            self.pager = pager;
+            return;
+        }
         self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
         self.matches.retain(|i| *i < doc.rows.len());
         self.controls(ui, doc, c);
         if !doc.summary.is_empty() {
-            ui.label(&doc.summary);
+            ui.horizontal_wrapped(|ui| {
+                if matches!(doc.visual, Visual::Graph(_))
+                    && let Some(tex) = &ready.texture
+                {
+                    ui.add(egui::Image::new(tex).max_size(vec2(48., 48.)));
+                }
+                ui.label(&doc.summary);
+            });
         }
         let height = (ui.available_height() * 0.43).max(30.);
         match &doc.visual {
+            Visual::Levels(levels) => {
+                if let Some(i) = self.levels.show(
+                    ui,
+                    doc,
+                    levels,
+                    (height * 1.25).min(ui.available_height()),
+                    c,
+                    self.selected,
+                ) {
+                    self.select(i);
+                }
+            }
+            Visual::Graph(g) => {
+                if let Some(i) = self.graph.show(ui, doc, g, height, c, self.selected) {
+                    self.select(i);
+                }
+            }
+            Visual::Asset(asset) => {
+                if let Some(index) = self.asset.show(ui, self.selected, asset, height, c) {
+                    self.select(index);
+                }
+            }
             Visual::Table(rows) => self.table(ui, doc, rows, height),
             Visual::Sky {
                 width,
@@ -137,6 +186,15 @@ impl Inspector {
                 .show(ui, |ui| {
                     ui.strong(format!("{}   {}", r.name, r.value));
                     if !r.detail.is_empty() {
+                        if doc.title.ends_with("bibliography")
+                            && ui.small_button("Copy citation").clicked()
+                        {
+                            ui.ctx()
+                                .copy_text(r.detail.lines().next().unwrap_or_default().to_string());
+                        }
+                        if ui.small_button("Copy details").clicked() {
+                            ui.ctx().copy_text(r.detail.clone());
+                        }
                         ui.label(&r.detail);
                     }
                 });
@@ -195,9 +253,19 @@ impl Inspector {
                         ui.monospace(if i == 0 {
                             "   #".to_owned()
                         } else {
-                            format!("{i:>4}")
+                            format!(
+                                "{:>4}",
+                                doc.navigation.as_ref().map_or(0, |n| n.at.page * 128) + i
+                            )
                         });
-                        for j in 0..doc.rows.len().min(32) {
+                        for j in 0..doc
+                            .navigation
+                            .as_ref()
+                            .map_or(doc.rows.len(), |nav| {
+                                nav.columns.saturating_sub(nav.at.column * 32)
+                            })
+                            .min(32)
+                        {
                             let text = if i == 0 {
                                 &doc.rows[j].name
                             } else {
@@ -260,6 +328,25 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         return;
     }
     let n = match &doc.visual {
+        Visual::Levels(levels) => return levels::strip(ui, rect, levels, c),
+        Visual::Graph(g) => return graph::strip(ui, rect, doc, g, c),
+        Visual::Frames(frames) => {
+            let mut details = rect;
+            if frames.fps > 0. {
+                let (art, rest) = rect.split_left_right_at_fraction(0.42);
+                paging::strip(ui, art, frames);
+                details = rest;
+            }
+            ui.painter_at(details).text(
+                details.left_center(),
+                Align2::LEFT_CENTER,
+                &doc.summary,
+                FontId::proportional(13.),
+                c.text_primary,
+            );
+            return;
+        }
+        Visual::Asset(asset) => return visual::strip(ui, rect, asset, c),
         Visual::Board(_) => doc.rows.len().saturating_sub(1),
         Visual::Score(_) | Visual::Family(_) | Visual::Bits(_) | Visual::Timeline { .. } => 0,
         _ => {

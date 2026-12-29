@@ -62,6 +62,9 @@ pub(super) struct Inventory {
 }
 
 pub(in crate::file_manager) fn archive(path: &Path) -> bool {
+    if little_clip_core::file_format::inspection_extension(path).is_some() {
+        return false;
+    }
     compressed::supported(path)
         || path.extension().is_some_and(|ext| {
             ["zip", "tar", "7z", "rar"]

@@ -140,7 +140,9 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         artwork(ui, rect, ready, content, None);
         return;
     }
-    if let Some(tex) = &ready.texture {
+    if let Some(tex) = &ready.texture
+        && !matches!(content.as_ref(),Content::Inspection(report) if matches!(&report.visual,clip_file_formats::inspection::Visual::Frames(frames) if frames.fps>0.))
+    {
         let size = tex.resolution_vec2();
         let scaled = size * (rect.height() / size.y).min(rect.width() * 0.35 / size.x);
         p.image(

@@ -339,11 +339,29 @@ fn focused_archive_and_book_readers_retain_their_private_snapshot() {
 
 #[test]
 fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
-    use clip_file_formats::reference::Content;
     let dir = tempfile::tempdir().unwrap();
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let token = AtomicBool::new(false);
     for (name, text) in [
+        ("harbor.pd", "#N canvas 0 0 100 100 12;\n#X obj 5 5 inlet;"),
+        (
+            "source.bib",
+            "@article{bay,title={Soundings},author={Bell, A.}}",
+        ),
+        ("source.ris", "TY  - BOOK\nTI  - Harbor\nER  - \n"),
+        (
+            "main.tscn",
+            "[gd_scene format=3]\n[node name=\"Root\" type=\"Node2D\"]",
+        ),
+        ("project.godot", "[application]\nconfig/name=\"Harbor\""),
+        (
+            "color.tres",
+            "[gd_resource type=\"Resource\" format=3]\n[resource]\nname=\"Color\"",
+        ),
+        (
+            "synth.vcvm",
+            r#"{"plugin":"Test","model":"Input","params":[{"id":1,"value":0.8}]}"#,
+        ),
         ("match.pgn", "1. e4 e5 2. Nf3 *"),
         (
             "family.ged",
@@ -360,28 +378,68 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, text).unwrap();
-        let data = files::reference::load(&path, &token);
-        let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
-            panic!("Missing {name} strip: {}", data.detail);
-        };
-        assert!(!strip.rows.is_empty(), "{name}");
-        files::reference::Viewer::load(&path, &token, CompanionScope::Local).unwrap();
-        assert!(cards::accepts(&path), "{name}");
-        let Some(cards::Output::Card(cards::Card::Record(card))) =
-            cards::load(&mut File::open(&path).unwrap(), name, 128, &token, None)
-        else {
-            panic!("Missing {name} card");
-        };
-        let Some(Content::Inspection(canvas)) = card.reference() else {
-            panic!("Missing {name} controls")
-        };
-        assert_eq!(canvas.rows.len(), strip.rows.len());
-        assert!(
-            matches!(
-                open(root.clone(), name, "", vec![], &token),
-                Ok(View::Preview)
-            ),
-            "{name}"
+        check_inspection_route(&path, name, root.clone(), &token);
+    }
+}
+
+#[test]
+fn visual_records_reach_the_file_and_canvas_readers() {
+    check_fixtures(&["survey.ktx", "harbor.wad", "tide.wt"]);
+}
+#[test]
+#[ignore = "requires bubblewrap and optional page, package, animation and table readers"]
+fn isolated_formats_reach_the_file_and_canvas_readers() {
+    check_fixtures(&[
+        "harbor.deb",
+        "beacon.lottie",
+        "shore.djvu",
+        "harbor.xps",
+        "wide.parquet",
+    ]);
+}
+fn check_fixtures(names: &[&str]) {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    for name in names {
+        check_inspection_route(
+            &folder.join(name),
+            name,
+            root.clone(),
+            &AtomicBool::new(false),
         );
     }
+}
+fn check_inspection_route(
+    path: &Path,
+    name: &str,
+    root: Arc<DocumentResources>,
+    token: &AtomicBool,
+) {
+    use clip_file_formats::reference::Content;
+    let data = files::reference::load(path, token);
+    let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
+        panic!("Missing {name} strip: {}", data.detail);
+    };
+    assert!(
+        !strip.rows.is_empty() || strip.navigation.is_some(),
+        "{name}"
+    );
+    files::reference::Viewer::load(path, token, CompanionScope::Local).unwrap();
+    assert!(cards::accepts(path), "{name}");
+    let Some(cards::Output::Card(cards::Card::Record(card))) =
+        cards::load(&mut File::open(path).unwrap(), name, 128, token, None)
+    else {
+        panic!("Missing {name} card");
+    };
+    let Some(Content::Inspection(canvas)) = card.reference() else {
+        panic!("Missing {name} controls")
+    };
+    assert_eq!(canvas.rows.len(), strip.rows.len());
+    assert!(
+        matches!(
+            open(root.clone(), name, "", vec![], token),
+            Ok(View::Preview)
+        ),
+        "{name}"
+    );
 }
