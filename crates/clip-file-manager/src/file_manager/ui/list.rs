@@ -523,6 +523,7 @@ impl FileManager {
                 None,
                 &self.metadata,
                 colors,
+                "top",
             )
             .1
         } else {
@@ -561,7 +562,8 @@ impl FileManager {
         let columns = self.list_header(ui, colors);
         self.midi.render_feedback(ui, palette);
         let viewport = ui.available_size();
-        let layout_changed = if viewport.x > 0.0 && viewport.y > 0.0 {
+        let masonry_width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(1.0);
+        let mut layout_changed = if viewport.x > 0.0 && viewport.y > 0.0 {
             let next = super::super::strip_height::ListLayoutMetrics::from_viewport(
                 viewport,
                 self.grouped_by_type(),
@@ -575,7 +577,38 @@ impl FileManager {
         } else {
             false
         };
+        if (masonry_width - self.inline_masonry_width).abs() > 0.5 {
+            self.inline_masonry_width = masonry_width;
+            if self.inline_image_masonry_active() {
+                layout_changed = true;
+            }
+        }
         let anchor = self.list_anchor();
+        if self.inline_image_masonry_active() {
+            self.gallery_previews.poll(ui.ctx());
+            self.gallery_hover.poll(ui.ctx());
+            if let Some((row_idx, row)) = self
+                .list_rows
+                .iter()
+                .enumerate()
+                .find(|(_, row)| row.masonry)
+            {
+                let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
+                let content_top = self.list_offsets[row_idx]
+                    + heading
+                    + super::super::strip_height::INLINE_MASONRY_PAD;
+                let scroll_y = self.location().map_or(0.0, |location| location.scroll);
+                let unit = self.inline_masonry_unit.max(1.0);
+                let local_offset = (scroll_y - content_top).max(0.0) / unit;
+                let local_extent = ui.available_height().max(1.0) / unit;
+                let prev_h = self.inline_masonry.height();
+                self.inline_masonry
+                    .prepare(ui.ctx(), local_offset, local_extent);
+                if (self.inline_masonry.height() - prev_h).abs() > 0.01 {
+                    layout_changed = true;
+                }
+            }
+        }
         if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) | layout_changed {
             self.reconcile_selection();
             self.rebuild_list_offsets();
@@ -652,6 +685,9 @@ impl FileManager {
         let sort = self.list_sort();
         let grouped = self.grouped_by_type();
         let typed = grouped || self.single_family.is_some();
+        let inline_masonry_active = self.inline_image_masonry_active();
+        let masonry_unit = self.inline_masonry_unit.max(1.0);
+        let check_color = crate::ui_ext::contrast_text_c32(colors.accent, None, palette);
         let mut previews = ListPreviews {
             selected,
             can_edit,
@@ -686,6 +722,14 @@ impl FileManager {
         let mut answer_priority = Vec::new();
         let list_rows = &self.list_rows;
         let visible = &self.visible;
+        let inline_masonry = &self.inline_masonry;
+        let gallery_previews = &mut self.gallery_previews;
+        let gallery_hover = &mut self.gallery_hover;
+        let gallery_last_scroll_y = &mut self.gallery_last_scroll_y;
+        let gallery_last_scroll_time = &mut self.gallery_last_scroll_time;
+        let mut masonry_rendered = false;
+        let mut masonry_retain_paths = std::collections::BTreeSet::new();
+        let mut masonry_hovered_path = None;
         let output = media_rows(
             ui,
             scroll,
@@ -701,11 +745,161 @@ impl FileManager {
                     Some(group_sorts),
                     metadata,
                     colors,
+                    "pinned",
                 )
                 .1
             },
             |ui, visual_index, rect| {
                 let list_row = &list_rows[visual_index];
+                if list_row.masonry {
+                    let row_columns =
+                        columns.for_family(typed.then_some(super::super::sorting::Category::Image));
+                    let (rect, clicked) = group_header(
+                        ui,
+                        rect,
+                        list_row.group,
+                        row_columns,
+                        sort,
+                        Some(group_sorts),
+                        metadata,
+                        colors,
+                        "inline",
+                    );
+                    let grid_origin = pos2(
+                        rect.left(),
+                        rect.top() + super::super::strip_height::INLINE_MASONRY_PAD,
+                    );
+                    let visible_rect = rect.intersect(ui.clip_rect());
+                    let min_units =
+                        ((visible_rect.min.y - grid_origin.y) / masonry_unit - 2.0).max(0.0);
+                    let max_units =
+                        ((visible_rect.max.y - grid_origin.y) / masonry_unit + 2.0).max(min_units);
+                    let tiles = inline_masonry.placements(min_units, max_units);
+                    let retain_tiles =
+                        inline_masonry.placements((min_units - 20.0).max(0.0), max_units + 20.0);
+                    let mut priority: Vec<_> = tiles.iter().collect();
+                    let center_y = visible_rect.center().y;
+                    priority.sort_by(|a, b| {
+                        let dist = |t: &&super::super::gallery::Placement| {
+                            (grid_origin.y + t.y * masonry_unit - center_y).abs()
+                        };
+                        dist(a).total_cmp(&dist(b))
+                    });
+                    let paths: std::collections::BTreeSet<PathBuf> = priority
+                        .iter()
+                        .filter_map(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .map(|&i| directory.entries[i].path.clone())
+                        })
+                        .collect();
+                    masonry_retain_paths = retain_tiles
+                        .iter()
+                        .filter_map(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .map(|&i| directory.entries[i].path.clone())
+                        })
+                        .collect();
+                    masonry_rendered = true;
+                    gallery_previews.retain(&masonry_retain_paths);
+
+                    let current_scroll_y = visible_rect.min.y - grid_origin.y;
+                    let now = ui.input(|i| i.time);
+                    if (current_scroll_y - *gallery_last_scroll_y).abs() > 1.0 {
+                        *gallery_last_scroll_y = current_scroll_y;
+                        *gallery_last_scroll_time = now;
+                    }
+                    let dpi = ui.ctx().pixels_per_point();
+                    let requests: Vec<_> = priority
+                        .iter()
+                        .filter_map(|tile| {
+                            let idx = *visible.get(list_row.entries.start + tile.index)?;
+                            super::gallery::thumbnails::Request::from_tile(
+                                tile,
+                                &directory.entries[idx],
+                                masonry_unit,
+                                dpi,
+                            )
+                        })
+                        .collect();
+                    let mut neighbors: Vec<_> = retain_tiles
+                        .iter()
+                        .filter(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .is_some_and(|&i| !paths.contains(&directory.entries[i].path))
+                        })
+                        .collect();
+                    neighbors.sort_by(|a, b| {
+                        let dist = |t: &&super::super::gallery::Placement| {
+                            (grid_origin.y + t.y * masonry_unit - center_y).abs()
+                        };
+                        dist(a).total_cmp(&dist(b))
+                    });
+                    let neighbors: Vec<_> = neighbors
+                        .into_iter()
+                        .filter_map(|tile| {
+                            let idx = *visible.get(list_row.entries.start + tile.index)?;
+                            super::gallery::thumbnails::Request::from_tile(
+                                tile,
+                                &directory.entries[idx],
+                                masonry_unit,
+                                dpi,
+                            )
+                        })
+                        .collect();
+                    super::gallery::thumbnails::schedule(
+                        gallery_previews,
+                        ui.ctx(),
+                        &requests,
+                        &neighbors,
+                        now - *gallery_last_scroll_time,
+                    );
+
+                    for tile in &tiles {
+                        let Some(&entry_idx) = visible.get(list_row.entries.start + tile.index)
+                        else {
+                            continue;
+                        };
+                        let entry = &directory.entries[entry_idx];
+                        let tile_rect = Rect::from_min_size(
+                            grid_origin + vec2(tile.x as f32 * masonry_unit, tile.y * masonry_unit),
+                            vec2(
+                                (tile.width as f32 * masonry_unit - 2.0).max(1.0),
+                                (tile.height as f32 * masonry_unit - 2.0).max(1.0),
+                            ),
+                        );
+                        let response = ui.interact(
+                            tile_rect,
+                            Id::unique(("inline_masonry_tile", &entry.path)),
+                            Sense::click_and_drag(),
+                        );
+                        let marked = selected.is_some_and(|s| s.contains(&entry.path));
+                        let preview =
+                            if entry.is_photo() && masonry_retain_paths.contains(&entry.path) {
+                                Some(&mut *gallery_previews)
+                            } else {
+                                None
+                            };
+                        super::gallery::paint_gallery_tile(
+                            ui,
+                            &response,
+                            entry,
+                            marked,
+                            colors,
+                            check_color,
+                            preview,
+                            Some(&mut *gallery_hover),
+                            &mut masonry_hovered_path,
+                        );
+                        if !super::popup_open(ui.ctx()) {
+                            search.result_hover(&response, entry);
+                        }
+                        actions.row(ui, &response, entry, selected, can_edit, selection_count);
+                    }
+                    return clicked;
+                }
                 if list_row.side_by_side {
                     let first_entry = &directory.entries[visible[list_row.entries.start]];
                     let columns = columns
@@ -719,6 +913,7 @@ impl FileManager {
                         Some(group_sorts),
                         metadata,
                         colors,
+                        "inline",
                     );
                     previews.side_by_side_row(
                         ui,
@@ -745,6 +940,7 @@ impl FileManager {
                     Some(group_sorts),
                     metadata,
                     colors,
+                    "inline",
                 );
                 let marked = selected.is_some_and(|paths| paths.contains(&entry.path));
                 let (rect, detail) = search.result_row(ui, rect, entry, colors);
@@ -780,6 +976,17 @@ impl FileManager {
         );
         self.search.images.prioritize(hash_priority);
         self.search.answers.priority = answer_priority;
+        if masonry_rendered {
+            self.gallery_previews.retain(&masonry_retain_paths);
+            self.gallery_hover.retain(masonry_hovered_path.as_deref());
+        } else if inline_masonry_active {
+            self.gallery_previews
+                .retain(&std::collections::BTreeSet::new());
+            self.gallery_hover.retain(None);
+        } else {
+            self.gallery_previews.retire();
+            self.gallery_hover.retain(None);
+        }
         if previews.paths.is_empty() {
             previews.files.retire();
         } else {
@@ -918,6 +1125,7 @@ fn group_header(
     >,
     metadata: &super::super::metadata::Metadata,
     colors: WorkbenchColors,
+    id_salt: &'static str,
 ) -> (Rect, Option<GroupSort>) {
     let Some(family) = family else {
         return (rect, None);
@@ -963,7 +1171,7 @@ fn group_header(
     };
     let show_type = group_sorts.is_some() && family != super::super::sorting::Category::Folder;
     let clicked = ui
-        .push_id(("family_header", family), |ui| {
+        .push_id(("family_header", family, id_salt), |ui| {
             let file = columns
                 .sort_header(ui, header, file_sort, colors, show_type)
                 .map(|column| {
@@ -1639,6 +1847,7 @@ mod tests {
                         None,
                         &manager.metadata,
                         colors,
+                        "test",
                     );
                 })
             });
@@ -2558,5 +2767,130 @@ mod tests {
         assert_eq!(manager.location().unwrap().scroll, manager.list_offsets[0]);
         assert!(manager.adjust_scroll);
         assert!(!manager.restore_scroll);
+    }
+
+    #[test]
+    fn inline_image_masonry_setting_applies_only_in_type_sorted_list_view() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "alpha.png",
+            "beta.jpg",
+            "gamma.png",
+            "delta.jpg",
+            "notes.txt",
+            "readme.txt",
+        ] {
+            std::fs::write(root.path().join(name), "fixture").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Enabling while sorted by Name keeps normal flat list rows.
+        manager.set_inline_image_masonry(true);
+        assert!(manager.inline_image_masonry());
+        assert!(!manager.inline_image_masonry_active());
+        assert_eq!(manager.list_rows.len(), 6);
+        assert!(manager.list_rows.iter().all(|row| !row.masonry));
+
+        // Sorting by Type activates inline masonry only for Images; Text stays normal rows.
+        manager.sort_by(Column::Type);
+        assert!(manager.inline_image_masonry_active());
+        assert_eq!(manager.list_rows.len(), 3);
+        assert!(manager.list_rows[0].masonry);
+        assert_eq!(manager.list_rows[0].entries, 0..4);
+        assert_eq!(manager.list_rows[0].group, Some(Category::Image));
+        assert!(!manager.list_rows[1].masonry);
+        assert!(!manager.list_rows[2].masonry);
+
+        // No inline "Masonry grid" checkbox is painted in the group header.
+        let ctx = egui::Context::default();
+        let output = list_frame(&mut manager, &ctx, vec![]);
+        let masonry_labels = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Masonry grid")
+            })
+            .count();
+        assert_eq!(
+            masonry_labels, 0,
+            "Images section must not show an inline 'Masonry grid' checkbox"
+        );
+
+        // Turning the setting off restores individual image rows cleanly.
+        manager.set_inline_image_masonry(false);
+        assert!(!manager.inline_image_masonry());
+        assert_eq!(manager.list_rows.len(), 6);
+        assert!(manager.list_rows.iter().all(|row| !row.masonry));
+    }
+
+    #[test]
+    fn inline_masonry_keyboard_navigation_and_subgroup_sort_reorder_cleanly() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "a.png", "b.jpg", "c.png", "d.jpg", "e.png", "f.jpg", "note.txt",
+        ] {
+            std::fs::write(root.path().join(name), "fixture").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        manager.inline_masonry_width = 500.0;
+        manager.set_inline_image_masonry(true);
+        assert!(manager.list_rows[0].masonry);
+        let cols = manager.inline_masonry_columns.max(1);
+        assert!(cols >= 2, "expected multiple masonry columns at width 500");
+
+        let selected_name = |m: &FileManager| {
+            m.location()
+                .and_then(|l| l.selected.as_ref())
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        };
+        let vis_name = |m: &FileManager, vis_idx: usize| {
+            m.directory.as_ref().unwrap().entries[m.visible[vis_idx]]
+                .name
+                .clone()
+        };
+
+        // Select first image, step right within masonry, then step down by column stride.
+        let first = manager.directory.as_ref().unwrap().entries[manager.visible[0]]
+            .path
+            .clone();
+        manager.select(first);
+        manager.move_side_by_side_selection(1, false);
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 1)));
+        manager.move_selection(true, false);
+        if 1 + cols < 6 {
+            assert_eq!(selected_name(&manager), Some(vis_name(&manager, 1 + cols)));
+        }
+        // Keep stepping down until we exit the masonry block into `note.txt`.
+        for _ in 0..8 {
+            manager.move_selection(true, false);
+        }
+        assert_eq!(selected_name(&manager).as_deref(), Some("note.txt"));
+        // Step back up lands on the last image inside the masonry block.
+        manager.move_selection(false, false);
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 5)));
+
+        // Reordering Images subgroup keeps masonry active and updates entry order.
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert!(manager.list_rows[0].masonry);
+        assert_eq!(vis_name(&manager, 0), "a.png");
+        assert_eq!(vis_name(&manager, 1), "b.jpg");
+        assert_eq!(vis_name(&manager, 5), "f.jpg");
     }
 }

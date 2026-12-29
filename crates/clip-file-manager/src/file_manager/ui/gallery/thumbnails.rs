@@ -2,7 +2,7 @@
 use super::*;
 use crate::file_manager::{filesystem::Entry, previews::EntryPreviews};
 
-pub(super) struct Request<'a> {
+pub(in crate::file_manager::ui) struct Request<'a> {
     pub entry: &'a Entry,
     pub edge: u32,
     pub orientation: u8,
@@ -23,7 +23,7 @@ impl<'a> Request<'a> {
     }
 }
 
-pub(super) fn schedule(
+pub(in crate::file_manager::ui) fn schedule(
     previews: &mut EntryPreviews,
     ctx: &egui::Context,
     visible: &[Request<'_>],

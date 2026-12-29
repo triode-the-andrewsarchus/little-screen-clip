@@ -1122,23 +1122,33 @@ impl FileManager {
                             self.containers
                                 .selection_offset(entry, selected, self.show_hidden)
                         });
-                    let heading = self
-                        .list_rows
-                        .get(visual_row)
+                    let row_ref = self.list_rows.get(visual_row);
+                    let heading = row_ref
                         .and_then(|row| row.group)
                         .map_or(0.0, |_| GROUP_HEADER_HEIGHT);
-                    let top = base + heading + nested;
+                    let row_bottom = self
+                        .list_offsets
+                        .get(visual_row + 1)
+                        .copied()
+                        .unwrap_or(base + heading + row_height);
+                    let (top, bottom) = if let Some(row) = row_ref.filter(|row| row.masonry) {
+                        let local_idx = index.saturating_sub(row.entries.start);
+                        let tile_top = base
+                            + heading
+                            + super::strip_height::INLINE_MASONRY_PAD
+                            + self.inline_masonry.item_offset(local_idx) * self.inline_masonry_unit;
+                        let tile_bottom =
+                            (tile_top + self.inline_masonry_unit * 2.0).min(row_bottom);
+                        (tile_top, tile_bottom)
+                    } else {
+                        (base + heading + nested, row_bottom)
+                    };
                     let pinned = if self.grouped_by_type() {
                         GROUP_HEADER_HEIGHT
                     } else {
                         0.0
                     };
                     let height = (ui.available_height() - pinned).max(1.0);
-                    let bottom = self
-                        .list_offsets
-                        .get(visual_row + 1)
-                        .copied()
-                        .unwrap_or(top + row_height);
                     // Reveal only the part outside the viewport. A selection
                     // change inside it must not evict and reload visible strips.
                     // Oversized rows align their top instead of oscillating.
@@ -1175,6 +1185,50 @@ impl FileManager {
             .min(self.list_rows.len() - 1);
         let row = self.list_rows.get(visual_row)?;
         let directory = self.directory.as_ref()?;
+        let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
+        let height =
+            (self.list_offsets.get(visual_row + 1)? - self.list_offsets[visual_row]).max(0.0);
+        if row.masonry {
+            let content_top =
+                self.list_offsets[visual_row] + heading + super::strip_height::INLINE_MASONRY_PAD;
+            let unit = self.inline_masonry_unit.max(1.0);
+            let local_y = (scroll - content_top).max(0.0) / unit;
+            let tiles = self.inline_masonry.placements(local_y, local_y + 4.0);
+            let local_idx = tiles.first().map_or(0, |tile| tile.index);
+            let primary_vis = (row.entries.start + local_idx).min(row.entries.end - 1);
+            let paths = self
+                .visible
+                .get(primary_vis)
+                .map(|&idx| directory.entries[idx].path.clone())
+                .into_iter()
+                .collect::<Vec<_>>();
+            if paths.is_empty() {
+                return None;
+            }
+            let fallbacks = (primary_vis + 1..row.entries.end)
+                .take(3)
+                .filter_map(|vis_idx| self.visible.get(vis_idx))
+                .map(|&idx| directory.entries[idx].path.clone())
+                .collect();
+            let within = if scroll < self.list_offsets[visual_row] + heading {
+                scroll - self.list_offsets[visual_row]
+            } else {
+                let tile_y = self
+                    .inline_masonry
+                    .item_offset(primary_vis - row.entries.start)
+                    * unit;
+                heading
+                    + super::strip_height::INLINE_MASONRY_PAD
+                    + (scroll - (content_top + tile_y)).max(0.0)
+            };
+            return Some(ListAnchor {
+                paths,
+                fallbacks,
+                within,
+                heading,
+                height,
+            });
+        }
         let paths = row
             .entries
             .clone()
@@ -1195,9 +1249,6 @@ impl FileManager {
             .filter_map(|next| self.visible.get(next.entries.start))
             .map(|&idx| directory.entries[idx].path.clone())
             .collect();
-        let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
-        let height =
-            (self.list_offsets.get(visual_row + 1)? - self.list_offsets[visual_row]).max(0.0);
         Some(ListAnchor {
             paths,
             fallbacks,
@@ -1254,7 +1305,19 @@ impl FileManager {
         }
         let start = self.list_offsets[visual_row];
         let new_height = (self.list_offsets[visual_row + 1] - start).max(0.0);
-        let within = if !matched_primary {
+        let within = if let Some(row) = self.list_rows.get(visual_row).filter(|r| r.masonry)
+            && matched_primary
+            && anchor.within > anchor.heading
+        {
+            let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
+            let tile_y = self
+                .inline_masonry
+                .item_offset(visible_idx.saturating_sub(row.entries.start))
+                * self.inline_masonry_unit.max(1.0);
+            let delta =
+                (anchor.within - heading - super::strip_height::INLINE_MASONRY_PAD).max(0.0);
+            (heading + super::strip_height::INLINE_MASONRY_PAD + tile_y + delta).min(new_height)
+        } else if !matched_primary {
             0.0
         } else if anchor.within > anchor.heading && (new_height - anchor.height).abs() > 0.5 {
             let remaining = (anchor.height - anchor.within).max(0.0);
@@ -1288,7 +1351,7 @@ impl FileManager {
             .iter()
             .position(|&idx| &directory.entries[idx].path == selected)
             .and_then(|vis_idx| self.list_rows.get(self.row_for_visible(vis_idx)))
-            .is_some_and(|row| row.side_by_side)
+            .is_some_and(|row| row.side_by_side || row.masonry)
     }
     fn move_side_by_side_selection(&mut self, delta: isize, extend: bool) {
         let Some(selected) = self
@@ -1311,7 +1374,7 @@ impl FileManager {
         let Some(row) = self.list_rows.get(visual_row) else {
             return;
         };
-        if !row.side_by_side {
+        if !(row.side_by_side || row.masonry) {
             return;
         }
         let target = visible_idx

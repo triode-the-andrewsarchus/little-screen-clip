@@ -250,11 +250,14 @@ pub(super) fn pack_run(len: usize, max_cols: usize) -> Vec<usize> {
     chunks
 }
 
+pub(super) const INLINE_MASONRY_PAD: f32 = 6.0;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ListRow {
     pub(super) entries: std::ops::Range<usize>,
     pub(super) group: Option<super::sorting::Category>,
     pub(super) side_by_side: bool,
+    pub(super) masonry: bool,
 }
 
 #[cfg(test)]

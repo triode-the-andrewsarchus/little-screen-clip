@@ -402,6 +402,7 @@ impl FileManager {
     pub(super) fn finish_sort(&mut self) {
         self.type_navigation.clear();
         self.gallery_layout.invalidate_order();
+        self.inline_masonry.invalidate_order();
         self.rebuild_visible();
         self.reveal_selection = self.selection_count() > 0;
         if let Some(location) = self.location_mut() {

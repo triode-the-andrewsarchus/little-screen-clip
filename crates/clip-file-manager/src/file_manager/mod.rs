@@ -402,6 +402,11 @@ pub(crate) struct FileManager {
     thumbnail_edge: f32,
     gallery_columns: usize,
     gallery_layout: gallery::Gallery,
+    inline_image_masonry: bool,
+    inline_masonry: gallery::Gallery,
+    inline_masonry_width: f32,
+    inline_masonry_unit: f32,
+    inline_masonry_columns: usize,
     gallery_selecting: bool,
     gallery_last_scroll_y: f32,
     gallery_last_scroll_time: f64,
@@ -502,6 +507,11 @@ impl FileManager {
             thumbnail_edge: 160.0,
             gallery_columns: 1,
             gallery_layout: Default::default(),
+            inline_image_masonry: false,
+            inline_masonry: Default::default(),
+            inline_masonry_width: 0.0,
+            inline_masonry_unit: 80.0,
+            inline_masonry_columns: 1,
             gallery_selecting: false,
             gallery_last_scroll_y: 0.0,
             gallery_last_scroll_time: 0.0,
@@ -591,6 +601,7 @@ impl FileManager {
         self.reveal_target = None;
         if path != self.path() {
             self.gallery_layout.retire();
+            self.inline_masonry.retire();
             self.video_previews.clear();
             self.video_start = None;
             self.music_selection = None;
@@ -1043,12 +1054,47 @@ impl FileManager {
         }
     }
 
+    pub(super) fn inline_image_masonry_available(&self) -> bool {
+        self.view == BrowserView::List
+            && !self.search.has_offline_results()
+            && !self.search.has_result_sources()
+            && self.search.answers.count() == 0
+            && !self.search.images.active()
+    }
+
+    pub(super) fn inline_image_masonry_active(&self) -> bool {
+        self.inline_image_masonry && self.inline_image_masonry_available() && self.grouped_by_type()
+    }
+
+    pub(in crate::file_manager) fn inline_image_masonry(&self) -> bool {
+        self.inline_image_masonry
+    }
+
+    pub(in crate::file_manager) fn set_inline_image_masonry(&mut self, enabled: bool) {
+        if self.inline_image_masonry == enabled {
+            return;
+        }
+        let anchor = self.list_anchor();
+        self.inline_image_masonry = enabled;
+        if !enabled {
+            self.inline_masonry.retire();
+            if self.view == BrowserView::List {
+                self.gallery_previews.retire();
+                self.gallery_hover.retain(None);
+            }
+        }
+        self.rebuild_list_offsets();
+        self.restore_list_anchor_smooth(anchor);
+        self.reveal_selection = false;
+    }
+
     fn rebuild_list_offsets(&mut self) {
         self.list_offsets.clear();
         self.list_rows.clear();
         self.list_groups.clear();
         self.list_offsets.push(0.0);
         let sort = self.list_sort().filter(|_| self.single_family.is_none());
+        let allow_inline_masonry = self.inline_image_masonry_active();
         let allow_side_by_side = !self.search.has_offline_results()
             && !self.search.has_result_sources()
             && self.search.answers.count() == 0
@@ -1059,6 +1105,57 @@ impl FileManager {
             while pos < self.visible.len() {
                 let entry = &directory.entries[self.visible[pos]];
                 let family = sort.and_then(|s| s.group_at(directory, &self.visible, pos));
+                if allow_inline_masonry && sorting::family(entry) == sorting::Category::Image {
+                    let mut end = pos + 1;
+                    while end < self.visible.len() {
+                        if sort
+                            .and_then(|s| s.group_at(directory, &self.visible, end))
+                            .is_some()
+                        {
+                            break;
+                        }
+                        if sorting::family(&directory.entries[self.visible[end]])
+                            != sorting::Category::Image
+                        {
+                            break;
+                        }
+                        end += 1;
+                    }
+                    let width = if self.inline_masonry_width > 1.0 {
+                        self.inline_masonry_width
+                    } else {
+                        640.0
+                    };
+                    let columns = ((width + 2.0) / (self.thumbnail_edge + 2.0))
+                        .floor()
+                        .clamp(1.0, 62.0) as usize;
+                    let unit = ((width + 2.0) / (columns * 2) as f32).max(1.0);
+                    self.inline_masonry_columns = columns;
+                    self.inline_masonry_unit = unit;
+                    self.inline_masonry.sync(
+                        directory,
+                        &self.visible[pos..end],
+                        self.show_hidden,
+                        columns * 2,
+                    );
+                    if let Some(category) = family {
+                        self.list_groups.push((self.list_rows.len(), category));
+                    }
+                    let heading = family.map_or(0.0, |_| ui::GROUP_HEADER_HEIGHT);
+                    let body_height = (self.inline_masonry.height() * unit - 2.0).max(unit * 2.0)
+                        + strip_height::INLINE_MASONRY_PAD * 2.0;
+                    self.list_rows.push(strip_height::ListRow {
+                        entries: pos..end,
+                        group: family,
+                        side_by_side: false,
+                        masonry: true,
+                    });
+                    self.list_offsets.push(
+                        self.list_offsets.last().copied().unwrap_or(0.0) + heading + body_height,
+                    );
+                    pos = end;
+                    continue;
+                }
                 let strip_profile = (!self.search.has_offline_results()
                     && (self.search.has_result_sources() || !container_preview::candidate(entry)))
                 .then(|| self.entry_strip_layout(entry))
@@ -1105,6 +1202,7 @@ impl FileManager {
                                 entries: chunk_start..(chunk_start + chunk_size),
                                 group: chunk_family,
                                 side_by_side,
+                                masonry: false,
                             });
                             self.list_offsets.push(
                                 self.list_offsets.last().copied().unwrap_or(0.0)
@@ -1134,6 +1232,7 @@ impl FileManager {
                     entries: pos..(pos + 1),
                     group: family,
                     side_by_side: false,
+                    masonry: false,
                 });
                 self.list_offsets.push(
                     self.list_offsets.last().copied().unwrap_or(0.0)
@@ -1173,20 +1272,49 @@ impl FileManager {
             if !(selected.is_some() && current_row.is_none()) {
                 let target_vis = match current_row {
                     Some((vis_idx, row_idx)) => {
-                        let col = vis_idx.saturating_sub(self.list_rows[row_idx].entries.start);
-                        let next_row_idx = if down {
-                            row_idx.saturating_add(1).min(self.list_rows.len() - 1)
+                        let cur_row = &self.list_rows[row_idx];
+                        if cur_row.masonry {
+                            let stride = self.inline_masonry_columns.max(1);
+                            let local = vis_idx.saturating_sub(cur_row.entries.start);
+                            if down {
+                                if vis_idx + stride < cur_row.entries.end {
+                                    vis_idx + stride
+                                } else if row_idx + 1 < self.list_rows.len() {
+                                    self.list_rows[row_idx + 1].entries.start
+                                } else {
+                                    return;
+                                }
+                            } else if local >= stride {
+                                vis_idx - stride
+                            } else if row_idx > 0 {
+                                self.list_rows[row_idx - 1].entries.end - 1
+                            } else {
+                                return;
+                            }
                         } else {
-                            row_idx.saturating_sub(1)
-                        };
-                        if next_row_idx == row_idx {
-                            return;
+                            let col = vis_idx.saturating_sub(cur_row.entries.start);
+                            let next_row_idx = if down {
+                                row_idx.saturating_add(1).min(self.list_rows.len() - 1)
+                            } else {
+                                row_idx.saturating_sub(1)
+                            };
+                            if next_row_idx == row_idx {
+                                return;
+                            }
+                            let row = &self.list_rows[next_row_idx];
+                            if row.masonry {
+                                if down {
+                                    row.entries.start
+                                } else {
+                                    row.entries.end - 1
+                                }
+                            } else {
+                                row.entries
+                                    .start
+                                    .saturating_add(col)
+                                    .min(row.entries.end - 1)
+                            }
                         }
-                        let row = &self.list_rows[next_row_idx];
-                        row.entries
-                            .start
-                            .saturating_add(col)
-                            .min(row.entries.end - 1)
                     }
                     None if down => 0,
                     None => self.visible.len().saturating_sub(1),

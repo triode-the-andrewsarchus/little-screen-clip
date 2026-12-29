@@ -72,6 +72,8 @@ pub struct FileManagerConfig {
     pub photo_mode: String,
     /// Whether the photo similarity canvas recurses into subdirectories.
     pub photo_recurse: bool,
+    /// Render Image sections as an inline masonry grid in type-sorted list view.
+    pub inline_image_masonry: bool,
     /// Maximum number of photos collected by a recursive similarity scan (default: 10,000).
     pub photo_recursive_limit: usize,
     /// Maximum subdirectory depth for a recursive similarity scan (default: 16).
@@ -93,6 +95,7 @@ impl Default for FileManagerConfig {
             constellation_pad_keys: ["zxcv", "asdf", "qwer", "1234"].map(str::to_owned),
             photo_mode: "masonry".to_string(),
             photo_recurse: false,
+            inline_image_masonry: false,
             photo_recursive_limit: 10_000,
             photo_recursive_depth: 16,
             photo_recursive_timeout_seconds: 3600,
@@ -1002,6 +1005,18 @@ impl AppConfig {
         save_setting_to_file("file_manager", "photo_recurse", recurse)
     }
 
+    /// Saves the Files preference for rendering Image sections as an inline masonry grid
+    /// in type-sorted list view.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to the configuration file fails.
+    pub fn save_file_manager_inline_image_masonry_to_file(
+        enabled: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        save_setting_to_file("file_manager", "inline_image_masonry", enabled)
+    }
+
     /// Returns the URL for downloading the Big-LaMa inpainting ONNX model.
     pub fn lama_model_url(&self) -> &str {
         self.ai_models
@@ -1816,13 +1831,15 @@ constellation_pad_keys = [";qjk", "aoeu", "',.p", "1234"]
         let defaults: AppConfig = toml::from_str("").unwrap();
         assert_eq!(defaults.file_manager.photo_mode, "masonry");
         assert!(!defaults.file_manager.photo_recurse);
+        assert!(!defaults.file_manager.inline_image_masonry);
         assert_eq!(defaults.file_manager.photo_recursive_limit, 10_000);
         assert_eq!(defaults.file_manager.photo_recursive_depth, 16);
         assert_eq!(defaults.file_manager.photo_recursive_timeout_seconds, 3600);
-        let original = "[file_manager]\nphoto_mode = \"similarity\"\nphoto_recurse = true\nphoto_recursive_limit = 12000\nphoto_recursive_depth = 24\nphoto_recursive_timeout_seconds = 0\n";
+        let original = "[file_manager]\nphoto_mode = \"similarity\"\nphoto_recurse = true\ninline_image_masonry = true\nphoto_recursive_limit = 12000\nphoto_recursive_depth = 24\nphoto_recursive_timeout_seconds = 0\n";
         let configured: AppConfig = toml::from_str(original).unwrap();
         assert_eq!(configured.file_manager.photo_mode, "similarity");
         assert!(configured.file_manager.photo_recurse);
+        assert!(configured.file_manager.inline_image_masonry);
         assert_eq!(configured.file_manager.photo_recursive_limit, 12_000);
         assert_eq!(configured.file_manager.photo_recursive_depth, 24);
         assert_eq!(configured.file_manager.photo_recursive_timeout_seconds, 0);
@@ -1833,10 +1850,14 @@ constellation_pad_keys = [";qjk", "aoeu", "',.p", "1234"]
             update_setting_in_text(original, "file_manager", "photo_mode", "masonry").unwrap();
         let updated =
             update_setting_in_text(&updated, "file_manager", "photo_recurse", false).unwrap();
+        let updated =
+            update_setting_in_text(&updated, "file_manager", "inline_image_masonry", false)
+                .unwrap();
         std::fs::write(&path, updated).unwrap();
         let loaded = AppConfig::load_from_path(&path).unwrap();
         assert_eq!(loaded.file_manager.photo_mode, "masonry");
         assert!(!loaded.file_manager.photo_recurse);
+        assert!(!loaded.file_manager.inline_image_masonry);
         assert_eq!(loaded.file_manager.photo_recursive_limit, 12_000);
         assert_eq!(loaded.file_manager.photo_recursive_depth, 24);
         assert_eq!(loaded.file_manager.photo_recursive_timeout_seconds, 0);
