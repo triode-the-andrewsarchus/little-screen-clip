@@ -21,6 +21,7 @@ pub enum TokenKind {
     InfrastructureNode,
     ContainerInstance,
     SoftwareSystemInstance,
+    InstanceOf,
     Group,
     SystemLandscape,
     SystemContext,
@@ -105,11 +106,12 @@ pub struct Token {
     pub kind: TokenKind,
     pub location: Location,
     pub len: usize,
+    pub word: Option<String>,
 }
 
 impl Token {
     pub fn new(kind: TokenKind, location: Location, len: usize) -> Self {
-        Self { kind, location, len }
+        Self { kind, location, len, word: None }
     }
 }
 
@@ -142,9 +144,11 @@ impl<'a> Lexer<'a> {
                 location: self.current_location(),
             });
         }
-        let mut tokens = Vec::new();
+        let mut tokens: Vec<Token> = Vec::new();
         loop {
-            let token = self.next_token()?;
+            let color = matches!(tokens.last().map(|t| &t.kind), Some(TokenKind::Identifier(key))
+                if ["background", "color", "colour", "stroke"].iter().any(|s| key.eq_ignore_ascii_case(s)));
+            let token = self.next_token(color)?;
             let is_eof = token.kind == TokenKind::Eof;
             tokens.push(token);
             if tokens.len() > MAX_TOKENS {
@@ -267,6 +271,9 @@ impl<'a> Lexer<'a> {
         s.push(first);
 
         while let Some(c) = self.peek() {
+            if c == '-' && self.chars.clone().nth(1).is_some_and(|(_, next)| next == '>') {
+                break;
+            }
             if c.is_alphanumeric() || c == '_' || c == '-' || c == '.' {
                 s.push(c);
                 self.advance();
@@ -329,6 +336,7 @@ impl<'a> Lexer<'a> {
             "infrastructurenode" => TokenKind::InfrastructureNode,
             "containerinstance" => TokenKind::ContainerInstance,
             "softwaresysteminstance" => TokenKind::SoftwareSystemInstance,
+            "instanceof" => TokenKind::InstanceOf,
             "group" => TokenKind::Group,
             "systemlandscape" => TokenKind::SystemLandscape,
             "systemcontext" => TokenKind::SystemContext,
@@ -347,7 +355,7 @@ impl<'a> Lexer<'a> {
             "animation" => TokenKind::Animation,
             "properties" => TokenKind::Properties,
             "perspectives" => TokenKind::Perspectives,
-            "tags" => TokenKind::Tags,
+            "tag" | "tags" => TokenKind::Tags,
             "technology" => TokenKind::Technology,
             "description" => TokenKind::Description,
             "url" => TokenKind::Url,
@@ -400,7 +408,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn next_token(&mut self) -> Result<Token> {
+    fn next_token(&mut self, color: bool) -> Result<Token> {
         self.skip_whitespace();
 
         let location = self.current_location();
@@ -466,6 +474,20 @@ impl<'a> Lexer<'a> {
                 }
             }
 
+            // After a colour property on this line, a bare #RRGGBB is a value.
+            // Everywhere else '#' still starts a comment, even '#abcdef'.
+            Some((start, '#')) if color => {
+                for _ in 0..6 {
+                    if !self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                        return Err(Error::Lexer { message: "Expected #RRGGBB".into(), location });
+                    }
+                    self.advance();
+                }
+                if self.peek().is_some_and(|c| !c.is_whitespace() && c != '}') {
+                    return Err(Error::Lexer { message: "Expected #RRGGBB".into(), location });
+                }
+                Ok(Token::new(TokenKind::String(self.input[start..start + 7].into()), location, 7))
+            }
             Some((_, '#')) => {
                 self.skip_line_comment();
                 Ok(Token::new(TokenKind::Comment, location, 0))
@@ -491,8 +513,10 @@ impl<'a> Lexer<'a> {
             Some((_, c)) if c.is_alphabetic() || c == '_' => {
                 let s = self.read_identifier(c);
                 let len = s.len();
-                let kind = self.keyword_or_identifier(&s);
-                Ok(Token::new(kind, location, len))
+                let mut rest = self.chars.clone().map(|(_, c)| c).skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
+                let is_reference = matches!((rest.next(), rest.next()), (Some('='), _) | (Some('-'), Some('>')));
+                let kind = if is_reference { TokenKind::Identifier(s.clone()) } else { self.keyword_or_identifier(&s) };
+                Ok(Token { kind, location, len, word: Some(s) })
             }
 
             Some((_, c)) => Err(Error::Lexer {

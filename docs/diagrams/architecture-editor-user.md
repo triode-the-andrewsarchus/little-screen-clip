@@ -29,6 +29,23 @@ takes you to the exact declaration in **Source**.
 
 ## Choose what a Structurizr view shows
 
+Use **Source** to change inline tags or style rules. The preview uses both
+inline tags and tags declared inside the element or relationship. A style
+can specify a hex color such as `background #214266` or a quoted shape.
+Relationship styles can specify `dashed true`.
+
+The rendered preview supports nested groups and local perspective styles.
+It uses the light scheme for diagrams. A workspace that only defines
+color schemes shows sample swatches for the light and dark rules.
+Perspective URLs and component discovery settings stay in the source.
+The preview draws the components declared in the file.
+
+An animated view appears as numbered pictures. Each line of the
+`animation` block reveals a group of elements. The positions stay fixed,
+so you can follow a connection when its second endpoint appears. Zoom in
+to compare steps. When selectors cannot be resolved or the sheet would
+exceed 16 panels, the preview keeps the complete view and adds a note.
+
 - Select **Pipeline** beside **Model**. Clear **Preview worker** under
   **Members**. The editor adds an exclusion to this view and leaves the
   model and other views intact. Check the box to bring the worker back.
@@ -90,6 +107,17 @@ Use **New view** to add a deployment view for the environment.
   Change roles within a family, such as a container to a database
   container. The technology and description keep their original slots.
   See the [Mermaid C4 guide](mermaid-c4-user.md) for the Mermaid dialect.
+
+The preview works offline. It includes the C4 library, ArchiMate macros
+and a selection of Office infrastructure icons. A C4 include that names
+one of the seven standard files on the upstream GitHub `master` branch
+uses the bundled version. For portable diagrams, use a name such as
+`!include <C4/C4_Container>`. The preview never downloads includes or
+reads neighboring files.
+
+A standalone `nwdiag { ... }` block inside an `@startuml` or
+`@startnwdiag` section uses the network diagram renderer. Edit these
+blocks, timing tracks, map fields and multiline legends in **Source**.
 
 ## Save and recover
 

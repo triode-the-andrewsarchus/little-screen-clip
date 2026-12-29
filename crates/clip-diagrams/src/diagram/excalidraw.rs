@@ -1,14 +1,16 @@
 //! Native drawing layout, verified handwriting faces and bounded raster assets.
-use super::{DrawingLayout, ImagePolicy, Rendered};
+use super::{DrawingLayout, ImagePolicy, Rendered, pinned_images};
 use excalidraw_render::{
-    OutputFormat, RenderRequest, Renderer, ResourceLimits, SceneDocument, Sizing,
+    CompatibilityReport, DiagnosticCode, DiagnosticDetails, OutputFormat, RenderOutcome,
+    RenderRequest, RenderRequestBuilder, Renderer, ResourceLimits, SceneDocument, Sizing,
+    SupplementalAssets,
 };
 
 pub use excalidraw_render::{measure_text, measure_text_runs};
 
 pub(super) fn render(source: &str) -> Result<Rendered, String> {
-    let scene = SceneDocument::parse(source.trim_start_matches('\u{feff}').as_bytes())
-        .map_err(|error| error.to_string())?;
+    let source = source.trim_start_matches('\u{feff}');
+    let scene = SceneDocument::parse(source.as_bytes()).map_err(|error| error.to_string())?;
     let limits = ResourceLimits::builder()
         .max_scene_bytes(super::MAX_DRAWING_SOURCE as u64)
         .max_elements(2048)
@@ -22,19 +24,23 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
         .max_text_scalars_per_element(4096)
         .max_total_text_scalars(32_768)
         .max_svg_dimension(16_384.0)
-        .max_diagnostics(128)
+        .max_diagnostics(512)
         .max_working_bytes(128 * 1024 * 1024)
-        .max_output_bytes(super::MAX_SVG as u64)
+        .max_output_bytes(super::MAX_INTERMEDIATE_SVG as u64)
         .build()
         .map_err(|error| error.to_string())?;
-    let request = RenderRequest::builder(OutputFormat::Svg)
+    let builder = RenderRequest::builder(OutputFormat::Svg)
         .sizing(Sizing::Scale(1.0))
-        .resource_limits(limits)
-        .build()
-        .map_err(|error| error.to_string())?;
+        .resource_limits(limits);
+    let request = builder.clone().build().map_err(|error| error.to_string())?;
     let output = Renderer::new()
         .render(&scene, &request)
         .map_err(|error| error.to_string())?;
+    let keys = failed_attachments(output.report());
+    let pictures = pinned_images::load(keys.iter().map(String::as_str));
+    let replacement = render_with_pictures(source, pictures, builder);
+    let repaired = replacement.is_some();
+    let output = replacement.unwrap_or(output);
     let viewport = output.viewport();
     let (artifact, report) = output.into_parts();
     let raw = String::from_utf8(artifact.into_bytes()).map_err(|error| error.to_string())?;
@@ -43,7 +49,7 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
         [raw],
         super::fonts::metric_fonts(),
         "Helvetica",
-        ImagePolicy::EmbeddedRaster,
+        ImagePolicy::Drawing,
         super::ViewportPolicy::Preserve,
     )?;
     let layout = DrawingLayout {
@@ -60,6 +66,9 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
         );
     }
     warnings.extend(report.diagnostics().iter().map(ToString::to_string));
+    if repaired {
+        warnings.insert(0, "This preview uses registered copies of missing or damaged images. The original attachments are unchanged.".into());
+    }
     let mut rendered = super::rasterize_svg(svg, true, ImagePolicy::EmbeddedRaster)?;
     rendered.drawing = Some(layout);
     rendered.warnings.extend(warnings);
@@ -67,8 +76,60 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
     rendered.validate(little_clip_core::diagram::Format::Excalidraw)?;
     Ok(rendered)
 }
+
+// Prefer the authored bytes. Only retry IDs the renderer specifically marked
+// missing or undecodable, never a resource-limit or unsupported-format error.
+fn failed_attachments(report: &CompatibilityReport) -> Vec<String> {
+    report
+        .diagnostics()
+        .iter()
+        .filter_map(|note| {
+            if !matches!(
+                note.code(),
+                DiagnosticCode::IMAGE_DECODE_FAILED | DiagnosticCode::IMAGE_MISSING_FILE
+            ) {
+                return None;
+            }
+            let DiagnosticDetails::Asset { asset_id, .. } = note.details()? else {
+                return None;
+            };
+            Some(format!("excalidraw:{asset_id}"))
+        })
+        .collect()
+}
+
+fn render_with_pictures(
+    source: &str,
+    pictures: pinned_images::Pictures,
+    request: RenderRequestBuilder,
+) -> Option<RenderOutcome> {
+    if pictures.is_empty() {
+        return None;
+    }
+    let mut original: serde_json::Value = serde_json::from_str(source).ok()?;
+    let mut assets = SupplementalAssets::builder();
+    for (key, picture) in pictures {
+        let file_id = key.strip_prefix("excalidraw:")?;
+        // Scene files take precedence over supplemental assets. Remove
+        // the failed entry in this disposable rendering copy only.
+        if let Some(files) = original
+            .get_mut("files")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            files.remove(file_id);
+        }
+        assets = assets.asset(file_id, picture.png.as_ref().clone());
+    }
+    let scene = SceneDocument::parse(&serde_json::to_vec(&original).ok()?).ok()?;
+    let request = request
+        .supplemental_assets(assets.build().ok()?)
+        .build()
+        .ok()?;
+    Renderer::new().render(&scene, &request).ok()
+}
+
 fn attribution(svg: &str) -> Result<Option<String>, String> {
-    let document = super::svg_document(svg)?;
+    let document = super::engine_document(svg)?;
     Ok(document
         .root_element()
         .children()
@@ -109,6 +170,27 @@ mod tests {
         }
         assert!(measure_text_runs(&["a\nb"], 5, 24.).is_err());
         assert!(measure_text_runs(&[&"x".repeat(4096), "y"], 5, 24.).is_err());
+    }
+
+    #[test]
+    fn stale_bound_text_fits_its_saved_box_without_shrinking_free_text() {
+        let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
+        let mut drawing: serde_json::Value = serde_json::from_str(source).unwrap();
+        for element in drawing["elements"].as_array_mut().unwrap() {
+            if matches!(element["id"].as_str(), Some("capture-label" | "caption")) {
+                element["text"] = "Capture a longer label".into();
+                element["originalText"] = element["text"].clone();
+                element["textAlign"] = "center".into();
+                element["width"] = 110.into();
+            }
+        }
+        let rendered = render(&drawing.to_string()).unwrap();
+        let tree = super::super::retained::prepare(&rendered.svg).unwrap().tree;
+        let bounds = |id: &str| tree.node_by_id(id).unwrap().abs_bounding_box().unwrap();
+        let label = bounds("graph-0-drawing-element-636170747572652d6c6162656c");
+        let caption = bounds("graph-0-drawing-element-63617074696f6e");
+        assert!((100.0..=111.0).contains(&label.width()), "{label:?}");
+        assert!(caption.width() > 150.0, "{caption:?}");
     }
 
     #[test]
@@ -196,6 +278,49 @@ mod tests {
         assert_eq!(rendered.drawing.unwrap().origin, [-10.0, -10.0]);
         assert_eq!(rendered.drawing.unwrap().size, [160.0, 100.0]);
         assert!(rendered.warnings.is_empty(), "{:?}", rendered.warnings);
+    }
+
+    #[test]
+    fn only_failed_attachments_are_candidates_for_an_offline_copy() {
+        use crate::diagram::images;
+        let source = include_str!("../../../../docs/examples/diagrams/drawing.excalidraw");
+        let mut scene: serde_json::Value = serde_json::from_str(source).unwrap();
+        let original = scene["files"]["gradient"]["dataURL"].as_str().unwrap();
+        let (png, _) = data_url::DataUrl::process(original)
+            .unwrap()
+            .decode_to_vec()
+            .unwrap();
+        let request = || RenderRequest::builder(OutputFormat::Svg);
+        let draw = |source: &str| {
+            Renderer::new()
+                .render(
+                    &SceneDocument::parse(source.as_bytes()).unwrap(),
+                    &request().build().unwrap(),
+                )
+                .unwrap()
+        };
+        let healthy = draw(source);
+        assert!(failed_attachments(healthy.report()).is_empty());
+        scene["files"]["gradient"]["dataURL"] =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAY".into();
+        let damaged = scene.to_string();
+        let failure = draw(&damaged);
+        let keys = failed_attachments(failure.report());
+        assert_eq!(keys, ["excalidraw:gradient"]);
+        let mut pictures = pinned_images::Pictures::new();
+        pictures.insert(
+            keys[0].clone(),
+            images::decode("image/png", &png, &images::Budget::default()).unwrap(),
+        );
+        let recovered = render_with_pictures(&damaged, pictures, request()).unwrap();
+        assert!(failed_attachments(recovered.report()).is_empty());
+        assert_eq!(healthy.viewport(), recovered.viewport());
+        assert!(
+            String::from_utf8(recovered.into_parts().0.into_bytes())
+                .unwrap()
+                .contains("data:image/png;base64,")
+        );
+        assert_eq!(failed_attachments(draw(&damaged).report()), keys);
     }
 
     #[test]

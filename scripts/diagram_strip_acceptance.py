@@ -30,12 +30,19 @@ def exercise(session, root):
         session.observe("01-rendered-rows", ["a-timing.wavejson", "b-flow.mermaid", "c-invalid.wavejson"])
         _, y = session.word("01-rendered-rows", "a-timing.wavejson")
         with Image.open(session.output / "01-rendered-rows.png") as image:
-            # Check the span of the signal strokes independent of antialiasing.
-            strip = image.convert("L").crop((430, y + 22, 1150, y + 76))
-            signals = strip.crop((40, 0, 220, strip.height))
+            # A wide waveform fits as one centered overview. Locate the white
+            # paper first so the dark row margins cannot count as strokes.
+            strip = image.convert("L").crop((416, y + 22, 1176, y + 80))
+            bounds = strip.point(lambda v: 255 if v >= 246 else 0).getbbox()
+            if not bounds or abs(bounds[0] + bounds[2] - strip.width) > 8:
+                return False
+            paper = strip.crop(bounds)
+            if paper.width < 220 or paper.height < 50:
+                return False
+            signals = paper.crop((40, 0, paper.width - 6, paper.height))
             columns, rows = signals.point(lambda v: 255 if v < 160 else 0).getprojection()
-            return (sum(strip.histogram()[246:]) > strip.width * strip.height * .6
-                    and sum(columns) > 160 and sum(rows) > 26)
+            return (sum(paper.histogram()[246:]) > paper.width * paper.height * .6
+                    and sum(columns) > signals.width * .8 and sum(rows) > 26)
 
     wait_for(ready, "white timing paper with visible signal geometry", timeout_seconds=45)
     text = (session.output / "01-rendered-rows.txt").read_text()

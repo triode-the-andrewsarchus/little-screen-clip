@@ -36,7 +36,7 @@ mod tests {
             ("", "empty"),
             ("a\tb", "tab"),
             (&"x".repeat(257), "columns"),
-            (&"x\n".repeat(129), "rows"),
+            (&"x\n".repeat(257), "rows"),
         ] {
             assert!(svg(source).unwrap_err().to_lowercase().contains(text));
         }

@@ -2,8 +2,11 @@
 """Exercise native harness strips, source preview and Markdown embedding."""
 import hashlib
 from pathlib import Path
+from statistics import mean
+
 from PIL import Image
 
+from diagram_schema_acceptance import artwork, channel_difference
 from file_manager_acceptance import (
     application_arguments, media_fixture_directory, run_application_acceptance, wait_for, write_text,
 )
@@ -11,6 +14,30 @@ from text_strip_acceptance import hover_observation
 
 
 SOURCE = (Path(__file__).resolve().parents[1] / "docs/examples/diagrams/harness.wireviz").read_text()
+CANVAS = (100, 280, 915, 690)
+INSPECTOR = (900, 280, 1180, 690)
+
+
+def conductor_band(session, shot, color, bounds=CANVAS):
+    """Find the largest contiguous swatch in the requested area, independent of text recognition."""
+    with Image.open(session.output / f"{shot}.png") as screen:
+        image = screen.crop(bounds).convert("RGB")
+    distance = channel_difference(image, Image.new("RGB", image.size, color))
+    pending = {(i % image.width, i // image.width)
+               for i, delta in enumerate(distance.tobytes()) if delta <= 2}
+    largest = []
+    while pending:
+        frontier, component = [pending.pop()], []
+        while frontier:
+            x, y = frontier.pop()
+            component.append((x, y))
+            neighbors = pending.intersection(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+            pending.difference_update(neighbors)
+            frontier.extend(neighbors)
+        largest = max(largest, component, key=len)
+    assert len(largest) > 80, f"no substantial swatch for {color} in {bounds}"
+    xs, ys = zip(*largest)
+    return bounds[0] + round(mean(xs)), bounds[1] + round(mean(ys))
 
 
 def fixtures(root):
@@ -27,11 +54,11 @@ def has_rendered_headers(path):
                    for r, g, b in zip(pixels, pixels, pixels)) > 800
 
 
-def rendered_observation(session, name, expected):
+def rendered_observation(session, name, expected, *, wire_color=None):
     path = session.output / f"{name}.png"
     def ready():
         session.observe(name, expected, timeout_seconds=45)
-        return has_rendered_headers(path)
+        return has_rendered_headers(path) and (wire_color is None or artwork(path, wire_color, bounds=CANVAS))
     wait_for(ready, "rendered harness tables rather than matching source text")
 
 
@@ -57,12 +84,13 @@ def graphical_edits(session, root):
     x, y = session.word("09-label-undo", "Supply", minimum_y=300)
     session.click(x + 8, y)
     session.observe("10-selected-wire", ["Wire color", "Electrical path"])
-    x, y = session.word("10-selected-wire", "BU", minimum_y=200)
-    session.click(x + 5, y)
+    blue = (0, 102, 255)  # WireViz BU
+    session.click(*conductor_band(session, "10-selected-wire", blue, INSPECTOR))
     session.key("s", "ctrl")
     changed = SOURCE.replace("colors: [BK, RD, GNYE]", "colors: [BK, BU, GNYE]")
     wait_for(lambda: path.read_text() == changed, "native conductor color edit save")
-    rendered_observation(session, "11-color-saved", ["Wire color", "BU", "Electrical path"])
+    # The inspector always contains blue. Require the saved color on the loom.
+    rendered_observation(session, "11-color-saved", ["Wire color", "Electrical path"], wire_color=blue)
     session.key("z", "ctrl")
     session.key("s", "ctrl")
     wait_for(lambda: path.read_text() == SOURCE, "conductor edit undo restores exact source bytes")
@@ -70,7 +98,7 @@ def graphical_edits(session, root):
     session.observe("12-native-zoom", ["1600%", "Harness explorer"])
     x, y = session.word("12-native-zoom", "Fit", tree=True)
     session.click(x + 6, y)
-    rendered_observation(session, "13-fit", ["RETURN", "Supply", "Signal"])
+    rendered_observation(session, "13-fit", ["RETURN", "Supply", "Signal"], wire_color=(255, 0, 0))
 
 
 def exercise(session, root):

@@ -48,6 +48,16 @@ returned alias map ties each view member to its declaration, including
 multiple deployments of a single container. The editor never guesses
 identity from a display label.
 
+For a static or deployment animation, the parser groups selectors by
+source line. The preview resolves element and instance names, static
+declarations, outgoing neighbor selectors and `element.tag==` against
+the members of that view. It removes undisclosed element and edge groups
+from copies of the single native layout. A final frame that would omit
+an element, unknown selectors or an over-budget sequence fall back to
+the complete diagram. The ordinary compositor scopes SVG IDs before
+numbered panels are arranged into a sheet. Separate limits of 16 planes
+and 256 selectors per animation bound the expansion.
+
 View binding caps the model at 32 KiB and 512 statement rows, with at
 most 128 element declaration tokens and 512 arrows across the document.
 It accepts up to 16 views, 64 resolved members and 256 relationships or

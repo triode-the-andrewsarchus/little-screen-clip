@@ -177,6 +177,21 @@ fn activity_end_parts() -> Vec<IRegex> {
     ]
 }
 
+// Older activity sources terminate actions with an SDL shape marker. Parse it
+// on a complete action line, before looking for a multiline semicolon.
+fn activity_style(arg: &RegexResult, group: &Stereogroup) -> BoxStyle {
+    match arg.get("END", 0) {
+        Some("<") => BoxStyle::SdlInput,
+        Some(">") => BoxStyle::SdlOutput,
+        Some("|") => BoxStyle::SdlProcedure,
+        Some("\\") => BoxStyle::SdlLoad,
+        Some("/") => BoxStyle::SdlSave,
+        Some("}") => BoxStyle::SdlContinuous,
+        Some("]") => BoxStyle::SdlTask,
+        _ => group.box_style(),
+    }
+}
+
 fn multiline_end() -> IRegex {
     let mut parts = vec![
         IRegex::start(),
@@ -1132,7 +1147,7 @@ pub fn commands() -> Vec<Cmd> {
                 stereo::optional_pattern("IGNORED"),
                 IRegex::leaf(":"),
                 IRegex::named("LABEL", "(.*?)"),
-                IRegex::leaf(";"),
+                IRegex::named("END", r"([;<>|\\/}\]])"),
             ];
             parts.extend(activity_end_parts());
             parts
@@ -1153,7 +1168,7 @@ pub fn commands() -> Vec<Cmd> {
             }
             d.add_activity(
                 Display::with_newlines(Some(label)),
-                stereogroup.box_style(),
+                activity_style(arg, &stereogroup),
                 url,
                 &stereogroup,
             )

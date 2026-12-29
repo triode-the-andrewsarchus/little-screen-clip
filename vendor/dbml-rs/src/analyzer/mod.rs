@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use core::str::FromStr;
 
 use self::err::*;
+pub(crate) use self::err::Diagnostics;
 use crate::DEFAULT_SCHEMA;
 use crate::ast::*;
 
@@ -13,6 +14,30 @@ mod indexer;
 
 use helper::*;
 use indexer::*;
+
+/// Preview separate declarations only when the source has no shared name bindings.
+pub(crate) fn analyze_preview(schema: &SchemaBlock, warnings: &mut Diagnostics) -> AnalyzerResult<()> {
+  let Err(error) = analyze(schema, Some(warnings)) else { return Ok(()); };
+  if error.kind != Err::DuplicateTableName
+    || !schema.authored_blocks.iter().all(|block| {
+      matches!(block, TopLevelBlock::Table(table) if table.ident.alias.is_none()
+        && table.partials.is_empty()
+        && table.cols.iter().all(|column| column.settings.as_ref().is_none_or(|settings| settings.refs.is_empty())))
+    })
+  {
+    return Err(error);
+  }
+
+  warnings.push_message(
+    &error.report,
+    "Duplicate table name. The schema is invalid. The preview shows separate declarations in source order.",
+  );
+  for block in &schema.blocks {
+    let standalone = SchemaBlock { input: schema.input, blocks: alloc::vec![block.clone()], ..Default::default() };
+    analyze(&standalone, Some(warnings))?;
+  }
+  Ok(())
+}
 
 /// Represents a struct of indexing information after analyzing.
 #[derive(Debug, Clone)]
@@ -67,7 +92,7 @@ pub struct TableRef {
 /// let analyzed_indexer = analyzing_result.unwrap();
 /// // of the parsed and analyzed DBML text.
 /// ```
-pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
+pub fn analyze(schema_block: &SchemaBlock, mut preview: Option<&mut Diagnostics>) -> AnalyzerResult<AnalyzedIndexer> {
   let input = schema_block.input;
   let projects = schema_block.projects();
   let tables = schema_block.tables();
@@ -101,7 +126,7 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
       if let Some(settings) = &col.settings {
         if settings.is_pk {
           if !tmp_table_indexer.pk_list.is_empty() {
-            throw_err(Err::DuplicatePrimaryKey, &col.span_range, input)?;
+            report(throw_err(Err::DuplicatePrimaryKey, &col.span_range, input), preview.as_deref_mut())?;
           }
           if settings.nullable == Some(Nullable::Null) {
             throw_err(Err::NullablePrimaryKey, &col.span_range, input)?;
@@ -112,12 +137,6 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
 
           tmp_table_indexer.pk_list.push(col.name.to_string.clone())
         }
-        if settings.is_unique {
-          tmp_table_indexer
-            .unique_list
-            .push(BTreeSet::from([col.name.to_string.clone()]))
-        }
-
         let filtered: BTreeSet<_> = settings
           .attributes
           .iter()
@@ -163,7 +182,17 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
         for ident in &def.cols {
           if let IndexesColumnType::String(col_name) = ident {
             if !table.cols.iter().any(|col| col.name.to_string == col_name.to_string) {
-              throw_err(Err::ColumnNotFound, &col_name.span_range, input)?;
+              report(
+                throw_err(
+                  Err::IndexColumnNotFound {
+                    table: table.ident.name.to_string.clone(),
+                    column: col_name.to_string.clone(),
+                  },
+                  &col_name.span_range,
+                  input,
+                ),
+                preview.as_deref_mut(),
+              )?;
             }
           }
         }
@@ -172,18 +201,12 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
           Some(settings) => {
             check_attr_duplicate_keys(&settings.attributes, input)?;
 
-            if vec![settings.is_pk, settings.is_unique, settings.r#type.is_some()]
-              .into_iter()
-              .filter(|x| *x)
-              .count()
-              > 1
-            {
-              throw_err(Err::InvalidIndexesSetting, &settings.span_range, input)?;
-            }
-
             if settings.is_pk {
+              if settings.is_unique {
+                report(throw_err(Err::InvalidIndexesSetting, &settings.span_range, input), preview.as_deref_mut())?;
+              }
               if !tmp_table_indexer.pk_list.is_empty() {
-                throw_err(Err::DuplicatePrimaryKey, &def.span_range, input)?;
+                report(throw_err(Err::DuplicatePrimaryKey, &def.span_range, input), preview.as_deref_mut())?;
               }
 
               tmp_table_indexer.pk_list.extend(ident_strings.clone())
@@ -191,9 +214,9 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
               if tmp_table_indexer
                 .unique_list
                 .iter()
-                .any(|uniq_item| idents.iter().all(|id| uniq_item.contains(&id.to_string)))
+                .any(|uniq_item| eq_elements(uniq_item.iter(), ident_strings.iter()))
               {
-                throw_err(Err::DuplicateUniqueKey, &def.span_range, input)?;
+                report(throw_err(Err::DuplicateUniqueKey, &def.span_range, input), preview.as_deref_mut())?;
               }
 
               tmp_table_indexer
@@ -205,30 +228,32 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
               if tmp_table_indexer
                 .indexed_list
                 .iter()
-                .any(|(idx_item, idx_type)| idx_item == &ident_strings && idx_type == &settings.r#type)
+                .any(|other| same_index_members(other, def) && other.settings.as_ref().and_then(|settings| settings.r#type.as_ref()) == settings.r#type.as_ref())
               {
                 throw_err(Err::DuplicateIndexKey, &def.span_range, input)?;
               }
 
-              tmp_table_indexer
-                .indexed_list
-                .push((ident_strings, settings.r#type.clone()));
+              tmp_table_indexer.indexed_list.push(def);
             }
           }
           None => {
             if tmp_table_indexer
               .indexed_list
               .iter()
-              .any(|(idx_item, _)| idx_item == &ident_strings)
+              .any(|other| same_index_members(other, def))
             {
               throw_err(Err::DuplicateIndexKey, &def.span_range, input)?;
             }
 
-            tmp_table_indexer.indexed_list.push((ident_strings, None))
+            tmp_table_indexer.indexed_list.push(def)
           }
         };
       }
     }
+  }
+
+  if indexed_refs.iter().map(|reference| reference.lhs.compositions.len().max(reference.rhs.compositions.len())).sum::<usize>() > 2048 {
+    throw_err(Err::RelationshipBudget, &schema_block.span_range, input)?;
   }
 
   // validate table column types
@@ -239,80 +264,12 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
         .clone()
         .into_iter()
         .map(|col| {
-          let type_name = col.r#type.type_name;
-
-          let type_name = match type_name {
-            ColumnTypeName::Undef => {
-              unreachable!("undef field type must not appear");
+          let type_name = match resolve_named_type(&col, table, &indexer, input) {
+            Ok(type_name) => type_name,
+            Err(error) => {
+              report(Err(error), preview.as_deref_mut())?;
+              ColumnTypeName::Raw(col.r#type.raw.clone())
             }
-            ColumnTypeName::Raw(raw_type) => {
-              match ColumnTypeName::from_str(&raw_type) {
-                Ok(type_name) => {
-                  if !col.r#type.args.is_empty() {
-                    // TODO: add support for interval
-                    match type_name {
-                      ColumnTypeName::VarChar
-                      | ColumnTypeName::Char
-                      | ColumnTypeName::Time
-                      | ColumnTypeName::Timestamp
-                      | ColumnTypeName::Timetz
-                      | ColumnTypeName::Timestamptz
-                      | ColumnTypeName::Bit
-                      | ColumnTypeName::Varbit => {
-                        if col.r#type.args.len() != 1 {
-                          throw_err(Err::InvalidDataTypeArguments { raw_type, n_arg: 1 }, &col.r#type.span_range, input)?;
-                        }
-                      }
-                      ColumnTypeName::Decimal => {
-                        if col.r#type.args.len() != 2 {
-                          throw_err(Err::InvalidDataTypeArguments { raw_type, n_arg: 2 }, &col.r#type.span_range, input)?;
-                        }
-                      }
-                      _ =>  {
-                        throw_err(Err::InvalidDataTypeArguments { raw_type, n_arg: 0 }, &col.r#type.span_range, input)?
-                      },
-                    };
-
-                    if !col.r#type.args.iter().all(|arg| matches!(arg, Value::Integer(_))) {
-                      throw_err(Err::InvalidArgumentValue, &col.r#type.span_range, input)?;
-                    }
-                  }
-
-                  type_name
-                }
-                Err(_) => {
-                  let splited: Vec<_> = raw_type.split('.').collect();
-
-                  let (enum_schema, enum_name) = match splited.len() {
-                    1 => (None, raw_type),
-                    2 => (Some(splited[0].to_string()), splited[1].to_string()),
-                    _ => throw_err(Err::InvalidEnum, &col.r#type.span_range, input)?,
-                  };
-
-                  match &col.settings {
-                    Some(ColumnSettings { attributes, default: Some(default_value), .. }) => {
-                      let default_value_span = attributes.iter()
-                        .find_map(|attr| {
-                          (attr.key.to_string == "default").then(|| attr.value.as_ref().map(|v| &v.span_range))
-                        })
-                        .and_then(|opt_span| opt_span)
-                        .unwrap_or_else(|| unreachable!("default value is missing"));
-
-                      match indexer.lookup_enum_values(&enum_schema, &enum_name, &vec![default_value.to_string()]) {
-                        (false, (_, _)) => throw_err(Err::SchemaNotFound, &col.r#type.span_range, input)?,
-                        (true, (false, _)) => throw_err(Err::EnumNotFound, &col.r#type.span_range, input)?,
-                        (true, (true, f)) if f.iter().any(|f| f == &false) => throw_err(Err::EnumValueNotFound, &default_value_span, input)?,
-                        _ => ColumnTypeName::Enum(enum_name)
-                      }
-                    }
-                    _ => {
-                      ColumnTypeName::Enum(enum_name)
-                    }
-                  }
-                }
-              }
-            }
-            _ => unreachable!("preprocessing data type name is not raw"),
           };
 
           // TODO: add more validation
@@ -404,7 +361,7 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
       check_attr_duplicate_keys(&settings.attributes, input)?;
     }
 
-    indexed_ref.validate_ref_type(&tables, &indexer, input)?;
+    report(indexed_ref.validate_ref_type(&tables, &indexer, input), preview.as_deref_mut())?;
 
     let count = indexed_refs
       .iter()
@@ -412,11 +369,97 @@ pub fn analyze(schema_block: &SchemaBlock) -> AnalyzerResult<AnalyzedIndexer> {
       .count();
 
     if count != 1 {
-      throw_err(Err::ConflictRelation, &indexed_ref.span_range, input)?;
+      report(throw_err(Err::ConflictRelation, &indexed_ref.span_range, input), preview.as_deref_mut())?;
     }
   }
 
   Ok(AnalyzedIndexer { indexed_refs, indexer })
+}
+
+
+fn resolve_named_type(
+  col: &TableColumn,
+  table: &TableBlock,
+  indexer: &Indexer,
+  input: &str,
+) -> AnalyzerResult<ColumnTypeName> {
+  let ty = &col.r#type;
+  let ColumnTypeName::Raw(name) = &ty.type_name else {
+    unreachable!("preprocessing data type name is not raw");
+  };
+  if ty.schema.is_none() && let Ok(builtin) = ColumnTypeName::from_str(&name.to_ascii_lowercase()) {
+    validate_builtin_arguments(ty, &builtin, name, input)?;
+    return Ok(builtin);
+  }
+
+  let namespace = ty.schema.as_ref().or(table.ident.schema.as_ref())
+    .map_or(DEFAULT_SCHEMA, |schema| schema.to_string.as_str());
+  let enumeration = indexer.enum_members(namespace, name).map(|members| (namespace, members))
+    .or_else(|| {
+      if ty.schema.is_none() && namespace != DEFAULT_SCHEMA {
+        indexer.enum_members(DEFAULT_SCHEMA, name).map(|members| (DEFAULT_SCHEMA, members))
+      } else {
+        None
+      }
+    });
+  let default = col.settings.as_ref().and_then(|settings| {
+    settings.attributes.iter()
+      .find(|attribute| attribute.key.to_string == "default")
+      .and_then(|attribute| attribute.value.as_ref())
+  });
+  let Some((namespace, members)) = enumeration else {
+    if default.is_some_and(|value| matches!(value.value, Value::Enum(_) | Value::String(_))) {
+      throw_err(Err::EnumNotFound, &ty.span_range, input)?;
+    }
+    return Ok(ColumnTypeName::Raw(ty.raw.clone()));
+  };
+  let qualified = format!("{namespace}.{name}");
+  if let Some(default) = default {
+    validate_enum_default(default, members, name, &qualified, input)?;
+  }
+  Ok(ColumnTypeName::Enum(qualified))
+}
+
+fn validate_builtin_arguments(
+  ty: &ColumnType, builtin: &ColumnTypeName, name: &str, input: &str,
+) -> AnalyzerResult<()> {
+  if ty.args.is_empty() {
+    return Ok(());
+  }
+  let expected = match builtin {
+    ColumnTypeName::VarChar | ColumnTypeName::Char | ColumnTypeName::Time
+    | ColumnTypeName::Timestamp | ColumnTypeName::Timetz | ColumnTypeName::Timestamptz
+    | ColumnTypeName::Bit | ColumnTypeName::Varbit => 1,
+    ColumnTypeName::Decimal => 2,
+    _ => 0,
+  };
+  if ty.args.len() != expected as usize {
+    return throw_err(Err::InvalidDataTypeArguments { raw_type: name.into(), n_arg: expected }, &ty.span_range, input);
+  }
+  if !ty.args.iter().all(|arg| matches!(arg, Value::Integer(_))) {
+    return throw_err(Err::InvalidArgumentValue, &ty.span_range, input);
+  }
+  Ok(())
+}
+
+fn validate_enum_default(
+  default: &Literal, members: &BTreeSet<alloc::string::String>, name: &str,
+  qualified: &str, input: &str,
+) -> AnalyzerResult<()> {
+  let member = match &default.value {
+    Value::Enum(value) => value
+      .strip_prefix(&format!("{qualified}."))
+      .or_else(|| value.strip_prefix(&format!("{name}.")))
+      .unwrap_or(value),
+    Value::Null | Value::Expr(_) => return Ok(()),
+    Value::String(value) => value,
+    _ => return throw_err(Err::EnumValueNotFound, &default.span_range, input),
+  };
+  if members.contains(member) {
+    Ok(())
+  } else {
+    throw_err(Err::EnumValueNotFound, &default.span_range, input)
+  }
 }
 
 #[cfg(test)]

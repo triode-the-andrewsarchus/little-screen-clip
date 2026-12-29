@@ -231,6 +231,19 @@ pub(super) fn directed_rect(rect: Rect, direction: &str) -> (Rect, f64) {
     }
 }
 
+/// Geometry, perimeter and terminal constraints all start in the same
+/// upright coordinate system, even when a vertex is mirrored or rotated.
+pub(super) fn shape_placement(rect: Rect, style: &Style) -> (Rect, Matrix) {
+    let (drawing, turn) = directed_rect(rect, style.get("direction").unwrap_or("east"));
+    let transform = shape_transform(
+        rect,
+        style.number("rotation", 0.0) + turn,
+        style.flag("fliph"),
+        style.flag("flipv"),
+    );
+    (drawing, transform)
+}
+
 pub(super) fn shape_transform(rect: Rect, degrees: f64, flip_h: bool, flip_v: bool) -> Matrix {
     if degrees == 0.0 && !flip_h && !flip_v {
         return IDENTITY;

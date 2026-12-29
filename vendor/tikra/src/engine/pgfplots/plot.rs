@@ -101,6 +101,8 @@ pub struct Plot {
     pub deps: Vec<Vec<(String, String)>>,
     /// The formula it was sampled from (`\addplot {x^2}`), for the figure's description.
     pub expression: String,
+    /// The keys written after the explicit `expression` input keyword.
+    pub(super) expression_options: Vec<Token>,
     /// `\addplot graphics`: the image and where it goes.
     pub graphics: Option<Box<super::graphics::Graphics>>,
 }
@@ -183,7 +185,8 @@ pub fn addplot(e: &mut Engine) -> Result<(), Error> {
     }
     let mut style = super::toks(&format!("/pgfplots/every axis plot,/pgfplots/every axis plot except legend,/pgfplots/every axis plot no {index}/.try,"));
     style.extend(spec.clone());
-    style.extend(super::toks(",/pgfplots/.cd,/pgfplots/every axis plot post"));
+    let post = super::toks(",/pgfplots/.cd,/pgfplots/every axis plot post");
+    style.extend(post.iter().cloned());
 
     // the survey: the plot's keys, then its input
     e.begin_group();
@@ -191,14 +194,23 @@ pub fn addplot(e: &mut Engine) -> Result<(), Error> {
     e.end_group();
     let mut plot = r?;
     // a forgotten plot has `every forget plot` instead of the styles of the plot's number
-    let style = if plot.forget {
+    let mut style = if plot.forget {
         let mut forget = super::toks("/pgfplots/every axis plot,/pgfplots/every forget plot,");
         forget.extend(spec.clone());
-        forget.extend(super::toks(",/pgfplots/.cd,/pgfplots/every forget plot,/pgfplots/every axis plot post"));
+        forget.extend(super::toks(",/pgfplots/.cd,/pgfplots/every forget plot"));
+        forget.extend(post.iter().cloned());
         forget
     } else {
         style
     };
+    if !plot.expression_options.is_empty() {
+        style.truncate(style.len() - post.len());
+        style.push(Token::other(','));
+        style.extend(plot.expression_options.iter().cloned());
+        style.extend(post);
+        spec.push(Token::other(','));
+        spec.extend(std::mem::take(&mut plot.expression_options));
+    }
     plot.style = style;
     plot.index = index;
     if !plot.forget {
@@ -399,9 +411,10 @@ fn survey_input(e: &mut Engine, plot: &mut Plot, three_d: bool) -> Result<(), Er
                     (plot.coords, plot.scanlines) = read_table(e, three_d)?;
                 }
                 "expression" => {
-                    // `\addplot expression[domain=0:3] {…}`: options for the sampling
+                    // The expression's own options apply during sampling and drawing.
                     if let Some(o) = e.optional()? {
-                        e.process_keys(o, Some("/pgfplots"))?;
+                        e.process_keys(o.clone(), Some("/pgfplots"))?;
+                        plot.expression_options = o;
                     }
                     let body = match e.tex.next_nonspace() {
                         Some(Token::Char(_, Cat::Begin)) => e.tex.read_group_body()?,

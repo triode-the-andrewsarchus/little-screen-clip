@@ -57,6 +57,20 @@ fn unlabeled_umlet_shapes_keep_their_geometry_and_gain_a_label() {
 }
 
 #[test]
+fn old_umlet_envelopes_keep_class_names_and_editable_geometry() {
+    let source = "<umlet_diagram><element><type>com.umlet.element.base.Class</type>\
+        <coordinates><x>20</x><y>10</y><w>80</w><h>40</h></coordinates>\
+        <panel_attributes>Person</panel_attributes></element></umlet_diagram>";
+    let layout = Layout::parse(Umlet, source).unwrap();
+    assert_eq!(layout.shapes[0].kind, Kind::Class);
+    let moved = layout
+        .move_shape(source, 0, layout.shapes[0].rect().translate(vec2(10., 0.)))
+        .unwrap();
+    assert_eq!(moved, source.replace("<x>20", "<x>30"));
+    render(Umlet, &moved);
+}
+
+#[test]
 fn move_preserves_xml_and_moves_bpmn_waypoints() {
     for (f, s) in ALL {
         let plan = Layout::parse(f, s).unwrap();

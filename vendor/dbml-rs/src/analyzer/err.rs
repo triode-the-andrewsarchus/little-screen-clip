@@ -2,6 +2,7 @@ use alloc::string::{
   String,
   ToString,
 };
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use derive_more::Display;
@@ -9,11 +10,62 @@ use pest::Span;
 use pest::error::{
   Error,
   ErrorVariant,
+  LineColLocation,
 };
 
 use crate::parser::Rule;
 
-pub type AnalyzerResult<T> = Result<T, Error<Rule>>;
+pub type AnalyzerResult<T> = Result<T, AnalysisError>;
+
+#[derive(Debug)]
+pub struct AnalysisError {
+  pub(crate) kind: Err,
+  pub(crate) report: alloc::boxed::Box<Error<Rule>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Diagnostics {
+  messages: Vec<String>,
+  omitted: usize,
+}
+
+impl Diagnostics {
+  pub(crate) fn push(&mut self, error: &Error<Rule>) {
+    self.push_message(error, &error.variant.message());
+  }
+
+  pub(super) fn push_message(&mut self, error: &Error<Rule>, message: &str) {
+    if self.messages.len() == 8 {
+      self.omitted += 1;
+      return;
+    }
+    let (line, column) = match error.line_col {
+      LineColLocation::Pos(position) | LineColLocation::Span(position, _) => position,
+    };
+    self.messages.push(format!("line {line}, column {column}: {message}"));
+  }
+
+  pub(crate) fn finish(mut self) -> Vec<String> {
+    if self.omitted > 0 {
+      self.messages.push(format!("{} more validation issues", self.omitted));
+    }
+    self.messages
+  }
+}
+
+pub(super) fn report(result: AnalyzerResult<()>, preview: Option<&mut Diagnostics>) -> AnalyzerResult<()> {
+  let Err(error) = result else { return Ok(()); };
+  if let Some(preview) = preview && matches!(error.kind,
+    Err::DuplicatePrimaryKey | Err::DuplicateUniqueKey | Err::ConflictRelation
+    | Err::InvalidIndexesSetting | Err::IndexColumnNotFound { .. } | Err::EnumNotFound | Err::EnumValueNotFound
+    | Err::InvalidForeignKey { .. } | Err::MismatchedForeignKeyType { .. }
+  ) {
+    preview.push(&error.report);
+    Ok(())
+  } else {
+    Err(error)
+  }
+}
 
 #[derive(Debug, PartialEq, Eq, Clone, Display)]
 pub enum Err {
@@ -21,7 +73,7 @@ pub enum Err {
   NullablePrimaryKey,
   #[display("Array primary key: an array with primary is not allowed")]
   ArrayPrimaryKey,
-  #[display("Invalid indexes setting: can specify either 'pk', 'unique', or 'type' within a setting")]
+  #[display("Invalid index settings: 'pk' and 'unique' cannot be combined")]
   InvalidIndexesSetting,
   #[display("Duplicate attribute key")]
   DuplicateAttributeKey,
@@ -81,6 +133,8 @@ pub enum Err {
   TableNotFound,
   #[display("Column not found")]
   ColumnNotFound,
+  #[display("Index on '{table}' refers to missing column '{column}'")]
+  IndexColumnNotFound { table: String, column: String },
   #[display("Enum not found")]
   EnumNotFound,
   #[display("Enum value not found")]
@@ -102,6 +156,8 @@ pub enum Err {
   InvalidForeignKey { err: InvalidForeignKeyErr },
   #[display("Mismatched composite foreign key")]
   MismatchedCompositeForeignKey,
+  #[display("DBML exceeds the 2048 relationship-pair budget")]
+  RelationshipBudget,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Display)]
@@ -127,10 +183,6 @@ pub enum InvalidForeignKeyErr {
 pub(super) fn throw_err<T>(err: Err, span_range: &Range<usize>, input: &str) -> AnalyzerResult<T> {
   let span = Span::new(input, span_range.start, span_range.end).unwrap();
 
-  Err(Error::new_from_span(
-    ErrorVariant::CustomError {
-      message: err.to_string(),
-    },
-    span,
-  ))
+  let report = Error::new_from_span(ErrorVariant::CustomError { message: err.to_string() }, span);
+  Err(AnalysisError { kind: err, report: alloc::boxed::Box::new(report) })
 }

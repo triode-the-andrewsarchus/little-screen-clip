@@ -67,6 +67,7 @@ impl Layout {
                 kind,
                 ink.gamma_multiply(0.17),
                 Stroke::new(2., ink),
+                None,
             );
             return;
         }

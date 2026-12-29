@@ -55,7 +55,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
 fn dot(document: &Document) -> Result<String, String> {
     let empty = Options::new();
     let mut dot = String::from(
-        "digraph Erd { graph [rankdir=LR bgcolor=white]; node [shape=plaintext]; edge [color=gray50 minlen=2 style=dashed dir=none];\n",
+        "digraph Erd { graph [rankdir=LR bgcolor=white ranksep=0.85 nodesep=0.45]; node [shape=plain]; edge [color=gray50 minlen=2 style=dashed dir=none labelangle=-45 labeldistance=3.7];\n",
     );
     if let Some(title) = document.title.get("label") {
         let style = Style {
@@ -79,24 +79,54 @@ fn dot(document: &Document) -> Result<String, String> {
         names.insert(entity.name.text.as_str(), index);
         entity_node(&mut dot, document, index, entity);
     }
-    for (index, relation) in document.relations.iter().enumerate() {
-        let a = names
-            .get(relation.left.text.as_str())
-            .ok_or("Unknown Erd relationship source")?;
-        let b = names
-            .get(relation.right.text.as_str())
-            .ok_or("Unknown Erd relationship target")?;
+    let mut outgoing = vec![0; document.entities.len()];
+    let mut incoming = vec![0; document.entities.len()];
+    let endpoints = document
+        .relations
+        .iter()
+        .map(|relation| {
+            let &a = names
+                .get(relation.left.text.as_str())
+                .ok_or("Unknown Erd relationship source")?;
+            let &b = names
+                .get(relation.right.text.as_str())
+                .ok_or("Unknown Erd relationship target")?;
+            if a != b {
+                outgoing[a] += 1;
+                incoming[b] += 1;
+            }
+            Ok((a, b))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    for (index, ((a, b), relation)) in endpoints.into_iter().zip(&document.relations).enumerate() {
         let style = Style {
             local: &relation.options,
             global: &document.relationship,
         };
+        // Keep a loop on the side with fewer ordinary connections in a left-to-right graph.
+        let west = outgoing[a] > 0 && outgoing[a] >= incoming[a];
+        let (tail_port, head_port) =
+            match (a == b, west, document.entities[a].attributes.is_empty()) {
+                (true, true, true) => (":top:nw", ":top:sw"),
+                (true, true, false) => (":top:w", ":bottom:w"),
+                (true, false, true) => (":top:ne", ":top:se"),
+                (true, false, false) => (":top:e", ":bottom:e"),
+                (false, _, _) => ("", ""),
+            };
         write!(
             dot,
-            "e{a} -> e{b} [id=\"erd-relation-{index}\" taillabel=<{}> headlabel=<{}>",
+            "e{a}{tail_port} -> e{b}{head_port} [id=\"erd-relation-{index}\" taillabel=<{}> headlabel=<{}>",
             style.text(relation.left_cardinality.label()),
             style.text(relation.right_cardinality.label())
         )
         .unwrap();
+        if a == b {
+            dot.push_str(if west {
+                " labelangle=55"
+            } else {
+                " labelangle=-55"
+            });
+        }
         if let Some(text) = style.get("label") {
             write!(dot, " label=<{}>", style.text(text)).unwrap();
         }
@@ -137,9 +167,9 @@ fn entity_node(dot: &mut String, document: &Document, index: usize, entity: &erd
         ("color", "COLOR", ""),
         ("size", "POINT-SIZE", "16"),
     ]);
-    write!(dot, "e{index} [id=\"erd-entity-{index}\" label=<<FONT{font}><TABLE{table}><TR><TD><B><FONT{header_font}>{}</FONT></B>{}</TD></TR>", label(&entity.name.text), header.suffix()).unwrap();
+    write!(dot, "e{index} [id=\"erd-entity-{index}\" label=<<FONT{font}><TABLE{table}><TR><TD PORT=\"top\"><B><FONT{header_font}>{}</FONT></B>{}</TD></TR>", label(&entity.name.text), header.suffix()).unwrap();
     let empty = Options::new();
-    for attribute in &entity.attributes {
+    for (row, attribute) in entity.attributes.iter().enumerate() {
         let field = Style {
             local: &attribute.options,
             global: &empty,
@@ -158,7 +188,17 @@ fn entity_node(dot: &mut String, document: &Document, index: usize, entity: &erd
         if attribute.foreign {
             name = format!("<I>{name}</I>");
         }
-        write!(dot, "<TR><TD{cell}>{name}{}</TD></TR>", field.suffix()).unwrap();
+        let port = if row + 1 == entity.attributes.len() {
+            " PORT=\"bottom\""
+        } else {
+            ""
+        };
+        write!(
+            dot,
+            "<TR><TD{port}{cell}>{name}{}</TD></TR>",
+            field.suffix()
+        )
+        .unwrap();
     }
     dot.push_str("</TABLE></FONT>>];\n");
 }
@@ -196,6 +236,19 @@ mod tests {
         assert!(dot.contains("1..N"));
         let (svg, warnings) = svg(source).unwrap();
         assert!(svg.contains("#b8d8ec"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn cardinalities_are_offset_and_recursive_relationship_uses_distinct_table_ports() {
+        let source = "[Employees]\n*id\n+supervisor_id\n[Teams]\n*id\nEmployees 1--* Employees\nEmployees +--1 Teams";
+        let dot = dot(&erd::parse(source).unwrap()).unwrap();
+        assert!(dot.contains("shape=plain"));
+        assert!(dot.contains("labelangle=-45 labeldistance=3.7"));
+        assert!(dot.contains("e0:top:w -> e0:bottom:w"));
+        let (svg, warnings) = svg(source).unwrap();
+        assert!(svg.contains("erd-relation-0"));
+        assert!(svg.contains("erd-relation-1"));
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 

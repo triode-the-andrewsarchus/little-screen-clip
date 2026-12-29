@@ -2,6 +2,39 @@
 //! Edit a single visible line while preserving the surrounding source bytes.
 use super::*;
 
+pub(super) fn element_id<'a, 'i>(node: Node<'a, 'i>) -> Option<&'a str> {
+    let current = child(node, "id").and_then(|id| id.text());
+    let legacy = child(node, "type").and_then(|kind| kind.text());
+    match (current, legacy) {
+        (Some(id), None) => Some(id),
+        (None, Some(kind)) => {
+            let (package, name) = kind.rsplit_once('.')?;
+            match package {
+                "com.umlet.element"
+                | "com.umlet.element.base"
+                | "com.umlet.element.allinone"
+                | "com.baselet.element.old.element"
+                | "com.baselet.element.old.allinone" => Some(name),
+                "com.umlet.element.custom"
+                    if matches!(
+                        name,
+                        "InitialState"
+                            | "InteractionFrame"
+                            | "SeqObjectActive"
+                            | "State"
+                            | "Systemborder"
+                            | "Text"
+                    ) =>
+                {
+                    Some(name)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(super) struct Row<'a> {
     pub index: usize,
     pub text: &'a str,

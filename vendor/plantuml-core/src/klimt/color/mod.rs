@@ -44,6 +44,16 @@ impl Rgba {
         ((self.r as u32 * 299 + self.g as u32 * 587 + self.b as u32 * 114) / 1000) as u8
     }
 
+    /// Map the final paint, leaving alpha and the source palette unchanged.
+    pub(crate) fn svg_paint(self, monochrome: bool) -> String {
+        if monochrome {
+            let level = self.gray_scale();
+            Self::new(level, level, level, self.a).to_svg()
+        } else {
+            self.to_svg()
+        }
+    }
+
     /// Weighted channel distance (`ColorUtils.distance`).
     pub fn distance(self, o: Rgba) -> u32 {
         let d = |a: u8, b: u8| a.abs_diff(b) as u32;

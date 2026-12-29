@@ -12,6 +12,8 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip preserves wrapped field geometry and labels.
 
 from __future__ import division
 
@@ -54,47 +56,58 @@ class DiagramLayoutManager:
         self.diagram = diagram
 
     def split_field_by_column(self):
+        row_width = self.diagram.colwidth
+        if not 1 <= row_width <= 16384:
+            raise ValueError("Packet column width is outside the preview budget")
         for field in self.diagram.fields:
-            while True:
-                x = field.number % self.diagram.colwidth
-                if x + field.colwidth <= self.diagram.colwidth:
-                    break
+            start = field.number
+            end = start + field.colwidth
+            if (field.colwidth < 1 or field.colheight < 1
+                    or (end - 1) // row_width + field.colheight > 16384):
+                raise ValueError("Packet field dimensions are outside the preview budget")
+            if start % row_width + field.colwidth <= row_width:
+                yield field
+                continue
+
+            parts = []
+            while start < end:
+                column = start % row_width
+                part = field.duplicate()
+                part.number = start
+                part.colwidth = min(row_width - column, end - start)
+                # A two-dimensional field may coalesce complete consecutive
+                # rows. Partial rows must never paint over their neighbors.
+                part.colheight = 1 if column else min(
+                    field.colheight, max(1, (end - start) // row_width))
+                start += part.colwidth * part.colheight
+                before = bool(parts)
+                after = start < end
+                if self.diagram.scale_direction == "left_to_right":
+                    part.separated_left, part.separated_right = before, after
                 else:
-                    colwidth = self.diagram.colwidth - x
+                    part.separated_right, part.separated_left = before, after
+                parts.append(part)
 
-                    splitted = field.duplicate()
-                    splitted.colwidth = colwidth
-                    if self.diagram.scale_direction == "left_to_right":
-                        splitted.separated_right = True
-                    else:
-                        splitted.separated_left = True
-
-                    self.diagram.fields.append(splitted)
-
-                    field.number += colwidth
-                    field.colwidth -= colwidth
-                    if self.diagram.scale_direction == "left_to_right":
-                        field.separated_left = True
-                    else:
-                        field.separated_right = True
-
-            yield field
+            if field.colheight > 1:
+                label_part = max(parts, key=lambda part: part.colheight * part.colwidth)
+                for part in parts:
+                    if part is not label_part:
+                        part.label = ''
+            yield from parts
 
     def run(self):
         filled = {}
-        for field in self.split_field_by_column():
+        self.diagram.fields[:] = list(self.split_field_by_column())
+        for field in self.diagram.fields:
             x = field.number % self.diagram.colwidth
             y = field.number // self.diagram.colwidth
 
-            if filled.get(y) is None:
-                filled[y] = {}
-
-            for rx in range(x, x + field.colwidth):
-                if filled[y].get(rx):
-                    msg = ("Field '%s' is conflicted to other field\n" %
-                           field.label)
-                    raise AttributeError(msg)
-                filled[y][rx] = True
+            for row in range(y, y + field.colheight):
+                for left, right in filled.setdefault(row, []):
+                    if x < right and left < x + field.colwidth:
+                        raise AttributeError("Field '%s' overlaps another field" %
+                                             field.label)
+                filled[row].append((x, x + field.colwidth))
 
             if self.diagram.scale_direction == "right_to_left":
                 x = self.diagram.colwidth - x - field.colwidth

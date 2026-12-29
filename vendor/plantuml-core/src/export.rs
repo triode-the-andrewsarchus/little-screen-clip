@@ -14,6 +14,7 @@ use std::rc::Rc;
 /// Settings of one export (`TextBlockExporter.Builder`).
 pub struct ExportOptions {
     pub back_color: HColor,
+    pub monochrome: bool,
     pub margin: Margins,
     pub seed: i64,
     pub scale: Option<Scale>,
@@ -30,6 +31,7 @@ impl ExportOptions {
     pub fn new(skin: &SkinParam, diagram_type: DiagramType, margin: Margins) -> Self {
         Self {
             back_color: HColor::WHITE,
+            monochrome: skin.is_true("monochrome"),
             margin,
             seed: 42,
             scale: None,
@@ -77,7 +79,7 @@ pub fn export_svg(
         scale: scale_factor,
         min_width: dim.width,
         min_height: dim.height,
-        backcolor: Some(opts.back_color.to_svg()),
+        backcolor: Some(opts.back_color.rgba().svg_paint(opts.monochrome)),
         length_adjust: opts.length_adjust,
         preserve_aspect_ratio: opts.preserve_aspect_ratio.clone(),
         dimension_style: opts.dimension_style,
@@ -93,6 +95,7 @@ pub fn export_svg(
     let svg = Rc::new(RefCell::new(SvgGraphics::new(opts.seed, option)));
     {
         let ug = UGraphic::new(svg.clone(), sb)
+            .with_monochrome(opts.monochrome)
             .with_default_background(opts.back_color.clone())
             .apply_translate(UTranslate::new(opts.margin.left, opts.margin.top));
         block.draw(&ug);

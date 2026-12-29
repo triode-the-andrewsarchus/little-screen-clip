@@ -162,8 +162,8 @@ existing transaction. The original `color_code`, comments and unrelated source
 remain intact; explicit colors then take precedence. Tests verify unchanged
 electrical links. Fonts, color-name text formatting and additional-component/BOM
 metadata have visible omission diagnostics rather than claims of full visual
-compatibility. Template instances remain explicit errors pending origin-aware
-normalization and editing.
+compatibility. Template instances still produced explicit errors at this
+checkpoint. The current preview path is described below.
 
 Validation: 29 core WireViz model/edit tests and four renderer tests passed.
 Strict library/test Clippy passed for core and render. A review fixture is
@@ -229,6 +229,41 @@ Disconnect9→8, and a middle parallel-lane cut8→7. Duplicate links, loops, ot
 lanes, opaque values and singleton visibility remain exact. Incompatible,
 Escape and stale-held cancellation pass; every Undo/Save restores exact bytes.
 Earlier pending-GUI notes are superseded; mating and template limits remain.
+
+## Read-only template preview
+
+The renderer calls `wireviz::preview`. When direct parsing fails, the
+preview can resolve named and automatic instances in a temporary YAML value.
+It honors `template_separator`, checks parallel widths and rejects shadowing,
+conflicting definitions and ambiguous references. A bare instance repeats
+per lane. A mapping with a selector targets several pins on one instance.
+The component limit and a separate 1 MiB expansion budget bound the copies,
+including repeated pin-mating arrows.
+
+The editor and manufacturing tools continue to use the authored model
+through `parse` and `Editable`. They release stale maps on a failed revision.
+Connector subtypes and cable dimensions are display data in the drawing.
+
+The preview groups wire links by connector and cable in pin order. A group
+of three or more links gets extra space between ranks when the wire number
+drops by at least two from the highest seen. For a reversed run of three or
+more consecutive pins and wires, the renderer shifts both control points
+of each direct left-to-right cubic horizontally to stagger the crossings.
+Each color band and its outline move together. The endpoints, link IDs and
+multi-segment routes around components stay as Graphviz laid them out.
+
+The same read-only preview recognizes repeated block merge keys containing
+aliases and literal `-` and boolean-like names in pin label lists. For a
+connector with fewer explicit pin IDs than its stated capacity, it displays
+the authored capacity and resolves only the listed IDs. Catalog numbers keep
+their source spelling. The preview includes supplier and additional-part text
+and derives populated-pin counts from the resolved connections. Linked images
+retain their captions in the drawing. The worker can reserve a table row
+for a [registered picture](diagram-editors-user.md#offline-pictures) and
+place a verified PNG in its outlined rectangle after Graphviz layout.
+Neither the DOT text nor the SVG contains the referenced path. The worker
+fits illustrations proportionally within 240 by 136 points, including
+any smaller requested dimension. Unregistered images leave no empty row.
 
 ## Harness Maker
 

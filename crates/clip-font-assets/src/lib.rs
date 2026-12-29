@@ -24,6 +24,13 @@ pub static GRAPHVIZ_FONT_BYTES: &[&[u8]] = &[
     include_bytes!("../../little-clip-render/assets/fonts/graphviz/Tinos-Regular.ttf"),
 ];
 
+/// SVG fallbacks for technical symbols, mathematical operators and arrows (SIL OFL 1.1).
+pub static SYMBOL_FONT_BYTES: &[&[u8]] = &[
+    include_bytes!("../../little-clip-render/assets/fonts/NotoSansSymbols-Regular.ttf"),
+    include_bytes!("../../little-clip-render/assets/fonts/NotoSansSymbols2-Regular.ttf"),
+    include_bytes!("../../little-clip-render/assets/fonts/NotoSansMath-Regular.ttf"),
+];
+
 /// Supplemental Arabic (including Urdu), Bengali and Devanagari faces (SIL OFL 1.1).
 pub static LANGUAGE_FONTS: &[(&str, &[u8])] = &[
     (

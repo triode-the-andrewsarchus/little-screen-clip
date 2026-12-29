@@ -26,6 +26,22 @@ Use **Ctrl+K** and search for **Harness Maker** or **pinout**. In Files, open a 
 
 ![Design a microphone cable in Harness Maker](screen:tool-harness-maker)
 
+In **WireViz preview**, hover over **Notes** to read warnings or click it
+to keep them open while you check a connector. Click again to uncover the
+diagram. Errors appear automatically.
+
+The **Housing** and **Jacket** swatches identify the connector body and
+outer cable. The colored strips next to pin and wire numbers refer to the
+individual terminals and conductors. Set `show_equiv: true` on a cable to
+see the approximate metric area or nearest gauge alongside its original
+size. This display covers AWG 0 through 40 and leaves the cut list unchanged.
+
+If a WireViz document generates parts from templates, use **WireViz
+preview** to inspect the expanded connections. A notice identifies the
+read-only drawing. Change the templates or connections in **Source**.
+Generated instances have no separate editable definitions and do not
+populate the Harness Maker parts list or manufacturing tables.
+
 ### Start a project
 
 Try the XLR microphone, TRS insert, sensor loom or peripheral power under **New / examples**. **New terminal** starts with one terminal you can wire or remove after placing another part. **Open** reads a copy from an absolute path. To save changes in place, use Files. In Workbench use **Export** and save **project.wireviz** before closing.

@@ -130,6 +130,23 @@ mod tests {
     }
 
     #[test]
+    fn inert_verilog_directives_do_not_hide_the_declared_interface() {
+        let device = "module bridge(input wire clk, output wire data); endmodule";
+        let with_directives = format!(
+            "`resetall\n`timescale 1ns / 1ps // units\r\n`default_nettype none\n{device}\n`resetall\n"
+        );
+        assert_eq!(pages(&with_directives).unwrap(), pages(device).unwrap());
+        for directive in [
+            "`resetall `include \"x\"",
+            "`timescale `DELAY/1ps",
+            "`ifdef SIM",
+        ] {
+            let error = pages(&format!("{directive}\n{device}")).unwrap_err();
+            assert!(error.contains("disabled"), "{error}");
+        }
+    }
+
+    #[test]
     fn incomplete_interfaces_and_external_preprocessing_fail_without_partial_output() {
         for (source, diagnostic) in [
             (

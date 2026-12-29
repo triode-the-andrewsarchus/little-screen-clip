@@ -44,7 +44,7 @@ pub struct Editable {
     attributes: Value,
 }
 impl Editable {
-    /// Parses a source revision using the same limits and semantics as previews.
+    /// Parses an authored source revision without expanding preview-only instances.
     ///
     /// # Errors
     /// Returns the syntax, budget and circuit errors reported by [`super::parse`].
@@ -413,7 +413,7 @@ fn token(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
 
-fn value_size(value: &Value) -> usize {
+pub(super) fn value_size(value: &Value) -> usize {
     let mut size = 0_usize;
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {

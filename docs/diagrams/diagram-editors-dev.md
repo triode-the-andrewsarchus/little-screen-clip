@@ -15,6 +15,14 @@ Named Pikchr shapes need a connection statement. The clipboard detector
 checks for a named Ditaa fill token inside a closed frame before testing
 for a plain SvgBob drawing. Both rules leave ambiguous text alone.
 
+For a `.diag` file, the detector checks for a named dialect first. Only
+files with the shared `diagram` header or a bare body use syntax clues from
+the first 32 KiB. The detector masks quoted labels and comments and leaves
+a single ambiguous arrow unclassified. The `.bob` drawing check also
+accepts a leading wire and several rows of drawing characters. Both
+extensions keep the stricter rules for clipboard text. Structurizr workspaces
+can set `!identifiers` before the first model or view.
+
 Quick Palette offers a format choice for unrecognized text or Markdown
 that passes the same snippet limits. The discovery worker excludes file
 paths. The popup belongs to the current card and lists the editor formats
@@ -170,8 +178,9 @@ The [XML layout editor](layout-editor-dev.md) maps authored shapes, groups
 and routes back to their source spans. The worker repacks the edited
 draw.io page and verifies the new document before it can enter Undo.
 
-The character canvas reads Unicode scalar cells within the same 256 × 128
-limits as the renderers. For Ditaa the body excludes the header and footer.
+The character canvas reads Unicode scalar cells. GoAT and svgbob allow
+up to 256 columns or rows within a 32,768-cell budget. Ditaa keeps its
+256 × 128 limit and excludes the header and footer from the grid.
 A drag previews sparse replacements against the original grid. Only the
 affected rows are written, retaining their own line terminators.
 
@@ -336,6 +345,45 @@ name outside its declaration locks rename and removal. This guard is
 conservative across the file. Keep the extraction notice visible because
 neither index resolves the implementation. See the
 [engine notes](symbolator-research-dev.md) for parser limitations.
+
+## Preview compatibility
+
+Core checks the Mermaid header before routing a source file. A recognized
+header may still produce a worker diagnostic for syntax outside the bundled
+engine. Only files with a `.bob` extension get the broader circuit and
+gallery check. Clipboard detection keeps its stricter signature.
+
+The worker fits Mermaid radar and tree labels to ink, restores deep mind-map
+branches when the engine emits negative stroke widths, and retries
+coincident architecture services with native alignment hints. The
+[Mermaid renderer](mermaid-editor-dev.md) uses local icons and separate
+layout adjustments for C4, Sankey and treemaps. Pikchr HTML
+entities are decoded in the generated SVG so input byte ranges stay valid.
+TikZ reports empty output when unsupported commands leave no drawable marks.
+
+ActDiag numbers unnamed lanes. RackDiag excludes trailing comments from
+unquoted equipment names. Symbolator admits complete Verilog timescale,
+resetall and simple default_nettype lines without running a preprocessor.
+Vega runs bounded layout timers and resolves verified gallery data in the
+[offline worker](vega-research-dev.md).
+
+The D2, WireViz and Excalidraw workers share an optional
+[picture registry](diagram-editors-user.md#offline-pictures).
+`pinned_images` reads a private, bounded index with `DocumentResources`.
+Exact source keys select digest filenames. A matching SHA-256 must be
+verified before decoding. PNG, JPEG and WebP share the existing image
+limits and are re-encoded as PNG. The registry does no network access
+and accepts no document-provided filesystem paths.
+
+PlantUML splits complete diagrams before rendering, including a standalone
+NWDiag body handled by the existing network renderer. Its bundled resolver
+supplies C4, Office and ArchiMate symbols. The canonical C4 repository's
+raw master URLs serve only as exact aliases for bundled macros. Other files
+and URLs remain inaccessible. The native renderer draws table cells and
+sprites in legends, timing messages, state notes and map ports before the
+common compositor fits the page. Each block's `skinparam monochrome true`
+maps vector paints, gradient stops, text and backgrounds to gray at export
+while preserving opacity. Embedded bitmap pixels retain their own colors.
 
 ## Verification
 

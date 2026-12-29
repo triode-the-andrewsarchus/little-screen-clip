@@ -102,6 +102,7 @@ pub struct ModelNode {
     pub relationships: Vec<RelationshipNode>,
     pub groups: Vec<GroupNode>,
     pub deployment_environments: Vec<DeploymentEnvironmentNode>,
+    pub properties: HashMap<String, String>,
     /// Enterprise name - elements defined within enterprise block are marked as internal
     pub enterprise: Option<EnterpriseNode>,
 }
@@ -131,6 +132,16 @@ pub struct ElementNode {
     pub instances: Option<String>,
     /// Health checks (for ContainerInstance and SoftwareSystemInstance).
     pub health_checks: Vec<HealthCheckNode>,
+    pub perspectives: Vec<PerspectiveNode>,
+    pub component_discovery: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PerspectiveNode {
+    pub name: String,
+    pub value: Option<String>,
+    pub url: Option<String>,
+    pub description: Option<String>,
 }
 
 /// A health check definition for container/software system instances.
@@ -155,6 +166,7 @@ pub enum ElementKind {
     InfrastructureNode,
     ContainerInstance,
     SoftwareSystemInstance,
+    InstanceOf,
     /// Custom element for user-defined types
     CustomElement,
 }
@@ -405,6 +417,8 @@ pub struct ImageViewNode {
 pub struct StylesNode {
     pub elements: Vec<ElementStyleNode>,
     pub relationships: Vec<RelationshipStyleNode>,
+    pub light: Option<Box<StylesNode>>,
+    pub dark: Option<Box<StylesNode>>,
 }
 
 /// Element style definition.

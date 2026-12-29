@@ -26,6 +26,7 @@
 pub mod error;
 pub mod lexer;
 mod deployment;
+mod identifiers;
 pub mod parser;
 pub mod ast;
 pub mod validation;

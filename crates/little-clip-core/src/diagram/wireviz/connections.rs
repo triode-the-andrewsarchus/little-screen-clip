@@ -105,7 +105,7 @@ fn component(
                     })
                 })
                 .collect(),
-            None if connector.pins.len() == 1 => Ok(vec![Endpoint::Pin {
+            None if connector.pincount == 1 => Ok(vec![Endpoint::Pin {
                 connector: index,
                 pin: 0,
             }]),
@@ -125,11 +125,11 @@ fn component(
             .collect();
     }
     Err(format!(
-        "Unknown component {name:?}; template instance expansion is not implemented yet"
+        "Unknown component {name:?}. Use Source for template instances."
     ))
 }
 
-fn selections(value: &Value) -> Result<Vec<Value>, String> {
+pub(super) fn selections(value: &Value) -> Result<Vec<Value>, String> {
     let Some(items) = value.as_sequence() else {
         return Ok(vec![value.clone()]);
     };
@@ -163,12 +163,12 @@ pub(super) fn numeric_range(value: &Value) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
-fn arrow(text: &str, body: bool) -> Option<Direction> {
+pub(super) fn arrow(text: &str, body: bool) -> Option<Direction> {
     match (body, text) {
         (false, "--") | (true, "==") => Some(Direction::None),
         (false, "-->") | (true, "==>") => Some(Direction::Forward),
         (false, "<--") | (true, "<==") => Some(Direction::Backward),
-        (false, "<-->") | (true, "<==>") => Some(Direction::Both),
+        (false, "<-->") | (true, "<==>" | "<=>") => Some(Direction::Both),
         _ => None,
     }
 }

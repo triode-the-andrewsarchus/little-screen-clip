@@ -189,6 +189,9 @@ pub fn route_edges_d2_json_with_cancellation(
         .map_err(js_error)
 }
 
+mod preview_directions;
+mod preview_routes;
+mod preview_strokes;
 mod public_compile_request;
 mod public_render_options;
 mod source_compile_error;
@@ -1369,6 +1372,15 @@ struct SourceLayoutOptions {
     /// Native host opt-in. Only applies to implicit layouts with SQL row ports.
     #[serde(default)]
     sql_row_ports: bool,
+    /// Native preview preference for preserving flow within containers.
+    #[serde(default)]
+    nested_direction: bool,
+    /// Relative widths for a validated rectangular root grid. None is a
+    /// natural-width track. These hints are supplied by the native host only.
+    #[serde(default)]
+    preview_grid_tracks: Vec<Option<u16>>,
+    #[serde(default)]
+    preview_fractional_strokes: bool,
     /// Optional alternating board wrapper/name path. `*` and an omitted value
     /// select the root board; a `.*` suffix follows D2's include-children
     /// spelling while selecting the named board itself for this single-board
@@ -1434,6 +1446,22 @@ struct SourceLayoutOptions {
     font_semibold: Option<String>,
     #[serde(default, alias = "utf16")]
     utf16_positions: bool,
+}
+
+impl SourceLayoutOptions {
+    fn configured_engine<'a>(
+        &'a self,
+        config: Option<&'a compiler::DiagramConfig>,
+    ) -> Option<&'a str> {
+        // An explicit API option wins, then source config, then the engine
+        // default. d2wasm's ASCII request substitutes ELK before source config.
+        match (self.ascii, self.engine.as_deref()) {
+            (true, None | Some("dagre")) => Some("elk"),
+            (_, engine) => {
+                engine.or_else(|| config.and_then(|config| config.layout_engine.as_deref()))
+            }
+        }
+    }
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -1930,9 +1958,9 @@ fn compile_d2_target_json_with_policy(
 fn compile_source_context(
     source: &str,
     options: &SourceLayoutOptions,
-) -> Result<(compiler::Compiler, d2_rs_core::ir::NodeId), String> {
+) -> Result<(compiler::Compiler, d2_rs_core::ir::NodeId), SourceCompileError> {
     let path = source_path(options.path.as_deref(), !options.files.is_empty());
-    let map = parse_source_map(source, &path, options.utf16_positions)?;
+    let map = parse_source_map_typed(source, &path, options.utf16_positions)?;
     compiler::compile_ir_with_options(
         Shared::new(map),
         compiler::CompileOptions {
@@ -1940,7 +1968,7 @@ fn compile_source_context(
             utf16_positions: options.utf16_positions,
         },
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string().into())
 }
 
 fn source_ast_raw(
@@ -2022,7 +2050,7 @@ fn source_board_targets(
     source: &str,
     options: &SourceLayoutOptions,
 ) -> Result<Vec<String>, String> {
-    let (compiler, root) = compile_source_context(source, options)?;
+    let (compiler, root) = compile_source_context(source, options).map_err(|e| e.to_string())?;
     Ok(compiler::board_targets(&compiler, root)
         .into_iter()
         .map(|(path, _)| path)
@@ -2044,7 +2072,7 @@ fn source_board_metadata(
     source: &str,
     options: &SourceLayoutOptions,
 ) -> Result<(String, Option<String>, bool), String> {
-    let (compiler, root) = compile_source_context(source, options)?;
+    let (compiler, root) = compile_source_context(source, options).map_err(|e| e.to_string())?;
     source_board_metadata_in(&compiler, root, options)
 }
 
@@ -2595,6 +2623,11 @@ pub fn source_layout_native(source: &str, options_json: &str) -> Result<SourceLa
     source_layout_impl(source, options_json)
 }
 
+/// Enumerate native preview boards without admitting any import resources.
+pub fn source_board_targets_native(source: &str) -> Result<Vec<String>, String> {
+    source_board_targets(source, &SourceLayoutOptions::default())
+}
+
 fn source_layout_impl(source: &str, options_json: &str) -> Result<SourceLayout, String> {
     source_layout_impl_with_cancellation(source, options_json, None)
 }
@@ -2636,71 +2669,139 @@ fn native_engine(
     }
 }
 
-fn source_layout_with_policy(
-    source: &str,
-    options_json: &str,
-    cancellation: Option<&CancellationToken>,
-    public: bool,
-) -> Result<SourceLayout, SourceCompileError> {
-    let mut options =
-        parse_options::<SourceLayoutOptions>(options_json, SourceLayoutOptions::default)?;
-    // d2wasm's ASCII compile request substitutes ELK before applyConfigs;
-    // the resulting explicit layout pointer also wins over source config.
-    if options.ascii
-        && options
-            .engine
-            .as_deref()
-            .is_none_or(|engine| engine == "dagre")
-    {
-        options.engine = Some("elk".to_owned());
+fn apply_preview_grid_tracks(graph: &mut Graph, tracks: &[Option<u16>]) -> Result<(), String> {
+    if tracks.is_empty() {
+        return Ok(());
     }
-    let path = source_path(options.path.as_deref(), !options.files.is_empty());
-    let map = parse_source_map_typed(source, &path, options.utf16_positions)?;
-    let (compiler, root) = compiler::compile_ir_with_options(
-        Shared::new(map),
-        compiler::CompileOptions {
-            import_opener: source_import_opener(&options.files),
-            utf16_positions: options.utf16_positions,
-        },
-    )
-    .map_err(|error| error.to_string())?;
-    if !compiler.errors.is_empty() {
-        return Err(SourceCompileError::Diagnostics(Some(
-            compiler.errors.clone(),
-        )));
-    }
-    let config = compiler::extract_config_checked(&compiler, root)
-        .map_err(|errors| SourceCompileError::Diagnostics(Some(errors)))?;
-    let graph_root = match options.target.as_deref() {
-        None | Some("") | Some("*") => root,
-        Some(target) => {
-            let target = target.strip_suffix(".*").unwrap_or(target);
-            compiler::resolve_board_target(&compiler, root, target)
-                .map_err(|error| error.to_string())?
-        }
+    let (Some(rows), Some(columns)) = (graph.root_grid_rows, graph.root_grid_columns) else {
+        return Err("D2 track widths require a rectangular root grid".into());
     };
-    if graph_root != root {
-        // d2lib compiles every board before selecting the requested target.
-        let used = compiler.variable_expansion_usage().1;
-        compiler::board_is_renderable(&compiler, root).map_err(SourceCompileError::from)?;
-        compiler.restore_variable_expansion_used(used);
+    let cells: Vec<_> = graph.nodes().filter(|(_, node)| node.parent.is_none())
+        .map(|(id, node)| (id, node.size.width)).collect();
+    if columns != tracks.len() || cells.len() != rows.saturating_mul(columns) || cells.len() > 256
+        || tracks.iter().flatten().any(|width| !(1..=100).contains(width))
+    {
+        return Err("D2 track widths do not match the root grid".into());
     }
+    let column = |index| {
+        if graph.root_grid_row_directed.unwrap_or(true) { index % columns } else { index / rows }
+    };
+    let cell_tracks: Vec<_> = cells.iter().enumerate().map(|(index, _)| tracks[column(index)]).collect();
+    let unit = cells.iter().zip(&cell_tracks).filter_map(|((_, width), track)| {
+        track.map(|track| width / f64::from(track))
+    }).fold(0.0_f64, f64::max);
+    if tracks.iter().flatten().any(|width| f64::from(*width) * unit > 4096.0) {
+        return Err("D2 track widths exceed the preview geometry budget".into());
+    }
+    for ((id, _), track) in cells.into_iter().zip(cell_tracks) {
+        if let Some(track) = track && let Some(node) = graph.node_mut(id) {
+            node.size.width = unit * f64::from(track);
+        }
+    }
+    Ok(())
+}
+
+fn source_engine(
+    graph: &Graph,
+    configured: Option<&str>,
+    sql_row_ports: bool,
+    public: bool,
+) -> Result<EngineKind, SourceCompileError> {
+    if !public {
+        return native_engine(graph, configured, sql_row_ports).map_err(Into::into);
+    }
+    // d2lib.compileBoard only calls the public resolver for nonempty graphs.
+    match (graph.nodes.is_empty(), configured) {
+        (true, _) | (_, None | Some("dagre")) => Ok(EngineKind::Dagre),
+        (_, Some("elk")) => Ok(EngineKind::Elk),
+        (_, Some("tala")) => Ok(EngineKind::Tala),
+        (_, Some(engine)) => Err(format!("layout option '{engine}' not recognized").into()),
+    }
+}
+
+fn apply_preview_direction(graph: &mut Graph) {
+    if graph.explicit_direction.is_some() {
+        return;
+    }
+    let direction = {
+        let mut roots = graph.nodes().filter(|(_, node)| node.parent.is_none());
+        roots
+            .next()
+            .and_then(|(_, node)| node.direction)
+            .filter(|_| roots.next().is_none())
+    };
+    if let Some(direction) = direction {
+        // The sole enclosing box owns the entire layout. Its direction
+        // also works as the root direction in engines with one axis.
+        graph.direction = direction;
+    }
+}
+
+struct SourceLayoutBoard {
+    compiler: compiler::Compiler,
+    root: d2_rs_core::ir::NodeId,
+    target: d2_rs_core::ir::NodeId,
+    config: Option<compiler::DiagramConfig>,
+}
+
+impl SourceLayoutBoard {
+    fn compile(source: &str, options: &SourceLayoutOptions) -> Result<Self, SourceCompileError> {
+        let (compiler, root) = compile_source_context(source, options)?;
+        if !compiler.errors.is_empty() {
+            return Err(SourceCompileError::Diagnostics(Some(compiler.errors)));
+        }
+        let config = compiler::extract_config_checked(&compiler, root)
+            .map_err(|errors| SourceCompileError::Diagnostics(Some(errors)))?;
+        let target = match options.target.as_deref() {
+            None | Some("") | Some("*") => root,
+            Some(target) => compiler::resolve_board_target(
+                &compiler,
+                root,
+                target.strip_suffix(".*").unwrap_or(target),
+            )
+            .map_err(|error| error.to_string())?,
+        };
+        Ok(Self {
+            compiler,
+            root,
+            target,
+            config,
+        })
+    }
+
+    fn validate_board_tree(&mut self) -> Result<(), SourceCompileError> {
+        if self.target != self.root {
+            // d2lib compiles every board before selecting the requested target.
+            let used = self.compiler.variable_expansion_usage().1;
+            compiler::board_is_renderable(&self.compiler, self.root)?;
+            self.compiler.restore_variable_expansion_used(used);
+        }
+        Ok(())
+    }
+}
+
+fn lower_source_graph(
+    board: &SourceLayoutBoard,
+    options: &SourceLayoutOptions,
+) -> Result<compiler::SourceGraph, SourceCompileError> {
+    let config = board.config.as_ref();
     let effective_theme_id = options
         .theme_id
-        .or_else(|| config.as_ref().and_then(|config| config.theme_id));
-    let caps_lock = effective_theme_id
-        .and_then(d2_rs_core::theme::palette)
-        .is_some_and(|palette| palette.special_rules.caps_lock);
+        .or_else(|| config.and_then(|config| config.theme_id));
+    let palette = effective_theme_id.and_then(d2_rs_core::theme::palette);
+    let caps_lock = palette.as_ref().is_some_and(|p| p.special_rules.caps_lock);
+    let theme_mono = palette.as_ref().is_some_and(|p| p.special_rules.mono);
     let hand_drawn = options
         .sketch
-        .or_else(|| config.as_ref().and_then(|config| config.sketch))
+        .or_else(|| config.and_then(|config| config.sketch))
         .unwrap_or(false);
-    let theme_mono = effective_theme_id
-        .and_then(d2_rs_core::theme::palette)
-        .is_some_and(|p| p.special_rules.mono);
-    let measurer = WasmFontGraphMeasurer::from_options_with_sketch(&options, hand_drawn)?;
+    let measurer = WasmFontGraphMeasurer::from_options_with_sketch(options, hand_drawn)?;
     let (mut graph, labels, styles) = compiler::lower_graph_with_measurer_and_labels_theme_options(
-        &compiler, graph_root, &measurer, caps_lock, theme_mono,
+        &board.compiler,
+        board.target,
+        &measurer,
+        caps_lock,
+        theme_mono,
     )
     .map_err(SourceCompileError::from)?;
     // d2lib.compileInput rejects the resolved modes after compilation and
@@ -2708,7 +2809,7 @@ fn source_layout_with_policy(
     if hand_drawn
         && options
             .isometric
-            .or_else(|| config.as_ref().and_then(|config| config.isometric))
+            .or_else(|| config.and_then(|config| config.isometric))
             .unwrap_or(false)
     {
         return Err("sketch cannot be combined with isometric rendering"
@@ -2716,48 +2817,73 @@ fn source_layout_with_policy(
             .into());
     }
     graph.target_theme_id = effective_theme_id;
-    // Match d2lib.applyConfigs/applyDefaults: an explicit API option wins,
-    // then root vars.d2-config.layout-engine, then the v0.9.0 Dagre default.
-    let config_engine = config
-        .as_ref()
-        .and_then(|config| config.layout_engine.as_deref());
-    let configured_engine = options.engine.as_deref().or(config_engine);
-    let engine = if public {
-        // d2lib.compileBoard only calls the d2wasm resolver for nonempty
-        // Graph.Objects, after graph validation and SetDimensions.
-        if graph.nodes.is_empty() {
-            EngineKind::Dagre
-        } else {
-            match configured_engine.unwrap_or("dagre") {
-                "dagre" => EngineKind::Dagre,
-                "elk" => EngineKind::Elk,
-                "tala" => EngineKind::Tala,
-                engine => return Err(format!("layout option '{engine}' not recognized").into()),
-            }
-        }
-    } else {
-        native_engine(&graph, configured_engine, options.sql_row_ports)?
-    };
+    Ok((graph, labels, styles))
+}
+
+fn layout_source_graph(
+    graph: &mut Graph,
+    options: SourceLayoutOptions,
+    config: Option<&compiler::DiagramConfig>,
+    cancellation: Option<&CancellationToken>,
+    public: bool,
+) -> Result<d2_rs_tala::LayoutResult, SourceCompileError> {
+    let nested_direction = !public && options.nested_direction;
+    if !public {
+        apply_preview_grid_tracks(graph, &options.preview_grid_tracks)?;
+    }
+    if nested_direction {
+        apply_preview_direction(graph);
+    }
+
+    let configured_engine = options.configured_engine(config);
+    let engine = source_engine(graph, configured_engine, options.sql_row_ports, public)?;
+    let apply_nested_direction = nested_direction && configured_engine.is_none();
     // Preserve invalid data until a core TALA invocation, including nested
     // scopes. Specialized layouts and other engines never consume it.
     if engine == EngineKind::Tala {
-        graph.tala_seed_data = config
-            .as_ref()
-            .and_then(|config| config.tala_seeds().transpose());
+        graph.tala_seed_data = config.and_then(|config| config.tala_seeds().transpose());
     }
     let seeds = options.seeds.unwrap_or_else(|| D2Options::default().seeds);
-    let result = LayoutDispatcher
-        .layout_compiled_with_cancellation(
-            &graph,
-            engine,
-            &LayoutOptions {
-                seeds,
-                max_concurrency: options.max_concurrency,
-            },
-            cancellation,
-        )
+    let layout_options = LayoutOptions {
+        seeds,
+        max_concurrency: options.max_concurrency,
+    };
+    let mut result = LayoutDispatcher
+        .layout_compiled_with_cancellation(graph, engine, &layout_options, cancellation)
         .map_err(|error| error.to_string())?;
-    Ok((graph, result, labels, styles, config))
+    if apply_nested_direction {
+        preview_directions::apply(graph, &layout_options, &mut result);
+    }
+    Ok(result)
+}
+
+fn source_layout_with_policy(
+    source: &str,
+    options_json: &str,
+    cancellation: Option<&CancellationToken>,
+    public: bool,
+) -> Result<SourceLayout, SourceCompileError> {
+    let options = parse_options::<SourceLayoutOptions>(options_json, SourceLayoutOptions::default)?;
+    let mut board = SourceLayoutBoard::compile(source, &options)?;
+    let strokes = (!public
+        && options.preview_fractional_strokes
+        && source.contains("stroke-width"))
+    .then(|| {
+        preview_strokes::ResolvedStrokes::prepare(&mut board.compiler, board.root, board.target)
+    });
+    board.validate_board_tree()?;
+    let (mut graph, labels, styles) = lower_source_graph(&board, &options)?;
+    let mut result = layout_source_graph(
+        &mut graph,
+        options,
+        board.config.as_ref(),
+        cancellation,
+        public,
+    )?;
+    if let Some(strokes) = strokes {
+        strokes.restore(&mut graph, &mut result.report);
+    }
+    Ok((graph, result, labels, styles, board.config))
 }
 
 fn render_d2_source_impl(source: &str, options_json: &str) -> Result<String, String> {

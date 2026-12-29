@@ -36,6 +36,24 @@ In a layered drawing, the layers menu selects the layer for new objects.
 Check a layer to show it. Changing visibility edits the file. Relative ports
 travel with their parents. Compressed pages stay compressed on save.
 
+### Read and build a circuit
+
+Choose **Circuit** for zigzag and IEC resistors, a single cell, AND and OR
+gates, and inversion bubbles. Place a symbol and double-click it to add a
+value. The label sits below the component. In an imported drawing the
+connection points follow the rotation and flips of the symbol.
+
+Check the **Rendered** view for the finished lettering. For example, a
+draw.io label with placeholders enabled can show a document property such
+as `%revision%`. The source retains that reference. Names without a matching
+property stay visible.
+
+Supported floor plan, process, arrow, and map symbols appear on the canvas
+and in **Rendered**. The map uses simplified Natural Earth outlines. Some
+network equipment and cloud container symbols use generic artwork.
+Supported embedded icons appear in previews. Linked images require a copy
+embedded in the drawing to display.
+
 ## Route a connection
 
 Select a shape and drag its round handle to another shape, or use **Connect**
@@ -51,6 +69,9 @@ and click the destination. Then select the line.
   line meets a shape. Use Undo to recover a hand-routed path.
 - In draw.io, choose **Start** and **End** arrowheads separately. Toggle
   **Dashed** or pick a stroke color.
+- Some imported wires stop at a free point. You can adjust their bends.
+  Reconnecting or reversing a wire requires two attached shapes. In UML
+  sequences, select a lifeline by its heading or its vertical line.
 
 ## Organize work in BPMN
 
@@ -74,6 +95,9 @@ horizontal lanes adjusts their widths and the bottom row. **+ Pool** adds
 another participant and process. With several diagram planes, pick the one
 to edit above the palette.
 
+BPMN previews show authored colors, boundary-event captions and data
+inputs and outputs where the file provides layout geometry.
+
 ## Edit a UMLet class
 
 In [the class example](../examples/diagrams/umlet/class-relations.uxf),
@@ -87,6 +111,9 @@ Select a relation to choose its line style and the multiplicity at each end.
 Hover over the samples for their names. A UMLet relation follows a shape
 when the endpoint touches its border. Drag an endpoint onto a shape to
 attach it, or into open space to detach it.
+
+Older UMLet files can use built-in legacy elements without conversion.
+The preview reports custom elements that require Java or JavaScript.
 
 ## Navigate and check your work
 

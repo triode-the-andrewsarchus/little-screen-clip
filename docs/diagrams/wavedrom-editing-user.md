@@ -10,6 +10,10 @@ shows extra details for editing, including cell boundaries, signal names,
 markers and probe values. **Hide preview** gives you more room. The line
 number beside a selection takes you to its declaration in **Source**.
 
+**Rendered** also displays piecewise analog traces and collections of up to
+sixteen register diagrams. Use **Source** to change the analog path or the
+collection. Open a single register diagram to edit its fields graphically.
+
 ## Retime a transfer
 
 1. Open the [serial transfer](../examples/diagrams/spi.json5). Choose

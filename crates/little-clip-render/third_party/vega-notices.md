@@ -1,9 +1,11 @@
 # Vega and Vega-Lite bundled notices
 
-Canonical Vega 6.4.0 and Vega-Lite 6.5.0 run in the existing hostless interpreter.
+Canonical Vega 6.4.0 and Vega-Lite 6.5.0 run in the bounded diagram interpreter.
 
 Upstream source/provenance: vendor/vega-js and vendor/vega-lite-js.
-No browser, Node.js runtime, network loader or canvas host is installed.
+The bundled distributions are unchanged. Little Screen Clip supplies a limited
+text and glyph-mask canvas backed by its bundled fonts and SVG renderer.
+Immediate layout timers advance in a bounded virtual clock.
 
 
 ## vega-js

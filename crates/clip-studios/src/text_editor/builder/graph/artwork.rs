@@ -169,7 +169,7 @@ impl Graph {
                 .board
                 .graph(ui, view, drawing::height(ui, view), page.palette);
         }
-        let (response, paint, frame) = drawing::plane::sheet_area(ui, view, page.frame)?;
+        let (response, paint, frame) = drawing::plane::sheet_area(ui, view, page)?;
         let rect = response.rect;
         // Fit the content, retaining the full unmodified native page for
         // painting and hit testing. Custom page margins are honored.

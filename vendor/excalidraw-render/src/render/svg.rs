@@ -203,6 +203,7 @@ enum SvgElementKind {
         source: NormalizedElementSource,
         text: ResolvedText,
         color: CanonicalColor,
+        bound: bool,
     },
     Image {
         source: NormalizedElementSource,
@@ -346,6 +347,7 @@ impl SvgPlan {
                             source: text.source,
                             text: text.text,
                             color: text.color,
+                            bound: text.container_source_order.is_some(),
                         },
                     });
                 }

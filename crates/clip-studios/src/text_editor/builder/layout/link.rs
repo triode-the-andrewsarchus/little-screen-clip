@@ -2,7 +2,7 @@
 //! omits attached endpoints, and UMLet uses offsets from a relation rectangle.
 use super::*;
 mod reroute;
-use clip_diagrams::diagram::drawio_source::Orthogonal;
+use clip_diagrams::diagram::drawio_source::Terminal;
 
 struct Waypoint {
     xy: Coords,
@@ -21,7 +21,7 @@ enum Route {
         origin: Vec2,
         target: Container,
         array: bool,
-        elbow: Option<Orthogonal>,
+        router: CellStyle,
     },
     Uml {
         geometry: Geometry,
@@ -50,6 +50,31 @@ pub(super) struct Link {
 fn endpoint(shapes: &[Shape], id: &str) -> Option<usize> {
     shapes.iter().position(|v| v.id == id)
 }
+
+/// Missing bindings are legal only with an authored free point. Never map
+/// an unknown cell ID to the nearest visible shape.
+fn mx_terminal(
+    shapes: &[Shape],
+    cell: Node,
+    geometry: Node,
+    origin: Vec2,
+    attr: &str,
+) -> Option<(Option<usize>, Pos2)> {
+    if let Some(id) = cell.attribute(attr) {
+        let index = endpoint(shapes, id)?;
+        return Some((Some(index), shapes[index].rect().center()));
+    }
+    let name = if attr == "source" {
+        "sourcePoint"
+    } else {
+        "targetPoint"
+    };
+    let free = geometry
+        .children()
+        .find(|point| point.has_tag_name("mxPoint") && point.attribute("as") == Some(name))?;
+    Some((None, (mx::xy(free)? + origin).to_pos2()))
+}
+
 fn collect<'a, 'i: 'a>(
     s: &str,
     nodes: impl Iterator<Item = Node<'a, 'i>>,
@@ -138,9 +163,9 @@ impl Link {
     pub fn mx(s: &str, cell: mx::Cell, shapes: &[Shape], parent: Option<usize>) -> Option<Self> {
         let n = cell.node;
         let origin = parent.map_or(Vec2::ZERO, |i| shapes[i].rect().min.to_vec2());
-        let from = endpoint(shapes, n.attribute("source")?)?;
-        let to = endpoint(shapes, n.attribute("target")?)?;
         let geometry = child(n, "mxGeometry")?;
+        let (from, first) = mx_terminal(shapes, n, geometry, origin, "source")?;
+        let (to, last) = mx_terminal(shapes, n, geometry, origin, "target")?;
         let array = geometry
             .children()
             .find(|v| v.has_tag_name("Array") && v.attribute("as") == Some("points"));
@@ -155,11 +180,11 @@ impl Link {
         for pt in &mut base {
             *pt += origin;
         }
-        base.insert(0, shapes[from].rect().center());
-        base.push(shapes[to].rect().center());
+        base.insert(0, first);
+        base.push(last);
         let style = Text::attribute(s, n, "style");
         let prop = |key| style::mx(&style.value, key);
-        let elbow = Orthogonal::from_style(&style.value);
+        let router = CellStyle::parse(&style.value);
         let start = prop("startArrow")
             .map(|v| tip(Some(v)))
             .unwrap_or(Tip::Line);
@@ -167,15 +192,17 @@ impl Link {
         let dashed = prop("dashed") == Some("1");
         Some(Self {
             id: cell.id.into(),
-            from: Some(from),
-            to: Some(to),
+            from,
+            to,
             base,
             caption: cell.caption(s),
             label_box: None,
             source: cell.owner.range(),
             remove: vec![cell.owner.range()],
             style: Some(Style::Mx(style)),
-            bindings: Some([attr(n, "source")?, attr(n, "target")?]),
+            bindings: attr(n, "source")
+                .zip(attr(n, "target"))
+                .map(|(a, b)| [a, b]),
             tips,
             dashed,
             route: Route::Draw {
@@ -184,7 +211,7 @@ impl Link {
                 origin,
                 target,
                 array: array.is_some(),
-                elbow,
+                router,
             },
         })
     }
@@ -235,40 +262,39 @@ impl Link {
     ) -> Vec<Pos2> {
         let last = path.len() - 1;
         if let Route::Draw {
-            elbow,
+            router,
             parent,
             origin,
             ..
         } = &self.route
-            && let (Some(a), Some(b)) = (self.from, self.to)
         {
             let rect = |i: usize| shapes[i].live(shapes, i, moving);
-            if let Some(i) = *parent {
-                let delta = rect(i).min.to_vec2() - *origin;
-                for pt in &mut path[1..last] {
-                    *pt += delta;
+            let shift = parent.map_or(Vec2::ZERO, |i| rect(i).min.to_vec2() - *origin);
+            let point = |p: Pos2| (f64::from(p.x + shift.x), f64::from(p.y + shift.y));
+            let terminal = |index: Option<usize>, fallback| {
+                if let Some(i) = index
+                    && let Some(place) = &shapes[i].placement
+                {
+                    let r = rect(i);
+                    return place
+                        .style
+                        .terminal([r.left(), r.top(), r.width(), r.height()].map(f64::from));
                 }
-            }
-            let (left, right) = (rect(a), rect(b));
-            path[0] = left.center();
-            path[last] = right.center();
-            if let Some(router) = elbow {
-                let rect = |r: Rect| [r.left(), r.top(), r.width(), r.height()].map(f64::from);
-                let via: Vec<_> = path[1..last]
-                    .iter()
-                    .map(|pt| (f64::from(pt.x), f64::from(pt.y)))
-                    .collect();
-                let projected: Vec<_> = router
-                    .route(rect(left), rect(right), &via)
+                let (x, y) = point(fallback);
+                Terminal::free(x, y)
+            };
+            let via: Vec<_> = path[1..last].iter().copied().map(point).collect();
+            let route = router.route(
+                terminal(self.from, path[0]),
+                terminal(self.to, path[last]),
+                &via,
+            );
+            if route.len() >= 2 {
+                return route
                     .into_iter()
                     .map(|(x, y)| pos2(x as f32, y as f32))
                     .collect();
-                if projected.len() >= 2 {
-                    return projected;
-                }
             }
-            path[0] = border(left, path[1], shapes[a].kind);
-            path[last] = border(right, path[last - 1], shapes[b].kind);
         } else if let Some((index, next)) = moving {
             let parent = &shapes[index];
             let shift = next.min - parent.rect().min;

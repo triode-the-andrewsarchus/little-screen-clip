@@ -12,6 +12,7 @@ use crate::canvas::{transform_segments, Fill, Item, Paint, Stroke};
 use crate::keys;
 use crate::label;
 use crate::scene::{Label, Point, Segment, Transform};
+use super::inline_pictures::InlinePicture;
 use crate::tex::{self, Token};
 use crate::{Error, PT};
 
@@ -363,6 +364,75 @@ impl OnPath {
     }
 }
 
+/// An edge annotation may inherit a large minimum node size but draw only
+/// text. When it collides, keep the ink close to its own path on the authored
+/// side. Leave rotated labels and framed nodes at their geometric size.
+fn curve_text_box(
+    geometry: &Geometry, t: Transform, text: BoxSize, center: Point,
+) -> Option<(Point, Point, Point)> {
+    if t.b != 0.0 || t.c != 0.0 || t.a <= 0.0 || t.d <= 0.0 {
+        return None;
+    }
+    let origin = geometry.parts.iter().find(|(name, _)| name == "text")?.1;
+    let lo = t.apply(origin.plus(Point::new(0.0, -text.dp)));
+    let hi = t.apply(origin.plus(Point::new(text.wd, text.ht)));
+    let inset = |l: f64, h: f64, edge: f64| {
+        let gap = 3.0 * PT;
+        (edge + gap - l).min(0.0) + (edge - gap - h).max(0.0)
+    };
+    Some((lo, hi, Point::new(inset(lo.x, hi.x, center.x), inset(lo.y, hi.y, center.y))))
+}
+
+/// Move a default curved-edge label along the authored curve when a node hides it.
+fn readable_curve_label(
+    curve: OnPath, mut transform: Transform, geometry: &Geometry,
+    nodes: &std::collections::HashMap<String, NodeInfo>, plain_text: Option<BoxSize>,
+) -> Transform {
+    let bounds = |geometry: &Geometry, transform: Transform| {
+        let mut canvas = crate::canvas::Canvas::default();
+        for point in geometry.extent.iter().copied().chain(
+            ["north", "south", "east", "west"].into_iter().filter_map(|name| geometry.anchor(name)),
+        ) {
+            canvas.include(transform.apply(point));
+        }
+        canvas.min.zip(canvas.max)
+    };
+    let Some((lower, upper)) = bounds(geometry, transform) else { return transform };
+    let occupied: Vec<_> = nodes.iter()
+        .filter(|(name, node)| {
+            !name.starts_with("tikra@")
+                && !name.starts_with("tikz@f@")
+                && node.shape != "coordinate"
+        })
+        .filter_map(|(_, node)| bounds(&node.geometry, node.transform))
+        .collect();
+    let clear = |lower: Point, upper: Point, offset: Point| {
+        let lower = lower.plus(offset);
+        let upper = upper.plus(offset);
+        let gap = 1.5 * PT;
+        occupied.iter().all(|(a, b)| {
+            upper.x + gap <= a.x || b.x + gap <= lower.x
+                || upper.y + gap <= a.y || b.y + gap <= lower.y
+        })
+    };
+    let center = curve.at(0.5).0;
+    let (lower, upper, shift) = plain_text
+        .and_then(|text| curve_text_box(geometry, transform, text, center))
+        .unwrap_or((lower, upper, Point::default()));
+    if clear(lower, upper, Point::default()) {
+        return transform;
+    }
+    for pos in [0.5, 0.46, 0.54, 0.42, 0.58, 0.38, 0.62, 0.34, 0.66, 0.30, 0.70] {
+        let offset = curve.at(pos).0.minus(center).plus(shift);
+        if clear(lower, upper, offset) {
+            transform.e += offset.x;
+            transform.f += offset.y;
+            break;
+        }
+    }
+    transform
+}
+
 pub struct NodeSpec {
     pub options: Vec<Token>,
     pub name: Option<String>,
@@ -501,26 +571,6 @@ impl Engine {
         r
     }
 
-    /// The node's drawing, and what its labels need: the node, their specifications, and the last
-    /// node to leave after them.
-    /// A picture inside a node's text, drawn on a canvas of its own, its coordinates from its
-    /// origin: what it draws and its box's corners (none when it draws nothing).
-    fn inner_picture(&mut self, code: Vec<Token>) -> Result<Option<(Vec<Item>, Point, Point)>, Error> {
-        let saved_canvas = std::mem::take(&mut self.canvas);
-        let saved_frozen = std::mem::replace(&mut self.canvas_frozen, false);
-        self.begin_group();
-        self.begin_scope();
-        self.st.transform = Transform::default();
-        self.st.pending = Transform::default();
-        let r = self.run_tokens(code);
-        self.end_scope();
-        self.end_group();
-        let crate::canvas::Canvas { items, min, max, .. } = std::mem::replace(&mut self.canvas, saved_canvas);
-        self.canvas_frozen = saved_frozen;
-        r?;
-        Ok(min.zip(max).map(|(lo, hi)| (items, lo, hi)))
-    }
-
     /// `\pgfpositionnodenow{point}`: the node `\pgfpositionnodelater` kept, moved from the origin
     /// it was made at to the point, drawn and known by its name.
     pub fn position_node_now(&mut self) -> Result<(), Error> {
@@ -639,6 +689,51 @@ impl Engine {
         }
     }
 
+    /// Apply the part's local text style before measuring any inline drawing.
+    fn typeset_node_part(
+        &mut self,
+        part: &str,
+        text: &str,
+        text_width: Option<f64>,
+        align: char,
+    ) -> Result<(Label, Vec<InlinePicture>), Error> {
+        self.begin_group();
+        let setup = self.process_keys(tikra_tokens(&format!("every {part} node part/.try")), Some("/tikz"));
+        let (font, color) = (self.st.font.clone(), self.st.text_paint_color());
+        self.end_group();
+        setup?;
+
+        let (text, color) = match whole_textcolor(text).and_then(|(name, inner)| self.color(&name).map(|c| (inner, c))) {
+            Some(painted) => painted,
+            None => (text.to_owned(), color),
+        };
+        let fixed = label::typewriter_selected(&text, &font);
+        let (text, pictures) = self.inline_pictures(&text, fixed)?;
+        let footprints: Vec<_> = pictures.iter()
+            .map(|picture| (picture.width, picture.height, picture.depth))
+            .collect();
+        let text = self.inline_colors(&text, fixed);
+        let mut warnings = Vec::new();
+        let label = label::compose_label_with_pictures(
+            &text, &font, text_width, align, color, &mut warnings, &footprints,
+        );
+        for warning in warnings {
+            self.warn(warning);
+        }
+        Ok((label, pictures))
+    }
+
+    /// Only compact the invisible padding of an unshifted text-only node.
+    fn unframed_text(&self, boxes: &[(String, BoxSize)]) -> Option<BoxSize> {
+        let [(_, size)] = boxes else { return None };
+        let mode = &self.st.mode;
+        let placement = &self.st.pending;
+        if mode.draw || mode.fill || mode.pattern || mode.shade || placement.e != 0.0 || placement.f != 0.0 {
+            return None;
+        }
+        Some(*size)
+    }
+
     fn node_in_group(&mut self, spec: NodeSpec, scope: &super::GState) -> Result<(Vec<Item>, Option<NodeLabels>), Error> {
         if spec.coordinate {
             self.tex.define_string(&keys::macro_name("/tikz/shape"), "coordinate", false);
@@ -716,9 +811,7 @@ impl Engine {
             _ if text_width.is_some() => 'l',
             _ => 'c',
         };
-        let color = self.st.text_paint_color();
-        let font = self.st.font.clone();
-        let mut labels: Vec<(String, Option<Label>)> = Vec::new();
+        let mut labels: Vec<(String, Option<Label>, Vec<InlinePicture>)> = Vec::new();
         let mut boxes: Vec<(String, BoxSize)> = Vec::new();
         // a text that is a shading (`\pgfuseshading{name}`): its box, drawn where the text goes
         self.text_shading = None;
@@ -742,14 +835,6 @@ impl Engine {
                 texts[0].1.clear();
             }
         }
-        let whole = texts.first().map(|(_, t)| t.trim().to_string()).unwrap_or_default();
-        let tikz = whole.strip_prefix("\\tikz").is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphabetic()));
-        if texts.len() == 1 && (tikz || (whole.starts_with("\\begin{tikzpicture}") && whole.ends_with("\\end{tikzpicture}"))) {
-            if let Some((drawn, lo, hi)) = self.inner_picture(spec.text.clone())? {
-                self.text_picture = Some((drawn, lo, hi, 0.0));
-                texts[0].1.clear();
-            }
-        }
         // a text that is all a `\parbox{4cm}{…}` or a `minipage`: a paragraph that wide, as a text
         // width sets it, justified unless it says otherwise (`\centering`)
         let (mut text_width, mut align) = (text_width, align);
@@ -762,28 +847,11 @@ impl Engine {
             }
         }
         for (k, (part, t)) in texts.iter().enumerate() {
-            let lbl = if shape == "coordinate" || t.is_empty() {
-                None
+            let (lbl, pictures) = if shape == "coordinate" || t.is_empty() {
+                (None, Vec::new())
             } else {
-                let mut warnings = Vec::new();
-                // `every lower node part/.style={font=…}`: the part's own font and color
-                self.begin_group();
-                let r = self.process_keys(tikra_tokens(&format!("every {part} node part/.try")), Some("/tikz"));
-                let (font, color) =
-                    if self.st.font != font || self.st.text_paint_color() != color { (self.st.font.clone(), self.st.text_paint_color()) } else { (font.clone(), color) };
-                self.end_group();
-                r?;
-                // a text that is all `\textcolor{color}{…}` is in that color
-                let (t, color) = match whole_textcolor(t).and_then(|(c, inner)| self.color(&c).map(|c| (inner, c))) {
-                    Some((inner, c)) => (inner, c),
-                    None => (t.to_string(), color),
-                };
-                let t = self.inline_colors(&t);
-                let l = label::compose_label(&t, &font, text_width, align, color, &mut warnings);
-                for w in warnings {
-                    self.warn(w);
-                }
-                Some(l)
+                let (label, pictures) = self.typeset_node_part(part, t, text_width, align)?;
+                (Some(label), pictures)
             };
             let (mut wd, mut ht, mut dp) = match &lbl {
                 Some(l) => (text_width.unwrap_or_else(|| l.width()), l.height(), l.depth()),
@@ -814,7 +882,7 @@ impl Engine {
                 }
             }
             boxes.push((part.clone(), BoxSize { wd, ht, dp }));
-            labels.push((part.clone(), lbl));
+            labels.push((part.clone(), lbl, pictures));
         }
         if let Some(p) = self.st.node.through {
             // the through library: as wide as twice the distance from the node's position
@@ -932,7 +1000,18 @@ impl Engine {
             let angle = if !self.st.allow_upside_down && (angle > 90.0 + 1e-9 || angle < -90.0 - 1e-9) { angle + 180.0 } else { angle };
             linear = linear.compose(&Transform::rotation(angle));
         }
-        let t = Transform::translation(target.x, target.y).compose(&linear).compose(&self.st.pending).compose(&Transform::translation(-a_local.x, -a_local.y));
+        let mut t = Transform::translation(target.x, target.y).compose(&linear).compose(&self.st.pending).compose(&Transform::translation(-a_local.x, -a_local.y));
+        if matches!(spec.place, OnPath::Segment(_, Some(_), _))
+            && spec.default_pos == Some(0.5)
+            && self.st.node.pos.is_none()
+            && spec.at.or(self.st.node.at).is_none()
+            && !self.st.node.sloped
+            && self.st.nonlinear.is_empty()
+            && name.is_none()
+            && !text.is_empty()
+        {
+            t = readable_curve_label(spec.place, t, &info.geometry, &self.nodes, self.unframed_text(&boxes));
+        }
         info.transform = t;
         // a callout's absolute pointer is in the picture: once the node is placed, the shape is
         // computed again with it in node coordinates (its other anchors do not depend on it)
@@ -1004,7 +1083,7 @@ impl Engine {
     /// What a node draws, in pgf's order: behind the background, the background (as the node's
     /// options say), before it, the texts of the parts, behind the foreground, the foreground and
     /// before it. Every path counts in the bounding box, as pgf protocols paths when they are made.
-    fn draw_shape(&mut self, info: &NodeInfo, labels: Vec<(String, Option<Label>)>, text_width: Option<f64>, scope: &super::GState) -> Result<Vec<Item>, Error> {
+    fn draw_shape(&mut self, info: &NodeInfo, labels: Vec<(String, Option<Label>, Vec<InlinePicture>)>, text_width: Option<f64>, scope: &super::GState) -> Result<Vec<Item>, Error> {
         let t = info.transform;
         let g = info.geometry.clone();
         let mut items = Vec::new();
@@ -1122,14 +1201,17 @@ impl Engine {
                 r?;
             }
         }
-        for (part, lbl) in labels {
-            let (Some(l), Some(origin)) = (lbl, g.parts.iter().find(|(n, _)| *n == part).map(|(_, p)| *p)) else { continue };
+        for (part, lbl, pictures) in labels {
+            let (Some(mut l), Some(origin)) = (lbl, g.parts.iter().find(|(n, _)| *n == part).map(|(_, p)| *p)) else { continue };
             let offset = match (text_width, l.align) {
                 (Some(tw), 'c') => (tw - l.width()) / 2.0,
                 (Some(tw), 'r') => tw - l.width(),
                 _ => 0.0,
             };
             let place = t.compose(&Transform::translation(origin.x + offset, origin.y));
+            if !pictures.is_empty() {
+                super::inline_pictures::place_pictures(&mut l, pictures, place, &mut items);
+            }
             items.push(Item::Text { label: l, place, opacity: self.st.text_opacity });
         }
         for st in &g.texts {
@@ -1139,8 +1221,8 @@ impl Engine {
                 continue;
             }
             let mut warnings = Vec::new();
-            let text = self.inline_colors(text.trim());
             let font = st.font.clone().unwrap_or_else(|| self.st.font.clone());
+            let text = self.inline_colors(text.trim(), label::typewriter_selected(&text, &font));
             let l = label::compose_label(&text, &font, None, 'c', color, &mut warnings);
             for w in warnings {
                 self.warn(w);
@@ -1622,7 +1704,7 @@ impl Engine {
         items
     }
 
-    fn inline_colors(&mut self, text: &str) -> String {
+    fn inline_colors(&mut self, text: &str, fixed: bool) -> String {
         let text = color_switches(text);
         let mut out = String::new();
         let mut rest = text.as_str();
@@ -1650,7 +1732,7 @@ impl Engine {
                     continue;
                 }
                 let braced = format!("\\textcolor{{{spec}}}{{{}}}{}", &arg[..n], &arg[n..]);
-                out.push_str(&self.inline_colors(&braced));
+                out.push_str(&self.inline_colors(&braced, fixed));
                 return out;
             };
             let mut depth = 1;
@@ -1681,13 +1763,9 @@ impl Engine {
                     // in math, a color of math; math inside stays math; text goes in \text
                     if label::in_math(&out) {
                         out.push_str(&format!("\\textcolor[HTML]{{{hex}}}{{{inner}}}"));
-                    } else if inner.contains('$') {
-                        // the words around the math stay text
-                        let parts: String =
-                            inner.split('$').enumerate().filter(|(_, p)| !p.is_empty()).map(|(k, p)| if k % 2 == 1 { p.to_string() } else { format!("\\text{{{p}}}") }).collect();
-                        out.push_str(&format!("$\\textcolor[HTML]{{{hex}}}{{{parts}}}$"));
                     } else {
-                        out.push_str(&format!("$\\textcolor[HTML]{{{hex}}}{{\\text{{{inner}}}}}$"));
+                        let parts = label::colored_text(inner, fixed);
+                        out.push_str(&format!("$\\textcolor[HTML]{{{hex}}}{{{parts}}}$"));
                     }
                 }
                 None => out.push_str(inner),
@@ -1702,6 +1780,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::color_switches;
+
+    #[test]
+    fn unframed_edge_ink_keeps_the_authored_side_of_the_curve() {
+        use super::*;
+        let g = Geometry::new(Point::default(), Border::Point);
+        let size = BoxSize { wd: 0.2, ht: 0.23, dp: 0.04 };
+        let place = Transform::translation(-0.1, 0.6);
+        let (lo, _, shift) = curve_text_box(&g, place, size, Point::default()).unwrap();
+        assert!(shift.y < 0.0);
+        assert_eq!(shift.x, 0.0);
+        assert!((lo.y + shift.y - 3.0 * PT).abs() < 1e-8);
+        assert!(curve_text_box(&g, Transform::rotation(30.0), size, Point::default()).is_none());
+    }
 
     #[test]
     fn a_color_switch_colors_the_rest_of_its_group() {

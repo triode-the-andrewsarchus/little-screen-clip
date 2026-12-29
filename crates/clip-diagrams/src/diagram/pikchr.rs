@@ -31,18 +31,41 @@ pub fn tokens(input: &str) -> Result<Vec<Token>, String> {
 
 pub(super) fn svg(source: &str) -> Result<String, String> {
     let input = source.trim_start_matches('\u{feff}');
-    if let Some(svg) = marked(input, source.len() - input.len()) {
-        return Ok(svg);
+    let svg = match marked(input, source.len() - input.len()) {
+        Some(svg) => svg,
+        None => pikchr_rs::pikchr(
+            input,
+            pikchr_rs::PikchrFlags {
+                plaintext_errors: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?,
+    };
+    Ok(xml_labels(svg))
+}
+
+// Pikchr targets inline HTML, where named references such as &lambda;
+// are legal. Expand them once in the output, keeping XML metacharacters
+// escaped. Rewriting the input would invalidate source ranges.
+fn xml_labels(svg: String) -> String {
+    if !svg.contains('&') {
+        return svg;
     }
-    // Keep native diagnostics, macro semantics and user-requested debug output.
-    pikchr_rs::pikchr(
-        input,
-        pikchr_rs::PikchrFlags {
-            plaintext_errors: true,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())
+    let mut xml = String::with_capacity(svg.len());
+    for part in svg.split_inclusive(';') {
+        if let Some(at) = part.rfind('&')
+            && part.ends_with(';')
+            && let Some(bytes) = htmlize::ENTITIES.get(&part.as_bytes()[at..])
+            && let Ok(value) = std::str::from_utf8(bytes)
+        {
+            xml.push_str(&part[..at]);
+            xml.push_str(&quick_xml::escape::escape(value));
+        } else {
+            xml.push_str(part);
+        }
+    }
+    xml
 }
 
 // A final, invisible, named point supplies the transformed origin through
@@ -134,6 +157,38 @@ fn annotate(rendered: &str, objects: &[&PObj], base: usize) -> Option<String> {
 mod tests {
     use super::super::{ImagePolicy, figure::Mark, rasterize_svg, retained, svg_document};
     use super::*;
+
+    #[test]
+    fn named_label_references_stay_text_and_preserve_xml_escapes() {
+        let svg = svg(r#"box "&lambda;&sup1; &lt;safe&gt; &amp;lambda;""#).unwrap();
+        let tree = svg_document(&svg).unwrap();
+        assert!(
+            tree.descendants()
+                .filter_map(|n| n.text())
+                .any(|s| s == "λ¹\u{a0}<safe>\u{a0}&lambda;")
+        );
+        assert!(!tree.descendants().any(|node| node.has_tag_name("safe")));
+    }
+
+    #[test]
+    fn authored_weight_and_slant_change_the_native_glyphs() {
+        use little_clip_core::diagram::Format;
+        let render = |style| {
+            super::super::render_inline(
+                Format::Pikchr,
+                &format!(r#"box width 2 height 1 "Typeface" {style}"#),
+                None,
+            )
+            .unwrap()
+            .png
+        };
+        let regular = render("");
+        let bold = render("bold");
+        let italic = render("italic");
+        assert_ne!(regular, bold);
+        assert_ne!(regular, italic);
+        assert_ne!(bold, italic);
+    }
 
     #[test]
     fn preserve_pixels_and_locations_through_outlining() {

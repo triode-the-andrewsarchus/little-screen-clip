@@ -5,6 +5,12 @@ through the examples to preview them. Click a card to try it, or press
 Ctrl+F, type part of its name and press Enter. **Source** shows the text
 beside the diagram. **Edit text** gives the source the full window.
 
+You can also open a `.mmd` file with a Mermaid header. For a data
+diagram put `json` or `yaml` on its own line above an object or array.
+Edit the records in **Source** to update the nested view. The preview
+uses local Font Awesome Solid and Brands icons and Material Icon Theme
+file symbols. It never fetches an icon pack from the network.
+
 In charts, Gantt schedules, journeys and timelines, click the diagram
 title to change it or choose **+ Title** to add one. Use Source for
 titles set in front matter or embedded in a declaration.

@@ -18,16 +18,20 @@ little-clip-core = { path = "../little-clip-core" }
 tiny-skia.workspace = true
 resvg.workspace = true
 image.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["time"] }
 serde.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true
 simplecss = "0.2.2"
 svgtypes = "0.16.2"
+ttf-parser = "0.25"
+zstd.workspace = true
+sha2 = "0.10"
 pikchr-rs = "=0.1.0"
+htmlize = { version = "1.1", features = ["entities"] }
 svgbob = "0.7.6"
 merman = { version = "=0.10.0", features = ["system-clock", "system-timezone"] }
-lini = "=1.1.0"
+lini = "=1.2.0"
 mathra = { version = "=1.12.0", default-features = false }
 graphviz-pure = "=1.2.0"
 graphviz-pure-core = "=1.2.0"

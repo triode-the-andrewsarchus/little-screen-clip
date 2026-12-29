@@ -976,7 +976,10 @@ impl Editor {
             return;
         }
         if format == Format::Wireviz {
-            let show_source = self.harness.get_or_insert_default().toolbar(ui, palette);
+            let show_source = self
+                .harness
+                .get_or_insert_default()
+                .toolbar(ui, palette, preview);
             if show_source {
                 ui.columns(2, |columns| {
                     self.source_ui(&mut columns[0], palette, Some(format), source_id);

@@ -1,5 +1,7 @@
 //! Native diagram engines and the worker entry point used by desktop applications.
 use clip_diagram_protocol::*;
+// Native engines may produce more data than the preview protocol can retain.
+const MAX_INTERMEDIATE_SVG: usize = 4 * MAX_SVG;
 use little_clip_core::diagram::{Format, MAX_DRAWING_SOURCE_BYTES as MAX_DRAWING_SOURCE};
 use std::{
     io::{Read, Write},
@@ -26,13 +28,17 @@ pub use graphviz_pure_core::color::resolve_color as graphviz_color;
 /// The renderer's DOT tokens for bounded, layout-free source indexing.
 pub use graphviz_pure_parser::lexer as graphviz_source;
 mod companion;
+mod icons;
 mod images;
+mod large;
+mod pinned_images;
 pub mod retained;
 mod umlet;
 use images::Policy as ImagePolicy;
 mod blockdiag;
 mod drawio;
 pub use document_svg_drawio::source as drawio_source;
+pub use drawio::cell_artwork as drawio_cell_artwork;
 pub mod lini;
 mod math;
 mod mermaid;
@@ -81,6 +87,12 @@ pub fn run_worker_cli() -> bool {
             include_str!("../../little-clip-render/third_party/drawio-notices.md"),
             include_str!("../../little-clip-render/third_party/structurizr-notices.md"),
             include_str!("../../little-clip-render/third_party/vega-notices.md"),
+            include_str!("../../../vendor/vega-datasets/README.md"),
+            include_str!("../../../vendor/vega-datasets/licenses/us-atlas-LICENSE"),
+            include_str!("../../../vendor/vega-datasets/licenses/world-atlas-LICENSE"),
+            include_str!("../../../vendor/vega-datasets/licenses/d3-LICENSE"),
+            include_str!("../../../vendor/vega-datasets/licenses/r-COPYING"),
+            include_str!("../../../vendor/vega-datasets/licenses/r-volcano.R"),
             include_str!("../../../vendor/tikra/LICENSE-MIT"),
             include_str!(
                 "../../../vendor/tikra/third_party/mathra-fonts-GUST-FONT-LICENSE-LatinModernMath.txt"
@@ -106,8 +118,12 @@ pub fn run_worker_cli() -> bool {
             include_str!("../../../vendor/structurizr-rs/LICENSE-MIT"),
             include_str!("../../../vendor/document-svg-drawio/LICENSE-MIT"),
             include_str!("../../../vendor/document-svg-drawio/LICENSE-APACHE"),
+            include_str!("../../../vendor/document-svg-drawio/THIRD_PARTY_NOTICES.md"),
+            include_str!("../../../vendor/document-svg-drawio/src/drawio/stencils/LICENSE"),
             include_str!("../../../vendor/plantuml-core/LICENSE"),
             include_str!("../../../vendor/plantuml-core/stdlib/c4/LICENSE"),
+            include_str!("../../../vendor/plantuml-core/stdlib/archimate/LICENSE"),
+            include_str!("../../../vendor/plantuml-core/stdlib/office/LICENSE"),
             include_str!("../../../vendor/erd-reference/UNLICENSE"),
             include_str!("../../../vendor/bytefield-svg/LICENSE"),
             include_str!("../../../vendor/bytefield-svg/licenses/sci-LICENSE"),
@@ -127,6 +143,9 @@ pub fn run_worker_cli() -> bool {
             include_str!("../../little-clip-render/third_party/json-five-MIT.txt"),
             include_str!("../../little-clip-render/third_party/json5-MIT.txt"),
             include_str!("../../little-clip-render/third_party/merman-MIT.txt"),
+            include_str!("../../../vendor/mermaid-icons/README.md"),
+            include_str!("../../../vendor/mermaid-icons/material-icon-theme-LICENSE"),
+            include_str!("../../../vendor/mermaid-icons/font-awesome-LICENSE.txt"),
             include_str!("../../little-clip-render/third_party/lini-MIT.txt"),
             include_str!("../../little-clip-render/third_party/lini-google-sans-OFL.txt"),
             include_str!("../../little-clip-render/third_party/lini-google-sans-code-OFL.txt"),
@@ -143,6 +162,9 @@ pub fn run_worker_cli() -> bool {
             include_str!("../../little-clip-render/assets/fonts/graphviz/OFL-Tinos.txt"),
             include_str!("../../little-clip-render/assets/fonts/graphviz/OFL-Arimo.txt"),
             include_str!("../../little-clip-render/assets/fonts/graphviz/OFL-Cousine.txt"),
+            include_str!("../../little-clip-render/assets/fonts/NotoSansCJK-OFL.txt"),
+            include_str!("../../little-clip-render/assets/fonts/NotoEmoji-OFL.txt"),
+            include_str!("../../little-clip-render/assets/fonts/NotoSans-symbols-OFL.txt"),
         ] {
             println!("{notice}");
         }
@@ -159,6 +181,9 @@ pub fn run_worker_cli() -> bool {
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         let request: Request = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if let Some(frame) = request.chart_frame {
+            return render_chart_frame(request.format, &request.source, frame);
+        }
         render_inline(request.format, &request.source, request.foreground)
     })();
     if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &response)
@@ -212,8 +237,7 @@ fn render_inline(
         Format::Plantuml => plantuml::svg(source)?,
         Format::Drawio => drawio::svg(source)?,
         Format::Structurizr => structurizr::svg(source)?,
-        Format::Vega => vega::svg(source, false)?,
-        Format::VegaLite => vega::svg(source, true)?,
+        Format::Vega | Format::VegaLite => return vega::render(source, format, None),
         Format::Blockdiag => blockdiag::svg("blockdiag", source)?,
         Format::Seqdiag => blockdiag::svg("seqdiag", source)?,
         Format::Actdiag => blockdiag::svg("actdiag", source)?,
@@ -231,23 +255,46 @@ fn render_inline(
         Format::Mermaid => mermaid::svg(source)?,
         Format::Pikchr => (pikchr::svg(source)?, Vec::new()),
         Format::Svgbob => {
-            if source.lines().count() > 128 || source.lines().any(|line| line.chars().count() > 256)
-            {
-                return Err("SvgBob preview exceeds the 256 × 128 cell limit".into());
+            let width = source
+                .lines()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(0);
+            if !little_clip_core::diagram::fits_character_grid(
+                format,
+                width,
+                source.lines().count(),
+            ) {
+                return Err("SvgBob preview exceeds 256 rows, 256 columns or 32,768 cells".into());
             }
             (svgbob::to_svg(source), Vec::new())
         }
     };
-    let images = if matches!(format, Format::Plantuml | Format::Drawio) {
-        ImagePolicy::EmbeddedRaster
+    let images = final_image_policy(format);
+    let mut rendered = if format == Format::Pikchr {
+        rasterize_svg_with_family(svg, true, images, "Arimo")?
     } else {
-        ImagePolicy::Block
+        rasterize_svg(svg, math_layout.is_none(), images)?
     };
-    let mut rendered = rasterize_svg(svg, math_layout.is_none(), images)?;
     rendered.math = math_layout;
     rendered.warnings.extend(warnings);
     rendered.warnings = bounded_warnings(rendered.warnings);
     Ok(rendered)
+}
+
+// A composite has already discarded unauthorized source images, but may
+// contain a plane painted by the worker. Raw outputs must still block images.
+// Keep this match exhaustive so new engines make their own admission choice.
+fn final_image_policy(format: Format) -> ImagePolicy {
+    use Format::*;
+    match format {
+        Math | MathInline | Pikchr | Lini | Svgbob | D2 => ImagePolicy::Block,
+        Graphviz | Erd | Dbml | Wireviz | Wavedrom | Nomnoml | Goat | Bytefield | Plantuml
+        | Drawio | Excalidraw | Structurizr | Vega | VegaLite | Blockdiag | Seqdiag | Actdiag
+        | Nwdiag | Packetdiag | Rackdiag | Ditaa | Tikz | Umlet | Symbolator | Bpmn | Mermaid => {
+            ImagePolicy::EmbeddedRaster
+        }
+    }
 }
 
 use little_clip_core::font_assets::svg_fonts as default_fonts;
@@ -258,7 +305,7 @@ fn parse_svg(
     family: &str,
     images: ImagePolicy,
 ) -> Result<(resvg::usvg::Tree, Vec<String>), String> {
-    let document = svg_document(svg)?;
+    let document = engine_document(svg)?;
     let (image_href_resolver, image_budget) = images::resolver(images);
     let mut options = resvg::usvg::Options {
         font_family: family.into(),
@@ -281,23 +328,45 @@ fn parse_svg(
     let has_images = document
         .descendants()
         .any(|node| node.has_tag_name("image"));
+    let omitted = image_budget.rejected.load(Ordering::Relaxed)
+        || (has_images && images::invalid_declarations(&document));
     let warnings = match images {
         ImagePolicy::Block if has_images => vec!["Linked or embedded images are not displayed in diagram previews".into()],
-        ImagePolicy::EmbeddedRaster if image_budget.rejected.load(Ordering::Relaxed) || images::invalid_declarations(&document) => vec!["Some images were omitted: only bounded embedded PNG, JPEG and WebP rasters are displayed".into()],
+        ImagePolicy::Drawing | ImagePolicy::DrawingTile if omitted => vec!["Some drawing assets were omitted. Only bounded embedded rasters and static vector shapes can be displayed.".into()],
+        ImagePolicy::EmbeddedRaster if omitted => vec!["Some images were omitted: only bounded embedded PNG, JPEG and WebP rasters are displayed".into()],
         _ => Vec::new(),
     };
     Ok((tree, warnings))
+}
+
+const MAX_RETAINED_NODES: u32 = 16_384;
+
+// Only renderer output in the disposable worker gets the larger parse budget.
+// The viewer, comparison tools and nested images still use the protocol limits.
+fn engine_document(svg: &str) -> Result<roxmltree::Document<'_>, String> {
+    if svg.len() > MAX_INTERMEDIATE_SVG {
+        return Err("Intermediate diagram SVG exceeds 8 MiB".into());
+    }
+    bounded_document(svg, MAX_RETAINED_NODES * 4)
 }
 
 fn svg_document(svg: &str) -> Result<roxmltree::Document<'_>, String> {
     if svg.len() > MAX_SVG {
         return Err("Diagram SVG exceeds 2 MiB".into());
     }
-    let document = roxmltree::Document::parse(svg).map_err(|error| error.to_string())?;
-    if document.descendants().count() > 16_384
-        || document
-            .descendants()
-            .any(|node| node.ancestors().take(66).count() > 64)
+    bounded_document(svg, MAX_RETAINED_NODES)
+}
+
+fn bounded_document(svg: &str, nodes_limit: u32) -> Result<roxmltree::Document<'_>, String> {
+    let options = roxmltree::ParsingOptions {
+        nodes_limit,
+        ..Default::default()
+    };
+    let document =
+        roxmltree::Document::parse_with_options(svg, options).map_err(|error| error.to_string())?;
+    if document
+        .descendants()
+        .any(|node| node.ancestors().take(66).count() > 64)
     {
         return Err("Diagram SVG exceeds structural limits".into());
     }
@@ -330,6 +399,30 @@ fn svg_viewbox(root: roxmltree::Node<'_, '_>) -> Result<Option<resvg::usvg::NonZ
 enum ViewportPolicy {
     FitContent,
     Preserve,
+}
+
+impl ViewportPolicy {
+    fn bounds(self, tree: &resvg::usvg::Tree) -> Result<resvg::usvg::NonZeroRect, String> {
+        let size = tree.size();
+        // usvg resolves the authored viewBox and glyph geometry into pixel space.
+        // Expand the composed viewport in that same space to retain overflow labels.
+        let mut viewport = size.to_non_zero_rect(0.0, 0.0);
+        if self == Self::FitContent
+            && let Some(bounds) = tree.root().abs_bounding_box()
+        {
+            viewport = resvg::usvg::NonZeroRect::from_ltrb(
+                viewport.left().min(bounds.left() - 2.0),
+                viewport.top().min(bounds.top() - 2.0),
+                viewport.right().max(bounds.right() + 2.0),
+                viewport.bottom().max(bounds.bottom() + 2.0),
+            )
+            .ok_or("Invalid diagram content bounds")?;
+        }
+        if viewport.width() > 16_384.0 || viewport.height() > 16_384.0 {
+            return Err("Diagram labels exceed the viewport budget".into());
+        }
+        Ok(viewport)
+    }
 }
 
 /// Character and bit grids use the same fixed-pitch font for SVG metrics.
@@ -369,20 +462,39 @@ const LABEL_RASTER_NOTE: &str = "Using a raster preview because the labels excee
 
 // Text can be much smaller than the matching glyph paths. Keep labels
 // from the sanitized tree if outlining them would exhaust the output
-// budget. The rasterizer paints with the same bundled fonts and reports
-// when the result is too large to retain as vector artwork.
-fn normalized_plane(tree: &resvg::usvg::Tree, index: usize, remaining: usize) -> String {
+// budget. The rasterizer and retained worker resolve these spans with
+// the same bundled faces and enforce their own geometry budgets.
+fn normalized_plane(
+    tree: &resvg::usvg::Tree,
+    index: usize,
+    viewport: resvg::usvg::NonZeroRect,
+    remaining: usize,
+    planes_left: usize,
+    warnings: &mut Vec<String>,
+) -> Result<String, String> {
     let mut options = resvg::usvg::WriteOptions {
         id_prefix: Some(format!("graph-{index}-")),
+        indent: resvg::usvg::Indent::None,
         ..Default::default()
     };
-    let outlined = tree.to_string(&options);
-    if outlined.len() <= remaining {
-        return outlined;
+    if let Some(precise) = large::fit(tree.to_string(&options), remaining) {
+        return Ok(precise);
     }
-    drop(outlined);
+    if let Some(precision) = large::path_precision(tree) {
+        options.coordinates_precision = precision;
+        // An overflow retry may replace a small text plane with a large
+        // outline. Leave the other pages their share of the remaining space.
+        if let Some(svg) = large::fit(tree.to_string(&options), remaining / planes_left) {
+            return Ok(svg);
+        }
+    }
     options.preserve_text = true;
-    tree.to_string(&options)
+    if let Some(svg) = large::fit(tree.to_string(&options), remaining) {
+        return Ok(svg);
+    }
+    let preview = large::plane(tree, viewport, remaining)?;
+    warnings.push(large::NOTICE.into());
+    Ok(preview)
 }
 
 // Outline and namespace each document before stacking, so marker, gradient and
@@ -398,32 +510,24 @@ fn compose_svg(
     let mut body = String::new();
     let mut warnings = Vec::new();
     let (mut width, mut height) = (0.0_f32, 0.0_f32);
-    for (index, svg) in diagrams.into_iter().enumerate() {
+    let mut planes = diagrams.into_iter().enumerate();
+    while let Some((index, svg)) = planes.next() {
         if index >= 16 {
             return Err("Previews support at most sixteen diagram planes".into());
         }
         let (tree, limitations) = parse_svg(&svg, fonts, family, images)?;
-        let size = tree.size();
-        // usvg resolves the authored viewBox and glyph geometry into pixel space.
-        // Expand the composed viewport in that same space to retain overflow labels.
-        let mut viewport = size.to_non_zero_rect(0.0, 0.0);
-        if viewport_policy == ViewportPolicy::FitContent
-            && let Some(bounds) = tree.root().abs_bounding_box()
-        {
-            viewport = resvg::usvg::NonZeroRect::from_ltrb(
-                viewport.left().min(bounds.left() - 2.0),
-                viewport.top().min(bounds.top() - 2.0),
-                viewport.right().max(bounds.right() + 2.0),
-                viewport.bottom().max(bounds.bottom() + 2.0),
-            )
-            .ok_or("Invalid diagram content bounds")?;
-        }
-        if viewport.width() > 16_384.0 || viewport.height() > 16_384.0 {
-            return Err("Diagram labels exceed the viewport budget".into());
-        }
+        let viewport = viewport_policy.bounds(&tree)?;
         warnings.extend(limitations);
         width = width.max(viewport.width());
-        let normalized = normalized_plane(&tree, index, MAX_SVG - body.len());
+        let remaining = MAX_SVG.saturating_sub(body.len() + 512);
+        let normalized = normalized_plane(
+            &tree,
+            index,
+            viewport,
+            remaining,
+            planes.size_hint().0.saturating_add(1),
+            &mut warnings,
+        )?;
         let (_, contents) = normalized
             .split_once('>')
             .ok_or("Missing normalized SVG root")?;
@@ -464,20 +568,29 @@ fn compose_svg(
 }
 
 fn rasterize_svg(svg: String, white_paper: bool, images: ImagePolicy) -> Result<Rendered, String> {
-    let (tree, mut warnings) = parse_svg(&svg, default_fonts(), "Noto Sans CJK JP", images)?;
+    rasterize_svg_with_family(svg, white_paper, images, "Noto Sans CJK JP")
+}
+
+fn rasterize_svg_with_family(
+    svg: String,
+    white_paper: bool,
+    images: ImagePolicy,
+    family: &str,
+) -> Result<Rendered, String> {
+    let (tree, mut warnings) = parse_svg(&svg, default_fonts(), family, images)?;
     // Some small engines return text-bearing SVG rather than going through the
     // compositor. Reuse the exact bundled-font outlines already used for PNG
     // painting, so desktop views need neither a second font stack nor a scaled
     // thumbnail. Already outlined exports keep their interactive plane wrappers.
-    let svg = if svg_document(&svg)?
-        .descendants()
-        .any(|node| node.has_tag_name("text"))
-    {
+    let document = svg_document(&svg)?;
+    let svg = if document.descendants().any(|node| node.has_tag_name("text")) {
         let outlined = tree.to_string(&resvg::usvg::WriteOptions::default());
-        if outlined.len() <= MAX_SVG {
+        if svg_document(&outlined).is_ok() {
             outlined
         } else {
-            warnings.push(LABEL_RASTER_NOTE.into());
+            if retained::compact_labels(&document).is_err() {
+                warnings.push(LABEL_RASTER_NOTE.into());
+            }
             svg
         }
     } else {
@@ -508,7 +621,25 @@ fn rasterize_svg(svg: String, white_paper: bool, images: ImagePolicy) -> Result<
         warnings,
         math: None,
         drawing: None,
+        chart_frame: None,
     })
+}
+
+fn render_chart_frame(format: Format, source: &str, frame: ChartFrame) -> Result<Rendered, String> {
+    validate_source(format, source)?;
+    if !frame.valid(format) {
+        return Err("Invalid chart playback request".into());
+    }
+    vega::render(source, format, Some(frame))
+}
+
+#[cfg(feature = "test-support")]
+pub fn render_chart_fixture(
+    format: Format,
+    source: &str,
+    frame: ChartFrame,
+) -> Result<Rendered, String> {
+    render_chart_frame(format, source, frame)
 }
 
 #[cfg(feature = "test-support")]
@@ -561,6 +692,39 @@ mod tests {
     }
 
     #[test]
+    fn vector_budget_retry_rounds_paths_but_keeps_small_transforms() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+          <path d="M1.234567 2.345678L18.456789 8.567891L56.786123 83.123456Z"/>
+          <g transform="scale(0.000125)">
+            <path d="M10000.125 20000.28L10000.125 30000.789L60000.456 30000.789Z"/>
+          </g></svg>"#;
+        let (tree, _) = parse_svg(svg, default_fonts(), "Arimo", ImagePolicy::Block).unwrap();
+        let mut options = resvg::usvg::WriteOptions {
+            id_prefix: Some("graph-0-".into()),
+            indent: resvg::usvg::Indent::None,
+            ..Default::default()
+        };
+        let original = tree.to_string(&options);
+        options.coordinates_precision = large::path_precision(&tree).unwrap();
+        let compact = tree.to_string(&options);
+        assert!(compact.len() < original.len());
+        assert!(compact.contains("0.000125"));
+        let result = normalized_plane(
+            &tree,
+            0,
+            tree.size().to_non_zero_rect(0.0, 0.0),
+            compact.len(),
+            1,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(result, compact);
+        let enlarged = svg.replace("scale(0.000125)", "scale(1000)");
+        let (tree, _) = parse_svg(&enlarged, default_fonts(), "Arimo", ImagePolicy::Block).unwrap();
+        assert_eq!(large::path_precision(&tree), None);
+    }
+
+    #[test]
     fn dense_labels_survive_the_outline_budget_as_a_bounded_preview() {
         use std::fmt::Write;
         let mut page =
@@ -584,7 +748,21 @@ mod tests {
         .unwrap();
         let preview = rasterize_svg(svg, true, ImagePolicy::Block).unwrap();
         preview.validate(Format::Umlet).unwrap();
-        assert!(preview.warnings.iter().any(|w| w.contains("vector budget")));
+        assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+        let retained = retained::prepare_preview(&preview.svg).unwrap();
+        assert!(retained.tree.root().abs_bounding_box().unwrap().width() > 200.);
+        let mut painted = tiny_skia::Pixmap::new(preview.width, preview.height).unwrap();
+        painted.fill(tiny_skia::Color::WHITE);
+        let scale = preview.height as f32 / retained.tree.size().height();
+        resvg::render(
+            &retained.tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut painted.as_mut(),
+        );
+        assert!(
+            painted.encode_png().unwrap() == preview.png,
+            "retained labels diverged from the worker"
+        );
         let document = svg_document(&preview.svg).unwrap();
         assert!(document.descendants().any(|node| {
             node.text()
@@ -643,7 +821,7 @@ mod tests {
         assert!(render_inline(Format::Pikchr, "\0", None).is_err());
         assert!(render_inline(Format::Pikchr, &"x".repeat(MAX_SOURCE + 1), None).is_err());
         assert!(render_inline(Format::Svgbob, &"+".repeat(257), None).is_err());
-        assert!(render_inline(Format::Svgbob, &"x\n".repeat(129), None).is_err());
+        assert!(render_inline(Format::Svgbob, &"x\n".repeat(257), None).is_err());
     }
 
     #[test]

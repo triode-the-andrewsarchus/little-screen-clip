@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod camera;
+mod playback;
 pub(crate) use camera::Camera;
 
 /// Rendered proposals and ordinary previews use the same native workers.
@@ -38,6 +39,7 @@ pub(crate) fn delayed_update<T: Send + 'static>(
 
 #[derive(Default)]
 struct Artwork {
+    chart_frame: Option<little_clip_render::diagram::ChartFrame>,
     math: Option<little_clip_render::diagram::MathLayout>,
     drawing: Option<little_clip_render::diagram::DrawingLayout>,
     vector: Option<Arc<clip_ui::vectors::svg::Scene>>,
@@ -64,6 +66,9 @@ impl Artwork {
         use clip_diagrams::diagram::{d2_source, retained};
         use clip_ui::vectors::svg::{Geometry, Scene};
         if format == Format::D2 {
+            if svg.starts_with("<svg data-d2-boards=\"true\" ") {
+                return Ok(());
+            }
             // D2 lays out its labels in HTML. Its simplified geometry tree
             // describes hit areas only and must never replace the full image.
             let paper = d2_source::artwork(svg)?;
@@ -175,6 +180,7 @@ impl Pixels {
         format: Format,
     ) -> Result<Self, String> {
         let mut artwork = Artwork {
+            chart_frame: rendered.chart_frame,
             math: rendered.math,
             drawing: rendered.drawing,
             ..Default::default()
@@ -247,6 +253,7 @@ impl NativeFrame {
 /// Owns debouncing, cancellation and the last valid image for one diagram source.
 #[derive(Default)]
 pub struct Preview {
+    playback: playback::Playback,
     source: Option<(Format, String, Option<[u8; 3]>)>,
     pending: Option<Task<Result<Pixels, String>>>,
     due: Option<Instant>,
@@ -305,6 +312,8 @@ impl Preview {
 
     /// Cancels hidden reads and releases GPU pixels, retaining only layout geometry.
     pub fn suspend(&mut self) {
+        self.playback = playback::Playback::default();
+        self.artwork.chart_frame = None;
         let pending = self.pending.take().is_some();
         let texture = self.texture.take().is_some();
         let vector = self.artwork.vector.take().is_some();
@@ -329,6 +338,8 @@ impl Preview {
     }
 
     fn invalidate(&mut self) {
+        self.playback = playback::Playback::default();
+        self.artwork.chart_frame = None;
         self.pending = None;
         self.due = Some(Instant::now() + Duration::from_millis(120));
         self.prepared_at = None;
@@ -360,6 +371,7 @@ impl Preview {
             self.error = Some("Diagram preview has invalid raster dimensions.".into());
             return;
         };
+        self.playback.requested = None;
         self.warnings = pixels.warnings;
         self.artwork = pixels.artwork;
         self.prepared_at = Some(Instant::now());
@@ -388,6 +400,9 @@ impl Preview {
                 }
                 Err(error) => self.error = Some(error.to_string()),
             }
+            if self.error.is_some() {
+                self.playback = playback::Playback::default();
+            }
         }
     }
 
@@ -407,10 +422,23 @@ impl Preview {
         }
         self.start_due(ctx, |preview| {
             let (format, source, foreground) = preview.source.clone()?;
+            let frame = preview.playback.requested;
             Some(Task::start(
                 BackgroundJobs::global(),
                 RENDER_BUDGET,
-                move |cancelled| Pixels::render(format, &source, foreground, cancelled),
+                move |cancelled| {
+                    let Some(frame) = frame else {
+                        return Pixels::render(format, &source, foreground, cancelled);
+                    };
+                    #[cfg(test)]
+                    let rendered =
+                        clip_diagrams::diagram::render_chart_fixture(format, &source, frame)?;
+                    #[cfg(not(test))]
+                    let rendered = little_clip_render::diagram::render_chart_frame(
+                        format, &source, frame, cancelled,
+                    )?;
+                    Pixels::from_rendered(rendered, format)
+                },
             ))
         });
     }
@@ -425,7 +453,9 @@ impl Preview {
             // Count failed refreshes too, so an expired image cannot cause a
             // render attempt every frame after a transient worker failure.
             self.prepared_at = Some(Instant::now());
-            self.stale = true;
+            // The displayed tick is still current for this source during
+            // playback. A source change clears the request in invalidate().
+            self.stale = self.playback.requested.is_none();
             self.pending = start(self);
         }
         if self.pending.is_some() || self.due.is_some() {
@@ -673,6 +703,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn editor_notices(
+        &self,
+        ui: &egui::Ui,
+        viewport: egui::Rect,
+        edit_error: Option<&str>,
+        notice: Option<&str>,
+        show_warnings: bool,
+    ) {
+        let show_status = self.failed() || show_warnings && self.has_status();
+        if edit_error.is_none() && notice.is_none() && !show_status {
+            return;
+        }
+        show_notices(ui, viewport, |ui| {
+            if let Some(error) = edit_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            if let Some(notice) = notice {
+                ui.small(notice);
+            }
+            if show_status {
+                self.status_ui(ui);
+            }
+        });
+    }
+
     pub(crate) fn status_ui(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -796,6 +851,7 @@ mod tests {
             warnings: Vec::new(),
             math: None,
             drawing: None,
+            chart_frame: None,
         }
     }
 

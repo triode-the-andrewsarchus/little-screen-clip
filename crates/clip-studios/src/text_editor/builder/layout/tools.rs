@@ -136,9 +136,21 @@ impl Layout {
     }
 
     pub(super) fn shape_at(&self, pt: Pos2) -> Option<usize> {
-        self.shapes
-            .iter()
-            .rposition(|v| v.frame.is_none() && v.rect().contains(pt))
+        self.shapes.iter().rposition(|shape| {
+            if shape.frame.is_some() {
+                return false;
+            }
+            let r = shape.rect();
+            if matches!(shape.kind, Kind::Electrical(_))
+                && let Some(place) = &shape.placement
+            {
+                return place.style.contains(
+                    [r.left(), r.top(), r.width(), r.height()].map(f64::from),
+                    (pt.x.into(), pt.y.into()),
+                );
+            }
+            r.contains(pt)
+        })
     }
 
     pub(super) fn pin(&self, i: usize, k: f32) -> Pos2 {

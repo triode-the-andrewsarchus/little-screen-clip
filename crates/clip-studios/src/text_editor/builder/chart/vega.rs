@@ -102,12 +102,11 @@ impl Sheet<'_> {
         if f.name.contains(['.', '[', ']', '\\']) {
             return false;
         }
-        if self.lite {
-            return !matches!(key, "size" | "opacity")
-                || !matches!(f.kind, Kind::Text | Kind::Bool);
-        }
         if matches!(key, "size" | "opacity") && !matches!(f.kind, Kind::Number | Kind::Computed) {
             return false;
+        }
+        if self.lite {
+            return true;
         }
         let Some(name) = self.own(key).and_then(|c| c.text("scale")) else {
             return true;
@@ -165,8 +164,11 @@ impl Sheet<'_> {
         let name = (1..=128)
             .map(|i| format!("{key}_{i}"))
             .find(|n| self.scale(n).is_none())?;
-        let discrete = matches!(field.kind, Kind::Text | Kind::Bool);
-        let kind = if discrete { "point" } else { "linear" };
+        let kind = match field.kind {
+            Kind::Text | Kind::Bool | Kind::Ordinal => "point",
+            Kind::Temporal => "time",
+            Kind::Number | Kind::Computed => "linear",
+        };
         let (mode, range) = match key {
             "x" => (kind, json!("width")),
             "y" => (kind, json!("height")),

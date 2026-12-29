@@ -5,6 +5,12 @@ The **Artwork** canvas shows Graphviz's own layout. Try selecting a node,
 a curved arrow, or the title of a cluster. The outline beside the drawing
 lets you find a node by its label, identifier or one of its ports.
 
+For an exported DOT file with a page box and positions on every node,
+the preview keeps the supplied layout unless you specify an engine.
+Very wide drawings fit on the page. Zoom in to read the labels.
+Instructions in comments, such as a separate map-coloring command,
+are never executed.
+
 ## Try an edit
 
 1. Click the arrow between **Basket** and **Payment**. Two links share one

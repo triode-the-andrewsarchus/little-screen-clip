@@ -21,8 +21,16 @@ pub struct IndexesDef {
   pub span_range: SpanRange,
   /// Table column names for indexing which can be composite.
   pub cols: Vec<IndexesColumnType>,
+  /// Authored sort orders, in the same positions as the indexed members.
+  pub directions: Vec<Option<IndexDirection>>,
   /// A Configuration for the specified column names.
   pub settings: Option<IndexesSettings>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexDirection {
+  Asc,
+  Desc,
 }
 
 /// Represents settings of an indexes definition.

@@ -229,6 +229,7 @@ pub fn from_keyword(
     use usymbols as u;
     let keyword = symbol.to_ascii_lowercase();
     Some(match keyword.as_str() {
+        "archimate" => u::archimate(),
         "artifact" => u::artifact(),
         "folder" => u::folder(),
         "file" => u::file(),

@@ -8,9 +8,11 @@ use std::collections::HashSet;
 
 mod attributes;
 pub mod colors;
+mod compatibility;
 mod connections;
 pub mod edits;
 mod presentation;
+mod templates;
 
 const MAX_SOURCE: usize = 256 * 1024;
 const MAX_COMPONENTS: usize = 256;
@@ -44,12 +46,30 @@ pub struct Pin {
     pub color: Option<String>,
 }
 
+/// Presentation metadata only. The source identifies an optional registered
+/// picture and must never be opened as a filename or a URL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentImage {
+    pub source: String,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+}
+
 /// One connector definition and its resolved terminal identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connector {
     pub name: String,
     pub description: Option<String>,
+    /// Authored display qualifier, independent of catalog matching.
+    pub subtype: Option<String>,
+    /// Color of the physical connector, independent of pin and table colors.
+    pub housing_color: Option<String>,
     pub notes: Option<String>,
+    /// Catalog and assembly annotations for the preview, without links.
+    pub part_notes: Vec<String>,
+    pub image: Option<ComponentImage>,
+    /// Physical capacity when a preview lists only explicitly named terminals.
+    pub pincount: usize,
     pub pins: Vec<Pin>,
     pub simple: bool,
     pub show_name: bool,
@@ -97,7 +117,14 @@ pub struct Wire {
 pub struct Cable {
     pub name: String,
     pub description: Option<String>,
+    /// Display text only. Cut lists use the validated project measurements.
+    pub dimensions: Vec<String>,
+    /// Outer jacket color, independent of the inner conductors and shield.
+    pub jacket_color: Option<String>,
     pub notes: Option<String>,
+    /// Catalog and assembly annotations for the preview, without links.
+    pub part_notes: Vec<String>,
+    pub image: Option<ComponentImage>,
     pub wires: Vec<Wire>,
     pub shield: Option<String>,
     pub bundle: bool,
@@ -219,6 +246,8 @@ pub struct Harness {
     pub connectors: Vec<Connector>,
     pub cables: Vec<Cable>,
     pub links: Vec<Link>,
+    /// Authored parts with no circuit endpoint, for the rendered legend.
+    pub loose_part_notes: Vec<String>,
     /// Optional authored paper color; absent values keep the native default.
     pub background: Option<[u8; 3]>,
     /// Resource omissions and unused definitions, never omitted electrical links.
@@ -245,13 +274,47 @@ pub struct Harness {
 ///
 /// # Errors
 /// Returns syntax, duplicate-key, resource-budget, ambiguous endpoint or
-/// unsupported-feature errors. Template instance expansion remains unsupported.
+/// unsupported-feature errors. For a read-only expansion of template instances
+/// use [`preview`].
 pub fn parse(source: &str) -> Result<Harness, String> {
     let (_, value) = document(source)?;
     model(&value)
 }
 
+/// Resolves a drawing for display, including generated component instances.
+/// Generated endpoints have no independent source definition. Edits and
+/// manufacturing operations must use the authored model instead.
+///
+/// # Errors
+/// Returns the same diagnostics as [`parse`] and rejects ambiguous or
+/// over-budget component expansion.
+pub fn preview(source: &str) -> Result<Harness, String> {
+    preview_model(&mut compatibility::preview_value(source)?)
+}
+
+fn preview_model(value: &mut Value) -> Result<Harness, String> {
+    match resolve(value, true) {
+        Ok(harness) => Ok(harness),
+        Err(error) => {
+            if !templates::expand(value)? {
+                return Err(error);
+            }
+            let mut harness = resolve(value, true)?;
+            harness.warnings.insert(0, "Generated instances are read-only. Edit their templates and connections in Source.".into());
+            Ok(harness)
+        }
+    }
+}
+
 fn document(source: &str) -> Result<(Document, Value), String> {
+    let settings = settings(source)?;
+    let document = Document::parse_with(source, &settings).map_err(|e| e.to_string())?;
+    let value = document.to_value().map_err(|e| e.to_string())?;
+    reject_tags(&value)?;
+    Ok((document, value))
+}
+
+fn settings(source: &str) -> Result<oneyaml::Settings, String> {
     if source.len() > MAX_SOURCE || source.contains('\0') {
         return Err("WireViz exceeds the source budget or contains NUL".into());
     }
@@ -264,17 +327,20 @@ fn document(source: &str) -> Result<(Document, Value), String> {
         .alias_budget(32_768)
         .alias_byte_budget(1024 * 1024)
         .max_diagnostics(32);
-    let settings = Compat::yaml_1_1().limits(limits);
-    let document = Document::parse_with(source, &settings).map_err(|e| e.to_string())?;
-    let value = document.to_value().map_err(|e| e.to_string())?;
-    reject_tags(&value)?;
-    Ok((document, value))
+    Ok(Compat::yaml_1_1().limits(limits))
 }
 
 fn model(value: &Value) -> Result<Harness, String> {
+    resolve(value, false)
+}
+
+fn resolve(value: &Value, preview: bool) -> Result<Harness, String> {
     let root = mapping(value, "WireViz document")?;
-    let mut harness = attributes::read(root)?;
+    let mut harness = attributes::read(root, preview)?;
     connections::read(root, &mut harness)?;
+    if preview {
+        presentation::part_notes(root, &mut harness)?;
+    }
     Ok(harness)
 }
 
@@ -286,7 +352,7 @@ pub fn signature(source: &str) -> bool {
     source.len() <= 32 * 1024
         && source.contains("connections:")
         && (source.contains("connectors:") || source.contains("cables:"))
-        && parse(source).is_ok_and(|harness| {
+        && preview(source).is_ok_and(|harness| {
             harness.connectors.iter().any(|c| c.used) || harness.cables.iter().any(|c| c.used)
         })
 }

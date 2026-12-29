@@ -69,6 +69,64 @@ pub fn header(source: &str, max_lines: usize) -> Option<Header<'_>> {
     None
 }
 
+/// Distinguish a data document from prose in an ambiguous .mmd file.
+/// Only inspect its first content line on the file identification path.
+pub(super) fn yaml_signature(body: &str) -> bool {
+    let Some(first) = body
+        .lines()
+        .map(str::trim)
+        .find(|s| !s.is_empty() && !s.starts_with('#'))
+    else {
+        return false;
+    };
+    first.starts_with("- ")
+        || first.starts_with(['{', '['])
+        || first.split_once(':').is_some_and(|(k, v)| {
+            !k.is_empty() && (v.is_empty() || v.starts_with(char::is_whitespace))
+        })
+}
+
+/// Validate a Mermaid JSON/YAML document and return one JSON value. The
+/// renderer receives data only, never YAML source or markup directives.
+/// Work on the parser/preview worker, outside the UI thread.
+pub fn data_json(source: &str) -> Result<String, String> {
+    if source.len() > MAX_SOURCE {
+        return Err("Mermaid data exceeds the source limit".into());
+    }
+    let header = header(source, usize::MAX).ok_or("Expected a Mermaid data header")?;
+    if !header.arguments.is_empty() {
+        return Err("Put the data on the line after the JSON or YAML header".into());
+    }
+    let body = source[header.line.end..].trim();
+    let json = match header.family {
+        "json" | "json-beta" => {
+            serde_json::from_str::<Value>(body).map_err(|e| format!("Mermaid JSON: {e}"))?;
+            // Keep record order and number spelling. A JSON string cannot
+            // contain a literal newline, so whitespace here is structural.
+            body.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+        }
+        "yaml" | "yaml-beta" => {
+            let limits = oneyaml::Limits::untrusted()
+                .max_depth(48)
+                .max_typed_depth(48)
+                .max_documents(1)
+                .max_document_size(MAX_SOURCE)
+                .max_scalar_len(32 * 1024)
+                .alias_budget(1024)
+                .alias_byte_budget(MAX_SOURCE);
+            let settings = oneyaml::Settings::new().limits(limits);
+            let value: oneyaml::Value = oneyaml::from_str_with(body, &settings)
+                .map_err(|e| format!("Mermaid YAML: {e}"))?;
+            serde_json::to_string(&value).map_err(|e| format!("Mermaid YAML: {e}"))?
+        }
+        _ => return Err("Expected a Mermaid JSON or YAML diagram".into()),
+    };
+    if !json.starts_with(['[', '{']) || json.len() > MAX_SOURCE {
+        return Err("A Mermaid data diagram needs a bounded record or array".into());
+    }
+    Ok(json)
+}
+
 /// A document-level title can be absent from individual family models.
 /// Read only the front matter on the indexing worker. A failed or ambiguous
 /// lookup must not allow inserting a second title into the diagram body.

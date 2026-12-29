@@ -67,6 +67,8 @@ impl Sheet<'_> {
         let kind = match (key, field.kind) {
             ("shape" | "xOffset" | "yOffset", _) => "nominal",
             (_, Kind::Number) => "quantitative",
+            (_, Kind::Temporal) => "temporal",
+            (_, Kind::Ordinal) => "ordinal",
             (_, Kind::Computed) => previous
                 .and_then(|n| n.text("type"))
                 .unwrap_or("quantitative"),

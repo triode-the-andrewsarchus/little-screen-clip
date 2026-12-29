@@ -57,6 +57,10 @@ impl Shape {
             return false;
         };
         let r = self.rect();
+        if self.kind == Kind::Lifeline {
+            return frame.band(r).contains(pt)
+                || (r.y_range().contains(pt.y) && (pt.x - r.center().x).abs() <= 5. / k);
+        }
         frame.band(r).contains(pt)
             || (r.expand(3. / k).contains(pt) && !r.shrink(5. / k).contains(pt))
     }
@@ -80,6 +84,23 @@ impl Shape {
             return;
         }
         let band = sc.rect(frame.band(bounds));
+        if self.kind == Kind::Lifeline {
+            let ink = clip_ui::ui_ext::trace_ink(c.recessed, stroke.color);
+            p.line_segment(
+                [band.center_bottom(), r.center_bottom()],
+                Stroke::new(stroke.width, ink),
+            );
+            p.rect(band, 2., fill, stroke, StrokeKind::Inside);
+            clip_ui::ui_ext::fitted_line(
+                Align2::CENTER_CENTER,
+                p,
+                band.shrink(2.),
+                self.name(),
+                13. * sc.scale(),
+                fg,
+            );
+            return;
+        }
         p.rect_filled(r, 3., c.panel);
         p.rect_filled(r, 3., fill.gamma_multiply(0.055));
         p.rect_filled(band, 2., fill);

@@ -63,7 +63,7 @@ impl Indexer {
       let mut indexed_cols = BTreeSet::new();
       for col in table.cols.iter() {
         if let Some(settings) = &col.settings {
-          check_attr_duplicate_keys(&settings.attributes, input)?;
+          check_attr_duplicate_keys(settings.attributes.iter().filter(|attribute| !attribute.key.to_string.eq_ignore_ascii_case("check")), input)?;
         }
 
         if !indexed_cols.insert(col.name.to_string.clone()) {
@@ -205,28 +205,8 @@ impl Indexer {
       .any(|item| item.enum_map.contains_key(name))
   }
 
-  /// Checks if the enum contains the specified values.
-  pub fn lookup_enum_values(
-    &self,
-    schema: &Option<String>,
-    enum_name: &String,
-    values: &Vec<String>,
-  ) -> (bool, (bool, Vec<bool>)) {
-    let schema = schema.clone().unwrap_or_else(|| DEFAULT_SCHEMA.to_string());
-
-    match self.schema_map.get(&schema) {
-      Some(block) => {
-        match block.enum_map.get(enum_name) {
-          Some(value_set) => {
-            let results = values.iter().map(|v| value_set.contains(v.as_str())).collect();
-
-            (true, (true, results))
-          }
-          None => (true, (false, vec![false; values.len()])),
-        }
-      }
-      None => (false, (false, vec![false; values.len()])),
-    }
+  pub(super) fn enum_members(&self, schema: &str, name: &str) -> Option<&BTreeSet<String>> {
+    self.schema_map.get(schema)?.enum_map.get(name)
   }
 
   /// Checks if the table contains the specified fields.
@@ -273,6 +253,9 @@ impl Indexer {
 
   /// Gets a new ref block if it is pointing to an alias.
   pub fn resolve_ref_alias(&self, ident: &RefIdent) -> RefIdent {
+    if ident.schema.is_some() {
+      return ident.clone();
+    }
     match self.resolve_alias(&ident.table.to_string) {
       Some((schema, table)) => {
         RefIdent {
@@ -347,7 +330,8 @@ impl IndexedRef {
       tables
         .iter()
         .find(|table| {
-          table.ident.schema.as_ref().map(|s| &s.to_string) == ref_ident.schema.as_ref().map(|s| &s.to_string)
+          table.ident.schema.as_ref().map_or(DEFAULT_SCHEMA, |s| s.to_string.as_str())
+            == ref_ident.schema.as_ref().map_or(DEFAULT_SCHEMA, |s| s.to_string.as_str())
             && table.ident.name.to_string == ref_ident.table.to_string
         })
         .map(Ok)
@@ -393,12 +377,14 @@ impl IndexedRef {
 
       let l_type = &l_col.r#type;
       let r_type = &r_col.r#type;
-      if l_type.type_name != r_type.type_name || l_type.args != r_type.args || l_type.arrays != r_type.arrays {
+      if (l_type.type_name.storage_type(), &l_type.args, &l_type.arrays)
+        != (r_type.type_name.storage_type(), &r_type.args, &r_type.arrays)
+      {
         let err = Err::MismatchedForeignKeyType {
           r_ident: r.to_string.clone(),
           l_ident: l.to_string.clone(),
           r_type: r_type.raw.clone(),
-          l_type: l.raw.clone(),
+          l_type: l_type.raw.clone(),
         };
 
         throw_err(err, &self.span_range, input)?;
@@ -407,11 +393,13 @@ impl IndexedRef {
       if composition_len == 1 {
         let err = match (
           &self.rel,
-          l_col.settings.as_ref().is_some_and(|s| s.is_pk || s.is_unique),
-          r_col.settings.as_ref().is_some_and(|s| s.is_pk || s.is_unique),
+          l_col.settings.as_ref().is_some_and(|s| s.is_pk || s.is_unique)
+            || is_valid_composite(&lhs_ident.compositions, &lhs_table.indexes),
+          r_col.settings.as_ref().is_some_and(|s| s.is_pk || s.is_unique)
+            || is_valid_composite(&rhs_ident.compositions, &rhs_table.indexes),
         ) {
           (Relation::One2One, false, false) => Some((InvalidForeignKeyErr::One2One, &self.span_range)),
-          (Relation::Many2Many, false, false) => Some((InvalidForeignKeyErr::Many2Many, &self.span_range)),
+          (Relation::Many2Many, false, _) | (Relation::Many2Many, _, false) => Some((InvalidForeignKeyErr::Many2Many, &self.span_range)),
           (Relation::One2Many, false, _) => {
             Some((InvalidForeignKeyErr::NitherUniqueKeyNorPrimaryKey, &self.lhs.span_range))
           }
@@ -527,12 +515,12 @@ impl From<RefBlock> for IndexedRef {
 }
 
 /// Represents indexed meta data during parsing.
-#[derive(Debug, PartialEq, Clone, Default)]
-pub struct TableIndexer {
+#[derive(Default)]
+pub struct TableIndexer<'a> {
   /// A list of primary column names (composition applicable).
   pub pk_list: Vec<String>,
   /// A list of column names with unique constraint  (composition applicable).
   pub unique_list: Vec<BTreeSet<String>>,
   /// A list of indexed column names (composition applicable).
-  pub indexed_list: Vec<(Vec<String>, Option<IndexesType>)>,
+  pub indexed_list: Vec<&'a IndexesDef>,
 }

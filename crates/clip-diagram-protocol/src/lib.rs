@@ -22,6 +22,28 @@ pub struct Request {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_frame: Option<ChartFrame>,
+}
+
+/// One reproducible point on the chart's private timer. Older workers
+/// omit this optional field and continue to supply a static preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChartFrame {
+    pub epoch_ms: u64,
+    pub interval_ms: u32,
+    pub index: u8,
+}
+
+impl ChartFrame {
+    pub const MAX_INDEX: u8 = 60;
+
+    pub fn valid(self, format: Format) -> bool {
+        matches!(format, Format::Vega | Format::VegaLite)
+            && self.epoch_ms < 253_402_300_800_000
+            && (100..=60_000).contains(&self.interval_ms)
+            && self.index <= Self::MAX_INDEX
+    }
 }
 
 /// Natural equation dimensions relative to the surrounding text's font size.
@@ -73,10 +95,15 @@ pub struct Rendered {
     pub math: Option<MathLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<DrawingLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_frame: Option<ChartFrame>,
 }
 
 impl Rendered {
     pub fn validate(&self, format: Format) -> Result<(), String> {
+        if self.chart_frame.is_some_and(|f| !f.valid(format)) {
+            return Err("Invalid chart frame in worker response".into());
+        }
         let expects_math = matches!(format, Format::Math | Format::MathInline);
         if self.math.is_some() != expects_math || self.math.is_some_and(|layout| !layout.valid()) {
             return Err("Invalid equation layout in worker response".into());
@@ -146,6 +173,30 @@ pub fn render_request(
     foreground: Option<[u8; 3]>,
     cancelled: &AtomicBool,
 ) -> Result<Rendered, String> {
+    request_frame(format, source, foreground, None, cancelled)
+}
+
+/// Render a selected timer step on an existing chart preview worker.
+/// The clock is supplied by an earlier render of the same source revision.
+pub fn render_chart_frame(
+    format: Format,
+    source: &str,
+    frame: ChartFrame,
+    cancelled: &AtomicBool,
+) -> Result<Rendered, String> {
+    if !frame.valid(format) {
+        return Err("Invalid chart playback request".into());
+    }
+    request_frame(format, source, None, Some(frame), cancelled)
+}
+
+fn request_frame(
+    format: Format,
+    source: &str,
+    foreground: Option<[u8; 3]>,
+    chart_frame: Option<ChartFrame>,
+    cancelled: &AtomicBool,
+) -> Result<Rendered, String> {
     validate_source(format, source)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Diagram preview cancelled".into());
@@ -154,6 +205,7 @@ pub fn render_request(
         format,
         source: source.to_owned(),
         foreground,
+        chart_frame,
     })
     .map_err(|error| error.to_string())?;
     let output = CommandRequest::new("/proc/self/exe")
@@ -178,6 +230,9 @@ pub fn render_request(
         .map_err(|error| format!("Invalid diagram worker response: {error}"))?;
     let rendered = result.map_err(|error| error.chars().take(4096).collect::<String>())?;
     rendered.validate(format)?;
+    if chart_frame.is_some() && rendered.chart_frame != chart_frame {
+        return Err("The diagram worker did not return the requested chart frame".into());
+    }
     Ok(rendered)
 }
 
@@ -198,3 +253,41 @@ pub fn validate_source(format: Format, source: &str) -> Result<(), String> {
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chart_time_is_optional_bounded_and_format_specific() {
+        let frame = ChartFrame {
+            epoch_ms: 123,
+            interval_ms: 1000,
+            index: 60,
+        };
+        assert!(frame.valid(Format::Vega));
+        assert!(!frame.valid(Format::Graphviz));
+        assert!(!ChartFrame { index: 61, ..frame }.valid(Format::Vega));
+        assert!(
+            !ChartFrame {
+                interval_ms: 0,
+                ..frame
+            }
+            .valid(Format::Vega)
+        );
+        let old = Request {
+            format: Format::Vega,
+            source: "{}".into(),
+            foreground: None,
+            chart_frame: None,
+        };
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("chart_frame"));
+        assert!(
+            serde_json::from_str::<Request>(&text)
+                .unwrap()
+                .chart_frame
+                .is_none()
+        );
+    }
+}

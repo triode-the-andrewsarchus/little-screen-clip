@@ -301,7 +301,7 @@ impl Node {
         };
         match key {
             "label" => self.display(value),
-            "constraint" => self.constraint = value.text.clone(),
+            "constraint" => self.constraint = value.text.replace('-', "_"),
             "shape" => self.props.shape = Some(value.range.clone()),
             "style.fill" => self.props.fill = Some(value.range.clone()),
             "style.stroke" => self.props.stroke = Some(value.range.clone()),

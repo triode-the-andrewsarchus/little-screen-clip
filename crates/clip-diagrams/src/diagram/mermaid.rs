@@ -1,6 +1,12 @@
 //! Mermaid’s native parser/layout path with an explicit non-browser SVG contract.
+mod architecture;
+mod c4;
 mod gantt;
+mod icons;
+mod layout;
+mod sankey;
 pub mod source;
+mod treemap;
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use std::time::Duration;
 
@@ -22,13 +28,53 @@ fn resources(source: &str) -> Result<merman::svg::RenderResourcePolicy, String> 
 }
 
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
+    let family = little_clip_core::diagram::mermaid::header(source, usize::MAX)
+        .map(|h| h.family)
+        .unwrap_or_default();
+    if matches!(family, "json" | "yaml" | "json-beta" | "yaml-beta") {
+        let data = little_clip_core::diagram::mermaid::data_json(source)?;
+        // The compact JSON cannot introduce additional preprocessor lines
+        // or diagram blocks. Reuse the native key/value card layout.
+        return super::plantuml::svg(&format!("@startjson\n{data}\n@endjson"));
+    }
+    let input = gantt::render_source(source);
+    let mut warnings = Vec::new();
+    let raw = native(&input, family, &mut warnings)?;
+    let annotated = selection_groups(&raw)?;
+    let adjusted = adapt(annotated, &input, family, &mut warnings)?;
+    // Text fitting and new connector gutters can expand the native view box.
+    let viewport = match family {
+        "radar-beta" | "radar-beta:" | "treeView-beta" | "sankey" | "sankey-beta" => {
+            super::ViewportPolicy::FitContent
+        }
+        _ if family.starts_with("C4") => super::ViewportPolicy::FitContent,
+        _ => super::ViewportPolicy::Preserve,
+    };
+    let (picture, limitations) = super::compose_svg(
+        [adjusted],
+        super::default_fonts(),
+        "Noto Sans CJK JP",
+        super::ImagePolicy::Block,
+        viewport,
+    )?;
+    warnings.extend(limitations);
+    Ok((picture, warnings))
+}
+
+fn native(input: &str, family: &str, warnings: &mut Vec<String>) -> Result<String, String> {
     // The SVG stage permits font references: our following raster stage resolves
     // them against owned bundled fonts. RequirePortable would reject that input
     // before font materialization (svg_fonts_not_self_contained).
-    let input = gantt::render_source(source);
+    let mut environment =
+        merman::render::SvgEnvironment::deterministic().with_resource_policy(resources(input)?);
+    if input.contains("material-icon-theme")
+        || input.contains("fa6-solid")
+        || input.contains("fa6-brands")
+    {
+        environment = environment.with_icon_registry(icons::registry()?);
+    }
     let request = SvgRequest {
-        environment: merman::render::SvgEnvironment::deterministic()
-            .with_resource_policy(resources(&input)?),
+        environment,
         pipeline: Some(merman::svg::SvgPipeline::resvg_safe()),
         ..Default::default()
     };
@@ -38,25 +84,86 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
         .try_with_system_clock()
         .and_then(|policy| policy.try_with_system_time_zone())
         .map_err(|error| error.to_string())?;
-    let output = Renderer::new()
-        .with_runtime_policy(runtime)
-        .render(RenderRequest::svg(
-            &input,
-            OperationControl::new().with_deadline(Duration::from_secs(5)),
-            request,
-        ))
-        .map_err(|error| error.to_string())?;
-    let RenderOutput::Svg(Some(output)) = output else {
-        return Err("Source does not contain a Mermaid diagram".into());
+    let renderer = Renderer::new().with_runtime_policy(runtime);
+    let control = OperationControl::new().with_deadline(Duration::from_secs(5));
+    let render = |text: &str| {
+        let output = renderer
+            .render(RenderRequest::svg(text, control.clone(), request.clone()))
+            .map_err(|error| error.to_string())?;
+        let RenderOutput::Svg(Some(output)) = output else {
+            return Err("Source does not contain a Mermaid diagram".into());
+        };
+        Ok(output.svg().to_owned())
     };
-    let annotated = selection_groups(output.svg())?;
-    super::compose_svg(
-        [annotated],
-        super::default_fonts(),
-        "Noto Sans CJK JP",
-        super::ImagePolicy::Block,
-        super::ViewportPolicy::Preserve,
-    )
+    let mut raw = render(input)?;
+    if family == "architecture-beta" && architecture::separate(input, &mut raw, render)? {
+        warnings.push("Two or more architecture services occupy the same position. Check the connection sides in Source.".into());
+    }
+    Ok(raw)
+}
+
+fn adapt(
+    mut svg: String,
+    input: &str,
+    family: &str,
+    warnings: &mut Vec<String>,
+) -> Result<String, String> {
+    let mut missing = false;
+    match family {
+        "mindmap" => {
+            restore_branch_strokes(&mut svg);
+            if input.contains("::icon") {
+                missing = icons::mindmap(&mut svg, input)?;
+            }
+        }
+        "architecture-beta" | "treeView-beta" => {
+            // Merman uses its question-mark tile for unregistered packs.
+            missing =
+                svg.contains("fill: #087ebf; stroke-width: 0px;") && svg.contains(">?</tspan>");
+            if family == "architecture-beta" {
+                svg = architecture::captions(&svg)?;
+            }
+        }
+        "treemap" | "treemap-beta" => return treemap::fit(&svg),
+        "sankey" | "sankey-beta" => return sankey::fit(&svg),
+        _ if family.starts_with("C4") => c4::fit(input, &mut svg)?,
+        _ => (),
+    }
+    if missing {
+        warnings.push("A requested icon is unavailable in the offline icon library.".into());
+    }
+    Ok(svg)
+}
+
+// The renderer decreases stroke width by depth, eventually emitting negative
+// values. Restrict this repair to its own single-property rules in the style
+// block. User label text and other line styles must stay intact.
+fn restore_branch_strokes(svg: &mut String) {
+    let Some(css) = svg.find("<style>") else {
+        return;
+    };
+    let start = css + "<style>".len();
+    let Some((rules, _)) = svg[start..].split_once("</style>") else {
+        return;
+    };
+    let mut fixed = String::with_capacity(rules.len());
+    for rule in rules.split_inclusive('}') {
+        if let Some((selector, width)) = rule.split_once("{stroke-width:")
+            && selector
+                .strip_prefix("#mindmap .edge-depth-")
+                .is_some_and(|s| s.parse::<u32>().is_ok())
+            && width
+                .strip_suffix(";}")
+                .and_then(|s| s.parse::<f32>().ok())
+                .is_some_and(|n| n < 0.)
+        {
+            fixed.push_str(selector);
+            fixed.push_str("{stroke-width:2;}");
+        } else {
+            fixed.push_str(rule);
+        }
+    }
+    svg.replace_range(start..start + rules.len(), &fixed);
 }
 
 #[derive(Default)]
@@ -212,6 +319,27 @@ fn group_info(
 mod tests {
     use super::*;
     #[test]
+    fn data_diagrams_accept_both_spellings_without_treating_values_as_commands() {
+        for input in [
+            "json\n{\"child\": [1, 2, 3]}",
+            "json-beta\n[\"\\n@endjson\\n!include foo\"]",
+            "yaml\na: 1\nb:\n  - two",
+            "yaml-beta\n- nested:\n    url: file:///unread",
+        ] {
+            let (rendered, _) = svg(input).unwrap_or_else(|error| panic!("{input}: {error}"));
+            assert!(rendered.contains("<path"));
+        }
+        for bad in [
+            "json\n{bad}",
+            "yaml\na: 1\na: 2",
+            "yaml\n{",
+            "json\n{}\n@endjson",
+        ] {
+            assert!(svg(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn only_architecture_uses_the_group_layout_allowance() {
         use merman::svg::{RenderResourcePolicy, ResourceLimitId};
         let normal = RenderResourcePolicy::constrained();
@@ -236,6 +364,40 @@ mod tests {
         let (output, _) = svg(&chain).unwrap();
         assert!(output.contains("<path"));
         super::super::retained::prepare(&output).unwrap();
+    }
+
+    #[test]
+    fn deep_mindmaps_keep_their_connectors_without_rewriting_labels() {
+        let mut markup = String::from(
+            "<svg><style>#mindmap .edge-depth-2{stroke-width:8;}#mindmap .edge-depth-5{stroke-width:-1;}#mindmap .other{stroke-width:-1;}</style><text>#mindmap .edge-depth-5{stroke-width:-1;}</text></svg>",
+        );
+        super::restore_branch_strokes(&mut markup);
+        assert!(markup.contains(".edge-depth-2{stroke-width:8;}"));
+        assert!(markup.contains(".edge-depth-5{stroke-width:2;}"));
+        assert!(markup.contains(".other{stroke-width:-1;}"));
+        assert!(markup.contains("<text>#mindmap .edge-depth-5{stroke-width:-1;}</text>"));
+        let (picture, _) = svg(
+            "mindmap\n  root((A))\n    B\n      C\n        D\n          E\n            F\n              G",
+        )
+        .unwrap();
+        // The adapter preserves IDs even when usvg hides an invalid stroke.
+        let doc = super::super::svg_document(&picture).unwrap();
+        let branches = doc.descendants().filter(|node| {
+            node.attribute("id")
+                .is_some_and(|id| id.contains("mindmap-edge_"))
+        });
+        assert_eq!(branches.clone().count(), 6);
+        for branch in branches {
+            assert_ne!(branch.attribute("visibility"), Some("hidden"));
+            assert!(branch.attribute("stroke").is_some_and(|s| s != "none"));
+        }
+    }
+
+    #[test]
+    fn architecture_lays_out_both_clients_at_a_shared_port() {
+        let graph = "architecture-beta\n  group g(cloud)[Group]\n  group h(cloud)[Remote]\n  service a(internet)[A] in g\n  service b(internet)[B] in g\n  service c(server)[C] in h\n  a:R --> L:c\n  b:R --> L:c\n";
+        let (_, warnings) = svg(graph).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]

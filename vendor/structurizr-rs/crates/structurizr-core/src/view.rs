@@ -275,6 +275,9 @@ pub struct ViewProperties {
     pub elements: Vec<ElementView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<RelationshipView>,
+    /// Ordered groups of element selectors, one group per animation step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_layout: Option<AutoLayout>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -298,6 +301,7 @@ impl ViewProperties {
             description: None,
             elements: Vec::new(),
             relationships: Vec::new(),
+            animation: Vec::new(),
             auto_layout: None,
             properties: HashMap::new(),
             background: None,

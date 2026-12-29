@@ -16,7 +16,8 @@ impl Link {
     pub(in crate::text_editor::builder::layout) fn reattachable(&self) -> bool {
         match self.route {
             Route::Explicit { .. } => self.endpoints().is_some() && !self.remove.is_empty(),
-            Route::Draw { .. } | Route::Uml { .. } => true,
+            Route::Draw { .. } => self.bindings.is_some(),
+            Route::Uml { .. } => true,
         }
     }
 

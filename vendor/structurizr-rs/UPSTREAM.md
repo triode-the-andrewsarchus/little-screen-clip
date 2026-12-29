@@ -56,6 +56,13 @@ commits, separate from this pristine import.
   properties and inert health checks, plus infrastructure technology/properties.
   Diagnose unsupported deployment groups instead of silently dropping them.
 
+- Qualify nested identifiers, including references within deployment branches.
+  Accept `instanceof`, contextual aliases, local perspectives, nested group
+  styles, and animation statements in static previews. Apply the base and light
+  palettes. Keep live perspective values and component discovery in the source.
+  Route distinct relationships through distinct ports and wrap disconnected
+  nodes into a grid when the view has no authored layout.
+
 - Share a borrowed deployment containment/environment inventory in core. Resolve
   environment aliases, validate view scope/environment and preserve ordered
   branch/leaf selections, parent closure, empty views, annotations and exact
@@ -74,3 +81,7 @@ commits, separate from this pristine import.
 - Expose the parser's resolved source identifier map alongside the workspace
   for the graphical editor. The public text parser and editor share the same
   resolution and self-contained input checks. The editor can reuse its AST.
+
+- Preserve person tags and style metadata, accept quoted shapes and hex
+  colors, and parse the boolean relationship `dashed` setting. Keep comments
+  distinct from color literals.

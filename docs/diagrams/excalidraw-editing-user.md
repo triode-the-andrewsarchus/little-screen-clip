@@ -13,6 +13,10 @@ In an empty file, **Blank whiteboard** starts at 100% so the first drag
 uses the size you draw. Choose **Connected shapes** for an editable example.
 Open **Notes** to check compatibility warnings.
 
+If a label in an imported drawing is wider than its saved text box, the
+preview shrinks the label to fit. Opening the file preserves the saved
+text and font size. Free text keeps its original size.
+
 ## Place and label a shape
 
 Drag to draw a rectangle (**R**), diamond (**D**) or ellipse (**O**).
@@ -104,6 +108,19 @@ paths and wrapped text outside shapes. Ungroup objects before turning
 them. Some effects use a raster preview and
 disable corner resizing. Changes share the editor's **Undo** and **Redo**.
 **Save** writes the updated drawing.
+
+Embedded SVG illustrations made of simple shapes and paths can appear as a
+single image in the preview, including icons with simple color styles.
+The editor keeps the original attachment when saving. Check preview
+warnings for missing artwork, such as illustrations with external links
+or further embedded images. A dense drawing can use a raster preview and
+look softer at high zoom.
+
+If an attachment is missing or damaged, you can supply a
+[registered picture](diagram-editors-user.md#offline-pictures) using the
+`fileId` shown in **Source**. **Notes** reports when the preview uses a
+registered copy. Saving keeps the original attachment. A working embedded
+image always takes priority.
 
 ## Line up objects
 

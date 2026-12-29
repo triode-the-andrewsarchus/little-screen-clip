@@ -59,7 +59,7 @@ Initial crates.io search, 2026-11-12. Candidates below require API/source/licens
 | Pikchr | [pikchr](https://crates.io/crates/pikchr) 0.1.4; [pikchr-rs](https://crates.io/crates/pikchr-rs) 0.1.0; [pikchr-sys](https://crates.io/crates/pikchr-sys) 0.1.1 | Selected pikchr-rs; source/live previews implemented; direct manipulation pending |
 | Svgbob | [svgbob](https://crates.io/crates/svgbob) 0.7.6; [mdbook-svgbob](https://crates.io/crates/mdbook-svgbob) 0.3.1; [mdbook-svgbob2](https://crates.io/crates/mdbook-svgbob2) 0.3.0 | Selected original SvgBob; source/live previews implemented; cell editor and .bob disambiguation pending |
 | GoAT | aasvg 1.0.0, SvgBob, upstream GoAT 0.5.1; differential upstream fixtures | Pinned upstream static companion, ASCII/Unicode rendering and shared source/strip routes implemented; cell editing pending |
-| Lini | Original lini 1.1.0 compiler; mdbook-lini and lini-wasm integrations of the same compiler; specification reimplementation | Original native compiler selected; highlighted source/live previews implemented, graphical editing pending |
+| Lini | Original lini 1.2.0 compiler; mdbook-lini and lini-wasm integrations of the same compiler; specification reimplementation | Original native compiler selected; highlighted source/live previews implemented, graphical editing pending |
 | TikZ / PGF | [mdbook-tikz](https://crates.io/crates/mdbook-tikz) 0.2.8; [tikra](https://crates.io/crates/tikra) 1.9.2; [tikra-cli](https://crates.io/crates/tikra-cli) 1.9.2 | Native Tikra with disabled external resolver and shared SVG pipeline; [comparison](diagrams/tikz-research-dev.md). Renderer/reference tests pass; native host validation pending. |
 | UMLet | No direct crates.io match; compare upstream implementation and format specification. | Separate canonical data-only Java SVG companion; [comparison](diagrams/umlet-research-dev.md). Differential probes and renderer tests pass; native host validation pending. |
 | Vega / Vega-Lite | [vega](https://crates.io/crates/vega) 0.0.1; [vega-view](https://crates.io/crates/vega-view) 0.1.0; [encdr](https://crates.io/crates/encdr) 0.9.0 | Canonical pinned bundles in existing bounded QuickJS; [comparison](diagrams/vega-research-dev.md). Production routes and tests pass; native host validation pending. |
@@ -234,7 +234,7 @@ selection and integration status are recorded below.
 
 ## Lini integration
 
-Compared the original [Lini 1.1.0 compiler](https://github.com/monfa-red/lini)
+Compared the original [Lini compiler](https://github.com/monfa-red/lini)
 with [mdbook-lini](https://github.com/monfa-red/mdbook-lini), its WASM-based
 integrations, and implementing the language from its specification. The wrappers
 all use the same compiler; no independent compatible native renderer was found.
@@ -882,8 +882,11 @@ The shared SVG pipeline now has an explicit embedded-raster policy. Existing
 formats keep their original image blocking. The opt-in path accepts only embedded
 PNG/JPEG/WebP data, with 2 MiB encoded bounds, 2048-pixel sides, an aggregate
 eight-megapixel decode budget per SVG and bounded decoder allocations. Accepted
-images become bounded PNGs. Paths, URLs and nested SVG payloads stay blocked;
-malformed, unsupported and oversized references retain visible omission warnings.
+images become bounded PNGs. Paths, URLs and nested SVG payloads stay blocked
+under that raster policy. Excalidraw also has a separate
+[static drawing policy](diagrams/excalidraw-editing-dev.md#embedded-illustrations)
+for converting simple self-contained vector geometry to bounded PNGs.
+Malformed, unsupported and oversized references retain visible omission warnings.
 Tests verify colored pixels survive composition and final rasterization, verify
 that the former blocking policy still produces white paper, and reject actual
 ordinary file paths, network references, nested SVG, malformed data URLs and
@@ -2301,10 +2304,12 @@ bundled resources by the upstream crate; that provenance is recorded there.
 - [x] Retain 256 KiB source, 2 MiB SVG, structural/raster and disposable-process
   memory/CPU/wall-clock limits, including for programmable preprocessing.
 - [x] Finish real-host, warnings-as-errors and native light/dark validation.
-- [ ] Extend compatibility qualification beyond the representative family corpus;
-  unsupported upstream diagram kinds/syntax remain visible errors, not fabricated
-  fallback diagrams. Bundled stdlib coverage currently supplies C4, not every
-  third-party PlantUML macro package; external includes are deliberately refused.
+- [x] Check class roles, state notes, SDL action markers, timing messages,
+  field maps, colored legends, sequence stereotypes and nested C4 includes
+  against published sources. The [bundled library](../vendor/plantuml-core/stdlib/README.md)
+  lists the offline C4 URL aliases, Office subset and ArchiMate glyphs.
+  Unknown includes still fail. The adapter passes a standalone network
+  block through the isolated NWDiag renderer before composing the pages.
 
 Editor research: [Omaspec](https://github.com/enhapu-afk/omaspec) is a native MIT
 application with linked source/diagram editing, layout hints stored as comments,

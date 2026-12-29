@@ -1,6 +1,6 @@
 # WaveDrom engine and parser provenance
 
-The WaveDrom 3.8.0 npm package is retained unmodified under `vendor/wavedrom`.
+The WaveDrom 3.8.0 npm package is retained under `vendor/wavedrom`.
 The unminified `wavedrom.unpkg.js` bundle and five additional official skins are
 embedded in the application. The default skin is already in that bundle.
 The browser helpers in the published package are never called. No Node runtime,
@@ -15,7 +15,8 @@ Original sources and package:
 
 All 53 published files were byte-compared with the extracted package after
 verifying the archive integrity. The import commit is separate from application
-integration. No upstream JavaScript is patched. The package and its bundled
+integration. Little Screen Clip adjusts legend spacing in the embedded
+`wavedrom.unpkg.js` bit-field code. The package and its bundled
 onml, tspan, logidrom and bit-field components use MIT licenses, reproduced beside
 this notice. The package declares onml ^2.3.0, tspan ^0.4.0, logidrom ^1.2.1 and
 bit-field ^1.11.0; notices are from those releases. Onml and bit-field share the identical

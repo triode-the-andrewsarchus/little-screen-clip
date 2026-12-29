@@ -6,6 +6,7 @@ pub mod body;
 pub mod display;
 mod layout;
 mod parser;
+pub(crate) mod table;
 
 pub use atoms::{Atom, DelayedDouble, EmbeddedDiagram};
 pub use layout::{create_text_block, SheetBlock};

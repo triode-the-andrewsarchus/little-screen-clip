@@ -156,7 +156,7 @@ impl Engine {
         if commas.len() == 1 && colon.is_none() {
             // a node: name, name.anchor, name.angle
             let (name, anchor) = match t.split_once('.') {
-                Some((n, a)) if !n.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '+') && self.lookup_node(n.trim()).is_some() => (n.trim(), Some(a.trim())),
+                Some((n, a)) if self.lookup_node(t).is_none() && self.lookup_node(n.trim()).is_some() => (n.trim(), Some(a.trim())),
                 _ => (t, None),
             };
             if name == "current subpath start" {

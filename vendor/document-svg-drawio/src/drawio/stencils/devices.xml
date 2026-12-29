@@ -1,0 +1,135 @@
+<!-- Original, unbranded device symbols for infrastructure diagrams. -->
+<shapes name="devices">
+<shape name="laptop" aspect="fixed"><foreground>
+<roundrect x="13" y="17" w="74" h="54" arcsize="8"/><fill/>
+<fillcolor color="#ffffff"/><rect x="20" y="24" w="60" h="40"/><fill/>
+<fillcolor color="fillColor"/><path><move x="11" y="75"/><line x="89" y="75"/><line x="99" y="85"/><line x="1" y="85"/><close/></path><fill/>
+</foreground></shape>
+<shape name="desktop" aspect="fixed"><foreground>
+<roundrect x="3" y="10" w="94" h="62" arcsize="8"/><fill/>
+<fillcolor color="#ffffff"/><rect x="10" y="17" w="80" h="48"/><fill/>
+<fillcolor color="fillColor"/><rect x="43" y="70" w="14" h="12"/><fill/>
+<roundrect x="29" y="81" w="42" h="9" arcsize="20"/><fill/>
+</foreground></shape>
+<shape name="tablet" aspect="fixed"><foreground>
+<roundrect x="12" y="4" w="76" h="92" arcsize="12"/><fill/>
+<fillcolor color="#ffffff"/><roundrect x="20" y="13" w="60" h="66" arcsize="4"/><fill/>
+<ellipse x="46" y="85" w="8" h="8"/><fill/>
+</foreground></shape>
+<shape name="phone" aspect="fixed"><foreground>
+<roundrect x="22" y="2" w="56" h="96" arcsize="14"/><fill/>
+<fillcolor color="#ffffff"/><roundrect x="28" y="13" w="44" h="71" arcsize="5"/><fill/>
+<ellipse x="47" y="88" w="6" h="6"/><fill/>
+</foreground></shape>
+<shape name="thin client" aspect="fixed"><foreground>
+<roundrect x="5" y="7" w="90" h="61" arcsize="8"/><fill/>
+<rect x="43" y="67" w="14" h="9"/><fill/>
+<roundrect x="21" y="76" w="58" h="16" arcsize="18"/><fill/>
+<fillcolor color="#ffffff"/><rect x="12" y="14" w="76" h="46"/><fill/>
+<ellipse x="28" y="81" w="6" h="6"/><fill/><rect x="61" y="81" w="11" h="5"/><fill/>
+</foreground></shape>
+<shape name="server" aspect="fixed"><foreground>
+<roundrect x="17" y="4" w="66" h="92" arcsize="10"/><fill/>
+<fillcolor color="#ffffff"/>
+<rect x="27" y="19" w="43" h="5"/><fill/><rect x="27" y="35" w="43" h="5"/><fill/>
+<rect x="27" y="51" w="43" h="5"/><fill/><ellipse x="63" y="73" w="10" h="10"/><fill/>
+</foreground></shape>
+<shape name="cache server" aspect="fixed"><foreground>
+<roundrect x="11" y="6" w="78" h="88" arcsize="12"/><fill/>
+<fillcolor color="#ffffff"/><rect x="23" y="17" w="37" h="6"/><fill/>
+<ellipse x="68" y="17" w="6" h="6"/><fill/>
+<strokecolor color="#ffffff"/><strokewidth width="5"/><linecap cap="round"/>
+<path><move x="68" y="50"/><arc rx="21" ry="21" x="30" y="55" sweep-flag="0"/>
+<arc rx="21" ry="21" x="69" y="66" sweep-flag="0"/><move x="68" y="38"/><line x="68" y="52"/>
+<line x="54" y="52"/></path><stroke/>
+</foreground></shape>
+<shape name="proxy server" aspect="fixed"><foreground>
+<roundrect x="12" y="6" w="76" h="88" arcsize="12"/><fill/>
+<fillcolor color="#ffffff"/><rect x="23" y="17" w="37" h="6"/><fill/>
+<ellipse x="69" y="17" w="6" h="6"/><fill/>
+<path><move x="29" y="40"/><line x="71" y="40"/><line x="71" y="63"/>
+<quad x1="66" y1="78" x2="50" y2="85"/><quad x1="34" y1="78" x2="29" y2="63"/><close/></path><fill/>
+<strokecolor color="fillColor"/><strokewidth width="4"/><linecap cap="round"/>
+<path><move x="40" y="60"/><line x="48" y="68"/><line x="62" y="52"/></path><stroke/>
+</foreground></shape>
+<shape name="application server" aspect="fixed"><foreground>
+<roundrect x="10" y="6" w="80" h="88" arcsize="11"/><fill/>
+<fillcolor color="#ffffff"/><rect x="21" y="18" w="58" h="46"/><fill/>
+<rect x="23" y="77" w="30" h="5"/><fill/><ellipse x="67" y="76" w="7" h="7"/><fill/>
+<fillcolor color="fillColor"/><rect x="27" y="25" w="46" h="5"/><fill/>
+<rect x="29" y="36" w="18" h="9"/><fill/><rect x="53" y="36" w="18" h="9"/><fill/>
+<rect x="29" y="49" w="18" h="9"/><fill/><rect x="53" y="49" w="18" h="9"/><fill/>
+</foreground></shape>
+<shape name="synchronizer" aspect="fixed"><foreground>
+<roundrect x="10" y="6" w="80" h="88" arcsize="11"/><fill/>
+<fillcolor color="#ffffff"/><rect x="24" y="19" w="33" h="6"/><fill/>
+<ellipse x="69" y="18" w="7" h="7"/><fill/>
+<strokecolor color="#ffffff"/><strokewidth width="5"/><linecap cap="round"/><linejoin join="round"/>
+<path><move x="25" y="49"/><line x="76" y="49"/><move x="66" y="39"/><line x="76" y="49"/><line x="66" y="59"/>
+<move x="76" y="70"/><line x="25" y="70"/><move x="35" y="60"/><line x="25" y="70"/><line x="35" y="80"/></path><stroke/>
+</foreground></shape>
+<shape name="chassis" aspect="fixed"><foreground>
+<roundrect x="3" y="14" w="94" h="72" arcsize="8"/><fill/>
+<fillcolor color="#ffffff"/>
+<rect x="10" y="25" w="22" h="51"/><fill/><rect x="38" y="25" w="22" h="51"/><fill/>
+<rect x="66" y="25" w="22" h="51"/><fill/>
+</foreground></shape>
+<shape name="switch" aspect="fixed"><foreground>
+<roundrect x="3" y="28" w="94" h="44" arcsize="12"/><fill/>
+<fillcolor color="#ffffff"/>
+<rect x="13" y="44" w="12" h="12"/><fill/><rect x="33" y="44" w="12" h="12"/><fill/>
+<rect x="53" y="44" w="12" h="12"/><fill/><rect x="73" y="44" w="12" h="12"/><fill/>
+</foreground></shape>
+<shape name="router" aspect="fixed"><foreground>
+<ellipse x="3" y="9" w="94" h="82"/><fill/>
+<fillcolor color="#ffffff"/>
+<path><move x="15" y="37"/><line x="30" y="25"/><line x="30" y="32"/><line x="76" y="32"/><line x="76" y="42"/><line x="30" y="42"/><line x="30" y="49"/><close/></path><fill/>
+<path><move x="85" y="63"/><line x="70" y="51"/><line x="70" y="58"/><line x="24" y="58"/><line x="24" y="68"/><line x="70" y="68"/><line x="70" y="75"/><close/></path><fill/>
+</foreground></shape>
+<shape name="firewall" aspect="fixed"><foreground>
+<rect x="5" y="18" w="90" h="64"/><fill/>
+<strokecolor color="#ffffff"/><strokewidth width="4"/>
+<path><move x="5" y="39"/><line x="95" y="39"/><move x="5" y="61"/><line x="95" y="61"/>
+<move x="34" y="18"/><line x="34" y="39"/><move x="65" y="18"/><line x="65" y="39"/>
+<move x="23" y="39"/><line x="23" y="61"/><move x="55" y="39"/><line x="55" y="61"/><move x="80" y="39"/><line x="80" y="61"/>
+<move x="34" y="61"/><line x="34" y="82"/><move x="65" y="61"/><line x="65" y="82"/></path><stroke/>
+</foreground></shape>
+<shape name="home" aspect="fixed"><foreground>
+<path><move x="4" y="48"/><line x="50" y="7"/><line x="96" y="48"/><line x="85" y="48"/><line x="85" y="92"/><line x="15" y="92"/><line x="15" y="48"/><close/></path><fill/>
+<fillcolor color="#ffffff"/><rect x="41" y="61" w="18" h="31"/><fill/>
+</foreground></shape>
+<shape name="office" aspect="fixed"><foreground>
+<rect x="16" y="6" w="68" h="88"/><fill/>
+<fillcolor color="#ffffff"/><rect x="26" y="15" w="48" h="8"/><fill/><rect x="26" y="32" w="48" h="8"/><fill/>
+<rect x="26" y="49" w="48" h="8"/><fill/><rect x="26" y="66" w="48" h="8"/><fill/>
+</foreground></shape>
+<shape name="site" aspect="fixed"><foreground>
+<path><move x="5" y="91"/><line x="5" y="36"/><line x="40" y="36"/><line x="40" y="12"/>
+<line x="95" y="12"/><line x="95" y="91"/><close/></path><fill/>
+<fillcolor color="#ffffff"/>
+<rect x="16" y="49" w="12" h="10"/><fill/><rect x="16" y="69" w="12" h="10"/><fill/>
+<rect x="52" y="27" w="12" h="10"/><fill/><rect x="72" y="27" w="12" h="10"/><fill/>
+<rect x="52" y="48" w="12" h="10"/><fill/><rect x="72" y="48" w="12" h="10"/><fill/>
+<rect x="61" y="69" w="15" h="22"/><fill/>
+</foreground></shape>
+<shape name="web" aspect="fixed"><foreground>
+<ellipse x="5" y="5" w="90" h="90"/><fill/>
+<strokecolor color="#ffffff"/><strokewidth width="4"/>
+<ellipse x="29" y="5" w="42" h="90"/><stroke/>
+<path><move x="8" y="50"/><line x="92" y="50"/></path><stroke/>
+</foreground></shape>
+<shape name="first aid" aspect="fixed"><foreground>
+<rect x="2" y="2" w="96" h="96"/><fillstroke/>
+<fillcolor color="#ffffff"/>
+<path><move x="40" y="18"/><line x="60" y="18"/><line x="60" y="40"/><line x="82" y="40"/>
+<line x="82" y="60"/><line x="60" y="60"/><line x="60" y="82"/><line x="40" y="82"/>
+<line x="40" y="60"/><line x="18" y="60"/><line x="18" y="40"/><line x="40" y="40"/><close/></path><fill/>
+</foreground></shape>
+<shape name="radio warning" aspect="fixed"><foreground>
+<path><move x="50" y="4"/><line x="98" y="91"/><line x="2" y="91"/><close/></path><fillstroke/>
+<strokecolor color="#242424"/><strokewidth width="4"/>
+<path><move x="50" y="56"/><line x="50" y="78"/><move x="38" y="46"/><quad x1="30" y1="56" x2="38" y2="66"/>
+<move x="62" y="46"/><quad x1="70" y1="56" x2="62" y2="66"/></path><stroke/>
+<fillcolor color="#242424"/><ellipse x="46" y="50" w="8" h="8"/><fill/>
+</foreground></shape>
+</shapes>

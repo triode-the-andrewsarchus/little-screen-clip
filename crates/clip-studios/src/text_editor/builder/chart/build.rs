@@ -319,7 +319,11 @@ impl Sheet<'_> {
 
     fn palette(&self, ui: &mut Ui, s: &str, selected: &mut Option<usize>) {
         if self.layer.fields.is_empty() {
-            ui.small("Fields need inline records. Check Data for supported columns.");
+            ui.small(if self.layer.linked {
+                "This layer has no declared fields. Edit its field bindings in Source."
+            } else {
+                "Fields need inline records. Check Data for supported columns."
+            });
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -329,6 +333,8 @@ impl Sheet<'_> {
                     Kind::Computed => "fx",
                     Kind::Bool => "T/F",
                     Kind::Text => "Aa",
+                    Kind::Temporal => "Date",
+                    Kind::Ordinal => "1…",
                 };
                 let label = format!("{kind}   {}", short(&f.name, 17));
                 let active = *selected == Some(index);
@@ -354,6 +360,8 @@ impl Sheet<'_> {
                             .collect::<Vec<_>>();
                         if f.kind == Kind::Computed {
                             ui.label("Calculated by the chart");
+                        } else if self.layer.linked {
+                            ui.label("Declared in the chart. Linked rows are read-only.");
                         } else {
                             ui.label(examples.join("   ·   "));
                         }

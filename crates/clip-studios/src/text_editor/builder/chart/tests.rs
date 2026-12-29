@@ -237,3 +237,50 @@ fn over_limit_layers_are_never_silently_dropped() {
     assert!(Chart::parse(Format::VegaLite, &spec).is_err());
     assert!(Chart::parse(Format::VegaLite, r#"{"mark":"bar","layer":[]}"#).is_err());
 }
+
+#[test]
+fn linked_encodings_are_reusable_without_inventing_rows_or_editing_urls() {
+    let s = r#"{"data":{"url":"data/cars.json"},"encoding":{"x":{"field":"Year","type":"temporal"}},"layer":[{"mark":"point","encoding":{"y":{"field":"Horsepower","type":"quantitative"},"tooltip":[{"field":"Horsepower"},{"field":"Origin","type":"ordinal"}]}},{"mark":"point","data":{"values":[{"local":2}]}}]}"#;
+    let chart = Chart::parse(Format::VegaLite, s).unwrap();
+    let linked = sheet(&chart);
+    assert!(linked.layer.linked && linked.layer.numeric.is_empty());
+    assert!(linked.rows().is_empty() && linked.layer.plot.is_none());
+    assert_eq!(linked.layer.fields.len(), 3);
+    for (index, kind) in ["quantitative", "ordinal", "temporal"]
+        .into_iter()
+        .enumerate()
+    {
+        let next = linked.assign(s, "color", index).unwrap();
+        let output = json(&next);
+        let channel = &output["layer"][0]["encoding"]["color"];
+        assert_eq!(channel["type"], kind);
+        assert_eq!(output["data"], json(s)["data"]);
+        assert_eq!(output["layer"][1], json(s)["layer"][1]);
+        assert_eq!(linked.assign(s, "size", index).is_some(), index == 0);
+    }
+    let local = &chart.layers[1];
+    assert!(!local.linked);
+    assert_eq!(local.fields.len(), 1);
+    assert_eq!(local.fields[0].name, "local");
+}
+
+#[test]
+fn linked_vega_uses_declared_parser_types_and_keeps_calculated_columns() {
+    let mut spec = json(VEGA);
+    let table = &mut spec["data"][0];
+    table.as_object_mut().unwrap().remove("values");
+    table["url"] = json!("https://example.invalid/not-fetched.csv");
+    table["format"] =
+        json!({"type":"csv","parse":{"ms":"number","stage":"string","when":"date:%Y"}});
+    let source = spec.to_string();
+    let chart = Chart::parse(Format::Vega, &source).unwrap();
+    let selected = sheet(&chart);
+    assert!(selected.layer.linked && selected.rows().is_empty());
+    let fields = &selected.layer.fields;
+    assert_eq!(fields.len(), 4);
+    assert!(fields[2].kind == Kind::Temporal);
+    assert!(fields[3].kind == Kind::Computed);
+    let next = selected.assign(&source, "y", 0).unwrap();
+    assert_eq!(json(&next)["data"], spec["data"]);
+    assert_eq!(json(&next)["scales"][1]["domain"]["field"], "ms");
+}

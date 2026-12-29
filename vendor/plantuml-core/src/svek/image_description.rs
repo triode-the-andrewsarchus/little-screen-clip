@@ -77,6 +77,18 @@ pub struct EntityImageDescription {
     hidden: bool,
 }
 
+fn archimate_icon(entity: &Entity, skin: &SkinParam) -> Option<Vec<String>> {
+    if !entity.usymbol()?.snames().contains(&SName::Archimate) {
+        return None;
+    }
+    let stereo = entity.stereotype()?.label(Guillemet::DoubleComparator)?;
+    let icon = crate::stereo::remove_chevron_brackets(&stereo);
+    let name = format!("archimate/{icon}");
+    let sprite = crate::klimt::sprite::Sprite::archimate(&name, icon)?;
+    skin.add_sprite(Rc::new(sprite));
+    Some(vec![format!("<${name}>")])
+}
+
 impl EntityImageDescription {
     pub fn new(entity: Entity, cuca: &CucaDiagram, skin: &SkinParam) -> EntityImageDescription {
         let symbol = entity_symbol(&entity, skin);
@@ -89,6 +101,11 @@ impl EntityImageDescription {
         let style_title = style_of(skin, &entity, &element.clone().add(SName::Title));
         let style = style.override_colors(&entity.colors());
         let style_title = style_title.override_colors(&entity.colors());
+        // ArchiMate encodes the element icon in the stereotype. Preserve
+        // the actual stereotype for style lookup and fall back to its label
+        // for symbols outside the bundled set.
+        let labels = archimate_icon(&entity, skin)
+            .or_else(|| cuca.visible_stereotype_labels(&entity));
         let skin_simple = skin.skin_simple();
 
         let desc = entity.display().create_block(
@@ -114,10 +131,7 @@ impl EntityImageDescription {
             0.0,
         );
 
-        let stereo = match (
-            &entity.stereotype(),
-            cuca.visible_stereotype_labels(&entity),
-        ) {
+        let stereo = match (&entity.stereotype(), labels) {
             (Some(st), Some(labels))
                 if st.label(Guillemet::DoubleComparator).is_some() && !labels.is_empty() =>
             {

@@ -300,6 +300,21 @@ fn designer_pin_drag_is_one_project_transaction() {
 }
 
 #[test]
+fn rejected_source_drops_the_previous_terminal_map_even_when_it_can_be_previewed() {
+    let mut editor = unwired_editor();
+    let source = "connectors: {F: {style: simple}}\ncables: {W: {wirecount: 2}}\nconnections: [[F., {W: [1,2]}]]";
+    assert!(editor.poll(&egui::Context::default(), source).is_none());
+    assert!(editor.model_stale);
+    let Err(error) = Model::parse(source) else {
+        panic!("generated instances must be read-only")
+    };
+    editor.fail(error);
+    assert!(editor.model.is_none());
+    assert!(editor.parse_error.is_some());
+    assert!(little_clip_core::diagram::wireviz::preview(source).is_ok());
+}
+
+#[test]
 fn replacing_the_source_starts_a_repaint_even_if_a_stale_board_hides_the_spinner() {
     let mut editor = WireEditor {
         source: Some(Arc::from(SOURCE)),

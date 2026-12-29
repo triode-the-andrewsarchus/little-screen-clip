@@ -37,9 +37,34 @@ and parent offsets determine world bounds. Converting back on a move changes
 the parent attribute only when needed. A frame move leaves its children's
 local positions untouched. Relative children and locked positions are fixed.
 New connections use the closest common ancestor when available. The vendored
-source API supplies the bounded page codec, orthogonal router and visible
+source API supplies the bounded page codec, shared connector router and visible
 HTML label text. Editing a uniquely bounded text run preserves its wrappers.
 Ambiguous split runs remain read-only.
+
+The renderer and editor both use `route_terminals`. A terminal can be a
+vertex with a local transform or a point in the edge parent's coordinates.
+The layout stores the original waypoints separately from the projected path.
+For orthogonal connectors without pinned ports, a single bend aligned with
+a terminal can choose the departure or arrival side. Parallel runs retain
+their individual attachment coordinates. A bend beyond both boxes keeps
+the detour instead of sending a segment back along the same line.
+Only an attached pair has two XML binding ranges. A wire with a free end
+can still carry bends. Electrical symbols share their outline, lead positions
+and transform through `drawio_source`. The renderer resolves opted-in object
+placeholders once in ancestor scope, escaping the values as text and charging
+the page budget. The editable label keeps its original placeholders.
+Elbow waypoints select the shared run. A floating endpoint can enter along
+the adjacent side when that run reaches its bounds. The renderer places
+relative child captions along the parent route and cuts a local gap in the
+connector stroke for its own caption. Absolute captions use the bounds of
+the route as the origin for their saved offset.
+
+Built-in draw.io stencils and simplified country outlines live in the
+vendored renderer. The layout indexer prepares small transparent tiles with
+the same stencil renderer and a smaller decoded image budget. The indexer
+prepares the tiles after checking the shape and connection counts. Dragging and resizing
+repositions the tile until the next indexed revision supplies updated artwork.
+Both surfaces keep using the existing source style and geometry.
 
 **BPMN.** The selected plane resolves a process or collaboration. Scopes
 map participant, lane and direct node IDs to semantic records and DI shapes.
@@ -52,6 +77,12 @@ flow have different owners. Only the former edits explicit incoming and
 outgoing records. The editor checks these structural constraints and does
 not validate execution semantics.
 
+The preview reads BPMN color attributes by namespace, including the HTTP
+and HTTPS forms of the OMG color namespace and the bpmn.io color dialect.
+It preserves per-plane paint even when a DI record has no ID. The private
+render model places wrapped boundary captions and draws authored data
+inputs and outputs with the folded-page glyph and separate arrow markers.
+
 **UMLet.** A UXF relation stores offsets in units of the default grid of
 ten. Scale only those offsets by the saved zoom divided by ten when reading,
 and invert that conversion on write. Shape bounds already use saved units.
@@ -60,6 +91,10 @@ is inferred from border contact. Free endpoints remain movable independently.
 Class compartments, note lines and relation properties are indexed separately.
 A member move swaps source lines within its compartment. Keep encoded line
 ranges distinct from the visible text.
+
+Legacy `umlet_diagram` files retain the original envelope and `type` fields.
+The companion admits historical built-ins through explicit constructor aliases.
+Unknown custom classes and executable drawing instructions report an error.
 
 ## Routing and interaction
 

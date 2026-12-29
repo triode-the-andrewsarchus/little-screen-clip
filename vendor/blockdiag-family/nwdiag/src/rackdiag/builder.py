@@ -12,8 +12,10 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip uses authored rack names as default titles.
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from blockdiag.utils import XY, unquote
 
@@ -33,7 +35,9 @@ class DiagramTreeBuilder:
         return self.diagram
 
     def instantiate(self, rack, tree):
-        for stmt in tree.stmts:
+        pending = deque((rack, stmt) for stmt in tree.stmts)
+        while pending:
+            rack, stmt = pending.popleft()
             if isinstance(stmt, parser.Attr):
                 try:
                     rack.set_attribute(stmt)
@@ -53,9 +57,10 @@ class DiagramTreeBuilder:
                 item.set_attributes(stmt.attrs)
                 rack.nodes.append(item)
             elif isinstance(stmt, parser.Rack):
-                _rack = Rack()
-                self.diagram.racks.append(_rack)
-                self.instantiate(_rack, stmt)
+                child = Rack()
+                child.description = unquote(stmt.id)
+                self.diagram.racks.append(child)
+                pending.extendleft((child, item) for item in reversed(stmt.stmts))
             elif isinstance(stmt, parser.AttrPlugin):
                 self.diagram.set_plugin(stmt.name, stmt.attrs)
 

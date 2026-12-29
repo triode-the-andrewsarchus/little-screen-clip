@@ -73,6 +73,20 @@ constrained default even on a seven-service chain, so that family has a
 one-million-unit layout work limit. All other limits and deadlines still
 apply. The preview records icon bounds separately from the service caption
 to distinguish overlapping services from labels that extend past a tile.
+If tiles coincide the worker retries with alignment hints so paths and
+group bounds move with the icons. The draft and its port names stay intact.
+
+The C4 adapter routes against visible cards and boundary headings before
+placing relationship labels. Sankey columns reserve label gutters while
+preserving flow weights. Treemap captions and values fit their individual
+clips using bundled font measurements. The worker loads only the bundled
+Iconify packs and resolves supported mind-map CSS icon classes locally.
+
+For `json`, `json-beta`, `yaml` and `yaml-beta`, the shared core data
+parser requires an object or array within the source budget. YAML allows
+one bounded document. Only validated, single-line JSON goes into the
+native PlantUML data renderer. Those families use Source and preview.
+Other Mermaid families keep the Merman parser and their normal surfaces.
 
 See the [schedule](mermaid-gantt-dev.md), [mind map](mermaid-mindmap-dev.md)
 and [planning board](mermaid-storyboard-dev.md) guides for their source

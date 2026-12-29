@@ -189,6 +189,10 @@ impl Parser {
 
     fn expect_identifier(&mut self) -> Result<String> {
         self.skip_newlines_and_comments();
+        if let Some(word) = self.current().and_then(|token| token.word.clone()) {
+            self.advance();
+            return Ok(word);
+        }
         match self.current_kind().cloned() {
             Some(TokenKind::Identifier(s)) => {
                 self.advance();
@@ -212,7 +216,7 @@ impl Parser {
     fn expect_identifier_or_shape_keyword(&mut self) -> Result<String> {
         self.skip_newlines_and_comments();
         match self.current_kind().cloned() {
-            Some(TokenKind::Identifier(s)) => {
+            Some(TokenKind::Identifier(s) | TokenKind::String(s)) => {
                 self.advance();
                 Ok(s)
             }
@@ -250,6 +254,15 @@ impl Parser {
         }
     }
 
+    /// Inline tags, block tags and view filters use the same comma-separated list.
+    fn split_tags(tags: &str) -> Vec<String> {
+        tags.split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Parse an optional string or number (used for instances which can be "1", "2-10", or just 5)
     fn maybe_string_or_number(&mut self) -> Option<String> {
         self.skip_newlines_and_comments();
@@ -269,6 +282,10 @@ impl Parser {
     /// Expects an identifier or a string (for !ref which can use either)
     fn expect_identifier_or_string(&mut self) -> Result<String> {
         self.skip_newlines_and_comments();
+        if let Some(word) = self.current().and_then(|token| token.word.clone()) {
+            self.advance();
+            return Ok(word);
+        }
         match self.current_kind().cloned() {
             Some(TokenKind::Identifier(s)) => {
                 self.advance();
@@ -528,25 +545,9 @@ impl Parser {
                     self.advance();
                     break;
                 }
-                Some(TokenKind::Person) => {
+                Some(TokenKind::Properties) => {
                     self.advance();
-                    let element = self.parse_element(ElementKind::Person, None)?;
-                    model.elements.push(element);
-                }
-                Some(TokenKind::SoftwareSystem) => {
-                    self.advance();
-                    let element = self.parse_element(ElementKind::SoftwareSystem, None)?;
-                    model.elements.push(element);
-                }
-                Some(TokenKind::DeploymentNode) => {
-                    self.advance();
-                    let element = self.parse_element(ElementKind::DeploymentNode, None)?;
-                    model.elements.push(element);
-                }
-                Some(TokenKind::DeploymentEnvironment) => {
-                    self.advance();
-                    let env = self.parse_deployment_environment(None)?;
-                    model.deployment_environments.push(env);
+                    model.properties.extend(self.parse_properties_block()?);
                 }
                 Some(TokenKind::Group) => {
                     self.advance();
@@ -557,11 +558,6 @@ impl Parser {
                     self.advance();
                     let enterprise = self.parse_enterprise()?;
                     model.enterprise = Some(enterprise);
-                }
-                Some(TokenKind::CustomElement | TokenKind::Element) => {
-                    self.advance();
-                    let element = self.parse_element(ElementKind::CustomElement, None)?;
-                    model.elements.push(element);
                 }
                 Some(TokenKind::DirectiveRef) => {
                     self.advance();
@@ -580,38 +576,7 @@ impl Parser {
                         self.advance();
                         self.skip_newlines_and_comments();
 
-                        match self.current_kind() {
-                            Some(TokenKind::DeploymentEnvironment) => {
-                                self.advance();
-                                model.deployment_environments.push(self.parse_deployment_environment(Some(id))?);
-                            }
-                            Some(TokenKind::Person) => {
-                                self.advance();
-                                let element = self.parse_element(ElementKind::Person, Some(id))?;
-                                model.elements.push(element);
-                            }
-                            Some(TokenKind::SoftwareSystem) => {
-                                self.advance();
-                                let element = self.parse_element(ElementKind::SoftwareSystem, Some(id))?;
-                                model.elements.push(element);
-                            }
-                            Some(TokenKind::DeploymentNode) => {
-                                self.advance();
-                                let element = self.parse_element(ElementKind::DeploymentNode, Some(id))?;
-                                model.elements.push(element);
-                            }
-                            Some(TokenKind::CustomElement | TokenKind::Element) => {
-                                self.advance();
-                                let element = self.parse_element(ElementKind::CustomElement, Some(id))?;
-                                model.elements.push(element);
-                            }
-                            _ => {
-                                return Err(Error::Parse(ParseError {
-                                    message: "Expected element type after '='".to_string(),
-                                    location: self.current().map(|t| t.location),
-                                }));
-                            }
-                        }
+                        self.parse_model_declaration(&mut model, Some(id))?;
                     } else if self.check(&TokenKind::Arrow) {
                         self.advance();
                         let rel = self.parse_relationship(id)?;
@@ -623,12 +588,7 @@ impl Parser {
                         }));
                     }
                 }
-                Some(kind) => {
-                    return Err(Error::Parse(ParseError {
-                        message: format!("Unexpected token in model: {:?}", kind),
-                        location: self.current().map(|t| t.location),
-                    }));
-                }
+                Some(_) => self.parse_model_declaration(&mut model, None)?,
                 None => {
                     return Err(Error::Parse(ParseError {
                         message: "Unexpected end of input in model".to_string(),
@@ -641,70 +601,58 @@ impl Parser {
         Ok(model)
     }
 
+    fn parse_model_declaration(&mut self, model: &mut ModelNode, id: Option<String>) -> Result<()> {
+        let token = self.current_kind();
+        if matches!(token, Some(TokenKind::DeploymentEnvironment)) {
+            self.advance();
+            model.deployment_environments.push(self.parse_deployment_environment(id)?);
+            return Ok(());
+        }
+        let kind = token.and_then(element_kind).filter(|kind| matches!(
+            kind, ElementKind::Person | ElementKind::SoftwareSystem
+                | ElementKind::DeploymentNode | ElementKind::CustomElement
+        )).ok_or_else(|| ParseError {
+            message: if id.is_some() {
+                "Expected element type after '='".into()
+            } else {
+                format!("Unexpected token in model: {:?}", token.expect("model token"))
+            },
+            location: self.current().map(|token| token.location),
+        })?;
+        self.advance();
+        model.elements.push(self.parse_element(kind, id)?);
+        Ok(())
+    }
+
     fn parse_element(&mut self, kind: ElementKind, identifier: Option<String>) -> Result<ElementNode> {
         self.skip_newlines_and_comments();
 
-        // ContainerInstance and SoftwareSystemInstance use an identifier reference, not a string
-        let name = if matches!(kind, ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance) {
-            self.expect_identifier()?
+        let (name, description, technology) = self.parse_element_heading(kind)?;
+
+        // Tags follow the type-specific fields, including for people, software
+        // systems, containers and components. Only a deployment node has a count.
+        let inline_tags = self.maybe_string();
+        let instances = if kind == ElementKind::DeploymentNode {
+            self.maybe_string_or_number()
         } else {
-            self.expect_string()?
+            None
         };
 
-        // For custom elements: name, optional metadata, description and tags
-        // For others: name, description, technology (optional)
-        let (description, technology) = if matches!(kind, ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance) {
-            let groups = self.maybe_string().unwrap_or_default();
-            if !groups.is_empty() {
-                return Err(Error::Parse(ParseError {
-                    message: "Deployment groups are not yet supported by the native preview".into(),
-                    location: self.current().map(|token| token.location),
-                }));
-            }
-            (None, None)
-        } else if kind == ElementKind::CustomElement {
-            let metadata = self.maybe_string();
-            let desc = self.maybe_string(); // description is optional
-            (desc, metadata)
-        } else {
-            let desc = self.maybe_string();
-            // Technology is the 3rd string for Container/Component/DeploymentNode
-            let tech = if matches!(kind, ElementKind::Container | ElementKind::Component | ElementKind::DeploymentNode | ElementKind::InfrastructureNode) {
-                self.maybe_string()
-            } else {
-                None
-            };
-            (desc, tech)
-        };
-
-        // For DeploymentNode: parse inline tags (4th) and instances (5th)
-        // Syntax: deploymentNode <name> [description] [technology] [tags] [instances] { ... }
-        let (inline_tags, instances) = if matches!(kind, ElementKind::DeploymentNode | ElementKind::InfrastructureNode | ElementKind::CustomElement | ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance) {
-            let tags_str = self.maybe_string();
-            let instances_str = if kind == ElementKind::DeploymentNode {
-                self.maybe_string_or_number()
-            } else {
-                None
-            };
-            (tags_str, instances_str)
-        } else {
-            (None, None)
-        };
-
+        let declaration = self.position;
         let mut element = ElementNode {
             identifier,
             kind,
             name,
             description,
             technology,
-            tags: inline_tags
-                .map(|t| t.split(',').map(|s| s.trim().to_string()).collect())
-                .unwrap_or_default(),
+            tags: inline_tags.as_deref().map(Self::split_tags).unwrap_or_default(),
             properties: HashMap::new(),
             children: Vec::new(),
             relationships: Vec::new(),
             instances,
             health_checks: Vec::new(),
+            perspectives: Vec::new(),
+            component_discovery: false,
         };
 
         // Check for optional block
@@ -714,12 +662,64 @@ impl Parser {
             self.parse_element_body(&mut element)?;
         }
 
+        for perspective in &element.perspectives {
+            element.tags.push(format!("Perspective:{}", perspective.name));
+            if let Some(value) = &perspective.value {
+                element.tags.push(format!("Perspective:{}[value=={value}]", perspective.name));
+            }
+        }
+        {
+            let mut self_references = element.relationships.iter_mut()
+                .flat_map(|relationship| [&mut relationship.source, &mut relationship.destination])
+                .filter(|endpoint| endpoint.as_str() == "this")
+                .peekable();
+            if self_references.peek().is_some() {
+                let id = element.identifier.get_or_insert_with(|| format!("\0{declaration}"));
+                for endpoint in self_references {
+                    endpoint.clone_from(id);
+                }
+            }
+        }
+
         Ok(element)
+    }
+
+    fn parse_element_heading(
+        &mut self,
+        kind: ElementKind,
+    ) -> Result<(String, Option<String>, Option<String>)> {
+        if matches!(kind, ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance | ElementKind::InstanceOf) {
+            let name = self.expect_identifier()?;
+            if self.maybe_string().is_some_and(|groups| !groups.is_empty()) {
+                return Err(ParseError {
+                    message: "Deployment groups are not yet supported by the native preview".into(),
+                    location: self.current().map(|token| token.location),
+                }.into());
+            }
+            return Ok((name, None, None));
+        }
+
+        let name = self.expect_string()?;
+        let first = self.maybe_string();
+        match kind {
+            ElementKind::CustomElement => Ok((name, self.maybe_string(), first)),
+            ElementKind::Container | ElementKind::Component
+            | ElementKind::DeploymentNode | ElementKind::InfrastructureNode => {
+                Ok((name, first, self.maybe_string()))
+            }
+            _ => Ok((name, first, None)),
+        }
     }
 
     fn parse_element_body(&mut self, element: &mut ElementNode) -> Result<()> {
         loop {
             self.skip_newlines_and_comments();
+
+            if let Some(kind) = self.current_kind().and_then(|token| child_kind(element.kind, token)) {
+                self.advance();
+                element.children.push(self.parse_element(kind, None)?);
+                continue;
+            }
 
             match self.current_kind().cloned() {
                 Some(TokenKind::CloseBrace) => {
@@ -729,7 +729,7 @@ impl Parser {
                 Some(TokenKind::Tags) => {
                     self.advance();
                     let tags = self.expect_string()?;
-                    element.tags = tags.split(',').map(|s| s.trim().to_string()).collect();
+                    element.tags.extend(Self::split_tags(&tags));
                 }
                 Some(TokenKind::Technology) => {
                     self.advance();
@@ -759,42 +759,33 @@ impl Parser {
                     self.advance();
                     element.properties.extend(self.parse_properties_block()?);
                 }
+                Some(TokenKind::Perspectives) => {
+                    self.advance();
+                    element.perspectives.extend(self.parse_element_perspectives()?);
+                }
+                Some(TokenKind::Arrow) => {
+                    self.advance();
+                    element.relationships.push(self.parse_relationship("this".into())?);
+                }
+                Some(TokenKind::Identifier(ref directive))
+                    if directive.eq_ignore_ascii_case("!components") && element.kind == ElementKind::Container =>
+                {
+                    self.advance();
+                    self.skip_newlines_and_comments();
+                    if !self.check(&TokenKind::OpenBrace) {
+                        return Err(ParseError {
+                            message: "Expected a component discovery block".into(),
+                            location: self.current().map(|token| token.location),
+                        }.into());
+                    }
+                    self.skip_block()?;
+                    element.component_discovery = true;
+                }
                 // Health check for container/software system instances
-                Some(TokenKind::HealthCheck) if matches!(element.kind, ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance) => {
+                Some(TokenKind::HealthCheck) if matches!(element.kind, ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance | ElementKind::InstanceOf) => {
                     self.advance();
                     let health_check = self.parse_health_check()?;
                     element.health_checks.push(health_check);
-                }
-                // Child elements
-                Some(TokenKind::Container) if element.kind == ElementKind::SoftwareSystem => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::Container, None)?;
-                    element.children.push(child);
-                }
-                Some(TokenKind::Component) if element.kind == ElementKind::Container => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::Component, None)?;
-                    element.children.push(child);
-                }
-                Some(TokenKind::DeploymentNode) if element.kind == ElementKind::DeploymentNode => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::DeploymentNode, None)?;
-                    element.children.push(child);
-                }
-                Some(TokenKind::InfrastructureNode) if element.kind == ElementKind::DeploymentNode => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::InfrastructureNode, None)?;
-                    element.children.push(child);
-                }
-                Some(TokenKind::ContainerInstance) if element.kind == ElementKind::DeploymentNode => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::ContainerInstance, None)?;
-                    element.children.push(child);
-                }
-                Some(TokenKind::SoftwareSystemInstance) if element.kind == ElementKind::DeploymentNode => {
-                    self.advance();
-                    let child = self.parse_element(ElementKind::SoftwareSystemInstance, None)?;
-                    element.children.push(child);
                 }
                 // Identifier could be child element with identifier or relationship
                 Some(TokenKind::Identifier(id)) => {
@@ -806,44 +797,13 @@ impl Parser {
                         self.advance();
                         self.skip_newlines_and_comments();
 
-                        match (self.current_kind(), element.kind) {
-                            (Some(TokenKind::Container), ElementKind::SoftwareSystem) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::Container, Some(id))?;
-                                element.children.push(child);
-                            }
-                            (Some(TokenKind::Component), ElementKind::Container) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::Component, Some(id))?;
-                                element.children.push(child);
-                            }
-                            (Some(TokenKind::DeploymentNode), ElementKind::DeploymentNode) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::DeploymentNode, Some(id))?;
-                                element.children.push(child);
-                            }
-                            (Some(TokenKind::ContainerInstance), ElementKind::DeploymentNode) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::ContainerInstance, Some(id))?;
-                                element.children.push(child);
-                            }
-                            (Some(TokenKind::SoftwareSystemInstance), ElementKind::DeploymentNode) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::SoftwareSystemInstance, Some(id))?;
-                                element.children.push(child);
-                            }
-                            (Some(TokenKind::InfrastructureNode), ElementKind::DeploymentNode) => {
-                                self.advance();
-                                let child = self.parse_element(ElementKind::InfrastructureNode, Some(id))?;
-                                element.children.push(child);
-                            }
-                            _ => {
-                                return Err(Error::Parse(ParseError {
-                                    message: "Unexpected element type in body".to_string(),
-                                    location: self.current().map(|t| t.location),
-                                }));
-                            }
-                        }
+                        let kind = self.current_kind().and_then(|token| child_kind(element.kind, token))
+                            .ok_or_else(|| ParseError {
+                                message: "Unexpected element type in body".into(),
+                                location: self.current().map(|token| token.location),
+                            })?;
+                        self.advance();
+                        element.children.push(self.parse_element(kind, Some(id))?);
                     } else if self.check(&TokenKind::Arrow) {
                         self.advance();
                         let rel = self.parse_relationship(id)?;
@@ -900,7 +860,7 @@ impl Parser {
             destination,
             description,
             technology,
-            tags: Vec::new(),
+            tags: self.maybe_string().as_deref().map(Self::split_tags).unwrap_or_default(),
             properties: HashMap::new(),
             perspectives: HashMap::new(),
         };
@@ -920,7 +880,7 @@ impl Parser {
                     Some(TokenKind::Tags) => {
                         self.advance();
                         let tags = self.expect_string()?;
-                        rel.tags = tags.split(',').map(|s| s.trim().to_string()).collect();
+                        rel.tags.extend(Self::split_tags(&tags));
                     }
                     Some(TokenKind::Properties) => {
                         self.advance();
@@ -1216,7 +1176,7 @@ impl Parser {
                 }
                 Some(TokenKind::Styles) => {
                     self.advance();
-                    views.styles = Some(self.parse_styles()?);
+                    views.styles = Some(self.parse_styles(true)?);
                 }
                 Some(TokenKind::Theme) => {
                     self.advance();
@@ -1358,8 +1318,7 @@ impl Parser {
                     }
                     Some(TokenKind::Animation) => {
                         self.advance();
-                        let step = self.parse_animation_step()?;
-                        props.animations.push(step);
+                        props.animations.extend(self.parse_animation()?);
                     }
                     Some(TokenKind::Identifier(ref id)) => {
                         match id.to_lowercase().as_str() {
@@ -1378,34 +1337,54 @@ impl Parser {
         Ok(props)
     }
 
-    /// Parse an animation step: animation { element1, element2, ... }
-    fn parse_animation_step(&mut self) -> Result<AnimationStepNode> {
+    /// Each authored line is a step. Elements on the same line appear together.
+    fn parse_animation(&mut self) -> Result<Vec<AnimationStepNode>> {
         self.skip_newlines_and_comments();
         self.expect(TokenKind::OpenBrace)?;
 
+        let mut steps = Vec::new();
         let mut elements = Vec::new();
-
         loop {
-            self.skip_newlines_and_comments();
-
             match self.current_kind().cloned() {
                 Some(TokenKind::CloseBrace) => {
                     self.advance();
                     break;
                 }
+                Some(TokenKind::Newline | TokenKind::Comment) => {
+                    self.skip_newlines_and_comments();
+                    if !elements.is_empty() {
+                        steps.push(AnimationStepNode { elements: std::mem::take(&mut elements) });
+                    }
+                }
                 Some(TokenKind::Identifier(id)) => {
                     self.advance();
                     elements.push(id);
-                    // Skip optional comma
+                    if self.check(&TokenKind::Arrow) {
+                        self.advance();
+                        elements.last_mut().unwrap().push_str("->");
+                    } else if self.check(&TokenKind::Equals) {
+                        self.advance();
+                        self.expect(TokenKind::Equals)?;
+                        let value = self.expect_identifier_or_string()?;
+                        let selector = elements.last_mut().unwrap();
+                        selector.push_str("==");
+                        selector.push_str(&value);
+                    }
                     if self.check(&TokenKind::Comma) {
                         self.advance();
                     }
                 }
-                _ => break,
+                _ => return Err(ParseError {
+                    message: "Expected an element identifier or expression in animation".into(),
+                    location: self.current().map(|token| token.location),
+                }.into()),
             }
         }
 
-        Ok(AnimationStepNode { elements })
+        if !elements.is_empty() {
+            steps.push(AnimationStepNode { elements });
+        }
+        Ok(steps)
     }
 
     fn parse_auto_layout(&mut self) -> Result<AutoLayoutNode> {
@@ -1682,11 +1661,12 @@ impl Parser {
 
     fn parse_deployment_view(&mut self) -> Result<DeploymentViewNode> {
         self.skip_newlines_and_comments();
-        let scope = if let Some(TokenKind::Identifier(_)) = self.current_kind() {
-            Some(self.expect_identifier()?)
-        } else if self.check(&TokenKind::Star) {
+        let scope = if self.check(&TokenKind::Star) {
             self.advance();
             None
+        } else if matches!(self.current_kind(), Some(TokenKind::Identifier(_)))
+            || self.current().is_some_and(|token| token.word.is_some()) {
+            Some(self.expect_identifier()?)
         } else {
             None
         };
@@ -1722,11 +1702,7 @@ impl Parser {
 
         // Tags (comma-separated string)
         let tags_str = self.maybe_string().unwrap_or_default();
-        let tags: Vec<String> = tags_str
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let tags = Self::split_tags(&tags_str);
 
         // Optional key and description
         let properties = self.parse_view_properties()?;
@@ -1817,7 +1793,7 @@ impl Parser {
         })
     }
 
-    fn parse_styles(&mut self) -> Result<StylesNode> {
+    fn parse_styles(&mut self, allow_schemes: bool) -> Result<StylesNode> {
         self.skip_newlines_and_comments();
         self.expect(TokenKind::OpenBrace)?;
 
@@ -1841,7 +1817,16 @@ impl Parser {
                     let style = self.parse_relationship_style()?;
                     styles.relationships.push(style);
                 }
-                _ => break,
+                Some(TokenKind::Identifier(name)) if allow_schemes => {
+                    let palette = match name.to_ascii_lowercase().as_str() {
+                        "light" => &mut styles.light,
+                        "dark" => &mut styles.dark,
+                        _ => return Err(ParseError { message: "Expected an element or relationship style".into(), location: self.current().map(|t| t.location) }.into()),
+                    };
+                    self.advance();
+                    *palette = Some(Box::new(self.parse_styles(false)?));
+                }
+                _ => return Err(ParseError { message: "Expected an element or relationship style".into(), location: self.current().map(|t| t.location) }.into()),
             }
         }
 
@@ -1882,6 +1867,10 @@ impl Parser {
                         self.advance();
                         break;
                     }
+                    Some(TokenKind::Description) => {
+                        self.advance();
+                        style.description = Some(self.expect_identifier()?.eq_ignore_ascii_case("true"));
+                    }
                     Some(TokenKind::Identifier(prop)) => {
                         self.advance();
                         match prop.to_lowercase().as_str() {
@@ -1905,9 +1894,9 @@ impl Parser {
                                     style.height = Some(n as u32);
                                 }
                             }
-                            "background" => style.background = Some(self.expect_string()?),
-                            "color" | "colour" => style.color = Some(self.expect_string()?),
-                            "stroke" => style.stroke = Some(self.expect_string()?),
+                            "background" => style.background = Some(self.expect_identifier_or_string()?),
+                            "color" | "colour" => style.color = Some(self.expect_identifier_or_string()?),
+                            "stroke" => style.stroke = Some(self.expect_identifier_or_string()?),
                             "strokewidth" => {
                                 if let Some(TokenKind::Number(n)) = self.current_kind().cloned() {
                                     self.advance();
@@ -1930,10 +1919,6 @@ impl Parser {
                             "metadata" => {
                                 let val = self.expect_identifier()?;
                                 style.metadata = Some(val.to_lowercase() == "true");
-                            }
-                            "description" => {
-                                let val = self.expect_identifier()?;
-                                style.description = Some(val.to_lowercase() == "true");
                             }
                             _ => {}
                         }
@@ -1983,8 +1968,18 @@ impl Parser {
                                     style.thickness = Some(n as u32);
                                 }
                             }
-                            "color" | "colour" => style.color = Some(self.expect_string()?),
+                            "color" | "colour" => style.color = Some(self.expect_identifier_or_string()?),
                             "style" => style.style = Some(self.expect_identifier()?),
+                            "dashed" => {
+                                style.style = Some(match self.expect_identifier()?.to_lowercase().as_str() {
+                                    "true" => "Dashed".into(),
+                                    "false" => "Solid".into(),
+                                    _ => return Err(Error::Parse(ParseError {
+                                        message: "Expected true or false after dashed".into(),
+                                        location: self.current().map(|t| t.location),
+                                    })),
+                                });
+                            }
                             "routing" => style.routing = Some(self.expect_identifier()?),
                             "fontsize" => {
                                 if let Some(TokenKind::Number(n)) = self.current_kind().cloned() {
@@ -2045,6 +2040,43 @@ impl Parser {
         }
 
         Ok(props)
+    }
+
+    fn parse_element_perspectives(&mut self) -> Result<Vec<PerspectiveNode>> {
+        self.skip_newlines_and_comments();
+        self.expect(TokenKind::OpenBrace)?;
+        let mut entries = Vec::new();
+        loop {
+            self.skip_newlines_and_comments();
+            if self.check(&TokenKind::CloseBrace) {
+                self.advance();
+                return Ok(entries);
+            }
+            let keyword = self.expect_identifier()?;
+            if !keyword.eq_ignore_ascii_case("perspective") {
+                return Err(ParseError { message: "Expected a perspective declaration".into(), location: self.current().map(|t| t.location) }.into());
+            }
+            let name = self.expect_string()?;
+            self.skip_newlines_and_comments();
+            self.expect(TokenKind::OpenBrace)?;
+            let mut entry = PerspectiveNode { name, value: None, url: None, description: None };
+            loop {
+                self.skip_newlines_and_comments();
+                if self.check(&TokenKind::CloseBrace) {
+                    self.advance();
+                    break;
+                }
+                let property = self.expect_identifier()?;
+                let value = self.expect_string()?;
+                match property.to_ascii_lowercase().as_str() {
+                    "value" => entry.value = Some(value),
+                    "url" => entry.url = Some(value),
+                    "description" => entry.description = Some(value),
+                    _ => return Err(ParseError { message: format!("Unsupported perspective property '{property}'"), location: self.current().map(|t| t.location) }.into()),
+                }
+            }
+            entries.push(entry);
+        }
     }
 
     /// Parse a perspectives block: perspectives { "Name" "Description" ... }
@@ -2711,6 +2743,7 @@ fn resolve_view_element(
     scope: Option<ElementId>,
     name: &str,
     identifiers: &HashMap<String, ElementId>,
+    allow_custom: bool,
 ) -> Result<ElementId> {
     let id = *identifiers.get(name).ok_or_else(|| {
         Error::Parse(ParseError {
@@ -2721,7 +2754,9 @@ fn resolve_view_element(
     let element = model
         .find_element(id)
         .ok_or_else(|| Error::UndefinedIdentifier(name.into()))?;
-    if !static_view_allows(model, kind, scope, element) {
+    if !static_view_allows(model, kind, scope, element)
+        && !(allow_custom && matches!(element, ElementRef::CustomElement(_)))
+    {
         return Err(Error::Parse(ParseError {
             message: format!("Element '{name}' is not permitted in this view"),
             location: None,
@@ -2750,7 +2785,7 @@ fn resolve_static_selection(
                 IncludeExclude::All if adding => selected.extend(defaults.iter().copied()),
                 IncludeExclude::All => selected.clear(),
                 IncludeExclude::Identifier(name) | IncludeExclude::Expression(name) => {
-                    let id = resolve_view_element(model, view_type, scope_id, name, identifiers)?;
+                    let id = resolve_view_element(model, view_type, scope_id, name, identifiers, false)?;
                     if adding {
                         selected.insert(id);
                     } else {
@@ -2805,6 +2840,7 @@ pub(crate) fn build_view_properties(
     properties.background = source.background;
     properties.default = source.default;
     properties.auto_layout = source.auto_layout.map(convert_auto_layout);
+    properties.animation = source.animations.into_iter().map(|step| step.elements).collect();
     properties.properties = source.properties;
     (properties, source.selection)
 }
@@ -2822,6 +2858,69 @@ fn build_static_properties(
     (properties.elements, properties.relationships) =
         resolve_static_selection(model, kind, scope, &selection, identifiers)?;
     Ok(properties)
+}
+
+fn assign_view_keys(views: &mut ViewsNode, environments: &HashMap<String, String>) -> Result<()> {
+    let entries: Vec<_> = views.system_landscape.iter_mut().map(|view| (&mut view.properties, "SystemLandscape".into()))
+        .chain(views.system_context.iter_mut().map(|view| (&mut view.properties, format!("SystemContext-{}", view.software_system))))
+        .chain(views.container.iter_mut().map(|view| (&mut view.properties, format!("Container-{}", view.software_system))))
+        .chain(views.component.iter_mut().map(|view| (&mut view.properties, format!("Component-{}", view.container))))
+        .chain(views.dynamic.iter_mut().map(|view| (&mut view.properties, "Dynamic".into())))
+        .chain(views.deployment.iter_mut().map(|view| {
+            let environment = environments.get(&view.environment).unwrap_or(&view.environment);
+            (&mut view.properties, format!("Deployment-{environment}"))
+        }))
+        .chain(views.filtered.iter_mut().map(|view| (&mut view.properties, format!("Filtered-{}", view.base_view))))
+        .chain(views.custom.iter_mut().map(|view| (&mut view.properties, "Custom".into())))
+        .chain(views.image.iter_mut().map(|view| (&mut view.properties, "Image".into())))
+        .collect();
+    let mut keys = HashSet::new();
+    for (view, _) in &entries {
+        if let Some(key) = &view.key {
+            if !keys.insert(key.clone()) {
+                return Err(ParseError { message: format!("Duplicate view key '{key}'"), location: None }.into());
+            }
+        }
+    }
+    for (view, fallback) in entries {
+        if view.key.is_none() {
+            let mut key = fallback.clone();
+            let mut index = 2;
+            while !keys.insert(key.clone()) {
+                key = format!("{fallback}-{index}");
+                index += 1;
+            }
+            view.key = Some(key);
+        }
+    }
+    Ok(())
+}
+
+/// Convert a declaration token to the element type shared by named and unnamed declarations.
+fn element_kind(token: &TokenKind) -> Option<ElementKind> {
+    Some(match token {
+        TokenKind::Person => ElementKind::Person,
+        TokenKind::SoftwareSystem => ElementKind::SoftwareSystem,
+        TokenKind::Container => ElementKind::Container,
+        TokenKind::Component => ElementKind::Component,
+        TokenKind::DeploymentNode => ElementKind::DeploymentNode,
+        TokenKind::InfrastructureNode => ElementKind::InfrastructureNode,
+        TokenKind::ContainerInstance => ElementKind::ContainerInstance,
+        TokenKind::SoftwareSystemInstance => ElementKind::SoftwareSystemInstance,
+        TokenKind::InstanceOf => ElementKind::InstanceOf,
+        TokenKind::CustomElement | TokenKind::Element => ElementKind::CustomElement,
+        _ => return None,
+    })
+}
+
+fn child_kind(parent: ElementKind, token: &TokenKind) -> Option<ElementKind> {
+    let child = element_kind(token)?;
+    matches!((parent, child),
+        (ElementKind::SoftwareSystem, ElementKind::Container)
+        | (ElementKind::Container, ElementKind::Component)
+        | (ElementKind::DeploymentNode, ElementKind::DeploymentNode | ElementKind::InfrastructureNode
+            | ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance | ElementKind::InstanceOf)
+    ).then_some(child)
 }
 
 /// Build a Workspace from an AST.
@@ -2909,7 +3008,15 @@ fn build_workspace(mut ast: WorkspaceNode) -> Result<(Workspace, HashMap<String,
     let mut environments = HashMap::from([("Default".to_owned(), "Default".to_owned())]);
 
     // Process model
-    if let Some(model_node) = ast.model {
+    if let Some(mut model_node) = ast.model {
+        let hierarchical = ast.directives.iter().rev().find_map(|directive| match directive {
+            Directive::Identifiers(scope) => Some(matches!(scope, IdentifierScope::Hierarchical)),
+            _ => None,
+        }).unwrap_or(false);
+        if hierarchical {
+            crate::identifiers::qualify_model(&mut model_node)?;
+        }
+        let group_separator = model_node.properties.get("structurizr.groupSeparator").map_or("/", String::as_str);
         for element in &model_node.elements {
             if element.kind != ElementKind::DeploymentNode {
                 build_element(&mut workspace, element, &mut identifiers)?;
@@ -2928,13 +3035,13 @@ fn build_workspace(mut ast: WorkspaceNode) -> Result<(Workspace, HashMap<String,
 
             // Build groups inside enterprise
             for group in &enterprise.groups {
-                build_group(&mut workspace, group, &mut identifiers)?;
+                build_group(&mut workspace, group, &mut identifiers, "", group_separator, 0)?;
             }
         }
 
         // Build groups after all elements exist
         for group in &model_node.groups {
-            build_group(&mut workspace, group, &mut identifiers)?;
+            build_group(&mut workspace, group, &mut identifiers, "", group_separator, 0)?;
         }
 
         for element in &model_node.elements {
@@ -2974,7 +3081,8 @@ fn build_workspace(mut ast: WorkspaceNode) -> Result<(Workspace, HashMap<String,
     }
 
     // Process views
-    if let Some(views_node) = ast.views {
+    if let Some(mut views_node) = ast.views {
+        assign_view_keys(&mut views_node, &environments)?;
         for view in views_node.system_landscape {
             let properties = build_static_properties(
                 workspace.model(),
@@ -3086,55 +3194,9 @@ fn build_workspace(mut ast: WorkspaceNode) -> Result<(Workspace, HashMap<String,
 
         // Process styles
         if let Some(styles_node) = views_node.styles {
-            for elem_style in styles_node.elements {
-                let mut style = ElementStyle::new(&elem_style.tag);
-                if let Some(bg) = elem_style.background {
-                    style = style.with_background(bg);
-                }
-                if let Some(color) = elem_style.color {
-                    style = style.with_color(color);
-                }
-                if let Some(stroke) = elem_style.stroke {
-                    style = style.with_stroke(stroke);
-                }
-                if let Some(font_size) = elem_style.font_size {
-                    style = style.with_font_size(font_size);
-                }
-                if let Some(shape) = elem_style.shape {
-                    if let Some(s) = parse_shape(&shape) {
-                        style = style.with_shape(s);
-                    }
-                }
-                if let Some(icon) = elem_style.icon {
-                    style.icon = Some(icon);
-                }
-                if let Some(icon_pos) = elem_style.icon_position {
-                    if let Some(pos) = parse_icon_position(&icon_pos) {
-                        style.icon_position = Some(pos);
-                    }
-                }
-                workspace.styles_mut().add_element_style(style);
-            }
-
-            for rel_style in styles_node.relationships {
-                let mut style = RelationshipStyle::new(&rel_style.tag);
-                if let Some(thickness) = rel_style.thickness {
-                    style = style.with_thickness(thickness);
-                }
-                if let Some(color) = rel_style.color {
-                    style = style.with_color(color);
-                }
-                if let Some(line_style) = rel_style.style {
-                    if let Some(s) = parse_line_style(&line_style) {
-                        style = style.with_style(s);
-                    }
-                }
-                if let Some(routing) = rel_style.routing {
-                    if let Some(r) = parse_routing(&routing) {
-                        style = style.with_routing(r);
-                    }
-                }
-                workspace.styles_mut().add_relationship_style(style);
+            let styles = resolve_style_palette(&styles_node, false);
+            if !styles.elements.is_empty() || !styles.relationships.is_empty() {
+                *workspace.styles_mut() = styles;
             }
         }
 
@@ -3221,6 +3283,7 @@ fn build_element(
     let id = match element.kind {
         ElementKind::Person => {
             let mut person = Person::new(&element.name);
+            person.properties.tags.extend(element.tags.iter().cloned());
             if let Some(ref desc) = element.description {
                 person = person.with_description(desc);
             }
@@ -3230,6 +3293,7 @@ fn build_element(
         }
         ElementKind::SoftwareSystem => {
             let mut system = SoftwareSystem::new(&element.name);
+            system.properties.tags.extend(element.tags.iter().cloned());
             if let Some(ref desc) = element.description {
                 system = system.with_description(desc);
             }
@@ -3286,8 +3350,12 @@ fn build_group(
     workspace: &mut Workspace,
     group: &GroupNode,
     identifiers: &mut HashMap<String, ElementId>,
-) -> Result<()> {
+    prefix: &str,
+    separator: &str,
+    depth: usize,
+) -> Result<Vec<ElementId>> {
     let mut element_ids = Vec::new();
+    let name = if prefix.is_empty() { group.name.clone() } else { format!("{prefix}{separator}{}", group.name) };
 
     // Build elements within the group and collect their IDs
     for element in &group.elements {
@@ -3297,17 +3365,20 @@ fn build_group(
 
     // Recursively handle nested groups
     for nested_group in &group.groups {
-        build_group(workspace, nested_group, identifiers)?;
+        element_ids.extend(build_group(
+            workspace, nested_group, identifiers, &name, separator, depth + 1,
+        )?);
     }
 
     // Add the group to the model
     if !element_ids.is_empty() {
-        let mut model_group = structurizr_core::model::Group::new(&group.name);
-        model_group.element_ids = element_ids;
+        let mut model_group = structurizr_core::model::Group::new(name);
+        model_group.depth = depth;
+        model_group.element_ids.clone_from(&element_ids);
         workspace.model_mut().groups.push(model_group);
     }
 
-    Ok(())
+    Ok(element_ids)
 }
 
 fn build_container(
@@ -3316,6 +3387,8 @@ fn build_container(
     identifiers: &mut HashMap<String, ElementId>,
 ) -> Result<ElementId> {
     let mut container = Container::new(&element.name);
+    container.component_discovery = element.component_discovery;
+    container.properties.tags.extend(element.tags.iter().cloned());
     if let Some(ref desc) = element.description {
         container = container.with_description(desc);
     }
@@ -3327,6 +3400,7 @@ fn build_container(
     for child in &element.children {
         if child.kind == ElementKind::Component {
             let mut component = Component::new(&child.name);
+            component.properties.tags.extend(child.tags.iter().cloned());
             if let Some(ref desc) = child.description {
                 component = component.with_description(desc);
             }
@@ -3407,7 +3481,7 @@ fn build_deployment_node(
                 }
                 node.infrastructure_nodes.push(infra);
             }
-            ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance => {
+            ElementKind::ContainerInstance | ElementKind::SoftwareSystemInstance | ElementKind::InstanceOf => {
                 build_deployment_instance(&mut node, child, model, identifiers)?;
             }
             _ => {}
@@ -3432,8 +3506,8 @@ fn build_deployment_instance(
         .find_element(base_id)
         .ok_or_else(|| Error::UndefinedIdentifier(child.name.clone()))?;
     let is_container = match (child.kind, base) {
-        (ElementKind::ContainerInstance, ElementRef::Container(_)) => true,
-        (ElementKind::SoftwareSystemInstance, ElementRef::SoftwareSystem(_)) => false,
+        (ElementKind::ContainerInstance | ElementKind::InstanceOf, ElementRef::Container(_)) => true,
+        (ElementKind::SoftwareSystemInstance | ElementKind::InstanceOf, ElementRef::SoftwareSystem(_)) => false,
         _ => {
             return Err(Error::Parse(ParseError {
                 message: format!(
@@ -3695,8 +3769,8 @@ fn append_dynamic_step(
     order: String,
     steps: &mut Vec<DynamicViewStep>,
 ) -> Result<()> {
-    let source = resolve_view_element(model, kind, scope, &step.source, identifiers)?;
-    let destination = resolve_view_element(model, kind, scope, &step.destination, identifiers)?;
+    let source = resolve_view_element(model, kind, scope, &step.source, identifiers, true)?;
+    let destination = resolve_view_element(model, kind, scope, &step.destination, identifiers, true)?;
     let forward = matching_dynamic_relationship(model, source, destination, step);
     let reverse = || {
         model.relationships.iter().find(|relationship| {
@@ -3773,6 +3847,44 @@ fn convert_auto_layout(node: AutoLayoutNode) -> AutoLayout {
     }
 }
 
+/// Resolve local style rules in cascade order for the selected color scheme.
+pub fn resolve_style_palette(node: &StylesNode, dark: bool) -> Styles {
+    let scheme = if dark { &node.dark } else { &node.light };
+    let elements = node.elements.iter()
+        .chain(scheme.iter().flat_map(|scheme| &scheme.elements))
+        .map(|source| ElementStyle {
+            tag: source.tag.clone(),
+            metadata: source.metadata,
+            description: source.description,
+            opacity: source.opacity,
+            stroke_width: source.stroke_width,
+            background: source.background.clone(),
+            color: source.color.clone(),
+            stroke: source.stroke.clone(),
+            font_size: source.font_size,
+            shape: source.shape.as_deref().and_then(parse_shape),
+            icon: source.icon.clone(),
+            icon_position: source.icon_position.as_deref().and_then(parse_icon_position),
+            ..Default::default()
+        });
+    let relationships = node.relationships.iter()
+        .chain(scheme.iter().flat_map(|scheme| &scheme.relationships))
+        .map(|source| RelationshipStyle {
+            tag: source.tag.clone(),
+            opacity: source.opacity,
+            thickness: source.thickness,
+            color: source.color.clone(),
+            style: source.style.as_deref().and_then(parse_line_style),
+            routing: source.routing.as_deref().and_then(parse_routing),
+            ..Default::default()
+        });
+    Styles {
+        elements: elements.collect(),
+        relationships: relationships.collect(),
+        themes: Vec::new(),
+    }
+}
+
 fn parse_shape(s: &str) -> Option<Shape> {
     match s.to_lowercase().as_str() {
         "box" => Some(Shape::Box),
@@ -3780,12 +3892,17 @@ fn parse_shape(s: &str) -> Option<Shape> {
         "circle" => Some(Shape::Circle),
         "ellipse" => Some(Shape::Ellipse),
         "hexagon" => Some(Shape::Hexagon),
+        "diamond" => Some(Shape::Diamond),
         "cylinder" => Some(Shape::Cylinder),
+        "bucket" => Some(Shape::Bucket),
         "pipe" => Some(Shape::Pipe),
         "person" => Some(Shape::Person),
         "robot" => Some(Shape::Robot),
         "folder" => Some(Shape::Folder),
         "webbrowser" => Some(Shape::WebBrowser),
+        "window" => Some(Shape::Window),
+        "shell" => Some(Shape::Shell),
+        "terminal" => Some(Shape::Terminal),
         "mobiledeviceportrait" => Some(Shape::MobileDevicePortrait),
         "mobiledevicelandscape" => Some(Shape::MobileDeviceLandscape),
         "component" => Some(Shape::Component),

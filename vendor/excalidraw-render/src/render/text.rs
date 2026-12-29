@@ -196,6 +196,8 @@ impl CjkSubsetTrigger {
 pub(super) struct ResolvedLabel {
     pub(super) text: String,
     pub(super) display_text: String,
+    /// The same shaped width used to place the line, including fallback runs.
+    pub(super) advance: f64,
     pub(super) baseline: f64,
     pub(super) path: LabelPath,
     pub(super) glyph_count: u64,
@@ -666,6 +668,7 @@ fn build_label(
     Ok(ResolvedLabel {
         text: owned_text,
         display_text,
+        advance: pen_x as f64 * scale,
         baseline,
         path: LabelPath { operations },
         glyph_count: u64::try_from(glyphs.glyph_infos().len()).unwrap_or(u64::MAX),
@@ -1097,6 +1100,7 @@ pub(super) fn layout_with_loader(
         lines.push(ResolvedLabel {
             text: line.source()?,
             display_text,
+            advance: total_advance,
             baseline,
             path: LabelPath { operations },
             glyph_count: u64::try_from(glyphs.len()).unwrap_or(u64::MAX),
@@ -1786,6 +1790,7 @@ fn shape_official_line(
         label: ResolvedLabel {
             text: owned_text,
             display_text: owned_display_text,
+            advance,
             baseline,
             path: LabelPath { operations },
             glyph_count: u64::try_from(glyphs.glyph_infos().len()).unwrap_or(u64::MAX),
@@ -1841,22 +1846,7 @@ pub(super) fn line_advances(
     if !resolved.missing_codepoints.is_empty() {
         return Err(LabelError::InvalidFont);
     }
-    let mut widths = Vec::with_capacity(resolved.lines.len());
-    for line in &resolved.lines {
-        let mut advance = 0.0;
-        for run in &line.runs {
-            advance += fonts
-                .get(run.font_index)
-                .ok_or(LabelError::InvalidFont)?
-                .advance(
-                    &run.display_text,
-                    size,
-                    ShapeDirection::Run { rtl: run.rtl },
-                )?;
-        }
-        widths.push(advance);
-    }
-    Ok(widths)
+    Ok(resolved.lines.iter().map(|line| line.advance).collect())
 }
 
 /// The direction text is shaped in.

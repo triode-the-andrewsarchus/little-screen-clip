@@ -2,6 +2,7 @@
 //! tree of layers, groups and swimlanes over a flat, source-ordered cell list.
 //! Keep each frame's authored coordinates so a drag need not rewrite children.
 use super::*;
+use std::sync::OnceLock;
 
 pub(super) struct Layer {
     pub id: String,
@@ -11,12 +12,58 @@ pub(super) struct Layer {
 }
 
 pub(super) struct Placement {
+    pub style: CellStyle,
+    pub artwork: Option<Artwork>,
     pub layer: String,
     pub ancestors: Vec<String>,
     pub origin: Vec2,
     pub fixed: bool,
     parent: Attribute,
     offset: Vec2,
+}
+
+pub(super) struct Artwork {
+    pixels: egui::ColorImage,
+    frame: [f32; 4],
+    texture: OnceLock<egui::TextureHandle>,
+}
+
+impl Artwork {
+    pub(super) fn prepare(style: &CellStyle, size: Vec2) -> Option<Self> {
+        let (rgba, frame) = clip_diagrams::diagram::drawio_cell_artwork(
+            style,
+            [f64::from(size.x), f64::from(size.y)],
+        )?;
+        Some(Self {
+            pixels: egui::ColorImage::from_rgba_premultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            ),
+            frame: frame.map(|value| value as f32),
+            texture: OnceLock::new(),
+        })
+    }
+
+    pub fn paint(&self, painter: &egui::Painter, cell: Rect) {
+        let texture = self.texture.get_or_init(|| {
+            painter.ctx().load_texture(
+                "draw.io cell artwork",
+                self.pixels.clone(),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        let [left, top, right, bottom] = self.frame;
+        let frame = Rect::from_min_max(
+            cell.min + cell.size() * vec2(left, top),
+            cell.min + cell.size() * vec2(right, bottom),
+        );
+        painter.image(
+            texture.id(),
+            frame,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +123,7 @@ fn single_run(s: &str, owner: Node, key: &str, visible: &str) -> Option<Attribut
     Some(Attribute::Value(at..at + needle.len() - 8))
 }
 
-fn xy(n: Node) -> Option<Vec2> {
+pub(super) fn xy(n: Node) -> Option<Vec2> {
     let coord = |k| {
         n.attribute(k)
             .unwrap_or("0")
@@ -142,7 +189,10 @@ impl<'a, 'i> Index<'a, 'i> {
         let fixed = geometry.attribute("relative") == Some("1")
             || style::mx(style, "movable") == Some("0")
             || style::mx(style, "locked") == Some("1");
+        let local_style = CellStyle::parse(style);
         let place = Placement {
+            artwork: None,
+            style: local_style,
             origin: rect.min - geo.rect.min,
             offset: offset(geometry)?,
             ancestors: parents.iter().map(|v| v.id.to_owned()).collect(),
@@ -160,7 +210,13 @@ impl<'a, 'i> Index<'a, 'i> {
             label_box: None,
             anchors: None,
             remove: vec![n.range()],
-            frame: frame::Frame::drawio(kind, style),
+            frame: if kind == Kind::Lifeline {
+                Some(frame::Frame::Top(
+                    place.style.lifeline_height(f64::from(rect.height())) as f32,
+                ))
+            } else {
+                frame::Frame::drawio(kind, style)
+            },
             placement: Some(place),
             owner: None,
         })

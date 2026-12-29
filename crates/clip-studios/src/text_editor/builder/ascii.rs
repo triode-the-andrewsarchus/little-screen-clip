@@ -16,8 +16,10 @@ use selection::{Area, Plan};
 
 type Cell = (usize, usize);
 type Stamp = BTreeMap<Cell, char>;
-const COLS: usize = 256;
-const ROWS: usize = 128;
+const COLS: usize = little_clip_core::diagram::GRID_AXIS_LIMIT;
+const ROWS: usize = little_clip_core::diagram::GRID_AXIS_LIMIT;
+const GRID_LIMIT: &str =
+    "Draw within 256 columns and 32,768 cells. Ditaa allows 128 rows and other grids allow 256.";
 
 #[derive(Default, PartialEq, Clone, Copy, Debug)]
 enum Tool {
@@ -89,10 +91,8 @@ impl Grid {
         let data = &s[body.clone()];
         let rows: Vec<Vec<char>> = data.lines().map(|l| l.chars().collect()).collect();
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if width > COLS || rows.len() > ROWS {
-            return Err(format!(
-                "The canvas supports {COLS} columns and {ROWS} rows."
-            ));
+        if !little_clip_core::diagram::fits_character_grid(format, width, rows.len()) {
+            return Err(GRID_LIMIT.into());
         }
         if data.contains('\t') {
             return Err("Expand tabs to spaces before drawing.".into());

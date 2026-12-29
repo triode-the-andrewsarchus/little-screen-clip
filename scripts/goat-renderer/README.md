@@ -5,7 +5,7 @@ Its only optional argument is the fixed `--utf8` mode. Source arrives on stdin;
 SVG leaves stdout only after complete rendering. There are no filename, external
 CSS, URL, import, script or arbitrary command arguments. Expressions are text.
 
-The adapter caps input at 256 KiB, 256 columns and 128 rows, rejects tabs/NUL and
+The adapter caps input at 256 KiB, 256 columns, 256 rows and 32,768 cells, rejects tabs/NUL and
 invalid UTF-8, and buffers at most 2 MiB of SVG. Go uses two runtime processors
 and a 128 MiB soft GC memory target. Rust's existing CommandRequest owns the child,
 parent-death handling, process group, timeout, output transport and hard process

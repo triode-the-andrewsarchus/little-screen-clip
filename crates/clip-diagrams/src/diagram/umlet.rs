@@ -32,12 +32,24 @@ mod tests {
     }
 
     #[test]
+    fn historic_envelope_and_builtin_class_alias_render() {
+        let source = "<umlet_diagram><element><type>com.umlet.element.custom.State</type>\
+            <coordinates><x>0</x><y>0</y><w>100</w><h>50</h></coordinates>\
+            <panel_attributes>Waiting</panel_attributes></element></umlet_diagram>";
+        let (svg, warnings) = svg(source).unwrap();
+        crate::diagram::companion::assert_outlined(&svg, &warnings);
+        let error = super::svg(&source.replace(".State", ".UntrustedCustomClass")).unwrap_err();
+        assert!(error.contains("Unsupported legacy UMLet type"));
+    }
+
+    #[test]
     fn executable_custom_elements_and_external_xml_fail() {
         for source in [
             "<!DOCTYPE diagram [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><diagram>&x;</diagram>",
             "<diagram><element><id>UMLClass</id><custom_code>System.exit(0);</custom_code></element></diagram>",
             "<diagram><element><id>UMLClass</id><coordinates><x>0</x><y>0</y><w>100</w><h>100</h></coordinates><panel_attributes>_umletcode=\njava.lang.System.exit(0);</panel_attributes></element></diagram>",
             "<diagram><element><id>CustomElement</id></element></diagram>",
+            "<umlet_diagram><element><type>com.umlet.element.custom.State</type><custom_code>System.exit(0);</custom_code></element></umlet_diagram>",
         ] {
             assert!(svg(source).is_err(), "{source}");
         }

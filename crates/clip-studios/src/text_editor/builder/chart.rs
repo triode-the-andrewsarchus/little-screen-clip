@@ -1,4 +1,4 @@
-//! Field-driven chart design. Each layer resolves its own inline records,
+//! Field-driven chart design. Each layer resolves records, declared fields,
 //! transforms, marks and encodings against one immutable JSON index.
 use super::*;
 use clip_ui::buttons::choice;
@@ -69,6 +69,8 @@ enum Kind {
     Text,
     Number,
     Bool,
+    Temporal,
+    Ordinal,
     Computed,
 }
 
@@ -82,6 +84,7 @@ struct Layer {
     title: String,
     fields: Vec<Field>,
     numeric: Vec<usize>,
+    linked: bool,
     tag: Arc<()>,
     plot: Option<plot::Plot>,
 }
@@ -119,12 +122,19 @@ struct Sheet<'a> {
 }
 
 fn values<'a>(root: &'a Node, view: &'a Node, lite: bool) -> Option<&'a Node> {
+    let data = source_data(root, view, lite)?;
+    data.get("values").or_else(|| {
+        lite.then_some(root)?
+            .get("datasets")?
+            .get(data.text("name")?)
+    })
+}
+
+fn source_data<'a>(root: &'a Node, view: &'a Node, lite: bool) -> Option<&'a Node> {
     if lite {
-        let data = view.get("data").or_else(|| root.get("data"))?;
-        data.get("values")
-            .or_else(|| root.get("datasets")?.get(data.text("name")?))
+        view.get("data").or_else(|| root.get("data"))
     } else {
-        dataset(root, view)?.get("values")
+        dataset(root, view)
     }
 }
 
@@ -137,9 +147,8 @@ fn dataset<'a>(root: &'a Node, view: &Node) -> Option<&'a Node> {
 
 impl Layer {
     fn index(root: &Node, view: &Node, index: Option<usize>, lite: bool) -> Self {
-        let rows = values(root, view, lite)
-            .and_then(Node::items)
-            .unwrap_or_default();
+        let inline = values(root, view, lite);
+        let rows = inline.and_then(Node::items).unwrap_or_default();
         let mut fields = vec![];
         if rows.len() <= MAX_ROWS && rows.iter().all(Node::object) {
             fields = record_fields(rows);
@@ -149,6 +158,13 @@ impl Layer {
             .enumerate()
             .filter_map(|(i, f)| (f.kind == Kind::Number).then_some(i))
             .collect();
+        // Only numeric cells from editable rows can be dragged on the plot.
+        // Linked fields live exclusively in the channel and layer controls.
+        let linked = inline.is_none()
+            && source_data(root, view, lite).is_some_and(|data| data.text("url").is_some());
+        if linked {
+            declared_fields(root, view, lite, &mut fields);
+        }
         if lite && index.is_some() {
             transformed(root, &mut fields);
         }
@@ -160,6 +176,7 @@ impl Layer {
             index,
             fields,
             numeric,
+            linked,
             title: String::new(),
             tag: Arc::new(()),
             plot: None,
@@ -213,6 +230,51 @@ fn record_fields(rows: &[Node]) -> Vec<Field> {
         .collect()
 }
 
+fn push_field(fields: &mut Vec<Field>, name: &str, kind: Kind) {
+    if fields.len() < 32 && !name.is_empty() && !fields.iter().any(|f| f.name == name) {
+        fields.push(Field {
+            name: name.into(),
+            kind,
+        });
+    }
+}
+
+// The JSON itself is the authority. Don't open the URL or infer the columns
+// of an arbitrary file from a matching sample name.
+fn declared_fields(root: &Node, view: &Node, lite: bool, fields: &mut Vec<Field>) {
+    if lite {
+        let local = view.get("encoding");
+        let inherited = root.get("encoding").filter(|_| !std::ptr::eq(root, view));
+        for (_, _, channel) in local.into_iter().chain(inherited).flat_map(Node::props) {
+            for item in channel.items().unwrap_or(std::slice::from_ref(channel)) {
+                if let Some(name) = item.text("field") {
+                    let kind = match item.text("type") {
+                        Some("quantitative") => Kind::Number,
+                        Some("temporal") => Kind::Temporal,
+                        Some("ordinal") => Kind::Ordinal,
+                        _ => Kind::Text,
+                    };
+                    push_field(fields, name, kind);
+                }
+            }
+        }
+    } else if let Some(parse) = dataset(root, view)
+        .and_then(|data| data.get("format"))
+        .and_then(|format| format.get("parse"))
+    {
+        for (field, _, target) in parse.props() {
+            let kind = match target.string().and_then(|s| s.split(':').next()) {
+                Some("number") => Kind::Number,
+                Some("boolean") => Kind::Bool,
+                Some("date" | "utc") => Kind::Temporal,
+                Some("string") => Kind::Text,
+                _ => continue,
+            };
+            push_field(fields, field, kind);
+        }
+    }
+}
+
 fn transformed(node: &Node, fields: &mut Vec<Field>) {
     for t in node.elements("transform") {
         let Some(alias) = t.get("as") else { continue };
@@ -222,12 +284,7 @@ fn transformed(node: &Node, fields: &mut Vec<Field>) {
             .iter()
             .filter_map(Node::string)
         {
-            if fields.len() < 32 && !fields.iter().any(|f| f.name == name) {
-                fields.push(Field {
-                    name: name.into(),
-                    kind: Kind::Computed,
-                });
-            }
+            push_field(fields, name, Kind::Computed);
         }
     }
 }

@@ -105,6 +105,16 @@ impl Tools {
             self.note = Some(warning.into());
             return None;
         }
+        let (width, height) = plan
+            .stamp
+            .keys()
+            .fold((grid.width, grid.rows.len()), |(width, height), &(x, y)| {
+                (width.max(x + 1), height.max(y + 1))
+            });
+        if !little_clip_core::diagram::fits_character_grid(grid.format, width, height) {
+            self.note = Some(GRID_LIMIT.into());
+            return None;
+        }
         if self.rename.is_some() {
             self.switch(Tool::Select);
         }

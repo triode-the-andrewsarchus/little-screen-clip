@@ -1,6 +1,5 @@
 //! Native pin and section hit boxes share the renderer's transform.
 use super::*;
-use crate::diagram_preview::NativeFrame;
 use crate::text_editor::builder::drawing::drag_arrow;
 use egui::{Color32, CursorIcon, Painter, PointerButton::Primary, Pos2, emath::RectTransform};
 use little_clip_render::diagram::DrawingLayout;
@@ -20,11 +19,11 @@ impl Sheet {
     fn open(
         ui: &mut Ui,
         view: &mut View,
-        p: &AppPalette,
-        frame: Option<&NativeFrame>,
+        drawing: &drawing::plane::Page<'_>,
         page: &Page,
     ) -> Option<(Self, egui::Response)> {
-        let (response, paint, frame) = drawing::plane::sheet_area(ui, view, frame)?;
+        let (response, paint, frame) = drawing::plane::sheet_area(ui, view, drawing)?;
+        let p = drawing.palette;
         let r = response.rect;
         let geometry = frame.geometry.as_deref();
         let bounds = geometry.and_then(|g| g.groups.get(&format!("{}page", page.prefix)).copied());
@@ -44,7 +43,7 @@ impl Sheet {
             &paint,
             ui,
             r,
-            !frame.fresh,
+            !frame.fresh && !drawing.failed,
             "Updating interface…",
             "pin_draft",
             p,
@@ -127,7 +126,7 @@ impl Ports {
         }
         let open = ui
             .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                Sheet::open(ui, view, page.palette, page.frame, self.page())
+                Sheet::open(ui, view, &page, self.page())
             })
             .inner;
         let Some((sheet, r)) = open else {

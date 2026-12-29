@@ -124,6 +124,7 @@ impl TimingDiagram {
         );
         self.put_player(code, player);
         self.clocks.insert(code.to_string(), period);
+        self.ruler.add_time(TimeTick::new(Decimal::ZERO, TimingFormat::Decimal));
         self.ruler
             .add_time(TimeTick::new(period, TimingFormat::Decimal));
     }
@@ -175,11 +176,17 @@ impl TimingDiagram {
         tick2: Option<TimeTick>,
         label: Option<&str>,
     ) -> &mut TimeMessage {
+        // An arrow outside an @time section starts at the origin. Its
+        // endpoints must also contribute to the domain of the time axis.
+        let from = tick1.unwrap_or_else(|| TimeTick::new(Decimal::ZERO, TimingFormat::Decimal));
+        let to = tick2.unwrap_or_else(|| from.clone());
+        self.ruler.add_time(from.clone());
+        self.ruler.add_time(to.clone());
         self.messages.push(TimeMessage {
             player1,
-            tick1,
+            tick1: Some(from),
             player2,
-            tick2,
+            tick2: Some(to),
             label: Display::with_newlines(label),
             specific_color: None,
         });
@@ -390,11 +397,16 @@ impl TimingBlock {
     fn part1_max_width(&self, sb: &dyn StringBounder) -> f64 {
         self.players
             .iter()
-            .fold(0.0, |w, p| f64::max(w, p.panels.left_panel_width(sb)))
+            .map(|p| p.frame.width(sb).max(p.panels.left_panel_width(sb)))
+            .fold(0.0, f64::max)
     }
 
     fn width_total(&self, sb: &dyn StringBounder) -> f64 {
-        self.part1_max_width(sb) + self.ruler.width() + MARGIN_X1 + MARGIN_X2
+        let right = self.messages.iter().filter_map(|message| {
+            let x = self.ruler.pos_in_pixel(message.tick2.as_ref()?);
+            Some(x + message.label_block(&self.skin).calculate_dimension(sb).width + 12.0)
+        }).fold(self.ruler.width(), f64::max);
+        self.part1_max_width(sb) + right + MARGIN_X1 + MARGIN_X2
     }
 
     /// Translation to a player's panels; `None` gives the end of the last one.

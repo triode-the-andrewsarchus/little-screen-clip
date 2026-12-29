@@ -26,14 +26,16 @@ availability information when redistributing the executable.
 
 ## Lini
 
-Lini 1.1.0 is used as an unmodified MIT dependency. Its license is reproduced in
+Lini 1.2.0 is used as an unmodified MIT dependency. Its license is reproduced in
 `lini-MIT.txt`. Source: https://github.com/monfa-red/lini and
-https://crates.io/api/v1/crates/lini/1.1.0/download.
+https://crates.io/api/v1/crates/lini/1.2.0/download.
 
 Default features include Google Sans / Google Sans Code font subsets under the
 SIL Open Font License 1.1 and Phosphor duotone icon geometry under MIT. Their
-upstream notices are reproduced verbatim in `lini-google-sans-OFL.txt`,
-`lini-google-sans-code-OFL.txt` and `lini-phosphor-MIT.txt`. Fonts are not modified
+upstream notices appear in `lini-google-sans-OFL.txt`,
+`lini-google-sans-code-OFL.txt` and `lini-phosphor-MIT.txt` with normalized
+whitespace. The Google Sans notice also retains an additional copyright line.
+Fonts are not modified
 by this application. Static SVG conversion outlines labels using these bundled
 subsets, without needing system font installation.
 

@@ -27,13 +27,17 @@ fn render(flavor: &str, source: &str, targets: bool) -> Result<(String, Vec<Stri
     if source.len() > super::MAX_SOURCE || source.trim().is_empty() {
         return Err("BlockDiag source is empty or exceeds the preview budget".into());
     }
-    let (svg, warnings) = super::python::Program {
+    let (svg, warnings) = render_raw(flavor, source, targets)?;
+    super::compose_metric([svg], warnings, Some(16))
+}
+
+fn render_raw(flavor: &str, source: &str, targets: bool) -> Result<(String, Vec<String>), String> {
+    super::python::Program {
         name: "BlockDiag",
         modules: sources::SOURCES,
         adapter: BOOTSTRAP,
     }
-    .call(serde_json::json!({"flavor": flavor, "source": source, "targets": targets}))?;
-    super::compose_metric([svg], warnings, Some(16))
+    .call(serde_json::json!({"flavor": flavor, "source": source, "targets": targets}))
 }
 
 #[cfg(test)]
@@ -66,6 +70,70 @@ mod tests {
             include_str!("../../../../docs/examples/diagrams/server.rackdiag"),
         ),
     ];
+
+    #[test]
+    fn trailing_rack_comments_do_not_become_equipment_names() {
+        let image = |label: &str| {
+            let source = format!("rackdiag {{\n 8U;\n 2: {label}\n 3: Switch\n}}");
+            svg("rackdiag", &source).unwrap().0
+        };
+        assert_eq!(image("Server 1  // shared"), image("Server 1"));
+        assert_ne!(image(r#""Server 1 // shared""#), image("Server 1"));
+    }
+
+    #[test]
+    fn anonymous_activity_lanes_use_visible_lane_numbers() {
+        let image = |lane: &str| {
+            let source = format!("actdiag {{ lane {{ {lane} a; }} lane Worker {{ b; }} a -> b; }}");
+            let (svg, _) = svg("actdiag", &source).unwrap();
+            super::super::rasterize_svg(svg, true, super::super::ImagePolicy::Block)
+                .unwrap()
+                .png
+        };
+        assert!(image("") == image("label = \"Lane 1\";"));
+        assert!(image("") != image("label = \"Receiving\";"));
+    }
+
+    #[test]
+    fn explicit_activity_ports_change_routes_and_validate_sides() {
+        let source = "actdiag { lane User { A; } lane System { B; } A -> B; }";
+        let port = |attrs: &str| source.replace("A -> B;", &format!("A -> B [{attrs}];"));
+        let automatic = svg("actdiag", source).unwrap().0;
+        let explicit = svg("actdiag", &port("from = left, to = right")).unwrap().0;
+        assert_ne!(automatic, explicit);
+        assert!(
+            svg("actdiag", &port("to = diagonal"))
+                .unwrap_err()
+                .contains("edge side")
+        );
+    }
+
+    #[test]
+    fn packet_spans_and_rack_headers_keep_legible_labels() {
+        let packet = r#"packetdiag { colwidth = 32; 0-15: Header; 16-31: Metadata;
+            32-159: Payload [colheight = 2]; 160-191: Trailer; }"#;
+        let (xml, _) = render_raw("packetdiag", packet, false).unwrap();
+        assert_eq!(xml.matches(">Payload</text>").count(), 1);
+        assert!(xml.contains(">Trailer</text>"));
+        let (xml, _) = render_raw(
+            "rackdiag",
+            r#"rackdiag { rack "Production" { 8U; 1: Server; } }"#,
+            false,
+        )
+        .unwrap();
+        assert!(xml.contains(">Production</text>"));
+    }
+
+    #[test]
+    fn sequence_labels_keep_words_intact_and_use_the_fragment_color() {
+        let source = r#"seqdiag { edge_length = 90; alt {
+            color = red; A -> A [label = "Scan channel"];
+            A -> B [label = "WIFI_EVENT_SCAN_DONE"]; } }"#;
+        let (xml, _) = render_raw("seqdiag", source, false).unwrap();
+        assert!(xml.contains(">WIFI_EVENT_SCAN_DONE</text>"));
+        assert!(xml.contains("channel</text>"));
+        assert!(svg("seqdiag", source).unwrap().0.contains("#ff0000"));
+    }
 
     #[test]
     fn canonical_languages_render_their_own_layout_with_outlined_labels() {

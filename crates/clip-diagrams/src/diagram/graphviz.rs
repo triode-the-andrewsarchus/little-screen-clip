@@ -5,14 +5,10 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     // Set it directly in the disposable worker, without mutating environment
     // variables or trusting a diagram's own imagepath. It survives run resets.
     graphviz_pure_core::usershape::set_server_name(Some("native diagram preview"));
-    let mut warnings = preflight(source)?;
-    let result = graphviz_pure::render_dot_all(
-        source,
-        "dot",
-        "svg_inline",
-        &graphviz_pure::GlobalAttrs::default(),
-    )
-    .map_err(|error| error.to_string())?;
+    let mut warnings = Vec::new();
+    let (engine, defaults) = preflight(source, &mut warnings)?;
+    let result = graphviz_pure::render_dot_all(source, engine, "svg_inline", &defaults)
+        .map_err(|error| error.to_string())?;
     let (diagrams, diagnostics) = result.into_parts();
     if let Some(error) = diagnostics.iter().find(|item| {
         matches!(
@@ -25,22 +21,24 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     if diagrams.is_empty() || diagrams.len() > 16 {
         return Err("DOT previews require between one and sixteen graphs".into());
     }
-    warnings.extend(
-        diagnostics
-            .into_iter()
-            .map(|item| {
-                if item.message().contains("file loading is disabled because") {
-                    "Linked image and shape files are disabled in diagram previews".to_owned()
-                } else {
-                    item.message().trim().to_owned()
-                }
-            })
-            .collect::<Vec<_>>(),
-    );
+    for item in diagnostics {
+        let text = item.message().trim().trim_start_matches("Warning: ");
+        let message = if text.contains("file loading is disabled because") {
+            "Linked image and shape files are disabled in diagram previews"
+        } else if text.starts_with("no value for width of non-ASCII character ") {
+            // The native layout reports the first UTF-8 byte. The actual
+            // glyph is drawn later with the bundled font.
+            "Graphviz estimated the width of some characters. Check the spacing of labels."
+        } else {
+            text
+        };
+        warnings.push(message.to_owned());
+    }
     let diagrams = diagrams.into_iter().map(|svg| {
         // The inline writer expects an SVG host and omits its namespaces.
-        svg.replacen("<svg ", "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" ", 1)
-    });
+        let namespaced = svg.replacen("<svg ", "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" ", 1);
+        fit_graph(namespaced)
+    }).collect::<Result<Vec<_>, String>>()?;
     let (svg, limitations) = super::compose_svg(
         diagrams,
         super::fonts::metric_fonts(),
@@ -52,7 +50,39 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     Ok((svg, warnings))
 }
 
-fn preflight(source: &str) -> Result<Vec<String>, String> {
+// DOT emits dimensions in points, which usvg converts at 96 dpi. For
+// very wide graphs, put the complete drawing in a smaller outer SVG before
+// normalization. No individual bitmap or retained viewport gets larger.
+fn fit_graph(svg: String) -> Result<String, String> {
+    let document = super::engine_document(&svg)?;
+    let root = document.root_element();
+    let points = |name| {
+        root.attribute(name)?
+            .strip_suffix("pt")?
+            .parse::<f32>()
+            .ok()
+    };
+    let (Some(w), Some(h)) = (points("width"), points("height")) else {
+        return Ok(svg);
+    };
+    if w.max(h) <= 12_000.0 {
+        return Ok(svg);
+    }
+    if !w.is_finite() || !h.is_finite() || w.min(h) <= 0.0 || w.max(h) > 49_152.0 {
+        return Err("DOT page exceeds the graph layout budget".into());
+    }
+    let scale = 12_000.0 / w.max(h);
+    Ok(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}pt" height="{}pt"><g transform="scale({scale})">{svg}</g></svg>"#,
+        w * scale,
+        h * scale
+    ))
+}
+
+fn preflight(
+    source: &str,
+    warnings: &mut Vec<String>,
+) -> Result<(&'static str, graphviz_pure::GlobalAttrs), String> {
     // Use the same native parser and character codec as the facade. Inspect
     // count/resources before paying for layout, then drop this temporary model.
     // The facade's second parse supplies its complete normal diagnostics.
@@ -67,18 +97,86 @@ fn preflight(source: &str) -> Result<Vec<String>, String> {
     if graphs.is_empty() || graphs.len() > 16 {
         return Err("DOT previews require between one and sixteen graphs".into());
     }
-    Ok(
-        if graphs.iter().any(|graph| {
-            graph
-                .graph_attrs
-                .get("stylesheet")
-                .is_some_and(|value| !value.is_empty())
-        }) {
-            vec!["External diagram stylesheets are not loaded".into()]
-        } else {
-            Vec::new()
-        },
-    )
+    if graphs.iter().any(|graph| {
+        graph
+            .graph_attrs
+            .get("stylesheet")
+            .is_some_and(|value| !value.is_empty())
+    }) {
+        warnings.push("External diagram stylesheets are not loaded".into());
+    }
+    // A layout exported as DOT carries a page box and positions in points.
+    // Preserve them with neato -n2, including any supplied edge splines.
+    // Partial positions, engine-specific inputs and mixed documents still
+    // use normal layout, where user-authored pos values may be in inches.
+    let positioned = graphs.iter().all(|graph| {
+        !graph.graph_attrs.contains_key("layout")
+            && graph.graph_attrs.get("bb").is_some_and(|bb| !bb.is_empty())
+            && !graph.nodes.is_empty()
+            && graph
+                .nodes
+                .iter()
+                .all(|node| node.attrs.get("pos").is_some_and(|pos| valid_position(pos)))
+    });
+    Ok((
+        if positioned { "nop2" } else { "dot" },
+        layout_defaults(&graphs),
+    ))
+}
+
+// Frontend overrides apply to every graph and take precedence over DOT
+// declarations. Never replace an explicit setting in a mixed document.
+fn layout_defaults(graphs: &[graphviz_pure_core::Graph]) -> graphviz_pure::GlobalAttrs {
+    let mut defaults = graphviz_pure::GlobalAttrs::default();
+    if graphs
+        .iter()
+        .all(|graph| !graph.graph_attrs.contains_key("outputorder"))
+    {
+        defaults
+            .graph
+            .insert("outputorder".into(), "edgesfirst".into());
+    }
+    // A crowded initial embedding makes Prism rebuild the triangulation
+    // many times. Start large force-directed layouts farther apart, then
+    // let the ordinary overlap removal and shrinking passes finish.
+    if let [graph] = graphs
+        && graph.nodes.len() >= 512
+        && graph.graph_attrs.get("layout").is_some_and(|s| s == "sfdp")
+        && graph
+            .graph_attrs
+            .get("overlap")
+            .is_some_and(|s| matches!(s.as_str(), "prism" | "false"))
+        && !graph.graph_attrs.contains_key("overlap_scaling")
+        && !graph.graph_attrs.contains_key("overlap_shrink")
+    {
+        defaults
+            .graph
+            .insert("overlap_scaling".into(), "-16".into());
+    }
+    defaults
+}
+
+fn valid_position(value: &str) -> bool {
+    let Some((x, y)) = value.trim_end_matches('!').split_once(',') else {
+        return false;
+    };
+    [x, y]
+        .into_iter()
+        .all(|v| v.trim().parse::<f64>().is_ok_and(f64::is_finite))
+}
+
+pub(super) fn rgb([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+pub(super) fn foreground([r, g, b]: [u8; 3]) -> &'static str {
+    if little_clip_core::palette::contrast_ratio((r, g, b), (0, 0, 0))
+        >= little_clip_core::palette::contrast_ratio((r, g, b), (255, 255, 255))
+    {
+        "#000000"
+    } else {
+        "#ffffff"
+    }
 }
 
 /// Escapes authored text for generated DOT HTML labels; identities stay ordinal.
@@ -91,6 +189,88 @@ pub(super) fn label(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_prism_layout_gets_a_head_start_only_when_spacing_is_unspecified() {
+        let nodes = (0..512).map(|n| format!("n{n};")).collect::<String>();
+        let source = format!("graph {{ layout=sfdp; overlap=prism; {nodes} }}");
+        let spacing = |s: &str| {
+            let (_, defaults) = preflight(s, &mut Vec::new()).unwrap();
+            defaults.graph.get("overlap_scaling").cloned()
+        };
+        assert_eq!(spacing(&source).as_deref(), Some("-16"));
+        for option in [
+            "overlap_scaling=2",
+            "overlap_shrink=false",
+            "overlap=prism0",
+            "layout=neato",
+        ] {
+            let custom = source.replace("n0;", &format!("{option}; n0;"));
+            assert_eq!(spacing(&custom), None);
+        }
+        assert_eq!(spacing(&format!("{source}\ngraph {{ x }}")), None);
+        assert_eq!(spacing(&source.replace(&nodes, "x -- y")), None);
+    }
+
+    #[test]
+    fn exported_dot_keeps_point_coordinates_and_explicit_paint_order_wins() {
+        let graph =
+            r#"digraph { graph [bb="0,0,800,100"]; a [pos="40,50"]; b [pos="760,50"]; a -> b }"#;
+        let (drawing, _) = svg(graph).unwrap();
+        let page = super::super::retained::prepare_preview(&drawing).unwrap();
+        assert!(page.tree.size().width() > 8. * page.tree.size().height());
+        assert!(drawing.find("-edge1").unwrap() < drawing.find("-node1").unwrap());
+        let explicit = graph.replace("graph [", "graph [outputorder=nodesfirst, ");
+        let (drawing, _) = svg(&explicit).unwrap();
+        assert!(drawing.find("-node1").unwrap() < drawing.find("-edge1").unwrap());
+        for modified in [
+            graph.replace("760,50", ""),
+            graph.replace("760,50", "NaN,50"),
+            graph.replace("graph [", "graph [layout=dot, "),
+        ] {
+            assert_eq!(preflight(&modified, &mut Vec::new()).unwrap().0, "dot");
+        }
+    }
+
+    #[test]
+    fn wide_point_viewports_scale_the_entire_graph_with_both_ends_visible() {
+        use super::super::{
+            ImagePolicy, ViewportPolicy, compose_svg, default_fonts, rasterize_svg,
+        };
+        let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24000pt" height="1200pt" viewBox="0 0 24000 1200"><rect width="600" height="1200" fill="red"/><rect x="23400" width="600" height="1200" fill="blue"/></svg>"#;
+        let graph = fit_graph(source.into()).unwrap();
+        let (svg, _) = compose_svg(
+            [graph],
+            default_fonts(),
+            "Tinos",
+            ImagePolicy::Block,
+            ViewportPolicy::FitContent,
+        )
+        .unwrap();
+        let rendered = rasterize_svg(svg, true, ImagePolicy::Block).unwrap();
+        let bitmap = image::load_from_memory(&rendered.png).unwrap().to_rgb8();
+        let mid = bitmap.height() / 2;
+        assert_eq!(bitmap.get_pixel(8, mid).0, [255, 0, 0]);
+        assert_eq!(bitmap.get_pixel(bitmap.width() / 2, mid).0, [255; 3]);
+        assert_eq!(bitmap.get_pixel(bitmap.width() - 8, mid).0, [0, 0, 255]);
+        assert!(fit_graph(source.replace("24000pt", "49153pt")).is_err());
+    }
+
+    #[test]
+    fn unicode_width_advice_describes_spacing_without_reporting_utf8_bytes() {
+        let (_, warnings) = svg(r#"digraph { a [label="0.25 mm² (≈ 23 AWG)"]; }"#).unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|text| text.contains("spacing of labels")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .all(|text| !text.contains("non-ASCII character"))
+        );
+    }
 
     #[test]
     fn native_graphviz_renders_all_layout_engines_with_outlined_labels() {

@@ -113,6 +113,7 @@ fn compact_paper_cannot_cover_the_toolbar_or_the_gesture_hint() {
                     source: STREAM,
                     palette: &AppPalette::default(),
                     frame: None,
+                    failed: false,
                 };
                 editor.show(ui, &mut view, sheet);
             });

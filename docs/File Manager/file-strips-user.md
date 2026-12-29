@@ -142,7 +142,7 @@ An analysis session can show just the recording and equation counts. Open it in 
 Compare the first two examples. Pikchr and Mermaid describe the same three steps in different languages. Follow the arrows from **Source** through **Native renderer** to **Preview**, then hover over each drawing to check the detected format.
 
 - **File header** The name and line count describe the source file. A single line can draw many objects. Files looks inside shared formats such as XML, JSON and YAML to choose a renderer.
-- **Drawing area** Short diagrams fit in the row. Tall drawings can start at the top and continue below the visible area. Hover for a larger view and any rendering warnings. Timing diagrams read left to right, with a separate lane for each signal.
+- **Drawing area** The first thumbnail shows the whole diagram. When space permits, enlarged sections follow it from left to right, starting at the top of the drawing. Wide timing diagrams stay in one piece. Hover anywhere on the row for a larger view and the first rendering note. Open the file to zoom in or read the remaining notes.
 - **Source fallback** Unrecognized text can appear as a [minimap](strip:text). An alert over the minimap means Files identified a diagram but has no drawing to show yet. Hover to read the format and any available diagnostic.
 
 [Browse the diagram examples](../examples/diagrams/README-user.md) to inspect the source files.

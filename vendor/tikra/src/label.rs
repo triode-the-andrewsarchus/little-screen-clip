@@ -228,6 +228,34 @@ fn typewriter(t: &str) -> String {
     }
 }
 
+/// The plain TeX switch takes effect before inline colors and pictures
+/// are boxed. Match a control word, so `\ttfoo` and a line break followed
+/// by the letters tt do not select the typewriter face.
+pub(crate) fn typewriter_selected(text: &str, font: &str) -> bool {
+    [font, text].iter().any(|part| {
+        part.contains("\\ttfamily")
+            || part.trim_start().strip_prefix("\\tt").is_some_and(|tail| {
+                !tail.starts_with(|c: char| c.is_ascii_alphabetic())
+            })
+    })
+}
+
+/// mathra applies inline colors in math mode. Preserve the family and
+/// spacing of the text runs on either side of any inline formula.
+pub(crate) fn colored_text(text: &str, fixed: bool) -> String {
+    let mut out = String::new();
+    for (k, run) in text.split('$').enumerate().filter(|(_, part)| !part.is_empty()) {
+        if k % 2 == 1 {
+            out.push_str(run);
+        } else if fixed && !run.contains('\\') {
+            out.push_str(typewriter(run).trim_matches('$'));
+        } else {
+            out.push_str(&format!("\\text{{{run}}}"));
+        }
+    }
+    out
+}
+
 /// Text in another family (`\texttt{…}`, `\textit{…}`, `\emph{…}`, `\textsf{…}`, or all of it
 /// under `\ttfamily`, `\itshape`, `\sffamily`) as the math font's letters of that family, the
 /// closest it has to TeX's typewriter, italic and sans serif fonts; its spaces kept. In `bold`
@@ -925,7 +953,7 @@ pub fn x_height(sans: bool) -> f64 {
 /// The family most of the text is set in: typewriter (`t`) when all of it is `\texttt`, math (`m`)
 /// when all of it is between dollars, else bold (`b`) or roman (`r`).
 fn family(text: &str, font: &str, bold: bool) -> char {
-    if font.contains("\\ttfamily") || text.contains("\\ttfamily") {
+    if typewriter_selected(text, font) {
         return 't';
     }
     if font.contains("\\sffamily") || text.contains("\\sffamily") {
@@ -1358,13 +1386,24 @@ fn long_arrows(text: &str) -> String {
 
 /// Typesets a node's text. `text_width` (cm) turns on automatic wrapping.
 pub fn compose_label(text: &str, font: &str, text_width: Option<f64>, align: char, color: Color, warnings: &mut Vec<String>) -> Label {
+    compose_label_with_pictures(text, font, text_width, align, color, warnings, &[])
+}
+
+pub(crate) fn compose_label_with_pictures(
+    text: &str, font: &str, text_width: Option<f64>, align: char, color: Color,
+    warnings: &mut Vec<String>, inline: &[(f64, f64, f64)],
+) -> Label {
     // the lines of a paragraph sit as the alignment says, a justified one to the left
     let drawn = if align == 'j' { 'l' } else { align.to_ascii_lowercase() };
     let size = font_size(&format!("{font} {text}"));
     let bold = font.contains("\\bfseries") || font.contains("\\bf ") || font.trim_end().ends_with("\\bf") || text.contains("\\bfseries") || text.contains("\\bf ");
     let scale = EM_CM * size / 1000.0;
     let sc = font.contains("\\scshape");
-    let all = [("\\ttfamily", "mathtt"), ("\\itshape", "mathit"), ("\\sffamily", "mathsf")].into_iter().find(|(c, _)| font.contains(c) || text.contains(c)).map(|(_, f)| f);
+    let all = if typewriter_selected(text, font) {
+        Some("mathtt")
+    } else {
+        [("\\itshape", "mathit"), ("\\sffamily", "mathsf")].into_iter().find(|(c, _)| font.contains(c) || text.contains(c)).map(|(_, f)| f)
+    };
     // Times is one design scaled to every size, as STIX Two is: Computer Modern's widths of its
     // other design sizes do not apply
     let face = if [font, text].iter().any(|t| t.contains("\\fontfamily{ptm}")) { TIMES } else { FONT };
@@ -1416,44 +1455,49 @@ pub fn compose_label(text: &str, font: &str, text_width: Option<f64>, align: cha
     // (from the text before its size commands go)
     let raw = manual_lines(text_raw, size, text_width.is_some());
     let sizes: Vec<f64> = if raw.len() == manual.len() { raw.iter().map(|(l, _)| font_size(&format!("{font} {l}"))).collect() } else { vec![size; manual.len()] };
-    let per_line = text_width.is_none() && sizes.windows(2).any(|w| w[0] != w[1]);
+    let per_line = sizes.windows(2).any(|w| w[0] != w[1]);
     let fam = family(text_raw, font, bold);
     let (size, scale, line_height) = if per_line { (sizes[0], EM_CM * sizes[0] / 1000.0, 1.2 * EM_CM * font_size(font)) } else { (size, scale, 1.2 * EM_CM * size) };
     if per_line {
         stretch *= design_width(10.0 * size, fam) / design_width(10.0 * font_size(&format!("{font} {text_raw}")), fam);
     }
     for (k, (line, after)) in manual.into_iter().enumerate() {
-        let line = if line.contains("\\hbox") { hboxes(&line, size, stretch) } else { line };
-        let line = if pictures.is_empty() { line } else { picture_boxes(&line, &pictures, size, stretch) };
+        let line_size = sizes[k];
+        let width_ratio = design_width(10.0 * line_size, fam) / design_width(10.0 * size, fam);
+        let line_stretch = stretch * width_ratio;
+        let line = if line.contains("\\hbox") { hboxes(&line, line_size, line_stretch) } else { line };
+        let line = if pictures.is_empty() { line } else { picture_boxes(&line, &pictures, line_size, line_stretch) };
+        let line = inline_picture_boxes(line, inline, line_size, line_stretch);
         let line = if line.contains("\\vrule") {
             // the rules run to the height and depth of the rest of the line
-            let bare = typeset(&families(&rules(&line, size, None), all, bold, face), bold, sc, face, &mut Vec::new());
-            let pt = 10.0 * size / 1000.0;
-            rules(&line, size, Some((bare.height as f64 * pt, bare.depth as f64 * pt)))
+            let bare = typeset(&families(&rules(&line, line_size, None), all, bold, face), bold, sc, face, &mut Vec::new());
+            let pt = 10.0 * line_size / 1000.0;
+            rules(&line, line_size, Some((bare.height as f64 * pt, bare.depth as f64 * pt)))
         } else {
             line
         };
+        let in_label_metrics = |shape| widen(scaled(shape, (line_size / size) as f32), width_ratio as f32);
         match text_width {
             None => {
                 // (a line in another size is in that size's design width too)
-                let b = scaled(typeset(&families(&line, all, bold, face), bold, sc, face, warnings), (sizes[k] / size) as f32);
-                boxes.push(widen(b, (design_width(10.0 * sizes[k], fam) / design_width(10.0 * size, fam)) as f32));
+                let b = typeset(&families(&line, all, bold, face), bold, sc, face, warnings);
+                boxes.push(in_label_metrics(b));
             }
             Some(max) => {
-                let units = |pt: f64| (pt / (10.0 * size) * 1000.0 / stretch) as f32;
+                let units = |pt: f64| (pt / (10.0 * line_size) * 1000.0 / line_stretch) as f32;
                 let lines = list_lines(
                     &line,
-                    (max / scale / stretch) as f32,
+                    (max / (EM_CM * line_size / 1000.0) / line_stretch) as f32,
                     align,
                     k == 0 && lead_glue,
-                    size,
+                    line_size,
                     &units,
                     // (the family word by word: a line in it is one formula, which would not break)
                     &mut |w: &str, warnings: &mut Vec<String>| typeset(&families(w, all, bold, face), bold, sc, face, warnings),
                     warnings,
                 );
                 for (b, skip) in lines {
-                    boxes.push(b);
+                    boxes.push(in_label_metrics(b));
                     skips.resize(boxes.len(), 0.0);
                     *skips.last_mut().unwrap() = skip * 2.54 / 72.27;
                 }
@@ -1502,6 +1546,22 @@ fn picture_boxes(line: &str, pictures: &[picture::Picture], size: f64, stretch: 
         out = out.replace(&format!("\\tikrapicture{{{k}}}"), &b);
     }
     out
+}
+
+/// Reserve the measured area of an inline TikZ drawing in the text flow.
+fn inline_picture_boxes(mut line: String, pictures: &[(f64, f64, f64)], size: f64, stretch: f64) -> String {
+    let em = EM_CM * size;
+    for (index, &(width, height, depth)) in pictures.iter().enumerate() {
+        let marker = format!("\\tikrainline{{{index}}}");
+        if line.contains(&marker) {
+            let rule = format!(
+                "$\\textcolor{{tikrainline{index}}}{{\\rule[{:.6}em]{{{:.6}em}}{{{:.6}em}}}}$",
+                -depth / em, width / (em * stretch), height / em,
+            );
+            line = line.replace(&marker, &rule);
+        }
+    }
+    line
 }
 
 /// The pictures in place of their boxes: what they draw, from their lower left corners, `unit`
@@ -1608,6 +1668,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn typewriter_declaration_keeps_the_same_width_through_color_changes() {
+        assert!(!typewriter_selected(r"\\tt", ""));
+        assert!(!typewriter_selected(r"\ttfoo", ""));
+        let mut warnings = Vec::new();
+        let mut width = |text| compose_label(text, "", None, 'c', Color::BLACK, &mut warnings).width();
+        let reference = width(r"\ttfamily iiiiii");
+        assert!((width(r"\tt WWWWWW") - reference).abs() < 0.001);
+        let color = format!(r"\tt $\textcolor[HTML]{{FF0000}}{{{}}}$", colored_text("WWWiii", true));
+        assert!((width(&color) - reference).abs() < 0.001);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
 
     #[test]
     fn rules_and_the_last_size() {

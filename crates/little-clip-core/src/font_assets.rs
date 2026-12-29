@@ -37,6 +37,9 @@ pub fn svg_fonts() -> &'static Arc<resvg::usvg::fontdb::Database> {
                 database.push_face_info(face);
             }
         }
+        for bytes in clip_font_assets::SYMBOL_FONT_BYTES {
+            database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(bytes)));
+        }
         database.set_serif_family("Tinos");
         database.set_sans_serif_family("Arimo");
         database.set_monospace_family("Cousine");

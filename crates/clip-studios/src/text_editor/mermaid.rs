@@ -469,8 +469,6 @@ impl MermaidEditor {
             && !self.model_stale
             && !self.busy();
         let fresh = current && frame.as_ref().is_some_and(|frame| frame.fresh);
-        let has_notices =
-            self.error.is_some() || self.paint_notice.is_some() || preview.has_status();
         let layout = crate::shell::StudioPanelLayout::default()
             .with_right()
             .allocate_resizable(ui, palette, "mermaid");
@@ -491,17 +489,13 @@ impl MermaidEditor {
         if self.preview_bypass != previewed {
             ui.ctx().request_repaint();
         }
-        if has_notices {
-            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
-                if let Some(error) = &self.error {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                if let Some(notice) = &self.paint_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui);
-            });
-        }
+        preview.editor_notices(
+            ui,
+            layout.center,
+            self.error.as_deref(),
+            self.paint_notice.as_deref(),
+            true,
+        );
     }
 
     fn canvas(

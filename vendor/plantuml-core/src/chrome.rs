@@ -324,7 +324,8 @@ fn add_legend(
         .style_builder()
         .merged_style(&query)
         .expect("legend style");
-    let block = style.create_text_block_bordered(&legend.display, skin, &style.wrap_width());
+    let block = crate::klimt::creole::table::legend(&legend.display, &style, skin)
+        .unwrap_or_else(|| style.create_text_block_bordered(&legend.display, skin, &style.wrap_width()));
     DecorateEntityImage::add(
         group_of("legend", legend.location),
         original,

@@ -52,15 +52,19 @@ func render(source string, boxMode bool) ([]byte, error) {
 		return nil, errors.New("GoAT source is empty")
 	}
 	lines := strings.Split(strings.TrimSuffix(source, "\n"), "\n")
-	if len(lines) > 128 {
-		return nil, errors.New("GoAT preview exceeds 128 rows")
+	if len(lines) > 256 {
+		return nil, errors.New("GoAT preview exceeds 256 rows")
 	}
 	for row, line := range lines {
 		if strings.ContainsRune(line, '\t') {
 			return nil, fmt.Errorf("GoAT row %d contains a tab; use spaces to preserve grid alignment", row+1)
 		}
-		if utf8.RuneCountInString(strings.TrimSuffix(line, "\r")) > 256 {
+		width := utf8.RuneCountInString(strings.TrimSuffix(line, "\r"))
+		if width > 256 {
 			return nil, errors.New("GoAT preview exceeds 256 columns")
+		}
+		if width*len(lines) > 32768 {
+			return nil, errors.New("GoAT preview exceeds 32,768 cells")
 		}
 	}
 	reserved := ascii.ReservedSet

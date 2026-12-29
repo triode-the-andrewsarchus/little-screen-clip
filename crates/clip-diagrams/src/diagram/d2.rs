@@ -2,29 +2,51 @@
 use super::{HEIGHT, Rendered, WIDTH};
 use d2_rs_scenebuild as scene;
 use image::ImageEncoder;
-use std::sync::Arc;
-
-#[derive(Debug)]
-struct PreviewImages;
-impl scene::ImageResolver for PreviewImages {
-    fn resolve(
-        &self,
-        _source: &str,
-    ) -> Result<Option<scene::ImageResource>, scene::ImageResolveError> {
-        // Never instantiate the CLI's filesystem/HTTP image resolver. Preserve
-        // diagram geometry using the engine's explicit unavailable placeholder.
-        Err(scene::ImageResolveError {
-            unavailable: true,
-            message: "Image loading is disabled in diagram previews".into(),
-        })
-    }
-}
+mod badges;
+mod boards;
+mod compatibility;
+mod geometry;
+mod icons;
+mod selectors;
+mod strokes;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub(super) fn render(source: &str) -> Result<Rendered, String> {
-    let (graph, layout, labels, styles, config) = d2_rs_wasm::source_layout_native(
-        source,
-        r#"{"max_concurrency":1,"seeds":[1],"sql_row_ports":true}"#,
-    )?;
+    let (drawing, layout_notice, hints) = compatibility::drawing(source)?;
+    let mut result = boards::render(&drawing, &hints)?;
+    result.warnings.extend(layout_notice);
+    result.warnings = super::bounded_warnings(result.warnings);
+    result.validate(little_clip_core::diagram::Format::D2)?;
+    Ok(result)
+}
+
+fn render_board(
+    drawing: &str,
+    target: Option<&str>,
+    index: usize,
+    hints: &compatibility::Hints,
+    frame_size: (u32, u32),
+) -> Result<Rendered, String> {
+    let grid_tracks: &[Option<u16>] = if target.is_none() {
+        &hints.grid_tracks
+    } else {
+        &[]
+    };
+    let layout_options = serde_json::json!({
+        "max_concurrency": 1,
+        "seeds": [1],
+        "sql_row_ports": true,
+        "nested_direction": true,
+        "preview_grid_tracks": grid_tracks,
+        "preview_fractional_strokes": true,
+        "target": target,
+    });
+    let (graph, mut layout, labels, styles, config) =
+        d2_rs_wasm::source_layout_native(drawing, &layout_options.to_string())?;
+    let notices = geometry::arrange(&graph, &mut layout, hints);
     let config = config.unwrap_or_default();
     if config.isometric == Some(true) {
         return Err("Turn off isometric layout to preview this D2 diagram.".into());
@@ -37,25 +59,38 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
         theme_id: config.theme_id,
         theme_overrides: config.theme_overrides,
         center: config.center.unwrap_or(false),
+        salt: (index > 0).then(|| format!("d2-board-{index}")),
         ..Default::default()
     };
-    let svg = String::from_utf8(d2_rs_render::render_d2svg(
+    let widths = strokes::widths(&graph);
+    let mut svg = String::from_utf8(d2_rs_render::render_d2svg(
         &graph, &layout, &labels, &styles, &options, sketch,
     )?)
     .map_err(|error| error.to_string())?;
+    strokes::paint_svg(&mut svg, &widths)?;
+    let target =
+        d2_rs_render::target_diagram_json(&graph, &layout, &labels, &styles, &options, sketch)?;
+    let target: d2_rs_target::Diagram =
+        serde_json::from_slice(&target).map_err(|error| error.to_string())?;
+    if hints.tinted_numbers {
+        badges::paint_svg(&mut svg, &target)?;
+    }
     // Reuse SVG structural/dimension budgets and its disabled image resolvers.
     // PNG is painted from D2's native scene: its Markdown/TeX labels cannot be
     // faithfully rasterized by treating SVG foreignObject as ordinary SVG text.
-    let (_, mut warnings) = super::parse_svg(
+    let (_, images) = super::parse_svg(
         &svg,
         super::default_fonts(),
         "Noto Sans CJK JP",
         super::ImagePolicy::Block,
     )?;
-    warnings.extend(preview_warnings(&layout.report.warnings));
-    let target =
-        d2_rs_render::target_diagram_json(&graph, &layout, &labels, &styles, &options, sketch)?;
-    let (png, width, height) = rasterize(&target, &options, sketch)?;
+    let mut warnings = preview_warnings(&layout.report.warnings, !images.is_empty());
+    warnings.extend(notices);
+    let preview_styles = scene::PreviewStyles {
+        connection_stroke_widths: widths,
+        tinted_sequence_numbers: hints.tinted_numbers,
+    };
+    let (png, width, height) = rasterize(&target, &options, sketch, frame_size, &preview_styles)?;
     let result = Rendered {
         svg,
         png,
@@ -64,23 +99,28 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
         warnings: super::bounded_warnings(warnings),
         math: None,
         drawing: None,
+        chart_frame: None,
     };
     result.validate(little_clip_core::diagram::Format::D2)?;
     Ok(result)
 }
 
 fn rasterize(
-    target: &[u8],
+    target: &d2_rs_target::Diagram,
     options: &d2_rs_render::RenderOptions,
     sketch: bool,
+    frame_size: (u32, u32),
+    preview_styles: &scene::PreviewStyles,
 ) -> Result<(Vec<u8>, u32, u32), String> {
-    let diagram: d2_rs_target::Diagram =
-        serde_json::from_slice(target).map_err(|error| error.to_string())?;
-    let document = scene::build(&diagram, &scene_options(options, sketch)?)
-        .map_err(|error| error.to_string())?;
+    let document = scene::build_preview(
+        target,
+        &scene_options(target, options, sketch)?,
+        preview_styles,
+    )
+    .map_err(|error| error.to_string())?;
     let frame = d2_rs_raster::render(
         &document,
-        &frame_options(document.logical_width, document.logical_height)?,
+        &frame_options(document.logical_width, document.logical_height, frame_size)?,
     )
     .map_err(|error| error.to_string())?;
     let (width, height) = (frame.width() as u32, frame.height() as u32);
@@ -95,8 +135,9 @@ fn rasterize(
     Ok((png, width, height))
 }
 
-fn preview_warnings(warnings: &[String]) -> Vec<String> {
-    warnings
+fn preview_warnings(warnings: &[String], has_images: bool) -> Vec<String> {
+    let image_note = "Linked images use registered offline copies or bundled symbols. Other links use placeholders. No external links are opened.";
+    let layout = warnings
         .iter()
         .filter_map(|warning| match warning.as_str() {
             // The sequence adapter reports its name even on a clean render.
@@ -108,20 +149,49 @@ fn preview_warnings(warnings: &[String]) -> Vec<String> {
                 Some("This D2 layout may differ from the reference renderer.".into())
             }
             _ => Some(warning.clone()),
-        })
+        });
+    has_images
+        .then(|| image_note.into())
+        .into_iter()
+        .chain(layout)
         .collect()
 }
 
+// The native scene includes Latin text and emoji. When a label is still
+// missing glyphs, let it try the same bundled face as the SVG viewer. D2
+// reuses returned faces across label styles, so retain at most one copy.
+#[derive(Debug, Default)]
+struct LabelFallback(AtomicBool);
+
+impl scene::FallbackResolver for LabelFallback {
+    fn resolve_fallbacks(
+        &self,
+        _: &scene::FallbackRequest,
+    ) -> Result<Vec<scene::FallbackFont>, String> {
+        if self.0.swap(true, Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        Ok(vec![scene::FallbackFont {
+            name: "NotoSansCJK-JP-Regular.ttf".into(),
+            mime_type: "font/ttf".into(),
+            data: Arc::from(little_clip_core::font_assets::CJK_FONT_BYTES),
+            face_index: 0,
+        }])
+    }
+}
+
 fn scene_options(
+    target: &d2_rs_target::Diagram,
     options: &d2_rs_render::RenderOptions,
     sketch: bool,
 ) -> Result<scene::Options, String> {
     let fonts = scene::BundledFallbackResolver::new(
-        None,
+        Some(Arc::new(LabelFallback::default())),
         scene::BundledFallbackLimits {
             max_requested_runes: 64 * 1024,
             max_bundled_bytes: 8 * 1024 * 1024,
-            max_resolved_bytes: 16 * 1024 * 1024,
+            max_resolved_bytes: 8 * 1024 * 1024
+                + little_clip_core::font_assets::CJK_FONT_BYTES.len() as i64,
         },
     )?;
     let overrides: std::collections::BTreeMap<_, _> = options
@@ -149,7 +219,7 @@ fn scene_options(
             max_path_commands: 256 * 1024,
         },
         assets: Some(scene::AssetOptions {
-            resolver_impl: Some(Arc::new(PreviewImages)),
+            resolver_impl: Some(Arc::new(icons::PreviewImages::new(target))),
             // Native TeX labels also pass through this SVG importer. Supplying
             // finite limits admits generated vector labels without granting
             // the resolver access to any external image bytes.
@@ -192,19 +262,23 @@ fn scene_options(
     })
 }
 
-fn frame_options(width: f64, height: f64) -> Result<d2_rs_raster::FrameOptions, String> {
+fn frame_options(
+    width: f64,
+    height: f64,
+    (max_width, max_height): (u32, u32),
+) -> Result<d2_rs_raster::FrameOptions, String> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Err("D2 scene has invalid dimensions".into());
     }
     Ok(d2_rs_raster::FrameOptions {
-        scale: ((WIDTH - 1) as f64 / width)
-            .min((HEIGHT - 1) as f64 / height)
+        scale: ((max_width - 1) as f64 / width)
+            .min((max_height - 1) as f64 / height)
             .min(2.0),
         time: 0,
         background: Some(d2_rs_raster::Nrgba::new(255, 255, 255, 255)),
-        max_width: WIDTH as i64,
-        max_height: HEIGHT as i64,
-        max_pixels: (WIDTH * HEIGHT) as i64,
+        max_width: max_width as i64,
+        max_height: max_height as i64,
+        max_pixels: (max_width * max_height) as i64,
         max_nodes: 16_384,
         max_depth: 64,
         max_path_commands: 256 * 1024,
@@ -227,6 +301,16 @@ fn frame_options(width: f64, height: f64) -> Result<d2_rs_raster::FrameOptions, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn japanese_labels_produce_distinct_glyphs_in_the_native_preview() {
+        let first = render("a: あ").unwrap();
+        let second = render("a: い").unwrap();
+        assert!(
+            first.png != second.png,
+            "both labels rendered the missing-glyph box"
+        );
+    }
 
     #[test]
     fn d2_renders_native_engines_shapes_markdown_math_and_sketch() {
@@ -273,6 +357,85 @@ mod tests {
     }
 
     #[test]
+    fn d2_board_sheets_include_inherited_steps_and_named_layers() {
+        let source = concat!(
+            "A: Root label\n",
+            "layers: {detail: {X -> Y: Layer connection}}\n",
+            "steps: {one: {A -> B: First}; two: {B -> C: Second}}\n",
+        );
+        let sheet = render(source).unwrap();
+        let svg = roxmltree::Document::parse(&sheet.svg).unwrap();
+        assert_eq!(svg.root_element().attribute("data-d2-boards"), Some("true"));
+        for name in [
+            "Root label",
+            "Layer connection",
+            "layers.detail",
+            "steps.one",
+            "steps.two",
+            "First",
+            "Second",
+        ] {
+            assert!(sheet.svg.contains(name), "{name}");
+        }
+        assert_eq!(sheet.svg.matches(">First</text>").count(), 2);
+        let pix = image::load_from_memory(&sheet.png).unwrap();
+        assert_eq!((pix.width(), pix.height()), (WIDTH, HEIGHT));
+    }
+
+    #[test]
+    fn fractional_connection_width_survives_in_vector_and_native_pixels() {
+        let source = "a -> b: Work\n(* -> *)[*].style.stroke-width: 2.5";
+        let fractional = render(source).unwrap();
+        let rounded = render(&source.replace("2.5", "3")).unwrap();
+        assert!(fractional.svg.contains("stroke-width:2.5;"));
+        assert_eq!(
+            (fractional.width, fractional.height),
+            (rounded.width, rounded.height)
+        );
+        assert_ne!(fractional.png, rounded.png);
+    }
+
+    #[test]
+    fn tinted_sequence_messages_keep_number_backgrounds_and_captions() {
+        let source =
+            "layout: sequence {numbered: tinted}\nA -> B: Request\nB -> B: Check\nB -> A: Reply";
+        let result = render(source).unwrap();
+        let document = roxmltree::Document::parse(&result.svg).unwrap();
+        assert_eq!(
+            document
+                .descendants()
+                .filter(|n| n.attribute("class") == Some("clip-d2-sequence-number"))
+                .count(),
+            3
+        );
+        for text in ["Request", "Check", "Reply"] {
+            assert!(result.svg.contains(text));
+        }
+    }
+
+    #[test]
+    fn compound_graph_keeps_each_containers_flow_axis() {
+        let source = concat!(
+            "direction: right\n",
+            "ingest: Import {direction: down; start: Open; parse: Parse; start -> parse}\n",
+            "publish: Output {direction: right; send: Send; audit: Audit; send -> audit}\n",
+            "ingest.parse -> publish.send\n",
+        );
+        let result = render(source).unwrap();
+        let doc = roxmltree::Document::parse(&result.svg).unwrap();
+        let coordinate = |label: &str, axis: &str| {
+            doc.descendants()
+                .find(|node| node.has_tag_name("text") && node.text() == Some(label))
+                .and_then(|node| node.attribute(axis))
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        assert!(coordinate("Parse", "y") - coordinate("Open", "y") > 40.0);
+        assert!(coordinate("Audit", "x") - coordinate("Send", "x") > 40.0);
+    }
+
+    #[test]
     fn d2_errors_preserve_diagnostics_and_imports_have_no_filesystem_capability() {
         for source in [
             "a: {",
@@ -299,6 +462,27 @@ mod tests {
         let rendered = render("a: {width: 5000; height: 600}\na -> b").unwrap();
         assert!(rendered.width <= WIDTH && rendered.height <= HEIGHT);
         assert!(rendered.width > 1000);
+    }
+
+    #[test]
+    fn d2_catalog_icons_render_locally_and_keep_the_link_policy_visible() {
+        let source =
+            "db: {shape: image; icon: https://icons.terrastruct.com/essentials/117-database.svg}";
+        let rendered = render(source).unwrap();
+        assert!(
+            rendered
+                .warnings
+                .iter()
+                .any(|note| note.contains("bundled symbols"))
+        );
+        let pixels = image::load_from_memory(&rendered.png).unwrap().to_rgba8();
+        assert!(
+            pixels
+                .pixels()
+                .filter(|p| p.0 == [53, 91, 131, 255])
+                .count()
+                > 100
+        );
     }
 
     #[test]

@@ -131,15 +131,10 @@ impl Document {
                 )
                 .ok_or("Diagram preview pixels unavailable")?;
                 let mut warnings = rendered.warnings;
-                let vector = match clip_studios::retained::prepare_preview(&rendered.svg)
-                    .and_then(|svg| clip_ui::vectors::svg::Scene::new(svg.tree, svg.images))
-                {
-                    Ok(scene) => Some(scene),
-                    Err(error) => {
-                        warnings.push(error);
-                        None
-                    }
-                };
+                let vector = strip_scene(self.format, &rendered.svg).unwrap_or_else(|error| {
+                    warnings.push(error);
+                    None
+                });
                 // Publish only after all worker-side pixel/vector preparation.
                 self.guard.check()?;
                 Ok((image, vector, warnings))
@@ -156,53 +151,38 @@ impl Document {
     }
 }
 
-/// Shows the top of the diagram at a useful width, without shrinking a tall
-/// drawing into an unreadable band. The same ready image supplies the popout.
-pub(super) fn show(ui: &mut egui::Ui, rect: egui::Rect, id: uuid::Uuid, ready: &Ready) -> bool {
-    if ready
-        .data
-        .document
-        .as_ref()
-        .is_none_or(|doc| doc.diagram.is_none())
-    {
-        return false;
+fn strip_scene(
+    format: Format,
+    svg: &str,
+) -> Result<Option<Arc<clip_ui::vectors::svg::Scene>>, String> {
+    // The D2 editor uses SVG for hit areas only. Its native raster includes
+    // rich labels and icon substitutions that a geometry tree would lose.
+    if format == Format::D2 {
+        return Ok(None);
     }
-    let Some(texture) = &ready.texture else {
+    let art = clip_studios::retained::prepare_preview(svg)?;
+    clip_ui::vectors::svg::Scene::new(art.tree, art.images).map(Some)
+}
+
+/// Fit the whole drawing first. If there is room for a closer look, let
+/// consecutive horizontal sections share the same texture, left to right.
+pub(super) fn show(ui: &mut egui::Ui, rect: egui::Rect, id: uuid::Uuid, ready: &Ready) -> bool {
+    let Some(texture) = ready
+        .texture
+        .as_ref()
+        .filter(|_| ready.data.rendered_diagram)
+    else {
         return false;
     };
-    let format = ready
-        .data
-        .document
-        .as_ref()
-        .and_then(|doc| doc.diagram.as_ref())
-        .map(|diagram| diagram.format);
-    let scale = match format {
-        Some(Format::Wavedrom) => 0.25,
-        // Component overviews need their relations and compartments visible.
-        // Cropping the top can show only titles or the outer paper margin.
-        Some(
-            Format::Wireviz
-            | Format::Nomnoml
-            | Format::Dbml
-            | Format::Erd
-            | Format::Plantuml
-            | Format::Drawio
-            | Format::Structurizr
-            | Format::Vega
-            | Format::VegaLite
-            | Format::Blockdiag
-            | Format::Seqdiag
-            | Format::Actdiag
-            | Format::Nwdiag
-            | Format::Packetdiag
-            | Format::Rackdiag
-            | Format::Tikz
-            | Format::Umlet
-            | Format::Symbolator,
-        ) => rect.height() / texture.resolution_vec2().y,
-        _ => 0.5,
+    let Some(layout) = StripLayout::fit(rect, texture.resolution_vec2()) else {
+        return false;
     };
-    paint(ui, rect, ready, texture, scale);
+    paint(ui, layout.overview, ready, texture);
+    let painter = ui.painter();
+    for (section, uv) in layout.sections() {
+        painter.rect_filled(section, 3., egui::Color32::WHITE);
+        painter.image(texture.id(), section, uv, egui::Color32::WHITE);
+    }
     if super::ui::preview_hovered(ui, rect) {
         egui::Tooltip::always_open(
             ui.ctx().clone(),
@@ -226,57 +206,108 @@ pub(super) fn hover(ui: &mut egui::Ui, ready: &Ready) -> bool {
     else {
         return false;
     };
-    ui.label(diagram.format.name());
-    if !ready.data.detail.is_empty() {
-        ui.label(&ready.data.detail);
-    }
     let Some(texture) = &ready.texture else {
+        ui.label(diagram.format.name());
+        if !ready.data.detail.is_empty() {
+            ui.label(&ready.data.detail);
+        }
         return false;
     };
-    let screen = ui.ctx().content_rect();
-    let width = (screen.width() - 40.0).clamp(160.0, 960.0);
-    let max_height = (screen.height() * 0.6).clamp(100.0, 640.0);
-    let original = texture.resolution_vec2();
-    let scale = (width / original.x).min(1.0);
-    let size = egui::vec2(original.x * scale, (original.y * scale).min(max_height));
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    paint(ui, rect, ready, texture, 1.0);
+    let screen = ui.ctx().content_rect().size();
+    let Some(size) = hover_size(screen, texture.resolution_vec2()) else {
+        return false;
+    };
+    // A stack of validation messages can push the drawing off the screen.
+    // Keep the first one here. The full set stays available in the editor.
+    let mut notes = ready.data.detail.lines();
+    let first = notes.next();
+    let caption_width = if first.is_some() { 360.0 } else { 96.0 };
+    ui.set_width(size.x.max(caption_width).min((screen.x - 40.).max(1.)));
+    ui.horizontal(|ui| {
+        ui.strong(diagram.format.name());
+        if notes.next().is_some() {
+            ui.weak("Open for all notes");
+        }
+    });
+    if let Some(note) = first {
+        ui.add(egui::Label::new(note).truncate());
+    }
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        paint(ui, rect, ready, texture);
+    });
     true
 }
 
-fn paint(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    ready: &Ready,
-    texture: &egui::TextureHandle,
-    max_scale: f32,
-) {
-    let original = texture.resolution_vec2();
-    let mut scale = (rect.width() / original.x).min(max_scale);
-    // Fit short diagrams completely; tall ones keep readable artwork and crop
-    // vertically instead of collapsing the whole drawing into a tiny thumbnail.
-    if original.y * scale <= rect.height() * 2.0 {
-        scale = scale.min(rect.height() / original.y);
-    }
-    let size = original * scale;
-    let image = egui::Rect::from_min_size(
-        egui::pos2(
-            rect.left(),
-            rect.top() + (rect.height() - size.y).max(0.0) / 2.0,
-        ),
-        size,
+fn hover_size(screen: egui::Vec2, source: egui::Vec2) -> Option<egui::Vec2> {
+    let bounds = egui::vec2(
+        (screen.x - 40.).min(960.),
+        (screen.y - 100.).min(screen.y * 0.75).min(640.),
     );
-    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    super::ui::fitted_preview_size(bounds, source, false)
+}
+
+struct StripLayout {
+    overview: egui::Rect,
+    count: usize,
+    zoom: f32,
+}
+
+impl StripLayout {
+    const OVERVIEW_GAP: f32 = 9.;
+    const SECTION_GAP: f32 = 4.;
+
+    fn fit(rect: egui::Rect, source: egui::Vec2) -> Option<Self> {
+        let size = super::ui::fitted_preview_size(rect.size(), source, true)?;
+        // Doubling both the magnification and the section count takes four
+        // times the width. Leave wide timelines as one continuous drawing.
+        let space = (rect.width() - size.x - Self::OVERVIEW_GAP).max(0.);
+        let n = (space / (size.x + Self::SECTION_GAP))
+            .sqrt()
+            .round()
+            .clamp(2., 10.);
+        let gaps = (n - 1.) * Self::SECTION_GAP;
+        // A small overlap keeps labels and wires recognizable at section edges.
+        let zoom = ((space - gaps) / (n * size.x)).min(1. + 0.9 * (n - 1.));
+        let mut layout = Self {
+            overview: egui::Rect::from_center_size(rect.center(), size),
+            count: 0,
+            zoom: 1.,
+        };
+        if zoom >= 1.7 {
+            let extra = Self::OVERVIEW_GAP + n * size.x * zoom + gaps;
+            layout.overview = layout.overview.translate(egui::vec2(-extra * 0.5, 0.));
+            layout.count = n as usize;
+            layout.zoom = zoom;
+        }
+        Some(layout)
+    }
+
+    fn sections(&self) -> impl Iterator<Item = (egui::Rect, egui::Rect)> {
+        let size = self.overview.size() * egui::vec2(self.zoom, 1.);
+        (0..self.count).map(move |i| {
+            let offset = Self::OVERVIEW_GAP + i as f32 * (size.x + Self::SECTION_GAP);
+            let pos = self.overview.right_top() + egui::vec2(offset, 0.);
+            let height = self.zoom.recip();
+            let top = (1. - height) * i as f32 / (self.count - 1) as f32;
+            let uv = egui::Rect::from_x_y_ranges(0.0..=1.0, top..=top + height);
+            (egui::Rect::from_min_size(pos, size), uv)
+        })
+    }
+}
+
+fn paint(ui: &egui::Ui, rect: egui::Rect, ready: &Ready, texture: &egui::TextureHandle) {
+    let painter = ui.painter();
     painter.rect_filled(rect, 3.0, egui::Color32::WHITE);
     if let Some(scene) = &ready.data.diagram_vector
-        && scene.paint(ui, rect, image, Default::default()).is_ok()
+        && scene.paint(ui, rect, rect, Default::default()).is_ok()
     {
         return;
     }
     painter.image(
         texture.id(),
-        image,
-        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        rect,
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
         egui::Color32::WHITE,
     );
 }
@@ -285,11 +316,64 @@ fn paint(
 mod tests {
     use super::*;
 
+    #[test]
+    fn strip_sections_cover_both_ends_and_keep_the_original_proportions() {
+        let row = egui::Rect::from_min_size(egui::pos2(410., 281.), egui::vec2(760., 66.));
+        for shape in [egui::vec2(187., 1024.), egui::vec2(1500., 1024.)] {
+            let layout = StripLayout::fit(row, shape).unwrap();
+            assert!(row.expand(0.01).contains_rect(layout.overview));
+            assert!((layout.overview.aspect_ratio() - shape.x / shape.y).abs() < 0.001);
+            assert!((2..=10).contains(&layout.count));
+            let mut last = layout.overview.right();
+            let mut end = 0.;
+            for (rect, uv) in layout.sections() {
+                assert!(row.expand(0.01).contains_rect(rect) && rect.left() > last);
+                assert!(uv.top() <= end && uv.bottom() > end);
+                assert_eq!(uv.x_range(), egui::Rangef::new(0., 1.));
+                assert!((rect.aspect_ratio() * uv.height() - shape.x / shape.y).abs() < 0.001);
+                last = rect.right();
+                end = uv.bottom();
+            }
+            assert!((end - 1.).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn wide_signals_and_narrow_rows_only_show_the_whole_drawing() {
+        for width in [120., 760.] {
+            let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 66.));
+            let layout = StripLayout::fit(row, egui::vec2(1440., 96.)).unwrap();
+            assert_eq!(layout.overview.center(), row.center());
+            assert_eq!(layout.overview.width(), width);
+            assert_eq!(layout.sections().count(), 0);
+            assert!(StripLayout::fit(row, egui::Vec2::ZERO).is_none());
+        }
+    }
+
+    #[test]
+    fn hover_fits_both_ends_of_a_rack_and_preserves_room_for_notes() {
+        let screen = egui::vec2(1100., 720.);
+        let rack = egui::vec2(187., 1024.);
+        let size = hover_size(screen, rack).unwrap();
+        assert_eq!(size, rack * (540. / 1024.));
+        let wide = egui::vec2(1536., 256.);
+        assert_eq!(hover_size(screen, wide), Some(egui::vec2(960., 160.)));
+        assert_eq!(hover_size(egui::vec2(320., 200.), rack).unwrap().y, 100.);
+        assert_eq!(hover_size(screen, egui::Vec2::ZERO), None);
+    }
+
     fn load(name: &str, source: &str) -> Arc<super::super::text_strip::Document> {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(name);
         std::fs::write(&path, source).unwrap();
         super::super::text_strip::load(&path, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn d2_uses_the_complete_native_image_even_when_its_pick_geometry_is_drawable() {
+        let geometry = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>"#;
+        assert!(strip_scene(Format::D2, geometry).unwrap().is_none());
+        assert!(strip_scene(Format::Graphviz, geometry).unwrap().is_some());
     }
 
     #[test]
@@ -311,6 +395,21 @@ mod tests {
             ("packet.bf", "(draw-box 0)", Format::Bytefield),
             ("drawing.bob", "+---+\n| a |\n+---+", Format::Svgbob),
             ("graph.diag", "blockdiag { a -> b; }", Format::Blockdiag),
+            (
+                "legacy.diag",
+                "diagram { network office { A; B; } }",
+                Format::Nwdiag,
+            ),
+            (
+                "gallery.bob",
+                "o->  Network\n .----.\n | OK |\n '----'",
+                Format::Svgbob,
+            ),
+            (
+                "scoped.dsl",
+                "workspace {\n !identifiers hierarchical\n model { }\n}",
+                Format::Structurizr,
+            ),
             (
                 "drawing.tex",
                 r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}",
@@ -356,6 +455,7 @@ mod tests {
             ("program.bf", "+++++[>+++++<-]>."),
             ("scene.bob", "sphere { radius 1 }"),
             ("system.diag", "Diagnostics: graph ready"),
+            ("ambiguous.diag", "diagram { A -> B; }"),
         ] {
             assert!(load(name, source).diagram.is_none(), "{name}");
         }

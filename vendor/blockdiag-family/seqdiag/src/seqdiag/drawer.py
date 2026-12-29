@@ -12,6 +12,8 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip renders labels measured at word boundaries.
 
 import blockdiag.drawer
 from blockdiag.utils import XY
@@ -147,7 +149,7 @@ class DiagramDraw(blockdiag.drawer.DiagramDraw):
             else:
                 halign = 'right'
 
-            self.drawer.textarea(m.textbox, edge.label,
+            self.drawer.textarea(m.textbox, edge.draw_label,
                                  self.metrics.font_for(edge),
                                  fill=edge.color, halign=halign)
 

@@ -626,6 +626,15 @@ pub struct TimeMessage {
 }
 
 impl TimeMessage {
+    pub fn label_block(&self, skin: &SkinParam) -> Rc<dyn TextBlock> {
+        let style = style_of(skin, &queries::TIMINGDIAG_ARROW);
+        self.label.create_simple_block(
+            &style.font_configuration(None),
+            HorizontalAlignment::Left,
+            &skin.skin_simple(),
+        )
+    }
+
     /// `applyStyle`: `;`-separated parts of `,`-separated keywords; only colors matter.
     pub fn apply_style(&mut self, arrow_style: Option<&str>) {
         let Some(style) = arrow_style else { return };

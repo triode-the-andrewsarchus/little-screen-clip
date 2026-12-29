@@ -11,6 +11,12 @@ named for the format, such as **Edit Mermaid** or **Edit Excalidraw**.
 The action may still say **View Text / Code** when the beginning of a file
 is ambiguous. Workbench checks the contents again on open.
 
+Older `.diag` files sometimes start with `diagram` or just `{`. Files
+looks for clues such as a network, a swimlane or a packet bit range.
+If you see plain text for a file with only a few arrows, use the specific
+extension for the drawing you want, such as `.blockdiag`, `.actdiag` or
+`.seqdiag`. You can keep the original and rename a copy.
+
 If a clipboard snippet has no named editor, choose **Diagram…** next to
 the text or Markdown action. Search for a format or extension. Try **D2**
 for `a -> b`, or type **VHDL** or **Verilog** to open the port editor in
@@ -53,8 +59,8 @@ to keep them open. A rendering error opens automatically.
   style or grouped statement is absent from the controls. An ordinary text
   save can still write an invalid diagram.
 - The shared design tools accept drafts up to 256 KiB. Individual tools
-  have smaller limits. For example, the character canvas fits 256 columns
-  by 128 rows and the XML layout canvas fits 128 shapes on one page.
+  have smaller limits. For example, the character canvas fits 32,768
+  cells and the XML layout canvas fits 128 shapes on one page.
 
 ## Which tools open for my file?
 
@@ -235,6 +241,11 @@ The [architecture guide](architecture-editor-user.md) covers dynamic
 requests, deployment views, styles and PlantUML components. Use **Source**
 for nested macros, repeated local identifiers and shared statements.
 
+PlantUML previews include C4 macros and bundled Office and ArchiMate
+symbols. Recognized C4 library links work offline. Other linked files
+stay closed. You can keep several complete diagrams in the same file
+and scroll or zoom to inspect a single drawing.
+
 ## Classes, tables and networks
 
 See [Edit tables, classes and networks](schema-editor-user.md) for
@@ -262,6 +273,13 @@ edits. A small **Line** button takes you to its declaration.
 The DBML drawing includes fields inherited from shared partials. Use Source
 to change their definitions or grouped references. Tables with positional
 sample records keep their columns fixed so values stay aligned.
+In **Source**, add a table setting such as `[headerColor: #225577]` to
+color its heading in the rendered diagram. The preview chooses light or
+dark lettering for contrast. Standalone notes and named relationships appear
+alongside the tables. A preview can show an authored relationship or a sample
+value with a validation warning. Choose **Details** to see the full message,
+then **Edit in Source** to correct the declaration. The editor requires valid
+relationships before it applies a change.
 
 ## Draw on a character grid
 
@@ -300,7 +318,9 @@ or release to replace the route in one undo step.
 The grid highlights cells that would be replaced. **Overwrite** permits
 replacement for the active tool. Esc cancels a gesture. Use the zoom
 buttons to work on details and **Fit to view** to return to the drawing.
-The grid supports 256 columns and 128 rows. Expand tabs in Source first.
+Each grid can cover up to 32,768 cells. GoAT and SvgBob allow up to 256
+columns and 256 rows, so a drawing 128 columns wide can use all 256 rows.
+Ditaa allows up to 256 columns and 128 rows. Expand tabs in Source first.
 
 ## Draw on a Pikchr figure
 
@@ -462,4 +482,28 @@ guide](vega-editor-user.md) to try the forecast range and workshop examples.
 
 The table accepts up to 512 inline records. It shows consistent scalar
 columns among the first 24 fields. Use Source for nested groups, compound
-encodings and custom expressions. The preview shows a static rendering.
+encodings and custom expressions. For charts with a timer, use
+[Play or Step](vega-editor-user.md#inspect-a-chart-over-time) in **Rendered**.
+
+## Offline pictures
+
+D2 web icons, WireViz component pictures and damaged or missing Excalidraw
+attachments can use a copy you already have. Opening a drawing never
+follows a link or reads a path from it.
+WireViz keeps captions when the picture is missing. D2 can show a bundled
+symbol or a placeholder.
+
+1. Choose a PNG, JPEG or WebP and calculate its SHA-256 with `sha256sum`.
+2. Copy the picture into `$XDG_CACHE_HOME/little-screen-clip/diagram-images/`
+   using the 64 lowercase hex digits as the filename, without an extension.
+   The default location is `~/.cache/little-screen-clip/diagram-images/`.
+3. In that directory, add a line to `pins.sha256` containing the digest,
+   two spaces and the exact D2 web address or WireViz `image.src` value.
+   For Excalidraw use `excalidraw:` followed by the image's `fileId`.
+   Use one line per reference. Reopen the drawing.
+
+Keep the index private. A key applies to every drawing that uses the same
+reference. Remove its line to stop using the picture. Duplicate keys,
+changed files and images over 2,048 pixels on either side are skipped.
+Keep the index under 64 KiB and the matched files within 16 pictures and
+2 MiB in total. Large images can also exceed the drawing's pixel budget.

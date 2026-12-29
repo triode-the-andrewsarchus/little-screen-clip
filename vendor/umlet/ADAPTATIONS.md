@@ -11,9 +11,12 @@ It never invokes the desktop entrypoint, InputHandler's source-driven reflection
 or Java compiler, ConfigHandler, HTML widgets, file pickers or file export paths.
 XML parsing rejects DTDs/external entities and applies strict known fields,
 512-element/eight-group-level limits, bounded coordinates and UTF-8/source caps.
-Modern IDs are checked against the canonical enum. Known legacy builtin types
-use the explicit constructor table in LegacyFactory; custom types/code fail.
-No source string enters reflection or a class loader.
+Modern IDs are checked against the canonical enum. The bridge accepts both
+the current `diagram` and historical `umlet_diagram` envelopes. Known legacy
+builtin types use the explicit constructor table in LegacyFactory, including
+exact aliases from the historical package named `com.umlet.element.custom`.
+Unrecognized types and custom code fail. No source string enters reflection
+or a class loader.
 
 Confined adaptations:
 

@@ -1,31 +1,69 @@
 # Desktop vector previews
 
-Desktop diagram previews now attempt the existing retained SVG renderer for
-all registered formats. The same path paints Markdown diagrams/equations,
+Desktop diagram previews use the retained SVG renderer for eligible
+artwork. The same path paints Markdown diagrams/equations,
 standalone source previews, file-manager strips and their enlarged hover views.
+Files fits the entire drawing into the row and again into the hover popup.
+When the row has spare width, up to ten enlarged sections follow the
+overview, with a small overlap to help track connections. These sections
+sample successive regions of the existing PNG texture. The cache accounts
+for its mipmap levels. Only the overview and the popup request vector paint,
+so additional sections require no extra scene traversal or background job.
+The popup reserves space for the first note. The editor keeps all notes.
 Small thumbnail dimensions no longer determine native artwork resolution.
+Files and the editor paint D2 with its native scene raster. The single-board
+editor keeps D2 SVG geometry for picking, since that geometry alone omits
+rich labels and local icon substitutions.
 
 Pikchr and svgbob previously returned text-bearing SVG. Their exports now reuse
 the bundled-font outlines prepared for raster painting. Already outlined
 exports keep their semantic group IDs and expandable editor planes.
 Passive previews retain the original viewport crop.
 
-If a plane's glyph paths exceed the remaining 2 MiB SVG budget, the
-compositor serializes that plane with the normalized text from the
-same parsed tree. This preserves the image policy and the per-plane ID
-prefix. The rasterizer resolves the labels with the bundled fonts. A
-text-bearing result too large to outline uses the bounded PNG and adds
-a single note in the editor. The source layout stays editable. XML
-structure, final SVG size, viewport and process limits still apply.
+The worker can inspect up to 8 MiB and 65,536 XML nodes from an engine.
+The transport still admits at most 2 MiB and 16,384 nodes. The compositor
+first tries outlined paths. For dense translucent meshes it can move a
+single path's opacity from an anonymous wrapper onto the path itself,
+keeping fill and stroke together. It preserves group IDs and clips. It
+can lower coordinate precision according to the largest transform.
+When those paths cost too much it serializes
+normalized text from the parsed tree with the same per-plane ID prefix.
+As a last resort it can rasterize an already sanitized plane at up to
+2,048 pixels on its long edge. Original image restrictions still apply.
+
+`retained::compact_labels` accepts up to 32 KiB of text in a normalized
+document with spans. References, text paths and style elements disqualify
+it. The background job shapes labels with bundled fonts. The scene counts
+ordinary paths and glyph outlines separately and stores label bounds.
+When a frame exceeds the 262,144-segment paint budget it uses the ready
+PNG. Zooming in can bring visible geometry below that budget and recover
+sharp labels without another worker request.
+
+The same overview covers dense, tiny fills. FemtoVG 0.28 can make 256 new
+thin-fill coverage masks per frame. Once it runs out, the edge smoothing
+can turn small lettering into dark patches. For static artwork, the scene
+uses the PNG if more than 256 visible filled paths have a side at most five
+physical pixels long. This includes lettering exported as ordinary paths.
+The check uses the current zoom and monitor scale. Live edits and cutouts
+keep their own geometry. A one-pixel antialiasing margin keeps offscreen
+layers outside the two-pixel scissor padding at fractional display scales.
 
 The regression test `dense_labels_survive_the_outline_budget_as_a_bounded_preview`
 checks escaped label text and raster coverage at both ends of the page.
 
-Mermaid's standard zero-blur drop shadow is composited from source alpha at the
-current device scale, with its original offset, flood color/opacity and filter
-bounds. Group opacity still applies to the completed artwork. Shadow nesting is
-limited before scene delivery so replay cannot multiply UI-thread work without
-a bound. Normal paths and text remain vectors.
+The worker checks SVG filter inputs and regions before the native renderer
+can use a layer. It recognizes three common forms of shadow.
+
+- Mermaid and Lini use a drop shadow with a specified color and opacity.
+- BlockDiag and its relatives draw separate, blurred, single-color paths.
+  The blur layer also applies the path group's opacity.
+- Ditaa composites the source over an offset and blurred copy. The renderer
+  checks both intermediate references, the blend mode and the paint colors.
+
+The renderer converts equal-axis blur deviations to device pixels at paint
+time. It preserves the filter bounds, offsets and group opacity. At most
+two nested effects can replay a subtree. Unsupported filters, including
+multicolor Gaussian blurs, keep the original raster.
 
 Raster fallback remains explicit for masks, other filter graphs, SVG patterns,
 repeating gradients, exceeded geometry/image budgets or an unavailable native

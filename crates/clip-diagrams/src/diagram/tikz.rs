@@ -126,12 +126,49 @@ mod tests {
     }
 
     #[test]
+    fn graph_package_commands_share_native_geometry_styles_and_numeric_anchors() {
+        let source = r"
+            \usepackage{tkz-graph}
+            \begin{tikzpicture}
+            \GraphInit[vstyle=Normal]
+            \SetGraphUnit{2}
+            \Vertex{A}
+            \NOEA(A){01}
+            \EA(01){B}
+            \SetUpEdge[lw=1pt,color=red,labeltext=blue]
+            \tikzset{EdgeStyle/.style={-stealth,bend right}}
+            \Edge[label=3/6](A)(01)
+            \draw[blue,->] (01.-11) -- (B);
+            \end{tikzpicture}";
+        let (drawing, warnings) = svg(source).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(drawing.contains("#ff0000"));
+        assert!(drawing.contains("#0000ff"));
+        assert!(drawing.matches("<path").count() > 10);
+    }
+
+    #[test]
+    fn inline_node_pictures_keep_native_geometry_alongside_text() {
+        let source = r"
+            \begin{tikzpicture}
+            \node[align=center] {ABC\tikz[baseline]{\fill[red] (0,0) rectangle (1,0.2);}
+            \\ \begin{tikzpicture}\draw[blue,very thick] (0,0) -- (0.6,0.3);\end{tikzpicture} XYZ};
+            \end{tikzpicture}";
+        let (drawing, warnings) = svg(source).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(drawing.contains("#ff0000"), "{drawing}");
+        assert!(drawing.contains("#0000ff"));
+        assert!(drawing.matches("<path").count() >= 8);
+    }
+
+    #[test]
     fn resource_requests_fail_before_filesystem_resolution() {
         for source in [
             r"\input{Cargo.toml}\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}",
             r"\begin{tikzpicture}\includegraphics{Cargo.toml}\end{tikzpicture}",
             r"\begin{tikzpicture}\includegraphics{unresolved-without-extension}\end{tikzpicture}",
             r"\begin{tikzpicture}\node{\includegraphics{Cargo.toml}};\end{tikzpicture}",
+            r"\begin{tikzpicture}\node{A\tikz{\includegraphics{Cargo.toml}}};\end{tikzpicture}",
             r"\def\externaldata{Cargo.toml}\begin{tikzpicture}\begin{axis}\addplot table {\externaldata};\end{axis}\end{tikzpicture}",
             r"\begin{tikzpicture}\begin{axis}\addplot table {Cargo.toml};\end{axis}\end{tikzpicture}",
             r"\begin{tikzpicture}\begin{axis}\addplot graphics[xmin=0,xmax=1,ymin=0,ymax=1] {Cargo.toml};\end{axis}\end{tikzpicture}",
@@ -152,6 +189,12 @@ mod tests {
 
     #[test]
     fn unsupported_commands_keep_diagnostics_and_unusable_source_is_an_error() {
+        let graph = r"\begin{tikzpicture}\SetUpEdge[lw=1pt]\Vertex{A}\end{tikzpicture}";
+        let error = svg(graph).unwrap_err();
+        assert!(
+            error.contains("no visible diagram") && error.contains("SetUpEdge"),
+            "{error}"
+        );
         let (_, warnings) = svg(
             r"\begin{tikzpicture}\draw (0,0)--(1,1);\unsupportedfeature{data};\end{tikzpicture}",
         )

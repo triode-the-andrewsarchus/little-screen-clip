@@ -7,7 +7,7 @@ impl Node {
     pub(in crate::text_editor::builder::graph) fn table(&self, s: &str) -> bool {
         matches!(
             Properties::text(s, &self.props.shape),
-            "sql_table" | "class"
+            "sql_table" | "sql-table" | "class"
         )
     }
 
@@ -251,14 +251,16 @@ impl Graph {
 
     pub(super) fn constraint(&self, s: &str, port: Port, key: &str) -> Option<String> {
         let item = self.endpoint(port);
-        if Properties::text(s, &self.nodes[port.node].props.shape) != "sql_table"
-            || port.row.is_none()
-        {
-            return None;
-        }
+        port.row?;
+        let shape = Properties::text(s, &self.nodes[port.node].props.shape);
+        let key = match shape {
+            "sql-table" => key.replace('_', "-"),
+            "sql_table" => key.to_owned(),
+            _ => return None,
+        };
         match self.d2.constraints.get(&item.id) {
             Some(None) => None,
-            Some(Some(span)) => Some(replace(s, span.clone(), key)),
+            Some(Some(span)) => Some(replace(s, span.clone(), &key)),
             None => Some(insert(
                 s,
                 self.end,
@@ -268,7 +270,10 @@ impl Graph {
     }
 
     fn constraint_buttons(&self, ui: &mut Ui, s: &str, port: Port) -> Option<String> {
-        if Properties::text(s, &self.nodes[port.node].props.shape) != "sql_table" {
+        if !matches!(
+            Properties::text(s, &self.nodes[port.node].props.shape),
+            "sql_table" | "sql-table"
+        ) {
             return None;
         }
         let item = self.endpoint(port);

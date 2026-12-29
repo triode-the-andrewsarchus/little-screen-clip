@@ -9,6 +9,13 @@ drawing and the submitted draft intact.
 
 ## Text placement
 
+The SVG preview reuses the advance of each shaped line, including fallback
+fonts and bidirectional runs. If a bound label exceeds its recorded width
+by more than one scene unit, scale its contours about the horizontal text
+anchor and vertical center. Keep the source group, hit rectangle, font size
+and free text unchanged. This covers drawings whose labels were replaced
+without remeasuring the original boxes.
+
 A text draft carries the native family, size, spacing and alignment.
 After a 120 ms pause, the studio measures and renders a proposal in a
 cancelable job. It uses the same edit checks as Apply. Only the canvas
@@ -126,6 +133,24 @@ outside the copy and remap element and group IDs with
 the original file table. Only append the new records after all references
 and coordinates validate. The UI selects the appended roots after the
 worker accepts the transaction.
+
+## Embedded illustrations
+
+The worker applies the drawing renderer's sanitizer before the shared
+`ImagePolicy::Drawing` resolver. Alongside the existing raster formats it
+admits simple geometry, paint-only CSS class rules, local gradients, and a
+single bounded mask that can use a flood and normal blend. It rejects scripts,
+external references, nested images and text. The rasterizer has image
+resolvers disabled. The resulting PNG shares
+the per-image size limits and the per-document decoded pixel budget. This
+conversion is preview-only and leaves `files` and element IDs untouched.
+
+Only the renderer's typed `IMAGE_MISSING_FILE` and `IMAGE_DECODE_FAILED`
+diagnostics can request a verified offline picture. The worker looks up
+the exact asset ID in the shared registry. On a hit it retries once with
+the renderer's supplemental assets and the same resource limits. The
+temporary copy excludes those failed file entries because embedded files
+take precedence. A failed retry keeps the original render and diagnostics.
 
 ## Verification
 

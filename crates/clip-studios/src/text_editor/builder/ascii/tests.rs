@@ -158,7 +158,11 @@ fn attaching_lines_preserves_box_walls_and_draws_appropriate_elbows() {
         .stamp
         .is_empty()
     );
-    assert!(Grid::parse(Format::Svgbob, &"x\n".repeat(129)).is_err());
+    assert!(Grid::parse(Format::Svgbob, &"x\n".repeat(256)).is_ok());
+    assert!(Grid::parse(Format::Ditaa, &"x\n".repeat(129)).is_err());
+    assert!(Grid::parse(Format::Svgbob, &"x\n".repeat(257)).is_err());
+    let full = format!("{}\n", "x".repeat(256));
+    assert!(Grid::parse(Format::Goat, &full.repeat(129)).is_err());
 }
 
 #[test]

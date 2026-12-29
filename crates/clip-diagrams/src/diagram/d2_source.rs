@@ -43,6 +43,8 @@ pub struct Statement {
     pub label_at: usize,
     /// Includes the braces, even for an empty block.
     pub block: Option<Range<usize>>,
+    pub(crate) array: Option<Range<usize>>,
+    pub(crate) selector: Option<Range<usize>>,
 }
 
 /// Native renderer margin in artwork units when no pad option was set.
@@ -55,6 +57,40 @@ pub struct Document {
     pub default_margin: bool,
     pub statements: Vec<Statement>,
     pub omitted: usize,
+    pub(crate) layout: Option<Statement>,
+}
+
+// Newer D2 files can start with an unquoted layout directive. A quoted key
+// or a key used in a relationship still names a normal object in classic D2.
+fn root_layout(source: &str, rows: &[Statement]) -> Option<usize> {
+    let (index, first) = rows.iter().enumerate().find(|(_, row)| {
+        !matches!(row.path.first(), Some(p) if matches!(p.spelling.as_str(), "vars" | "direction"))
+            || !row.edges.is_empty()
+    })?;
+    if !matches!(first.path.as_slice(), [p] if p.spelling == "layout")
+        || !first.edges.is_empty()
+        || !first.value.as_ref().is_some_and(|v| {
+            matches!(
+                &source[v.range.clone()],
+                "hierarchical" | "sequence" | "cycle" | "grid"
+            )
+        })
+    {
+        return None;
+    }
+    let names_layout = |key: &[Part]| {
+        key.first()
+            .is_some_and(|p| p.name.eq_ignore_ascii_case("layout"))
+    };
+    (!rows.iter().enumerate().any(|(other, row)| {
+        other != index
+            && (names_layout(&row.path)
+                || row
+                    .edges
+                    .iter()
+                    .any(|edge| names_layout(&edge.left) || names_layout(&edge.right)))
+    }))
+    .then_some(index)
 }
 
 /// A bare identifier with this spelling is interpreted as a property.
@@ -63,6 +99,14 @@ pub fn reserved(value: &str) -> bool {
 }
 
 pub fn capture(source: &str) -> Result<Document, String> {
+    capture_mode(source, false)
+}
+
+pub(crate) fn capture_preview(source: &str) -> Result<Document, String> {
+    capture_mode(source, true)
+}
+
+fn capture_mode(source: &str, preview: bool) -> Result<Document, String> {
     if source.len() > MAX_BYTES {
         return Err("The D2 canvas supports up to 256 KiB.".into());
     }
@@ -75,12 +119,18 @@ pub fn capture(source: &str) -> Result<Document, String> {
         count: 0,
         custom_margin: false,
         omitted: 0,
+        preview,
     };
-    let statements = reader.map(&parsed.map, 0)?;
+    let mut statements = reader.map(&parsed.map, 0)?;
+    let layout = root_layout(source, &statements).map(|index| statements.remove(index));
+    // Grid maps can reference keys that are not standalone declarations.
+    // Leave potentially indirect operations, including rename, to Source.
+    reader.omitted += usize::from(layout.as_ref().is_some_and(|row| row.block.is_some()));
     Ok(Document {
         statements,
         default_margin: reader.omitted == 0 && !reader.custom_margin,
         omitted: reader.omitted,
+        layout,
     })
 }
 
@@ -89,6 +139,7 @@ struct Reader<'a> {
     count: usize,
     custom_margin: bool,
     omitted: usize,
+    preview: bool,
 }
 
 impl Reader<'_> {
@@ -98,6 +149,16 @@ impl Reader<'_> {
             .get(range.clone())
             .ok_or("Invalid D2 source range.")?;
         Ok(range)
+    }
+
+    fn array_span(&self, r: &ast::Range) -> Result<Range<usize>, String> {
+        let mut span = self.span(r)?;
+        // Native array ranges stop just before the closing bracket. Include
+        // the delimiter without consuming a following semicolon or comment.
+        if self.source.as_bytes().get(span.end) == Some(&b']') {
+            span.end += 1;
+        }
+        Ok(span)
     }
 
     fn path(&self, p: &ast::KeyPath) -> Result<Vec<Part>, String> {
@@ -174,7 +235,9 @@ impl Reader<'_> {
                 continue;
             };
             let key = key.read();
-            if key.has_glob() || key.edge_index.is_some() || key.value.import.is_some() {
+            if !self.preview
+                && (key.has_glob() || key.edge_index.is_some() || key.value.import.is_some())
+            {
                 self.omitted += 1;
                 continue;
             }
@@ -200,22 +263,22 @@ impl Reader<'_> {
 
     fn statement(&mut self, k: &ast::Key, depth: usize) -> Result<Statement, String> {
         let span = self.span(&k.range)?;
-        let mut path = Vec::new();
-        let mut label_at = span.end;
-        if let Some(key) = &k.key {
+        let (path, mut label_at) = if let Some(key) = &k.key {
             let key = key.read();
-            path = self.path(&key)?;
-            self.custom_margin |= path.iter().any(|p| p.name.eq_ignore_ascii_case("pad"));
-            label_at = self.span(&key.range)?.end;
-        }
+            (self.path(&key)?, self.span(&key.range)?.end)
+        } else {
+            (Vec::new(), span.end)
+        };
+        self.custom_margin |= path
+            .iter()
+            .any(|part| part.name.eq_ignore_ascii_case("pad"));
         let edges = self.edges(k, &mut label_at)?;
-        let mut children = Vec::new();
-        let mut block = None;
-        if let Some(map) = &k.value.map {
+        let (block, children) = if let Some(map) = &k.value.map {
             let map = map.read();
-            block = Some(self.span(&map.range)?);
-            children = self.map(&map, depth + 1)?;
-        }
+            (Some(self.span(&map.range)?), self.map(&map, depth + 1)?)
+        } else {
+            (None, Vec::new())
+        };
         Ok(Statement {
             span,
             path,
@@ -224,6 +287,17 @@ impl Reader<'_> {
             children,
             label_at,
             block,
+            array: k
+                .value
+                .array
+                .as_ref()
+                .map(|array| self.array_span(&array.read().range))
+                .transpose()?,
+            selector: k
+                .edge_key
+                .as_ref()
+                .map(|path| self.span(&path.read().range))
+                .transpose()?,
         })
     }
 }
@@ -231,6 +305,17 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn array_range_ends_at_the_bracket_between_statements() {
+        let source = "a: [Héllo; World]; b: ok # keep\r\n";
+        let doc = capture(source).unwrap();
+        assert_eq!(
+            &source[doc.statements[0].array.clone().unwrap()],
+            "[Héllo; World]"
+        );
+        assert_eq!(doc.statements[1].path[0].name, "b");
+    }
+
     #[test]
     fn typed_d2_positions_include_quotes_and_original_newlines() {
         let s = "project: Héllo {\r\n  \"a.b\" -> x <-> _.y: \"On click\" { style.stroke-dash: 3 }\r\n}\r\n";

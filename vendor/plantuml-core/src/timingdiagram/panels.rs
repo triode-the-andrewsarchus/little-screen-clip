@@ -324,7 +324,12 @@ impl Panels for PanelsBinary {
 
     fn time_projection(&self, sb: &dyn StringBounder, tick: &TimeTick) -> Option<IntricatedPoint> {
         let x = self.base.ruler.pos_in_pixel(tick);
-        let y = self.y_pos(sb, "1");
+        let state = self.values.iter().rev()
+            .find(|value| !value.when.compare(tick).is_gt())
+            .or(self.initial_state.as_ref())
+            .and_then(|change| change.states.first())
+            .map_or(LOW, String::as_str);
+        let y = self.y_pos(sb, state);
         Some(IntricatedPoint {
             a: (x, y),
             b: (x, y),
@@ -1182,7 +1187,7 @@ impl Panels for PanelsState {
             &ug_ribbon.apply_translate(UTranslate::dy(self.ribbon_height() / 2.0)),
         );
         self.draw_constraints(
-            &ug.apply_translate(UTranslate::dy(self.height_for_constraints(sb) / 2.0)),
+            &ug.apply_translate(UTranslate::dy(self.height_for_constraints(sb) - TimeConstraint::top_margin())),
         );
         b.draw_notes(ug, Position::Top);
         b.draw_notes(
@@ -1196,7 +1201,7 @@ impl Panels for PanelsState {
     }
 
     fn height_for_constraints(&self, sb: &dyn StringBounder) -> f64 {
-        f64::max(5.0, self.base_height_for_constraints(sb))
+        self.base_height_for_constraints(sb) + TimeConstraint::top_margin()
     }
 
     fn full_height(&self, sb: &dyn StringBounder) -> f64 {
@@ -1242,6 +1247,10 @@ impl PlayerFrame {
         }
     }
 
+    pub fn width(&self, sb: &dyn StringBounder) -> f64 {
+        self.title.as_ref().map_or(0.0, |t| t.calculate_dimension(sb).width + 18.0)
+    }
+
     pub fn draw_frame_title(&self, ug: &UGraphic) {
         let Some(title) = &self.title else { return };
         title.draw(ug);
@@ -1252,7 +1261,7 @@ impl PlayerFrame {
             .apply_color(self.line_color.clone())
             .apply_stroke(self.stroke);
         let dim = title.calculate_dimension(ug.string_bounder());
-        let width = dim.width + 1.0;
+        let width = dim.width + 5.0;
         let height = dim.height + 1.0;
         let coords = [-MARGIN_X1, height, width, height, width + 10.0, 0.0];
         let mut i = 0;
@@ -1347,12 +1356,8 @@ impl TimeArrow {
         let polygon = UPolygon::new(vec![pt1, pt2, self.end]);
         let ug = ug.apply_back_color(color);
         ug.draw(polygon);
-        let text = message.label.create_simple_block(
-            &style.font_configuration(None),
-            HorizontalAlignment::Left,
-            &skin.skin_simple(),
-        );
-        let x = (pt1.0 + pt2.0) / 2.0;
+        let text = message.label_block(skin);
+        let x = self.end.0 + 5.0;
         let mut y = (pt1.1 + pt2.1) / 2.0;
         if self.start.1 < self.end.1 {
             y -= text.calculate_dimension(ug.string_bounder()).height;

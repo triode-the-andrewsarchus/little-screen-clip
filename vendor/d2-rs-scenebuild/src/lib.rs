@@ -86,6 +86,7 @@ pub use fallback::{
     BundledFallbackLimits, BundledFallbackResolver, FallbackFont, FallbackRequest, FallbackResolver,
 };
 pub use golib::color::is_gradient;
+pub use labels::sequence_badge;
 use golib::geo;
 use golib::label::Position;
 use golib::shape::{self as libshape, Shape as _};
@@ -212,6 +213,14 @@ pub struct Options {
     pub fonts: Option<FontFallbackOptions>,
 }
 
+#[derive(Default)]
+pub struct PreviewStyles {
+    /// Paint widths for compiled connection IDs. Layout keeps its measured
+    /// route and arrowhead anchors.
+    pub connection_stroke_widths: BTreeMap<String, f64>,
+    pub tinted_sequence_numbers: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AppendixItem {
     pub object: String,
@@ -222,6 +231,7 @@ pub(crate) struct AppendixItem {
 pub(crate) struct Builder<'a> {
     pub diagram: &'a Diagram,
     pub options: &'a Options,
+    pub preview: &'a PreviewStyles,
     pub theme: Theme,
     pub assets: BTreeMap<AssetId, Asset>,
     pub source_asset_ids: HashMap<String, AssetId>,
@@ -251,6 +261,10 @@ pub(crate) struct Builder<'a> {
 /// Build preflights diagram features and returns a fully resolved,
 /// network-free scene. It never emits a partial scene on error.
 pub fn build(diagram: &Diagram, options: &Options) -> Result<Document> {
+    build_preview(diagram, options, &PreviewStyles::default())
+}
+
+pub fn build_preview(diagram: &Diagram, options: &Options, preview: &PreviewStyles) -> Result<Document> {
     if let Some(scale) = options.scale {
         if !finite(scale) || scale <= 0.0 {
             return Err(invalid_field(
@@ -293,6 +307,7 @@ pub fn build(diagram: &Diagram, options: &Options) -> Result<Document> {
     let mut b = Builder {
         diagram,
         options,
+        preview,
         theme,
         assets: BTreeMap::new(),
         source_asset_ids: HashMap::new(),
@@ -1283,23 +1298,41 @@ impl<'a> Builder<'a> {
         description: &str,
     ) -> Result<Option<Stroke>> {
         let paint = self.paint(raw, description)?;
-        let Some(paint) = paint.filter(|_| width > 0) else {
-            return Ok(None);
-        };
+        Ok(Self::stroke_with_paint(
+            paint,
+            width as f64,
+            dash,
+            cap,
+            join,
+        ))
+    }
+
+    fn stroke_with_paint(
+        paint: Option<d2_rs_scene::Paint>,
+        width: f64,
+        dash: f64,
+        cap: LineCap,
+        join: LineJoin,
+    ) -> Option<Stroke> {
+        let paint = paint.filter(|_| width > 0.0)?;
         let mut stroke = Stroke {
             paint: Some(paint),
-            width: width as f64,
+            width,
             cap,
             join,
             miter_limit: 4.0,
             ..Default::default()
         };
         if dash != 0.0 {
-            let (dash_size, gap_size) = svgpath::get_stroke_dash_attributes(width as f64, dash);
+            let (dash_size, gap_size) = connection_dash_attributes(width, dash);
             stroke.dashes = Some(vec![dash_size, gap_size]);
         }
-        Ok(Some(stroke))
+        Some(stroke)
     }
+}
+
+pub fn connection_dash_attributes(width: f64, dash: f64) -> (f64, f64) {
+    svgpath::get_stroke_dash_attributes(width, dash)
 }
 
 /// targetGeometry.

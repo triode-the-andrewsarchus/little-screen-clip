@@ -43,7 +43,9 @@ public final class ClipUmletPreview {
             if (source.startsWith("\ufeff")) source = source.substring(1);
             if (source.isBlank()) throw new IllegalArgumentException("UMLet source is empty");
             Element root = parse(source);
-            if (!root.getTagName().equals("diagram")) throw new IllegalArgumentException("Expected UMLet <diagram> root");
+            if (!List.of("diagram", "umlet_diagram").contains(root.getTagName())) {
+                throw new IllegalArgumentException("Expected a UMLet <diagram> or <umlet_diagram> root");
+            }
             List<Map<String, Element>> elements = new ArrayList<>();
             collect(root, elements, 0);
             if (elements.isEmpty()) throw new IllegalArgumentException("UMLet diagram has no elements");

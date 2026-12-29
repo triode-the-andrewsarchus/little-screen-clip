@@ -1452,6 +1452,13 @@ pub fn get_user_config_path() -> Option<PathBuf> {
         .map(|base| base.join("little-screen-clip/config.toml"))
 }
 
+/// Absolute XDG cache base. Unlike transient staging, private resource
+/// caches must never fall back to a shared temporary directory.
+pub fn user_cache_dir() -> Option<PathBuf> {
+    absolute_env_dir("XDG_CACHE_HOME")
+        .or_else(|| absolute_env_dir("HOME").map(|home| home.join(".cache")))
+}
+
 pub(crate) fn absolute_env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)

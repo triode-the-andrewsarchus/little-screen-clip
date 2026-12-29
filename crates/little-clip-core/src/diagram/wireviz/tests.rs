@@ -25,6 +25,104 @@ connections:
 ";
 
 #[test]
+fn explicit_cable_category_matches_the_default() {
+    let source = HARNESS.replace("wirecount: 3", "category: cable\n    wirecount: 3");
+    assert_eq!(parse(&source).unwrap(), parse(HARNESS).unwrap());
+    assert!(parse(&source.replace("category: cable", "category: other")).is_err());
+}
+
+#[test]
+fn preview_resolves_named_instances_and_later_references_without_exposing_them_to_edits() {
+    let source = "options: {template_separator: '/'}
+connectors:
+  Plug: {pincount: 2}
+  Tap: {style: simple}
+cables:
+  Pair: {wirecount: 2}
+connections:
+  - [{Plug/J: [1, 2]}, {Pair/A: [1, 2]}, [Tap/T, Tap/]]
+  - [T, {Pair/B: 1}, {J: 2}]
+";
+    let drawing = preview(source).unwrap();
+    assert_eq!(drawing.links.len(), 6);
+    assert_eq!(
+        drawing
+            .connectors
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["J", "T", "__Tap_1"]
+    );
+    assert_eq!(
+        drawing
+            .cables
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+    assert!(drawing.warnings[0].contains("read-only"));
+    assert!(signature(source));
+    assert!(parse(source).is_err());
+    assert!(edits::Editable::parse(source).is_err());
+    for variant in ["Tap/J", "Tap/Plug", "Tap/a/b", "Fake/T", "T"] {
+        assert!(
+            preview(&source.replace("Tap/T", variant)).is_err(),
+            "{variant}"
+        );
+    }
+}
+
+#[test]
+fn preview_repeats_ferrules_and_pin_mates_once_per_lane_and_bounds_copies() {
+    let source = "connectors:
+  J: {pincount: 3}
+  F: {style: simple}
+cables:
+  W: {wirecount: 3}
+connections:
+  - [{W: [1-3]}, F., -->, {J: [3-1]}]
+";
+    let drawing = preview(source).unwrap();
+    assert_eq!(drawing.connectors.len(), 4);
+    assert_eq!(drawing.connectors[3].name, "__F_3");
+    assert_eq!(drawing.links.len(), 6);
+    for (lane, mate) in drawing.links[3..].iter().enumerate() {
+        assert_eq!(mate.kind, LinkKind::PinMating(Direction::Forward));
+        assert_eq!(
+            mate.endpoints,
+            [
+                Endpoint::Pin {
+                    connector: lane + 1,
+                    pin: 0
+                },
+                Endpoint::Pin {
+                    connector: 0,
+                    pin: 2 - lane
+                },
+            ]
+        );
+    }
+    assert!(preview(&source.replace("3-1", "2-1")).is_err());
+    assert!(preview(&source.replace("1-3", "1-512").replace("3-1", "512-1")).is_err());
+    assert!(preview(&source.replace("{W: [1-3]}", "{W: [1-3], F.J: 1}")).is_err());
+    let large = source
+        .replace(
+            "style: simple",
+            &format!("style: simple, notes: '{}'", "x".repeat(8192)),
+        )
+        .replace("1-3", "1-200")
+        .replace("3-1", "200-1");
+    assert!(preview(&large).unwrap_err().contains("byte budget"));
+    let repeated = source
+        .replace("1-3", "1-512")
+        .replace("3-1", "512-1")
+        .replace("F., -->,", &format!("F.T, {}", "-->, ".repeat(128)));
+    assert!(preview(&repeated).unwrap_err().contains("byte budget"));
+    assert_eq!(parse(HARNESS), preview(HARNESS));
+}
+
+#[test]
 fn classifies_explicit_paths_and_only_distinctive_complete_yaml() {
     use crate::diagram::Format;
     use std::path::Path;
@@ -274,6 +372,75 @@ fn rejects_ambiguous_definitions_and_inconsistent_terminal_lists() {
     }
     assert!(parse(&format!("{HARNESS}\nconnectors: {{}}\n")).is_err());
     assert!(parse(&format!("{HARNESS}\n---\nnotes: second document\n")).is_err());
+}
+
+#[test]
+fn previews_partial_connector_declarations_without_creating_any_contact() {
+    let source = "connectors:\n  J: {pincount: 9, pins: [1, 4, SG]}\ncables:\n  W: {wirecount: 2}\nconnections: [[{J: [4, SG]}, {W: [1, 2]}]]\n";
+    assert!(parse(source).is_err());
+    let harness = preview(source).unwrap();
+    let connector = &harness.connectors[0];
+    assert_eq!(connector.pincount, 9);
+    assert_eq!(connector.pins.len(), 3);
+    assert_eq!(harness.links.len(), 2);
+    assert!(preview(&source.replace("[4, SG]", "[4, 9]")).is_err());
+    let unselected = source
+        .replace("pins: [1, 4, SG]", "pins: [4]")
+        .replace("[{J: [4, SG]}, {W: [1, 2]}]", "[J, {W: 1}]");
+    assert!(preview(&unselected).is_err());
+}
+
+#[test]
+fn legacy_label_literals_and_merge_keys_are_preview_only() {
+    let raw_labels = "connectors:\n  J: {pinlabels: [-, Y]}\ncables:\n  W: {wirecount: 2}\nconnections: [[{J: [1, 2]}, {W: [1, 2]}]]\n";
+    assert!(parse(raw_labels).is_err());
+    let harness = preview(raw_labels).unwrap();
+    assert_eq!(harness.connectors[0].pins[0].label.as_deref(), Some("-"));
+    assert_eq!(harness.connectors[0].pins[1].label.as_deref(), Some("Y"));
+
+    let merges = "templates:\n  - &base {type: Plug, pincount: 2}\n  - &signals {type: Jack, pinlabels: [A, B]}\nconnectors:\n  J:\n    <<: *base\n    <<: *signals\ncables:\n  W: {wirecount: 2}\nconnections: [[{J: [A, B]}, {W: [1, 2]}]]\n";
+    assert!(parse(merges).is_err());
+    let harness = preview(merges).unwrap();
+    assert_eq!(harness.connectors[0].description.as_deref(), Some("Jack"));
+    assert_eq!(harness.links.len(), 2);
+    assert!(
+        preview(&merges.replace(
+            "    <<: *base",
+            "    pincount: 1\n    pincount: 2\n    <<: *base"
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn equivalent_gauges_are_optional_display_text_and_preserve_custom_units() {
+    for (input, expected) in [
+        ("0.25 mm2", "0.25 mm2 (≈ 23 AWG)"),
+        ("0.5", "0.5 mm² (≈ 20 AWG)"),
+        ("24 awg", "24 awg (≈ 0.205 mm²)"),
+        ("22, gauge_unit: AWG", "22 AWG (≈ 0.326 mm²)"),
+        ("0 mm2", "0 mm2"),
+        ("00 AWG", "00 AWG"),
+        ("12 gauge custom", "12 gauge custom"),
+    ] {
+        let source = format!(
+            "cables:\n  W: {{wirecount: 1, gauge: {input}, show_equiv: true}}\nconnections: [[W]]\n"
+        );
+        let harness = preview(&source).unwrap();
+        assert_eq!(harness.cables[0].dimensions, [expected]);
+        assert!(harness.warnings.is_empty());
+    }
+}
+
+#[test]
+fn preview_lists_assembly_annotations_from_connected_pins() {
+    let source = "connectors:\n  J: {pincount: 3, spn: 00123, additional_components: [{type: Crimp, qty_multiplier: populated}]}\ncables:\n  W: {wirecount: 2}\nconnections: [[{J: [1, 3]}, {W: [1, 2]}]]\n";
+    let harness = preview(source).unwrap();
+    assert_eq!(
+        harness.connectors[0].part_notes,
+        ["SPN 00123", "Crimp (1 × 2 populated pins)"]
+    );
+    assert!(parse(source).unwrap().connectors[0].part_notes.is_empty());
 }
 
 #[test]

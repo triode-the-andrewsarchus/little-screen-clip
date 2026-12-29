@@ -278,6 +278,7 @@ impl Builder {
                 source,
                 palette,
                 frame,
+                failed: preview.failed(),
             };
             let draft = match design {
                 Design::Drawing(data) => {
@@ -359,7 +360,7 @@ impl super::Editor {
                 // A valid document can exceed the edit index or use syntax
                 // that the renderer supports but the canvas cannot modify.
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(message.as_str());
+                    edit_limitation(ui, message);
                     if ui
                         .add(
                             ButtonRole::Secondary
@@ -671,6 +672,26 @@ fn simple_identifier(v: &str) -> bool {
         && v.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
+fn edit_limitation(ui: &mut Ui, message: &str) {
+    let message = message.trim();
+    if !message.contains('\n') && message.chars().count() <= 120 {
+        ui.label(message);
+        return;
+    }
+    // DBML and other parsers put a source excerpt above the explanation.
+    // Keep the excerpt available without displacing the whole drawing.
+    let reason = message.lines().next_back().unwrap_or(message).trim();
+    ui.label(short(reason.strip_prefix("= ").unwrap_or(reason), 120));
+    ui.menu_button("Details", |ui| {
+        ui.set_max_width(520.);
+        egui::ScrollArea::vertical()
+            .max_height(200.)
+            .show(ui, |ui| {
+                ui.monospace(message);
+            });
+    });
+}
+
 pub(super) fn short(label: &str, count: usize) -> String {
     let mut chars = label.chars();
     let mut text: String = chars.by_ref().take(count).collect();
@@ -761,6 +782,7 @@ impl Builder {
             self.output.controls(ui, p);
             preview.status_button(ui, &mut self.notices);
         });
+        preview.chart_controls(ui, p);
         if self.notes_open(preview) {
             egui::ScrollArea::vertical()
                 .id_salt("render_notices")

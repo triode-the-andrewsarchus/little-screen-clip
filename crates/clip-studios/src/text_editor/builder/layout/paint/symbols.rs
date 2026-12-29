@@ -1,6 +1,49 @@
 //! Compact glyphs are rendered by the same painters as the editable objects.
 use super::*;
 
+pub(super) fn circuit(
+    scene: &Scene,
+    r: Rect,
+    glyph: Circuit,
+    bg: Color32,
+    mut stroke: Stroke,
+    style: Option<&CellStyle>,
+) {
+    let bounds = [r.left(), r.top(), r.width(), r.height()].map(f64::from);
+    let drawing = style
+        .unwrap_or(&CellStyle::default())
+        .circuit(glyph, bounds);
+    let point = |(x, y): (f64, f64)| pos2(x as f32, y as f32);
+    let p = &scene.paint;
+    stroke.color = clip_ui::ui_ext::trace_ink(scene.colors.recessed, stroke.color);
+    if !drawing.body.is_empty() {
+        let outline: Vec<_> = drawing.body.into_iter().map(point).collect();
+        if glyph == Circuit::Or {
+            // The input edge curves inward. A fan from the middle follows
+            // that edge without filling the space between the input leads.
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(r.center(), bg);
+            for &pt in &outline {
+                mesh.colored_vertex(pt, bg);
+            }
+            let count = outline.len() as u32;
+            for i in 1..=count {
+                mesh.add_triangle(0, i, 1 + i % count);
+            }
+            p.add(mesh);
+            p.add(egui::Shape::closed_line(outline, stroke));
+        } else {
+            p.add(egui::Shape::convex_polygon(outline, bg, stroke));
+        }
+    }
+    for line in drawing.strokes {
+        p.add(egui::Shape::line(
+            line.into_iter().map(point).collect(),
+            stroke,
+        ));
+    }
+}
+
 pub(super) fn activity(p: &egui::Painter, r: Rect, k: Kind, bg: Color32, stroke: Stroke) {
     let ink = stroke.color;
     p.rect(r, r.height() * 0.14, bg, stroke, StrokeKind::Inside);

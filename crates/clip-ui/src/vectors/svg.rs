@@ -1,8 +1,10 @@
 //! Retained canonical SVG paths painted directly at the current camera scale.
 mod cutouts;
+mod effects;
 mod trace;
 use super::{Canvas, OpenGl, femtovg as vg};
 use egui::{Pos2, Rect};
+use little_clip_core::diagram::MAX_PAINT_SEGMENTS;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -28,8 +30,8 @@ pub struct Scene {
     tree: usvg::Tree,
     images: HashMap<usize, Arc<image::RgbaImage>>,
     clips: HashMap<usize, ClipPaths>,
-    /// Groups with `opacity != 1.0` whose children have pairwise-disjoint bounds
-    /// and no filters/images, so alpha multiplies cleanly without an FBO layer.
+    workload: Workload,
+    /// Groups whose opacity can be applied without a separate framebuffer.
     foldable_opacity: HashSet<usize>,
 }
 
@@ -57,13 +59,15 @@ impl Changes {
 
     /// Map the visible paper back to the document for the whole pass. A
     /// motion may move any descendant outside its canonical group bounds.
-    fn viewport(&self, clip: Rect, image: Rect, size: egui::Vec2) -> Option<usvg::Rect> {
+    fn viewport(&self, clip: Rect, image: Rect, size: egui::Vec2, ppp: f32) -> Option<usvg::Rect> {
         if !self.is_empty() || !image.is_positive() {
             return None;
         }
+        // Admit a one-pixel antialiasing fringe, strictly inside the two
+        // device pixels of layer padding even on fractional-DPI monitors.
         let projected =
             egui::emath::RectTransform::from_to(image, Rect::from_min_size(Pos2::ZERO, size))
-                .transform_rect(clip.expand(2.0));
+                .transform_rect(clip.expand(1.0 / ppp));
         usvg::Rect::from_ltrb(
             projected.left(),
             projected.top(),
@@ -200,7 +204,15 @@ impl Scene {
         {
             return Err("Native SVG raster assets exceed the preview budget.".into());
         }
-        validate_group(tree.root(), &images, 0)?;
+        let mut workload = Workload::default();
+        workload.validate_group(tree.root(), &images, 0)?;
+        if workload.segments <= MAX_PAINT_SEGMENTS {
+            workload.labels = Vec::new();
+        }
+        if workload.fills.len() <= COVERAGE_MASKS || cutout.is_some() {
+            workload.fills = Vec::new();
+        }
+
         let mut clips = tree
             .clip_paths()
             .iter()
@@ -221,7 +233,13 @@ impl Scene {
                 .ok_or("This drawing's masks still use the raster preview.")?;
             clips.insert(Arc::as_ptr(mask) as usize, paths);
         }
-        let mut foldable_opacity = HashSet::new();
+        // A plain blur has one composite of its own. Apply opacity there
+        // even if its input path has both a fill and a stroke.
+        let mut foldable_opacity = workload
+            .effects
+            .iter()
+            .filter_map(|(&key, pass)| pass.offset.is_none().then_some(key))
+            .collect();
         collect_foldable_opacity(tree.root(), &mut foldable_opacity);
         Ok(Arc::new(Self {
             id: NEXT_SCENE.fetch_add(1, Ordering::Relaxed),
@@ -230,6 +248,7 @@ impl Scene {
             images,
             clips,
             foldable_opacity,
+            workload,
         }))
     }
 
@@ -261,7 +280,17 @@ impl Scene {
         }
         let ctx = ui.ctx().clone();
         let scene = self.clone();
-        let viewport = motion.viewport(rect.intersect(ui.clip_rect()), image_rect, scene.size());
+        let ppp = ctx.pixels_per_point();
+        let viewport = motion.viewport(
+            rect.intersect(ui.clip_rect()),
+            image_rect,
+            scene.size(),
+            ppp,
+        );
+        let pixels = image_rect.size() * ppp / scene.size();
+        if !scene.workload.fits(viewport) || scene.workload.crowded(viewport, pixels) {
+            return Err("Showing the overview. Zoom in to see detailed vector labels.".into());
+        }
         super::paint_with(ui, rect, move |canvas, scenes| {
             let cached = scenes
                 .entry(scene.id)
@@ -292,72 +321,127 @@ impl Scene {
     }
 }
 
-fn validate_group(
-    group: &usvg::Group,
-    images: &HashMap<usize, Arc<image::RgbaImage>>,
-    shadow_depth: u8,
-) -> Result<(), String> {
-    if group.blend_mode() != usvg::BlendMode::Normal {
-        return Err(
-            "This drawing's masks, filters or blend effects still use the raster preview.".into(),
-        );
-    }
-    // A hard shadow paints source alpha and source artwork. Bound nesting so
-    // an authored chain cannot multiply UI-thread work exponentially.
-    let shadow_depth = shadow_depth + u8::from(shadow(group)?.is_some());
-    if shadow_depth > 2 {
-        return Err(
-            "Nested shadows exceed the native preview budget; using the raster preview.".into(),
-        );
-    }
-    for node in group.children() {
-        match node {
-            usvg::Node::Group(child) => validate_group(child, images, shadow_depth)?,
-            usvg::Node::Path(path) => {
-                for paint in [
-                    path.fill().map(|fill| fill.paint()),
-                    path.stroke().map(|stroke| stroke.paint()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    validate_brush(paint)?;
-                }
-            }
-            usvg::Node::Image(image) => {
-                let usvg::ImageKind::PNG(bytes) = image.kind() else {
-                    return Err("Native SVG images need worker-decoded PNG assets.".into());
-                };
-                if !images.contains_key(&(Arc::as_ptr(bytes) as usize)) {
-                    return Err("Native SVG image pixels were not prepared on the worker.".into());
-                }
-            }
-            usvg::Node::Text(_) => {
-                return Err("Native SVG text must be outlined on its worker.".into());
-            }
-        }
-    }
-    Ok(())
+// femtovg 0.28 can prepare 256 new thin-fill coverage masks per frame.
+// Its ordinary antialiasing fringe can turn tiny glyphs into solid bars.
+const COVERAGE_MASKS: usize = 256;
+
+// The worker may retain extra label outlines for zoomed views. Measure
+// them once. An overview uses its ready PNG whenever the visible paths
+// exceed one frame, without disabling vectors for subsequent camera moves.
+#[derive(Default)]
+struct Workload {
+    segments: usize,
+    labels: Vec<(usvg::Rect, usize)>,
+    fills: Vec<usvg::Rect>,
+    effects: HashMap<usize, effects::Pass>,
 }
 
-// The canonical Mermaid exporter uses one hard drop shadow. Capture just its
-// source alpha at the current device scale, then paint the original vectors;
-// never replace an entire diagram with its small thumbnail to retain a shadow.
-// Other filter graphs stay explicit fallbacks until their SVG semantics exist.
-fn shadow(group: &usvg::Group) -> Result<Option<&usvg::filter::DropShadow>, String> {
-    if group.filters().is_empty() {
-        return Ok(None);
+impl Workload {
+    // Includes text exported as ordinary paths. At five physical pixels a
+    // typical glyph stem is already narrower than a pixel. Count only the
+    // current viewport, leaving live edits and full-size detail in vectors.
+    fn crowded(&self, viewport: Option<usvg::Rect>, pixels: egui::Vec2) -> bool {
+        let Some(viewport) = viewport else {
+            return false;
+        };
+        self.fills
+            .iter()
+            .filter(|r| {
+                (r.height() * pixels.y).min(r.width() * pixels.x) <= 5.0
+                    && viewport.intersect(r).is_some()
+            })
+            .nth(COVERAGE_MASKS)
+            .is_some()
     }
-    if let [filter] = group.filters()
-        && let [primitive] = filter.primitives()
-        && let usvg::filter::Kind::DropShadow(shadow) = primitive.kind()
-        && *shadow.input() == usvg::filter::Input::SourceGraphic
-        && shadow.std_dev_x().get() == 0.0
-        && shadow.std_dev_y().get() == 0.0
-    {
-        return Ok(Some(shadow));
+
+    fn fits(&self, viewport: Option<usvg::Rect>) -> bool {
+        if self.segments <= MAX_PAINT_SEGMENTS {
+            return true;
+        }
+        let Some(viewport) = viewport else {
+            return false;
+        };
+        let mut visible = self.segments;
+        for (bounds, count) in &self.labels {
+            if viewport.intersect(bounds).is_none() {
+                visible -= count;
+                if visible <= MAX_PAINT_SEGMENTS {
+                    return true;
+                }
+            }
+        }
+        false
     }
-    Err("This SVG filter graph still uses the raster preview.".into())
+
+    fn validate_path(&mut self, path: &usvg::Path) -> Result<(), String> {
+        self.segments += path.data().verbs().len();
+        if let Some(fill) = path.fill() {
+            validate_brush(fill.paint())?;
+            if path.is_visible() {
+                self.fills.extend(path.abs_bounding_box());
+            }
+        }
+        if let Some(stroke) = path.stroke() {
+            validate_brush(stroke.paint())?;
+        }
+        Ok(())
+    }
+
+    fn validate_group(
+        &mut self,
+        group: &usvg::Group,
+        images: &HashMap<usize, Arc<image::RgbaImage>>,
+        shadow_depth: u8,
+    ) -> Result<(), String> {
+        if group.blend_mode() != usvg::BlendMode::Normal {
+            return Err(
+                "This drawing's masks, filters or blend effects still use the raster preview."
+                    .into(),
+            );
+        }
+        // A hard shadow paints source alpha and source artwork. Bound nesting so
+        // an authored chain cannot multiply UI-thread work exponentially.
+        let shadow_depth = if group.filters().is_empty() {
+            shadow_depth
+        } else {
+            if shadow_depth == 2 {
+                return Err(
+                    "Nested shadows exceed the native preview budget; using the raster preview."
+                        .into(),
+                );
+            }
+            let pass = effects::Pass::compile(group)
+                .ok_or("This SVG filter graph still uses the raster preview.")?;
+            self.effects.insert(group as *const _ as usize, pass);
+            shadow_depth + 1
+        };
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(child) => self.validate_group(child, images, shadow_depth)?,
+                usvg::Node::Path(path) => self.validate_path(path)?,
+                usvg::Node::Image(image) => {
+                    let usvg::ImageKind::PNG(bytes) = image.kind() else {
+                        return Err("Native SVG images need worker-decoded PNG assets.".into());
+                    };
+                    if !images.contains_key(&(Arc::as_ptr(bytes) as usize)) {
+                        return Err(
+                            "Native SVG image pixels were not prepared on the worker.".into()
+                        );
+                    }
+                }
+                usvg::Node::Text(text) => {
+                    let before = self.segments;
+                    self.validate_group(text.flattened(), images, shadow_depth)?;
+                    // A translated shadow may draw from beyond the viewport.
+                    if shadow_depth == 0 {
+                        self.labels
+                            .push((text.abs_stroke_bounding_box(), self.segments - before));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn validate_brush(paint: &usvg::Paint) -> Result<(), String> {
@@ -692,60 +776,42 @@ impl Cached {
         paint: PaintLayer<'_>,
     ) -> Result<(), String> {
         let group = paint.group;
-        if let Some(shadow) = shadow(group)? {
-            let bounds = group.filters()[0].rect();
-            let mut clip = Path::new();
-            clip.rect(bounds.x(), bounds.y(), bounds.width(), bounds.height());
-            canvas.clip_paths(&[(&clip, FillRule::NonZero)]);
-            let color = shadow.color();
-            let matrix = vg::ImageFilter::ColorMatrix {
-                matrix: [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    f32::from(color.red) / 255.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    f32::from(color.green) / 255.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    f32::from(color.blue) / 255.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    shadow.opacity().get(),
-                    0.0,
-                ],
-            };
-            canvas.save();
-            canvas.translate(shadow.dx(), shadow.dy());
-            if let Some(bounds) = paint.motion.static_layer_bounds(group) {
-                tighten_layer_scissor(canvas, bounds, 2.0);
-            }
-            let captured = canvas.begin_layer(&vg::LayerEffects::new().with_filters(&[matrix]));
-            let result = if captured {
-                self.children(
-                    canvas,
-                    PaintLayer {
-                        // The translated shadow has its own coordinate space.
-                        viewport: None,
-                        alpha: 1.0,
-                        ..paint
-                    },
-                )
-            } else {
-                Err("Native SVG shadow layer allocation failed.".into())
-            };
-            canvas.end_layer();
-            canvas.restore();
-            result?;
+        let key = group as *const _ as usize;
+        let Some(pass) = paint.scene.workload.effects.get(&key) else {
+            return self.children(canvas, paint);
+        };
+        let bounds = group.filters()[0].rect();
+        let mut clip = Path::new();
+        clip.rect(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        canvas.clip_paths(&[(&clip, FillRule::NonZero)]);
+        canvas.save();
+        if paint.viewport.is_some() {
+            tighten_layer_scissor(canvas, bounds.to_rect(), 2.0);
         }
-        self.children(canvas, paint)
+        if let Some([x, y]) = pass.offset {
+            canvas.translate(x, y);
+        }
+        let captured = canvas.begin_layer(&pass.layer(canvas.transform()));
+        let result = if captured {
+            self.children(
+                canvas,
+                PaintLayer {
+                    // Filter inputs can contribute from outside the viewport.
+                    viewport: None,
+                    alpha: 1.0,
+                    ..paint
+                },
+            )
+        } else {
+            Err("Native SVG filter layer allocation failed.".into())
+        };
+        canvas.end_layer();
+        canvas.restore();
+        result?;
+        if pass.offset.is_some() {
+            self.children(canvas, paint)?;
+        }
+        Ok(())
     }
 
     fn replacement(
@@ -812,7 +878,22 @@ impl Cached {
                         canvas.restore();
                     }
                 }
-                usvg::Node::Text(_) => {} // rejected during worker preparation
+                usvg::Node::Text(text) => {
+                    // The flattened spans are already in the parent's local
+                    // coordinates. Cull using the text's document-space bounds.
+                    if paint
+                        .viewport
+                        .is_none_or(|v| v.intersect(&text.abs_stroke_bounding_box()).is_some())
+                    {
+                        self.children(
+                            canvas,
+                            PaintLayer {
+                                group: text.flattened(),
+                                ..paint
+                            },
+                        )?;
+                    }
+                }
             }
         }
         Ok(())
@@ -990,6 +1071,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dense_fills_use_the_overview_only_at_tiny_visible_scales() {
+        let mut paths = String::new();
+        for x in 0..=COVERAGE_MASKS {
+            paths.push_str(&format!(r#"<path d="M{} 0h8v10h-8Z"/>"#, x * 10));
+        }
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="100">
+                <g transform="translate(100 20)">{paths}</g>
+                <path fill="none" stroke="black" d="M0 0h20v20Z"/></svg>"#
+        );
+        let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+        let scene = Scene::new(tree, HashMap::new()).unwrap();
+        let view = usvg::Rect::from_xywh(0., 0., 3000., 100.);
+        let small = egui::Vec2::splat(0.5);
+        let work = &scene.workload;
+        assert_eq!(work.fills.len(), COVERAGE_MASKS + 1);
+        assert!(work.fits(view));
+        assert!(work.crowded(view, small));
+        assert!(!work.crowded(view, small * 2.0));
+        assert!(!work.crowded(usvg::Rect::from_xywh(111., 0., 2889., 100.), small));
+        assert!(!work.crowded(None, small));
+    }
+
+    #[test]
+    fn only_visible_label_outlines_count_toward_a_zoomed_frame() {
+        let tree = usvg::Tree::from_str(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="120">
+            <g transform="translate(10,10)"><text x="0" y="40">North</text></g>
+            <g transform="translate(800,10)"><text x="0" y="40">South</text></g></svg>"#,
+            &usvg::Options {
+                fontdb: little_clip_core::font_assets::svg_fonts().clone(),
+                font_family: "Arimo".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut work = Workload::default();
+        work.validate_group(tree.root(), &HashMap::new(), 0)
+            .unwrap();
+        assert_eq!(work.labels.len(), 2);
+        assert!(work.labels.iter().all(|(_, segments)| *segments > 1));
+        assert!(work.fits(None));
+        // Account for a dense diagram behind both labels. The viewport's
+        // position is in document coordinates after ancestor transforms.
+        work.segments = MAX_PAINT_SEGMENTS + 1;
+        assert!(!work.fits(None));
+        assert!(!work.fits(usvg::Rect::from_xywh(0., 0., 1000., 120.)));
+        assert!(work.fits(usvg::Rect::from_xywh(0., 0., 200., 120.)));
+        assert!(work.fits(usvg::Rect::from_xywh(750., 0., 200., 120.)));
+        assert!(!work.fits(usvg::Rect::from_xywh(0., 0., 1000., 120.)));
+    }
+
+    #[test]
     fn semantic_geometry_keeps_nested_transforms_in_the_painted_coordinate_system() {
         let tree = usvg::Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><g id="terminal-one" transform="translate(10 20) scale(2)"><path d="M0 0h10v8h-10Z"/></g><g id="other"><path d="M50 50h10v8h-10Z"/></g></svg>"#, &usvg::Options::default()).unwrap();
         let scene = Scene::new(tree, HashMap::new()).unwrap();
@@ -1015,8 +1149,8 @@ mod tests {
     }
 
     #[test]
-    fn mermaid_hard_shadows_retain_native_geometry_and_filter_bounds() {
-        for (blur, supported) in [(0, true), (3, false)] {
+    fn drop_shadows_retain_native_geometry_and_filter_bounds() {
+        for (blur, supported) in [("0", true), ("3", true), ("3 7", false)] {
             let source = format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><defs><filter id="shadow" x="0" y="0" width="100" height="80" filterUnits="userSpaceOnUse"><feDropShadow dx="4" dy="4" stdDeviation="{blur}" flood-opacity="0.06"/></filter></defs><g id="node" filter="url(#shadow)"><path d="M10 10h40v30h-40Z" fill="#abcdef"/></g></svg>"##
             );
@@ -1106,24 +1240,38 @@ mod tests {
     }
 
     #[test]
+    fn fractional_dpi_culls_layers_beyond_the_device_pixel_fringe() {
+        let size = egui::vec2(832., 280.);
+        let paper = Rect::from_min_size(egui::Pos2::ZERO, size);
+        let clip = Rect::from_min_size(egui::pos2(206.86, 0.), egui::vec2(416., 280.));
+        let shadow = usvg::Rect::from_xywh(56.92, 35.92, 148.16, 60.16).unwrap();
+        let motion = Changes::default();
+        let viewport = motion.viewport(clip, paper, size, 1.4).unwrap();
+        assert!(viewport.intersect(&shadow).is_none());
+        let closer = paper.translate(egui::vec2(1.5, 0.));
+        let viewport = motion.viewport(clip, closer, size, 1.4).unwrap();
+        assert!(viewport.intersect(&shadow).is_some());
+    }
+
+    #[test]
     fn zoomed_layers_outside_the_visible_paper_are_skipped_until_panned_back() {
         let mut motion = Changes::default();
         let paper = Rect::from_min_size(egui::pos2(-700., -400.), egui::vec2(1800., 1000.));
         let clip = Rect::from_min_size(egui::pos2(100., 100.), egui::vec2(300., 240.));
         let size = egui::vec2(900., 500.);
         let shadow = usvg::Rect::from_xywh(90., 300., 60., 60.).unwrap();
-        let visible = motion.viewport(clip, paper, size).unwrap();
+        let visible = motion.viewport(clip, paper, size, 1.).unwrap();
         assert!(visible.intersect(&shadow).is_none());
         let panned = paper.translate(egui::vec2(630., 0.));
         assert!(
             motion
-                .viewport(clip, panned, size)
+                .viewport(clip, panned, size, 1.)
                 .unwrap()
                 .intersect(&shadow)
                 .is_some()
         );
         motion.translations.insert("child".into(), [320., 0.]);
-        assert!(motion.viewport(clip, paper, size).is_none());
+        assert!(motion.viewport(clip, paper, size, 1.).is_none());
     }
 
     #[test]

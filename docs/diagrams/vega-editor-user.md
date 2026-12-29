@@ -75,10 +75,49 @@ it affects all of them. To stop sizing or coloring a mark by a field,
 choose **Fixed** beside the mapping in **Build**, then adjust its value
 in **Style**. The original scale stays available to other marks.
 
+## Use an existing dataset
+
+**Build** can reuse fields from a linked chart without opening the link.
+Vega-Lite takes their types from the selected layer and shared encodings.
+Vega reads explicit column types in `format.parse`. For example, drag a
+date field onto an axis to keep its time scale. **Data** edits inline
+records only. The linked table stays read-only.
+
+The preview recognizes a small [offline collection](../../vendor/vega-datasets/README.md)
+of Vega example datasets, including `data/cars.json` and `data/us-10m.json`.
+Open **Notes** to see which files the preview used. No links are fetched.
+
+For an optional sample such as `data/stocks.csv`, use the original file
+from [vega-datasets 3.3.1](https://www.npmjs.com/package/vega-datasets/v/3.3.1).
+Place `stocks.csv` directly in
+`$XDG_CACHE_HOME/little-screen-clip/vega-datasets/`, which defaults to
+`~/.cache/little-screen-clip/vega-datasets/`. Reopen the chart. Only the
+listed names and [matching file hashes](../../vendor/vega-datasets/optional.sha256)
+are accepted. For your own data, put the records in `data.values`.
+
+## Inspect a chart over time
+
+When a chart has a supported timer, **Rendered** opens on the first
+frame. Choose **Step** to advance one interval or **Play** to run the
+chart. **Pause** holds the displayed frame. **Reset** returns to the
+start. The elapsed time beside the controls is chart time. A complex
+frame can take longer to draw.
+
+Playback stops after 60 steps. **Replay** starts again from the same
+time. Changing the source resets playback and moving focus away pauses
+it. Folder previews stay on the first frame.
+
+Timers must share one interval from 100 milliseconds to 60 seconds.
+Mixed or unsupported intervals leave the chart on its first frame.
+Immediate layout timers can settle labels before the frame is drawn.
+
 ## When to use Source
 
 Use **Source** for nested groups, custom expressions, conditional mappings
 and complex scale domains. The table shows consistent scalar columns among
 the first 24 fields of up to 512 inline records. The designer accepts up
-to 32 top-level marks or layers. The static preview uses inline data only.
-It does not fetch linked datasets or run browser interactions.
+to 32 top-level marks or layers.
+Pointer events, browser tooltips and input bindings stay in the source.
+
+The preview draws force charts after their layout iterations and uses
+bundled fonts for word clouds.

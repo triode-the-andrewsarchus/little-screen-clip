@@ -34,31 +34,17 @@ struct Segment {
 impl Builder<'_> {
     pub(crate) fn build_connection(&mut self, c: &Connection) -> Result<Node> {
         let stroke_paint = self.paint(&c.stroke, &format!("connection {} stroke", q(&c.id)))?;
-        let mut stroke_dash = c.stroke_dash;
-        if c.animated && stroke_dash == 0.0 {
-            // Preserve Connection.CSSStyle's implicit animated dash pattern.
-            stroke_dash = 5.0;
-        }
-        let mut stroke = self.stroke(
-            &c.stroke,
-            c.stroke_width,
-            stroke_dash,
-            LineCap::ROUND,
-            LineJoin::ROUND,
-            &format!("connection {} stroke", q(&c.id)),
-        )?;
+        let width = self.connection_stroke_width(c)?;
         let (src_adjustment, dst_adjustment) = arrowhead_adjustments(c, self.id_to_shape.as_ref());
         let (mut path, segments, start, end) = connection_path(c, src_adjustment, dst_adjustment);
-        let mut forward_track = None;
-        let mut reverse_track = None;
-        if let Some(stroke) = stroke.as_mut().filter(|_| c.animated) {
-            let (base_offset, duration) = animated_connection_timing(c)
-                .map_err(|e| Error(format!("scene: connection {} animation: {e}", q(&c.id))))?;
-            stroke.dash_offset = base_offset;
-            forward_track = Some(animated_connection_track(base_offset, duration, false));
-            reverse_track = Some(animated_connection_track(base_offset, duration, true));
-        }
-        path.stroke = stroke;
+        path.stroke = Self::stroke_with_paint(
+            stroke_paint.clone(),
+            width,
+            connection_dash(c),
+            LineCap::ROUND,
+            LineJoin::ROUND,
+        );
+        let [forward_track, reverse_track] = connection_motion(c, path.stroke.as_mut())?;
         if self.options.sketch && !c.animated {
             path = self.sketch_connection_path(c, path)?;
         }
@@ -70,30 +56,8 @@ impl Builder<'_> {
         if let Some(icon) = self.build_connection_icon(c)? {
             group_children.push(icon);
         }
-        let points = route_points(c);
-        let mut src_arrow_node = None;
-        let mut dst_arrow_node = None;
-        if c.src_arrow != NO_ARROWHEAD {
-            src_arrow_node = Some(self.arrowhead(
-                c,
-                &c.src_arrow,
-                false,
-                start,
-                points[0].vector_to(&points[1]),
-                stroke_paint.clone(),
-            )?);
-        }
-        if c.dst_arrow != NO_ARROWHEAD {
-            let last = points.len() - 1;
-            dst_arrow_node = Some(self.arrowhead(
-                c,
-                &c.dst_arrow,
-                true,
-                end,
-                points[last - 1].vector_to(&points[last]),
-                stroke_paint.clone(),
-            )?);
-        }
+        let [src_arrow_node, dst_arrow_node] =
+            self.connection_arrowheads(c, start, end, stroke_paint)?;
 
         let mut geometry_children = Vec::new();
         let split_directions =
@@ -117,7 +81,6 @@ impl Builder<'_> {
                 forward_path,
                 forward_track,
             ));
-            geometry_children.extend(dst_arrow_node);
         } else {
             geometry_children.push(animated_connection_path_node(
                 format!("{}:path", c.id),
@@ -125,8 +88,8 @@ impl Builder<'_> {
                 forward_track,
             ));
             geometry_children.extend(src_arrow_node);
-            geometry_children.extend(dst_arrow_node);
         }
+        geometry_children.extend(dst_arrow_node);
         match &self.connection_mask {
             None => group_children.extend(geometry_children),
             Some(mask) => {
@@ -139,6 +102,46 @@ impl Builder<'_> {
         group_children.extend(self.build_connection_labels(c)?);
         append_children(&mut group, group_children);
         Ok(group)
+    }
+
+    fn connection_stroke_width(&self, c: &Connection) -> Result<f64> {
+        match self.preview.connection_stroke_widths.get(&c.id).copied() {
+            Some(width) if !(0.0..=15.0).contains(&width) => err(format!(
+                "scene: connection {} has an invalid stroke override",
+                q(&c.id)
+            )),
+            Some(width) => Ok(width),
+            None => Ok(c.stroke_width as f64),
+        }
+    }
+
+    fn connection_arrowheads(
+        &mut self,
+        c: &Connection,
+        start: Point,
+        end: Point,
+        paint: Option<Paint>,
+    ) -> Result<[Option<Node>; 2]> {
+        let points = route_points(c);
+        let last = points.len() - 1;
+        let ends = [
+            (&c.src_arrow, false, start, 0, 1),
+            (&c.dst_arrow, true, end, last - 1, last),
+        ];
+        let mut nodes = [None, None];
+        for (node, (arrow, target, endpoint, from, to)) in nodes.iter_mut().zip(ends) {
+            if arrow != NO_ARROWHEAD {
+                *node = Some(self.arrowhead(
+                    c,
+                    arrow,
+                    target,
+                    endpoint,
+                    points[from].vector_to(&points[to]),
+                    paint.clone(),
+                )?);
+            }
+        }
+        Ok(nodes)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -497,6 +500,28 @@ pub(crate) fn validate_animated_connection(object: &str, c: &Connection) -> Resu
 }
 
 /// animatedConnectionTiming: the dash offset and duration in nanoseconds.
+fn connection_dash(c: &Connection) -> f64 {
+    if c.animated && c.stroke_dash == 0.0 {
+        // Preserve Connection.CSSStyle's implicit animated dash pattern.
+        5.0
+    } else {
+        c.stroke_dash
+    }
+}
+
+fn connection_motion(c: &Connection, stroke: Option<&mut Stroke>) -> Result<[Option<Track>; 2]> {
+    let Some(stroke) = stroke.filter(|_| c.animated) else {
+        return Ok([None, None]);
+    };
+    let (base_offset, duration) = animated_connection_timing(c)
+        .map_err(|e| Error(format!("scene: connection {} animation: {e}", q(&c.id))))?;
+    stroke.dash_offset = base_offset;
+    Ok(
+        [false, true]
+            .map(|reverse| Some(animated_connection_track(base_offset, duration, reverse))),
+    )
+}
+
 fn animated_connection_timing(c: &Connection) -> std::result::Result<(f64, i64), String> {
     let stroke_dash = if c.stroke_dash == 0.0 {
         5.0

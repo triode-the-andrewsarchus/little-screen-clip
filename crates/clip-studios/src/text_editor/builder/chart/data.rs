@@ -12,14 +12,7 @@ impl Sheet<'_> {
         at: &mut Cursor,
         tools: &mut Tools,
     ) -> Option<String> {
-        let rows = self.rows();
-        if rows.is_empty() || rows.len() > MAX_ROWS || !rows.iter().all(Node::object) {
-            ui.label(format!(
-                "Use 1–{MAX_ROWS} inline records to edit data here."
-            ));
-            ui.small("No external dataset is downloaded. Source retains every row.");
-            return None;
-        }
+        let rows = self.editable_rows(ui)?;
         at.row = at.row.min(rows.len() - 1);
         let count = self
             .layer
@@ -79,6 +72,22 @@ impl Sheet<'_> {
             }
         });
         edit
+    }
+
+    fn editable_rows(&self, ui: &mut Ui) -> Option<&[Node]> {
+        let rows = self.rows();
+        if self.layer.linked {
+            ui.label("This layer uses linked data.");
+            ui.small("Use Build to assign declared fields. To edit rows here, put the records in data.values in Source.");
+        } else if rows.is_empty() || rows.len() > MAX_ROWS || !rows.iter().all(Node::object) {
+            ui.label(format!(
+                "Use 1–{MAX_ROWS} inline records to edit data here."
+            ));
+            ui.small("Source retains every row.");
+        } else {
+            return Some(rows);
+        }
+        None
     }
 
     fn series_controls(&self, ui: &mut Ui, at: &mut Cursor) {

@@ -499,6 +499,22 @@ fn dot_endpoint(e: &Entity, nodes: &[(Entity, SvekNode)]) -> Option<String> {
     }
 }
 
+/// DOT places head and tail labels after choosing the ranks. Allow room
+/// for a label between the nodes before asking DOT to route the link.
+fn endpoint_spacing(edges: &[(Link, EdgeTexts)], skin: &SkinParam, sb: &dyn StringBounder, mut spacing: Spacing) -> Spacing {
+    for (link, texts) in edges {
+        let same_rank = link.length() == 1;
+        let horizontal = same_rank != (skin.rankdir == Rankdir::LeftToRight);
+        for label in [&texts.head_label, &texts.tail_label].into_iter().flatten() {
+            let dim = label.calculate_dimension(sb);
+            let required = if horizontal { dim.width } else { dim.height };
+            let gap = if same_rank { &mut spacing.nodesep } else { &mut spacing.ranksep };
+            *gap = gap.max(required + 26.0);
+        }
+    }
+    spacing
+}
+
 fn build_dot(
     skin: &SkinParam,
     collected: &Collected,
@@ -514,6 +530,7 @@ fn build_dot(
         out.push_str("remincross=true;\n");
         out.push_str("searchsize=500;\n");
     }
+    let spacing = endpoint_spacing(edges, skin, sb, spacing);
     let ns = skin.as_int("nodesep", 0);
     let ns = if ns != 0 {
         f64::from(ns)
@@ -937,11 +954,13 @@ impl Drawing {
             }
             image.draw(&ug_node.apply_translate(UTranslate::new(corner.0, corner.1)));
         }
+        let mut obstacles: Vec<_> = self.layout.bib.all_nodes().iter()
+            .map(|node| node.rectangle_area()).collect();
         for edge in &self.layout.edges {
             if edge.hidden || edge.link.is_invis() || edge.link.is_opale() {
                 continue;
             }
-            self.draw_edge(ug, edge, max);
+            self.draw_edge(ug, edge, max, &mut obstacles);
         }
     }
 
@@ -960,7 +979,7 @@ impl Drawing {
         })
     }
 
-    fn draw_edge(&self, ug: &UGraphic, edge: &LaidEdge, max: f64) {
+    fn draw_edge(&self, ug: &UGraphic, edge: &LaidEdge, max: f64, obstacles: &mut Vec<RectangleArea>) {
         let link = &edge.link;
         let skin = &self.layout.skin;
         let mut attrs: Vec<(&str, String)> = vec![("class", "link".to_string())];
@@ -1048,77 +1067,48 @@ impl Drawing {
                 mi.draw(&ug.apply_translate(UTranslate::new(middle.point.0, middle.point.1)));
             }
             let _ = UStroke::simple();
-            // Labels
-            let all_areas: Vec<RectangleArea> = self
-                .layout
-                .bib
-                .all_nodes()
-                .iter()
-                .map(|n| n.rectangle_area())
-                .collect();
-            let at = |p: Option<Point>, b: &Option<Rc<dyn TextBlock>>, collide: bool| {
-                if let (Some(p), Some(b)) = (p, b) {
-                    let d = b.calculate_dimension(ug.string_bounder());
-                    let mut tl = (p.0 - d.width / 2.0, max - (p.1 + d.height / 2.0));
-                    if collide && self.avoid_collisions {
-                        for a in &all_areas {
-                            let cl = RectangleArea::new(
-                                a.min_x - 8.0,
-                                a.min_y - 8.0,
-                                a.max_x + 8.0,
-                                a.max_y + 8.0,
-                            );
-                            tl = crate::svek::edge::move_label_away(cl, tl, d);
-                        }
-                    }
-                    b.draw(&ug.apply_translate(UTranslate::new(tl.0, tl.1)));
-                    Some(tl)
-                } else {
-                    None
-                }
-            };
-            at(edge.label_pos, &edge.texts.label, false);
-            let head = at(edge.head_label_pos, &edge.texts.head_label, true);
-            let tail = at(edge.tail_label_pos, &edge.texts.tail_label, true);
-            let samples = mirrored_path(path, max).sample();
-            let areas: Vec<RectangleArea> = [link.entity1(), link.entity2()]
-                .iter()
-                .filter_map(|e| self.layout.bib.node(e))
-                .map(|n| n.rectangle_area())
-                .collect();
-            let mp = mirrored_path(path, max);
-            let sb = ug.string_bounder();
-            if let (Some(role), Some(q), Some(tl)) =
-                (&edge.texts.tail_role, &edge.texts.tail_label, tail)
-            {
-                let pos = crate::svek::role_labels::position(
-                    q.calculate_dimension(sb),
-                    role.calculate_dimension(sb),
-                    tl,
-                    mp.start_point(),
-                    mp.end_point(),
-                    Some(&samples),
-                    &areas,
-                );
-                role.draw(&ug.apply_translate(UTranslate::new(pos.0, pos.1)));
-            }
-            if let (Some(role), Some(q), Some(tl)) =
-                (&edge.texts.head_role, &edge.texts.head_label, head)
-            {
-                let pos = crate::svek::role_labels::position(
-                    q.calculate_dimension(sb),
-                    role.calculate_dimension(sb),
-                    tl,
-                    mp.end_point(),
-                    mp.start_point(),
-                    Some(&samples),
-                    &areas,
-                );
-                role.draw(&ug.apply_translate(UTranslate::new(pos.0, pos.1)));
-            }
+            self.draw_labels(&ug, edge, max, &mirrored_path(path, max), obstacles);
         }
         ug.close_group();
     }
+    fn draw_labels(&self, ug: &UGraphic, edge: &LaidEdge, max: f64, path: &DotPath, obstacles: &mut Vec<RectangleArea>) {
+        let sb = ug.string_bounder();
+        let top_left = |p: Point, d: Dimension| (p.0 - d.width / 2.0, max - (p.1 + d.height / 2.0));
+        if let (Some(pos), Some(label)) = (edge.label_pos, &edge.texts.label) {
+            let dim = label.calculate_dimension(sb);
+            let at = top_left(pos, dim);
+            paint_label(ug, label.as_ref(), at, dim, obstacles);
+        }
+        if edge.texts.head_label.is_none() && edge.texts.tail_label.is_none() {
+            return;
+        }
+        let samples = path.sample();
+        let start = path.start_point();
+        let end = path.end_point();
+        for (pos, label, role, a, b) in [
+            (edge.head_label_pos, &edge.texts.head_label, &edge.texts.head_role, end, start),
+            (edge.tail_label_pos, &edge.texts.tail_label, &edge.texts.tail_role, start, end),
+        ] {
+            let (Some(pos), Some(label)) = (pos, label) else { continue };
+            let dim = label.calculate_dimension(sb);
+            let mut at = top_left(pos, dim);
+            if self.avoid_collisions {
+                at = crate::svek::role_labels::cardinality(at, dim, a, b, &samples, obstacles);
+            }
+            paint_label(ug, label.as_ref(), at, dim, obstacles);
+            if let Some(role) = role {
+                let rd = role.calculate_dimension(sb);
+                let pos = crate::svek::role_labels::position(dim, rd, at, a, b, Some(&samples), obstacles);
+                paint_label(ug, role.as_ref(), pos, rd, obstacles);
+            }
+        }
+    }
+}
+
+fn paint_label(ug: &UGraphic, label: &dyn TextBlock, (x,y): Point, dim: Dimension, obstacles: &mut Vec<RectangleArea>) {
+    label.draw(&ug.apply_translate(UTranslate::new(x, y)));
+    obstacles.push(RectangleArea::new(x - 2.0, y - 2.0, x + dim.width + 2.0, y + dim.height + 2.0));
+
 }
 
 impl TextBlock for Drawing {

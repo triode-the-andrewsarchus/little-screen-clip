@@ -41,7 +41,8 @@ Open [Posts and Users](../examples/diagrams/tables.d2). Select
 `Posts.user_id` and change **Name** to `owner`. Change **Type** and
 choose **Apply**. The existing Author connection follows the renamed field.
 Choose **Primary**, **Foreign**, **Unique** or **None** to set a simple
-SQL constraint.
+SQL constraint. Both `sql_table` and `sql-table` are recognized. The editor
+keeps the spelling of an existing constraint when changing its kind.
 
 Select the table heading and enter a new field and type. Choose **Add
 field**, then drag the new row to another field. Use **Up** and **Down** to
@@ -50,9 +51,33 @@ displays fields before methods. Preserve a class member's visibility prefix
 when renaming it.
 
 When no engine is specified, graphs with SQL field connections use the
-bundled ELK engine to attach lines to rows. An explicit engine choice wins.
-Dagre may route to the table as a whole. Use **Ports** to see or change a
-specific field connection in that case.
+bundled ELK engine to attach lines to rows. An explicit engine choice
+wins. Dagre may route to the table as a whole. Use **Ports** to see or
+change a specific field connection in that case.
+
+## Open a drawing with a layout directive
+
+A leading `layout: sequence` draws lifelines. With `numbered: tinted`, the
+preview places a colored number beside each simple message caption. A
+leading `layout: grid` can place up
+to 256 cells in a rectangular map. Use a different simple name for each
+cell and `_` for an empty space. Give a column a `fit` width or assign
+it a positive relative weight. Cycle layouts can arrange simple groups of
+three to sixteen boxes on a ring.
+
+Previews show up to sixteen boards on one sheet, including the root and
+any layers, scenarios or steps. Use **Source** to edit their contents.
+The sheet preserves board names and step order. Web images can use
+[registered offline copies](diagram-editors-user.md#offline-pictures).
+The preview also draws known icons from its bundled collection.
+For a web image labeled as a phone,
+cache or service it can show the corresponding device or service symbol.
+Other images keep a placeholder and their labels. Opening a drawing never
+downloads the images or opens a linked file.
+
+Connection lines retain fractional stroke widths. Shape borders and
+some decorations use whole pixels. Small ordered groups can follow their
+own flow axis. Spacing and alignment can differ between native engines.
 
 ## Navigate and check changes
 

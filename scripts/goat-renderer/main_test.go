@@ -32,8 +32,15 @@ func TestAsciiAndUnicodeGeometryUsesTheUpstreamRenderers(t *testing.T) {
 	}
 }
 
+func TestTallGridFitsTheCellBudget(t *testing.T) {
+	svg, err := render(strings.Repeat("narrow diagram\n", 190), false)
+	if err != nil || !bytes.Contains(svg, []byte("<svg")) {
+		t.Fatalf("tall grid did not render: %v", err)
+	}
+}
+
 func TestInputBudgetsAndGridErrorsDoNotProducePartialArtwork(t *testing.T) {
-	for _, source := range []string{"", " \n", "a\x00b", "a\tb", strings.Repeat("x", 257), strings.Repeat("x\n", 129), strings.Repeat("x", maxSource+1)} {
+	for _, source := range []string{"", " \n", "a\x00b", "a\tb", strings.Repeat("x", 257), strings.Repeat("x\n", 257), strings.Repeat(strings.Repeat("x", 256)+"\n", 129), strings.Repeat("x", maxSource+1)} {
 		result, err := render(source, false)
 		if err == nil || len(result) != 0 {
 			t.Fatalf("accepted invalid source of %d bytes", len(source))

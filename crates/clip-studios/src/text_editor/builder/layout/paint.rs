@@ -40,6 +40,8 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
     let size = match kind {
         Kind::Actor => vec2(18., 29.),
         Kind::Storage => vec2(25., 24.),
+        Kind::Electrical(Circuit::InverterContact) => Vec2::splat(13.),
+        Kind::Electrical(Circuit::Resistor | Circuit::IecResistor) => vec2(34., 9.),
         Kind::Diamond => vec2(30., 22.),
         k if k.fixed_ratio() => Vec2::splat(23.),
         _ => vec2(34., 21.),
@@ -58,6 +60,7 @@ pub(super) fn tile(ui: &Ui, p: &AppPalette, r: Rect, kind: Kind, selected: bool,
         kind,
         paper,
         Stroke::new(if kind.ends() { 3. } else { 1.5 }, ink),
+        None,
     );
     if kind == Kind::Class {
         for y in [-3., 4.] {
@@ -114,10 +117,18 @@ fn folded(p: &egui::Painter, r: Rect, bg: Color32, stroke: Stroke) {
     p.add(egui::Shape::line(vec![a, a + vec2(0., f), b], stroke));
 }
 
-fn symbol(scene: &Scene, r: Rect, kind: Kind, bg: Color32, stroke: Stroke) {
+fn symbol(
+    scene: &Scene,
+    r: Rect,
+    kind: Kind,
+    bg: Color32,
+    stroke: Stroke,
+    style: Option<&CellStyle>,
+) {
     let p = &scene.paint;
     let ink = stroke.color;
     match kind {
+        Kind::Electrical(glyph) => symbols::circuit(scene, r, glyph, bg, stroke, style),
         Kind::Actor => actor(p, r, stroke),
         Kind::Note => folded(p, r, bg, stroke),
         k if k.task() => symbols::activity(p, r, k, bg, stroke),
@@ -229,8 +240,17 @@ impl Shape {
         }
         let c = &sc.colors;
         let (fg, fill, stroke) = self.colors(c, active);
-        if self.kind != Kind::Text {
-            symbol(sc, r, self.kind, fill, stroke);
+        if let Some(artwork) = self.placement.as_ref().and_then(|v| v.artwork.as_ref()) {
+            artwork.paint(&sc.paint, r);
+        } else if self.kind != Kind::Text {
+            symbol(
+                sc,
+                r,
+                self.kind,
+                fill,
+                stroke,
+                self.placement.as_ref().map(|v| &v.style),
+            );
         }
         if self.kind.external() {
             let center = if self.kind == Kind::Actor {
@@ -252,6 +272,17 @@ impl Shape {
         {
             panel.draw(sc, r, fg, self.kind, scale);
         } else {
+            let r = self
+                .placement
+                .as_ref()
+                .filter(|v| v.artwork.is_some())
+                .map_or(r, |v| {
+                    let [x, y, w, h] = v
+                        .style
+                        .label_frame([r.left(), r.top(), r.width(), r.height()].map(f64::from))
+                        .map(|value| value as f32);
+                    Rect::from_min_size(pos2(x, y), vec2(w, h))
+                });
             let offset = match self.kind {
                 Kind::Storage | Kind::Package | Kind::ManualInput => 6. * sc.scale(),
                 Kind::Document => -r.height() * 0.07,

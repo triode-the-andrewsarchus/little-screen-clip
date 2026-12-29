@@ -9,6 +9,13 @@ def validate_source(source, verilog):
     clean = clean_source(source, verilog)
     if '/*' in clean or '*/' in clean or '"' in clean:
         raise ValueError('Unterminated HDL string or block comment')
+    if verilog:
+        # Timing units and implicit net defaults do not change declared ports.
+        # Accept only complete directive lines, without running a preprocessor.
+        unit = r'10{0,2}[ \t]*[munpf]?s'
+        clean = re.sub(
+            rf'(?m)^[ \t]*`(?:resetall|default_nettype[ \t]+(?:none|wire)|'
+            rf'timescale[ \t]+{unit}[ \t]*/[ \t]*{unit})[ \t\r]*$', '', clean)
     if re.search(r'`|\bimport\s', clean):
         raise ValueError('HDL includes, macros and imports are disabled in local previews')
     pending = []

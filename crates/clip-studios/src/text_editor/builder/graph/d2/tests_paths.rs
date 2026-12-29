@@ -171,3 +171,18 @@ fn ports_reverse_the_editable_ends_of_a_backward_chain_segment() {
     assert_eq!(edited, "other <- b -> c\nother");
     render(D2, &edited);
 }
+
+#[test]
+fn current_layout_and_sql_table_keep_edited_columns_in_authored_coordinates() {
+    let s = "layout: hierarchical\n".to_string()
+        + &TABLES
+            .replace("sql_table", "sql-table")
+            .replace("foreign_key", "foreign-key");
+    let graph = parse(&s).unwrap();
+    assert!(!graph.nodes.iter().any(|n| n.key == "layout"));
+    let port = graph.links[0].ports()[0];
+    assert_eq!(graph.endpoint(port).constraint, "foreign_key");
+    let edit = graph.constraint(&s, port, "primary_key").unwrap();
+    assert_eq!(edit, s.replace("foreign-key", "primary-key"));
+    render(D2, &edit);
+}

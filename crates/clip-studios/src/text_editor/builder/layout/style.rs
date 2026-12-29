@@ -16,16 +16,19 @@ pub(super) enum Style {
 impl Paint {
     pub fn bpmn(s: &str, n: Node) -> Self {
         let bio = "http://bpmn.io/schema/bpmn/biocolor/1.0";
-        let omg = "https://www.omg.org/spec/BPMN/non-normative/color/1.0";
+        let omg = [
+            "http://www.omg.org/spec/BPMN/non-normative/color/1.0",
+            "https://www.omg.org/spec/BPMN/non-normative/color/1.0",
+        ];
         let property = |color: &str, alt: &str| {
             let old = n
                 .attribute_node((bio, color))
-                .or_else(|| n.attribute_node((omg, alt)));
+                .or_else(|| omg.iter().find_map(|uri| n.attribute_node((*uri, alt))));
             let slot = if let Some(attr) = old {
                 Attribute::Value(attr.range_value())
             } else if let Some(ns) = n.lookup_prefix(bio) {
                 Attribute::new(s, n, format!("{ns}:{color}"))
-            } else if let Some(ns) = n.lookup_prefix(omg) {
+            } else if let Some(ns) = omg.iter().find_map(|uri| n.lookup_prefix(uri)) {
                 Attribute::new(s, n, format!("{ns}:{alt}"))
             } else {
                 let prefix = (0u32..)

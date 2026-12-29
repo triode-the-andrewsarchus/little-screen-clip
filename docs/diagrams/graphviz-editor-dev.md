@@ -57,6 +57,17 @@ number for each anonymous block. SVG paint order can differ considerably.
 The same transform maps the fresh diagram to the camera, trace distances
 and selection marks. While the worker updates an old frame it is paint-only.
 
+Preflight selects `nop2` when every graph has a bounding box and finite
+two-dimensional positions on all nodes, with no explicit layout. Partial
+and mixed inputs retain normal layout. The worker requests `edgesfirst`
+only if no graph specifies `outputorder`. For a single `sfdp` graph with
+at least 512 nodes and `overlap=prism` or `overlap=false`, the default
+`overlap_scaling=-16` starts the nodes farther apart to reduce the number
+of overlap-removal passes. Specifying `overlap_scaling` or `overlap_shrink`
+disables this default. A page between 12,000 and 49,152
+points on its longer edge is scaled as a whole before SVG normalization.
+The ordinary viewport limit then applies to the scaled page.
+
 The DOT index supplies the same pair of editable ends in Artwork and Ports.
 Artwork uses `Trace::connection_handles` with the authored first node as
 the orientation hint. An end circle takes priority over its underlying

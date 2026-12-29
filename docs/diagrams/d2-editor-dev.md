@@ -64,6 +64,25 @@ explicit layout engine, the dispatcher chooses its existing ELK layout.
 This keeps row endpoints identical in PNG, SVG and the picking geometry.
 An explicit layout and the public WASM defaults still take precedence.
 
+For a single board, the worker resolves a root edge style such as
+`(** -> **)[*].style.stroke` against the compiled graph. It emits a
+scoped rule for each distinct endpoint pair with the matching arrow.
+Keeping `[*]` on the pair lets the compiler style parallel links and new
+links appended by **Add after**, even when the rule comes first. Later
+overrides retain their precedence. The source editor keeps the original
+wildcard and its location. The worker limits expansion to 4,096 link and
+rule combinations and the usual 256 KiB D2 source budget.
+
+Both Files and the studio paint the native scene raster. The scene's
+image resolver checks registered raster copies for exact HTTP(S) keys,
+then looks up recognized catalog URLs in the shared icon packs.
+An unrecognized web link can use a device or service symbol if all of
+its shape captions identify the same role. The resolver passes only
+verified PNG data or bundled SVG bytes into the scene importer. Missing assets keep D2's
+placeholder. For multiple boards the worker composes a bounded sheet of
+up to sixteen frames, with board names and distinct SVG ID namespaces.
+The sheet has no single-board picking map.
+
 ## Verification
 
 Run the focused checks from the repository root.

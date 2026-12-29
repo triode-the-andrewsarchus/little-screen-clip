@@ -12,8 +12,11 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip sizes complete packet field labels.
 
 from blockdiag.noderenderer import install_renderer
+from nwdiag.utils import fitted_label_font
 
 try:
     from blockdiag.noderenderer.base import NodeShape
@@ -22,6 +25,16 @@ except ImportError:
 
 
 class PacketNode(NodeShape):
+    def render_label(self, drawer, **kwargs):
+        if self.node.rotate:
+            return super(PacketNode, self).render_label(drawer, **kwargs)
+        if not kwargs.get('shadow') and self.node.label:
+            spacing = self.metrics.line_spacing
+            font = fitted_label_font(drawer, self.textbox, self.node.label,
+                                     self.metrics.font_for(self.node), spacing)
+            drawer.textarea(self.textbox, self.node.label, font,
+                            fill=self.node.textcolor, line_spacing=spacing)
+
     def render_shape(self, drawer, _, **kwargs):
         # draw outline
         box = self.metrics.cell(self.node).box

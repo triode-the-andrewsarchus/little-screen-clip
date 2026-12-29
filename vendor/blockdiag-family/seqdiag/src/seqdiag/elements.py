@@ -12,6 +12,8 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+#
+#  Little Screen Clip applies alternate fragment colors.
 
 import blockdiag.elements
 from blockdiag.utils import XY, Size, images
@@ -44,17 +46,12 @@ class DiagramNode(blockdiag.elements.DiagramNode):
         self.activity[index].append(height)
 
     def deactivate(self, index=None):
-        if index is None:
-            for i in range(len(self.activity)):
-                self.deactivate(i)
-            return
-
-        if self.activity[index]:
-            attr = {'lifetime': self.activity[index],
-                    'level': index}
-            self.activities.append(attr)
-
-        self.activity[index] = []
+        indices = range(len(self.activity)) if index is None else (index,)
+        for level in indices:
+            lifetime = self.activity[level]
+            if lifetime:
+                self.activities.append({'lifetime': lifetime, 'level': level})
+            self.activity[level] = []
 
 
 class EdgeSeparator(blockdiag.elements.Base):
@@ -235,6 +232,10 @@ class AltBlock(blockdiag.elements.Base):
         self.ylevel_bottom = 1
         self.edges = []
         self.color = self.basecolor
+
+    def set_color(self, color):
+        self.color = images.color_to_rgb(color)
+        self.linecolor = self.color
 
     @property
     def xy(self):

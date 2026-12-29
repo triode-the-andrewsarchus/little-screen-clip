@@ -4,7 +4,16 @@ The chart designer in `clip-studios/src/text_editor/builder/chart.rs`
 shares one text revision, cursor and edit path across Build, Data, Style
 and Layers. The worker compiles the real chart. See
 [the renderer notes](vega-research-dev.md) for the embedded engines,
-loader restrictions and static-output limitations.
+loader restrictions and timer limits.
+
+Playback belongs to the editor's `diagram_preview` session. The worker
+can return an optional `ChartFrame` with the original epoch, interval and
+step number. A response without it remains a still image. A tick recreates
+the chart in a fresh worker and advances its virtual clock to the requested
+step. Only one frame may be in flight. The last published frame remains
+visible while it runs. Pause cancels the pending job. An edit, suspension
+or source replacement discards the timer state. Playback never changes
+document bytes or adds an undo entry.
 
 ## Source identity and proposals
 
@@ -32,6 +41,13 @@ There are at most 32 direct layers. Field discovery uses 512 object rows,
 24 source columns and up to 32 fields including transform aliases. The
 table virtualizes offscreen rows. Extra or inconsistent fields stay in
 the JSON and follow the row when it moves.
+
+For a literal data URL, the palette reads Vega-Lite field definitions
+and raw Vega `format.parse` entries from the source index. It resolves the
+selected layer before inherited encodings and deduplicates by field name.
+Only inline records supply numeric row indices and draggable data handles.
+The editor never opens a linked file or assumes a schema from its name.
+The [worker's offline catalog](vega-research-dev.md) is separate.
 
 `plot.rs` indexes paired numeric observations before display. Each handle
 maps to exactly one row. Computed axes, bins and aggregates stay in the

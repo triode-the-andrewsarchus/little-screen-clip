@@ -6,6 +6,75 @@ fn first() -> &'static str {
 }
 
 #[test]
+fn layout_prepares_supported_stencils_and_preserves_the_source_style() {
+    let source = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="bed" parent="1" vertex="1" style="shape=mxgraph.floorplan.bed_single;rotation=90;">
+          <mxGeometry x="5" y="10" width="40" height="60"/>
+        </mxCell></root></mxGraphModel>"#;
+    let plan = Layout::parse(Drawio, source).unwrap();
+    let shape = &plan.shapes[0];
+    assert!(shape.placement.as_ref().unwrap().artwork.is_some());
+    let moved = plan
+        .move_shape(source, 0, shape.rect().translate(vec2(3., 0.)))
+        .unwrap();
+    assert!(moved.contains("shape=mxgraph.floorplan.bed_single;rotation=90;"));
+}
+
+#[test]
+fn rotated_circuit_ports_and_free_terminals_follow_the_drawn_component() {
+    let source = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="gate" vertex="1" parent="1" style="shape=mxgraph.electrical.logic_gates.or;rotation=90;rounded=1;">
+        <mxGeometry x="50" y="70" width="100" height="60"/>
+    </mxCell>
+    <mxCell id="lead" edge="1" parent="1" source="gate" style="exitX=1;exitY=0.5;exitPerimeter=0;">
+        <mxGeometry relative="1"><mxPoint x="100" y="200" as="targetPoint"/></mxGeometry>
+    </mxCell></root></mxGraphModel>"#;
+    let plan = Layout::parse(Drawio, source).unwrap();
+    assert_eq!(plan.shapes[0].kind, Kind::Electrical(Circuit::Or));
+    assert_eq!(plan.shape_at(pos2(100., 145.)), Some(0));
+    assert_eq!(plan.shape_at(pos2(52., 100.)), None);
+    let line = &plan.links[0];
+    assert!(!line.reattachable());
+    let expected = [pos2(100., 150.), pos2(100., 200.)];
+    assert_eq!(
+        line.project(&plan.shapes, None, line.base.clone()),
+        expected
+    );
+    let changed = line.bend(source, 1, Bend::Add(pos2(115., 180.))).unwrap();
+    assert!(changed.contains(r#"<mxPoint x="100" y="200" as="targetPoint"/>"#));
+    let edited = Layout::parse(Drawio, &changed).unwrap();
+    assert_eq!(edited.links[0].bend_count(), 1);
+    for symbol in kind::palette(Drawio).filter(|k| matches!(k, Kind::Electrical(_))) {
+        let added = plan.create(source, symbol, pos2(300., 100.)).unwrap();
+        assert_eq!(
+            Layout::parse(Drawio, &added).unwrap().shapes[1].kind,
+            symbol
+        );
+    }
+}
+
+#[test]
+fn lifeline_messages_leave_the_activation_at_the_authored_height() {
+    let source = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="actor" vertex="1" parent="1" style="shape=umlLifeline;size=32;">
+          <mxGeometry x="100" y="60" width="100" height="300"/>
+        </mxCell>
+        <mxCell id="activation" vertex="1" parent="actor" style="perimeter=orthogonalPerimeter;">
+          <mxGeometry x="45" y="70" width="10" height="160"/>
+        </mxCell>
+        <mxCell id="dispatch" edge="1" parent="actor" target="activation">
+          <mxGeometry relative="1"><mxPoint x="-15" y="80" as="sourcePoint"/></mxGeometry>
+        </mxCell></root></mxGraphModel>"#;
+    let plan = Layout::parse(Drawio, source).unwrap();
+    assert_eq!(plan.shapes[0].kind, Kind::Lifeline);
+    assert_eq!(plan.hit(pos2(111., 91.), 1.), Some(Pick::Port(0.into())));
+    assert_eq!(plan.hit(pos2(111., 115.), 1.), None);
+    let line = &plan.links[0];
+    let projected = line.project(&plan.shapes, None, line.base.clone());
+    assert_eq!(projected, [pos2(85., 140.), pos2(145., 140.)]);
+}
+
+#[test]
 fn nested_shapes_wrappers_and_connections_keep_world_and_local_coordinates_distinct() {
     let s = first();
     let plan = Layout::parse(Drawio, s).unwrap();

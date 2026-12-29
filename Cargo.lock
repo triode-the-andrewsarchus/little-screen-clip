@@ -1751,6 +1751,7 @@ dependencies = [
  "graphviz-pure",
  "graphviz-pure-core",
  "graphviz-pure-parser",
+ "htmlize",
  "image 0.25.10",
  "lini",
  "little-clip-core",
@@ -1765,6 +1766,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "simplecss",
  "structurizr-core",
  "structurizr-dsl",
@@ -1774,6 +1776,8 @@ dependencies = [
  "tempfile",
  "tikra",
  "tiny-skia 0.12.0",
+ "ttf-parser 0.25.1",
+ "zstd",
 ]
 
 [[package]]
@@ -7322,9 +7326,9 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "lini"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b293e4dcde52cc31ecda4e710a56ded9ae2782b0e84ed3464ce0e54beb458be9"
+checksum = "540833916407c413ba90111d38b6031e90ed21c000fb925b76d1909072d0f370"
 dependencies = [
  "clap",
  "libm",

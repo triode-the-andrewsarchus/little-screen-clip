@@ -15,6 +15,7 @@
 mod artwork;
 mod bpmn;
 mod edge;
+mod electrical;
 mod geometry;
 mod label;
 mod shapes;
@@ -75,6 +76,7 @@ pub(crate) fn convert(
     bytes: &[u8],
     options: &ConvertOptions,
     sink: &mut dyn PageConsumer,
+    symbol: fn(&str) -> Option<String>,
 ) -> Result<Vec<String>> {
     if bytes.len() as u64 > options.max_input_bytes {
         return Err(Error::LimitExceeded(
@@ -110,10 +112,12 @@ pub(crate) fn convert(
     }
     let mut warnings = Vec::new();
     let mut library = stencil::Library::default();
+    let icon_budget = options.max_zip_entry_bytes.min(256 * 1024) as usize;
+    let mut icon_bytes = icon_budget;
     for (index, diagram) in diagrams.into_iter().enumerate() {
         let xml = source::decode_page(&diagram.body, options.max_zip_entry_bytes)?;
-        let model = parse_model(&xml, options.max_xml_events)?;
-        load_stencils(&model, &mut library, options)?;
+        let mut model = parse_model(&xml, options)?;
+        load_artwork(&mut model, &mut library, options, symbol, &mut icon_bytes)?;
         let mut page = render(&model, index + 1, &diagram.name, &mut library);
         if options.embed_drawio_source {
             page.embedded_source = Some(diagram.as_mxfile(&xml));
@@ -124,6 +128,11 @@ pub(crate) fn convert(
             }
         }
         sink.consume(page)?;
+    }
+    if icon_bytes < icon_budget {
+        warnings.push(
+            "Recognized image links use bundled symbols. External files are not loaded.".into(),
+        );
     }
     Ok(warnings)
 }
@@ -280,12 +289,49 @@ struct Cell {
     /// True when the label came from an `object`/`UserObject` wrapper, whose
     /// text is always HTML regardless of the cell's `html` style.
     label_is_html: bool,
+    properties: HashMap<String, String>,
     vertex: bool,
     edge: bool,
     visible: bool,
     source: String,
     target: String,
     geometry: Geometry,
+}
+
+impl Cell {
+    fn read(
+        start: &quick_xml::events::BytesStart<'_>,
+        wrapper: Option<HashMap<String, String>>,
+    ) -> Self {
+        // A wrapper owns the identity and rich text. The inner cell still
+        // owns placement, style and topology.
+        let label_is_html = wrapper.is_some();
+        let mut properties = wrapper.unwrap_or_default();
+        let id = properties
+            .remove("id")
+            .filter(|v| !v.is_empty())
+            .or_else(|| attribute(start, b"id"))
+            .unwrap_or_default();
+        let label = if label_is_html {
+            properties.remove("label")
+        } else {
+            attribute(start, b"value")
+        };
+        Self {
+            id,
+            parent: attribute(start, b"parent").unwrap_or_default(),
+            style: Style::parse(&attribute(start, b"style").unwrap_or_default()),
+            label: label.unwrap_or_default(),
+            label_is_html,
+            properties,
+            vertex: attribute(start, b"vertex").as_deref() == Some("1"),
+            edge: attribute(start, b"edge").as_deref() == Some("1"),
+            visible: attribute(start, b"visible").as_deref() != Some("0"),
+            source: attribute(start, b"source").unwrap_or_default(),
+            target: attribute(start, b"target").unwrap_or_default(),
+            geometry: Geometry::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -297,14 +343,15 @@ struct Model {
     page: Option<(f64, f64)>,
 }
 
-fn parse_model(xml: &[u8], max_events: usize) -> Result<Model> {
+fn parse_model(xml: &[u8], options: &ConvertOptions) -> Result<Model> {
+    let max_events = options.max_xml_events;
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(true);
     let mut buffer = Vec::new();
     let mut model = Model::default();
     let mut saw_model = false;
     let mut current = None::<Cell>;
-    let mut wrapper = None::<(String, String)>;
+    let mut wrapper = None::<HashMap<String, String>>;
     let mut in_geometry = false;
     let mut in_points = false;
     let mut events = 0usize;
@@ -341,33 +388,20 @@ fn parse_model(xml: &[u8], max_events: usize) -> Result<Model> {
                     model.page = side(b"pageWidth").zip(side(b"pageHeight"));
                 }
                 b"object" | b"UserObject" => {
-                    let label = attribute(start, b"label").unwrap_or_default();
-                    let id = attribute(start, b"id").unwrap_or_default();
-                    wrapper = Some((id, label));
+                    wrapper = (!is_empty).then(|| {
+                        start
+                            .attributes()
+                            .with_checks(false)
+                            .flatten()
+                            .map(|a| {
+                                let key = String::from_utf8_lossy(local_name(a.key.as_ref()));
+                                (key.into_owned(), crate::ooxml::attribute_text(&a))
+                            })
+                            .collect()
+                    });
                 }
                 b"mxCell" => {
-                    let mut cell = Cell {
-                        id: attribute(start, b"id").unwrap_or_default(),
-                        parent: attribute(start, b"parent").unwrap_or_default(),
-                        style: Style::parse(&attribute(start, b"style").unwrap_or_default()),
-                        label: attribute(start, b"value").unwrap_or_default(),
-                        label_is_html: false,
-                        vertex: attribute(start, b"vertex").as_deref() == Some("1"),
-                        edge: attribute(start, b"edge").as_deref() == Some("1"),
-                        visible: attribute(start, b"visible").as_deref() != Some("0"),
-                        source: attribute(start, b"source").unwrap_or_default(),
-                        target: attribute(start, b"target").unwrap_or_default(),
-                        geometry: Geometry::default(),
-                    };
-                    if let Some((id, label)) = wrapper.take() {
-                        // The wrapper owns the identity and the text; the inner
-                        // mxCell only carries geometry and style.
-                        if !id.is_empty() {
-                            cell.id = id;
-                        }
-                        cell.label = label;
-                        cell.label_is_html = true;
-                    }
+                    let cell = Cell::read(start, wrapper.take());
                     if is_empty {
                         model.cells.push(cell);
                     } else {
@@ -431,6 +465,7 @@ fn parse_model(xml: &[u8], max_events: usize) -> Result<Model> {
             "input is XML but not a drawio document; no mxGraphModel element was found".into(),
         ));
     }
+    resolve_placeholders(&mut model.cells, options.max_zip_entry_bytes)?;
     Ok(model)
 }
 
@@ -457,6 +492,23 @@ struct Style {
 }
 
 impl Style {
+    fn bundle_icon(&mut self, symbol: fn(&str) -> Option<String>, remaining: &mut usize) {
+        let Some(source) = self.get("image") else {
+            return;
+        };
+        if *remaining == 0 || source.starts_with("data:") {
+            return;
+        }
+        if let Some(svg) = symbol(source) {
+            let data = base64::engine::general_purpose::STANDARD.encode(svg);
+            let image = format!("data:image/svg+xml,{data}");
+            if image.len() <= *remaining {
+                *remaining -= image.len();
+                self.values.insert("image".into(), image);
+            }
+        }
+    }
+
     fn parse(text: &str) -> Self {
         let mut style = Self::default();
         for token in text.split(';') {
@@ -771,9 +823,10 @@ impl<'a> Scene<'a> {
         }
     }
 
-    fn vertex_rect(&self, id: &str) -> Option<Rect> {
+    fn vertex(&self, id: &str) -> Option<(Rect, &Style)> {
         let position = *self.index.get(id)?;
-        self.cells[position].vertex.then(|| self.rect(position))
+        let cell = &self.cells[position];
+        cell.vertex.then(|| (self.rect(position), &cell.style))
     }
 
     fn is_drawn(&self, position: usize) -> bool {
@@ -793,16 +846,37 @@ impl<'a> Scene<'a> {
         }
         true
     }
+
+    fn edge_labels(&self) -> HashMap<&'a str, Vec<&'a Cell>> {
+        let mut labels = HashMap::<&str, Vec<&Cell>>::new();
+        for cell in self
+            .cells
+            .iter()
+            .filter(|cell| cell.vertex && cell.visible && cell.geometry.relative)
+        {
+            if self
+                .index
+                .get(cell.parent.as_str())
+                .is_some_and(|index| self.cells[*index].edge)
+            {
+                labels.entry(&cell.parent).or_default().push(cell);
+            }
+        }
+        labels
+    }
 }
 
-/// Read the shapes this page asks for out of the caller's libraries, and unpack
-/// the ones the diagram carries itself.
-fn load_stencils(
-    model: &Model,
+/// Prepare local image symbols and the page's embedded stencils in one pass.
+/// Both the stencil library and the remaining icon budget span all pages.
+fn load_artwork(
+    model: &mut Model,
     library: &mut stencil::Library,
     options: &ConvertOptions,
+    symbol: fn(&str) -> Option<String>,
+    remaining: &mut usize,
 ) -> Result<()> {
-    for cell in &model.cells {
+    for cell in &mut model.cells {
+        cell.style.bundle_icon(symbol, remaining);
         let Some(declared) = cell.style.get("shape") else {
             continue;
         };
@@ -866,12 +940,15 @@ fn render(model: &Model, number: usize, name: &str, library: &mut stencil::Libra
     let mut warnings = Vec::<String>::new();
     let mut bounds = None::<Rect>;
     let mut clips = Vec::<ClipPath>::new();
-    for position in 0..model.cells.len() {
-        let cell = &model.cells[position];
+    let edge_labels = scene.edge_labels();
+    for (position, cell) in model.cells.iter().enumerate() {
         if !scene.is_drawn(position) {
             continue;
         }
         if cell.vertex {
+            if edge_labels.contains_key(cell.parent.as_str()) && cell.geometry.relative {
+                continue;
+            }
             let rect = scene.rect(position);
             if rect.width <= 0.0 || rect.height <= 0.0 {
                 continue;
@@ -891,17 +968,7 @@ fn render(model: &Model, number: usize, name: &str, library: &mut stencil::Libra
             if route.len() < 2 {
                 continue;
             }
-            for &(x, y) in &route {
-                extend(
-                    &mut bounds,
-                    Rect {
-                        x,
-                        y,
-                        width: 0.0,
-                        height: 0.0,
-                    },
-                );
-            }
+            extend(&mut bounds, edge::route_bounds(&route));
             draw_edge(
                 cell,
                 &route,
@@ -910,47 +977,12 @@ fn render(model: &Model, number: usize, name: &str, library: &mut stencil::Libra
                 &mut bounds,
                 &mut clips,
             );
-        }
-    }
-    // A page with nothing on it has no content to size itself against, so it
-    // takes the size the model declares. draw.io stands its own "click here to
-    // edit" placeholder on such a page; that placeholder is not in the model,
-    // and inventing it here would put a shape in the output that the diagram
-    // does not contain.
-    let mut frame = match bounds {
-        Some(content) => content.grow(PAGE_MARGIN),
-        None => {
-            warnings.push(
-                "drawio page has no cells to draw; a blank page of the size the model declares is written"
-                    .to_owned(),
-            );
-            let (width, height) = model.page.unwrap_or((850.0, 1100.0));
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
+            for label in edge_labels.get(cell.id.as_str()).into_iter().flatten() {
+                draw_edge_label(label, &route, &mut nodes, &mut bounds, &mut clips);
             }
         }
-    };
-    // Geometry is already held inside the coordinate range, but a drawing that
-    // spans it from end to end still has to produce a page a renderer can open.
-    let clamped = Rect {
-        x: bounded(frame.x),
-        y: bounded(frame.y),
-        width: frame.width.clamp(1.0, MAX_COORDINATE),
-        height: frame.height.clamp(1.0, MAX_COORDINATE),
-    };
-    if clamped != frame {
-        warnings.push(format!(
-            "drawio page is {} x {} pixels; it is cropped to {} x {} because the model places content outside the drawable range",
-            n(frame.width),
-            n(frame.height),
-            n(clamped.width),
-            n(clamped.height)
-        ));
     }
-    frame = clamped;
+    let frame = page_frame(bounds, model.page, &mut warnings);
     let mut page = Page::new(
         number,
         (frame.width.max(1.0) * POINTS_PER_PIXEL).max(1.0),
@@ -1006,6 +1038,32 @@ fn render(model: &Model, number: usize, name: &str, library: &mut stencil::Libra
         page.warn(warning);
     }
     page
+}
+
+fn page_frame(bounds: Option<Rect>, page: Option<(f64, f64)>, warnings: &mut Vec<String>) -> Rect {
+    // Use the declared page for an empty drawing; the editor's prompt is not a cell.
+    let frame = bounds.map(|content| content.grow(PAGE_MARGIN)).unwrap_or_else(|| {
+        warnings.push(
+            "drawio page has no cells to draw; a blank page of the size the model declares is written"
+                .to_owned(),
+        );
+        let (width, height) = page.unwrap_or((850.0, 1100.0));
+        Rect { width, height, ..Rect::default() }
+    });
+    // A drawing spanning the entire coordinate range still needs a valid viewport.
+    let clamped = Rect {
+        x: bounded(frame.x),
+        y: bounded(frame.y),
+        width: frame.width.clamp(1.0, MAX_COORDINATE),
+        height: frame.height.clamp(1.0, MAX_COORDINATE),
+    };
+    if clamped != frame {
+        warnings.push(format!(
+            "drawio page is {} x {} pixels; it is cropped to {} x {} because the model places content outside the drawable range",
+            n(frame.width), n(frame.height), n(clamped.width), n(clamped.height)
+        ));
+    }
+    clamped
 }
 
 fn extend(bounds: &mut Option<Rect>, rect: Rect) {
@@ -1165,14 +1223,8 @@ fn draw_vertex(
     let style = &cell.style;
     let shape = style.shape();
     let name = shape.drawn;
-    let (drawing, direction_turn) = directed_rect(rect, &style.text("direction", "east"));
+    let (drawing, transform) = shape_placement(rect, style);
     let rotation = style.number("rotation", 0.0);
-    let transform = shape_transform(
-        rect,
-        rotation + direction_turn,
-        style.flag("fliph"),
-        style.flag("flipv"),
-    );
     if matches!(
         style.get("shape"),
         Some(
@@ -1198,6 +1250,7 @@ fn draw_vertex(
                 | "mxgraph.rackGeneral.neatPatch"
                 | "mxgraph.rackGeneral.rackCabinet3"
                 | "mxgraph.c4.person"
+                | "mxgraph.c4.person2"
                 | "mxgraph.mockup.containers.browserWindow"
                 | "mxgraph.mockup.graphics.columnChart"
                 | "mxgraph.mockup.containers.videoPlayer"
@@ -1460,35 +1513,40 @@ fn draw_vertex(
     }
     draw_inner_icon(cell, drawing, transform, nodes, library);
     draw_image(cell, rect, name, transform, nodes, warnings);
-    let label_box = if name == "umlFrame" {
-        umlframe_tab(rect, style)
-    } else if name == "folder" && style.flag("labelinheader") {
-        // A package's name goes in its tab.
-        folder_tab(rect, style)
-    } else if name == "folder" && style.flag("boundedlbl") {
-        let tab = folder_tab(rect, style);
-        Rect {
-            y: tab.bottom(),
-            height: (rect.bottom() - tab.bottom()).max(0.0),
-            ..rect
-        }
-    } else if name == "swimlane" {
-        let start = style.number("startsize", 23.0).max(0.0);
-        if style.get("horizontal") == Some("0") {
-            Rect {
-                width: start.min(rect.width),
-                ..rect
-            }
-        } else {
-            Rect {
-                height: start.min(rect.height),
-                ..rect
-            }
-        }
-    } else {
-        label_bounds(rect, style)
-    };
+    let label_box = vertex_label_bounds(name, rect, style);
     draw_label(cell, label_box, rotation, nodes, bounds, clips, false);
+}
+
+/// Some container labels occupy a tab or a header instead of the full box.
+fn vertex_label_bounds(name: &str, rect: Rect, style: &Style) -> Rect {
+    match name {
+        "umlFrame" => umlframe_tab(rect, style),
+        "umlLifeline" => lifeline_head(rect, style),
+        "folder" if style.flag("labelinheader") => folder_tab(rect, style),
+        "folder" if style.flag("boundedlbl") => {
+            let y = folder_tab(rect, style).bottom();
+            Rect {
+                y,
+                height: (rect.bottom() - y).max(0.0),
+                ..rect
+            }
+        }
+        "swimlane" => {
+            let start = style.number("startsize", 23.0).max(0.0);
+            if style.get("horizontal") == Some("0") {
+                Rect {
+                    width: start.min(rect.width),
+                    ..rect
+                }
+            } else {
+                Rect {
+                    height: start.min(rect.height),
+                    ..rect
+                }
+            }
+        }
+        _ => label_bounds(rect, style),
+    }
 }
 
 /// The rule that puts an icon's caption underneath it: draw.io keeps the label
@@ -1496,6 +1554,11 @@ fn draw_vertex(
 /// direction.
 fn label_bounds(rect: Rect, style: &Style) -> Rect {
     let mut box_rect = rect;
+    if style.get("shape") == Some("mxgraph.c4.person2") {
+        let shoulder = rect.width.min(rect.height) * 0.36;
+        box_rect.y += shoulder;
+        box_rect.height -= shoulder;
+    }
     match style.get("labelposition") {
         Some("left") => box_rect.x -= rect.width,
         Some("right") => box_rect.x += rect.width,
@@ -1789,6 +1852,13 @@ fn draw_stencil(
     let style = &cell.style;
     let opacity = (style.number("opacity", 100.0) / 100.0).clamp(0.0, 1.0);
     let stroke_width = style.number("strokewidth", 1.0).max(0.0);
+    // Geographic atlases can place a whole map in thousands of diagram
+    // units. Keep visible hairline coastlines readable at thumbnail scale.
+    let stroke_width = if name.starts_with("mxgraph.world.") && stroke_width > 0.0 {
+        stroke_width.max(0.65)
+    } else {
+        stroke_width
+    };
     let inherited = stencil::Inherited {
         fill: match style.get("fillcolor") {
             Some(value) => parse_color(value),
@@ -3471,8 +3541,14 @@ fn draw_shaded_shape(cell: &Cell, rect: Rect, transform: Matrix, nodes: &mut Vec
     }
     // A C4 person: a head over a rounded body, with the head drawn again on top
     // so that the body's shoulder line stops at it.
-    if style.get("shape") == Some("mxgraph.c4.person") {
-        let head = (w / 2.0).min(h / 3.0);
+    let person_heads = [
+        ("mxgraph.c4.person", (w / 2.0).min(h / 3.0)),
+        ("mxgraph.c4.person2", w.min(h) * 0.45),
+    ];
+    if let Some((_, head)) = person_heads
+        .into_iter()
+        .find(|(shape, _)| style.get("shape") == Some(*shape))
+    {
         let radius = head / 2.0;
         let shoulder = y + head * 0.8;
         let face = Rect {

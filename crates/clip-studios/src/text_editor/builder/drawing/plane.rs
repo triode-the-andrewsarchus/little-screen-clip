@@ -43,6 +43,7 @@ pub(crate) struct Page<'a> {
     pub source: &'a str,
     pub palette: &'a AppPalette,
     pub frame: Option<&'a NativeFrame>,
+    pub failed: bool,
 }
 impl<'a> Page<'a> {
     pub fn open<T: Default, D, E: Element>(
@@ -59,7 +60,7 @@ impl<'a> Page<'a> {
         }
         input.ink =
             clip_ui::ui_ext::trace_ink(Color32::WHITE, crate::hex_to_c32(&p.harmonies.base));
-        let sheet = Sheet::prepare(ui, view, p, items, self.frame);
+        let sheet = Sheet::prepare(ui, view, items, self);
         if sheet.is_none() {
             input.cancel();
         }
@@ -260,18 +261,22 @@ pub(crate) struct Sheet<'a> {
 pub(in crate::text_editor::builder) fn sheet_area<'a>(
     ui: &mut Ui,
     view: &View,
-    frame: Option<&'a NativeFrame>,
+    page: &Page<'a>,
 ) -> Option<(Response, Painter, &'a NativeFrame)> {
     let height = height(ui, view);
     let (r, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     let paint = ui.painter_at(r);
     paint.rect_filled(r, 4., Color32::WHITE);
-    let Some(frame) = frame else {
+    let Some(frame) = page.frame else {
         paint.text(
             r.center(),
             Align2::CENTER_CENTER,
-            "Preparing figure…",
+            if page.failed {
+                "Preview unavailable"
+            } else {
+                "Preparing figure…"
+            },
             FontId::proportional(15.),
             Color32::DARK_GRAY,
         );
@@ -297,11 +302,10 @@ impl<'a> Sheet<'a> {
     fn prepare<E: Element>(
         ui: &mut Ui,
         view: &mut View,
-        p: &AppPalette,
         items: &[E],
-        frame: Option<&'a NativeFrame>,
+        page: &Page<'a>,
     ) -> Option<Self> {
-        let (response, paint, frame) = sheet_area(ui, view, frame)?;
+        let (response, paint, frame) = sheet_area(ui, view, page)?;
         let r = response.rect;
         let Some(plane) = Plane::prepare(frame, items, view, ui, &response) else {
             let image = frame.layout;
@@ -317,10 +321,10 @@ impl<'a> Sheet<'a> {
                 &paint,
                 ui,
                 r,
-                !frame.fresh,
+                !frame.fresh && !page.failed,
                 "Updating figure…",
                 "figure_updating",
-                p,
+                page.palette,
             );
             if frame.fresh {
                 ui.small("No selectable objects found. Use Source for this picture.");

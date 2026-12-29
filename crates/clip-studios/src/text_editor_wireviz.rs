@@ -91,6 +91,7 @@ pub(crate) struct WireEditor {
     label: String,
     color: String,
     show_source: bool,
+    notices: bool,
     designer: designer::Designer,
 }
 impl WireEditor {
@@ -181,6 +182,9 @@ impl WireEditor {
             self.designer.after_test = None;
             self.edit_error = Some(error);
         } else {
+            // A read-only preview may still succeed. Its generated terminal
+            // indices must never resolve against a previous edited circuit.
+            self.model = None;
             self.model_stale = false;
             self.parse_error = Some(error);
         }
@@ -262,7 +266,12 @@ impl WireEditor {
         self.drag = None;
     }
 
-    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> bool {
+    pub(crate) fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        preview: &Preview,
+    ) -> bool {
         ui.horizontal_wrapped(|ui| {
             if self.designer.active {
                 ui.strong("Harness Maker");
@@ -308,7 +317,12 @@ impl WireEditor {
             {
                 self.start_design();
             }
-            ui.small("Select to trace · drag pin to core · middle-drag to pan");
+            preview.status_button(ui, &mut self.notices);
+            if self.parse_error.is_some() {
+                ui.small("Use Source to edit this harness");
+            } else {
+                ui.small("Select to trace · drag pin to core · middle-drag to pan");
+            }
         });
         self.show_source
     }
@@ -326,15 +340,12 @@ impl WireEditor {
             return;
         }
         let frame = preview.native_frame(ui, Format::Wireviz, source);
-        let ready = frame.as_ref().is_some_and(|f| f.fresh)
+        let fresh = frame.as_ref().is_some_and(|f| f.fresh);
+        let ready = fresh
             && self.model.is_some()
             && !self.model_stale
             && !self.busy()
             && self.pending.is_none();
-        let has_notices = self.edit_error.is_some()
-            || self.parse_error.is_some()
-            || self.canvas_notice.is_some()
-            || preview.has_status();
         let layout = crate::shell::StudioPanelLayout::default()
             .with_right()
             .allocate_resizable(ui, palette, "harness");
@@ -352,6 +363,15 @@ impl WireEditor {
                     .id_salt("harness_inspector")
                     .min_scrolled_height(0.0)
                     .show(ui, |ui| {
+                        if let Some(error) = &self.parse_error {
+                            if fresh {
+                                ui.heading("Read-only preview");
+                                ui.label("Use Source to edit this harness. A terminal map is unavailable for this drawing.");
+                            } else {
+                                ui.colored_label(ui.visuals().error_fg_color, error);
+                            }
+                            return;
+                        }
                         ui.add_enabled_ui(ready, |ui| {
                             if let Some(edit) = self.inspector(ui, palette) {
                                 self.queue(edit);
@@ -361,17 +381,13 @@ impl WireEditor {
                     });
             });
         }
-        if has_notices {
-            crate::diagram_preview::show_notices(ui, layout.center, |ui| {
-                if let Some(error) = self.edit_error.as_ref().or(self.parse_error.as_ref()) {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                if let Some(notice) = &self.canvas_notice {
-                    ui.small(notice);
-                }
-                preview.status_ui(ui)
-            });
-        }
+        preview.editor_notices(
+            ui,
+            layout.center,
+            self.edit_error.as_deref(),
+            self.canvas_notice.as_deref(),
+            self.notices,
+        );
     }
 
     fn select(&mut self, endpoint: Option<Endpoint>) {

@@ -45,6 +45,12 @@ mod rendering_tests {
     use super::*;
 
     #[test]
+    fn queue_nodes_use_the_native_shape() {
+        let (image, _) = svg("|queue#inbox| \"Jobs\"").unwrap();
+        assert!(image.contains("<path"));
+    }
+
+    #[test]
     fn native_lini_keeps_outlined_labels_and_reported_source_warnings() {
         let (svg, warnings) = svg("|box#cat| \"cat\"\ncta -> bird\n").unwrap();
         assert!(svg.contains("<path"));

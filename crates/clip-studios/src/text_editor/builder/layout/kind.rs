@@ -1,5 +1,5 @@
 //! Palette entries are also the whitelist for native insertions.
-use super::{Format, Node, Vec2, canvas, style, vec2};
+use super::{Circuit, Format, Node, Vec2, canvas, style, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -51,6 +51,8 @@ pub(super) enum Kind {
     Envelope,
     Text,
     Swimlane,
+    Lifeline,
+    Electrical(Circuit),
     Group,
     Class,
     UseCase,
@@ -115,6 +117,17 @@ pub(super) fn groups(f: Format) -> &'static [(&'static str, &'static [Kind])] {
                 "Systems",
                 &[
                     Swimlane, Group, Cloud, Component, Package, Cube, Envelope, Text,
+                ],
+            ),
+            (
+                "Circuit",
+                &[
+                    Electrical(Circuit::Resistor),
+                    Electrical(Circuit::IecResistor),
+                    Electrical(Circuit::Battery),
+                    Electrical(Circuit::And),
+                    Electrical(Circuit::Or),
+                    Electrical(Circuit::InverterContact),
                 ],
             ),
         ],
@@ -182,6 +195,13 @@ impl Kind {
             Cube => "Cube",
             Envelope => "Message",
             Swimlane => "Swimlane",
+            Lifeline => "Lifeline",
+            Electrical(Circuit::Resistor) => "Resistor",
+            Electrical(Circuit::IecResistor) => "IEC resistor",
+            Electrical(Circuit::Battery) => "Cell",
+            Electrical(Circuit::And) => "AND",
+            Electrical(Circuit::Or) => "OR",
+            Electrical(Circuit::InverterContact) => "Inversion",
             Group => "Group",
         }
     }
@@ -196,7 +216,11 @@ impl Kind {
             Actor => vec2(80., 110.),
             Class | Package | Cloud => vec2(170., 100.),
             Swimlane | Group => vec2(340., 180.),
+            Lifeline => vec2(100., 300.),
             Text => vec2(110., 32.),
+            Electrical(Circuit::Resistor | Circuit::IecResistor) => vec2(100., 20.),
+            Electrical(Circuit::InverterContact) => Vec2::splat(12.),
+            Electrical(_) => vec2(100., 60.),
             _ => vec2(140., 64.),
         }
     }
@@ -313,8 +337,14 @@ impl Kind {
             })
     }
 
-    pub fn mx_token(self) -> &'static str {
+    pub fn mx_token(self) -> String {
         match self {
+            Electrical(symbol) => {
+                return format!(
+                    "shape={};verticalLabelPosition=bottom;verticalAlign=top",
+                    symbol.name()
+                );
+            }
             Round => "rounded=1",
             Oval => "ellipse",
             Diamond => "rhombus",
@@ -337,9 +367,11 @@ impl Kind {
             Envelope => "shape=message",
             Text => "text",
             Swimlane => "swimlane;startSize=32",
+            Lifeline => "shape=umlLifeline;perimeter=lifelinePerimeter",
             Group => "group",
             _ => "rounded=0",
         }
+        .to_owned()
     }
 
     pub fn from_mx(style: &str) -> Self {
@@ -360,6 +392,9 @@ impl Kind {
         }
     }
     pub fn mx_alias(name: &str) -> Option<Self> {
+        if let Some(symbol) = Circuit::from_name(name) {
+            return Some(Electrical(symbol));
+        }
         let name = name
             .strip_prefix("mxgraph.flowchart.")
             .unwrap_or(name)
@@ -387,6 +422,7 @@ impl Kind {
             "envelope" | "message" => Envelope,
             "text" => Text,
             "swimlane" | "table" | "tablerow" => Swimlane,
+            "umllifeline" | "lifeline" => Lifeline,
             "group" => Group,
             _ => return None,
         })
@@ -397,12 +433,12 @@ impl Kind {
             Class => "New class\n--\n--",
             Task | User | Service => "New task",
             Decision => "Decision?",
-            Parallel | Inclusive | EventBased | Group | Envelope => "",
+            Parallel | Inclusive | EventBased | Group | Envelope | Electrical(_) => "",
             Oval | Round | Box => "New step",
             _ => self.title(),
         }
     }
     pub fn external(self) -> bool {
-        self.fixed_ratio() || matches!(self, Actor)
+        self.fixed_ratio() || matches!(self, Actor | Electrical(_))
     }
 }

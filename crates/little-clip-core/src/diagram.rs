@@ -19,6 +19,23 @@ pub mod mermaid;
 /// Maximum decoded UTF-8 source size for an explicit native drawing.
 pub const MAX_DRAWING_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 
+/// Maximum path segments in a native diagram frame, including glyph outlines.
+pub const MAX_PAINT_SEGMENTS: usize = 262_144;
+
+/// Upper bound on either axis of the character drawing canvas.
+pub const GRID_AXIS_LIMIT: usize = 256;
+
+/// Narrow GoAT and SvgBob drawings can spend more of the existing cell
+/// budget vertically. The Ditaa bridge has a separate row limit.
+pub fn fits_character_grid(format: Format, width: usize, height: usize) -> bool {
+    let max_rows = if format == Format::Ditaa {
+        128
+    } else {
+        GRID_AXIS_LIMIT
+    };
+    width <= GRID_AXIS_LIMIT && height <= max_rows && width * height <= 32_768
+}
+
 /// Apply disjoint UTF-8 byte ranges from a single source revision. Insertions
 /// at the same boundary retain input order and must precede a replacement there.
 /// Reject the whole change if a range overlaps or splits a character.
@@ -230,9 +247,9 @@ impl Format {
             .or_else(|| match extension.to_ascii_lowercase().as_str() {
                 "dsl" => structurizr_signature(source).then_some(Self::Structurizr),
                 "tex" => tikz_signature(source).then_some(Self::Tikz),
-                "diag" => blockdiag_format(source),
+                "diag" => blockdiag_format(source).or_else(|| anonymous_diag_file(source)),
                 "edn" | "bf" => bytefield_signature(source).then_some(Self::Bytefield),
-                "bob" => svgbob_signature(source).then_some(Self::Svgbob),
+                "bob" => svgbob_file(source).then_some(Self::Svgbob),
                 "mmd" => mermaid_signature(source).then_some(Self::Mermaid),
                 "dot" => dot_signature(source).then_some(Self::Graphviz),
                 "xml" => {
@@ -399,10 +416,19 @@ fn tikz_signature(source: &str) -> bool {
 }
 
 fn umlet_signature(source: &str) -> bool {
-    xml_root_matches(source, None, &[b"diagram"])
+    xml_root_matches(source, None, &[b"diagram", b"umlet_diagram"])
         && source.contains("<element>")
         && source.contains("<panel_attributes>")
         && source.contains("<coordinates>")
+}
+
+#[cfg(test)]
+#[test]
+fn historical_umlet_xml_is_recognized_as_a_snippet() {
+    let source = "<umlet_diagram><element><type>com.umlet.element.base.Class</type>\
+        <coordinates><x>0</x><y>0</y><w>100</w><h>50</h></coordinates>\
+        <panel_attributes>Person</panel_attributes></element></umlet_diagram>";
+    assert_eq!(Format::from_snippet(source), Some(Format::Umlet));
 }
 
 fn blockdiag_format(source: &str) -> Option<Format> {
@@ -422,6 +448,59 @@ fn blockdiag_format(source: &str) -> Option<Format> {
     // and comment rules; this remains a bounded hint, never a second parser.
     let header = format!("digraph{}", &source[end..]);
     dot_signature(&header).then_some(format)
+}
+
+// The tools in the blockdiag family also accept bare braces or a shared
+// 'diagram' header. Only infer a dialect for .diag files, never for pasted
+// text. An ordinary A -> B edge alone could be any of three languages.
+fn anonymous_diag_file(source: &str) -> Option<Format> {
+    use std::sync::LazyLock;
+    static LITERALS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?s)/\*.*?\*/|//[^\r\n]*|#[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#,
+        )
+        .expect("static diagram comment and string syntax")
+    });
+    static HINTS: LazyLock<Vec<(Format, regex::Regex)>> = LazyLock::new(|| {
+        [
+            (Format::Nwdiag, r"(?:^|[;{}])\s*network\b[^;{}=\[\]]*\{"),
+            (Format::Actdiag, r"(?:^|[;{}])\s*lane\b[^;{}=\[\]]*\{"),
+            (Format::Packetdiag, r"(?m)(?:^|[;{}])\s*\d+\s*-\s*\d+\s*:"),
+            (
+                Format::Rackdiag,
+                r"(?:^|[;{}])\s*(?:rack\b[^;{}=]*\{|\*\s+\w|\d+\s*:\s*\w)",
+            ),
+            (
+                Format::Seqdiag,
+                r"\b(?:alt|loop|opt|par)\s*\{|=>|===|\b(?:leftnote|rightnote)\s*=|\[\s*activated\b",
+            ),
+            (
+                Format::Blockdiag,
+                r"\bgroup\b[^;{}=\[\]]*\{|->[^\n;{}]*->|>-|-<|\b(?:numbered|hstyle)\s*=",
+            ),
+        ]
+        .into_iter()
+        .map(|(format, hint)| {
+            (
+                format,
+                regex::Regex::new(hint).expect("static diagram dialect hint"),
+            )
+        })
+        .collect()
+    });
+    let prefix = &source[..source.floor_char_boundary(source.len().min(32 * 1024))];
+    let text = dot_trivia(prefix.trim_start_matches('\u{feff}'))?;
+    let rest = if text.starts_with('{') {
+        text
+    } else {
+        let tail = text.strip_prefix("diagram")?;
+        dot_signature(&format!("digraph{tail}")).then_some(tail)?
+    };
+    let tokens = LITERALS.replace_all(rest, " ");
+    let (_, body) = tokens.split_once('{')?;
+    HINTS
+        .iter()
+        .find_map(|(format, hint)| hint.is_match(body).then_some(*format))
 }
 
 fn vega_format(source: &str) -> Option<Format> {
@@ -523,9 +602,17 @@ fn structurizr_signature(source: &str) -> bool {
     let Some(header) = HEADER.find(source) else {
         return false;
     };
-    let Some(body) = dot_trivia(&source[header.end()..]) else {
+    let Some(mut body) = dot_trivia(&source[header.end()..]) else {
         return false;
     };
+    // A workspace may choose the identifier scope before declaring its model.
+    if let Some(directive) = body.strip_prefix("!identifiers")
+        && directive.starts_with(char::is_whitespace)
+        && let Some((scope, rest)) = directive.split_once('\n')
+        && matches!(scope.trim(), "hierarchical" | "flat")
+    {
+        body = dot_trivia(rest).unwrap_or_default();
+    }
     ["model", "views"].iter().any(|keyword| {
         body.strip_prefix(keyword)
             .and_then(dot_trivia)
@@ -830,6 +917,39 @@ fn svgbob_signature(source: &str) -> bool {
         && source.lines().any(|line| line.trim().starts_with('|'))
 }
 
+// A .bob gallery or circuit often starts with whitespace, a wire or an arc
+// instead of a rectangular frame. Keep the stricter clipboard signature.
+fn svgbob_file(source: &str) -> bool {
+    let source = &source[..source.floor_char_boundary(source.len().min(32 * 1024))];
+    let lines = source.lines().take(128);
+    if source.trim_start().starts_with("o->")
+        && lines
+            .clone()
+            .skip(1)
+            .filter(|line| {
+                line.matches([
+                    '-', '.', '|', '_', '/', '\\', '(', ')', '\'', '─', '│', '═', '║',
+                ])
+                .nth(3)
+                .is_some()
+            })
+            .nth(1)
+            .is_some()
+    {
+        return true;
+    }
+    svgbob_signature(source.trim_start())
+        || (lines
+            .clone()
+            .filter(|line| line.contains("+--") || line.contains("--+"))
+            .nth(1)
+            .is_some()
+            && lines
+                .filter(|line| line.matches('|').nth(1).is_some())
+                .nth(1)
+                .is_some())
+}
+
 fn lini_declaration(line: &str) -> bool {
     let Some(rest) = line.trim_start().strip_prefix('|') else {
         return false;
@@ -983,12 +1103,16 @@ fn mermaid_signature(source: &str) -> bool {
     let Some(mermaid::Header {
         family: word,
         arguments: rest,
-        ..
+        line,
     }) = mermaid::header(body, usize::MAX)
     else {
         return false;
     };
     match word {
+        "json" | "json-beta" if rest.is_empty() => {
+            body[line.end..].trim_start().starts_with(['{', '['])
+        }
+        "yaml" | "yaml-beta" if rest.is_empty() => mermaid::yaml_signature(&body[line.end..]),
         "graph" | "flowchart" => rest
             .split(|value: char| value.is_whitespace() || value == ';')
             .next()
@@ -1001,7 +1125,11 @@ fn mermaid_signature(source: &str) -> bool {
         "gantt" | "timeline" | "journey" | "mindmap" | "kanban" | "xychart" | "xychart-beta"
         | "block-beta" | "block" | "packet-beta" | "packet" | "architecture-beta" | "gitGraph:"
         | "sankey" | "sankey-beta" | "radar-beta" | "radar-beta:" | "treemap-beta" | "treemap"
-        | "zenuml" => rest.is_empty() || rest.starts_with(';'),
+        | "zenuml" | "cynefin-beta" | "eventmodeling" | "ishikawa-beta" | "railroad-beta"
+        | "railroad-abnf-beta" | "railroad-ebnf-beta" | "railroad-peg-beta" | "treeView-beta"
+        | "usecase-beta" | "venn-beta" | "wardley-beta" | "agentflow-beta" | "swimlane-beta" => {
+            rest.is_empty() || rest.starts_with(';')
+        }
         _ => false,
     }
 }
@@ -1045,6 +1173,61 @@ mod tests {
         for span in [3..5, 0..4, 4..12, 5..99, 1..6] {
             assert!(apply_edits(source, vec![(0..2, ""), (span, "x")]).is_err());
         }
+    }
+
+    #[test]
+    fn bob_files_recognize_indented_wiring_without_claiming_clipboard_text() {
+        let circuit = "\n  +---o-----+\n  |         |\n  |   +-----+\n  |   |\n  +---+\n";
+        let path = Path::new("circuit.bob");
+        assert_eq!(
+            Format::from_source_path(path, circuit),
+            Some(Format::Svgbob)
+        );
+        assert_eq!(Format::from_snippet(circuit), None);
+        assert_eq!(Format::from_source_path(path, "A | B\n--|--\nC | D"), None);
+    }
+
+    #[test]
+    fn shared_headers_require_unambiguous_file_syntax() {
+        for (source, kind) in [
+            ("diagram {group {A -> B;}}", Format::Blockdiag),
+            ("diagram \"A { B\" {lane Client {A;}}", Format::Actdiag),
+            ("{ A -> B [rightnote = \"yes\"]; }", Format::Seqdiag),
+            (
+                "{ colwidth = 32\n0-7: Header\n8-9: Flags\n}",
+                Format::Packetdiag,
+            ),
+            ("{ * server 1; * server 2; }", Format::Rackdiag),
+            (
+                "{ // lane Person {\n network lan { A; B; } }",
+                Format::Nwdiag,
+            ),
+        ] {
+            assert_eq!(Format::from_source_extension("diag", source), Some(kind));
+            assert_eq!(Format::from_snippet(source), None);
+        }
+        for source in [
+            "diagram { A -> B; }",
+            r#"diagnostics { network home { A } }"#,
+            r#"{A [label = "lane Guest { a }"]; /* -> -> */}"#,
+            r#"{"name":"A => B", "contents":"0-7: test"}"#,
+        ] {
+            assert_eq!(Format::from_source_extension("diag", source), None);
+        }
+        let scoped = "workspace {\n  !identifiers hierarchical\n // Scope\n model { }\n}";
+        assert_eq!(
+            Format::from_source_extension("dsl", scoped),
+            Some(Format::Structurizr)
+        );
+        let plot = "o->  Network\n .----.\n | OK |\n '----'";
+        assert_eq!(
+            Format::from_source_extension("bob", plot),
+            Some(Format::Svgbob)
+        );
+        assert_eq!(
+            Format::from_source_extension("bob", "o-> pointer\nordinary text"),
+            None
+        );
     }
 
     #[test]
@@ -1700,6 +1883,17 @@ mod tests {
     #[test]
     fn mmd_files_need_diagram_headers_instead_of_extension_only_detection() {
         for source in [
+            "json\n{\"order\": 12}",
+            "json-beta\n[1, 2, 3]",
+            "json\n{}",
+            "yaml\nservice: api",
+            "yaml-beta\n# routes\n- /orders",
+            "eventmodeling\ntf 01 ui Shop",
+            "treeView-beta\n  root",
+            "railroad-ebnf-beta\n  version = core",
+            "wardley-beta\ntitle Map",
+            "venn-beta\n  set A:1",
+            "ishikawa-beta\n  Cause",
             "gitGraph:\n  commit",
             "sankey\nFarms,Market,4",
             "radar-beta:\n  axis a,b,c",
@@ -1719,7 +1913,12 @@ mod tests {
             "# Ordinary Markdown\n\nC4Container is a diagram type.",
             "pie recipes\n========",
             "sankey diagrams in Markdown\n========",
+            "eventmodeling overview\n========",
             "%%{init: {\nflowchart LR\n",
+            "json\nan essay about data",
+            "yaml\nhttps://example.org",
+            "{\"order\": 42}",
+            "service: api",
             "graph theory introduction",
             "```mermaid\nflowchart LR\nA-->B\n```",
         ] {

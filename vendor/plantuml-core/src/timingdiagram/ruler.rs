@@ -117,7 +117,7 @@ impl TimingRuler {
                 }
             }
         }
-        self.hcf.get()
+        self.hcf.get().max(1)
     }
 
     /// Distinct non-zero absolute values, largest first.

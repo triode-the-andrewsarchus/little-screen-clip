@@ -305,6 +305,13 @@ mod tests {
     }
 
     #[test]
+    fn floating_notes_survive_composite_state_simplification() {
+        let svg = render("@startuml\nstate Controller {\n}\nnote as PARAMS\ncount 4\nend note\n@enduml");
+        assert!(svg.contains(">Controller</text>"));
+        assert!(svg.contains(">count 4</text>"));
+    }
+
+    #[test]
     fn hiding_a_state_hides_its_links() {
         let svg = render(
             "@startuml\nstate A\nstate B $x\nstate C\nA --> B : go\nB --> C : next\n\

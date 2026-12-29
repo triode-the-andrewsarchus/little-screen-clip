@@ -2,6 +2,7 @@
 //! coordinates. A gesture commits the complete set of affected XML ranges.
 use super::*;
 use canvas::{Pick, Scene, Tip, View};
+use clip_diagrams::diagram::drawio_source::{CellStyle, Circuit};
 use clip_ui::ui_appearance::WorkbenchColors;
 use egui::{Color32, Pos2};
 use kind::Kind;
@@ -61,14 +62,25 @@ impl Shape {
     }
 
     fn umlet(s: &str, n: Node) -> Option<Self> {
-        let id = child(n, "id")?.text()?;
+        let id = uml::element_id(n)?;
         if id == "Relation" {
             return None;
         }
         let panel = Panel::read(s, n);
         Some(Self {
             id: id.into(),
-            kind: Kind::from_tag(Format::Umlet, id),
+            kind: match id {
+                "Class" | "ActiveClass" => Kind::Class,
+                "Actor" => Kind::Actor,
+                "UseCase" => Kind::UseCase,
+                "Note" => Kind::Note,
+                "State" => Kind::State,
+                "InitialState" => Kind::Start,
+                "FinalState" => Kind::End,
+                "Package" => Kind::Package,
+                "Systemborder" | "InteractionFrame" => Kind::Group,
+                _ => Kind::from_tag(Format::Umlet, id),
+            },
             geo: Geometry::read(s, child(n, "coordinates")?, true)?,
             caption: panel.label(s, false),
             paint: Paint::umlet(panel),
@@ -151,9 +163,10 @@ impl<'a, 'i> Index<'a, 'i> {
             Format::Drawio => "root",
             _ => "BPMNPlane",
         };
-        let mut pages = root.descendants().filter(|n| {
-            n.has_tag_name(tag)
-                && (format != Format::Bpmn || n.has_tag_name((process::LAYOUT, tag)))
+        let mut pages = root.descendants().filter(|n| match format {
+            Format::Umlet => *n == root && (n.has_tag_name(tag) || n.has_tag_name("umlet_diagram")),
+            Format::Bpmn => n.has_tag_name((process::LAYOUT, tag)),
+            _ => n.has_tag_name(tag),
         });
         let page = pages
             .nth(at)
@@ -220,7 +233,7 @@ impl<'a, 'i> Index<'a, 'i> {
         self.items(format)
             .filter_map(|n| match format {
                 Format::Drawio => self.draw_link(s, n, shapes),
-                Format::Umlet if child(n, "id").and_then(|id| id.text()) == Some("Relation") => {
+                Format::Umlet if uml::element_id(n) == Some("Relation") => {
                     Link::umlet(s, n, shapes, self.step / 10.)
                 }
                 Format::Bpmn if n.has_tag_name((process::LAYOUT, "BPMNEdge")) => {
@@ -259,6 +272,11 @@ impl Layout {
         let mut links = index.links(format, s, &shapes);
         if links.len() > 256 {
             return Err("Use up to 256 connections on the layout canvas.".into());
+        }
+        for shape in &mut shapes {
+            if let Some(placement) = &mut shape.placement {
+                placement.artwork = mx::Artwork::prepare(&placement.style, shape.geo.rect.size());
+            }
         }
         let next_id = (1u32..)
             .map(|i| format!("clip{i}"))

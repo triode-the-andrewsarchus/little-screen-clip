@@ -49,6 +49,25 @@ pub(super) fn annotate(output: &tikra::Output, source: &str) -> Result<String, S
     let svg = &output.svg;
     let document = super::super::svg_document(svg)?;
     let root = document.root_element();
+    if let Some(warning) = output.warnings.first()
+        && output.parts.is_empty()
+        && !root.descendants().any(|node| {
+            matches!(
+                node.tag_name().name(),
+                "path"
+                    | "text"
+                    | "line"
+                    | "polyline"
+                    | "polygon"
+                    | "circle"
+                    | "ellipse"
+                    | "rect"
+                    | "use"
+            )
+        })
+    {
+        return Err(format!("TikZ/PGF produced no visible diagram. {warning}"));
+    }
     let Some(view_box) = super::super::svg_viewbox(root)? else {
         return Ok(svg.clone());
     };
