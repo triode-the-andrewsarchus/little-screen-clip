@@ -56,7 +56,12 @@ Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
 install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
 
-Parquet, Arrow IPC, Feather v2 and DuckDB samples use the system Python
+For DjVu, XPS and dotLottie previews, install the readers you need
+(`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
+bubblewrap and system Python with Pillow. Linux packages use libarchive
+and Type 2 AppImages use 7-Zip. Offline page layout uses Chromium.
+
+Parquet, Arrow IPC, Feather v2 and DuckDB paging use the system Python
 inside bubblewrap with user namespaces and `--ro-bind-fd` support. With
 `uv` installed, add the readers alongside the local Cargo build.
 

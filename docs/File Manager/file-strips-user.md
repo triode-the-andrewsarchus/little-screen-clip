@@ -27,7 +27,10 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | [MIDI](strip:midi) | .mid .midi .kar .rmi | Piano roll with time and pitch. Select a passage to audition it. |
 | [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
 | [Elementary MPEG video](strip:mpeg-video) | .m1v .m2v | MPEG-1 or MPEG-2 video frame preview. Raw streams may need playback to establish their duration. |
-| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Supported native Bitwig headers show saved project metadata. |
+| [Pure Data patches](strip:patches) | .pd | Follow the cables between saved objects. Select a subpatch and open it to inspect its own wiring. |
+| [Synth presets](strip:presets) | .vstpreset .sysx .vcvs .vcvm | View saved identifiers, parameter data or packet boundaries. Files does not load the plug-in or send MIDI. |
+| [Wavetables](strip:wavetable) | .wt | Compare cycles and move through the table to inspect the waveform. |
+| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Bitwig shows recognized arranger clips and falls back to saved metadata for unsupported structures. |
 | [MuseScore packages](strip:score-package) | .mscz | Score metadata and counts for parts, measures and notes. |
 | [Multisample instruments](strip:instruments) | .sfz .sf2 .nki .dspreset .dslibrary .multisample .xrni .exs .xml | [Keyboard and velocity mapping](../multisample_readers-user.md). EXS and XML need a recognized instrument with mapped regions. |
 | [VCV Rack](strip:rack) | .vcv .vcvss | Patch or selection with modules and cables. |
@@ -63,6 +66,10 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
 | [ComfyUI workflow](strip:workflow) | .json | Pan and zoom the saved graph. **Original file** returns to the JSON. Files never runs the workflow. |
 | [Image with workflow](strip:workflow-png) | .png | Open the graph and choose **Original file** to see the image. |
+| [Bitmap fonts](strip:bitmap-font) | .bdf .pcf .psf .psfu .pcf.gz .psf.gz .psfu.gz | Read glyphs at their pixel resolution. Type a specimen in the viewer. |
+| [Display profiles](strip:color-profile) | .icc .icm | Compare the saved primaries and response curves with reference colors where available. |
+| [GPU textures](strip:textures) | .ktx .ktx2 .vtf | Inspect individual color channels, mip levels, faces and layers. |
+| [dotLottie animations](strip:animation) | .lottie | Watch the start of the animation. Open the file to choose an animation, scrub frames, set the speed or loop it. |
 | [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 | Letter samples from the font or collection. |
 | [Embroidery](strip:embroidery) | .pec .pes .phb .phc .jef .ptn .jef+ .jpx .exp .stx .sew .hus .vip .dst .tap .exy .dsb .dsz .fxy .10o .inb .ksm .u01 .zxy .stc .vp3 .xxx .tbf .shv .emd .mit .pcs .pcq .pmv .spx .zhs | Thread colors and sewn paths. |
 
@@ -81,6 +88,9 @@ The header tells you what the row counts. A document can have more pages, cells 
 
 | Format | File names | Preview |
 | --- | --- | --- |
+| [Fixed pages](strip:paper) | .xps .oxps | First page. Open to page through the document and zoom in. |
+| [DjVu scans](strip:scans) | .djvu .djv | Scan preview with page navigation and zoom. |
+| [Bibliographies](strip:bibliography) | .bib .ris | Filter by title, author or year. Select an entry to copy its citation or inspect the saved fields. |
 | [PDF](strip:pdf) | .pdf | Page thumbnails. Click a page to open it or select a range to copy. |
 | [Office documents](strip:office) | .doc .docx .odt .rtf .ppt .pptx .odp .docm .dotx .dotm .ott .odg .otg .pptm .potx .potm .ppsx .ppsm .pps .otp | Page previews after conversion. Drawings, slides and some templates need LibreOffice. Macros stay disabled. |
 | [Spreadsheets and delimited text](strip:sheet) | .csv .tsv .xlsx .xls .xlsb .ods .xlsm .xltx .xltm .xlam .ots | Worksheet cells. Measurements, radio channels and trajectories can take priority over a CSV grid. |
@@ -90,13 +100,13 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Page previews and navigation through the contained images. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
 | [Mailboxes](strip:mailbox) | .mbox | Message subjects, envelopes and excerpts. Select a message to read its available details. |
-| [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Embedded resources are reported as metadata. |
+| [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Choose **Show offline layout** to see saved styles and embedded images when available. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
 | [Web shortcuts](strip:shortcut) | .url .webloc .gdoc .gsheet .gslides .gform .gdraw | Check the address, then choose **Load web page** to browse inside Files or follow the link in your browser. |
 | [Local HTML](strip:offline-html) | .html .htm .xhtml | The strip shows headings and text. Open the file for an optional offline layout with inline styles. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
-| [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Column or table summaries and bounded samples when the corresponding reader is available. |
+| [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Open to page through rows and columns. Select a base table for DuckDB. |
 | [Model tensors and graphs](strip:tensor-models) | .safetensors .gguf .onnx | Declared tensor shapes, model metadata or graph operators. Inspection does not run the model. |
 | [Chess games](strip:chess) | .pgn | Recorded moves and replayed board positions. |
 | [Family records](strip:genealogy) | .ged | People, families and links from GEDCOM records. |
@@ -119,6 +129,10 @@ Each row fits its subject into the available space. Use the dimensions and units
 
 | Format | File names | Preview |
 | --- | --- | --- |
+| [Motion capture](strip:motion) | .bvh | Orbit the skeleton, inspect a joint and play or scrub poses. |
+| [LiDAR surveys](strip:lidar) | .las .laz | Inspect a sampled point cloud. Switch between elevation, intensity, classification and recorded color when available. |
+| [Robot assemblies](strip:robot) | .urdf .sdf | Move joints and compare visual and collision geometry. |
+| [Level resources](strip:levels) | .wad .pk3 .pk4 | Browse saved maps, plan views and supported textures. |
 | [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .step .stp .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. STEP and IGES require the isolated CAD helper. |
 | [Gaussian scenes](strip:gaussian) | .ply .splat .sog .spz .glb | Orbit previews for supported splat data. |
 | [Print packages](strip:print-package) | .3mf .amf | Mesh previews with saved units and available print metadata. |
@@ -127,6 +141,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
 | [Wavefront materials](strip:materials) | .mtl | Material library samples. |
 | [G-code](strip:toolpath) | .gcode .gco | Toolpath preview. |
+| [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |
 | [Fitness activities](strip:fitness) | .fit | Activity track and recorded sensor values where available. |
 | [Astronomical images](strip:astronomy) | .fits .xisf | Image preview with saved header and capture information. |
@@ -192,6 +207,8 @@ Compare the first two examples. Pikchr and Mermaid describe the same three steps
 | [Drawing editors](strip:editors) | .excalidraw .excalidraw.json .json .drawio .dio .drawio.xml .dio.xml .xml | Excalidraw or diagrams.net drawing. |
 | [Wiring](strip:wiring) | .wireviz .wire.yaml .wire.yml .yaml .yml | WireViz harness. |
 | [UML and architecture](strip:uml) | .nomnoml .noml .plantuml .puml .pu .iuml .structurizr .dsl .umlet .uxf .xml | Class, deployment, sequence or architecture drawing. |
+| [Mind maps](strip:mindmap) | .xmind | Choose a sheet, find a topic, collapse branches and read notes. |
+| [Godot scenes and resources](strip:godot) | .tscn .tres .godot | Follow the scene tree and inspect saved properties. **Scene positions** plots 2D node origins. |
 | [Database diagrams](strip:schema) | .dbml .erd .er | Tables, fields and relationships. XML variants retain their text view. |
 | [Bytefield](strip:bytefield) | .bytefield .edn .bf | Packet layout. |
 | [Vega charts](strip:charts) | .vega .vegalite .vega.json .vg.json .vega-lite.json .vegalite.json .vl.json .json | Vega or Vega-Lite chart. |
@@ -214,7 +231,8 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | Format | File names | Preview |
 | --- | --- | --- |
 | [Directories](strip:folders) | Folder | Child cards for browsing a folder’s contents. |
-| [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. |
+| [Linux packages](strip:software) | .deb .rpm .pkg.tar.zst .pkg.tar.xz .AppImage | Inspect package details, dependencies where available, file sizes and folders without installing anything. |
+| [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. Recognized ZIP documents can switch between their reader and **Archive contents**. |
 | [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
 | [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |
 | [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |

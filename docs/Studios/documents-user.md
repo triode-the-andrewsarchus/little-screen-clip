@@ -26,9 +26,12 @@ Open a file in Files or choose **Interact** on its Canvas attachment. Use **Filt
 
 - In a PGN game, select a move to see the resulting position. Replay follows the main line of the first game. In a GEDCOM tree, select a person or family to follow their connections.
 - Select a CAN signal to highlight its bits, a request in a HAR waterfall to see its timing, or a staff measure in a MuseScore package to see its notes.
-- In a music project, select a clip and zoom in to compare its position with adjacent tracks. Open the project directly in Files to check up to 256 relative sample references within its directory. Bitwig files show saved header information only.
+- In a music project, select a clip and zoom in to compare its position with adjacent tracks. Open the project directly in Files to check up to 256 relative sample references within its directory. Bitwig shows the track and clip data it recognizes. Files with unsupported layouts may show only the saved project details.
 - Use **Shadow stretch** on a FITS or XISF image to bring out faint detail without changing the file.
-- Table samples show up to 128 rows and 32 columns. Numeric ranges and null counts describe the sample. For DuckDB, the preview lists tables and samples the first one.
+- Tables open in windows of up to 128 rows and 32 columns. Use **Previous**, **Next**, the page number and the column arrows to move through the file. Numeric ranges and null counts describe the current page. In DuckDB, choose a base table from the list. Saved views are listed without running their queries.
+- On a mind map, choose a sheet and filter by topic. Select **Locate** to center the topic. Collapse a branch to make room for the rest of the map. In Pure Data, **Open subpatch** follows a saved patch into its own diagram.
+- For a saved MHTML page, choose **Show offline layout** to render the saved HTML with local copies of styles and images. Missing resources stay offline. Larger pages may have only a text view.
+- In a Linux package, filter by part of a path to find an installed file or inspect the recorded dependencies. Opening the package never installs it.
 
 ## JSON Canvas
 

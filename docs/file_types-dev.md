@@ -111,12 +111,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] SMPTE header metadata (timecode, edgecode, film stock, colorimetric specifications)
     - [ ] `.drm` — Procreate Dreams animation project
     - [ ] `.heics`, `.heifs` — HEIC / HEIF image sequence
-    - [ ] `.icc`, `.icm` — ICC color profile / Image Color Matching profile
+    - [x] `.icc`, `.icm` — ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.
     - [x] `.cube` — compare a reference chart before and after a 3D LUT with domain bounds.
     - [x] `.jfif` — JPEG File Interchange Format; photo/list previews, Image Studio editing and quality-controlled JPEG export
     - [ ] `.jxr`, `.wdp` — JPEG XR / Windows Media Photo
-    - [ ] `.ktx`, `.ktx2` — Khronos Texture format (ASTC/BCn and Basis Universal)
-    - [ ] `.lottie` — dotLottie vector animation
+    - [x] `.ktx`, `.ktx2` — 2D textures, mip levels, arrays, cubemap crosses and channel isolation. Supports little-endian KTX 1, KTX 2 with raw, Zstandard or zlib levels, common 8-bit layouts, BCn, ETC2 and ASTC. Previews sample up to 64 layers with 128 MiB input and expansion limits.
+      - [ ] Basis Universal pixel decoding and volume textures. BasisLZ shows metadata only.
+    - [x] `.lottie` — v1/v2 packaged JSON animations, embedded images, animation selection, scrubbing, looping and speed via isolated libtlottie. No state machine execution.
     - [ ] `.pct`, `.pic` — Apple QuickDraw PICT (May need disambiguation with PIC microcontroller files and Bio-Rad microscopy on `.pic`)
     - [x] `.pcx` — PC Paintbrush RLE images (monochrome, CGA/EGA bit planes, indexed 16/256-color, grayscale and 24-bit RGB); shared photo/color previews and Image Studio, with lossless 24-bit PCX saving and raster export (transparency composited on white for PCX output)
     - [ ] `.sgi`, `.rgb` — Silicon Graphics Image
@@ -140,8 +141,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.eot` — Embedded OpenType
   - [ ] `.pfa`, `.pfb` — PostScript Type 1
   - [ ] `.afm`, `.pfm` — Adobe Type 1 font metrics (ASCII / printer font metrics)
-  - [ ] `.psf` — Linux PC Screen Font (console font)
-  - [ ] `.bdf`, `.pcf` — bitmap fonts
+  - [x] `.psf`, `.psfu`, `.psf.gz`, `.psfu.gz` — PSF1 and PSF2 console fonts, Unicode aliases or glyph indices, a clickable glyph grid and editable sample text. Multi-character sequences are skipped.
+  - [x] `.bdf`, `.pcf`, `.pcf.gz` — monochrome bitmap font specimens with glyph metrics and editable sample text. Character codes are used directly. The shared bitmap atlas is limited to 4,194,304 pixels.
   - [ ] `.fon`, `.fnt` — legacy bitmap / Windows font resources
   - [ ] `.sfd` — FontForge source
 - [ ] Video
@@ -299,17 +300,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.map` — JavaScript / CSS source map (May need disambiguation with game engine level / GIS map files)
     - [ ] `.mdx` — Markdown with embedded JSX components
       - [ ] Front matter parsing (YAML, TOML) and exported component / layout metadata
-    - [x] `.parquet` — row and row-group counts, column schema, sample statistics and virtualized first-batch grid.
+    - [x] `.parquet` — row and row-group counts, column schema, per-page statistics and a paged grid.
       - [ ] File metadata footer (schema, row group counts, creator string, key-value metadata dictionaries)
-    - [x] `.arrow`, `.feather` — Arrow IPC file/stream and Feather v2 schemas and sampled rows.
-      - [ ] Full batch paging and encoding details.
+    - [x] `.arrow`, `.feather` — Arrow IPC and Feather v2 schema, rows across batches and column windows.
+      - [ ] Per-batch encoding details.
     - [ ] `.raml` — RESTful API Modeling Language
     - [ ] OpenAPI / Swagger (`openapi.yaml`, `openapi.json`, `swagger.yaml`, `swagger.json`) — RESTful API specifications (API info, paths, HTTP operations, request/response schemas, parameters, and security definitions)
     - [x] `.sqlite`, `.sqlite3`, `.db`, `.db3` — read-only bounded SQLite snapshot browser with clickable schema strips, table selection, 200-row paging, shared virtualized grid, declared columns/foreign keys and guarded rename
       - [x] Database schema definitions, `PRAGMA user_version` and `PRAGMA application_id`
       - [ ] Live WAL/journal merging, complete table row counts, query console, evaluated views/virtual/generated columns and database editing (checkpointed main file only; 128 MiB input, 512 objects, first 32 ordinary columns per page)
-    - [x] `.duckdb`, `.ddb` — base table names, estimated row counts and first-table column types and sample.
-      - [ ] Table selection, view catalogs and paging beyond the first batch.
+    - [x] `.duckdb`, `.ddb` — choose a base table, page through rows and columns, inspect schema and per-page statistics.
+      - [x] View names are listed without executing the saved queries.
     - [ ] `.styl`, `.stylus` — Stylus stylesheet
     - [ ] `.ttl`, `.n3`, `.nq`, `.nt` — RDF semantic data formats (Turtle, Notation3, N-Quads, N-Triples)
     - [ ] `.webmanifest`, `.webapp` — Web App Manifest
@@ -437,7 +438,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] `.fs`, `.vs` (ISF) — Interactive Shader Format for real-time video synthesis and VJ effects (GLSL shader with embedded JSON header: inputs, parameter sliders, color uniforms, audio FFT textures, and multi-pass rendering)
     - [ ] Visual and node-based programming
       - [x] ComfyUI `.json` — graph strip, pan and zoom in Files and Canvas, and access to the original JSON. Graphs are displayed without running nodes.
-      - [ ] `.pd` — Pure Data patch
+      - [x] `.pd` — Pure Data patch layout, connections and subpatches.
       - [ ] `.maxpat` — Max/MSP patch
       - [ ] vvvv project / patch (format varies by generation)
       - [ ] `.toe`, `.tox` — TouchDesigner project/component
@@ -477,7 +478,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.azw3` — Kindle Format 8
   - [ ] `.mobi` — Mobipocket
   - [x] `.fb2` — FictionBook chapters, metadata and embedded artwork in the offline book reader.
-  - [ ] `.djvu`, `.djv` — scanned-document format
+  - [x] `.djvu`, `.djv` — scanned pages with zoom and navigation through DjVuLibre.
   - [x] `.ppt`, `.pptx`, `.odp`
     - [ ] Presentation properties, slide titles, and presentation notes
   - [x] `.pptm`, `.potx`, `.potm`, `.ppsx`, `.ppsm`, `.pps`, `.otp` — paginated presentations, templates and slide shows using headless LibreOffice with macros disabled. The viewer works on the converted PDF.
@@ -487,12 +488,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.one`, `.onepkg` — Microsoft OneNote notebook / package
   - [ ] `.org` — Emacs Org-mode document (May need disambiguation with Lotus Organizer files)
     - [ ] File keywords (`#+TITLE:`, `#+AUTHOR:`, `#+TAGS:`) and property drawers (`:PROPERTIES:`)
-  - [ ] `.xps`, `.oxps` — XML Paper Specification
+  - [x] `.xps`, `.oxps` — fixed pages through xpstopng, with page selection and zoom.
   - [ ] `.chm` — Compiled HTML Help
   - [x] `.mht`, `.mhtml` — offline MIME text and HTML body with an attachment inventory.
-    - [ ] Reconstructing page layout with embedded resources.
-  - [ ] `.ris` — Research Information Systems bibliography format
-  - [ ] `.bib` — BibTeX bibliography database (entry types `@article`, `@book`, `@inproceedings`, `@techreport`; citation keys, authors, titles, journal/conference metadata, DOIs, and abstracts)
+    - [x] Offline Chromium layout with saved styles and supported raster images by location or Content-ID. The 1 MiB reconstruction budget can leave larger pages in text view.
+  - [x] `.ris` — tagged references, multiple authors, continuation lines and copyable citations.
+  - [x] `.bib` — entry keys and types, authors, nested titles, venue, DOI, raw fields and copyable citations. UTF-8, without TeX expansion.
   - [ ] UI/UX design, publishing, and visual canvases
     - [ ] `.fig` — Figma offline design file
       - [ ] Canvas node hierarchy, frame count, component definitions, and style catalog
@@ -505,7 +506,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Embedded XMP packet (title, page count, document geometry, fonts, swatches)
     - [x] `.canvas` — JSON Canvas board with pan, zoom, groups, edges, text, file attachments and opt-in web embeds. Nested boards have a four-level limit and cycle checks.
       - [x] Node list, board overview and connector information
-    - [ ] `.xmind` — XMind mind-map workbook (topic hierarchy, central topic, subtopic branches, sheet navigation, notes, and relationship connectors)
+    - [x] `.xmind` — JSON and legacy XML workbook sheets, searchable topics, notes, folding, outlines and relationships. Layout follows topic structure.
 - [ ] Spreadsheets
   - [x] `.csv`
   - [x] `.ods`
@@ -547,7 +548,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
     - [x] `.blend` — embedded Blender thumbnail in Files and Canvas
       - [ ] Native Blender scene import and editing
-    - [ ] `.bvh` — Biovision Hierarchy motion capture animation (skeleton joint hierarchy, root offsets, motion frame count, frame timing, and rotational channel curves)
+    - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
     - [ ] `.abc` — Alembic 3D animation cache (HDF5 or Ogawa binary container: animated point clouds, mesh deformations, camera tracks, transformations, and bounding box hierarchy)
     - [x] `.mtl` — Wavefront material library samples in Files and Canvas
     - [ ] `.x_t`, `.x_b` — Parasolid CAD model (text / binary)
@@ -572,15 +573,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] `.ipt`, `.iam` — Autodesk Inventor Part and Assembly
         - [ ] Document summary properties, physical mass properties, active material
     - [ ] Point clouds and LiDAR surveys
-      - [ ] `.las`, `.laz` — ASPRS LiDAR point cloud (binary / compressed LAS)
-        - [ ] LAS header (point count, bounding box X/Y/Z, coordinate reference system, GPS time range, return breakdown)
+      - [x] `.las`, `.laz` — LAS 1.0–1.4 and chunked LASzip. Files and Canvas stream a bounded sample. The viewer varies point density with zoom, movement and memory headroom. Color by elevation, intensity, classification or available RGB.
+        - [x] Source point count, XYZ bounds, local origin, returns, WKT or inline EPSG keys from variable-length records and GPS time range of sampled points.
+        - [ ] Extended projection records, full-survey GPS statistics and spatially indexed refinement. Variable-size LAZ chunks currently use a prefix sample.
       - [ ] `.e57` — ASTM E57 3D imaging and point cloud standard
         - [ ] XML metadata header (coordinate system, camera calibrations, point count), binary scan streams
     - [ ] Photogrammetry and Structure from Motion (SfM)
       - [ ] COLMAP reconstruction data (`cameras.bin`/`cameras.txt`, `images.bin`/`images.txt`, `points3D.bin`/`points3D.txt`; camera poses, intrinsics, extrinsics, and sparse/dense reconstruction data)
     - [ ] Robotics and simulation description
-      - [ ] `.urdf` — Unified Robot Description Format (XML kinematic link trees, joint limits, visual/collision mesh references, and inertial tensors)
-      - [ ] `.sdf` — Simulation Description Format (multi-body physics, robot models, sensor attachments, and world environments for Gazebo)
+      - [x] `.urdf` — Robot link trees with joint limits, axis controls, mass and inertia. Files and Canvas show box, cylinder, sphere and local STL or PLY wireframes. Toggle visual and collision layers independently in the viewer.
+      - [x] `.sdf` — Embedded robot models in SDF worlds, link poses, sensor types and the same geometry and joint controls as URDF. Revolute, continuous and prismatic joints move. Other joints retain their rest poses.
+        - [ ] Named SDF frames, nested model includes, package URIs and physics simulation.
   - [ ] Gaussian splats
     - [x] `.glb` — Gaussian splat extension
     - [x] `.ply` — Gaussian PLY
@@ -700,9 +703,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.logicx` — Apple Logic Pro project package
       - [ ] Project bundle settings, track count, tempo, markers
     - [x] `.bwproject` — Bitwig v3 container with serialization version 2. Reads typed header metadata, including application, build and project details when present.
-      - [ ] Native arrangement objects, track counts and clip sample references.
+      - [x] Bounded native object traversal for track names, arranger clips, recognized numeric positions and local media paths. Synthetic coverage only. Unknown objects may yield partial results.
     - [x] `.dawproject` — arrangement blocks, track colors, transport, device, automation and media reference details.
-      - [ ] Mixer editing and playback. Native Bitwig arrangement decoding remains separate.
+      - [ ] Mixer editing and playback.
   - [x] Tracker modules — waveform and playback through FFmpeg with libopenmpt. Pattern excerpts, order lists and instrument names are read separately for standard MOD layouts, XM 1.04, IT and S3M.
     - [x] `.mod` — recognized ProTracker and compatible channel markers. Excludes `go.mod`.
     - [x] `.it` — Impulse Tracker
@@ -714,16 +717,16 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.vgm`, `.vgz` — Video Game Music log (uncompressed / gzipped sample-accurate sound chip register dumps: Yamaha YM2612/YM2151, SN76489 PSG, sound chip clock rates)
     - [ ] `.sid` — Commodore 64 SID tune (MOS 6581/8580 SID register writes, 6510 machine code, author/released/copyright metadata, and speed/clock mode)
   - [ ] Synthesizer presets and patches
-    - [ ] `.sysx` — MIDI System Exclusive preset dump
+    - [x] `.sysx` — complete MIDI System Exclusive messages, manufacturer IDs, sizes and byte excerpts. No MIDI device access.
     - [ ] `.pgm` — MIDI program-change / synth patch bank (extension conflicts with supported PGM grayscale images)
-    - [ ] `.pd` — Pure Data patch (objects, signal/control connection wires, subpatches/abstractions, and canvas layout rendering)
+    - [x] `.pd` — saved object positions, cables with port numbers and subpatch navigation. No execution or external abstraction resolution.
     - [x] `.vcv`, `.vcvss` — VCV Rack patch and selection previews, module layout, cables, pan and zoom.
-    - [ ] `.vcvs` — VCV Rack preset
+    - [x] `.vcvm`, `.vcvs` — VCV Rack single-module JSON presets with plugin, model, version, saved parameter values and module data.
     - [ ] `.pj8` — synthesizer patch (device-specific)
-    - [ ] `.vstpreset` — Steinberg VST3 audio plugin preset (plugin class ID, parameter chunk XML/binary, bank names, and preset state)
+    - [x] `.vstpreset` — VST3 version 1 preset directory, plugin class, XML metadata, state offsets and byte excerpts. Plugin-specific state stays opaque.
     - [ ] `.clap` — Clever Audio Plugin (plugin binary bundle descriptor metadata, audio/note event ports, polyphonic parameter automation, and latency reporting)
     - [ ] `.lv2` — LV2 audio plugin bundle (Turtle RDF `manifest.ttl` ontology, audio/control/MIDI atom port definitions, presets, and GUI extensions)
-    - [ ] `.wt` — Synthesizer wavetable (single-cycle 2048-sample waveform collections for wavetable oscillators)
+    - [x] `.wt` — inspect and scrub between frames of a `vawt` wavetable with 16-bit integer or 32-bit float samples. The preview uses up to 512 frames and 2,048 samples per frame.
     - [ ] `.dsp` — Faust functional audio stream DSP code (block-diagram algebra, signal routing, UI control declarations, and sample-rate equations)
   - [ ] Samplers and multisample instruments
     - [x] `.dspreset` / `.dslibrary` — DecentSampler inherited sample maps, instrument regions, articulations, and explicit external/archive-member audition; effects and scripts stay inert
@@ -875,12 +878,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Styles, overlays, author and schema metadata, and network links
   - [x] `.tcx` — Training Center v2 activities, courses, course points, elevations and timestamps. Gaps in GPS data break the track.
     - [ ] Fitness sensor readings and device lap statistics
-  - [ ] `.osm` — OpenStreetMap XML vector data
-    - [ ] Node/way/relation metadata (OSM tags, user, changeset, timestamp, version)
+  - [x] `.osm` — OpenStreetMap XML with selectable thematic layers, points, ways and closed area outlines. Missing node references break lines.
+    - [x] Tags, contributor and revision fields, relation member counts and the first 32 members. Untagged nodes used by ways appear as vertices.
+    - [ ] Assemble relation geometry and import binary OSM PBF.
   - [ ] `.mvt` — Mapbox Vector Tile
   - [ ] `.gml` — Geography Markup Language
-  - [ ] `.gpkg` — OGC GeoPackage (SQLite-based geospatial container; vector spatial feature tables, geometry column definitions, spatial reference systems, and raster tile pyramids)
-  - [ ] `.shp`, `.shx`, `.dbf`, `.prj` — ESRI Shapefile geospatial vector dataset (feature geometries [points, lines, polygons], spatial shape index, dBase attribute table, and projection coordinate reference system)
+  - [x] `.gpkg` — GeoPackage feature layers, attributes, geometry columns, SRS identifiers and tile pyramid dimensions from the checkpointed database. Plots standard WKB points, lines, polygon outlines and multipart shapes in WGS84 or Web Mercator.
+    - [ ] Raster tile rendering, mixed geometry collections and further coordinate systems.
+  - [x] `.shp`, `.shx`, `.dbf`, `.prj` — Open any shapefile member to inspect adjacent same-stem files, missing companions, index offsets, dBASE attributes and projection text. Select points, multipart lines and polygon outlines in Files or Canvas. Assumes WGS84 for in-range positions when projection data is missing.
+    - [ ] MultiPatch, legacy attribute encodings and projections beyond WGS84 and Web Mercator.
 - [ ] Genealogy
   - [x] `.ged` — UTF-8 GEDCOM individuals, events, family links and a navigable local relationship diagram.
   - [ ] `.gdz` — genealogy database/archive
@@ -945,7 +951,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Valve Source and GoldSrc engine
     - [ ] `.bsp` — Valve Source / GoldSrc compiled map
       - [ ] Header metadata (bsp version, game title, lump directory, entity string)
-    - [ ] `.vtf` — Valve Source Engine texture
+    - [x] `.vtf` — Valve 7.0–7.5 2D textures, mip levels, frames, cubemaps and channels. Common byte formats and DXT blocks have pixel previews. Unsupported encodings show metadata.
       - [ ] VTF header (width, height, format, flags, frame count, low-res preview image)
     - [ ] `.vpk` — Valve Pak package archive
       - [ ] VPK v1/v2 header, directory tree item count, embedded archive checksums
@@ -958,10 +964,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.dem` — Source Engine gameplay demo recording (May need disambiguation with USGS Digital Elevation Models on `.dem`)
       - [ ] Header metadata (demo protocol, network protocol, server name, client name, map name, playback duration / tick count)
   - [ ] Godot Engine
-    - [ ] `.tscn`, `.scn` — Godot scene (text / binary)
-      - [ ] Root node type, node count, external resource count, script dependencies
-    - [ ] `.tres`, `.res` — Godot resource (text / binary)
-    - [ ] `project.godot`, `.godot` — Godot project descriptor
+    - [x] `.tscn` — scene hierarchy, properties, resource paths and a 2D node layout using saved translations.
+      - [ ] `.scn` binary scenes, rotation and scale composition, inherited scene expansion and live rendering.
+    - [x] `.tres` — text resource dependencies and properties.
+    - [ ] `.res` — binary Godot resources.
+    - [x] `project.godot`, `.godot` — saved settings by section.
       - [ ] Project name, main scene path, rendering backend, icon path
     - [ ] `.pck` — Godot exported package
       - [ ] Package magic, format version, embedded file table count
@@ -979,10 +986,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Engine association version, target platforms, enabled plugins, project modules
     - [ ] `.pak`, `.ucas`, `.utoc` — Unreal Engine asset container packages / Zen IoStore packages (May need disambiguation with Quake / Chromium pak archives on `.pak`)
       - [ ] Mount point, chunk count, compression method, encryption key GUID
-  - [ ] id Tech and Retro FPS mod packages
-    - [ ] `.wad` — DOOM / id Tech game data archive (May need disambiguation with Nintendo Wii WAD packages)
-    - [ ] `.pk3`, `.pk4` — Quake 3 / Doom 3 mod package (ZIP archive)
-      - [ ] Internal map/model/sound counts, texture manifests
+  - [x] id Tech and retro FPS mod packages
+    - [x] `.wad` — Doom IWAD/PWAD resource directory, zoomable Doom, Hexen and UDMF linedef plans, indexed flats and standard patches. Uses embedded PLAYPAL or grayscale indices. Wii WAD is unsupported.
+    - [x] `.pk3`, `.pk4` — ZIP resource directory, Quake III IBSP v46/47 triangle plans, Doom 3 PROC world surfaces and embedded WADs. No extraction or script execution.
+      - [x] Map, model and sound file counts, searchable texture names and a gallery of up to 64 texture previews.
+      - [ ] Brush source geometry, curved patches, composite wall textures and external base-game resources.
   - [ ] Rhythm games and stepcharts
     - [ ] `.sm`, `.smzip` — StepMania stepchart and song package (May need disambiguation with Smalltalk source files on `.sm`)
   - [ ] Roblox
@@ -1026,11 +1034,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Byte entropy maps and sliding-window entropy profiles
     - [ ] Additional BLAKE3 and MD5 identifiers
 - [ ] System packages, disk images, and virtualization
-  - [ ] `.deb` — Debian software package
-    - [ ] Debian control metadata (Package, Version, Architecture, Maintainer, Depends, Description)
-  - [ ] `.rpm` — Red Hat package
-    - [ ] RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor)
-  - [ ] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux software package (Zstandard/XZ tarball, `.PKGINFO` metadata [pkgname, pkgver, pkgdesc, url, license, arch, depends], `.BUILDINFO`, and install scripts)
+  - [x] `.deb` — Debian 2.0 packages, control metadata, dependencies, file tree, folder totals and embedded PNG icons. Linux package previews read about 10,000 entries through isolated libarchive and never run installation scripts.
+    - [x] Debian control metadata (Package, Version, Architecture, Maintainer, Depends, Description)
+  - [x] `.rpm` — RPM headers, required package names and a CPIO payload tree. Signatures are not verified.
+    - [x] RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor)
+  - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
   - [ ] `.msi` — Windows Installer package
   - [ ] `.appx`, `.msix` — Windows App package
   - [ ] `.crx` — Google Chrome extension
@@ -1046,7 +1054,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.ova`, `.ovf` — Open Virtualization Format archive and package
   - [ ] `.qcow2` — QEMU Copy-On-Write disk image v2/v3 (virtual disk size, allocated cluster count, backing file chain, cluster size, compression, encryption flag, and internal snapshot table)
   - [ ] `.squashfs`, `.sqfs` — SquashFS compressed read-only filesystem (superblock stats, compression algorithm [zstd, xz, gzip], inode counts, and directory tree preview without full extraction)
-  - [ ] `.AppImage` — AppImage self-contained Linux application bundle (embedded SquashFS partition inspection, desktop integration metadata, and application icon extraction)
+  - [x] `.AppImage` — type 2 Linux application bundles. 7-Zip reads the embedded SquashFS inventory, desktop metadata and available PNG icon without launching the application.
   - [ ] `.torrent` — BitTorrent metainfo file
     - [ ] Torrent metainfo dictionary (name, piece length, announce list, creation date, created by, comment)
 - [ ] Archives
@@ -1058,7 +1066,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.zip` — archive members and previews
     - [ ] Central directory file comments and archive comment metadata
     - [x] ZIP package hints from member names for EPUB, KRA, ORA, 3MF, Office, OpenDocument, APK, JAR, XMind and ComicInfo.
-      - [ ] Opening a renamed package directly in its native viewer.
+      - [x] Open recognized ZIPs with the corresponding book, office, spreadsheet, 3MF, XMind, FreeCAD, MuseScore, DAWproject or dotLottie reader, or the saved KRA/ORA composite. Keep the archive accessible. APK and JAR remain inventories.
 - [ ] Development, build, and package formats
   - [ ] Build systems, recipes, and automation
     - [ ] `Makefile`, `GNUmakefile`, `makefile` — Make build targets, variables, prerequisite graphs, and rule definitions

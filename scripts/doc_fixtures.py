@@ -22,6 +22,17 @@ SCENES = ROOT / 'crates/little-clip-scene/tests/fixtures'
 DIAGRAMS = ROOT / 'docs/examples/diagrams'
 
 SAMPLES = {
+    'motion': CORE / 'models/walk.bvh',
+    'lidar': CORE / 'models/survey.las',
+    'robot': CORE / 'models/arm.urdf',
+    'gis': CORE / 'geography/harbor.osm',
+    'levels': FORMATS / 'harbor.wad',
+    'textures': FORMATS / 'survey.ktx',
+    'wavetable': FORMATS / 'tide.wt',
+    'animation': FORMATS / 'beacon.lottie',
+    'paper': FORMATS / 'harbor.xps',
+    'scans': FORMATS / 'shore.djvu',
+    'software': FORMATS / 'harbor.deb',
     'subtitles': CORE / 'subtitles/sample.vtt',
     'video': CORE / 'video/playback-colors.mp4',
     'mpeg-video': CORE / 'video/synthetic.m2v',
@@ -322,6 +333,43 @@ def new_media_examples(sample, audio):
     sample('compressed-stream', 'notices.txt.xz').write_bytes(lzma.compress(TEXT['text'][1].encode()))
 
 
+def asset_examples(sample):
+    from PIL import ImageCms
+
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB'))
+    sample('color-profile', 'display.icc').write_bytes(profile.tobytes())
+    patterns = {'A': '708888F8888888', 'B': 'F08888F08888F0', 'C': '78808080808078',
+                'D': 'F08888888888F0', 'E': 'F88080F08080F8', 'F': 'F88080F0808080'}
+    glyphs = [f'STARTCHAR {ch}\nENCODING {ord(ch)}\nDWIDTH 6 0\nBBX 5 7 0 0\nBITMAP\n'
+              + '\n'.join(bits[i:i+2] for i in range(0, len(bits), 2)) + '\nENDCHAR\n'
+              for ch, bits in patterns.items()]
+    sample('bitmap-font', 'pier.bdf').write_text('STARTFONT 2.1\nFONT Pier\nSIZE 7 75 75\n'
+        'FONTBOUNDINGBOX 5 7 0 0\nCHARS 6\n' + ''.join(glyphs) + 'ENDFONT\n')
+    sample('presets', 'oscillator.vcvm').write_text(json.dumps({
+        'plugin': 'Fundamental', 'model': 'VCO', 'version': '2.0',
+        'params': [{'id': i, 'value': n} for i, n in enumerate([0.75, 12, 0.02, 0.5])]}))
+    sample('patches', 'routing.pd').write_text(
+        '#N canvas 20 20 640 480 12;\n#X obj 40 50 inlet~;\n#X obj 225 50 inlet~;\n'
+        '#X obj 130 140 +~;\n#X obj 130 215 outlet~;\n'
+        '#X connect 0 0 2 0;\n#X connect 1 0 2 1;\n#X connect 2 0 3 0;\n')
+    sample('godot', 'landing.tscn').write_text(
+        '[gd_scene format=3]\n[node name="Landing" type="Node2D"]\n'
+        '[node name="Jetty" type="Node2D" parent="."]\nposition = Vector2(200, 120)\n'
+        '[node name="Lamp" type="PointLight2D" parent="Jetty"]\nposition = Vector2(240, -90)\n')
+    sample('bibliography', 'crossings.bib').write_text(
+        '@book{atlas, author={Bell, Ana}, title={Atlas of Crossings}, year={2026}, publisher={Shore Press}}\n'
+        '@article{shore, author={Lake, Ivo and Bell, Ana}, title={Shifting Sand}, journal={Coastal Notes}, year={2025}}\n')
+    with ZipFile(sample('mindmap', 'route.xmind'), 'w') as archive:
+        def topic(title, *nodes):
+            return dict(id=title.lower(), title=title, children=dict(attached=nodes))
+        sheets = [dict(title='Route', rootTopic=topic('Harbor', topic('Cove', topic('Signal'), topic('Landing')),
+                                                      topic('Island', topic('Jetty'), topic('Lookout')))),
+                  dict(title='Packing', rootTopic=topic('Kit', topic('Compass'), topic('Charts')))]
+        archive.writestr('content.json', json.dumps(sheets))
+        archive.writestr('metadata.json', '{}')
+        archive.writestr('manifest.json', '{}')
+
+
 def samples(root):
     """Create a private directory per strip, including any paired sidecars."""
     paths = {}
@@ -335,6 +383,7 @@ def samples(root):
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
     shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
+    asset_examples(sample)
     reading_room(sample)
     cartridge_examples(sample)
     for key, (name, source) in TEXT.items():
