@@ -1,0 +1,110 @@
+# Calculator Enhancements Task List
+
+Enhancements inspired by comparison against `tom-pytel/sympad` and Qalculate, tailored to our 3-engine CAS architecture (Woxi, Sage, Giac) in `crates/clip-workbench/src/tools/calculator/` and `crates/clip-calc-engines/`.
+
+## Explicit Non-Goals (Out of Scope)
+
+- **Copy as Python / SymPy export:** Excluded intentionally because it does not match our multi-engine (`Woxi` / `Sage` / `Giac`) AST and result model.
+- **Single-script / standalone portability:** Deferred to future work.
+
+---
+
+## Task 1 — User-Defined Functions (`f(x) = ...`, `f(x, y) = ...`)
+
+Support defining and calling 1+ argument mathematical functions across both plain and LaTeX input modes.
+
+- [ ] Extend `Scope` in `crates/clip-workbench/src/tools/calculator/expression.rs` with `funcs: HashMap<String, FunctionDef>` (`FunctionDef { params: Vec<String>, body: Expr }`) alongside `vars`.
+- [ ] Parse function definitions in both plain mode (`expression.rs` / `math.pest` / `vendor/casette-compiler` boundary) and LaTeX mode (`crates/clip-workbench/src/tools/calculator/latex/mod.rs` & `parser.rs`), supporting `f(x) = x^2 + 1`, `f(x, y) = \sqrt{x^2 + y^2}`, and explicit `f(x) := ...`.
+- [ ] Enforce validation guards:
+  - Reject redefining built-in function names (`sin`, `cos`, `diff`, `integral`, `solve`, `plot`, `sum`, `product`, etc.) and constants (`pi`, `e`, `i`, `oo`).
+  - Reject duplicate parameter names (`f(x, x)`) and mismatched arity at call sites (`f(1, 2)` when `f` takes 1 arg).
+  - Enforce cycle/recursion detection and bounded expansion depth/node budget so self-referential definitions (`f(x) = f(x) + 1`) fail cleanly.
+- [ ] Implement capture-avoiding substitution in `Scope::resolve_with_bound` so function parameters shadow same-named globals in `Scope.vars` and inner loop/calculus binders (`sum`, `integrate`, `diff`, `limit`, `solve`) inside function bodies.
+- [ ] Integrate function bindings into `Calculator::poll`, `Calculator::binding_row` (or `binding_func_row` so out-of-order engine completion keeps newer redefinitions), `Calculator::clear_tape`, `FollowupAction`, `#row` substitution, calculus (`diff(f(x), x)`), solving (`solve f(x) = 0 for x`), and plotting (`plot f(x)` / `onplot f(2*x)`).
+- [ ] Display function definitions cleanly on tape cards without mis-triggering `solve`.
+- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering 1-arg and multi-arg functions, parameter shadowing, nested calls `g(f(x))`, `diff`/`integral`/`plot` with `f(x)`, out-of-order poll safety, and recursive-definition rejection.
+
+---
+
+## Task 2 — Shorthand Input Fluency (`**`, `'`, `''`, `'''`, Implicit Multiplication)
+
+Make everyday symbolic typing faster without compromising parsing safety or ambiguity diagnostics.
+
+- [ ] Support `**` exponentiation consistently in both plain mode (`expression.rs`, `math.pest`, `vendor/casette-compiler` normalization/pass-through) and LaTeX mode (`latex/lexer.rs`, `latex/parser.rs`) with right-associative precedence matching `^`.
+- [ ] Support prime derivative shorthand (`'`, `''`, `'''`, and LaTeX `^{(n)}`) in both plain and LaTeX modes:
+  - Lower `f'(x)` / `f''(x)` on a defined function or single-variable call into `diff(f(x), x, order)`; evaluate `f'(2)` by substituting `x = 2` into the derivative.
+  - Lower `(expr)'` / `(expr)''` when `expr` has a single free variable; emit an ambiguity diagnostic if multiple free variables exist.
+  - Keep differential-equation occurrences (`y'`, `y''`) representable for Task 6 (`dsolve`).
+- [ ] Tighten implicit multiplication across plain and LaTeX inputs (`196x^2`, `3x+2=0`, `2(x+1)`, `3e^{5t}`, `(x+1)(x-1)`) without breaking multi-char function calls (`sin(x)`, `f(x)`) or prefixed unit identifiers (`10*J`, `4*kW/s`, `25/7 ms`).
+- [ ] Support unambiguous shorthands (`oo`/`∞`, Unicode `·`/`×`/`÷`/`−`, inverse trig `sin^-1` / `cos**-1` when enabled, postfix factorial `!`) with clear expansion shown in the live preview strip.
+- [ ] Add unit tests across `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering right-associative `a**b**c`, prime derivatives `f'(x)` / `f''(2)`, implicit multiplication in `196x^2` and `3x+2=0`, and disambiguation diagnostics.
+
+---
+
+## Task 3 — Smart Implicit `solve` Inference
+
+Infer `solve` automatically for equations like `3*x+2=0` or `10*J/(196x^2)=4*kW/s` so users do not have to prefix `solve ... for x` on obvious equations.
+
+- [ ] Unify top-level `=` classification across plain mode (`expression.rs` / `casette-compiler` boundary) and LaTeX mode (`latex/mod.rs`) with explicit precedence:
+  1. Explicit commands (`solve ...`, `plot ...`, `onplot ...`, `limit ...`) preserve current behavior.
+  2. Function definition (`name(p1, ...) = body`): defines `name` when undefined or when explicitly using `:=` (or redefinition rules); if `name` is already defined and LHS is called in a constraint equation (e.g. `f(x) = 0`), treat it as an equation to solve. Surface the chosen interpretation explicitly in the live preview (`define f(x)` vs `solve for x`).
+  3. Variable binding (`a = expr` where LHS is a bare variable name and RHS does not reference `a`).
+  4. Equation solving for any other top-level `LHS = RHS`:
+     - Collect free variables in `LHS == RHS` (excluding constants, resolved unit atoms, and user-defined functions).
+     - **1 free variable:** automatically lower `LHS = RHS` into `Expr("solve", [LHS == RHS, Expr(var, [])])` (e.g., `3*x+2=0` -> `solve(3*x+2 == 0, x)`).
+     - **0 free variables:** evaluate as an exact equality/identity check rather than `solve`.
+     - **>1 free variables:** show a clear ambiguity prompt in the live preview / error (`Multiple unknowns (a, b): specify "for <var>"` or `"solve ... for x"`) instead of silently picking arbitrarily.
+- [ ] Ensure inferred solves populate `vote`, `prepare_roots(var)`, `check::test` root verification, and `Row::card` display cleanly.
+- [ ] Preserve `plot y = x^2` / explicit bindings so visualization workflows do not break.
+- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, `check.rs`, and `calculator.rs` for `3*x+2=0`, `x^2 - 5x + 6 = 0`, `x = 2*x - 3`, multi-unknown ambiguity prompts, and constant equalities `2 + 2 = 4`.
+
+---
+
+## Task 4 — Comprehensive Physical Units, Exact Dimensional Algebra & Multi-Engine Unit Solving
+
+Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit expressions and equations like `10*J/(196x^2)=4*kW/s` solve accurately across **all three engines** (Woxi, Sage, Giac) and display exact rational + prefixed outputs.
+
+- [ ] Create `crates/clip-workbench/src/tools/calculator/units.rs` with:
+  - 7D SI dimension exponents (`[L, M, T, I, Θ, N, J]` rational exponents to support fractional powers cleanly, e.g., `sqrt(m^2)` or solving `x^2 = s^2`).
+  - Exact rational scale factors (`num/den` reduced via GCD/i128 or big rationals) so fractions like `25/7 ms` (`1/280 s`) never suffer binary floating-point rounding drift.
+  - Full SI prefix table (`q..Q`, including `u`/`µ`/`μ`, `m`, `c`, `d`, `k`, `M`, `G`, `T`, etc.).
+  - Broad unit coverage: SI base/derived (`m`, `g`/`kg`, `s`, `A`, `K`, `mol`, `cd`, `J`, `W`, `N`, `Pa`, `Hz`, `C`, `V`, `F`, `ohm`/`Ω`, `S`, `Wb`, `T`, `H`, `rad`, `sr`, `lm`, `lx`, `Bq`, `Gy`, `Sv`, `kat`), time (`min`, `hr`/`h`, `day`, `wk`, `yr`), volume/mass/pressure/energy/length/speed (`L`, `eV`, `Wh`, `kWh`, `cal`, `kcal`, `bar`, `atm`, `psi`, `torr`, `deg`/`°`, `in`, `ft`, `yd`, `mi`, `nmi`, `oz`, `lb`, `ton`, `mph`, `kph`, `rpm`), digital storage (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB`), and affine temperatures (`degC`/`°C`, `degF`/`°F`, `K`).
+- [ ] Implement compile-time dimensional inference & unit stripping/reattachment before dispatching to Woxi, Sage, and Giac:
+  - Propagate `(scale_expr, DimensionVector)` bottom-up through AST nodes (`+`, `-`, `*`, `/`, `^`, `sqrt`, `nthroot`, `==`, `solve`).
+  - Reject dimensionally inconsistent sums/equations (`10*m + 5*s`, `10*m = 5*s`) immediately with a descriptive dimension-mismatch message (`Cannot equate length [L] and time [T]`).
+  - For equations `LHS = RHS` solved for unknown `x` (`x^n`), solve the linear exponent equation for `dim(x)` and check solvability.
+  - Substitute `x -> x_val * base_unit_scale` into a purely dimensionless AST so **Woxi, Sage, and Giac all solve the equation and vote** instead of failing on unknown units.
+  - Reattach `dim(x)` to every returned root/value, verify numerically via `check.rs`, and format exact fractional results with automatic readable SI prefix selection (`25/7 ms`) alongside formatted decimal approximations.
+- [ ] Support explicit unit conversions (`... to <unit>`, `... in <unit>`) using the same unified engine-independent dimensional converter (eliminating Sage-only unit failures when Woxi/Giac participate).
+- [ ] Update `crates/clip-workbench/src/tools/calculator/panel.rs` constants/units browser if needed to align unit symbols/descriptions.
+- [ ] **Mandatory flagship acceptance test case:**
+  - Input: `10*J/(196x^2)=4*kW/s`
+  - Dimensional check: `[M L^2 T^-2] / dim(x)^2 = [M L^2 T^-4]` -> `dim(x) = [T]` (time)
+  - Exact solution magnitude: `25/7 ms` (`x = ±25/7 ms` / `{ -25/7 ms, 25/7 ms }`, `≈ ±3.571429 ms`, verified by substitution back into `10*J/(196*x^2) == 4*kW/s`).
+
+---
+
+## Task 5 — Live Expanded Interpretation Preview & Unit/Variable Disambiguation
+
+Give the user Qalculate-style transparency into how the calculator parses units, implicit multiplication, shorthand, and implicit `solve` while typing—before pressing Enter.
+
+- [ ] Add an interpretation/expansion preview strip for **plain-mode** prompts whenever units, implicit multiplication, shorthand (`**`, `'`), user-defined functions, or inferred `solve` / `define` are active (reusing/extending the live preview panel below the tape).
+- [ ] Format clear human-readable expansions showing unit names and explicit parenthesization, e.g. for `10*J/(196x^2)=4*kW/s`:
+  - Expanded form: `((10 * Joule) / (196 * (x^2))) = ((4 * kilowatt) / second)`
+  - Inferred action badge: `→ solve for x [time]`
+- [ ] Surface unit/variable disambiguation clearly and predictably:
+  - Bound user variables in `Scope.vars` shadow single-letter unit symbols (`m`, `s`, `A`, `V`, `J`, `W`, `N`, `C`, `F`, `H`, `K`, `L`, `S`, `T`), while compound/prefixed units (`ms`, `kW`, `km`, `MHz`) and unit contexts (`10 km to mi`, number-times-unit `10*J`, `4*kW/s`) remain unambiguous.
+  - Provide a quick indicator/hint in the preview when a single-letter symbol was resolved as a unit vs free unknown vs bound variable.
+- [ ] Show immediate non-blocking dimensional-mismatch / ambiguity feedback while typing without clearing the WIP prompt.
+- [ ] Add UI/unit tests verifying live expansion output and height behavior for `10*J/(196x^2)=4*kW/s` and plain shorthand inputs.
+
+---
+
+## Task 6 — Ordinary Differential Equations (`dsolve`)
+
+Add bounded, cross-checked ODE solving so prime-notation ODEs work naturally in both plain and LaTeX inputs.
+
+- [ ] Add a structured `dsolve` operation (`dsolve(ode, func, indep_var)`) to `expression.rs`, `latex/`, and worker IPC serialization.
+- [ ] Support `dsolve(y'' - 4y' - 12y = 3e^{5t})` (and optional initial conditions `y(0) = 1, y'(0) = 0`) in `sage_worker.py` (`sa.desolve`) and investigate Giac (`desolve`) / Woxi support in `crates/clip-calc-engines/src/`.
+- [ ] Add ODE residual checking in `crates/clip-workbench/src/tools/calculator/check.rs` by substituting the returned solution and its numerical/symbolic derivatives back into the ODE.
+- [ ] Add unit tests covering 1st- and 2nd-order linear ODEs with constants/forcing terms (including `dsolve(y'' - 4y' - 12y = 3*exp(5*t))` and LaTeX equivalent).
