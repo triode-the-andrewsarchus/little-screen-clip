@@ -3839,6 +3839,214 @@ fn extract_solve_rationals(plain: &str, var: &str) -> Option<Vec<Rat>> {
 
 /// Format an engine answer (after `prepare_decimal`, `prepare_roots`, `check::test`)
 /// with exact rational scaling + readable prefixed or target units.
+fn expanded_unit_name(u: &UnitDef) -> &str {
+    match u.symbol.as_str() {
+        "J" => "Joule",
+        "W" => "Watt",
+        "N" => "Newton",
+        "V" => "Volt",
+        "A" => "Ampere",
+        "C" => "Coulomb",
+        "F" => "Farad",
+        "H" => "Henry",
+        "K" => "Kelvin",
+        "S" => "Siemens",
+        "T" => "Tesla",
+        "Pa" => "Pascal",
+        "Hz" => "Hertz",
+        "Wb" => "Weber",
+        "Bq" => "Becquerel",
+        "Gy" => "Gray",
+        "Sv" => "Sievert",
+        _ => &u.full_name,
+    }
+}
+
+pub fn format_expanded_expr(
+    expr: &Expr,
+    target_clause: Option<&str>,
+    scope: &Scope,
+    unit_ctx: bool,
+) -> (String, Vec<String>) {
+    let mut resolved_units: Vec<String> = Vec::new();
+    let mut unknowns: Vec<String> = Vec::new();
+    let mut shadowed: Vec<String> = Vec::new();
+
+    fn push_unique(list: &mut Vec<String>, item: String) {
+        if !list.iter().any(|existing| existing == &item) {
+            list.push(item);
+        }
+    }
+
+    fn fmt_node(
+        e: &Expr,
+        top_level: bool,
+        scope: &Scope,
+        unit_ctx: bool,
+        resolved_units: &mut Vec<String>,
+        unknowns: &mut Vec<String>,
+        shadowed: &mut Vec<String>,
+    ) -> String {
+        if e.1.is_empty() {
+            if let Some(id) = e.0.strip_prefix("__casette_tape_refs[") {
+                return format!("#{}", id.trim_end_matches(']'));
+            }
+            if scope.vars.contains_key(&e.0) {
+                if let Some(u) = lookup_unit(&e.0, true) {
+                    push_unique(
+                        shadowed,
+                        format!(
+                            "{}: bound variable (shadows {})",
+                            e.0,
+                            expanded_unit_name(&u)
+                        ),
+                    );
+                }
+                return e.0.clone();
+            }
+            if let Some(u) = resolve_atom_as_unit(&e.0, scope, unit_ctx) {
+                let sym = decode_unit_marker(&e.0).unwrap_or(&u.symbol).to_owned();
+                push_unique(resolved_units, sym);
+                return expanded_unit_name(&u).to_owned();
+            }
+            if is_variable(&e.0) {
+                push_unique(unknowns, e.0.clone());
+            }
+            return e.0.clone();
+        }
+        match (e.0.as_str(), e.1.as_slice()) {
+            ("neg", [a]) => format!(
+                "(-{})",
+                fmt_node(
+                    a,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed
+                )
+            ),
+            ("==", [a, b]) => {
+                let lhs = fmt_node(
+                    a,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                let rhs = fmt_node(
+                    b,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                if top_level {
+                    format!("{lhs} = {rhs}")
+                } else {
+                    format!("({lhs} = {rhs})")
+                }
+            }
+            ("^", [a, b]) => {
+                let lhs = fmt_node(
+                    a,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                let rhs = fmt_node(
+                    b,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                format!("({lhs}^{rhs})")
+            }
+            ("+" | "-" | "*" | "/" | "!=" | "<" | "<=" | ">" | ">=", [a, b]) => {
+                let lhs = fmt_node(
+                    a,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                let rhs = fmt_node(
+                    b,
+                    false,
+                    scope,
+                    unit_ctx,
+                    resolved_units,
+                    unknowns,
+                    shadowed,
+                );
+                format!("({lhs} {} {rhs})", e.0)
+            }
+            _ => {
+                let args: Vec<String> =
+                    e.1.iter()
+                        .map(|c| {
+                            fmt_node(
+                                c,
+                                false,
+                                scope,
+                                unit_ctx,
+                                resolved_units,
+                                unknowns,
+                                shadowed,
+                            )
+                        })
+                        .collect();
+                format!("{}({})", e.0, args.join(", "))
+            }
+        }
+    }
+
+    let mut expanded = fmt_node(
+        expr,
+        true,
+        scope,
+        unit_ctx,
+        &mut resolved_units,
+        &mut unknowns,
+        &mut shadowed,
+    );
+    if let Some(target) = target_clause {
+        let trimmed = target.trim();
+        let target_label = lookup_unit(trimmed, true)
+            .map(|u| expanded_unit_name(&u).to_owned())
+            .unwrap_or_else(|| trimmed.to_owned());
+        expanded = format!("{expanded} to {target_label}");
+    }
+
+    let mut notes = Vec::new();
+    if !resolved_units.is_empty() {
+        notes.push(format!("Units: {}", resolved_units.join(", ")));
+    }
+    if !unknowns.is_empty() {
+        let label = if unknowns.len() == 1 {
+            "Unknown"
+        } else {
+            "Unknowns"
+        };
+        notes.push(format!("{label}: {}", unknowns.join(", ")));
+    }
+    notes.extend(shadowed);
+    (expanded, notes)
+}
+
 pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {
     match &output.target {
         TargetMode::Explicit { display, latex, .. } => {
@@ -3978,6 +4186,8 @@ pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {
 mod tests {
     use super::*;
 
+    static CUSTOM_UNIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn unit_catalog_has_canonical_entries() {
         assert!(BUILTIN_UNITS.by_symbol.contains_key("m"));
@@ -3985,6 +4195,9 @@ mod tests {
 
     #[test]
     fn exact_scale_and_dim_algebra_preserve_rational_precision() {
+        let _guard = CUSTOM_UNIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let pt = lookup_unit("pt", true).unwrap();
         let inch = lookup_unit("in", true).unwrap();
         let pts_per_in = inch.scale.div(pt.scale).unwrap().into_exact_rat().unwrap();
@@ -4000,6 +4213,9 @@ mod tests {
 
     #[test]
     fn catalog_covers_typography_astro_cooking_log_temp_and_cgs() {
+        let _guard = CUSTOM_UNIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for sym in [
             "m", "kg", "s", "A", "K", "mol", "cd", "J", "W", "N", "Pa", "Hz", "C", "V", "F", "ohm",
             "S", "Wb", "T", "H", "rad", "sr", "lm", "lx", "Bq", "Gy", "Sv", "kat", "pt", "tex_pt",
@@ -4048,11 +4264,18 @@ mod tests {
         assert!(builtin_shadows_warning("pt").is_some());
         assert!(builtin_shadows_warning("smoot").is_none());
 
-        let warnings = set_custom_units(loaded.units);
+        let warnings = {
+            let _guard = CUSTOM_UNIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let warnings = set_custom_units(loaded.units);
+            assert_eq!(warnings.len(), 1);
+            let smoot = lookup_unit("smoot", true).unwrap();
+            assert_eq!(smoot.dim, DimExp::LENGTH);
+            set_custom_units(Vec::new());
+            warnings
+        };
         assert_eq!(warnings.len(), 1);
-        let smoot = lookup_unit("smoot", true).unwrap();
-        assert_eq!(smoot.dim, DimExp::LENGTH);
-        set_custom_units(Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

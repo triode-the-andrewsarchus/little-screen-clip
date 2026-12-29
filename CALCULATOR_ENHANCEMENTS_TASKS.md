@@ -101,15 +101,15 @@ Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit exp
 
 Give the user Qalculate-style transparency into how the calculator parses units, implicit multiplication, shorthand, and implicit `solve` while typing—before pressing Enter.
 
-- [ ] Add an interpretation/expansion preview strip for **plain-mode** prompts whenever units, implicit multiplication, shorthand (`**`, `'`), user-defined functions, or inferred `solve` / `define` are active (reusing/extending the live preview panel below the tape).
-- [ ] Format clear human-readable expansions showing unit names and explicit parenthesization, e.g. for `10*J/(196x^2)=4*kW/s`:
+- [x] Add an interpretation/expansion preview strip for **plain-mode** prompts whenever units, implicit multiplication, shorthand (`**`, `'`), user-defined functions, or inferred `solve` / `define` are active (reusing/extending the live preview panel below the tape).
+- [x] Format clear human-readable expansions showing unit names and explicit parenthesization, e.g. for `10*J/(196x^2)=4*kW/s`:
   - Expanded form: `((10 * Joule) / (196 * (x^2))) = ((4 * kilowatt) / second)`
   - Inferred action badge: `→ solve for x [time]`
-- [ ] Surface unit/variable disambiguation clearly and predictably:
+- [x] Surface unit/variable disambiguation clearly and predictably:
   - Bound user variables in `Scope.vars` shadow single-letter unit symbols (`m`, `s`, `A`, `V`, `J`, `W`, `N`, `C`, `F`, `H`, `K`, `L`, `S`, `T`), while compound/prefixed units (`ms`, `kW`, `km`, `MHz`) and unit contexts (`10 km to mi`, number-times-unit `10*J`, `4*kW/s`) remain unambiguous.
   - Provide a quick indicator/hint in the preview when a single-letter symbol was resolved as a unit vs free unknown vs bound variable.
-- [ ] Show immediate non-blocking dimensional-mismatch / ambiguity feedback while typing without clearing the WIP prompt.
-- [ ] Add UI/unit tests verifying live expansion output and height behavior for `10*J/(196x^2)=4*kW/s` and plain shorthand inputs.
+- [x] Show immediate non-blocking dimensional-mismatch / ambiguity feedback while typing without clearing the WIP prompt.
+- [x] Add UI/unit tests verifying live expansion output and height behavior for `10*J/(196x^2)=4*kW/s` and plain shorthand inputs.
 
 ---
 

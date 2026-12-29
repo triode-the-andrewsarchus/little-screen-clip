@@ -25,6 +25,15 @@ pub struct Scope {
     pub funcs: HashMap<String, FunctionDef>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlainInterpretation {
+    pub expanded: Option<String>,
+    pub notes: Vec<String>,
+    pub approx: Option<f64>,
+    pub error: Option<String>,
+    pub incomplete: bool,
+}
+
 #[derive(Clone, Copy)]
 pub enum PlotTarget {
     New,
@@ -462,6 +471,291 @@ impl Scope {
             expr
         };
         super::check::value(&eval_expr, "", 0.)
+    }
+
+    pub fn interpret_plain(&self, raw_input: &str) -> PlainInterpretation {
+        if raw_input.trim().is_empty() {
+            return PlainInterpretation::default();
+        }
+        let normalized = degrees(&rewrite_plain_inverse_trig(&normalize(raw_input)));
+        if normalized.is_empty() || normalized.len() > 1024 {
+            return PlainInterpretation {
+                error: Some("Enter a calculation up to 1024 bytes.".into()),
+                ..Default::default()
+            };
+        }
+        if normalized.matches(['(', '[']).count() > 32
+            || normalized.matches(['+', '-', '*', '/', '^', '!']).count() > 100
+        {
+            return PlainInterpretation {
+                error: Some("Expression is too complex.".into()),
+                ..Default::default()
+            };
+        }
+        let (lhs_raw, unit_target) = match super::units::split_trailing_unit_conversion(&normalized)
+        {
+            Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
+            None => (normalized.clone(), None),
+        };
+        let input =
+            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
+
+        if unit_target.is_none()
+            && let Some((name, params, rhs)) = self.split_function_definition(&input)
+        {
+            if rhs.trim().is_empty() {
+                return PlainInterpretation {
+                    expanded: Some(format!("{name}({}) =", params.join(", "))),
+                    incomplete: true,
+                    ..Default::default()
+                };
+            }
+            let lowered_rhs = match lower_primes(rhs, self) {
+                Ok(v) => v,
+                Err(e) => {
+                    return PlainInterpretation {
+                        incomplete: is_incomplete_syntax_error(&e)
+                            || has_unbalanced_delimiters(&normalized),
+                        error: Some(e),
+                        ..Default::default()
+                    };
+                }
+            };
+            let mut body_expr = match self.compile_plain_expr(&lowered_rhs) {
+                Ok(e) => e,
+                Err(e) => {
+                    return PlainInterpretation {
+                        incomplete: is_incomplete_syntax_error(&e)
+                            || has_unbalanced_delimiters(&normalized),
+                        error: Some(e),
+                        ..Default::default()
+                    };
+                }
+            };
+            let parsed_for_display = body_expr.clone();
+            let mut remaining = 512;
+            match self.resolve_with_bound(body_expr, &params, &mut remaining, 0) {
+                Ok(e) => body_expr = e,
+                Err(e) => {
+                    return PlainInterpretation {
+                        incomplete: is_incomplete_syntax_error(&e),
+                        error: Some(e),
+                        ..Default::default()
+                    };
+                }
+            }
+            if body_expr.0 == "__casette_convert"
+                && body_expr.1.len() == 1
+                && body_expr.1[0].constant_math()
+            {
+                body_expr = body_expr.1.remove(0);
+            }
+            let (rhs_expanded, mut notes) =
+                super::units::format_expanded_expr(&parsed_for_display, None, self, false);
+            notes.retain(|note| {
+                if let Some(rest) = note.strip_prefix("Unknown: ") {
+                    !params.iter().any(|p| p == rest.trim())
+                } else {
+                    true
+                }
+            });
+            let error = validate_function_def(&name, &params, &body_expr).err();
+            return PlainInterpretation {
+                expanded: Some(format!("{name}({}) = {rhs_expanded}", params.join(", "))),
+                notes,
+                approx: None,
+                error,
+                incomplete: false,
+            };
+        }
+
+        let input = match lower_primes(&input, self) {
+            Ok(v) => v,
+            Err(e) => {
+                return PlainInterpretation {
+                    incomplete: is_incomplete_syntax_error(&e)
+                        || has_unbalanced_delimiters(&normalized),
+                    error: Some(e),
+                    ..Default::default()
+                };
+            }
+        };
+        let input = strip_plot_dependent_lhs(input);
+        let input = default_plot_range(input);
+        if let Some(body) = input.strip_prefix("plot ") {
+            if body.trim().is_empty() {
+                return PlainInterpretation {
+                    expanded: Some("plot …".into()),
+                    incomplete: true,
+                    ..Default::default()
+                };
+            }
+            if !body.contains("..") {
+                match parse(body) {
+                    Ok(expr) if expr.has_free("x") => {
+                        let (exp, notes) =
+                            super::units::format_expanded_expr(&expr, None, self, false);
+                        let err = self.resolve(expr, &mut 512, 0).err();
+                        return PlainInterpretation {
+                            expanded: Some(format!("plot {exp}")),
+                            notes,
+                            approx: None,
+                            error: err,
+                            incomplete: false,
+                        };
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let lowered = match compile_with_refs(&input, &self.refs) {
+            CompileResult::Success { generated_sage, .. } => generated_sage,
+            CompileResult::Bypass { raw_sage } => raw_sage,
+            CompileResult::Ambiguous { candidates } => {
+                return PlainInterpretation {
+                    error: Some(format!(
+                        "Choose a variable. Try {}",
+                        candidates.join(" or ")
+                    )),
+                    ..Default::default()
+                };
+            }
+            CompileResult::Error(e) => {
+                let msg = format!("{} {}", e.message, e.suggestion.unwrap_or_default())
+                    .trim()
+                    .to_owned();
+                return PlainInterpretation {
+                    incomplete: is_incomplete_syntax_error(&msg)
+                        || has_unbalanced_delimiters(&normalized),
+                    error: Some(msg),
+                    ..Default::default()
+                };
+            }
+        };
+        let (mut binding, body) = assignment(&lowered);
+        let mut parsed = match parse(body) {
+            Ok(p) => p,
+            Err(e) => {
+                return PlainInterpretation {
+                    incomplete: is_incomplete_syntax_error(&e)
+                        || has_unbalanced_delimiters(&normalized),
+                    error: Some(e),
+                    ..Default::default()
+                };
+            }
+        };
+        if parsed.0 == "__casette_convert" && parsed.1.len() == 1 {
+            parsed = parsed.1.remove(0);
+        }
+        let parsed_for_display = parsed.clone();
+        let mut remaining = 512;
+        let resolved = if let Some(ref name) = binding
+            && parsed.has_free(name)
+        {
+            let bound_name = name.clone();
+            binding = None;
+            let eq = Expr("==".into(), vec![Expr(bound_name.clone(), vec![]), parsed]);
+            self.resolve_with_bound(eq, &[bound_name], &mut remaining, 0)
+        } else if binding.is_none()
+            && parsed.0 == "=="
+            && parsed.1.len() == 2
+            && parsed.1[0].1.is_empty()
+            && is_variable(&parsed.1[0].0)
+            && parsed.1[1].has_free(&parsed.1[0].0)
+        {
+            let bound_name = parsed.1[0].0.clone();
+            self.resolve_with_bound(parsed, &[bound_name], &mut remaining, 0)
+        } else {
+            self.resolve(parsed, &mut remaining, 0)
+        };
+        let expr = match resolved {
+            Ok(e) => e,
+            Err(e) => {
+                let (mut expanded, notes) = super::units::format_expanded_expr(
+                    &parsed_for_display,
+                    unit_target.as_deref(),
+                    self,
+                    unit_target.is_some(),
+                );
+                if let Some(ref name) = binding {
+                    expanded = format!("{name} = {expanded}");
+                }
+                return PlainInterpretation {
+                    expanded: Some(expanded),
+                    notes,
+                    approx: None,
+                    error: Some(e),
+                    incomplete: false,
+                };
+            }
+        };
+
+        let mut unit_ctx = false;
+        let mut semantic_error: Option<String> = None;
+        let mut inferred_solve_var: Option<String> = None;
+        let mut eval_expr = expr.clone();
+        match super::units::analyze_and_lower(&expr, unit_target.as_deref(), self) {
+            Ok(Some((unit_ast, _))) => {
+                unit_ctx = true;
+                if unit_ast.0 == "solve" {
+                    if binding.is_some() {
+                        binding = None;
+                    }
+                    if unit_ast.1.len() >= 2 && unit_ast.1[1].1.is_empty() {
+                        inferred_solve_var = Some(unit_ast.1[1].0.clone());
+                    }
+                }
+                eval_expr = unit_ast;
+            }
+            Ok(None) => {
+                if binding.is_none() {
+                    match classify_top_level_equation(expr) {
+                        EquationDecision::Keep(e) => eval_expr = e,
+                        EquationDecision::InferredSolve { expr: solved, var } => {
+                            inferred_solve_var = Some(var);
+                            eval_expr = solved;
+                        }
+                        EquationDecision::Ambiguous(vars) => {
+                            semantic_error = Some(format!(
+                                "Multiple unknowns ({}): specify \"solve ... for {}\"",
+                                vars.join(", "),
+                                vars[0]
+                            ));
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                unit_ctx = true;
+                semantic_error = Some(e);
+            }
+        }
+
+        let (mut expanded, mut notes) = super::units::format_expanded_expr(
+            &parsed_for_display,
+            unit_target.as_deref(),
+            self,
+            unit_ctx,
+        );
+        if let Some(name) = binding {
+            expanded = format!("{name} = {expanded}");
+        }
+        if let Some(var) = inferred_solve_var {
+            notes.push(format!("Solve for {var}"));
+        }
+        let approx = if semantic_error.is_none() {
+            super::check::value(&eval_expr, "", 0.)
+        } else {
+            None
+        };
+        PlainInterpretation {
+            expanded: Some(expanded),
+            notes,
+            approx,
+            error: semantic_error,
+            incomplete: false,
+        }
     }
 
     pub fn compile(&self, input: &str) -> Result<Input> {
@@ -1579,6 +1873,34 @@ fn lower_primes(input: &str, scope: &Scope) -> Result<String> {
     Ok(out)
 }
 
+fn has_unbalanced_delimiters(s: &str) -> bool {
+    let mut parens = 0i32;
+    let mut brackets = 0i32;
+    for ch in s.chars() {
+        match ch {
+            '(' => parens += 1,
+            ')' => parens -= 1,
+            '[' => brackets += 1,
+            ']' => brackets -= 1,
+            _ => {}
+        }
+        if parens < 0 || brackets < 0 {
+            return false;
+        }
+    }
+    parens > 0 || brackets > 0
+}
+
+fn is_incomplete_syntax_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("expected")
+        || lower.contains("unexpected end")
+        || lower.contains("unclosed")
+        || lower.contains("missing")
+        || lower.contains("incomplete")
+        || lower.contains("right-hand side")
+}
+
 fn visit_free_variables<'a, R>(
     expr: &'a Expr,
     bound: &mut Vec<&'a str>,
@@ -2104,4 +2426,67 @@ fn implicit_solve_infers_single_unknown_preserves_bindings_and_rejects_multi_unk
     // Multiple unknowns surface a helpful prompt instead of guessing.
     let multi_err = scope.compile("b*x + c = 0").err().unwrap();
     assert!(multi_err.contains("Multiple unknowns"), "{multi_err}");
+}
+
+#[test]
+fn plain_interpretation_expands_units_flagship_shadowed_vars_and_semantic_errors() {
+    let mut scope = Scope::default();
+
+    // Flagship unit equation expands into readable full unit names + notes.
+    let flagship = scope.interpret_plain("10*J/(196x^2)=4*kW/s");
+    assert!(flagship.error.is_none(), "unexpected error: {flagship:?}");
+    assert!(!flagship.incomplete);
+    let expanded = flagship.expanded.as_deref().unwrap();
+    assert!(expanded.contains("Joule"), "{expanded}");
+    assert!(expanded.contains("kilowatt"), "{expanded}");
+    assert!(expanded.contains("second"), "{expanded}");
+    assert!(
+        flagship
+            .notes
+            .iter()
+            .any(|n| n.contains("Units:") && n.contains("J") && n.contains("kW")),
+        "{:?}",
+        flagship.notes
+    );
+    assert!(
+        flagship.notes.iter().any(|n| n == "Unknown: x"),
+        "{:?}",
+        flagship.notes
+    );
+    assert!(
+        flagship.notes.iter().any(|n| n == "Solve for x"),
+        "{:?}",
+        flagship.notes
+    );
+
+    // Shadowed bound variable notes when a variable collides with a unit symbol.
+    scope.vars.insert("m".into(), "5".into());
+    let shadowed = scope.interpret_plain("2*m + 1*km to m");
+    assert!(
+        shadowed.error.is_some(),
+        "expected unit mismatch when m=5 is bound: {shadowed:?}"
+    );
+    assert!(
+        shadowed
+            .notes
+            .iter()
+            .any(|n| n.contains("m: bound variable (shadows meter)")),
+        "{:?}",
+        shadowed.notes
+    );
+
+    // Semantic unit mismatch preserves expanded expression alongside the error.
+    let clean_scope = Scope::default();
+    let mismatch = clean_scope.interpret_plain("5*m + 3*kg");
+    assert!(mismatch.error.is_some());
+    assert!(!mismatch.incomplete);
+    let m_exp = mismatch.expanded.as_deref().unwrap();
+    assert!(
+        m_exp.contains("meter") && m_exp.contains("kilogram"),
+        "{m_exp}"
+    );
+
+    // Incomplete input flags incomplete without claiming valid completion.
+    let wip = clean_scope.interpret_plain("10*J/(196*");
+    assert!(wip.incomplete, "{wip:?}");
 }

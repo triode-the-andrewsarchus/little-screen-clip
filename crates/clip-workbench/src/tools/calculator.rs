@@ -23,6 +23,12 @@ struct CachedAnalysis {
     numeric_val: Option<f64>,
 }
 
+struct CachedPlain {
+    prompt: String,
+    scope_version: u64,
+    interpretation: expression::PlainInterpretation,
+}
+
 #[derive(Default)]
 pub(super) struct Calculator {
     panel: panel::Panel,
@@ -32,6 +38,7 @@ pub(super) struct Calculator {
     input_mode: latex::InputMode,
     prompt_preview: Preview,
     cached_analysis: Option<CachedAnalysis>,
+    cached_plain: Option<CachedPlain>,
     scope: Scope,
     scope_version: u64,
     binding_row: std::collections::HashMap<String, usize>,
@@ -392,6 +399,7 @@ impl Calculator {
             self.panel.record(row);
         }
         self.cached_analysis = None;
+        self.cached_plain = None;
         self.prompt_preview = Preview::default();
         self.latex_preview_content_height = 0.0;
         self.history = None;
@@ -425,6 +433,7 @@ impl Calculator {
         self.prompt = text;
         self.error = None;
         self.cached_analysis = None;
+        self.cached_plain = None;
         self.prompt_preview = Preview::default();
         self.latex_preview_content_height = 0.0;
         self.history = None;
@@ -500,6 +509,7 @@ impl Calculator {
             }
             if edit.changed() {
                 self.cached_analysis = None;
+                self.cached_plain = None;
                 self.prompt_preview = Preview::default();
                 self.latex_preview_content_height = 0.0;
                 self.history = None;
@@ -682,6 +692,94 @@ impl Calculator {
                 }
             });
     }
+    fn current_plain_interpretation(&mut self) -> &expression::PlainInterpretation {
+        let valid = self
+            .cached_plain
+            .as_ref()
+            .is_some_and(|c| c.prompt == self.prompt && c.scope_version == self.scope_version);
+        if !valid {
+            let interpretation = if let Some(body) = plot::overlay_command(&self.prompt) {
+                match plot::overlay_args(body) {
+                    Ok((target, function)) => {
+                        let mut interp = self.scope.interpret_plain(&format!("plot {function}"));
+                        if let Some(target_idx) = target
+                            && let Some(exp) = &mut interp.expanded
+                        {
+                            *exp = format!("Plot #{} + {function} ({exp})", target_idx + 1);
+                        }
+                        interp
+                    }
+                    Err(e) => expression::PlainInterpretation {
+                        error: Some(e),
+                        incomplete: true,
+                        ..Default::default()
+                    },
+                }
+            } else {
+                self.scope.interpret_plain(&self.prompt)
+            };
+            self.cached_plain = Some(CachedPlain {
+                prompt: self.prompt.clone(),
+                scope_version: self.scope_version,
+                interpretation,
+            });
+        }
+        &self.cached_plain.as_ref().unwrap().interpretation
+    }
+    fn live_plain_preview(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        if self.prompt.trim().is_empty() {
+            return;
+        }
+        let format = self.panel.format;
+        let interp = self.current_plain_interpretation().clone();
+        if interp.expanded.is_none() && interp.error.is_none() && interp.approx.is_none() {
+            return;
+        }
+        let border = if interp.error.is_some() && !interp.incomplete {
+            ui.visuals().error_fg_color
+        } else {
+            hex_to_c32(&palette.chrome_border)
+        };
+        let frame = egui::Frame::new()
+            .fill(hex_to_c32(&palette.colors.surface_recessed))
+            .stroke(egui::Stroke::new(1., border))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .outer_margin(egui::Margin::symmetric(0, 4));
+        egui::Panel::bottom("calculator_plain_preview")
+            .resizable(false)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(expanded) = &interp.expanded {
+                        let preview_str = if expanded.chars().count() > 140 {
+                            format!("{}…", expanded.chars().take(140).collect::<String>())
+                        } else {
+                            expanded.clone()
+                        };
+                        ui.monospace(preview_str);
+                    }
+                    if let Some(v) = interp.approx {
+                        ui.label(
+                            RichText::new(format!("≈ {}", format.render(v)))
+                                .color(ui.visuals().hyperlink_color),
+                        );
+                    }
+                });
+                if !interp.notes.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak(interp.notes.join(" · "));
+                    });
+                }
+                if let Some(err) = &interp.error {
+                    if interp.incomplete {
+                        ui.colored_label(ui.visuals().warn_fg_color, "Incomplete expression…");
+                    } else {
+                        ui.colored_label(ui.visuals().error_fg_color, err);
+                    }
+                }
+            });
+    }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         self.panel.start_load(ui.ctx());
         self.poll(ui);
@@ -712,8 +810,8 @@ impl Calculator {
             }
             ui.separator();
         }
-        if !show_latex_preview && let Some(v) = self.scope.preview(&self.prompt) {
-            ui.monospace(format!("≈ {}", self.panel.format.render(v)));
+        if !show_latex_preview {
+            self.live_plain_preview(ui, palette);
         }
         let suppress_submit_error =
             show_latex_preview && !self.current_analysis().analysis.diagnostics.is_empty();
@@ -1591,5 +1689,31 @@ mod tests {
         calc.submit().unwrap();
         assert_eq!(calc.tape.len(), 2);
         assert!(calc.tape[1].graph.is_some());
+    }
+
+    #[test]
+    fn live_plain_preview_strip_renders_flagship_expansion_and_resets_when_cleared() {
+        let ctx = egui::Context::default();
+        let palette =
+            AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
+        let mut calc = Calculator::default();
+        calc.prompt = "10*J/(196x^2)=4*kW/s".into();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            calc.show(ui, &palette);
+        });
+        output.textures_delta.clear();
+        let cached = calc
+            .cached_plain
+            .as_ref()
+            .expect("plain interpretation cached");
+        assert!(cached.interpretation.error.is_none());
+        let expanded = cached.interpretation.expanded.as_deref().unwrap();
+        assert!(
+            expanded.contains("Joule") && expanded.contains("kilowatt"),
+            "{expanded}"
+        );
+
+        calc.fill(String::new());
+        assert!(calc.cached_plain.is_none());
     }
 }
