@@ -27,7 +27,10 @@ impl Controls {
         if scene.groups.is_empty() {
             return;
         }
-        let (label, all) = if mesh.format == ModelFormat::Scene(SceneFormat::Ifc) {
+        let (label, all) = if matches!(
+            mesh.format,
+            ModelFormat::Scene(SceneFormat::Ifc | SceneFormat::IfcZip)
+        ) {
             ("Storey", "Whole building")
         } else {
             ("Part", "Whole scene")

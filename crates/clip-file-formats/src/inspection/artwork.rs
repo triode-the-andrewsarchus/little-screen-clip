@@ -60,6 +60,44 @@ pub(super) fn thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
     Some(ImageThumbnail::from_rgba(img.into_rgba8()))
 }
 
+pub(super) fn saved_model(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<Inspection, String> {
+    use little_clip_core::model3d::saved;
+    let bytes = super::bytes(file, saved::MAX_BYTES as u64)?;
+    let path = std::path::PathBuf::from("model").with_extension(ext);
+    let preview = saved::read(&path, &bytes, cancel)?;
+    let mut report = Report::new(preview.title);
+    report.summary = preview.notes.join(" · ");
+    for (key, value) in preview.details {
+        if !report.row(key, value, "") {
+            break;
+        }
+    }
+    if let Some(image) = &preview.image {
+        let elements = report
+            .rows
+            .iter()
+            .map(|_| Element {
+                sheet: Some(0),
+                bounds: None,
+                color: None,
+            })
+            .collect();
+        report.visual = Visual::Artwork(Box::new(Artwork {
+            elements,
+            sheets: vec!["Saved preview".into()],
+            previews: vec![(0, image.clone())],
+        }));
+    }
+    Ok(Inspection {
+        report,
+        image: preview.image,
+    })
+}
+
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let script = match ext {
         "dpx" => concat!(include_str!("artwork_packet.py"), include_str!("film.py")),

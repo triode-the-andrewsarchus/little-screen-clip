@@ -92,9 +92,25 @@ pub fn package_markers(path: &Path) -> &'static [&'static str] {
     }
 }
 
+/// Ambiguous artwork and CAD names must be probed on a worker. Normalize
+/// numbered Creo revisions here so hosts retain the original file identity.
+pub fn artwork_probe_extension(path: &Path) -> Option<&'static str> {
+    let suffix = path.extension()?;
+    ["wfm", "pxd", "dupx", "par", "psm", "dft", "pla", "pln"]
+        .into_iter()
+        .find(|s| suffix.eq_ignore_ascii_case(s))
+        .or_else(|| crate::model3d::saved::creo_extension(path))
+}
 /// A worker can identify these artwork names without overriding a Cython
 /// declaration, an oscilloscope trace or an unrelated project file.
 pub fn artwork_signature(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+    if let Some(name) = ["prt", "drw", "asm", "par", "psm", "dft", "pla", "pln"]
+        .into_iter()
+        .find(|name| *name == ext)
+    {
+        return crate::model3d::saved::detect(Path::new(&format!("part.{name}")), bytes)
+            .map(|_| name);
+    }
     match ext {
         "wfm"
             if bytes.starts_with(b"\xd7\xcd\xc6\x9a")
@@ -224,6 +240,23 @@ fn is_inspection(ext: &str) -> bool {
             | "emf"
             | "wmf"
             | "cgm"
+            | "sat"
+            | "sab"
+            | "rvt"
+            | "rfa"
+            | "ipt"
+            | "iam"
+            | "idw"
+            | "slddrw"
+            | "skp"
+            | "f3d"
+            | "f3z"
+            | "dwf"
+            | "dwfx"
+            | "3dxml"
+            | "catpart"
+            | "catdrawing"
+            | "catproduct"
             | "afphoto"
             | "afdesign"
             | "afpub"
@@ -395,7 +428,7 @@ impl EngineeringProbe {
         use crate::engineering::{packets, tags};
 
         Some(match lowercase_extension(path)?.as_ref() {
-            "wfm" | "pxd" | "dupx" => Self::Artwork,
+            _ if artwork_probe_extension(path).is_some() => Self::Artwork,
             "csv" => Self::Csv,
             "bin" => Self::Binary,
             "ts" => Self::Touchstone,
@@ -420,7 +453,7 @@ impl EngineeringProbe {
         match self {
             Self::Csv | Self::Binary => scope::HEADER_BYTES,
             Self::Touchstone | Self::NetworkCapture => 64 * 1024,
-            Self::Artwork => 8,
+            Self::Artwork => 8192,
             Self::DsView => 4,
             Self::FlipperRadio => pulses::HEADER_BYTES,
             Self::Icom | Self::Can => can::HEADER_BYTES,
@@ -439,7 +472,7 @@ impl EngineeringProbe {
             |format| tags::recognizes_with_length(bytes, path, length).then_some(format);
         match self {
             Self::Artwork => {
-                artwork_signature(&lowercase_extension(path)?, bytes).map(|_| Format::Reference)
+                artwork_signature(artwork_probe_extension(path)?, bytes).map(|_| Format::Reference)
             }
             Self::Csv => radio::is_chirp_csv(bytes)
                 .then_some(Format::RadioProgramming)

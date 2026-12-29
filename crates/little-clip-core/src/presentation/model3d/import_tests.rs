@@ -11,7 +11,7 @@ macro_rules! fixture {
     };
 }
 
-fn package(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn package(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for &(name, body) in files {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
@@ -161,6 +161,14 @@ fn cad_checks_headers_before_invoking_helpers() {
             .contains("STEP")
     );
     assert!(load("igs", b"ISO-10303-21;").unwrap_err().contains("IGES"));
+    for (ext, label) in [
+        ("BREP", "BREP"),
+        ("BrP", "BREP"),
+        ("P21", "STEP"),
+        ("DWG", "DWG"),
+    ] {
+        assert!(load(ext, b"bad header").unwrap_err().contains(label));
+    }
 }
 
 #[test]
@@ -172,9 +180,16 @@ fn isolated_cad_import_recovers_dimensions_and_faces() {
     let mut archive = crate::zip_content::archive(bytes).unwrap();
     for (member, ext, format) in [
         ("box.step", "stp", ModelFormat::Step),
+        ("box.step", "p21", ModelFormat::Step),
+        ("box.step", "stpz", ModelFormat::StepZip),
         ("box.igs", "iges", ModelFormat::Iges),
     ] {
         let data = crate::zip_content::entry(&mut archive, member, 32 << 10).unwrap();
+        let data = if format == ModelFormat::StepZip {
+            package(&[("ISO-10303.p21", &data)])
+        } else {
+            data
+        };
         let mesh = load(ext, &data).unwrap();
         assert_eq!(mesh.triangles.len(), 12);
         assert_eq!(mesh.format, format);
@@ -363,4 +378,113 @@ fn las14_extended_counts_projection_and_sample_time() {
     for value in ["EPSG:32613", "12.250000", "1 → 1"] {
         assert!(properties.iter().any(|(_, v)| v.contains(value)), "{value}");
     }
+}
+
+#[test]
+fn binary_dxf_respects_group_widths_and_skips_opaque_chunks() {
+    // Group codes before R13 use a single byte for common fields.
+    for legacy in [true, false] {
+        let mut bytes = b"AutoCAD Binary DXF\r\n\x1a\0".to_vec();
+        let mut write = |code: u16, value: &[u8]| {
+            let [lo, hi] = code.to_le_bytes();
+            if legacy && code < 255 {
+                bytes.push(lo);
+            } else {
+                if legacy {
+                    bytes.push(255);
+                }
+                bytes.extend([lo, hi]);
+            }
+            bytes.extend(value);
+        };
+        write(0, b"SECTION\0");
+        write(2, b"ENTITIES\0");
+        write(0, b"LINE\0");
+        write(62, &2_i16.to_le_bytes());
+        write(310, &[3, 0, 0, 1]);
+        for (key, value) in [(10, -2.5_f64), (20, 3.), (11, 1.), (21, 4.)] {
+            write(key, &value.to_le_bytes());
+        }
+        write(0, b"ENDSEC\0");
+        write(0, b"EOF\0");
+        let mesh = load("DXF", &bytes).unwrap();
+        let marks = mesh.details.marks;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].start, Vec3::new(-2.5, 3., 0.));
+        assert_eq!(marks[0].end, Some(Vec3::new(1., 4., 0.)));
+        assert!(marks[0].color.is_some());
+        for at in [21, 22, 23, bytes.len() / 2, bytes.len() - 1] {
+            assert!(super::dxf::parse(&bytes[..at]).is_err());
+        }
+    }
+}
+
+#[test]
+fn cad_packages_require_exactly_one_supported_bounded_payload() {
+    let package_bytes = package(&[("payload/Export.IFC", b"model"), ("notes.txt", b"ignore")]);
+    assert_eq!(
+        super::cad::unpack(&package_bytes, &["ifc"], 5).unwrap(),
+        b"model"
+    );
+    assert!(super::cad::unpack(&package_bytes, &["ifc"], 4).is_err());
+    assert!(load("stpz", &package_bytes).is_err());
+    let ambiguous = package(&[("a.ifc", b"a"), ("b.ifc", b"b")]);
+    assert!(load("ifczip", &ambiguous).unwrap_err().contains("Multiple"));
+    for ext in ["IFCZIP", "3dm", "SLDprT", "sldasm", "DGN", "JT"] {
+        assert!(ModelFormat::from_extension(ext).unwrap().is_spatial());
+    }
+}
+
+#[test]
+#[ignore = "Requires bubblewrap, Python NumPy and Assimp"]
+fn isolated_ifczip_retains_building_geometry_and_storeys() {
+    let package_bytes = package(&[("structure.ifc", fixture!("tower.ifc"))]);
+    let model = load("IFCZIP", &package_bytes).unwrap();
+    assert_eq!(model.format.badge_label(), "IFCZIP");
+    assert_eq!(model.format.units(), "m");
+    assert_eq!(model.details.scene.as_ref().unwrap().groups[0].0, "Lobby");
+    assert!((model.size.y - 3.4).abs() < 0.001);
+}
+
+#[test]
+fn newer_dgn_and_unimplemented_jt_versions_do_not_reach_converters() {
+    assert!(
+        load("dgn", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+            .unwrap_err()
+            .contains("V7")
+    );
+    assert!(
+        load("jt", b"Version 10.5 JT  DM")
+            .unwrap_err()
+            .contains("10.3")
+    );
+    assert!(ModelFormat::from_extension("dgn").unwrap().z_up());
+    assert_eq!(ModelFormat::from_extension("jt").unwrap().units(), "m");
+}
+
+#[test]
+fn nx_parts_require_an_identifiable_container_and_leave_the_cursor_alone() {
+    use std::io::{Seek, SeekFrom};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("part.PRT");
+    assert!(ModelFormat::from_extension("prt").is_none());
+    let mut sample = [0; 1024];
+    sample[..8].copy_from_slice(b"SPLMSSTR");
+    sample[25..31].copy_from_slice(b"HEADER");
+    std::fs::write(&path, sample).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    file.seek(SeekFrom::Start(40)).unwrap();
+    assert!(super::nx_input(&path, &file));
+    assert_eq!(file.stream_position().unwrap(), 40);
+    sample[..8].copy_from_slice(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1");
+    sample[30..32].copy_from_slice(&9_u16.to_le_bytes());
+    std::fs::write(&path, sample).unwrap();
+    assert!(!super::recognize_nx(&path));
+    sample[640..656].copy_from_slice(b"U\0G\0_\0P\0A\0R\0T\0\0\0");
+    sample[706] = 2;
+    std::fs::write(&path, sample).unwrap();
+    assert!(super::recognize_nx(&path));
+    std::fs::write(&path, b"#UGC:2 PART 1").unwrap();
+    assert!(!super::recognize_nx(&path));
+    assert!(Model3d::load_file(path).is_err());
 }

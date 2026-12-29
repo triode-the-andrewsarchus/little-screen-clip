@@ -1,5 +1,6 @@
-//! ASCII DXF entities in world coordinates. Block references, dimensions,
+//! Text and binary DXF entities in world coordinates. Block references, dimensions,
 //! raster attachments and script records never resolve external files.
+mod binary;
 mod blocks;
 use super::{
     Mark, Vec3,
@@ -15,10 +16,14 @@ const MAX_EDGES: usize = 250_000;
 type Entity<'a> = [(i16, &'a str)];
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
-    if bytes.len() > MAX_INPUT || bytes.starts_with(b"AutoCAD Binary DXF") {
-        return Err("Expected an ASCII DXF under 32 MiB".into());
+    if bytes.len() > MAX_INPUT {
+        return Err("Expected a DXF under 32 MiB".into());
     }
-    let text = String::from_utf8_lossy(bytes);
+    let text = if bytes.starts_with(b"AutoCAD Binary DXF") {
+        std::borrow::Cow::Owned(binary::decode(bytes)?)
+    } else {
+        String::from_utf8_lossy(bytes)
+    };
     let mut lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
     let mut drawing = Drawing {
         model: Geometry::default(),

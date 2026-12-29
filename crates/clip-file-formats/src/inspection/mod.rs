@@ -303,6 +303,11 @@ pub fn read_with_resources(
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
+        "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
+        | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"
+        | "catpart" | "catdrawing" | "catproduct" | "pln" | "pla" => {
+            artwork::saved_model(file, ext, cancel)
+        }
         "afphoto" | "afdesign" | "afpub" | "pxd" | "pxm" => design::read(file, ext, cancel),
         "dpx" | "drm" | "clip" | "sketch" | "idml" => artwork::read(file, ext, cancel),
         "vpk" => levels::read_vpk(file, cancel),

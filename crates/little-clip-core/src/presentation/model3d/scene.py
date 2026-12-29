@@ -208,6 +208,71 @@ def legacy(scene, path):
     visit(data["rootnode"], np.eye(4), 0)
 
 
+def ifc(scene, path):
+    # Preserve the fast import on older projects. Assimp does not handle
+    # several newer IFC schemas and representation types.
+    try:
+        legacy(scene, path)
+        if scene.count:
+            return
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pass
+    try:
+        import ifcopenshell.geom
+        import ifcopenshell.util.element
+    except ImportError:
+        sys.exit("Assimp could not read this IFC. Install scripts/prepare_cad.sh ifc")
+    scene.detail("Import", "IfcOpenShell · supported product geometry")
+    storeys = ifc_storeys(ifcopenshell, path)
+    for label, meshes in storeys.items():
+        start = scene.count
+        for mesh in meshes:
+            scene.emit(*mesh)
+        scene.group(label, start)
+
+def ifc_storeys(ifcopenshell, path):
+    """Collect bounded world-space meshes by storey for contiguous selection ranges."""
+    model = ifcopenshell.open(str(path))
+    settings = ifcopenshell.geom.settings()
+    settings.set("use-world-coords", True)
+    storeys = {}
+    faces = 0
+    for index, shape in enumerate(ifcopenshell.geom.iterator(settings, model, 1)):
+        geom = shape.geometry
+        indices = np.asarray(geom.faces, dtype=int).reshape(-1, 3)
+        faces += len(indices)
+        if faces > 1_000_000 or index >= 32768:
+            raise ValueError("IFC exceeds the mesh or face budget")
+        points = np.asarray(geom.verts).reshape(-1, 3)[:, [0, 2, 1]] * (1, 1, -1)
+        style = geom.materials[0].diffuse if geom.materials else None
+        color = [style.r(), style.g(), style.b()] if style is not None else [.65, .68, .7]
+        parent = ifcopenshell.util.element.get_container(model.by_id(shape.id))
+        label = parent and getattr(parent, "Name", None)
+        storeys.setdefault(label or "Building", []).append((points, indices, color))
+    return storeys
+
+
+def jt(scene, path):
+    try:
+        import cq_jt
+    except ImportError:
+        sys.exit("Install the optional JT reader with scripts/prepare_cad.sh jt")
+    # The byte API never follows file references. Keep placements, colors
+    # and units during the GLB handoff, rejecting unknown unit scales.
+    options = cq_jt.MeshOptions(max_meshes=32768, max_vertices=2000000,
+                                max_triangles=1000000, max_mesh_bytes=128 << 20)
+    model = cq_jt.read_bytes(path.read_bytes(), options=cq_jt.ReadOptions(mesh=options),
+                             limits=cq_jt.ReadLimits(max_input_bytes=96 << 20,
+                                                    max_total_output_bytes=256 << 20))
+    export = cq_jt.ExportOptions(allow_partial=True, max_output_bytes=32 << 20,
+                                 max_vertices=2000000, default_color=(.65, .68, .7, 1.))
+    data, report = cq_jt.export_glb_bytes(model, options=export)
+    scene.detail("JT display meshes", "Complete" if report.source_complete else "Partial · local only")
+    glb = Path("/tmp/jt.glb")
+    glb.write_bytes(data)
+    legacy(scene, glb)
+
+
 def vrml_appearances(path, count):
     # VTK exposes transformed geometry and UVs but discards ImageTexture.
     # Only pair literal shape definitions when the actor count matches.
@@ -354,8 +419,106 @@ def usd(scene, path):
         scene.group(str(prim.GetPath()), start)
 
 
+def rhino_meshes(rh, geometry):
+    if isinstance(geometry, rh.Mesh):
+        yield geometry
+    elif isinstance(geometry, rh.Brep):
+        for face in geometry.Faces:
+            mesh = face.GetMesh(rh.MeshType.Render)
+            if mesh is not None:
+                yield mesh
+    elif isinstance(geometry, rh.Extrusion):
+        mesh = geometry.GetMesh(rh.MeshType.Render)
+        if mesh is not None:
+            yield mesh
+
+
+def visible_objects(rh, model):
+    for obj in model.Objects:
+        attr = obj.Attributes
+        layer = model.Layers.FindIndex(attr.LayerIndex)
+        if attr.IsInstanceDefinitionObject or not attr.Visible or (layer and not layer.IsVisible):
+            continue
+        rgba = attr.ObjectColor
+        if layer and attr.ColorSource == rh.ObjectColorSource.ColorFromLayer:
+            rgba = layer.Color
+        color = np.asarray(rgba[:3]) / 255 if any(rgba[:3]) else [0.55, 0.6, 0.65]
+        yield obj.Geometry, attr.Name or (layer and layer.Name) or "Mesh", color
+
+
+def rhino(scene, path):
+    try:
+        import rhino3dm as rh
+    except ImportError:
+        sys.exit("Install the optional 3DM reader with scripts/prepare_cad.sh rhino")
+
+    model = rh.File3dm.Read(str(path))
+    if model is None:
+        raise ValueError("Invalid Rhino model")
+    scene.detail("Geometry", "Visible polygon objects and saved render meshes only")
+    scene.detail("Units", model.Settings.ModelUnitSystem.name)
+    skipped = 0
+    for geometry, label, color in visible_objects(rh, model):
+        start = scene.count
+        for mesh in rhino_meshes(rh, geometry):
+            if mesh.Vertices.Count > 2_000_000 or mesh.Faces.Count > 1_000_000:
+                raise ValueError("Rhino mesh exceeds the preview budget")
+            points = np.asarray(mesh.Vertices.ToFloatArray(), dtype="<f4").reshape(-1, 3)
+            faces = np.asarray(mesh.Faces.ToIntArray(True), dtype="<i4").reshape(-1, 3)
+            scene.emit(points, faces, color)
+        scene.group(label, start)
+        skipped += scene.count == start
+    scene.detail("Objects without usable meshes", skipped)
+
+
+def local_display_mesh(scene, path, reason):
+    # Optional, separately installed sldkit can recover display lists from
+    # older containers and assemblies without cached part placements.
+    try:
+        import sldkit
+    except ImportError:
+        raise ValueError(f"SolidWorks saved mesh unavailable ({reason})") from None
+    result = sldkit.decode_display_mesh_file(path, profile="service")
+    if result.mesh is None:
+        raise ValueError("No supported SolidWorks display mesh was stored")
+    scene.detail("Display mesh", f"sldkit · {result.status}")
+    if path.suffix == ".sldasm":
+        scene.detail("Placement", "Unplaced parts in local coordinates · parts may overlap")
+    vertices = np.frombuffer(result.positions, dtype="<f4").reshape(-1, 3)
+    faces = np.frombuffer(result.indices, dtype="<u4").reshape(-1, 3)
+    for part in result.mesh.parts:
+        start = scene.count
+        first = part.triangle_start
+        color = part.color[:3] if part.color else [0.65, 0.68, 0.72]
+        scene.emit(vertices, faces[first:first + part.triangle_count], color)
+        scene.group(part.appearance_name or part.id, start)
+
+
+def solidworks(scene, path):
+    # Use only meshes cached inside this model. Never resolve component paths.
+    try:
+        from sldprt.readers import UnsupportedFormat, load_mesh
+    except ImportError:
+        return local_display_mesh(scene, path, "run scripts/prepare_cad.sh solidworks")
+    try:
+        model = load_mesh(path.name, path.read_bytes())
+    except UnsupportedFormat as exc:
+        return local_display_mesh(scene, path, exc)
+    if path.suffix == ".sldasm":
+        report = model.report_note
+        scene.detail("Placement", report.summary())
+        scene.detail("Configuration", report.configuration)
+    scene.detail("Geometry", "Saved SolidWorks display mesh · no linked files")
+    scene.emit(np.asarray(model.vertices), np.asarray(model.triangles), [0.65, 0.68, 0.72])
+
+
 path = Path(sys.argv[1])
 scene = Scene()
-reader = usd if path.suffix.startswith(".usd") else vrml if path.suffix == ".wrl" else legacy
-reader(scene, path)
-scene.write()
+sys.path.append("/cad-packages")
+readers = {".jt": jt, ".ifc": ifc, ".wrl": vrml, ".3dm": rhino, ".sldprt": solidworks, ".sldasm": solidworks}
+reader = usd if path.suffix.startswith(".usd") else readers.get(path.suffix, legacy)
+try:
+    reader(scene, path)
+    scene.write()
+except Exception as error:
+    sys.exit(str(error))

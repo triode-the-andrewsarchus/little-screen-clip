@@ -5,12 +5,15 @@
 //! glTF / GLB, and static FBX assets.
 
 mod cad;
+pub(crate) use cad::sandbox as conversion_sandbox;
+pub use cad::{nx_input, recognize_nx};
 mod scene;
 pub use scene::{Atlas, Scene, SceneFormat};
 mod dxf;
 mod import;
 #[cfg(test)]
 mod import_tests;
+pub mod saved;
 pub mod scad;
 pub use import::{Details, Mark};
 #[path = "model3d/fbx.rs"]
@@ -415,7 +418,7 @@ pub enum ModelFormat {
     Vrm,
     /// Polygon mesh or point cloud, excluding Gaussian splats.
     Ply,
-    /// AutoCAD ASCII Drawing Exchange Format.
+    /// AutoCAD text or binary Drawing Exchange Format.
     Dxf,
     /// STEP physical file with tessellated solid faces.
     Step,
@@ -437,6 +440,14 @@ pub enum ModelFormat {
     E57,
     /// COLMAP sparse reconstruction.
     Colmap,
+    /// Open CASCADE saved shape.
+    Brep,
+    /// A single Part 21 STEP model inside a ZIP package.
+    StepZip,
+    /// AutoCAD native drawing, shown through its exported DXF entities.
+    Dwg,
+    /// Parasolid XT, or an embedded XT model from a Siemens NX part.
+    Parasolid,
 }
 
 impl ModelFormat {
@@ -453,6 +464,10 @@ impl ModelFormat {
             Self::Vrm => "VRM",
             Self::Ply => "PLY",
             Self::Dxf => "DXF",
+            Self::Dwg => "DWG",
+            Self::Parasolid => "Parasolid",
+            Self::Brep => "BREP",
+            Self::StepZip => "STPZ",
             Self::Step => "STEP",
             Self::Scad => "OpenSCAD",
             Self::Iges => "IGES",
@@ -474,6 +489,11 @@ impl ModelFormat {
                 | Self::ThreeMf
                 | Self::Amf
                 | Self::Dxf
+                | Self::Dwg
+                | Self::Parasolid
+                | Self::Brep
+                | Self::StepZip
+                | Self::Scene(SceneFormat::Rhino | SceneFormat::Dgn)
                 | Self::Step
                 | Self::Scad
                 | Self::Iges
@@ -488,15 +508,35 @@ impl ModelFormat {
     /// Coordinate units after import.
     pub fn units(self) -> &'static str {
         match self {
-            Self::Scene(f) if f.is_usd() || f == SceneFormat::Ifc => "m",
+            Self::Scene(f)
+                if f.is_usd()
+                    || matches!(f, SceneFormat::Ifc | SceneFormat::IfcZip | SceneFormat::Jt) =>
+            {
+                "m"
+            }
+            Self::Scene(SceneFormat::SolidPart | SceneFormat::SolidAssembly) => "mm",
             Self::Fbx | Self::Vrm | Self::Urdf | Self::Sdf | Self::E57 => "m",
-            Self::ThreeMf | Self::Amf | Self::Step | Self::Iges => "mm",
+            Self::ThreeMf
+            | Self::Amf
+            | Self::Step
+            | Self::StepZip
+            | Self::Iges
+            | Self::Parasolid => "mm",
             _ => "model units",
         }
     }
     pub fn is_spatial(self) -> bool {
         self.scene_limit().is_some()
             || matches!(self, Self::Las | Self::Laz | Self::E57 | Self::Colmap)
+    }
+
+    fn buffer_limit(self) -> usize {
+        match self {
+            Self::Dxf => dxf::MAX_INPUT,
+            Self::ThreeMf | Self::Amf => printing::MAX_XML,
+            Self::Ply | Self::Vrm => 256 << 20,
+            _ => inputs::MAX_SOURCE,
+        }
     }
 
     /// Buffered scenes use the same input limits and companion policy in every host.
@@ -525,10 +565,13 @@ impl ModelFormat {
     }
 
     /// Resolves model names after admission. General text/binary routing must also
-    /// check [`colmap_input`] for a COLMAP signature.
+    /// check [`colmap_input`] and [`nx_input`] before claiming ambiguous names.
     pub fn from_path(path: &Path) -> Option<Self> {
         if is_colmap(path) {
             return Some(Self::Colmap);
+        }
+        if cad::nx_name(path) {
+            return Some(Self::Parasolid);
         }
         Self::from_extension(path.extension()?.to_str()?)
     }
@@ -542,6 +585,12 @@ impl ModelFormat {
             "gltf" | "glb" => Some(Self::Gltf),
             "fbx" => Some(Self::Fbx),
             "ifc" => Some(Self::Scene(SceneFormat::Ifc)),
+            "ifczip" => Some(Self::Scene(SceneFormat::IfcZip)),
+            "jt" => Some(Self::Scene(SceneFormat::Jt)),
+            "dgn" => Some(Self::Scene(SceneFormat::Dgn)),
+            "3dm" => Some(Self::Scene(SceneFormat::Rhino)),
+            "sldprt" => Some(Self::Scene(SceneFormat::SolidPart)),
+            "sldasm" => Some(Self::Scene(SceneFormat::SolidAssembly)),
             "3ds" => Some(Self::Scene(SceneFormat::ThreeDs)),
             "dae" => Some(Self::Scene(SceneFormat::Collada)),
             "x3d" => Some(Self::Scene(SceneFormat::X3d)),
@@ -556,7 +605,11 @@ impl ModelFormat {
             "ply" => Some(Self::Ply),
             "dxf" => Some(Self::Dxf),
             "scad" => Some(Self::Scad),
-            "step" | "stp" => Some(Self::Step),
+            "step" | "stp" | "p21" => Some(Self::Step),
+            "stpz" => Some(Self::StepZip),
+            "brep" | "brp" => Some(Self::Brep),
+            "dwg" => Some(Self::Dwg),
+            "x_t" | "x_b" | "x_p" => Some(Self::Parasolid),
             "iges" | "igs" => Some(Self::Iges),
             "las" => Some(Self::Las),
             "laz" => Some(Self::Laz),
@@ -714,8 +767,13 @@ impl Model3d {
                     directory.as_ref()?.open_reference(name).ok()
                 })
             }
-            ModelFormat::Step | ModelFormat::Iges => {
-                let bytes = inputs::bounded(input, limit.min(cad::INPUT))?;
+            ModelFormat::Step
+            | ModelFormat::Iges
+            | ModelFormat::Brep
+            | ModelFormat::StepZip
+            | ModelFormat::Parasolid
+            | ModelFormat::Dwg => {
+                let bytes = cad::source(path, input, limit)?;
                 cad::load(bytes, name, format, token)
             }
             ModelFormat::Dxf
@@ -724,13 +782,7 @@ impl Model3d {
             | ModelFormat::Ply
             | ModelFormat::Vrm
             | ModelFormat::Stl => {
-                let cap = match format {
-                    ModelFormat::Dxf => dxf::MAX_INPUT,
-                    ModelFormat::ThreeMf | ModelFormat::Amf => printing::MAX_XML,
-                    ModelFormat::Ply | ModelFormat::Vrm => 256 << 20,
-                    _ => inputs::MAX_SOURCE,
-                };
-                let bytes = inputs::bounded(input, limit.min(cap))?;
+                let bytes = inputs::bounded(input, limit.min(format.buffer_limit()))?;
                 Self::load_bytes(&bytes, ext, name)
             }
             ModelFormat::Obj => Self::load_obj_file(path, input, limit, name),
@@ -830,7 +882,12 @@ impl Model3d {
         let format = ModelFormat::from_extension(ext)
             .ok_or_else(|| format!("Unsupported 3D file format: .{}", ext))?;
         match format {
-            ModelFormat::Step | ModelFormat::Iges => {
+            ModelFormat::Step
+            | ModelFormat::Iges
+            | ModelFormat::Brep
+            | ModelFormat::StepZip
+            | ModelFormat::Parasolid
+            | ModelFormat::Dwg => {
                 if buffer.len() > cad::INPUT {
                     return Err("CAD source exceeds the 64 MiB limit".into());
                 }

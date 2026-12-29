@@ -7,10 +7,11 @@ use std::{
 };
 
 pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
-    matches!(
-        little_clip_core::file_format::lowercase_extension(path).as_deref(),
-        Some("json" | "xml" | "mat" | "nc" | "pxd" | "dupx" | "wfm")
-    )
+    little_clip_core::file_format::artwork_probe_extension(path).is_some()
+        || matches!(
+            little_clip_core::file_format::lowercase_extension(path).as_deref(),
+            Some("xml" | "json" | "mat" | "nc")
+        )
 }
 
 pub(in crate::file_manager) fn recognize(
@@ -21,12 +22,16 @@ pub(in crate::file_manager) fn recognize(
     if token.load(Ordering::Relaxed) || !candidate(path) {
         return None;
     }
-    let ext = little_clip_core::file_format::lowercase_extension(path)?;
+    use little_clip_core::file_format::{artwork_probe_extension, lowercase_extension};
     let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    let ext = artwork_probe_extension(path)
+        .map(std::borrow::Cow::Borrowed)
+        .or_else(|| lowercase_extension(path))?;
     let count = match ext.as_ref() {
-        "json" | "xml" if len <= 8 << 20 => len,
-        "mat" | "nc" | "pxd" | "dupx" | "wfm" => len.min(128),
-        _ => return None,
+        "json" | "xml" if len > 8 << 20 => return None,
+        "json" | "xml" => len,
+        "mat" | "nc" => len.min(128),
+        _ => len.min(8192),
     };
     let mut bytes = vec![0; count];
     file.read_exact_at(&mut bytes, 0).ok()?;
@@ -80,6 +85,18 @@ mod tests {
                 None,
             ),
             ("record.xml", b"<xml><note>block</note></xml>", None),
+            (
+                "part.prt.17",
+                b"#UGC:2 PART 9\n#-END_OF_UGC_HEADER\n",
+                Some("prt"),
+            ),
+            (
+                "drawing.drw.10",
+                b"#UGC:2 PART 9\n#-END_OF_UGC_HEADER\n",
+                None,
+            ),
+            ("assembly.ASM", b".section .text\nmov rax, 1", None),
+            ("part.prt", b"SPLMSSTR", None),
             ("part.nc", b"G01 X100", None),
             ("shader.mat", b"%YAML 1.1", None),
             ("weather.NC", b"CDF\x02", Some("nc")),

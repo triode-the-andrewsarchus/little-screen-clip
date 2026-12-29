@@ -25,12 +25,24 @@ pub enum SceneFormat {
     Usda,
     Usdc,
     Usdz,
+    IfcZip,
+    Rhino,
+    SolidPart,
+    SolidAssembly,
+    Dgn,
+    Jt,
 }
 
 impl SceneFormat {
     pub(super) fn badge(self) -> &'static str {
         match self {
+            Self::Dgn => "DGN",
+            Self::Jt => "JT",
             Self::Ifc => "IFC",
+            Self::IfcZip => "IFCZIP",
+            Self::Rhino => "3DM",
+            Self::SolidPart => "SLDPRT",
+            Self::SolidAssembly => "SLDASM · cached parts",
             Self::Collada => "DAE",
             Self::ThreeDs => "3DS",
             Self::X3d => "X3D",
@@ -41,6 +53,49 @@ impl SceneFormat {
             Self::Usdz => "USDZ",
         }
     }
+    /// Validate converter-specific signatures before starting a helper.
+    fn input(self, bytes: Vec<u8>) -> Result<(Vec<u8>, Self), String> {
+        if bytes.is_empty() || bytes.len() > INPUT {
+            return Err("Expected a nonempty scene up to 96 MiB".into());
+        }
+        const JT: &[&[u8]] = &[b"Version 9.5 ", b"Version 10.0 ", b"Version 10.3 "];
+        match self {
+            Self::IfcZip => Ok((super::cad::unpack(&bytes, &["ifc"], INPUT)?, Self::Ifc)),
+            Self::Dgn if !matches!(bytes.as_slice(), [0x08 | 0xc8, 0x09, 0xfe, 0x02, ..]) => {
+                Err("Only MicroStation V7 DGN drawings are supported".into())
+            }
+            Self::Jt if !JT.iter().any(|prefix| bytes.starts_with(prefix)) => {
+                Err("Only JT 9.5, 10.0 and 10.3 display meshes are supported".into())
+            }
+            _ => Ok((bytes, self)),
+        }
+    }
+
+    fn decoder(self, request: CommandRequest) -> CommandRequest {
+        let extension = match self {
+            SceneFormat::SolidAssembly => "sldasm".to_owned(),
+            _ => self.badge().to_ascii_lowercase(),
+        };
+        let path = format!("/asset/__preview__.{extension}");
+        request.args([
+            "--ro-bind-data",
+            "0",
+            &path,
+            "--chdir",
+            "/asset",
+            "--",
+            "/usr/bin/python3",
+            "-IB",
+            "-c",
+            if self == Self::Dgn {
+                include_str!("dgn.py")
+            } else {
+                include_str!("scene.py")
+            },
+            &path,
+        ])
+    }
+
     pub(super) fn is_usd(self) -> bool {
         matches!(self, Self::Usd | Self::Usda | Self::Usdc | Self::Usdz)
     }
@@ -82,11 +137,9 @@ pub(super) fn load(
     mut open: impl FnMut(&str) -> Option<File>,
     token: &AtomicBool,
 ) -> Result<Geometry, String> {
-    if bytes.is_empty() || bytes.len() > INPUT || rustix::process::geteuid().is_root() {
-        return Err(
-            "Scene previews require a nonempty file up to 96 MiB and an unprivileged session"
-                .into(),
-        );
+    let (bytes, format) = format.input(bytes)?;
+    if rustix::process::geteuid().is_root() {
+        return Err("Scene previews require an unprivileged session".into());
     }
     let mut request = sandbox(format);
     let mut pinned = Vec::new();
@@ -110,21 +163,8 @@ pub(super) fn load(
             .arg(format!("/asset/{name}"));
         pinned.push((file, revision));
     }
-    let path = format!("/asset/__preview__.{}", format.badge().to_ascii_lowercase());
-    let output = request
-        .args([
-            "--ro-bind-data",
-            "0",
-            &path,
-            "--chdir",
-            "/asset",
-            "--",
-            "/usr/bin/python3",
-            "-IB",
-            "-c",
-            include_str!("scene.py"),
-            &path,
-        ])
+    let output = format
+        .decoder(request)
         .stdin_bytes(bytes)
         .run_cancellable(token)
         .map_err(|e| format!("Isolated scene preview requires bubblewrap ({e})"))?;
@@ -140,6 +180,13 @@ pub(super) fn load(
             format.badge(),
             output.stderr_lossy().trim()
         ));
+    }
+    if format == SceneFormat::Dgn {
+        let mut drawing = super::dxf::parse(&output.stdout)?;
+        drawing
+            .details
+            .add("Import", "MicroStation V7 · GDAL wireframe");
+        return Ok(drawing);
     }
     decode(&output.stdout, token)
 }
@@ -237,7 +284,16 @@ fn sandbox(format: SceneFormat) -> CommandRequest {
     ] {
         request = request.args(["--ro-bind-try", dir, dir]);
     }
-    if !format.is_usd() && format != SceneFormat::Vrml {
+    let dedicated_reader = matches!(
+        format,
+        SceneFormat::Rhino | SceneFormat::SolidPart | SceneFormat::SolidAssembly | SceneFormat::Dgn
+    );
+    if (dedicated_reader || matches!(format, SceneFormat::Ifc | SceneFormat::Jt))
+        && let Some(dir) = crate::process::build_resource("cad-tools/packages")
+    {
+        request = request.arg("--ro-bind").arg(dir).arg("/cad-packages");
+    }
+    if !dedicated_reader && !format.is_usd() && format != SceneFormat::Vrml {
         request = request.args(["--ro-bind-try", "/usr/bin/assimp", "/usr/bin/assimp"]);
     }
     if format.is_usd() && Path::new("/usr/lib/libjemalloc.so.2").is_file() {
