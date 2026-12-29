@@ -19,6 +19,7 @@ pub struct Track {
 }
 pub enum Content {
     Lines(Vec<(String, String)>),
+    Html(Vec<(String, String)>, Option<std::sync::Arc<str>>),
     Link(String),
     Swatches(Vec<Swatch>),
     Chart,
@@ -38,8 +39,12 @@ impl Preview {
 impl Content {
     pub fn heap_bytes(&self) -> usize {
         match self {
-            Self::Lines(rows) => {
-                rows.capacity() * size_of::<(String, String)>()
+            Self::Lines(rows) | Self::Html(rows, _) => {
+                let html = match self {
+                    Self::Html(_, Some(text)) => text.len(),
+                    _ => 0,
+                };
+                html + rows.capacity() * size_of::<(String, String)>()
                     + rows
                         .iter()
                         .map(|(k, v)| k.capacity() + v.capacity())
@@ -215,7 +220,10 @@ fn html(text: &str) -> Result<Preview, String> {
         };
         rows.push((k.into(), v.chars().take(900).collect()));
     }
-    Ok(Preview::new("HTML · offline", Content::Lines(rows)))
+    // Retain only small pages for optional offline layout. Passive views
+    // use the inert, size-limited excerpt regardless of browser availability.
+    let source = (text.len() <= 256 * 1024).then(|| text.into());
+    Ok(Preview::new("HTML · offline", Content::Html(rows, source)))
 }
 fn playlist(ext: &str, text: &str) -> Result<Preview, String> {
     let tracks = match ext {
@@ -313,7 +321,7 @@ mod tests {
     #[test]
     fn references_are_inert() {
         let page = html("<h1>Test</h1><script>unsafe()</script><p>Page</p>").unwrap();
-        assert!(matches!(page.content,Content::Lines(r) if r.len()==2 && r[0].1=="Test"));
+        assert!(matches!(page.content,Content::Html(r, Some(_)) if r.len()==2 && r[0].1=="Test"));
         assert!(shortcut(Some("file:///etc/passwd")).is_err());
         assert!(shortcut(Some("https://user:pass@example.com")).is_err());
         assert_eq!(

@@ -26,9 +26,11 @@ Drag to pan and scroll over a node to zoom. Double-click an attachment or choose
 
 The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, groups and file references in board order. The layout opens first. The preview count shows how many supported attachments have loaded. Files prioritizes the selected node and visible tiles.
 
-Select a video or audio tile and choose **Play** on the tile or in the inspector. The inspector has pause and resume controls, plus a seek bar for video. Selecting another file stops playback. Up to two visible GIF, animated WebP or animated PNG files play automatically. Select one to give it priority, or choose **Show still** in the inspector.
+Select a video or audio tile and choose **Play** on the tile or in the inspector. The inspector has pause and resume controls, plus a seek bar for audio and video. Selecting another file stops playback. Up to two visible GIF, animated WebP or animated PNG files play automatically. Select one to give it priority, or choose **Show still** in the inspector.
 
 Select an HTTP or HTTPS link and choose **Load web page** to connect. With system Chromium or Chrome you can click and scroll. To type into a page, expand **Enable keyboard input with embedded Chromium** and install CEF. Once installed, **Load web page** uses CEF and **Use system Chromium** remains available. Embedded pages share a temporary browser profile until Files exits. Zoom outside the tile. Select another node or choose **Close page** to stop browsing.
+
+Local HTML opens in reader view. In Files or a focused Canvas attachment, choose **Show offline layout** to use installed Chromium for pages up to 256 KiB. You can scroll and see inline styles and embedded images. Scripts, links and external resources are disabled. Choose **Reader view** to return to the text.
 
 ### Interacting with an attachment
 

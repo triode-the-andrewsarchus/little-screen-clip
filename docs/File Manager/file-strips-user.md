@@ -84,7 +84,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
 | [Web shortcuts](strip:shortcut) | .url .webloc | Check the address before opening a site. |
-| [Local HTML](strip:offline-html) | .html .htm .xhtml | Offline headings and text without scripts or network requests. |
+| [Local HTML](strip:offline-html) | .html .htm .xhtml | The strip shows headings and text. Open the file for an optional offline layout with inline styles. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
 | [Markdown](strip:markdown) | .md .markdown | Text minimap with front matter when present. |

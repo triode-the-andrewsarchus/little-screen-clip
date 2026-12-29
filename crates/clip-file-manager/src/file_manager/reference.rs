@@ -1,7 +1,7 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
 use super::{
-    canvas::Playback,
+    canvas::{Offline, Playback},
     media::{PreviewData, PreviewPayload},
     shelf::preview::{Ready, upload_texture},
 };
@@ -100,7 +100,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
     match content.as_ref() {
         Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {}
         Content::Score(notes) => staff(ui, rect, notes, c.text_primary),
-        Content::Lines(rows) => {
+        Content::Lines(rows) | Content::Html(rows, _) => {
             for (key, value) in rows {
                 if !row(key, value) {
                     break;
@@ -197,6 +197,7 @@ pub(super) struct Viewer {
     ready: Ready,
     root: Option<Arc<DocumentResources>>,
     player: Player,
+    offline: Offline,
 }
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
@@ -216,6 +217,7 @@ impl Viewer {
             ready: Ready::new(data),
             root,
             player: Player::default(),
+            offline: Offline::default(),
         })
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
@@ -241,12 +243,23 @@ impl Viewer {
             Content::Link(s) => {
                 ui.hyperlink(s);
             }
-            Content::Lines(_) | Content::Score(_) => reader(ui, &self.ready, content),
+            Content::Lines(_) | Content::Score(_) | Content::Html(_, _) => {
+                reader(ui, &self.ready, content, &mut self.offline)
+            }
         }
     }
 }
 
-pub(super) fn reader(ui: &mut Ui, ready: &Ready, content: &Content) {
+pub(super) fn reader(ui: &mut Ui, ready: &Ready, content: &Content, offline: &mut Offline) {
+    if let Content::Html(_, source) = content {
+        match source {
+            Some(text) if offline.show(ui, text) => return,
+            None => {
+                ui.weak("Reader view only for HTML over 256 KiB.");
+            }
+            _ => {}
+        }
+    }
     match content {
         Content::Score(notes) => {
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -258,7 +271,7 @@ pub(super) fn reader(ui: &mut Ui, ready: &Ready, content: &Content) {
                 }
             });
         }
-        Content::Lines(lines) => {
+        Content::Lines(lines) | Content::Html(lines, _) => {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if let Some(tex) = &ready.texture {
                     ui.image(tex);

@@ -9,6 +9,11 @@ use std::{
 
 static PAGES: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 1));
 
+enum Destination {
+    Web(url::Url),
+    Offline(Arc<str>),
+}
+
 struct Action {
     x: f32,
     y: f32,
@@ -39,7 +44,7 @@ fn address(raw: &str) -> Option<url::Url> {
 }
 
 impl Page {
-    fn start(ctx: egui::Context, index: usize, url: url::Url, ratio: f32) -> Self {
+    fn start(ctx: egui::Context, index: usize, destination: Destination, ratio: f32) -> Self {
         let (input, actions) = mpsc::sync_channel(16);
         let (frames, rx) = mpsc::sync_channel(1);
         let size = if ratio >= 1. {
@@ -48,7 +53,7 @@ impl Page {
             [(1024. * ratio).max(120.) as u32, 1024]
         };
         let task = Task::start_unbounded(&PAGES, move |token| {
-            let result = browser::run(url, size, actions, frames, ctx.clone(), token);
+            let result = browser::run(destination, size, actions, frames, ctx.clone(), token);
             ctx.request_repaint();
             result
         });
@@ -208,6 +213,38 @@ impl Active {
     }
 }
 
+/// A local page never enters the online address or CEF navigation paths.
+#[derive(Default)]
+pub(in crate::file_manager) struct Offline(Option<Active>);
+
+impl Offline {
+    pub(in crate::file_manager) fn show(&mut self, ui: &mut Ui, source: &Arc<str>) -> bool {
+        let ratio = ui
+            .available_rect_before_wrap()
+            .aspect_ratio()
+            .clamp(0.5, 3.);
+        ui.horizontal(|ui| {
+            if let Some(Active::Chromium(page)) = &self.0 {
+                if ui.button("Reader view").clicked() {
+                    self.0 = None;
+                } else {
+                    ui.add(egui::Label::new(&page.status).truncate());
+                }
+            } else if ui.button("Show offline layout")
+                .on_hover_text("Use installed Chromium with inline styles. Scroll only, no scripts or external resources.")
+                .clicked() {
+                self.0 = Some(Active::Chromium(Page::start(ui.ctx().clone(), 0,
+                    Destination::Offline(source.clone()), ratio)));
+            }
+        });
+        if let Some(page) = &mut self.0 {
+            page.focused(ui);
+            return true;
+        }
+        false
+    }
+}
+
 pub(super) fn controls(
     ui: &mut Ui,
     page: &mut Option<Active>,
@@ -275,7 +312,7 @@ pub(super) fn controls(
         *page = Some(Active::Chromium(Page::start(
             ui.ctx().clone(),
             index,
-            url,
+            Destination::Web(url),
             tile.aspect_ratio(),
         )));
     }

@@ -184,6 +184,8 @@ def reference_examples(sample, audio):
         base64.b64encode(portrait.getvalue()).decode() + '\nEND:VCARD\n')
     sample('shortcut', 'example.url').write_text('[InternetShortcut]\nURL=https://example.org/\n')
     sample('offline-html', 'notice.html').write_text(
+        '<style>body{margin:8%;font:24px sans-serif;background:#123647;color:#e2faf4}'
+        'h1{padding-bottom:12px;border-bottom:4px solid #ffb768;color:#ffcc94}</style>'
         '<h1>Marina notice</h1><p>The footbridge closes at dusk.</p><p>Use the east gate after hours.</p>')
     playlist = sample('playlist', 'harbor.m3u8')
     playlist.write_text('#EXTM3U\n#EXTINF:4,Frequency sweep\nsweep.wav\n')

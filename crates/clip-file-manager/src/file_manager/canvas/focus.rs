@@ -32,6 +32,7 @@ pub(super) struct Interaction {
     plane: Plane,
     spectrum: Option<TextureHandle>,
     show_spectrum: bool,
+    offline: Offline,
 }
 #[derive(Default)]
 struct Plane {
@@ -91,6 +92,7 @@ impl Interaction {
             plane: Default::default(),
             spectrum: None,
             show_spectrum: false,
+            offline: Offline::default(),
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -208,8 +210,8 @@ impl Interaction {
         if let Some(cards::Card::Record(r)) = parent.assets.cards.get(&self.name) {
             use clip_file_formats::reference::Content;
             match r.reference() {
-                Some(content @ (Content::Score(_) | Content::Lines(_))) => {
-                    files::reference::reader(ui, &r.ready, content);
+                Some(content @ (Content::Score(_) | Content::Lines(_) | Content::Html(_, _))) => {
+                    files::reference::reader(ui, &r.ready, content, &mut self.offline);
                     return;
                 }
                 Some(Content::Playlist(t)) => {

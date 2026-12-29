@@ -168,7 +168,7 @@ impl<'a> Browser<'a> {
         }
     }
 
-    fn navigate(&mut self, url: &str, size: [u32; 2]) -> io::Result<()> {
+    fn attach(&mut self, size: [u32; 2]) -> io::Result<()> {
         self.call("Browser.setDownloadBehavior", json!({"behavior":"deny"}))?;
         let target = self.call("Target.getTargets", json!({}))?;
         let page = target["targetInfos"]
@@ -195,6 +195,45 @@ impl<'a> Browser<'a> {
             "Emulation.setDeviceMetricsOverride",
             json!({"width":size[0],"height":size[1],"deviceScaleFactor":1,"mobile":false}),
         )?;
+        Ok(())
+    }
+
+    fn offline(&mut self, source: &str, size: [u32; 2]) -> io::Result<()> {
+        self.attach(size)?;
+        self.call(
+            "Emulation.setScriptExecutionDisabled",
+            json!({"value":true}),
+        )?;
+        self.call("Network.setBlockedURLs", json!({"urls":["*"]}))?;
+        self.call(
+            "Network.emulateNetworkConditions",
+            json!({
+                "offline":true, "latency":0, "downloadThroughput":0, "uploadThroughput":0
+            }),
+        )?;
+        // Keep the source in a sandboxed, opaque-origin frame with no file URL.
+        // Escape the outer attribute before inserting the original markup.
+        let escaped = source
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let html = format!(
+            r#"<!doctype html><meta http-equiv="x-dns-prefetch-control" content="off">
+            <iframe sandbox referrerpolicy="no-referrer" style="position:fixed;inset:0;border:0;width:100%;height:100%"
+            srcdoc="<!doctype html><meta http-equiv='Content-Security-Policy' content=&quot;default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'&quot;>{escaped}"></iframe>"#
+        );
+        let tree = self.call("Page.getFrameTree", json!({}))?;
+        let root = &tree["frameTree"]["frame"]["id"];
+        self.call(
+            "Page.setDocumentContent",
+            json!({"frameId":root,"html":html}),
+        )?;
+        Ok(())
+    }
+
+    fn navigate(&mut self, url: &str, size: [u32; 2]) -> io::Result<()> {
+        self.attach(size)?;
         let nav = self.call("Page.navigate", json!({"url":url}))?;
         if let Some(error) = nav["errorText"].as_str() {
             return Err(io::Error::other(error.to_owned()));
@@ -244,7 +283,7 @@ impl<'a> Browser<'a> {
 }
 
 pub(super) fn run(
-    url: url::Url,
+    destination: Destination,
     size: [u32; 2],
     actions: mpsc::Receiver<Action>,
     frames: mpsc::SyncSender<Frame>,
@@ -252,7 +291,11 @@ pub(super) fn run(
     token: &AtomicBool,
 ) -> io::Result<()> {
     let mut browser = Browser::start(token)?;
-    browser.navigate(url.as_str(), size)?;
+    let offline = matches!(destination, Destination::Offline(_));
+    match destination {
+        Destination::Web(url) => browser.navigate(url.as_str(), size)?,
+        Destination::Offline(source) => browser.offline(&source, size)?,
+    }
     let mut last = Vec::new();
     while !token.load(Ordering::Relaxed) {
         let jpeg = browser.capture()?;
@@ -267,7 +310,11 @@ pub(super) fn run(
             if frames
                 .try_send(Frame {
                     pixels,
-                    address: browser.address.clone(),
+                    address: if offline {
+                        "Offline layout · scroll only".into()
+                    } else {
+                        browser.address.clone()
+                    },
                 })
                 .is_ok()
             {
@@ -277,9 +324,10 @@ pub(super) fn run(
         }
         match actions.recv_timeout(Duration::from_millis(200)) {
             Ok(action) => {
-                browser.input(action)?;
-                for event in actions.try_iter().take(8) {
-                    browser.input(event)?;
+                for event in std::iter::once(action).chain(actions.try_iter().take(8)) {
+                    if !offline || event.wheel != 0. {
+                        browser.input(event)?;
+                    }
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -328,4 +376,24 @@ fn offscreen_page_responds_to_click_and_scroll() {
         })
         .unwrap();
     wait_for(&mut browser, 0);
+}
+
+#[test]
+#[ignore = "requires a working sandboxed Chromium installation"]
+fn offline_layout_honors_css_but_disables_scripts_and_external_resources() {
+    let cancel = AtomicBool::new(false);
+    let mut browser = Browser::start(&cancel).unwrap();
+    let source = r#"<body style="background:blue"><script>document.body.style.background="red"</script>
+        <img src="https://example.invalid/image.png" onerror="document.body.style.background='red'">"#;
+    browser.offline(source, [320, 180]).unwrap();
+    for _ in 0..20 {
+        let bytes = browser.capture().unwrap();
+        let rgb = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        let [r, g, b] = rgb.get_pixel(90, 90).0;
+        if b > 200 && r < 32 && g < 32 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("Expected the inline blue background with script execution disabled");
 }
