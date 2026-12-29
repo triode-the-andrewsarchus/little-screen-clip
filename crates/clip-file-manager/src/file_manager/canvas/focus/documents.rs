@@ -66,6 +66,9 @@ pub(super) fn open_named(
         Some(Format::VcvPatch) => Ok(View::Rack(Box::new(
             files::vcv_strip::Viewer::load(path, token)?.without_panel_actions(),
         ))),
+        _ if brushes::is_brush_file(path) => Ok(View::Brushes(Box::new(
+            files::brush_strip::Viewer::load(path, token)?,
+        ))),
         _ if notebook::is_candidate_path(path) => {
             Ok(View::Paper(paper::Paper::notebook(path, dir, sub, token)?))
         }

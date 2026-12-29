@@ -47,6 +47,7 @@ enum Loaded {
     Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
+    Brushes(Box<super::brush_strip::Viewer>),
     Embroidery(Box<super::embroidery::Viewer>),
     Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
@@ -103,6 +104,7 @@ enum ViewerSession {
     Geography(Box<super::geography::Viewer>),
     Minecraft(Box<super::minecraft::Viewer>),
     Toolpath(super::gcode::Viewer),
+    Brushes(Box<super::brush_strip::Viewer>),
     Embroidery(Box<super::embroidery::Viewer>),
     Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
@@ -721,6 +723,7 @@ impl Viewers {
                 | ViewerSession::CharacterCard(_)
                 | ViewerSession::Minecraft(_)
                 | ViewerSession::Toolpath(_)
+                | ViewerSession::Brushes(_)
                 | ViewerSession::Embroidery(_)
                 | ViewerSession::Touchstone(_)
                 | ViewerSession::EngineeringComparison(_)
@@ -1672,6 +1675,10 @@ fn identify_special_file(
             .map(Loaded::Eda)
             .map(Some);
     }
+    if little_clip_core::brushes::is_brush_file(path) {
+        let viewer = super::brush_strip::Viewer::load(path, cancelled)?;
+        return Ok(Some(Loaded::Brushes(Box::new(viewer))));
+    }
     Ok(None)
 }
 
@@ -1704,6 +1711,7 @@ fn session(
             viewer.set_check(check);
             ViewerSession::Multisample(viewer)
         }
+        Loaded::Brushes(viewer) => ViewerSession::Brushes(viewer),
         Loaded::Embroidery(viewer) => ViewerSession::Embroidery(viewer),
         Loaded::Signals(mut viewer) => {
             viewer.set_check(check);
@@ -1840,6 +1848,7 @@ fn render(
         ViewerSession::Notebook(state) => state.ui(ui, close, palette),
         ViewerSession::Book(state) => state.ui(ui, close, palette),
         ViewerSession::Multisample(state) => state.ui(ui, close, palette),
+        ViewerSession::Brushes(state) => state.ui(ui, close, palette),
         ViewerSession::Embroidery(state) => state.ui(ui, close, palette),
         ViewerSession::Eda(state) => state.ui(ui, close, palette),
         ViewerSession::Toolpath(state) => state.ui(ui, close, palette),

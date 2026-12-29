@@ -18,6 +18,7 @@ enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, TempDir),
     Midi(Box<crate::midi_view::MidiViewerState>),
+    Brushes(Box<files::brush_strip::Viewer>),
     Base(Box<files::bases::Viewer>),
     Eda(Box<files::eda::Viewer>, TempDir),
     Embroidery(Box<files::embroidery::Viewer>),
@@ -119,6 +120,7 @@ impl Interaction {
                     score.tick(ui.ctx());
                     score.render_playback(ui, palette, &mut back);
                 }
+                View::Brushes(view) => view.ui(ui, &mut back, palette),
                 View::Base(view) => view.ui(ui, &mut back, palette),
                 View::Eda(view, _dir) => view.ui(ui, &mut back, palette),
                 View::Embroidery(view) => view.ui(ui, &mut back, palette),

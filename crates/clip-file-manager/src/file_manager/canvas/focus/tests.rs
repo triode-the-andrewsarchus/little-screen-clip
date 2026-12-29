@@ -157,6 +157,11 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
         b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
     );
     assert!(matches!(load("line.gbr").unwrap(), View::Eda(..)));
+    put(
+        "brush.vbr",
+        b"GIMP-VBR\n1.5\nStar Tip\ncircle\n15\n24\n5\n0.75\n1.0\n0.0\n",
+    );
+    assert!(matches!(load("brush.vbr").unwrap(), View::Brushes(_)));
     put("rack.vcv",br#"{"version":"2.6.0","modules":[{"id":1,"plugin":"Fundamental","model":"VCO","pos":[0,0]}],"cables":[]}"#);
     assert!(matches!(load("rack.vcv").unwrap(), View::Rack(_)));
 }

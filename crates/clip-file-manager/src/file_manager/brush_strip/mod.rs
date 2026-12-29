@@ -1,4 +1,5 @@
 //! Brush stroke strips with visible-only jobs and a bounded cache of completed previews.
+mod viewer;
 use super::{
     filesystem::Entry,
     media::PreviewData,
@@ -18,6 +19,7 @@ use std::{
     path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
+pub(super) use viewer::Viewer;
 
 #[derive(Clone)]
 pub(in crate::file_manager) struct StrokeRequest {
