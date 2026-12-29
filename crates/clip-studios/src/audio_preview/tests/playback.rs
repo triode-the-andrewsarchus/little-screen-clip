@@ -1102,7 +1102,12 @@ fn audio_containers_decode_waveforms_and_export_without_overwriting() {
 
 #[test]
 fn bridged_audio_playback_seeks_shared_pcm_and_survives_source_rename() {
-    for extension in ["wma", "xwma", "ncw"] {
+    for (extension, start, end) in [
+        ("wma", 0.1, 0.7),
+        ("xwma", 0.1, 0.7),
+        ("ncw", 0.1, 0.7),
+        ("wv", 0.025, 0.175),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(format!("tones.{extension}"));
         std::fs::copy(
@@ -1136,7 +1141,9 @@ fn bridged_audio_playback_seeks_shared_pcm_and_survives_source_rename() {
         .unwrap();
         assert_eq!(decoder.channels().get(), 2);
         assert_eq!(decoder.sample_rate().get(), 44100);
-        decoder.try_seek(Duration::from_secs_f32(2.0)).unwrap();
+        decoder
+            .try_seek(Duration::from_secs_f32((start + end) / 2.0))
+            .unwrap();
         assert!(decoder.take(1000).any(|sample| sample.abs() > 0.1));
         let original = std::fs::read(&path).unwrap();
         let existing = directory.path().join("existing.wav");
@@ -1151,8 +1158,8 @@ fn bridged_audio_playback_seeks_shared_pcm_and_survives_source_rename() {
             regions: ["existing.wav", "edited.wav"]
                 .into_iter()
                 .map(|filename| AudioSaveRegion {
-                    start: 0.1,
-                    end: 0.7,
+                    start,
+                    end,
                     filename: filename.into(),
                     filter: Some("volume=0.5".into()),
                 })
@@ -1166,7 +1173,8 @@ fn bridged_audio_playback_seeks_shared_pcm_and_survives_source_rename() {
         let output =
             little_clip_core::audio::read_audio_metadata(&directory.path().join("edited.wav"))
                 .unwrap();
-        assert!((400..900).contains(&output.duration_ms));
+        let expected = ((end - start) * 1000.0).round() as u64;
+        assert!(output.duration_ms.abs_diff(expected) <= 20);
         let renamed = directory.path().join(if extension == "xwma" {
             "renamed.xwm".to_owned()
         } else {

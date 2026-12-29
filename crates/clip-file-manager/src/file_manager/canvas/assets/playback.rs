@@ -261,4 +261,33 @@ mod tests {
         assert!(open(&sources, "../sound.wav", &token).is_err());
         assert!(open(&sources, "movie.mp4", &AtomicBool::new(true)).is_err());
     }
+
+    #[test]
+    fn dsdiff_projects_a_canvas_waveform_and_plays_confined_pcm() {
+        use crate::file_manager::canvas::cards::{self, Card, Output};
+
+        let dir = tempfile::tempdir().unwrap();
+        let name = "tones.dff";
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/audio")
+                .join(name),
+            dir.path().join(name),
+        )
+        .unwrap();
+        let sources = DocumentResources::in_directory(dir.path()).unwrap();
+        let token = AtomicBool::new(false);
+        let mut file = sources.open_reference(name).unwrap();
+        assert!(cards::accepts(Path::new(name)));
+        assert!(matches!(
+            cards::load(&mut file, name, 128, &token, None),
+            Some(Output::Card(Card::Wave(peaks, _))) if peaks.iter().any(|peak| *peak > 0.1)
+        ));
+        let Input::Audio(mut decoder) = open(&sources, name, &token).unwrap() else {
+            panic!("wrong media type")
+        };
+        assert_eq!(decoder.sample_rate().get(), 352_800);
+        decoder.try_seek(Duration::from_millis(20)).unwrap();
+        assert!(decoder.take(1000).any(|sample| sample.abs() > 0.1));
+    }
 }

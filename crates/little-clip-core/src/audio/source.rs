@@ -15,23 +15,65 @@ use std::{
 };
 use symphonia::core::io::MediaSource;
 const MAX_PCM: usize = 256 * 1024 * 1024;
+const PCM_WAV_HEADER_LEN: usize = 56;
 const ASF: &[u8] = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c";
 fn container_format(header: &[u8]) -> Option<&'static str> {
-    if header == ASF {
-        Some("asf")
-    } else if header.get(..4) == Some(b"RIFF") && header.get(8..12) == Some(b"XWMA") {
-        Some("xwma")
-    } else {
-        None
+    const SIGNATURES: &[(&[u8], &str)] = &[
+        (ASF, "asf"),
+        (b"DSD \x1c\x00\x00\x00\x00\x00\x00\x00", "dsf"),
+        (b"MAC ", "ape"),
+        (b"MPCK", "mpc8"),
+        (b"TTA1", "tta"),
+        (b"wvpk", "wv"),
+        (b".snd", "au"),
+    ];
+    match header {
+        _ if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"XWMA") => Some("xwma"),
+        _ if header.starts_with(b"FRM8") && header.get(12..16) == Some(b"DSD ") => Some("iff"),
+        [b'M', b'P', b'+', version, ..] if version & 0x0f == 7 => Some("mpc"),
+        [0x0b, 0x77, _, _, rate_and_frame_size, version, ..]
+            if *rate_and_frame_size >> 6 < 3
+                && *rate_and_frame_size & 0x3f < 38
+                && *version >> 3 <= 10 =>
+        {
+            Some("ac3")
+        }
+        header if ncw::recognizes(header) => Some("ncw"),
+        _ => SIGNATURES
+            .iter()
+            .find_map(|(prefix, format)| header.starts_with(prefix).then_some(*format)),
     }
+}
+
+fn read_container(file: &File) -> Result<Option<&'static str>, String> {
+    let mut header = [0u8; 16];
+    let count = file.read_at(&mut header, 0).map_err(|e| e.to_string())?;
+    // TTA and raw AC-3 may have a leading ID3v2 tag. Seek past it without
+    // allocating for tag contents or letting the tag select a demuxer.
+    if let [b'I', b'D', b'3', version @ 2..=4, _, flags, size @ ..] = &header[..count]
+        && let [a @ 0..=127, b @ 0..=127, c @ 0..=127, d @ 0..=127, ..] = size
+    {
+        let size =
+            (u64::from(*a) << 21) | (u64::from(*b) << 14) | (u64::from(*c) << 7) | u64::from(*d);
+        let footer = u64::from(*version == 4 && flags & 0x10 != 0) * 10;
+        let count = file
+            .read_at(&mut header, 10 + size + footer)
+            .map_err(|e| e.to_string())?;
+        return Ok(
+            container_format(&header[..count]).filter(|format| matches!(*format, "tta" | "ac3"))
+        );
+    }
+    Ok(container_format(&header[..count]))
 }
 /// Identifies formats whose metadata/PCM preparation belongs on a worker.
 /// This filename hint does not replace content identification on the pinned input.
 pub fn needs_audio_preparation(path: &Path) -> bool {
     path.extension().is_some_and(|extension| {
-        ["wma", "xwma", "xwm", "ncw"]
-            .iter()
-            .any(|hint| extension.eq_ignore_ascii_case(hint))
+        [
+            "wma", "xwma", "xwm", "ncw", "ac3", "ape", "mpc", "tta", "wv", "au", "dsf", "dff",
+        ]
+        .iter()
+        .any(|hint| extension.eq_ignore_ascii_case(hint))
     })
 }
 /// Seekable encoded or prepared audio, suitable for Symphonia and Rodio.
@@ -173,7 +215,7 @@ fn remember(key: Revision, source: File, bytes: Arc<[u8]>) {
         });
     }
 }
-/// Opens ordinary audio and prepares Windows Media/NCW into a bounded, seekable PCM snapshot.
+/// Opens ordinary audio and prepares bridged formats into a bounded, seekable PCM snapshot.
 /// This may run FFmpeg and belongs on a bounded worker, never the UI thread.
 ///
 /// # Errors
@@ -201,17 +243,15 @@ pub fn from_file(mut file: File, cancelled: &AtomicBool) -> Result<AudioInput, S
     {
         return Err("Audio source is not ordinary file content".into());
     }
-    let mut header = [0u8; 16];
-    let count = file.read_at(&mut header, 0).map_err(|e| e.to_string())?;
+    let container = read_container(&file)?;
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-    let native_ncw = ncw::recognizes(&header[..count]);
-    if !native_ncw && container_format(&header[..count]).is_none() {
+    let Some(container) = container else {
         return Ok(AudioInput {
             stream: Box::new(file),
             decoded: None,
         });
-    }
-    let bytes = prepared_snapshot(file, native_ncw, cancelled)?;
+    };
+    let bytes = prepared_snapshot(file, container, cancelled)?;
     Ok(AudioInput {
         stream: Box::new(Cursor::new(bytes.clone())),
         decoded: Some(bytes),
@@ -221,7 +261,7 @@ pub fn from_file(mut file: File, cancelled: &AtomicBool) -> Result<AudioInput, S
 // original handle until its decoded snapshot has passed the identity check.
 fn prepared_snapshot(
     file: File,
-    native_ncw: bool,
+    container: &'static str,
     cancelled: &AtomicBool,
 ) -> Result<Arc<[u8]>, String> {
     let key = revision(&file)?;
@@ -231,10 +271,10 @@ fn prepared_snapshot(
     let bytes = if let Some(bytes) = cached(key) {
         bytes
     } else {
-        let bytes: Arc<[u8]> = if native_ncw {
+        let bytes: Arc<[u8]> = if container == "ncw" {
             ncw::prepare(&file, cancelled)?
         } else {
-            prepare(&file, cancelled)?
+            prepare(&file, container, cancelled)?
         }
         .into();
         if revision(&file)? != key {
@@ -250,14 +290,8 @@ struct Probe {
     rate: u32,
     channels: u16,
     duration: Option<f64>,
-    container: &'static str,
 }
-fn probe(file: &File, cancelled: &AtomicBool) -> Result<Probe, String> {
-    let mut magic = [0u8; 16];
-    let count = file.read_at(&mut magic, 0).map_err(|e| e.to_string())?;
-    let container =
-        container_format(&magic[..count]).ok_or("Not an ASF/xWMA Windows Media file")?;
-
+fn probe(file: &File, container: &str, cancelled: &AtomicBool) -> Result<Probe, String> {
     let output = crate::media_backend::probe_request(container)
         .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
         .map_err(|e| e.to_string())?
@@ -266,7 +300,7 @@ fn probe(file: &File, cancelled: &AtomicBool) -> Result<Probe, String> {
         .run_cancellable(cancelled)
         .map_err(|e| e.to_string())?;
     if !output.status.success() || output.stdout_truncated {
-        return Err("Could not probe the Windows Media audio stream".into());
+        return Err("Could not probe the audio stream".into());
     }
     let value: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
@@ -277,7 +311,7 @@ fn probe(file: &File, cancelled: &AtomicBool) -> Result<Probe, String> {
                 .iter()
                 .find(|stream| stream["codec_type"] == "audio")
         })
-        .ok_or("No Windows Media audio stream")?;
+        .ok_or("No audio stream")?;
     let rate = stream["sample_rate"]
         .as_str()
         .and_then(|s| s.parse::<u32>().ok())
@@ -287,18 +321,17 @@ fn probe(file: &File, cancelled: &AtomicBool) -> Result<Probe, String> {
         .as_u64()
         .filter(|n| (1..=8).contains(n))
         .ok_or("Unsupported audio channel count")? as u16;
-    let duration = value["format"]["duration"]
-        .as_str()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v >= 0.0);
+    let duration = [&value["format"]["duration"], &stream["duration"]]
+        .into_iter()
+        .filter_map(|duration| duration.as_str()?.parse::<f64>().ok())
+        .find(|duration| duration.is_finite() && *duration > 0.0);
     Ok(Probe {
         rate,
         channels,
         duration,
-        container,
     })
 }
-/// Reads ASF/xWMA/NCW metadata without developing the entire PCM source.
+/// Reads metadata for bridged formats, preparing PCM when duration is unavailable.
 ///
 /// # Errors
 /// Returns guarded opening, probing, cancellation or unsupported-stream errors.
@@ -310,27 +343,38 @@ pub(super) fn read_prepared_audio_metadata(
         return Err("Audio metadata opening cancelled".into());
     }
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    let mut magic = [0u8; 16];
-    let count = file.read_at(&mut magic, 0).map_err(|e| e.to_string())?;
-    if ncw::recognizes(&magic[..count]) {
+    let container = read_container(&file)?.ok_or("Unrecognized audio input header")?;
+    if container == "ncw" {
         return ncw::metadata(&file);
     }
-    let info = probe(&file, cancelled)?;
+    let info = probe(&file, container, cancelled)?;
+    let duration_ms = match info.duration {
+        Some(duration) if container != "mpc8" => (duration * 1000.0) as u64,
+        _ => {
+            // The Musepack SV8 demuxer counts only full blocks. Use the
+            // playable PCM length, including the final partial block.
+            let pcm = prepared_snapshot(file, container, cancelled)?;
+            let frames = (pcm.len() - PCM_WAV_HEADER_LEN) as u64 / (u64::from(info.channels) * 4);
+            frames * 1000 / u64::from(info.rate)
+        }
+    };
+    let format = match container {
+        "asf" => "WMA".into(),
+        "xwma" => "xWMA".into(),
+        "mpc8" => "MPC".into(),
+        "iff" => "DFF".into(),
+        other => other.to_ascii_uppercase(),
+    };
     Ok(AudioMetadata {
-        duration_ms: (info.duration.ok_or("Audio duration is unavailable")? * 1000.0) as u64,
+        duration_ms,
         sample_rate: info.rate,
         channels: info.channels,
-        format: if info.container == "xwma" {
-            "xWMA"
-        } else {
-            "WMA"
-        }
-        .into(),
+        format,
     })
 }
-fn prepare(file: &File, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
-    let info = probe(file, cancelled)?;
-    let output = crate::media_backend::decode_audio_request(info.container)
+fn prepare(file: &File, container: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
+    let info = probe(file, container, cancelled)?;
+    let output = crate::media_backend::decode_audio_request(container)
         .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(30))
@@ -342,7 +386,7 @@ fn prepare(file: &File, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
     }
     if !output.status.success() {
         return Err(format!(
-            "Windows Media decoding failed: {}",
+            "Audio decoding failed: {}",
             output.stderr_lossy().chars().take(512).collect::<String>()
         ));
     }
@@ -354,7 +398,7 @@ fn pcm_wav(mut pcm: Vec<u8>, rate: u32, channels: u16) -> Result<Vec<u8>, String
         return Err("Invalid or oversized float PCM output".into());
     }
     let length = pcm.len() as u32;
-    let mut header = Vec::with_capacity(56);
+    let mut header = Vec::with_capacity(PCM_WAV_HEADER_LEN);
     header.extend_from_slice(b"RIFF");
     header.extend_from_slice(&(length + 48).to_le_bytes());
     header.extend_from_slice(b"WAVEfmt ");
@@ -548,5 +592,84 @@ mod tests {
         assert_eq!(peaks.len(), 100);
         assert_eq!(colors.len(), 100);
         assert!(peaks.iter().any(|p| *p > 0.2));
+    }
+
+    #[test]
+    fn legacy_and_dsd_audio_share_waveforms_metadata_and_seekable_pcm() {
+        let _cache = TEST_CACHE.lock().unwrap();
+        let cancelled = AtomicBool::new(false);
+        // Original 440 Hz and 670 Hz sine tones. AC-3, AU, TTA and WavPack
+        // were encoded with FFmpeg, APE with Monkey's Audio 12.95 and SV8
+        // with mpcenc 1.30.1. DSF/DFF use synthesized pulse-density modulation.
+        for (extension, rate, channels) in [
+            ("ac3", 48_000, 2),
+            ("ape", 44_100, 2),
+            ("mpc", 44_100, 2),
+            ("tta", 44_100, 2),
+            ("wv", 44_100, 2),
+            ("au", 22_050, 1),
+            ("dsf", 352_800, 2),
+            ("dff", 352_800, 2),
+        ] {
+            let path = path(&format!("tones.{extension}"));
+            assert!(super::super::is_audio_path(&path));
+            let metadata = read_prepared_audio_metadata(&path, &cancelled)
+                .unwrap_or_else(|error| panic!("{extension}: {error}"));
+            assert_eq!(metadata.format, extension.to_ascii_uppercase());
+            assert_eq!((metadata.sample_rate, metadata.channels), (rate, channels));
+            assert!((50..300).contains(&metadata.duration_ms));
+            let analysis = super::super::compute_audio_analysis_progressive(&path, 120, |_| {})
+                .unwrap_or_else(|| panic!("{extension}: missing analysis"));
+            assert!(analysis.decoded_source.is_some());
+            assert_eq!((analysis.sample_rate, analysis.channels), (rate, channels));
+            if extension == "mpc" {
+                assert_eq!(metadata.duration_ms, analysis.duration_ms);
+            }
+            let file = crate::kernel_interface::open_content(&path, true).unwrap();
+            let (peaks, colors) = super::super::compute_preview_waveform(
+                file,
+                &path,
+                metadata.duration_ms as f32 / 1000.0,
+                120,
+                None,
+                &cancelled,
+            )
+            .unwrap_or_else(|error| panic!("{extension}: {error}"));
+            assert_eq!(peaks.len(), colors.len());
+            assert!(peaks.iter().any(|peak| *peak > 0.1), "{extension}");
+        }
+    }
+
+    #[test]
+    fn legacy_audio_uses_pinned_container_signatures() {
+        assert_eq!(container_format(b"MAC \x96\x0f"), Some("ape"));
+        assert_eq!(container_format(b"MP+\x07"), Some("mpc"));
+        assert_eq!(container_format(b"MPCK"), Some("mpc8"));
+        assert_eq!(container_format(b"FRM8\0\0\0\0\0\0\0\0ILBM"), None);
+        assert_eq!(container_format(b"\x0b\x77\0\0\xff\xff"), None);
+        for name in ["track.APE", "track.MPC"] {
+            assert!(super::super::is_audio_path(Path::new(name)));
+        }
+        for name in ["board.dts", "sample.snd", "track.wvc"] {
+            assert!(!super::super::is_audio_path(Path::new(name)));
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let tagged = dir.path().join("tagged.tta");
+        let mut bytes = b"ID3\x04\0\0\0\0\0\0".to_vec();
+        bytes.extend(std::fs::read(path("tones.tta")).unwrap());
+        std::fs::write(&tagged, &bytes).unwrap();
+        let cancelled = AtomicBool::new(false);
+        assert!(
+            open_audio_input(&tagged, &cancelled)
+                .unwrap()
+                .decoded
+                .is_some()
+        );
+
+        let fake = dir.path().join("playlist.dff");
+        std::fs::write(&fake, b"#EXTM3U\nhttp://example.invalid/audio\n").unwrap();
+        assert!(read_prepared_audio_metadata(&fake, &cancelled).is_err());
+        assert!(open_tool_audio_input(&fake, &cancelled).is_err());
     }
 }

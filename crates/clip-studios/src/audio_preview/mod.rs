@@ -920,7 +920,7 @@ impl AudioPreviewState {
     }
     /// Initializes an audio workbench viewer for the given audio file path.
     pub fn new(path: PathBuf, title: String) -> Self {
-        // Windows Media probing uses a helper; the session worker supplies its metadata.
+        // Bridged formats use a helper. The session worker supplies their metadata.
         let metadata = if little_clip_core::audio::needs_audio_preparation(&path) {
             None
         } else {

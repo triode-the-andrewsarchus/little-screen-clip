@@ -1603,7 +1603,8 @@ fn load_scoped(
         Kind::Image { max_bytes } => load_image(path, max_bytes, cancelled),
         Kind::Audio => {
             let source = FileSource::capture(path)?;
-            let metadata = little_clip_core::audio::read_audio_metadata(path);
+            let metadata =
+                little_clip_core::audio::read_audio_metadata_cancellable(path, cancelled);
             source.check()?;
             Ok(Loaded::Audio(metadata, source))
         }
@@ -2749,6 +2750,16 @@ internal events logged
         assert!(matches!(
             super::super::database::Viewer::load(&path, &cancelled),
             Err(message) if message.contains("cancelled")
+        ));
+    }
+
+    #[test]
+    fn wavpack_routes_to_audio_studio() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/audio/tones.wv");
+        assert!(matches!(
+            load(&path, &AppConfig::default(), &std::sync::atomic::AtomicBool::new(false)),
+            Ok(Loaded::Audio(Some(metadata), _)) if metadata.format == "WV" && metadata.channels == 2
         ));
     }
 

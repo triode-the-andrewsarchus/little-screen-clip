@@ -97,7 +97,7 @@ fn load_visualization(
 }
 
 pub(in crate::file_manager) fn metadata(path: &Path, cancelled: &AtomicBool) -> Metadata {
-    let audio = little_clip_core::audio::read_audio_metadata(path);
+    let audio = little_clip_core::audio::read_audio_metadata_cancellable(path, cancelled);
     probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled)
 }
 
@@ -117,29 +117,14 @@ fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
 }
 
 fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -> Metadata {
-    let probe = little_clip_core::media_backend::probe_request(
-        little_clip_core::media_backend::AUDIO_FORMATS,
-    )
-    .arg_content_file(path)
-    .ok()
-    .and_then(|command| {
-        command
-            .timeout(Duration::from_secs(3))
-            .max_output_bytes(64 * 1024)
-            .run_cancellable(cancelled)
-            .ok()
-    });
-    if let Some(probe) = probe
-        && probe.status.success()
-        && !probe.stdout_truncated
-        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&probe.stdout)
-    {
+    if let Some(value) = probe_audio_streams(path, cancelled) {
         let format = &value["format"];
         metadata.bit_rate = json_u64(&format["bit_rate"]);
-        if let Some(duration) = format["duration"]
-            .as_str()
-            .and_then(|n| n.parse::<f32>().ok())
-            .filter(|n| n.is_finite() && *n > 0.0)
+        if (metadata.duration == 0.0 || !little_clip_core::audio::needs_audio_preparation(path))
+            && let Some(duration) = format["duration"]
+                .as_str()
+                .and_then(|n| n.parse::<f32>().ok())
+                .filter(|n| n.is_finite() && *n > 0.0)
         {
             metadata.duration = duration;
         }
@@ -149,11 +134,7 @@ fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -
             ("album", &mut metadata.album),
             ("genre", &mut metadata.genre),
         ] {
-            if let Some(tag) = format["tags"]
-                .as_object()
-                .and_then(|tags| tags.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)))
-                .and_then(|(_, value)| value.as_str())
-            {
+            if let Some(tag) = json_text(&format["tags"], key) {
                 *output = tag.chars().take(512).collect();
             }
         }
@@ -190,6 +171,22 @@ fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -
         }
     }
     metadata
+}
+
+fn probe_audio_streams(path: &Path, cancelled: &AtomicBool) -> Option<serde_json::Value> {
+    let probe = little_clip_core::media_backend::probe_request(
+        little_clip_core::media_backend::AUDIO_FORMATS,
+    )
+    .arg_content_file(path)
+    .ok()?
+    .timeout(Duration::from_secs(3))
+    .max_output_bytes(64 * 1024)
+    .run_cancellable(cancelled)
+    .ok()?;
+    if !probe.status.success() || probe.stdout_truncated {
+        return None;
+    }
+    serde_json::from_slice(&probe.stdout).ok()
 }
 
 fn json_u64(value: &serde_json::Value) -> Option<u64> {
@@ -432,6 +429,18 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn dolby_digital_loads_as_a_music_strip_with_codec_details() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/audio/tones.ac3");
+        let data = load(&path, false, &AtomicBool::new(false));
+        let music = data.music.as_ref().expect(&data.detail);
+        assert_eq!(music.codec.as_deref(), Some("ac3"));
+        assert_eq!((music.sample_rate, music.channels), (Some(48000), Some(2)));
+        assert_eq!(data.waveform.len(), 512);
+        assert!(data.waveform.iter().any(|peak| *peak > 0.1));
+    }
+
     #[test]
     fn music_waveforms_are_full_length_fixed_size_and_cancellable() {
         let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("preview", 2.0);

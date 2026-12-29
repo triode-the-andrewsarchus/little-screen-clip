@@ -43,19 +43,25 @@ pub fn is_audio_path(path: &Path) -> bool {
                 | "aiff"
                 | "aif"
                 | "aifc"
-                | "opus"
-                | "wma"
-                | "xwma"
-                | "xwm"
-                | "ncw",
+                | "opus",
         )
-    )
+    ) || super::source::needs_audio_preparation(path)
 }
 
 pub fn read_audio_metadata(path: &Path) -> Option<AudioMetadata> {
     read_audio_metadata_cancellable(path, &AtomicBool::new(false))
 }
-fn read_audio_metadata_cancellable(path: &Path, cancelled: &AtomicBool) -> Option<AudioMetadata> {
+/// Returns metadata for an audio source that can be opened and probed.
+///
+/// Call this on a background worker. It checks `cancelled` before opening the
+/// source and while waiting for process-based probes.
+pub fn read_audio_metadata_cancellable(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Option<AudioMetadata> {
+    if cancelled.load(Ordering::Acquire) {
+        return None;
+    }
     if super::source::needs_audio_preparation(path) {
         return super::source::read_prepared_audio_metadata(path, cancelled).ok();
     }
