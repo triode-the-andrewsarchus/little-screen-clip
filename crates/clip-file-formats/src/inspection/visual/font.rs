@@ -1,6 +1,7 @@
 //! Import monochrome bitmap faces into one bounded alpha atlas on the preview worker.
 mod pcf;
 mod psf;
+mod windows;
 use super::{AtomicBool, Report, Result, check, dword, word};
 use std::collections::BTreeMap;
 
@@ -9,6 +10,7 @@ const MAX_PIXELS: usize = 4 << 20;
 const MAX_GLYPHS: usize = 65536;
 
 pub struct BitmapFont {
+    pub label: String,
     pub glyphs: BTreeMap<u32, Glyph>,
     pub mask: Vec<u8>,
     pub width: usize,
@@ -30,7 +32,7 @@ pub struct Glyph {
 
 impl BitmapFont {
     pub(super) fn heap_bytes(&self) -> usize {
-        self.mask.capacity() + self.glyphs.len() * (size_of::<Glyph>() + 32)
+        self.label.capacity() + self.mask.capacity() + self.glyphs.len() * (size_of::<Glyph>() + 32)
     }
 }
 
@@ -105,6 +107,7 @@ impl Atlas {
             (a.max(g.top), d.max(g.height as i16 - g.top))
         });
         Ok(BitmapFont {
+            label: String::new(),
             width: WIDTH,
             height: self.mask.len() / WIDTH,
             mask: self.mask,
@@ -115,12 +118,19 @@ impl Atlas {
     }
 }
 
-pub(super) fn read(
+pub(super) fn faces(
     data: &[u8],
     ext: &str,
     report: &mut Report,
     token: &AtomicBool,
-) -> Result<BitmapFont> {
+) -> Result<Vec<BitmapFont>> {
+    match ext {
+        "fnt" | "fon" => windows::read(data, report, token),
+        _ => read(data, ext, report, token).map(|face| vec![face]),
+    }
+}
+
+fn read(data: &[u8], ext: &str, report: &mut Report, token: &AtomicBool) -> Result<BitmapFont> {
     let mut expanded = Vec::new();
     let (data, ext) = if let Some(format) = ext.strip_suffix(".gz") {
         use std::io::Read;

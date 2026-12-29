@@ -52,6 +52,10 @@ automatically. Without a USB display it runs in virtual mode.
 
 ## Optional file readers
 
+Type 1 and FontForge previews use Python fontTools inside bubblewrap.
+Install `python-fonttools bubblewrap` on Arch or `python3-fonttools bubblewrap`
+on Ubuntu. The reader leaves fonts uninstalled.
+
 Camera RAW previews use embedded images. Install ExifTool for EXIF, IPTC
 and XMP, and LibRaw tools with bubblewrap for additional cameras and
 thumbnail formats. On Arch install `perl-image-exiftool libraw bubblewrap`.

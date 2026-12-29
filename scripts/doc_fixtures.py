@@ -400,6 +400,14 @@ def asset_examples(sample):
               for ch, bits in patterns.items()]
     sample('bitmap-font', 'pier.bdf').write_text('STARTFONT 2.1\nFONT Pier\nSIZE 7 75 75\n'
         'FONTBOUNDINGBOX 5 7 0 0\nCHARS 6\n' + ''.join(glyphs) + 'ENDFONT\n')
+    widths = [620, 610, 680, 685, 550, 512, 700, 692, 280, 390, 650, 498, 862,
+              690, 740, 575, 740, 622, 532, 568, 670, 620, 895, 634, 612, 585]
+    advances = ''.join(f'C {code} ; WX {w} ; N {chr(code)} ;\n'
+                       for code, w in enumerate(widths, 65))
+    sample('font-metrics', 'pier.afm').write_text(
+        'StartFontMetrics 4.1\nFontName Pier\nFamilyName Pier\nStartCharMetrics 26\n'
+        + advances + 'EndCharMetrics\nStartKernData\nStartKernPairs 2\n'
+        'KPX A V -72\nKPX T O -38\nEndKernPairs\nEndKernData\nEndFontMetrics\n')
     sample('presets', 'oscillator.vcvm').write_text(json.dumps({
         'plugin': 'Fundamental', 'model': 'VCO', 'version': '2.0',
         'params': [{'id': i, 'value': n} for i, n in enumerate([0.75, 12, 0.02, 0.5])]}))
@@ -425,6 +433,23 @@ def asset_examples(sample):
         archive.writestr('manifest.json', '{}')
 
 
+def web_font_example(path):
+    """Add inert sample blocks to the guide's private copy of the WOFF fixture."""
+    data = bytearray(path.read_bytes())
+    xml = b'<metadata version="1.0">\n  <vendor name="Little Clip demo"/>\n</metadata>'
+    compressed = zlib.compress(xml)
+    private = b'Pier'
+    data.extend(bytes(-len(data) % 4))
+    metadata_offset = len(data)
+    data.extend(compressed)
+    data.extend(bytes(-len(data) % 4))
+    struct.pack_into('>5I', data, 24, metadata_offset, len(compressed), len(xml),
+                     len(data), len(private))
+    data.extend(private)
+    struct.pack_into('>I', data, 8, len(data))
+    path.write_bytes(data)
+
+
 def samples(root):
     """Create a private directory per strip, including any paired sidecars."""
     paths = {}
@@ -437,6 +462,7 @@ def samples(root):
 
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
+    web_font_example(paths['fonts'])
     paths['raw'].with_suffix('.xmp').write_text(
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '

@@ -270,6 +270,22 @@ fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
+/// Keep legacy font parsers outside the process. Only normalized outlines
+/// cross the sandbox boundary, using the same pinned file as the other readers.
+pub fn outline_bytes(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+    const MAX: u64 = 32 << 20;
+    if token.load(Ordering::Relaxed) {
+        return Err("Font preview cancelled".into());
+    }
+    if !matches!(ext, "pfa" | "pfb" | "sfd") {
+        return bytes(file, MAX);
+    }
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX {
+        return Err("Font preview is limited to 32 MiB".into());
+    }
+    sandbox::run(file, include_str!("outline.py"), &[ext.into()], true, token)
+}
+
 pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     read_with_resources(file, ext, cancel, None)
 }
@@ -321,9 +337,8 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => software::read(file, ext, cancel),
         "wad" | "pk3" | "pk4" => levels::read(file, ext, cancel),
         "ktx" | "ktx2" | "vtf" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
-        | "pcf.gz" | "bdf" | "pcf" | "sysx" | "wt" | "vstpreset" | "vcvs" | "vcvm" => {
-            visual::read(file, ext, cancel)
-        }
+        | "pcf.gz" | "bdf" | "pcf" | "fon" | "fnt" | "afm" | "pfm" | "sysx" | "wt"
+        | "vstpreset" | "vcvs" | "vcvm" => visual::read(file, ext, cancel),
         "ctb" | "photon" | "pws" | "pwma" => resin::read(file, ext, cancel),
         "djv" | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" => {
             paging::read(file, ext, cancel)

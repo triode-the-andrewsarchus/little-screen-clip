@@ -175,6 +175,8 @@ fn is_inspection(ext: &str) -> bool {
             | "psfu"
             | "bdf"
             | "pcf"
+            | "afm"
+            | "fon"
             | "lottie"
             | "djvu"
             | "djv"
@@ -307,7 +309,9 @@ impl Format {
             return Some(Self::Reference);
         }
         match lowercase_extension(path)?.as_ref() {
-            "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" => Some(Self::Font),
+            "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" | "eot" | "pfa" | "pfb" | "sfd" => {
+                Some(Self::Font)
+            }
             "ipynb" => Some(Self::Notebook),
             "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
             "eml" => Some(Self::Mail),

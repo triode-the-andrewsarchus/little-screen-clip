@@ -91,3 +91,21 @@ The sample is a small JPEG XL image with contrasting panels. Compare the encoded
 Adjust the specimen size. Compare the digits, punctuation and similar letter shapes at the size you plan to use. Check the character range for coverage. Viewing the specimen leaves the font uninstalled.
 
 ![Font specimen in Files](screen:viewer-fonts)
+
+Choose **Names and license** to see the designer, version and license text supplied by the font. For collections, change **Face** to check another style. **OpenType layout** groups substitution and positioning features by tag. For example, look for `liga` for standard ligatures and `kern` for kerning. The sample draws individual glyphs.
+
+Open **Container** in a web font to inspect the optional XML and a hexadecimal preview of private data. For an icon font, the specimen starts with symbols the font contains.
+
+## Bitmap fonts
+
+Click a glyph to add it to your sample. In a Windows font library, choose a size to compare the pixels at different resolutions.
+
+![Bitmap font in Files](screen:viewer-bitmap-font)
+
+## Font metrics
+
+An advance is the distance to move before drawing the next character. Click a bar to find its record, or filter for `KPX` to see how much a pair changes that distance. Negative adjustments bring the letters closer. Metrics files contain measurements only. Open a matching Type 1 font to see the shapes.
+
+![Glyph advances and kerning in Files](screen:viewer-font-metrics)
+
+Double-click a font card on a Canvas to use its viewer. In Files, select two fonts and choose **Compare** to check decoded fields or inspect byte differences.

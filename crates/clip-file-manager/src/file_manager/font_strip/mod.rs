@@ -1,10 +1,13 @@
 //! Passive font specimens; outline rasterization stays on the visible-preview workers.
+mod envelope;
+pub(super) mod metadata;
 mod raster;
 pub(super) mod viewer;
 mod web_font;
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Rect, Ui, pos2, vec2};
+use metadata::name;
 pub(super) use raster::render;
 use std::{
     path::Path,
@@ -20,13 +23,24 @@ pub(super) const SAMPLES: [&str; 3] = [
     "( ) [ ] { } < > : ; , . ' \" _ ~ ^ ` € £ ¥ © ® ° ± × ÷ → ←",
 ];
 pub(super) struct Document {
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
+    pub(super) container: metadata::Fields,
+    sample: String,
+    start: u32,
     pub detail: String,
     pub description: String,
 }
 impl Document {
     pub(super) fn heap_bytes(&self) -> usize {
-        self.bytes.capacity() + self.detail.capacity() + self.description.capacity()
+        self.bytes.capacity()
+            + self.sample.capacity()
+            + self
+                .container
+                .iter()
+                .map(|(k, v)| k.capacity() + v.capacity() + size_of::<(String, String)>())
+                .sum::<usize>()
+            + self.detail.capacity()
+            + self.description.capacity()
     }
 }
 
@@ -46,25 +60,78 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     data
 }
 fn inspect(path: &Path, token: &AtomicBool) -> Result<Document, String> {
-    let source = crate::file_source::FileSource::capture(path)?;
-    if token.load(Ordering::Relaxed) {
-        return Err("Preview cancelled".into());
-    }
-    let bytes = crate::file_source::read_file_bytes(path, 32 * 1024 * 1024, true, true)
-        .map_err(|e| format!("Font preview unavailable: {e}"))?;
+    let (mut file, source) = crate::file_source::ReadCheck::default().open(path, None, token)?;
+    let document = from_file(path, &mut file, token)?;
+    source.check_file(&file)?;
+    source.check()?;
+    Ok(document)
+}
+pub(super) fn from_file(
+    path: &Path,
+    file: &mut std::fs::File,
+    token: &AtomicBool,
+) -> Result<Document, String> {
+    let ext = little_clip_core::file_format::lowercase_extension(path).unwrap_or_default();
+    let bytes = clip_file_formats::inspection::outline_bytes(file, &ext, token)?;
+    let (bytes, container) = envelope::unpack(bytes, &ext)?;
     let bytes = web_font::decode(bytes, token)?;
     let face = ttf_parser::Face::parse(&bytes, 0)
         .map_err(|e| format!("Unsupported or invalid font: {e:?}"))?;
     let faces = ttf_parser::fonts_in_collection(&bytes).unwrap_or(1);
     let (detail, description) = describe(&face, faces, 0);
-    source.check()?;
+    let (sample, start) = specimen(&face, token)?;
     Ok(Document {
+        container,
+        sample,
+        start,
         bytes,
         detail,
         description,
     })
 }
-fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -> (String, String) {
+// A Latin pangram can be completely blank for icon and single-script fonts.
+fn specimen(face: &ttf_parser::Face<'_>, token: &AtomicBool) -> Result<(String, u32), String> {
+    if SAMPLES[0]
+        .chars()
+        .filter(|&c| face.glyph_index(c).is_some())
+        .count()
+        >= 8
+    {
+        return Ok((SAMPLES.join("\n"), 0x20));
+    }
+    let mut sample = String::new();
+    let mut count = 0;
+    let mut start = 0x20;
+    if let Some(table) = face
+        .tables()
+        .cmap
+        .and_then(|c| c.subtables.into_iter().find(|t| t.is_unicode()))
+    {
+        for code in (0x21..=0xffff).chain(0x1d000..=0x1faff) {
+            if code % 1024 == 0 && token.load(Ordering::Relaxed) {
+                return Err("Font preview cancelled".into());
+            }
+            if let Some(ch) = char::from_u32(code)
+                && !ch.is_control()
+                && !ch.is_whitespace()
+                && table.glyph_index(code).is_some()
+            {
+                if count == 0 {
+                    start = code & !0x7f;
+                } else if count % 16 == 0 {
+                    sample.push('\n');
+                }
+                sample.push(ch);
+                count += 1;
+                if count == 48 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok((sample, start))
+}
+pub(super) fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -> (String, String) {
     let family = name(face, ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
         .or_else(|| name(face, ttf_parser::name_id::FAMILY))
         .unwrap_or_else(|| "Unnamed font".into());
@@ -124,14 +191,6 @@ fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -> (String, 
     (detail, description)
 }
 
-fn name(face: &ttf_parser::Face<'_>, id: u16) -> Option<String> {
-    face.names()
-        .into_iter()
-        .filter(|n| n.name_id == id)
-        .filter_map(|n| n.to_string())
-        .map(|name| name.chars().take(160).collect())
-        .next()
-}
 pub(super) fn show(
     ui: &mut Ui,
     row: Rect,
@@ -144,7 +203,7 @@ pub(super) fn show(
         ui,
         row,
         entry,
-        ready.map_or("Font", |r| r.data.detail.as_str()),
+        ready.map_or("Loading font…", |r| r.data.detail.as_str()),
         columns,
         colors,
     );
@@ -189,4 +248,28 @@ pub(super) fn show(
         );
     }
     strip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Requires bubblewrap and Python fontTools"]
+    fn fontforge_foreground_components_are_translated_and_cycles_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sfd");
+        let source = "SplineFontDB: 3.0\nFontName: Pier\nFamilyName: Pier\nAscent: 800\nDescent: 200\nBeginChars: 256 2\n\
+        StartChar: A\nEncoding: 65 65 0\nWidth: 400\nFore\nSplineSet\n0 0 m 1\n100 500 l 1\n200 0 l 1\n0 0 l 1\nEndSplineSet\nEndChar\n\
+        StartChar: B\nEncoding: 66 66 1\nWidth: 520\nFore\nRefer: 0 65 N 1 0 0 1 100 0 2\nEndChar\nEndChars\nEndSplineFont\n";
+        std::fs::write(&path, source).unwrap();
+        let token = AtomicBool::new(false);
+        let doc = inspect(&path, &token).unwrap();
+        let face = ttf_parser::Face::parse(&doc.bytes, 0).unwrap();
+        let b = face.glyph_index('B').unwrap();
+        assert_eq!(face.glyph_hor_advance(b), Some(520));
+        assert_eq!(face.glyph_bounding_box(b).unwrap().x_min, 100);
+        std::fs::write(&path, source.replace("Refer: 0 65", "Refer: 1 66")).unwrap();
+        assert!(inspect(&path, &token).err().unwrap().contains("Circular"));
+    }
 }

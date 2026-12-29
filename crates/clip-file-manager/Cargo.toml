@@ -44,6 +44,7 @@ image = { workspace = true }
 gif = "0.14.2"
 tar = "0.4"
 flate2 = "1.1"
+brotli = "9"
 bzip2 = "0.6"
 xz2 = "0.1"
 zstd.workspace = true

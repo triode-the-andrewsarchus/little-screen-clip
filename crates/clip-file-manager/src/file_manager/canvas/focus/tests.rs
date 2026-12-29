@@ -385,6 +385,10 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let token = AtomicBool::new(false);
     for (name, text) in [
+        (
+            "advance.afm",
+            "StartFontMetrics 2.0\nStartCharMetrics 1\nC 65 ; N A ; WX 500 ;\nEndCharMetrics\nEndFontMetrics\n",
+        ),
         ("harbor.pd", "#N canvas 0 0 100 100 12;\n#X obj 5 5 inlet;"),
         (
             "source.bib",
@@ -572,4 +576,20 @@ fn focused_camera_develops_the_sensor_while_the_node_uses_the_embedded_image() {
         panic!("missing developed image")
     };
     assert_eq!((picture.width, picture.height), (20, 32));
+}
+
+#[test]
+fn a_web_font_card_has_visible_ink_and_opens_the_specimen_viewer() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts");
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    let token = AtomicBool::new(false);
+    let name = "latin.woff2";
+    let mut file = File::open(folder.join(name)).unwrap();
+    let Some(cards::Output::Pixels(sample)) = cards::load(&mut file, name, 256, &token, None)
+    else {
+        panic!("No font specimen on the board");
+    };
+    assert!(sample.pixels().iter().any(|p| p.a() > 0));
+    let view = open(root, name, "", Vec::new(), &token).unwrap();
+    assert!(matches!(view, View::Font(_)));
 }

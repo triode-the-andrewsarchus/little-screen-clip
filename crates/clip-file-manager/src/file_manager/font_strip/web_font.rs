@@ -65,7 +65,7 @@ fn validate_woff_tables(bytes: &[u8], tables: usize, declared_size: usize) -> Re
     }
     Ok(())
 }
-fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
+pub(super) fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
     Ok(u32::from_be_bytes(
         bytes
             .get(offset..offset + 4)

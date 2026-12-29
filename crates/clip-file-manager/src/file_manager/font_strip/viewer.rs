@@ -1,6 +1,6 @@
 //! Interactive specimens and character coverage, sharing the list strip's font reader.
 use super::super::preview_job::Task;
-use super::{Document, SAMPLES, describe, inspect, raster};
+use super::{Document, describe, inspect, metadata, raster};
 use crate::{icons::Icon, shell::StudioShell, ui_appearance::WorkbenchColors};
 use clip_ui::buttons::ButtonRole;
 use egui::{Color32, TextureHandle, Ui, vec2};
@@ -39,6 +39,21 @@ struct Rendered {
     glyphs: ImageThumbnail,
     present: Vec<bool>,
     description: String,
+    details: Option<Details>,
+}
+
+struct Details {
+    face: u32,
+    names: metadata::Fields,
+    layout: metadata::Fields,
+}
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Page {
+    #[default]
+    Specimen,
+    Names,
+    Layout,
+    Container,
 }
 pub(in crate::file_manager) struct Viewer {
     document: Arc<Document>,
@@ -50,6 +65,8 @@ pub(in crate::file_manager) struct Viewer {
     glyphs: Option<TextureHandle>,
     present: Vec<bool>,
     description: String,
+    page: Page,
+    details: Option<Details>,
     error: Option<String>,
     block: usize,
     selected: Option<char>,
@@ -59,15 +76,17 @@ impl Viewer {
         let document = Arc::new(inspect(path, token)?);
         let description = document.description.clone();
         Ok(Self {
-            document,
+            details: None,
+            page: Page::Specimen,
             description,
             request: Request {
-                text: SAMPLES.join("\n"),
+                text: document.sample.clone(),
                 height: 180,
                 width: 1000,
                 face: 0,
-                start: BLOCKS[0].1,
+                start: document.start,
             },
+            document,
             submitted: None,
             displayed: None,
             task: None,
@@ -85,11 +104,12 @@ impl Viewer {
             self.task = None;
             let document = self.document.clone();
             let request = self.request.clone();
+            let need_details = self.details.as_ref().is_none_or(|d| d.face != request.face);
             self.submitted = Some(request.clone());
             self.task = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(10),
-                move |token| render(&document, &request, token),
+                move |token| render_with_details(&document, &request, token, need_details),
             ));
         }
         let Some(task) = &self.task else { return };
@@ -120,6 +140,10 @@ impl Viewer {
                 self.glyphs = Some(texture("font-coverage", rendered.glyphs));
                 self.present = rendered.present;
                 self.description = rendered.description;
+                if let Some(details) = rendered.details {
+                    self.selected = None;
+                    self.details = Some(details);
+                }
                 self.error = None;
             }
             Err(error) => self.error = Some(error),
@@ -127,127 +151,202 @@ impl Viewer {
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         let controls_in_header = ui.available_width() >= 680.0;
-        let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
-        let task_active = self.task.is_some();
         let mut shell = StudioShell::new("Font specimen", Icon::Text, palette, close);
         shell.render_header(ui, |ui| {
             if controls_in_header {
-                clip_ui::ui_ext::loading_icon_slot(
-                    ui,
-                    ui.scope_id().with("font-render-busy"),
-                    task_active,
-                    "Rendering font…",
-                );
-                if faces > 1 {
-                    let mut selected = self.request.face + 1;
-                    ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
-                    self.request.face = selected.saturating_sub(1);
-                    ui.label("Face");
-                }
-                let height_resp = ui
-                    .add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"))
-                    .on_hover_text("Specimen height (double-click to reset)");
-                if clip_ui::sliders::slider_double_clicked(ui, &height_resp) {
-                    self.request.height = 180;
-                }
-                ui.label("Specimen");
+                self.specimen_controls(ui);
             }
         });
         let colors = WorkbenchColors::from_palette(palette);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            self.specimen_controls(ui, !controls_in_header);
-            self.block_controls(ui, palette);
-            self.request.width = (ui.available_width().round() as u32).clamp(160, 4096);
-            if let Some(error) = &self.error {
-                ui.colored_label(colors.danger, error);
-            }
-            let specimen_size = vec2(ui.available_width(), self.request.height as f32);
-            let show_specimen_spinner = clip_ui::ui_ext::debounced_busy(
-                ui.ctx(),
-                ui.scope_id().with("font-specimen-initial"),
-                self.sample.is_none(),
-                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
-            );
-            let show_coverage_spinner = clip_ui::ui_ext::debounced_busy(
-                ui.ctx(),
-                ui.scope_id().with("font-coverage-initial"),
-                self.glyphs.is_none(),
-                clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
-            );
-            if let Some(texture) = &self.sample {
-                ui.add(egui::Image::new(texture).fit_to_exact_size(specimen_size).tint(colors.text_primary));
-            } else {
-                ui.allocate_ui(specimen_size, |ui| {
-                    if show_specimen_spinner {
-                        ui.centered_and_justified(|ui| {
-                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
-                        });
-                    }
-                });
-            }
-            ui.separator();
-            ui.label("Character coverage · click a glyph to select it");
-            if self.glyphs.is_some() {
-                self.coverage(ui, colors.text_primary, colors.text_secondary, colors.accent);
-            } else {
-                let width = ui.available_width().min((COLUMNS as u32 * CELL) as f32);
-                ui.allocate_ui(vec2(width, width * ROWS as f32 / COLUMNS as f32), |ui| {
-                    if show_coverage_spinner {
-                        ui.centered_and_justified(|ui| {
-                            ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
-                        });
-                    }
-                });
-            }
-ui.horizontal(|ui| {
-let label = self.selected.map_or_else(|| "Select a character".to_owned(),|character|format!("Selected: {character} · U+{:04X}",character as u32));
-if ui.add_enabled(self.selected.is_some(),ButtonRole::Secondary.button("Copy character",palette)).clicked() && let Some(character)=self.selected {
- ui.ctx().copy_text(character.to_string());
-}
-ui.label(label);
-});
-            ui.label("Dim cells are missing from this font. Complex scripts are shown as individual glyphs.");
-            ui.separator();
-            ui.label(&self.description);
-        });
-    }
-    fn specimen_controls(&mut self, ui: &mut Ui, show_bar: bool) {
-        if show_bar {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Specimen size");
-                let height_resp = ui
-                    .add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"))
-                    .on_hover_text("Specimen size (double-click to reset)");
-                if clip_ui::sliders::slider_double_clicked(ui, &height_resp) {
-                    self.request.height = 180;
-                }
-                let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
-                if faces > 1 {
-                    ui.label("Collection face");
-                    let mut selected = self.request.face + 1;
-                    ui.add(egui::DragValue::new(&mut selected).range(1..=faces));
-                    self.request.face = selected.saturating_sub(1);
-                }
-                clip_ui::ui_ext::loading_icon_slot(
-                    ui,
-                    ui.scope_id().with("font-render-busy"),
-                    self.task.is_some(),
-                    "Rendering font…",
-                );
-            });
+        if !controls_in_header {
+            ui.horizontal_wrapped(|ui| self.specimen_controls(ui));
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.page, Page::Specimen, "Specimen");
+            ui.selectable_value(&mut self.page, Page::Names, "Names and license");
+            ui.selectable_value(&mut self.page, Page::Layout, "OpenType layout");
+            if !self.document.container.is_empty() {
+                ui.selectable_value(&mut self.page, Page::Container, "Container");
+            }
+            ui.separator();
+            if let Some(title) = self.description.lines().next() {
+                ui.weak(title);
+            }
+        });
+        if let Some(error) = &self.error {
+            ui.colored_label(colors.danger, error);
+        }
+        if self.page != Page::Specimen {
+            self.show_details(ui);
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("specimen")
+            .show(ui, |ui| self.specimen(ui, colors, palette));
+    }
+
+    fn specimen(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         ui.add(
             egui::TextEdit::multiline(&mut self.request.text)
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
                 .char_limit(512),
         );
+        self.block_controls(ui, palette);
+        self.request.width = (ui.available_width().round() as u32).clamp(160, 4096);
+
+        let specimen_size = vec2(ui.available_width(), self.request.height as f32);
+        let show_specimen_spinner = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("font-specimen-initial"),
+            self.sample.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let show_coverage_spinner = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("font-coverage-initial"),
+            self.glyphs.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if let Some(texture) = &self.sample {
+            ui.add(
+                egui::Image::new(texture)
+                    .fit_to_exact_size(specimen_size)
+                    .tint(colors.text_primary),
+            );
+        } else {
+            ui.allocate_ui(specimen_size, |ui| {
+                if show_specimen_spinner {
+                    ui.centered_and_justified(|ui| {
+                        ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                    });
+                }
+            });
+        }
+        ui.separator();
+        ui.label("Character coverage · click a glyph to select it");
+        if self.glyphs.is_some() {
+            self.coverage(
+                ui,
+                colors.text_primary,
+                colors.text_secondary,
+                colors.accent,
+            );
+        } else {
+            let width = ui.available_width().min((COLUMNS as u32 * CELL) as f32);
+            ui.allocate_ui(vec2(width, width * ROWS as f32 / COLUMNS as f32), |ui| {
+                if show_coverage_spinner {
+                    ui.centered_and_justified(|ui| {
+                        ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                    });
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            let label = self.selected.map_or_else(
+                || "Select a character".to_owned(),
+                |character| format!("Selected: {character} · U+{:04X}", character as u32),
+            );
+            if ui
+                .add_enabled(
+                    self.selected.is_some(),
+                    ButtonRole::Secondary.button("Copy character", palette),
+                )
+                .clicked()
+                && let Some(character) = self.selected
+            {
+                ui.ctx().copy_text(character.to_string());
+            }
+            ui.label(label);
+        });
+        ui.label(
+            "Dim cells are missing from this font. Complex scripts are shown as individual glyphs.",
+        );
+        ui.separator();
+        ui.label(&self.description);
+    }
+
+    fn specimen_controls(&mut self, ui: &mut Ui) {
+        let faces = ttf_parser::fonts_in_collection(&self.document.bytes).unwrap_or(1);
+        if faces > 1 {
+            ui.label("Face");
+            let mut selected = self.request.face + 1;
+            if ui
+                .add(egui::DragValue::new(&mut selected).range(1..=faces))
+                .changed()
+            {
+                self.request.face = selected.saturating_sub(1);
+                self.selected = None;
+                self.sample = None;
+                self.glyphs = None;
+            }
+        }
+        if self.page == Page::Specimen {
+            ui.label("Specimen");
+            let size = ui
+                .add(egui::Slider::new(&mut self.request.height, 90..=360).suffix(" px"))
+                .on_hover_text("Specimen height (double-click to reset)");
+            if clip_ui::sliders::slider_double_clicked(ui, &size) {
+                self.request.height = 180;
+            }
+        }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("font-render-busy"),
+            self.task.is_some(),
+            "Rendering font…",
+        );
+    }
+    fn show_details(&self, ui: &mut Ui) {
+        let Some(details) = self
+            .details
+            .as_ref()
+            .filter(|d| d.face == self.request.face)
+        else {
+            return;
+        };
+        let fields = match self.page {
+            Page::Names => &details.names,
+            Page::Layout => {
+                ui.weak("GSUB substitutes glyphs. GPOS positions them. Each feature lists lookup indices and the scripts that use them.");
+                &details.layout
+            }
+            Page::Container => &self.document.container,
+            Page::Specimen => return,
+        };
+        egui::ScrollArea::vertical()
+            .id_salt(("font-fields", self.page as u8))
+            .show(ui, |ui| {
+                if fields.is_empty() {
+                    ui.label("No records found in this face.");
+                }
+                for (key, value) in fields {
+                    ui.separator();
+                    ui.horizontal_top(|ui| {
+                        ui.add_sized(
+                            [ui.available_width().min(190.) * 0.85, 18.],
+                            egui::Label::new(egui::RichText::new(key).strong()).wrap(),
+                        );
+                        let text = egui::RichText::new(value);
+                        let mono = self.page == Page::Container || self.page == Page::Layout;
+                        ui.add(
+                            egui::Label::new(if mono { text.monospace() } else { text })
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+                }
+            });
     }
     fn block_controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Character range");
             egui::ComboBox::from_id_salt("font-block")
-                .selected_text(BLOCKS[self.block].0)
+                .selected_text(if self.request.start == BLOCKS[self.block].1 {
+                    BLOCKS[self.block].0
+                } else {
+                    "Custom"
+                })
                 .show_ui(ui, |ui| {
                     for (index, (name, start)) in BLOCKS.iter().enumerate() {
                         if ui.selectable_value(&mut self.block, index, *name).clicked() {
@@ -282,6 +381,10 @@ ui.label(label);
     }
     fn coverage(&mut self, ui: &mut Ui, text: Color32, dim: Color32, accent: Color32) {
         let Some(texture) = &self.glyphs else { return };
+        let displayed_start = self
+            .displayed
+            .as_ref()
+            .map_or(self.request.start, |r| r.start);
         let width = ui.available_width().min((COLUMNS as u32 * CELL) as f32);
         let (response, painter) = ui.allocate_painter(
             vec2(width, width * ROWS as f32 / COLUMNS as f32),
@@ -317,7 +420,7 @@ ui.label(label);
             }
             if self
                 .selected
-                .is_some_and(|ch| ch as u32 == self.request.start + index as u32)
+                .is_some_and(|ch| ch as u32 == displayed_start + index as u32)
             {
                 painter.rect_stroke(
                     rect.shrink(1.0),
@@ -327,7 +430,7 @@ ui.label(label);
                 );
             }
             if response.hover_pos().is_some_and(|pos| rect.contains(pos)) {
-                let value = self.request.start + index as u32;
+                let value = displayed_start + index as u32;
                 response.clone().on_hover_text(format!(
                     "U+{value:04X}{}",
                     if self.present.get(index) == Some(&true) {
@@ -344,7 +447,16 @@ ui.label(label);
     }
 }
 
+#[cfg(test)]
 fn render(document: &Document, request: &Request, token: &AtomicBool) -> Result<Rendered, String> {
+    render_with_details(document, request, token, true)
+}
+fn render_with_details(
+    document: &Document,
+    request: &Request,
+    token: &AtomicBool,
+    need_details: bool,
+) -> Result<Rendered, String> {
     let face = ttf_parser::Face::parse(&document.bytes, request.face)
         .map_err(|e| format!("Cannot read font face: {e:?}"))?;
     let (_, description) = describe(
@@ -406,6 +518,11 @@ fn render(document: &Document, request: &Request, token: &AtomicBool) -> Result<
         premultiplied_rgba: pixmap.take(),
     };
     Ok(Rendered {
+        details: need_details.then(|| Details {
+            face: request.face,
+            names: metadata::fields(&face),
+            layout: metadata::layout(&face),
+        }),
         sample: thumbnail(sample),
         glyphs: thumbnail(glyphs),
         present,

@@ -83,11 +83,12 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
 | [ComfyUI workflow](strip:workflow) | .json | Pan and zoom the saved graph. **Original file** returns to the JSON. Files never runs the workflow. |
 | [Image with workflow](strip:workflow-png) | .png | Open the graph and choose **Original file** to see the image. |
-| [Bitmap fonts](strip:bitmap-font) | .bdf .pcf .psf .psfu .pcf.gz .psf.gz .psfu.gz | Read glyphs at their pixel resolution. Type a specimen in the viewer. |
+| [Bitmap fonts](strip:bitmap-font) | .bdf .pcf .psf .psfu .pcf.gz .psf.gz .psfu.gz .fon .fnt | Read bitmap glyphs at their pixel resolution. Select a size in a Windows font library and type a sample. |
 | [Display profiles](strip:color-profile) | .icc .icm | Compare the saved primaries and response curves with reference colors where available. |
 | [GPU textures](strip:textures) | .ktx .ktx2 .vtf | Inspect individual color channels, mip levels, faces and layers. |
 | [dotLottie animations](strip:animation) | .lottie | Watch the start of the animation. Open the file to choose an animation, scrub frames, set the speed or loop it. |
-| [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 | Letter samples from the font or collection. |
+| [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 .eot .pfa .pfb .sfd | Type a sample, choose a face and check names, license and OpenType features. |
+| [Font metrics](strip:font-metrics) | .afm .pfm | Each bar shows the horizontal advance of a glyph. Select one in the viewer or search for kerning pairs. |
 | [Embroidery](strip:embroidery) | .pec .pes .phb .phc .jef .ptn .jef+ .jpx .exp .stx .sew .hus .vip .dst .tap .exy .dsb .dsz .fxy .10o .inb .ksm .u01 .zxy .stc .vp3 .xxx .tbf .shv .emd .mit .pcs .pcq .pmv .spx .zhs | Thread colors and sewn paths. |
 
 ## Documents and data

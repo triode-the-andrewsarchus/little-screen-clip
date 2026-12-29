@@ -1,4 +1,4 @@
-use super::{Document, SAMPLES};
+use super::Document;
 use little_clip_core::ImageThumbnail;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
@@ -40,7 +40,7 @@ pub(super) fn draw(
         .sum::<f32>();
     let scale = scale.min((pixmap.width() as f32 - 4.0).max(1.0) / advance.max(1.0));
     let baseline = row + (height - extent * scale) / 2.0 + f32::from(face.ascender()) * scale;
-    let mut x = if text == "Aa" {
+    let mut x = if text.chars().count() <= 2 {
         ((pixmap.width() as f32 - advance * scale) / 2.0).max(2.0)
     } else {
         2.0
@@ -73,7 +73,12 @@ pub(super) fn draw(
 pub(super) fn thumbnail(document: &Document, token: &AtomicBool) -> Option<ImageThumbnail> {
     let face = ttf_parser::Face::parse(&document.bytes, 0).ok()?;
     let mut pixmap = Pixmap::new(128, 128)?;
-    draw(&mut pixmap, &face, "Aa", 0.0, 128.0, [255; 3], token)?;
+    let letters = if face.glyph_index('A').is_some() {
+        "Aa".to_string()
+    } else {
+        document.sample.chars().take(2).collect()
+    };
+    draw(&mut pixmap, &face, &letters, 0.0, 128.0, [255; 3], token)?;
     Some(ImageThumbnail {
         width: 128,
         height: 128,
@@ -91,8 +96,8 @@ pub(in crate::file_manager) fn render(
     let height = height.clamp(1, 512);
     let face = ttf_parser::Face::parse(&document.bytes, 0).ok()?;
     let mut pixmap = Pixmap::new(width, height)?;
-    let row_height = height as f32 / 3.0;
-    for (index, text) in SAMPLES.iter().enumerate() {
+    let row_height = height as f32 / document.sample.lines().count().max(1) as f32;
+    for (index, text) in document.sample.lines().enumerate() {
         draw(
             &mut pixmap,
             &face,

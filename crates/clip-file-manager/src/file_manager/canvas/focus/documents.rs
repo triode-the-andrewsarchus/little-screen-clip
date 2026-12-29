@@ -35,7 +35,8 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
     matches!(
         format,
         Some(
-            Format::Spreadsheet
+            Format::Font
+                | Format::Spreadsheet
                 | Format::Subtitle
                 | Format::Toolpath
                 | Format::Book
@@ -70,6 +71,9 @@ pub(super) fn open_named(
         return camera(path, token);
     }
     match format {
+        Some(Format::Font) => Ok(View::Font(Box::new(
+            files::font_strip::viewer::Viewer::load(path, token)?,
+        ))),
         Some(Format::Toolpath) => Ok(View::Toolpath(Box::new(files::gcode::Viewer::load(
             path, token,
         )?))),

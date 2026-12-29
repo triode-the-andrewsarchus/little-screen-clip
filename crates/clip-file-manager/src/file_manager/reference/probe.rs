@@ -10,7 +10,7 @@ pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
     little_clip_core::file_format::artwork_probe_extension(path).is_some()
         || matches!(
             little_clip_core::file_format::lowercase_extension(path).as_deref(),
-            Some("xml" | "json" | "mat" | "nc")
+            Some("xml" | "json" | "mat" | "nc" | "pfm" | "fnt")
         )
 }
 
@@ -38,8 +38,23 @@ pub(in crate::file_manager) fn recognize(
     identify(ext.as_ref(), &bytes)
 }
 
+// PFM is also a float image and FNT can be a text BMFont descriptor.
+// Both Windows formats have the same initial device font header.
+fn windows_font(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+    let header = bytes.first_chunk::<118>()?;
+    if header[0] != 0 || header[95] > header[96] {
+        return None;
+    }
+    match (ext, header[1]) {
+        ("pfm", 1) if bytes.len() >= 147 && bytes[117..119] == [30, 0] => Some("pfm"),
+        ("fnt", 2 | 3) if header[88..90] != [0, 0] => Some("fnt"),
+        _ => None,
+    }
+}
+
 fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
     match ext {
+        "pfm" | "fnt" => windows_font(ext, bytes),
         "nc" if bytes.starts_with(b"\x89HDF\r\n\x1a\n")
             || matches!(bytes.get(..4), Some(b"CDF\x01" | b"CDF\x02" | b"CDF\x05")) =>
         {
@@ -66,6 +81,8 @@ mod tests {
     use std::io::{Seek, Write};
     #[test]
     fn ambiguous_extensions_need_structural_evidence_and_preserve_offset() {
+        assert_eq!(identify("pfm", b"PF\n320 240\n-1.0\n"), None);
+        assert_eq!(identify("fnt", b"info face=Pier size=14"), None);
         assert_eq!(
             identify("xml", br#"<xml><block id="a" type="text_print"/></xml>"#),
             Some("blocks")

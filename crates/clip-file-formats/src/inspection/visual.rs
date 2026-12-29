@@ -1,5 +1,6 @@
 //! Predecoded image assets shared between strips, Files and focused Canvas cards.
 mod font;
+mod metrics;
 mod preset;
 mod profile;
 mod texture;
@@ -24,7 +25,8 @@ pub struct Asset {
 
 pub enum Kind {
     Texture(Texture),
-    Font(BitmapFont),
+    Font(Vec<BitmapFont>),
+    Metrics(Vec<(usize, f32)>),
     Profile(Box<Profile>),
     Waves(Vec<Vec<f32>>),
 }
@@ -34,7 +36,11 @@ impl Asset {
         size_of::<Self>()
             + match &self.kind {
                 Kind::Texture(t) => t.heap_bytes(),
-                Kind::Font(f) => f.heap_bytes(),
+                Kind::Font(f) => {
+                    f.capacity() * size_of::<BitmapFont>()
+                        + f.iter().map(BitmapFont::heap_bytes).sum::<usize>()
+                }
+                Kind::Metrics(m) => m.capacity() * size_of::<(usize, f32)>(),
                 Kind::Profile(_) => size_of::<Profile>(),
                 Kind::Waves(w) => {
                     w.capacity() * size_of::<Vec<f32>>()
@@ -49,26 +55,36 @@ impl Asset {
 pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Inspection> {
     let mut report = Report::new(ext.to_uppercase());
     let mut image = None;
-    let kind =
-        match ext {
-            "icc" | "icm" => Kind::Profile(Box::new(profile::read(
-                &bytes(file, 8 << 20)?,
+    let kind = match ext {
+        "icc" | "icm" => Kind::Profile(Box::new(profile::read(
+            &bytes(file, 8 << 20)?,
+            &mut report,
+        )?)),
+        "sysx" | "vstpreset" | "vcvm" | "vcvs" => {
+            preset::read(&bytes(file, 16 << 20)?, ext, &mut report, token)?;
+            return Ok(Inspection { report, image });
+        }
+        "wt" => Kind::Waves(preset::waves(&bytes(file, 16 << 20)?, &mut report, token)?),
+        "afm" | "pfm" => Kind::Metrics(metrics::read(
+            &bytes(file, 8 << 20)?,
+            ext,
+            &mut report,
+            token,
+        )?),
+        "fnt" | "fon" | "psf" | "psfu" | "bdf" | "pcf" | "psf.gz" | "pcf.gz" | "psfu.gz" => {
+            Kind::Font(font::faces(
+                &bytes(file, 16 << 20)?,
+                ext,
                 &mut report,
-            )?)),
-            "sysx" | "vstpreset" | "vcvm" | "vcvs" => {
-                preset::read(&bytes(file, 16 << 20)?, ext, &mut report, token)?;
-                return Ok(Inspection { report, image });
-            }
-            "wt" => Kind::Waves(preset::waves(&bytes(file, 16 << 20)?, &mut report, token)?),
-            "psf" | "psfu" | "bdf" | "pcf" | "psf.gz" | "pcf.gz" | "psfu.gz" => Kind::Font(
-                font::read(&bytes(file, 16 << 20)?, ext, &mut report, token)?,
-            ),
-            _ => {
-                let texture = texture::read(&bytes(file, 128 << 20)?, ext, &mut report, token)?;
-                image = texture.thumbnail();
-                Kind::Texture(texture)
-            }
-        };
+                token,
+            )?)
+        }
+        _ => {
+            let texture = texture::read(&bytes(file, 128 << 20)?, ext, &mut report, token)?;
+            image = texture.thumbnail();
+            Kind::Texture(texture)
+        }
+    };
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let asset = Asset {
         kind,

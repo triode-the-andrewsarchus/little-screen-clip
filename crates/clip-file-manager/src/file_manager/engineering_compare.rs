@@ -3,6 +3,7 @@ mod artwork;
 mod cad;
 mod eda_fields;
 mod facts;
+mod fonts;
 mod raw;
 mod tag_memory;
 use super::{
@@ -53,6 +54,7 @@ struct Input {
     waveform: Option<Arc<scope_view::strip::Preview>>,
     tag: Option<Arc<tags_view::strip::Preview>>,
     facts: Facts,
+    font: Option<fonts::Font>,
     cad: Option<cad::Snapshot>,
     saved_cad: bool,
     eda: Option<little_clip_core::eda::EdaFormat>,
@@ -123,6 +125,7 @@ impl Viewer {
                     Mode::Sources
                 }
             }),
+            _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
             _ if cad::available(&sources, 0, 1) => Mode::Models,
             _ if sources[0].saved_cad && sources[1].saved_cad => Mode::Fields,
             _ => Mode::Sources,
@@ -433,6 +436,12 @@ impl Viewer {
     }
 
     fn fields(&self, ui: &mut Ui) {
+        if let (Some(a), Some(b)) = (
+            &self.sources[self.base].font,
+            &self.sources[self.other].font,
+        ) {
+            fonts::samples(ui, [a, b]);
+        }
         if self.sources[self.base].eda == Some(little_clip_core::eda::EdaFormat::SpiceRaw)
             && self.sources[self.other].eda == self.sources[self.base].eda
         {
@@ -655,7 +664,8 @@ fn engineering_format(path: &Path, cancel: &AtomicBool) -> Option<Format> {
 }
 
 pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> bool {
-    cad::model(path)
+    fonts::candidate(path, cancel)
+        || cad::model(path)
         || engineering_format(path, cancel).is_some()
         || super::eda::identified(path, cancel)
         || (little_clip_core::model3d::saved::candidate(path)
@@ -666,7 +676,7 @@ pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> 
 
 impl Input {
     fn load(path: PathBuf, cancel: &AtomicBool) -> Result<Self, String> {
-        let (handle, file) = ReadCheck::default().open(&path, None, cancel)?;
+        let (mut handle, file) = ReadCheck::default().open(&path, None, cancel)?;
         let size = handle.metadata().map_err(error)?.len();
         let format = engineering_format(&path, cancel);
         let data = format.map(|format| preview::load_engineering(format, &path, cancel));
@@ -688,6 +698,7 @@ impl Input {
                 Err(error) => facts.add("EDA preview unavailable", error),
             }
         }
+        let font = fonts::load(&path, &mut handle, cancel, &mut facts);
         let (cad, saved_cad) = cad::load(&path, &handle, cancel, &mut facts);
         if cancel.load(Ordering::Relaxed) {
             return Err("Comparison cancelled".into());
@@ -714,6 +725,7 @@ impl Input {
             waveform,
             tag,
             facts,
+            font,
             cad,
             saved_cad,
             eda,

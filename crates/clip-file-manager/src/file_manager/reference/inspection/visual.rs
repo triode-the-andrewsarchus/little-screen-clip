@@ -38,10 +38,8 @@ impl State {
         self.row = selected;
         let next = match &asset.kind {
             Kind::Texture(texture) => self.surface.show(ui, texture, height, c, external),
-            Kind::Font(f) => {
-                self.font.show(ui, f, height, c);
-                None
-            }
+            Kind::Font(faces) => self.font.show_family(ui, faces, external, height, c),
+            Kind::Metrics(widths) => font::metrics(ui, widths, height, c, selected),
             Kind::Waves(frames) => {
                 if let Some(row) = external {
                     self.position = row.min(frames.len().saturating_sub(1)) as f32;
@@ -66,7 +64,12 @@ impl State {
 pub(super) fn strip(ui: &Ui, rect: Rect, asset: &Asset, c: WorkbenchColors) {
     match &asset.kind {
         Kind::Texture(t) => texture::strip(ui, rect, t, c),
-        Kind::Font(f) => font::strip(ui, rect, f, c),
+        Kind::Font(f) => {
+            if let Some(first) = f.first() {
+                font::strip(ui, rect, first, c)
+            }
+        }
+        Kind::Metrics(widths) => font::bars(ui, rect, widths, c, None),
         Kind::Waves(frames) => wave::strip(ui, rect, frames, c),
         Kind::Profile(p) => profile::graphs(ui, rect, p, 0, c),
     }

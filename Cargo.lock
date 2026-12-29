@@ -1862,6 +1862,7 @@ dependencies = [
  "chrono",
  "cozy-chess",
  "crc32fast",
+ "encoding_rs",
  "fastrand",
  "flate2",
  "glam 0.33.12",
@@ -1901,6 +1902,7 @@ name = "clip-file-manager"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "brotli",
  "bytes",
  "bzip2 0.6.1",
  "chrono",

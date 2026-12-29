@@ -4,27 +4,70 @@ const SAMPLE: &str = "Aa Bb Cc 0123456789";
 #[derive(Default)]
 pub(super) struct Specimen {
     sample: String,
+    face: usize,
     atlas: Option<egui::TextureHandle>,
     codes: Vec<u32>,
 }
 
 impl Specimen {
-    pub(super) fn show(&mut self, ui: &mut Ui, font: &BitmapFont, height: f32, c: WorkbenchColors) {
+    pub(super) fn show_family(
+        &mut self,
+        ui: &mut Ui,
+        faces: &[BitmapFont],
+        external: Option<usize>,
+        height: f32,
+        c: WorkbenchColors,
+    ) -> Option<usize> {
+        let mut face = self.face;
+        let multi = faces.len() > 1;
+        if multi {
+            face = external.unwrap_or(face).min(faces.len() - 1);
+            egui::ComboBox::from_id_salt("bitmap-size")
+                .selected_text(&faces[face].label)
+                .show_ui(ui, |ui| {
+                    for (i, f) in faces.iter().enumerate() {
+                        ui.selectable_value(&mut face, i, &f.label);
+                    }
+                });
+        }
+        let changed = face != self.face;
+        if changed {
+            self.face = face;
+            self.atlas = None;
+        }
+        if let Some(font) = faces.get(face) {
+            self.show(
+                ui,
+                font,
+                if multi {
+                    (height - 26.).max(1.)
+                } else {
+                    height
+                },
+                c,
+            );
+        }
+        changed.then_some(face)
+    }
+
+    fn show(&mut self, ui: &mut Ui, font: &BitmapFont, height: f32, c: WorkbenchColors) {
         let texture = self.atlas.get_or_insert_with(|| {
             self.codes = font.glyphs.keys().copied().collect();
-            self.sample = if SAMPLE
-                .chars()
-                .all(|ch| font.glyphs.contains_key(&(ch as u32)))
-            {
-                SAMPLE.to_string()
-            } else {
-                self.codes
-                    .iter()
-                    .filter_map(|&id| char::from_u32(id))
-                    .filter(|ch| !ch.is_control())
-                    .take(16)
-                    .collect()
-            };
+            if self.sample.is_empty() {
+                self.sample = if SAMPLE
+                    .chars()
+                    .all(|ch| font.glyphs.contains_key(&(ch as u32)))
+                {
+                    SAMPLE.to_string()
+                } else {
+                    self.codes
+                        .iter()
+                        .filter_map(|&id| char::from_u32(id))
+                        .filter(|ch| !ch.is_control())
+                        .take(16)
+                        .collect()
+                };
+            }
             let pixels = font
                 .mask
                 .iter()
@@ -188,5 +231,72 @@ pub(super) fn strip(ui: &Ui, rect: Rect, font: &BitmapFont, c: WorkbenchColors) 
             }
         }
         x += g.width as f32 * scale + 5.;
+    }
+}
+
+pub(super) fn metrics(
+    ui: &mut Ui,
+    widths: &[(usize, f32)],
+    height: f32,
+    c: WorkbenchColors,
+    selected: usize,
+) -> Option<usize> {
+    if widths.is_empty() {
+        ui.weak("No advance table");
+        return None;
+    }
+    let center = widths
+        .binary_search_by_key(&selected, |v| v.0)
+        .unwrap_or_else(|i| i.min(widths.len() - 1));
+    let start = center
+        .saturating_sub(48)
+        .min(widths.len().saturating_sub(96));
+    let slice = &widths[start..widths.len().min(start + 96)];
+    ui.weak(format!(
+        "Glyph advances · {}–{} of {} · click a bar to inspect",
+        start + 1,
+        start + slice.len(),
+        widths.len()
+    ));
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), (height - 24.).max(1.)),
+        egui::Sense::click(),
+    );
+    let hover = response.hover_pos().and_then(|p| {
+        slice.get(((p.x - rect.left()) / rect.width() * slice.len() as f32) as usize)
+    });
+    bars(ui, rect, slice, c, Some(hover.map_or(selected, |v| v.0)));
+    let (i, w) = *hover?;
+    response
+        .on_hover_text(format!("{w} font units"))
+        .clicked()
+        .then_some(i)
+}
+
+pub(super) fn bars(
+    ui: &Ui,
+    rect: Rect,
+    widths: &[(usize, f32)],
+    c: WorkbenchColors,
+    selected: Option<usize>,
+) {
+    if widths.is_empty() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 3., c.recessed);
+    let max = widths.iter().map(|v| v.1.abs()).fold(1., f32::max);
+    let stride = widths.len().div_ceil((rect.width() / 3.).max(1.) as usize);
+    let step = rect.width() / widths.len().div_ceil(stride) as f32;
+    for (i, group) in widths.chunks(stride).enumerate() {
+        let width = group.iter().map(|v| v.1.abs()).fold(0., f32::max);
+        let mark = selected.is_some_and(|row| group.iter().any(|v| v.0 == row));
+        let x = rect.left() + i as f32 * step;
+        let h = rect.height() * width / max;
+        p.rect_filled(
+            Rect::from_min_size(pos2(x, rect.bottom() - h), vec2((step - 1.).max(1.), h)),
+            1.,
+            if mark { c.text_primary } else { c.accent },
+        );
     }
 }
