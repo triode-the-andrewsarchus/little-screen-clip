@@ -1336,7 +1336,8 @@ fn checked_file_kind(
     length: u64,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Kind, String> {
-    let format = little_clip_core::file_format::recognize_engineering(path, cancelled);
+    let format = little_clip_core::file_format::recognize_engineering(path, cancelled)
+        .or_else(|| little_clip_core::eda::is_import_path(path, cancelled).then_some(Format::Eda));
     // A cancelled probe also returns None. Do not open a fallback decoder in that case.
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Viewer opening cancelled".into());
@@ -1348,7 +1349,9 @@ fn checked_file_kind(
         && !little_clip_core::raw_image::phase_one_capture(path, cancelled)
     {
         Kind::External
-    } else if little_clip_core::model3d::recognize_colmap(path) {
+    } else if little_clip_core::model3d::recognize_colmap(path)
+        || little_clip_core::model3d::recognize_nx(path)
+    {
         Kind::Model
     } else {
         format.map_or_else(|| kind(path), Kind::Document)
@@ -1684,7 +1687,7 @@ fn identify_special_file(
         return super::geography::Viewer::from_trajectory(trajectory)
             .map(|viewer| Some(Loaded::Geography(Box::new(viewer))));
     }
-    if super::eda::identified(path) {
+    if super::eda::identified(path, cancelled) {
         return super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda)

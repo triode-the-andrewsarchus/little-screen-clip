@@ -48,10 +48,12 @@ pub(super) static LARGE_SPICE_JOBS: LazyLock<BackgroundJobs> =
 pub(super) const SPICE_LAYOUT_SECONDS: u64 = 10;
 
 /// Resolve ambiguous brush, RAW image and text suffixes on the reader worker.
-pub(super) fn identified(path: &Path) -> bool {
-    is_gerber_gbr_file(path)
+pub(super) fn identified(path: &Path, cancel: &AtomicBool) -> bool {
+    EdaFormat::extension_hint(path).is_some()
+        || is_gerber_gbr_file(path)
         || is_spice_raw_file(path)
         || little_clip_core::eda::ltspice::is_schematic_path(path)
+        || little_clip_core::eda::is_import_path(path, cancel)
 }
 
 pub(super) fn is_gerber_gbr_file(path: &Path) -> bool {
@@ -64,7 +66,8 @@ pub(super) fn is_spice_raw_file(path: &Path) -> bool {
 
 pub(super) fn icon_for_format(format: EdaFormat) -> Icon {
     match format {
-        EdaFormat::Gerber
+        EdaFormat::Drawing(..)
+        | EdaFormat::Gerber
         | EdaFormat::Excellon
         | EdaFormat::KicadPcb
         | EdaFormat::KicadFootprint
@@ -291,6 +294,7 @@ struct ViewerState {
     hidden_pens: BTreeSet<u16>,
     show_rapid_moves: bool,
     show_vector_overlay: bool,
+    hidden_layers: BTreeSet<Arc<str>>,
     pcb_layers: BTreeSet<PcbLayerBucket>,
     pcb_footprint_rows: Option<(String, Vec<usize>)>,
     filter_query: String,
@@ -708,6 +712,7 @@ fn render_left_panel(
             render_pick_place_details(ui, pos_doc, state, WorkbenchColors::from_palette(palette));
         }
         Document::Hpgl(hpgl) => render_hpgl_details(ui, hpgl, state, palette),
+        Document::Drawing(sheet) => drawing_details(ui, sheet, state),
         Document::KicadPcb(pcb) => kicad::render_pcb_details(ui, pcb, state),
         Document::KicadSchematic(sch) => kicad::render_schematic_details(ui, sch, state),
         Document::KicadFootprint(fp) => kicad::render_footprint_details(ui, fp),
@@ -740,6 +745,58 @@ fn render_left_panel(
     }
 }
 
+fn drawing_details(
+    ui: &mut egui::Ui,
+    sheet: &little_clip_core::eda::drawing::Drawing,
+    state: &mut ViewerState,
+) {
+    ui.strong(&sheet.title);
+    ui.label(sheet.summary_line());
+    for note in &sheet.notes {
+        ui.weak(note);
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.strong("Layers");
+        if ui.small_button("Show all").clicked() {
+            state.hidden_layers.clear();
+        }
+    });
+    for (layer, count) in &sheet.layers {
+        let mut on = !state.hidden_layers.contains(layer);
+        ui.horizontal(|ui| {
+            let [r, g, b, _] = little_clip_core::eda::drawing::color(layer);
+            ui.colored_label(Color32::from_rgb(r, g, b), "■");
+            if ui.checkbox(&mut on, format!("{layer} · {count}")).changed() {
+                if on {
+                    state.hidden_layers.remove(layer);
+                } else {
+                    state.hidden_layers.insert(layer.clone());
+                }
+            }
+        });
+    }
+    if !sheet.details.is_empty() {
+        ui.separator();
+        ui.strong("Details");
+        ui.text_edit_singleline(&mut state.filter_query);
+        let query = state.filter_query.trim().to_lowercase();
+        for (key, value) in sheet
+            .details
+            .iter()
+            .filter(|(k, v)| {
+                query.is_empty()
+                    || k.to_lowercase().contains(&query)
+                    || v.to_lowercase().contains(&query)
+            })
+            .take(256)
+        {
+            ui.label(egui::RichText::new(key).strong());
+            ui.add(egui::Label::new(value).wrap().selectable(true));
+        }
+    }
+}
+
 fn paint_canvas_document(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -755,7 +812,8 @@ fn paint_canvas_document(
             paint_pick_place_canvas(ui, rect, response, pos_doc, state, colors)
         }
         Document::Hpgl(hpgl) => paint_hpgl_canvas(ui, rect, response, hpgl, state, colors),
-        Document::KicadSchematic(_)
+        Document::Drawing(_)
+        | Document::KicadSchematic(_)
         | Document::LtspiceSchematic(_)
         | Document::KicadPcb(_)
         | Document::KicadFootprint(_) => {
@@ -772,7 +830,9 @@ fn paint_canvas_document(
     };
 
     let zoom_pct = (state.zoom * 100.0).round() as i32;
-    let units = if matches!(doc, Document::LtspiceSchematic(_)) {
+    let units = if let Document::Drawing(sheet) = doc {
+        sheet.units
+    } else if matches!(doc, Document::LtspiceSchematic(_)) {
         "sheet units"
     } else {
         "mm"
@@ -930,7 +990,13 @@ fn update_detail(ui: &egui::Ui, rect: Rect, doc: &Arc<Document>, state: &mut Vie
     let layers = matches!(doc.as_ref(), Document::KicadPcb(_)).then(|| state.pcb_layers.clone());
     let wanted = regions
         .into_iter()
-        .map(|region| RasterRequest::Detail(region, layers.clone()))
+        .map(|region| {
+            if matches!(doc.as_ref(), Document::Drawing(_)) {
+                RasterRequest::Drawing(Some(region), state.hidden_layers.clone())
+            } else {
+                RasterRequest::Detail(region, layers.clone())
+            }
+        })
         .collect();
     let document = Arc::clone(doc);
     state.detail.update(
@@ -952,6 +1018,7 @@ fn spice_tabs(ui: &mut egui::Ui, state: &mut ViewerState, primary: &str) {
 
 #[derive(Clone, PartialEq)]
 enum RasterRequest {
+    Drawing(Option<RasterRegion>, BTreeSet<Arc<str>>),
     Fixed([u32; 2]),
     Pcb(BTreeSet<PcbLayerBucket>),
     Symbol(usize, i64),
@@ -961,6 +1028,7 @@ enum RasterRequest {
 impl RasterRequest {
     fn for_document(doc: &Document, state: &ViewerState) -> Option<Self> {
         Some(match doc {
+            Document::Drawing(_) => Self::Drawing(None, state.hidden_layers.clone()),
             Document::KicadPcb(_) => Self::Pcb(state.pcb_layers.clone()),
             Document::KicadSymbolLib(_) => Self::Symbol(state.selected_symbol, state.selected_unit),
             Document::Gerber(_) => Self::Fixed(retained::ARTWORK_SIZE),
@@ -975,6 +1043,7 @@ impl RasterRequest {
 
     fn compatible(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Drawing(_, layers), Self::Drawing(_, other_layers)) => layers == other_layers,
             (Self::Detail(_, layers), Self::Detail(_, other_layers)) => layers == other_layers,
             _ => self == other,
         }
@@ -982,6 +1051,9 @@ impl RasterRequest {
 
     fn render(self, doc: &Document, cancelled: &AtomicBool) -> Result<egui::ColorImage, String> {
         let image = match (self, doc) {
+            (Self::Drawing(region, hidden), Document::Drawing(sheet)) => {
+                sheet.render(region, [1400, 1000], &hidden, cancelled)
+            }
             (Self::Fixed(size), doc) => doc.render_thumbnail(size, cancelled),
             (Self::Pcb(layers), Document::KicadPcb(pcb)) => {
                 pcb.render_layers([1400, 1000], &layers, cancelled)
@@ -1157,7 +1229,11 @@ fn paint_raster(
     let mapping = view.mapping(bounds, y_down)?;
     let detail_painter = painter.with_clip_rect(view.drawn.intersect(painter.clip_rect()));
     for (request, texture) in state.detail.visible() {
-        if let (RasterRequest::Detail(region, _), Ok(texture)) = (request, texture) {
+        if let (
+            RasterRequest::Detail(region, _) | RasterRequest::Drawing(Some(region), _),
+            Ok(texture),
+        ) = (request, texture)
+        {
             detail_painter.image(
                 texture.id(),
                 mapping.region_rect(*region),
@@ -1208,6 +1284,7 @@ fn fit_preview(rect: Rect, size: Vec2, zoom: f32, pan: Vec2) -> (Rect, f32) {
 
 fn detail_geometry(doc: &Document) -> Option<([f64; 4], bool)> {
     match doc {
+        Document::Drawing(sheet) => Some((sheet.bounds, true)),
         Document::Gerber(artwork) => Some((artwork.bounds_mm, false)),
         Document::LtspiceSchematic(sch) => Some((sch.bounds, true)),
         Document::KicadPcb(pcb) => Some((pcb.bounds_mm, true)),
@@ -1699,6 +1776,7 @@ fn render_source_rows(ui: &mut egui::Ui, source: &str, state: &mut ViewerState) 
 
 fn source_text_for(doc: &Document) -> &str {
     match doc {
+        Document::Drawing(sheet) => &sheet.source_excerpt,
         Document::Gerber(g) => &g.source_excerpt,
         Document::PickAndPlace(p) => &p.source_excerpt,
         Document::Hpgl(h) => &h.source_excerpt,

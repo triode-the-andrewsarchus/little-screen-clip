@@ -54,8 +54,11 @@ pub(super) fn accepts(path: &Path) -> bool {
         file_format::is_splat_file,
         file_format::is_midi,
         |p| {
-            p.extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("exs") || s.eq_ignore_ascii_case("xml"))
+            p.extension().is_some_and(|s| {
+                s.eq_ignore_ascii_case("prt")
+                    || s.eq_ignore_ascii_case("exs")
+                    || s.eq_ignore_ascii_case("xml")
+            })
         },
         little_clip_core::minecraft::is_map_file,
         little_clip_core::geography::trajectory::Trajectory::is_candidate,
@@ -71,7 +74,8 @@ pub(super) fn accepts(path: &Path) -> bool {
         little_clip_core::notebook::is_candidate_path,
         text_format::known_text,
     ];
-    files::reference::probe::candidate(path)
+    little_clip_core::eda::import_candidate(path)
+        || files::reference::probe::candidate(path)
         || Format::for_path(path).is_some()
         || files::optical_view::media(path).is_some()
         || little_clip_core::diagram::Format::from_path(path).is_some()
@@ -322,6 +326,9 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     {
         return records::load(path, format, edge, token);
     }
+    if files::eda::identified(path, token) {
+        return electronics(path, edge, token);
+    }
     if files::container_preview::inventory::archive(path) {
         return Some(Output::Card(Card::Label(
             files::container_preview::inventory::excerpt(path, token)?,
@@ -352,7 +359,10 @@ fn first_page(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 }
 
 fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
-    if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
+    if file_format::is_splat_file(path)
+        || model3d::is_3d_model_file(path)
+        || model3d::recognize_nx(path)
+    {
         return Some(Output::Pixels(
             files::scene_strip::thumbnail(path, edge, token).ok()?,
         ));
@@ -370,9 +380,6 @@ fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     }
     if file_format::is_midi(path) {
         return midi(path, edge, token);
-    }
-    if Format::for_path(path) == Some(Format::Eda) || files::eda::identified(path) {
-        return electronics(path, edge, token);
     }
     if photo(path) {
         return photograph(path, edge, token);

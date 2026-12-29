@@ -288,6 +288,20 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false));
     let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    for (name, source) in [
+        ("Wiring.sch", "v 20241001 2\nN 10 10 100 100 4\n"),
+        (
+            "Easy.json",
+            r#"{"head":{"docType":"1"},"shape":["W~10 15 35 20~green~1"]}"#,
+        ),
+        (
+            "Logic.sch",
+            "<Qucs Schematic 0.0.19>\n<Wires>\n<1 2 3 4>\n</Wires>",
+        ),
+    ] {
+        put(name, source.as_bytes());
+        assert!(matches!(load(name).unwrap(), View::Eda(..)), "{name}");
+    }
     put("score.ly", br#"{ c'4 r2. }"#);
     assert!(matches!(load("score.ly").unwrap(), View::Score(_)));
     put(

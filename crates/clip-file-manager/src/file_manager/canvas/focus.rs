@@ -470,9 +470,11 @@ fn drawing(file: &File) -> Result<View, String> {
 
 fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result<View, String> {
     let format = Format::for_path(name);
-    let model = little_clip_core::presentation::model3d::is_3d_model_file(name);
+    let model = little_clip_core::presentation::model3d::is_3d_model_file(name)
+        || little_clip_core::model3d::nx_input(name, file);
     let splat = file_format::is_splat_file(name);
-    let local = documents::candidate(name, format);
+    let local = documents::candidate(name, format)
+        || little_clip_core::eda::identify_file(name, file, token);
     if !local && !model && !splat {
         return diagram(file, name, token);
     }

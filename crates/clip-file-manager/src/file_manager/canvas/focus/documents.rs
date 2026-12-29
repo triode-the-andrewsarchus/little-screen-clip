@@ -61,7 +61,7 @@ pub(super) fn open_named(
     token: &AtomicBool,
 ) -> Result<View, String> {
     let format = Format::for_path(path);
-    if format == Some(Format::Eda) || files::eda::identified(path) {
+    if files::eda::identified(path, token) {
         let mut eda = files::eda::Viewer::load_scoped(path, CompanionScope::SourceOnly, token)?;
         eda.enable_simulation(false);
         return Ok(View::Eda(Box::new(eda), dir));

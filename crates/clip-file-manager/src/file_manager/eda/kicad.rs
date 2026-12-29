@@ -14,7 +14,10 @@ pub(super) fn render_pcb_details(ui: &mut Ui, pcb: &KicadPcbDocument, state: &mu
         pcb.bounds_mm[2] - pcb.bounds_mm[0],
         pcb.bounds_mm[3] - pcb.bounds_mm[1],
     ]);
-    ui.strong("KiCad PCB Layout");
+    ui.strong(pcb.imported_from.unwrap_or("KiCad PCB Layout"));
+    if pcb.imported_from.is_some() {
+        ui.weak("Imported through KiCad · source shows the converted board. Some layers or features may be missing.");
+    }
     if pcb.geometry_limited {
         ui.weak("Partial drawing · board geometry exceeded the preview limit.");
     }

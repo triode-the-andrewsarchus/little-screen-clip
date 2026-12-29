@@ -1231,11 +1231,7 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
         data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
-    } else if super::super::document_format::Format::for_path(path)
-        == Some(super::super::document_format::Format::Eda)
-        || super::super::eda::is_spice_raw_file(path)
-        || little_clip_core::eda::ltspice::is_schematic_path(path)
-    {
+    } else if super::super::eda::identified(path, &AtomicBool::new(false)) {
         let loaded = super::super::eda::load_scoped(path, scope, &AtomicBool::new(false));
         data.icon = loaded.icon;
         data.detail = loaded.detail;

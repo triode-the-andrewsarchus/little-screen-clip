@@ -17,6 +17,7 @@ use std::{
 pub enum FormatHint {
     Document(file_format::Format),
     PhaseOneCapture,
+    NxPart,
     IqCapture { pair_revision: Option<u64> },
     Colmap { group_revision: u64 },
 }
@@ -77,7 +78,9 @@ impl Entry {
             .then(|| match self.recognized_format {
                 Some(FormatHint::Document(format)) => Some(format),
                 Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
-                Some(FormatHint::Colmap { .. } | FormatHint::PhaseOneCapture) => None,
+                Some(
+                    FormatHint::Colmap { .. } | FormatHint::NxPart | FormatHint::PhaseOneCapture,
+                ) => None,
                 None => file_format::Format::for_path(&self.path),
             })
             .flatten()
@@ -182,7 +185,10 @@ impl Entry {
         self.regular_file
             && (file_format::is_splat_file(&self.path)
                 || crate::presentation::model3d::is_3d_model_file(&self.path)
-                || matches!(self.recognized_format, Some(FormatHint::Colmap { .. })))
+                || matches!(
+                    self.recognized_format,
+                    Some(FormatHint::Colmap { .. } | FormatHint::NxPart)
+                ))
     }
     pub fn is_photo(&self) -> bool {
         if self
@@ -359,6 +365,9 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     if crate::model3d::recognize_colmap(path) {
         return Some(FormatHint::Colmap { group_revision: 0 });
     }
+    if crate::model3d::recognize_nx(path) {
+        return Some(FormatHint::NxPart);
+    }
     if Format::for_path(path) == Some(Format::IqCapture) {
         return Some(FormatHint::IqCapture {
             pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
@@ -367,8 +376,11 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     if crate::raw_image::phase_one_capture(path, cancelled) {
         return Some(FormatHint::PhaseOneCapture);
     }
-    let format = file_format::recognize_engineering(path, cancelled)
-        .or_else(|| crate::eda::ltspice::is_schematic_path(path).then_some(Format::Eda))?;
+    let format = file_format::recognize_engineering(path, cancelled).or_else(|| {
+        (crate::eda::ltspice::is_schematic_path(path)
+            || crate::eda::is_import_path(path, cancelled))
+        .then_some(Format::Eda)
+    })?;
     Some(FormatHint::Document(format))
 }
 

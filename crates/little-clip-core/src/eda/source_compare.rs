@@ -155,7 +155,20 @@ pub fn compare_sources(
         let file = files[side];
         let path = file.path();
         let (drawing, observed) = read_snapshot(path, cancel, |bytes, snapshot| match format {
+            EdaFormat::KicadPcb if super::foreign::detect(path, bytes).is_some() => {
+                super::foreign::comparison(path, bytes, cancel)
+            }
             EdaFormat::KicadPcb => pcb::comparison_drawing(bytes, cancel),
+            EdaFormat::Drawing(..) => {
+                let super::Document::Drawing(sheet) = super::imports::parse(path, bytes, cancel)?
+                else {
+                    return Err("Expected a layout or schematic".into());
+                };
+                if sheet.format() != format {
+                    return Err("Incompatible drawing coordinates".into());
+                }
+                sheet.comparison(cancel)
+            }
             EdaFormat::KicadSchematic => {
                 let sheet = KicadSchematicDocument::parse(path, bytes, cancel)?;
                 let scene = sheet.scene.ok_or("Sheet has no decoded comparison scene")?;

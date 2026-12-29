@@ -1115,7 +1115,7 @@ impl FileManager {
             && self
                 .displayed_entries()
                 .iter()
-                .any(|entry| entry.path == path && entry.regular_file)
+                .any(|entry| entry.path == path && entry.regular_file && !entry.is_eda())
         {
             self.open_archive(path);
             return;
