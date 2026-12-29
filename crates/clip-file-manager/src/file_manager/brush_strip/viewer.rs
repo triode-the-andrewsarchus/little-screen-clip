@@ -142,7 +142,7 @@ fn preset_selection_renders_the_requested_tip() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tips.gih");
     let mut hose = b"Hose\n2 ncells:2 dim:1 rank0:2 sel0:incremental\n".to_vec();
-    for name in [b'A', b'B'] {
+    for name in *b"AB" {
         for value in [30u32, 2, 4, 4, 1] {
             hose.extend(value.to_be_bytes());
         }

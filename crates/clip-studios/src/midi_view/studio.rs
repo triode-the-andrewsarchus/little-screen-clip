@@ -1,5 +1,7 @@
 use super::*;
 
+type CopyAction<'a> = dyn FnMut(&mut MidiViewerState, f64) + 'a;
+
 impl MidiViewerState {
     pub fn tick(&mut self, ctx: &egui::Context) {
         let now = crate::ui_ext::feedback_time();
@@ -22,7 +24,7 @@ impl MidiViewerState {
             ui,
             palette,
             close,
-            Some(|state: &mut Self, now| {
+            Some(&mut |state: &mut Self, now| {
                 state.copy_selection(now);
             }),
         );
@@ -35,17 +37,16 @@ impl MidiViewerState {
         palette: &little_clip_core::palette::AppPalette,
         close: &mut bool,
     ) {
-        self.render_ui_with_copy_dispatch(ui, palette, close, None::<fn(&mut Self, f64)>);
+        self.render_ui_with_copy_dispatch(ui, palette, close, None);
     }
 
-    pub(super) fn render_ui_with_copy_dispatch(
+    fn handle_shortcuts(
         &mut self,
-        ui: &mut egui::Ui,
-        palette: &little_clip_core::palette::AppPalette,
+        ui: &egui::Ui,
         close: &mut bool,
-        mut copy_dispatch: Option<impl FnMut(&mut Self, f64)>,
-    ) {
-        let now = crate::ui_ext::feedback_time();
+        now: f64,
+        copy_dispatch: &mut Option<&mut CopyAction<'_>>,
+    ) -> bool {
         // 1. Hook up Escape key: clear selection first, or close if no selection
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.selected_region.is_some() {
@@ -59,7 +60,7 @@ impl MidiViewerState {
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     ui.ctx().request_repaint_after(Duration::from_millis(50));
                 } else {
-                    return;
+                    return true;
                 }
             }
         }
@@ -77,7 +78,7 @@ impl MidiViewerState {
             i.events.iter().any(|e| matches!(e, egui::Event::Copy))
                 || ((i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::C))
         });
-        if copy_requested && let Some(copy_dispatch) = &mut copy_dispatch {
+        if copy_requested && let Some(copy_dispatch) = copy_dispatch {
             copy_dispatch(self, now);
         }
 
@@ -89,6 +90,41 @@ impl MidiViewerState {
             self.zoom(1.25, self.playhead_sec);
         }
 
+        false
+    }
+
+    fn copy_button(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &little_clip_core::palette::AppPalette,
+        selected: bool,
+    ) -> bool {
+        let label = "Copy MIDI [Ctrl+C]";
+        let width = crate::ui_ext::equal_button_width(ui, &[label], true);
+        let range = if selected { "selection" } else { "full score" };
+        let hint = match self.solo_track.and_then(|i| self.data.track_names.get(i)) {
+            Some(name) => format!("Copy {range} from solo track {name} as MIDI"),
+            None => format!("Copy {range} as MIDI"),
+        };
+        let button = clip_ui::buttons::ButtonRole::Secondary
+            .button_with_icon(Some(Icon::Copy), label, palette)
+            .min_size(egui::vec2(width, crate::ui_ext::CONTROL_HEIGHT));
+        ui.add_enabled(!self.export_pending(), button)
+            .on_hover_text(hint)
+            .clicked()
+    }
+
+    pub(super) fn render_ui_with_copy_dispatch(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &little_clip_core::palette::AppPalette,
+        close: &mut bool,
+        mut copy_dispatch: Option<&mut CopyAction<'_>>,
+    ) {
+        let now = crate::ui_ext::feedback_time();
+        if self.handle_shortcuts(ui, close, now, &mut copy_dispatch) {
+            return;
+        }
         let bg = crate::hex_to_c32(&palette.colors.canvas);
         let b_low = crate::hex_to_c32(&palette.colors.surface_recessed);
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
@@ -258,29 +294,9 @@ if ui.add_enabled(!self.is_synthesizing,play_btn).clicked() {
                                 Some((s, e)) => (e - s).abs() > 0.05,
                                 None => false,
                             };
-if copy_dispatch.is_some() {
-let copy_label = "Copy MIDI [Ctrl+C]";
-let copy_min_width = crate::ui_ext::equal_button_width(ui, &[copy_label], true);
-let range = if has_sel { "selection" } else { "full score" };
-let hint = match self.solo_track.and_then(|i| self.data.track_names.get(i)) {
-Some(name) => format!("Copy {range} from solo track {name} as MIDI"),
-None => format!("Copy {range} as MIDI"),
-};
-                            let copy_btn = clip_ui::buttons::ButtonRole::Secondary
-                                .button_with_icon(Some(Icon::Copy), copy_label, palette)
-                                .min_size(egui::Vec2::new(
-                                    copy_min_width,
-                                    crate::ui_ext::CONTROL_HEIGHT,
-                                ));
-                            if ui
-.add_enabled(!self.export_pending(),copy_btn).on_hover_text(hint)
-                                .clicked()
-                            {
-                                copy_clicked = true;
-                            }
-                            }
+                            copy_clicked = copy_dispatch.is_some() && self.copy_button(ui, palette, has_sel);
 
-ui.add_space(crate::ui_ext::SPACE_XS);
+                            ui.add_space(crate::ui_ext::SPACE_XS);
                                     let x_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Close), "", palette)
                                         .min_size(egui::Vec2::splat(crate::ui_ext::CONTROL_HEIGHT));
 if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked() {

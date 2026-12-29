@@ -1628,16 +1628,11 @@ fn load_scoped(
             }
         },
         Kind::Text | Kind::Document(Format::Subtitle) => {
-            let state = super::text_editor::TextSession::load(path, config)?;
-            let graph = path
-                .extension()
-                .filter(|s| s.eq_ignore_ascii_case("json"))
-                .and_then(|_| {
-                    let mut file =
-                        little_clip_core::kernel_interface::open_content(path, true).ok()?;
-                    Graph::read_json(path, &mut file, metadata.len(), cancelled)
-                });
-            Ok(Loaded::Text(Box::new(state), graph))
+            super::text_editor::TextSession::load(path, config).map(|state| {
+                let mut bytes = std::io::Cursor::new(state.preview.content.as_bytes());
+                let graph = Graph::read_json(path, &mut bytes, metadata.len(), cancelled);
+                Loaded::Text(Box::new(state), graph)
+            })
         }
         Kind::Video => video::prepare(path).map(Loaded::Video),
         Kind::External => Ok(Loaded::External),
@@ -1666,10 +1661,7 @@ fn identify_special_file(
         return super::geography::Viewer::from_trajectory(trajectory)
             .map(|viewer| Some(Loaded::Geography(Box::new(viewer))));
     }
-    if super::eda::is_gerber_gbr_file(path)
-        || super::eda::is_spice_raw_file(path)
-        || little_clip_core::eda::ltspice::is_schematic_path(path)
-    {
+    if super::eda::identified(path) {
         return super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda)

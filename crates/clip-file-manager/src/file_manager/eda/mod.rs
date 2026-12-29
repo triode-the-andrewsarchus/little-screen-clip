@@ -47,6 +47,13 @@ pub(super) static LARGE_SPICE_JOBS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 1));
 pub(super) const SPICE_LAYOUT_SECONDS: u64 = 10;
 
+/// Resolve ambiguous brush, RAW image and text suffixes on the reader worker.
+pub(super) fn identified(path: &Path) -> bool {
+    is_gerber_gbr_file(path)
+        || is_spice_raw_file(path)
+        || little_clip_core::eda::ltspice::is_schematic_path(path)
+}
+
 pub(super) fn is_gerber_gbr_file(path: &Path) -> bool {
     little_clip_core::eda::is_gerber_gbr_path(path)
 }

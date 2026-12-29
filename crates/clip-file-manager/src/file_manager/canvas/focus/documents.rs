@@ -34,7 +34,13 @@ pub(super) fn base(
 pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
     matches!(
         format,
-        Some(Format::VcvPatch | Format::Embroidery | Format::Eda)
+        Some(
+            Format::Spreadsheet
+                | Format::Geography
+                | Format::VcvPatch
+                | Format::Embroidery
+                | Format::Eda
+        )
     ) || files::reference::is_score(path)
         || brushes::is_brush_file(path)
         || document::is_office_document(path)
@@ -51,11 +57,7 @@ pub(super) fn open_named(
     token: &AtomicBool,
 ) -> Result<View, String> {
     let format = Format::for_path(path);
-    if format == Some(Format::Eda)
-        || files::eda::is_gerber_gbr_file(path)
-        || files::eda::is_spice_raw_file(path)
-        || little_clip_core::eda::ltspice::is_schematic_path(path)
-    {
+    if format == Some(Format::Eda) || files::eda::identified(path) {
         let mut eda = files::eda::Viewer::load_scoped(path, CompanionScope::SourceOnly, token)?;
         eda.enable_simulation(false);
         return Ok(View::Eda(Box::new(eda), dir));

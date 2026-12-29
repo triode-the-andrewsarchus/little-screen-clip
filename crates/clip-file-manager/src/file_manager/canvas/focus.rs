@@ -314,30 +314,35 @@ fn open(
             fragment(&file, sub, token)?
         }
         b"svg" | b"svgz" => drawing(&file)?,
-        _ if file_format::is_midi(path) => {
-            let score = little_clip_core::presentation::midi::MidiData::parse_file(&held(&file))?;
-            View::Midi(Box::new(crate::midi_view::MidiViewerState::from_shared(
-                Arc::new(score),
-                None,
-                name.to_owned(),
-            )))
-        }
-        _ if little_clip_core::audio::is_audio_path(path) => {
-            View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
-        }
         b"clip-analysis" => View::Analysis(Box::new(files::signal_view::Viewer::restore(
             &held(&file),
             Some((&root, path.parent().unwrap_or(Path::new("")))),
             token,
         )?)),
         b"base" => documents::base(&file, path, &root, token)?,
-        _ => studio(&mut file, path, sub, token)?,
+        _ => media(&mut file, name, sub, token)?,
     };
     source.check_file(&file)?;
     if token.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
     Ok(result)
+}
+
+fn media(file: &mut File, name: &str, sub: &str, token: &AtomicBool) -> Result<View, String> {
+    let path = Path::new(name);
+    if file_format::is_midi(path) {
+        let score = little_clip_core::presentation::midi::MidiData::parse_file(held(file))?;
+        return Ok(View::Midi(Box::new(
+            crate::midi_view::MidiViewerState::from_shared(Arc::new(score), None, name.to_owned()),
+        )));
+    }
+    if little_clip_core::audio::is_audio_path(path) {
+        return Ok(View::Audio(
+            files::music::preview::load(&held(file), true, token).spectrum,
+        ));
+    }
+    studio(file, path, sub, token)
 }
 
 fn drawing(file: &File) -> Result<View, String> {
@@ -353,20 +358,12 @@ fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result
     let model = little_clip_core::presentation::model3d::is_3d_model_file(name);
     let splat = file_format::is_splat_file(name);
     let local = documents::candidate(name, format);
-    if !local
-        && !model
-        && !splat
-        && !matches!(format, Some(Format::Spreadsheet | Format::Geography))
-        && little_clip_core::diagram::Format::from_path(name).is_none()
-    {
+    if !local && !model && !splat && little_clip_core::diagram::Format::from_path(name).is_none() {
         return Ok(View::Preview);
     }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join(name.file_name().ok_or("Missing filename")?);
     cards::copy_source(file, &path, token).ok_or("Document exceeds the viewer budget")?;
-    if local {
-        return documents::open_named(&path, dir, sub, token);
-    }
     let session = match format {
         Some(Format::Geography) => {
             return Ok(View::Map(Box::new(files::geography::Viewer::load(
@@ -379,6 +376,7 @@ fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result
                 data, None,
             ))
         }
+        _ if local => return documents::open_named(&path, dir, sub, token),
         _ if splat => StudioSession::Scene(Box::new(
             crate::splat_view::SplatViewerState::from_file(path),
         )),

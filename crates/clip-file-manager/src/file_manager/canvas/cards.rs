@@ -314,11 +314,7 @@ fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     if file_format::is_midi(path) {
         return midi(path, edge, token);
     }
-    if Format::for_path(path) == Some(Format::Eda)
-        || files::eda::is_gerber_gbr_file(path)
-        || files::eda::is_spice_raw_file(path)
-        || little_clip_core::eda::ltspice::is_schematic_path(path)
-    {
+    if Format::for_path(path) == Some(Format::Eda) || files::eda::identified(path) {
         return electronics(path, edge, token);
     }
     if photo(path) {
