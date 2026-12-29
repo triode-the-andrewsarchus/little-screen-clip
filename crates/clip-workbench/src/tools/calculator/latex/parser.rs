@@ -1,6 +1,6 @@
 //! Recursive-descent parser lowering spanned LaTeX tokens into `expression::Expr`
 //! while collecting ambiguity, completeness, and unsupported-syntax diagnostics.
-use super::super::expression::{Expr, is_variable};
+use super::super::expression::{Expr, FunctionDef, is_variable};
 use super::lexer::Token;
 use super::lexer::TokenKind;
 use super::symbols::{
@@ -21,6 +21,7 @@ pub(super) struct Parser<'a, 'b> {
     pub(super) tokens: &'a [Token],
     pub(super) pos: usize,
     known_vars: &'a HashMap<String, String>,
+    known_funcs: &'a HashMap<String, FunctionDef>,
     pub diagnostics: Vec<Diagnostic>,
     depth: usize,
     in_pipe_abs: bool,
@@ -33,6 +34,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         source: &'a str,
         tokens: &'a [Token],
         known_vars: &'a HashMap<String, String>,
+        known_funcs: &'a HashMap<String, FunctionDef>,
         depth: usize,
         nodes: &'b mut usize,
     ) -> Self {
@@ -41,6 +43,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             tokens,
             pos: 0,
             known_vars,
+            known_funcs,
             diagnostics: Vec::new(),
             depth,
             in_pipe_abs: false,
@@ -67,6 +70,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.source,
             tokens,
             self.known_vars,
+            self.known_funcs,
             self.depth + 1,
             self.nodes,
         );
@@ -811,12 +815,45 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if ident.eq_ignore_ascii_case("ans") {
                     return Some(self.atom("ans"));
                 }
-                if self.known_vars.contains_key(&ident) {
-                    return self.maybe_subscripted_var(ident, span);
-                }
-                if ident.len() == 1 {
-                    let var = self.maybe_subscripted_var(ident.clone(), span.clone())?;
-                    if self.peek().is_some_and(|t| t.kind == TokenKind::LParen)
+                let starts_subscript_known_func =
+                    self.peek().is_some_and(|t| t.kind == TokenKind::Underscore)
+                        && self
+                            .known_funcs
+                            .keys()
+                            .any(|k| k.starts_with(&ident) && k.len() > ident.len());
+                if ident.len() == 1
+                    || self.known_vars.contains_key(&ident)
+                    || self.known_funcs.contains_key(&ident)
+                    || starts_subscript_known_func
+                {
+                    let var = self.maybe_subscripted_var(ident, span.clone())?;
+                    let starts_call = self.peek().is_some_and(|t| {
+                        matches!(t.kind, TokenKind::LParen)
+                            || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
+                    });
+                    if starts_call && let Some(def) = self.known_funcs.get(&var.0).cloned() {
+                        let args = self.parse_parenthesized_args()?;
+                        let call_end = self
+                            .tokens
+                            .get(self.pos.saturating_sub(1))
+                            .map_or(span.end, |t| t.span.end);
+                        if args.len() != def.params.len() {
+                            self.diag(
+                                DiagnosticKind::Incomplete,
+                                span.start..call_end,
+                                format!(
+                                    "Function '{}' expects {} argument(s), got {}",
+                                    var.0,
+                                    def.params.len(),
+                                    args.len()
+                                ),
+                                None,
+                            );
+                        }
+                        return Some(self.node(var.0, args));
+                    }
+                    if var.0.len() == 1
+                        && self.peek().is_some_and(|t| t.kind == TokenKind::LParen)
                         && matches!(var.0.as_str(), "f" | "g" | "h" | "u" | "v")
                         && !self.known_vars.contains_key(&var.0)
                         && let Some(call_end) = self.looks_like_undefined_call()
@@ -1021,7 +1058,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         };
         let combined = format!("{base}{digits}");
-        if !is_variable(&combined) && !self.known_vars.contains_key(&combined) {
+        if !is_variable(&combined)
+            && !self.known_vars.contains_key(&combined)
+            && !self.known_funcs.contains_key(&combined)
+        {
             self.diag(
                 DiagnosticKind::Unsupported,
                 base_span.start..end_span.end,

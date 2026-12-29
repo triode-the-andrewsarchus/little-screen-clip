@@ -17,16 +17,16 @@ Enhancements inspired by comparison against `tom-pytel/sympad` and Qalculate, ta
 
 Support defining and calling 1+ argument mathematical functions across both plain and LaTeX input modes.
 
-- [ ] Extend `Scope` in `crates/clip-workbench/src/tools/calculator/expression.rs` with `funcs: HashMap<String, FunctionDef>` (`FunctionDef { params: Vec<String>, body: Expr }`) alongside `vars`.
-- [ ] Parse function definitions in both plain mode (`expression.rs` / `math.pest` / `vendor/casette-compiler` boundary) and LaTeX mode (`crates/clip-workbench/src/tools/calculator/latex/mod.rs` & `parser.rs`), supporting `f(x) = x^2 + 1`, `f(x, y) = \sqrt{x^2 + y^2}`, and explicit `f(x) := ...`.
-- [ ] Enforce validation guards:
+- [x] Extend `Scope` in `crates/clip-workbench/src/tools/calculator/expression.rs` with `funcs: HashMap<String, FunctionDef>` (`FunctionDef { params: Vec<String>, body: Expr }`) alongside `vars`.
+- [x] Parse function definitions in both plain mode (`expression.rs` / `math.pest` / `vendor/casette-compiler` boundary) and LaTeX mode (`crates/clip-workbench/src/tools/calculator/latex/mod.rs` & `parser.rs`), supporting `f(x) = x^2 + 1`, `f(x, y) = \sqrt{x^2 + y^2}`, and explicit `f(x) := ...`.
+- [x] Enforce validation guards:
   - Reject redefining built-in function names (`sin`, `cos`, `diff`, `integral`, `solve`, `plot`, `sum`, `product`, etc.) and constants (`pi`, `e`, `i`, `oo`).
   - Reject duplicate parameter names (`f(x, x)`) and mismatched arity at call sites (`f(1, 2)` when `f` takes 1 arg).
   - Enforce cycle/recursion detection and bounded expansion depth/node budget so self-referential definitions (`f(x) = f(x) + 1`) fail cleanly.
-- [ ] Implement capture-avoiding substitution in `Scope::resolve_with_bound` so function parameters shadow same-named globals in `Scope.vars` and inner loop/calculus binders (`sum`, `integrate`, `diff`, `limit`, `solve`) inside function bodies.
-- [ ] Integrate function bindings into `Calculator::poll`, `Calculator::binding_row` (or `binding_func_row` so out-of-order engine completion keeps newer redefinitions), `Calculator::clear_tape`, `FollowupAction`, `#row` substitution, calculus (`diff(f(x), x)`), solving (`solve f(x) = 0 for x`), and plotting (`plot f(x)` / `onplot f(2*x)`).
-- [ ] Display function definitions cleanly on tape cards without mis-triggering `solve`.
-- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering 1-arg and multi-arg functions, parameter shadowing, nested calls `g(f(x))`, `diff`/`integral`/`plot` with `f(x)`, out-of-order poll safety, and recursive-definition rejection.
+- [x] Implement capture-avoiding substitution in `Scope::resolve_with_bound` so function parameters shadow same-named globals in `Scope.vars` and inner loop/calculus binders (`sum`, `integrate`, `diff`, `limit`, `solve`) inside function bodies.
+- [x] Integrate function bindings into `Calculator::poll`, `Calculator::binding_row` (or `binding_func_row` so out-of-order engine completion keeps newer redefinitions), `Calculator::clear_tape`, `FollowupAction`, `#row` substitution, calculus (`diff(f(x), x)`), solving (`solve f(x) = 0 for x`), and plotting (`plot f(x)` / `onplot f(2*x)`).
+- [x] Display function definitions cleanly on tape cards without mis-triggering `solve`.
+- [x] Add unit tests in `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering 1-arg and multi-arg functions, parameter shadowing, nested calls `g(f(x))`, `diff`/`integral`/`plot` with `f(x)`, out-of-order poll safety, and recursive-definition rejection.
 
 ---
 

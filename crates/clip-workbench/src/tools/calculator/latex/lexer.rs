@@ -20,6 +20,7 @@ pub(super) enum TokenKind {
     Amp,
     RowSep,
     Eq,
+    ColonEq,
     Lt,
     Gt,
     LParen,
@@ -312,6 +313,13 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                 i += 1;
                 tokens.push(Token {
                     kind: TokenKind::Eq,
+                    span: start..i,
+                });
+            }
+            ':' if i + 1 < input.len() && bytes[i + 1] == b'=' => {
+                i += 2;
+                tokens.push(Token {
+                    kind: TokenKind::ColonEq,
                     span: start..i,
                 });
             }

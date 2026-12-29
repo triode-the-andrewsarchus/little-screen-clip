@@ -12,10 +12,17 @@ struct Math;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Expr(pub String, pub Vec<Expr>);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionDef {
+    pub params: Vec<String>,
+    pub body: Expr,
+}
+
 #[derive(Default)]
 pub struct Scope {
     pub refs: TapeReferenceTable,
     pub vars: HashMap<String, String>,
+    pub funcs: HashMap<String, FunctionDef>,
 }
 
 #[derive(Clone, Copy)]
@@ -28,6 +35,7 @@ pub struct Input {
     pub target: PlotTarget,
     pub expr: Expr,
     pub binding: Option<String>,
+    pub func_binding: Option<(String, FunctionDef)>,
     pub lowered: String,
 }
 
@@ -64,6 +72,144 @@ pub fn is_variable(s: &str) -> bool {
         )
 }
 
+pub(crate) fn is_reserved_function_name(name: &str) -> bool {
+    matches!(
+        name,
+        "pi" | "e"
+            | "i"
+            | "I"
+            | "oo"
+            | "infinity"
+            | "true"
+            | "false"
+            | "ans"
+            | "sin"
+            | "cos"
+            | "tan"
+            | "csc"
+            | "sec"
+            | "cot"
+            | "sinh"
+            | "cosh"
+            | "tanh"
+            | "csch"
+            | "sech"
+            | "coth"
+            | "asin"
+            | "acos"
+            | "atan"
+            | "arcsin"
+            | "arccos"
+            | "arctan"
+            | "asinh"
+            | "acosh"
+            | "atanh"
+            | "sqrt"
+            | "cbrt"
+            | "nthroot"
+            | "exp"
+            | "ln"
+            | "log"
+            | "abs"
+            | "sign"
+            | "sgn"
+            | "floor"
+            | "ceil"
+            | "round"
+            | "factorial"
+            | "binomial"
+            | "gcd"
+            | "lcm"
+            | "min"
+            | "max"
+            | "mean"
+            | "variance"
+            | "len"
+            | "factor"
+            | "expand"
+            | "simplify"
+            | "simplify_full"
+            | "solve"
+            | "diff"
+            | "derivative"
+            | "integral"
+            | "integrate"
+            | "nintegrate"
+            | "limit"
+            | "sum"
+            | "product"
+            | "taylor"
+            | "plot"
+            | "onplot"
+            | "matrix"
+            | "vector"
+            | "det"
+            | "transpose"
+            | "inverse"
+            | "rref"
+            | "rank"
+            | "eigenvalues"
+            | "trace"
+            | "piecewise"
+            | "branch"
+            | "set"
+            | "list"
+            | "union"
+            | "intersect"
+            | "set_diff"
+            | "direct_sum"
+            | "tensor_product"
+            | "indexed_union"
+            | "indexed_intersect"
+            | "indexed_direct_sum"
+            | "indexed_tensor_product"
+            | "erf"
+            | "gamma"
+            | "mod"
+            | "N"
+            | "n"
+            | "and"
+            | "or"
+            | "not"
+            | "neg"
+            | "__casette_convert"
+    )
+}
+
+pub(crate) fn expr_calls_function(expr: &Expr, name: &str) -> bool {
+    (!expr.1.is_empty() && expr.0 == name)
+        || expr.1.iter().any(|child| expr_calls_function(child, name))
+}
+
+pub(crate) fn validate_function_def(name: &str, params: &[String], body: &Expr) -> Result<()> {
+    let valid_name = !name.is_empty()
+        && name.len() <= 16
+        && name.as_bytes()[0].is_ascii_alphabetic()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid_name {
+        return Err(format!("Invalid function name '{name}'."));
+    }
+    if is_reserved_function_name(name) {
+        return Err(format!("Cannot redefine built-in '{name}'."));
+    }
+    if params.is_empty() || params.len() > 8 {
+        return Err("Functions must take between 1 and 8 parameters.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for param in params {
+        if !is_variable(param) {
+            return Err(format!("Invalid function parameter '{param}'."));
+        }
+        if !seen.insert(param.as_str()) {
+            return Err(format!("Duplicate parameter '{param}' in '{name}'."));
+        }
+    }
+    if expr_calls_function(body, name) {
+        return Err(format!("Recursive function '{name}' is not supported."));
+    }
+    Ok(())
+}
+
 impl Scope {
     pub fn preview(&self, input: &str) -> Option<f64> {
         if input.len() > 192 || input.trim().is_empty() {
@@ -86,6 +232,30 @@ impl Scope {
             return Err("Expression is too complex.".into());
         }
         let input = degrees(&input);
+        if let Some((name, params, rhs)) = self.split_function_definition(&input) {
+            let mut body_expr = self.compile_plain_expr(rhs)?;
+            let mut remaining = 512;
+            body_expr = self.resolve_with_bound(body_expr, &params, &mut remaining, 0)?;
+            if body_expr.0 == "__casette_convert"
+                && body_expr.1.len() == 1
+                && body_expr.1[0].constant_math()
+            {
+                body_expr = body_expr.1.remove(0);
+            }
+            validate_function_def(&name, &params, &body_expr)?;
+            let def = FunctionDef {
+                params: params.clone(),
+                body: body_expr.clone(),
+            };
+            let lowered = format!("{name}({}) = {}", params.join(", "), body_expr.source());
+            return Ok(Input {
+                target: PlotTarget::New,
+                expr: body_expr,
+                binding: None,
+                func_binding: Some((name, def)),
+                lowered,
+            });
+        }
         let input = default_plot_range(input);
         if let Some(body) = input.strip_prefix("plot ")
             && !body.contains("..")
@@ -98,6 +268,7 @@ impl Scope {
                 target: PlotTarget::New,
                 expr: Expr("plot".into(), vec![expr, bounds]),
                 binding: None,
+                func_binding: None,
                 lowered: input,
             });
         }
@@ -120,6 +291,11 @@ impl Scope {
         };
         let (binding, body) = assignment(&lowered);
         let expr = parse(body)?;
+        let lowered = if binding.is_none() {
+            body.to_owned()
+        } else {
+            lowered
+        };
         let mut remaining = 512;
         let mut expr = self.resolve(expr, &mut remaining, 0)?;
         // Casette can infer an electrical unit from a bound variable like A.
@@ -130,8 +306,129 @@ impl Scope {
             target: PlotTarget::New,
             expr,
             binding,
+            func_binding: None,
             lowered,
         })
+    }
+
+    fn compile_plain_expr(&self, input: &str) -> Result<Expr> {
+        let lowered = match compile_with_refs(input, &self.refs) {
+            CompileResult::Success { generated_sage, .. } => generated_sage,
+            CompileResult::Bypass { raw_sage } => raw_sage,
+            CompileResult::Ambiguous { candidates } => {
+                return Err(format!(
+                    "Choose a variable. Try {}",
+                    candidates.join(" or ")
+                ));
+            }
+            CompileResult::Error(e) => {
+                return Err(format!(
+                    "{} {}",
+                    e.message,
+                    e.suggestion.unwrap_or_default()
+                ));
+            }
+        };
+        let (binding, body) = assignment(&lowered);
+        if binding.is_some() {
+            return Err("Function bodies cannot contain chained assignments.".into());
+        }
+        parse(body)
+    }
+
+    fn split_function_definition<'a>(
+        &self,
+        input: &'a str,
+    ) -> Option<(String, Vec<String>, &'a str)> {
+        let lower = input.trim_start().to_ascii_lowercase();
+        for cmd in [
+            "solve ",
+            "plot ",
+            "onplot ",
+            "limit ",
+            "diff ",
+            "derivative ",
+            "integral ",
+            "integrate ",
+            "factor ",
+            "expand ",
+            "simplify ",
+            "taylor ",
+            "det ",
+        ] {
+            if lower.starts_with(cmd) {
+                return None;
+            }
+        }
+        let bytes = input.as_bytes();
+        let mut depth = 0usize;
+        let mut eq_pos = None;
+        let mut explicit_colon_eq = false;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth = depth.saturating_sub(1),
+                b':' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b'=' => {
+                    eq_pos = Some((i, i + 2));
+                    explicit_colon_eq = true;
+                    break;
+                }
+                b'=' if depth == 0 => {
+                    let prev = i.checked_sub(1).map(|p| bytes[p]);
+                    let next = bytes.get(i + 1).copied();
+                    if matches!(prev, Some(b'<' | b'>' | b'!' | b'=')) || next == Some(b'=') {
+                        i += 1 + usize::from(next == Some(b'='));
+                        continue;
+                    }
+                    eq_pos = Some((i, i + 1));
+                    break;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let (lhs_end, rhs_start) = eq_pos?;
+        let lhs = input[..lhs_end].trim();
+        let rhs = input[rhs_start..].trim();
+        let open = lhs.find('(')?;
+        if !lhs.ends_with(')') {
+            return None;
+        }
+        let name = lhs[..open].trim();
+        let valid_ident = !name.is_empty()
+            && name.as_bytes()[0].is_ascii_alphabetic()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_ident {
+            return None;
+        }
+        let params_raw = lhs[open + 1..lhs.len() - 1].trim();
+        let params: Vec<String> = if params_raw.is_empty() {
+            Vec::new()
+        } else {
+            params_raw.split(',').map(|p| p.trim().to_owned()).collect()
+        };
+        if !explicit_colon_eq {
+            if is_reserved_function_name(name) {
+                return None;
+            }
+            let all_ident_like = !params.is_empty()
+                && params.iter().all(|p| {
+                    !p.is_empty()
+                        && p.as_bytes()[0].is_ascii_alphabetic()
+                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                });
+            if !all_ident_like {
+                return None;
+            }
+            if self.funcs.contains_key(name)
+                && let Ok(rhs_expr) = parse(rhs)
+                && !params.iter().any(|p| rhs_expr.has_free(p))
+            {
+                return None;
+            }
+        }
+        Some((name.to_owned(), params, rhs))
     }
 
     pub(crate) fn resolve(&self, expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
@@ -150,7 +447,7 @@ impl Scope {
         Ok(())
     }
 
-    fn resolve_with_bound(
+    pub(crate) fn resolve_with_bound(
         &self,
         expr: Expr,
         bound: &[String],
@@ -185,6 +482,29 @@ impl Scope {
             && let Some(text) = source
         {
             return Self::default().resolve(parse_internal(text)?, budget, depth + 1);
+        }
+        if !args.is_empty()
+            && !is_bound
+            && let Some(func) = self.funcs.get(&op)
+        {
+            let resolved_args = args
+                .into_iter()
+                .map(|arg| self.resolve_with_bound(arg, bound, budget, depth + 1))
+                .collect::<Result<Vec<_>>>()?;
+            if resolved_args.len() != func.params.len() {
+                return Err(format!(
+                    "Function '{op}' expects {} argument(s), got {}.",
+                    func.params.len(),
+                    resolved_args.len()
+                ));
+            }
+            let mapping: HashMap<&str, &Expr> = func
+                .params
+                .iter()
+                .map(String::as_str)
+                .zip(resolved_args.iter())
+                .collect();
+            return subst_params(&func.body, &mapping, budget, depth + 1);
         }
 
         let with_bound = |var_name: &str| {
@@ -280,6 +600,129 @@ impl Scope {
     }
 }
 
+fn fresh_binder_name(old: &str, body: &Expr, mapping: &HashMap<&str, &Expr>) -> String {
+    let base = old.trim_end_matches(|c: char| c.is_ascii_digit());
+    let base = if base.is_empty() { "v" } else { base };
+    for n in 1.. {
+        let candidate = format!("{base}{n}");
+        if is_variable(&candidate)
+            && !body.contains_atom(&candidate)
+            && !mapping.values().any(|expr| expr.contains_atom(&candidate))
+        {
+            return candidate;
+        }
+    }
+    unreachable!("unbounded integer candidates always produce a fresh variable name")
+}
+
+fn rename_bound_var(expr: &Expr, old: &str, new: &str) -> Expr {
+    if expr.1.is_empty() {
+        return if expr.0 == old {
+            Expr(new.to_owned(), vec![])
+        } else {
+            expr.clone()
+        };
+    }
+    if let Some(var) = expr.binder() {
+        let inner_name = &var.0;
+        let mut args = expr.1.clone();
+        if let Some(second) = args.get_mut(1) {
+            if expr.0 == "limit" && second.0 == "==" && second.1.len() == 2 {
+                second.1[1] = rename_bound_var(&second.1[1], old, new);
+            } else if second.0 == "list" && second.1.len() == 3 {
+                for slot in &mut second.1[1..] {
+                    *slot = rename_bound_var(slot, old, new);
+                }
+            }
+        }
+        for extra in args.iter_mut().skip(2) {
+            *extra = rename_bound_var(extra, old, new);
+        }
+        if inner_name != old && !args.is_empty() {
+            args[0] = rename_bound_var(&args[0], old, new);
+        }
+        return Expr(expr.0.clone(), args);
+    }
+    Expr(
+        expr.0.clone(),
+        expr.1
+            .iter()
+            .map(|c| rename_bound_var(c, old, new))
+            .collect(),
+    )
+}
+
+fn subst_params(
+    expr: &Expr,
+    mapping: &HashMap<&str, &Expr>,
+    budget: &mut usize,
+    depth: usize,
+) -> Result<Expr> {
+    if *budget == 0 || depth > 36 {
+        return Err("Expression or function expansion is too complex.".into());
+    }
+    *budget -= 1;
+    if expr.1.is_empty() {
+        if let Some(replacement) = mapping.get(expr.0.as_str()) {
+            return Ok((*replacement).clone());
+        }
+        return Ok(expr.clone());
+    }
+    if mapping.is_empty() {
+        return Ok(expr.clone());
+    }
+    if let Some(var) = expr.binder() {
+        let mut args = expr.1.clone();
+        if let Some(second) = args.get_mut(1) {
+            if expr.0 == "limit" && second.0 == "==" && second.1.len() == 2 {
+                second.1[1] = subst_params(&second.1[1], mapping, budget, depth + 1)?;
+            } else if second.0 == "list" && second.1.len() == 3 {
+                for slot in &mut second.1[1..] {
+                    *slot = subst_params(slot, mapping, budget, depth + 1)?;
+                }
+            }
+        }
+        for extra in args.iter_mut().skip(2) {
+            *extra = subst_params(extra, mapping, budget, depth + 1)?;
+        }
+        let inner_name = var.0.clone();
+        let inner_map: HashMap<&str, &Expr> = mapping
+            .iter()
+            .filter(|&(&k, _)| k != inner_name.as_str())
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        if !inner_map.is_empty() && !args.is_empty() {
+            let needs_alpha = inner_map.values().any(|val| val.has_free(&inner_name));
+            if needs_alpha {
+                let fresh = fresh_binder_name(&inner_name, &args[0], &inner_map);
+                let renamed = rename_bound_var(&args[0], &inner_name, &fresh);
+                match (expr.0.as_str(), args.get_mut(1)) {
+                    ("limit", Some(eq)) if eq.0 == "==" && eq.1.len() == 2 => {
+                        eq.1[0] = Expr(fresh, vec![]);
+                    }
+                    (_, Some(list)) if list.0 == "list" && list.1.len() == 3 => {
+                        list.1[0] = Expr(fresh, vec![]);
+                    }
+                    (_, Some(slot)) => {
+                        *slot = Expr(fresh, vec![]);
+                    }
+                    _ => {}
+                }
+                args[0] = subst_params(&renamed, &inner_map, budget, depth + 1)?;
+            } else {
+                args[0] = subst_params(&args[0], &inner_map, budget, depth + 1)?;
+            }
+        }
+        return Ok(Expr(expr.0.clone(), args));
+    }
+    let children = expr
+        .1
+        .iter()
+        .map(|child| subst_params(child, mapping, budget, depth + 1))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Expr(expr.0.clone(), children))
+}
+
 fn default_plot_range(input: String) -> String {
     if !input.contains("..")
         && !input.contains('=')
@@ -297,10 +740,17 @@ fn default_plot_range(input: String) -> String {
 fn assignment(source: &str) -> (Option<String>, &str) {
     if let Some((line, name)) = source.split_once('\n')
         && let Some((lhs, body)) = line.split_once('=')
-        && lhs.trim() == name
-        && name.chars().all(|c| c.is_ascii_alphanumeric())
+        && !body.starts_with('=')
+        && lhs.trim() == name.trim()
     {
-        return (Some(name.to_owned()), body);
+        let name = name.trim();
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return (Some(name.to_owned()), body);
+        }
+        // casette-compiler's simple_assignment_echo echoes any `lhs = rhs`
+        // starting with an alphabetic char (e.g. `f(x) = 0\nf(x)`). Strip
+        // the echoed second line so `line` parses cleanly as an equation.
+        return (None, line);
     }
     (None, source)
 }
@@ -865,4 +1315,74 @@ fn plain_plot_detects_non_x_var_in_exp_and_max() {
 
     let sin_x = scope.compile("plot sin(x)").unwrap();
     assert_eq!(sin_x.expr.source(), "plot(sin(x),[x,(-pi),pi])");
+}
+
+#[test]
+fn user_defined_functions_support_params_shadowing_capture_avoidance_and_calculus() {
+    let mut scope = Scope::default();
+    scope.vars.insert("a".into(), "10".into());
+    scope.vars.insert("x".into(), "99".into());
+
+    // Parameter `x` must shadow global `x = 99` while free `a = 10` is captured.
+    let def_f = scope.compile("f(x) = x^2 + a").unwrap();
+    let (fname, fdef) = def_f.func_binding.unwrap();
+    assert_eq!(fname, "f");
+    assert_eq!(fdef.params, vec!["x"]);
+    assert_eq!(fdef.body.source(), "((x^2)+10)");
+    scope.funcs.insert(fname, fdef);
+
+    // Multi-arg function & composition with f(x)
+    let def_g = scope.compile("g(x, y) = sqrt(x^2 + y^2) + f(x)").unwrap();
+    let (gname, gdef) = def_g.func_binding.unwrap();
+    scope.funcs.insert(gname, gdef);
+    let eval_g = scope.compile("g(3, 4)").unwrap();
+    assert_eq!(super::check::value(&eval_g.expr, "", 0.0), Some(24.0));
+
+    // Calculus, solving, and plotting over user-defined functions
+    assert_eq!(
+        scope.compile("diff f(x) wrt x").unwrap().expr.source(),
+        "derivative(((x^2)+10),x)"
+    );
+    assert_eq!(
+        scope
+            .compile("integral f(t), t=0..2")
+            .unwrap()
+            .expr
+            .source(),
+        "integrate(((t^2)+10),[t,0,2])"
+    );
+    assert_eq!(
+        scope
+            .compile("solve f(x) = 19 for x")
+            .unwrap()
+            .expr
+            .source(),
+        "solve((((x^2)+10)==19),x)"
+    );
+    assert_eq!(
+        scope.compile("f(t) = 0").unwrap().expr.source(),
+        "(((t^2)+10)==0)"
+    );
+    assert_eq!(
+        scope.compile("f(x) = 0").unwrap().expr.source(),
+        "(((99^2)+10)==0)"
+    );
+    assert_eq!(
+        scope.compile("plot f(x)").unwrap().expr.source(),
+        "plot(((x^2)+10),[x,(-pi),pi])"
+    );
+
+    // Capture-avoiding substitution: `fsum(y)` binds inner `k`, so calling `fsum(k)` alpha-renames `k`.
+    let def_sum = super::latex::compile(r"fsum(y) = \sum_{k=1}^3 (y + k)", &scope).unwrap();
+    let (sname, sdef) = def_sum.func_binding.unwrap();
+    scope.funcs.insert(sname, sdef);
+    let called = scope.compile("fsum(k)").unwrap();
+    assert_eq!(called.expr.variable(), "k");
+    assert!((super::check::value(&called.expr, "k", 2.0).unwrap() - 12.0).abs() < 1e-10);
+
+    // Validation guards: arity mismatch, built-in shadowing, duplicate params, direct recursion
+    assert!(scope.compile("f(1, 2)").is_err());
+    assert!(scope.compile("sin(x) := x + 1").is_err());
+    assert!(scope.compile("bad(x, x) = x + 1").is_err());
+    assert!(scope.compile("rec(x) = rec(x) + 1").is_err());
 }

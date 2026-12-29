@@ -108,7 +108,7 @@ impl Row {
         primary_state(&self.states, self.vote, self.questionable())
     }
     fn status(&self) -> String {
-        if self.graph.is_some() {
+        if self.graph.is_some() || self.input.func_binding.is_some() {
             return String::new();
         }
         if self.pending() {
@@ -236,6 +236,10 @@ impl Row {
             g.show(ui, id, plot_generation);
             return clicked;
         }
+        if let Some((name, def)) = &self.input.func_binding {
+            ui.weak(format!("Defined {name}({})", def.params.join(", ")));
+            return clicked;
+        }
         if self.questionable() || self.vote == Vote::Unknown {
             self.comparison_lines(ui);
         } else if let Some(a) =
@@ -334,15 +338,20 @@ impl Calculator {
         } else {
             (self.scope.compile(&self.prompt)?, None)
         };
-        let graph = match input.target {
-            PlotTarget::Overlay(target) => Some(self.overlay(&mut input, target)?),
-            PlotTarget::New if input.expr.0 == "plot" => Some(plot::Graph::new(&input.expr)?),
-            PlotTarget::New => {
-                let workers = self
-                    .workers
-                    .get_or_insert_with(|| ENGINES.map(Worker::start));
-                states.extend(workers.iter().map(|w| w.submit(&input.expr)));
-                None
+        let pending_func_def = input.func_binding.clone();
+        let graph = if pending_func_def.is_some() {
+            None
+        } else {
+            match input.target {
+                PlotTarget::Overlay(target) => Some(self.overlay(&mut input, target)?),
+                PlotTarget::New if input.expr.0 == "plot" => Some(plot::Graph::new(&input.expr)?),
+                PlotTarget::New => {
+                    let workers = self
+                        .workers
+                        .get_or_insert_with(|| ENGINES.map(Worker::start));
+                    states.extend(workers.iter().map(|w| w.submit(&input.expr)));
+                    None
+                }
             }
         };
         let input_preview = if input_latex.is_some() {
@@ -350,6 +359,7 @@ impl Calculator {
         } else {
             Preview::default()
         };
+        let row_idx = self.tape.len() + 1;
         self.scroll_to_latest = true;
         self.selected = self.tape.len();
         self.tape.push(Row {
@@ -362,12 +372,19 @@ impl Calculator {
             input_preview,
             preview: Default::default(),
         });
+        if let Some((name, def)) = pending_func_def {
+            self.scope.refs.insert(row_idx, def.body.source());
+            self.scope.funcs.insert(name, def);
+            self.scope_version = self.scope_version.wrapping_add(1);
+            if let Some(row) = self.tape.last() {
+                self.panel.record(row);
+            }
+        } else if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
+            self.panel.record(row);
+        }
         self.cached_analysis = None;
         self.prompt_preview = Preview::default();
         self.latex_preview_content_height = 0.0;
-        if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
-            self.panel.record(row);
-        }
         self.history = None;
         self.focus = true;
         Ok(())
@@ -398,6 +415,9 @@ impl Calculator {
     fn fill(&mut self, text: String) {
         self.prompt = text;
         self.error = None;
+        self.cached_analysis = None;
+        self.prompt_preview = Preview::default();
+        self.latex_preview_content_height = 0.0;
         self.history = None;
         self.focus = true;
     }
@@ -470,6 +490,9 @@ impl Calculator {
                 self.focus = false;
             }
             if edit.changed() {
+                self.cached_analysis = None;
+                self.prompt_preview = Preview::default();
+                self.latex_preview_content_height = 0.0;
                 self.history = None;
                 self.error = None;
             }
@@ -768,7 +791,10 @@ impl Calculator {
         if self.followup == Some(id) {
             next = followup(ui, id, row.input.expr.variable(), self.input_mode).or(next);
         }
-        if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
+        if row.graph.is_none()
+            && row.input.func_binding.is_none()
+            && (row.questionable() || shared_result(&row.states).is_none())
+        {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
                 for (engine, state) in ENGINES.into_iter().zip(&row.states) {
                     engine_details(ui, engine.name(), state);
@@ -793,6 +819,7 @@ impl Calculator {
                         "Expressions",
                         &[
                             ("(3 + 4)^2 / 7", "Powers and arithmetic"),
+                            ("f(x, y) = sqrt(x^2 + y^2)", "Define a function"),
                             ("10 km to mi", "Convert units"),
                             ("sin(30°)", "Degrees, otherwise radians"),
                             ("det [1 2; 3 4]", "Matrix determinant"),
@@ -1512,5 +1539,29 @@ mod tests {
             });
         });
         assert_eq!(calc.latex_preview_content_height, 0.0);
+    }
+
+    #[test]
+    fn user_defined_functions_register_evaluate_plot_and_clear_on_tape() {
+        let mut calc = Calculator {
+            prompt: "f(x) = x^2 + 1".into(),
+            ..Default::default()
+        };
+        calc.submit().unwrap();
+        assert_eq!(calc.tape.len(), 1);
+        assert_eq!(calc.tape[0].status(), "");
+        assert!(calc.scope.funcs.contains_key("f"));
+        assert_eq!(calc.scope.preview("f(4)"), Some(17.0));
+
+        calc.prompt = r"\sqrt{f(4) - 1}".into();
+        assert_eq!(calc.current_analysis().numeric_val, Some(4.0));
+
+        calc.prompt = "plot f(x)".into();
+        calc.submit().unwrap();
+        assert!(calc.tape[1].graph.is_some());
+
+        calc.clear_tape();
+        assert!(calc.scope.funcs.is_empty());
+        assert_eq!(calc.scope.preview("f(4)"), None);
     }
 }

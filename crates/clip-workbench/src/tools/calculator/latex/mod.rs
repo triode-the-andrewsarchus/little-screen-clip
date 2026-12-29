@@ -8,7 +8,10 @@ mod symbols;
 #[cfg(test)]
 mod tests;
 
-use super::expression::{Expr, Input, PlotTarget, Scope, is_variable};
+use super::expression::{
+    Expr, FunctionDef, Input, PlotTarget, Scope, is_reserved_function_name, is_variable,
+    validate_function_def,
+};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -91,7 +94,8 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         let (raw_tex, compiled) = match super::plot::overlay_args(body) {
             Ok((target, func_slice)) => {
                 let raw_tex = func_slice.to_owned();
-                let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
+                let expr_opt =
+                    parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
                 let bounds = expr_opt.as_ref().map(default_plot_bounds);
                 let compiled = finish_plot_analysis(
                     scope,
@@ -125,21 +129,22 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     if let Some(plot_spec) = split_plot_command(unwrapped) {
         let raw_tex = plot_spec.body.to_owned();
-        let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
+        let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
         let bounds = match plot_spec.bounds {
             Some((var_src, lo_src, hi_src)) => {
                 let mut b_diags = Vec::new();
-                let var = parse_var_fragment(var_src, &scope.vars).unwrap_or_else(|| {
-                    b_diags.push(Diagnostic {
-                        kind: DiagnosticKind::Incomplete,
-                        span: 0..raw_tex.len(),
-                        message: format!("Invalid plot variable '{var_src}'"),
-                        hint: None,
+                let var =
+                    parse_var_fragment(var_src, &scope.vars, &scope.funcs).unwrap_or_else(|| {
+                        b_diags.push(Diagnostic {
+                            kind: DiagnosticKind::Incomplete,
+                            span: 0..raw_tex.len(),
+                            message: format!("Invalid plot variable '{var_src}'"),
+                            hint: None,
+                        });
+                        "x".into()
                     });
-                    "x".into()
-                });
-                let lo = parse_tex_fragment(lo_src, &scope.vars, &mut b_diags);
-                let hi = parse_tex_fragment(hi_src, &scope.vars, &mut b_diags);
+                let lo = parse_tex_fragment(lo_src, &scope.vars, &scope.funcs, &mut b_diags);
+                let hi = parse_tex_fragment(hi_src, &scope.vars, &scope.funcs, &mut b_diags);
                 diagnostics.extend(b_diags);
                 lo.zip(hi)
                     .map(|(a, b)| Expr("list".into(), vec![Expr(var, vec![]), a, b]))
@@ -170,8 +175,8 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     if let Some((eq_slice, var_slice)) = split_solve_command(unwrapped) {
         let raw_tex = eq_slice.to_owned();
-        let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
-        let solve_var = var_slice.and_then(|v| parse_var_fragment(v, &scope.vars));
+        let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
+        let solve_var = var_slice.and_then(|v| parse_var_fragment(v, &scope.vars, &scope.funcs));
         if let Some(v) = var_slice
             && solve_var.is_none()
         {
@@ -214,8 +219,12 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         };
     }
 
+    if let Some(analysis) = try_parse_function_def(unwrapped, scope) {
+        return analysis;
+    }
+
     let raw_tex = unwrapped.to_owned();
-    let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
+    let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
     let compiled = if diagnostics.is_empty()
         && let Some(ast) = ast_opt
     {
@@ -259,6 +268,7 @@ pub fn compile(input: &str, scope: &Scope) -> Result<Input, Vec<Diagnostic>> {
 fn parse_tex_fragment(
     src: &str,
     known_vars: &HashMap<String, String>,
+    known_funcs: &HashMap<String, FunctionDef>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Expr> {
     let lex = lexer::tokenize(src);
@@ -271,15 +281,19 @@ fn parse_tex_fragment(
         });
     }
     let mut nodes = 0usize;
-    let mut p = parser::Parser::new(src, &lex.tokens, known_vars, 0, &mut nodes);
+    let mut p = parser::Parser::new(src, &lex.tokens, known_vars, known_funcs, 0, &mut nodes);
     let expr = p.parse_top_level();
     diagnostics.extend(p.diagnostics);
     expr
 }
 
-fn parse_var_fragment(src: &str, known_vars: &HashMap<String, String>) -> Option<String> {
+fn parse_var_fragment(
+    src: &str,
+    known_vars: &HashMap<String, String>,
+    known_funcs: &HashMap<String, FunctionDef>,
+) -> Option<String> {
     let mut dummy = Vec::new();
-    let e = parse_tex_fragment(src.trim(), known_vars, &mut dummy)?;
+    let e = parse_tex_fragment(src.trim(), known_vars, known_funcs, &mut dummy)?;
     if !dummy.is_empty() || !e.1.is_empty() {
         return None;
     }
@@ -291,6 +305,274 @@ fn parse_var_fragment(src: &str, known_vars: &HashMap<String, String>) -> Option
     } else {
         None
     }
+}
+
+fn consume_subscript_digits(tokens: &[lexer::Token], pos: &mut usize) -> Option<String> {
+    use lexer::TokenKind;
+    if !tokens
+        .get(*pos)
+        .is_some_and(|t| t.kind == TokenKind::Underscore)
+    {
+        return None;
+    }
+    let mut i = *pos + 1;
+    let digits = match &tokens.get(i)?.kind {
+        TokenKind::Number(n) if n.bytes().all(|b| b.is_ascii_digit()) => {
+            i += 1;
+            n.clone()
+        }
+        TokenKind::LBrace => {
+            i += 1;
+            let mut acc = String::new();
+            while let Some(tok) = tokens.get(i) {
+                if tok.kind == TokenKind::RBrace {
+                    i += 1;
+                    break;
+                }
+                match &tok.kind {
+                    TokenKind::Number(n) if n.bytes().all(|b| b.is_ascii_digit()) => {
+                        acc.push_str(n);
+                    }
+                    _ => return None,
+                }
+                i += 1;
+            }
+            if acc.is_empty() {
+                return None;
+            }
+            acc
+        }
+        _ => return None,
+    };
+    *pos = i;
+    Some(digits)
+}
+
+fn parse_latex_var_token(tokens: &[lexer::Token]) -> Option<String> {
+    use lexer::TokenKind;
+    let mut i = 0usize;
+    let base = match &tokens.get(i)?.kind {
+        TokenKind::Ident(s) => {
+            i += 1;
+            s.as_str()
+        }
+        TokenKind::Command(c) => {
+            i += 1;
+            symbols::greek_variable(c)?
+        }
+        _ => return None,
+    };
+    let name = if let Some(digits) = consume_subscript_digits(tokens, &mut i) {
+        format!("{base}{digits}")
+    } else {
+        base.to_owned()
+    };
+    (i == tokens.len()).then_some(name)
+}
+
+fn rhs_uses_any_param(tokens: &[lexer::Token], params: &[String]) -> bool {
+    use lexer::TokenKind;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        match &tokens[i].kind {
+            TokenKind::Ident(s) => {
+                let mut j = i + 1;
+                let name = if let Some(d) = consume_subscript_digits(tokens, &mut j) {
+                    format!("{s}{d}")
+                } else {
+                    s.clone()
+                };
+                if params.contains(&name) {
+                    return true;
+                }
+                i = j;
+            }
+            TokenKind::Command(c) if symbols::greek_variable(c).is_some() => {
+                let base = symbols::greek_variable(c).unwrap();
+                let mut j = i + 1;
+                let name = if let Some(d) = consume_subscript_digits(tokens, &mut j) {
+                    format!("{base}{d}")
+                } else {
+                    base.to_owned()
+                };
+                if params.contains(&name) {
+                    return true;
+                }
+                i = j;
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+fn try_parse_function_def(src: &str, scope: &Scope) -> Option<Analysis> {
+    use lexer::TokenKind;
+    let lex = lexer::tokenize(src);
+    let tokens = &lex.tokens;
+    let mut pos = 0usize;
+    let TokenKind::Ident(base_name) = &tokens.get(pos)?.kind else {
+        return None;
+    };
+    let name_start = tokens[pos].span.start;
+    pos += 1;
+    let mut name = base_name.clone();
+    if let Some(digits) = consume_subscript_digits(tokens, &mut pos) {
+        name.push_str(&digits);
+    }
+    let name_end = tokens[pos - 1].span.end;
+    if tokens.get(pos).is_none_or(|t| t.kind != TokenKind::LParen) {
+        return None;
+    }
+    pos += 1;
+    let params_start = pos;
+    let mut depth = 1usize;
+    while pos < tokens.len() && depth > 0 {
+        match tokens[pos].kind {
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => depth -= 1,
+            _ => {}
+        }
+        pos += 1;
+    }
+    if depth != 0 {
+        return None;
+    }
+    let rparen_idx = pos - 1;
+    let assign_tok = tokens.get(pos)?;
+    let explicit_colon_eq = match assign_tok.kind {
+        TokenKind::ColonEq => true,
+        TokenKind::Eq => false,
+        _ => return None,
+    };
+    let assign_span = assign_tok.span.clone();
+    let rhs_start = pos + 1;
+
+    let mut params = Vec::new();
+    let mut params_valid = rparen_idx > params_start;
+    if params_valid {
+        let mut item_start = params_start;
+        for idx in params_start..=rparen_idx {
+            if idx == rparen_idx || tokens[idx].kind == TokenKind::Comma {
+                if let Some(p) = parse_latex_var_token(&tokens[item_start..idx]) {
+                    params.push(p);
+                } else {
+                    params_valid = false;
+                    break;
+                }
+                item_start = idx + 1;
+            }
+        }
+    }
+
+    if !explicit_colon_eq {
+        if is_reserved_function_name(&name) || !params_valid {
+            return None;
+        }
+        if scope.funcs.contains_key(&name) && !rhs_uses_any_param(&tokens[rhs_start..], &params) {
+            return None;
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    if is_reserved_function_name(&name) {
+        diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Unsupported,
+            span: name_start..name_end,
+            message: format!("Cannot redefine built-in '{name}'"),
+            hint: None,
+        });
+    } else if !params_valid || params.is_empty() {
+        diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Incomplete,
+            span: name_start..tokens[rparen_idx].span.end,
+            message: "Function definition expects variable parameters".into(),
+            hint: None,
+        });
+    }
+
+    let rhs_tokens = &tokens[rhs_start..];
+    for (span, message) in &lex.errors {
+        if rhs_tokens
+            .first()
+            .is_some_and(|first| span.start >= first.span.start)
+            || rhs_tokens.is_empty()
+        {
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Incomplete,
+                span: span.clone(),
+                message: message.clone(),
+                hint: None,
+            });
+        }
+    }
+
+    let body_opt = if rhs_tokens.is_empty() {
+        diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Incomplete,
+            span: assign_span,
+            message: "Expected function body after '='".into(),
+            hint: None,
+        });
+        None
+    } else {
+        let mut nodes = 0usize;
+        let mut p = parser::Parser::new(src, rhs_tokens, &scope.vars, &scope.funcs, 0, &mut nodes);
+        let parsed = p.parse_top_level();
+        diagnostics.extend(p.diagnostics);
+        parsed
+    };
+
+    let compiled = if diagnostics.is_empty()
+        && let Some(body) = body_opt
+    {
+        match scope.resolve_with_bound(body, &params, &mut 512, 0) {
+            Ok(resolved) => match validate_function_def(&name, &params, &resolved) {
+                Ok(()) => {
+                    let def = FunctionDef {
+                        params: params.clone(),
+                        body: resolved.clone(),
+                    };
+                    let lowered = format!("{name}({}) = {}", params.join(", "), resolved.source());
+                    Some(Input {
+                        target: PlotTarget::New,
+                        expr: resolved,
+                        binding: None,
+                        func_binding: Some((name, def)),
+                        lowered,
+                    })
+                }
+                Err(err) => {
+                    diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Unsupported,
+                        span: name_start..src.len(),
+                        message: err,
+                        hint: None,
+                    });
+                    None
+                }
+            },
+            Err(err) => {
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Unsupported,
+                    span: 0..src.len(),
+                    message: err,
+                    hint: None,
+                });
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let display_tex = highlight::highlight_latex(src, &diagnostics);
+    Some(Analysis {
+        raw_tex: src.to_owned(),
+        display_tex,
+        diagnostics,
+        compiled,
+    })
 }
 
 fn extract_binding(ast: Expr) -> (Option<String>, Expr) {
@@ -363,6 +645,7 @@ fn resolve_input(
                 target,
                 expr: resolved,
                 binding,
+                func_binding: None,
                 lowered,
             })
         }

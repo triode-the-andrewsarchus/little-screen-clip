@@ -617,3 +617,40 @@ fn real_radicals_and_differentials_work_in_guide_examples() {
         compile_ok(example);
     }
 }
+
+#[test]
+fn latex_user_defined_functions_define_call_and_validate() {
+    let mut scope = Scope::default();
+    let def = compile(r"g(x, y) = \sqrt{x^2 + y^2}", &scope).unwrap();
+    let (name, func) = def.func_binding.unwrap();
+    assert_eq!(name, "g");
+    assert_eq!(func.params, vec!["x", "y"]);
+    scope.funcs.insert(name, func);
+
+    let call = compile(r"g(3, 4)", &scope).unwrap();
+    assert_eq!(check::value(&call.expr, "", 0.0), Some(5.0));
+
+    let def2 = compile(r"f(t) := g(t, 4)", &scope).unwrap();
+    let (name2, func2) = def2.func_binding.unwrap();
+    scope.funcs.insert(name2, func2);
+
+    let int_f = compile(r"\int_0^3 f(x)\,dx", &scope).unwrap();
+    assert_eq!(int_f.expr.0, "integrate");
+
+    let plot_f = compile(r"plot f(x)", &scope).unwrap();
+    assert_eq!(plot_f.expr.0, "plot");
+
+    // Validation & red diagnostics for arity mismatch, duplicates, recursion, builtins
+    for bad in [
+        r"g(1)",
+        r"bad(x, x) = x + 1",
+        r"rec(x) = rec(x) + 1",
+        r"sin(x) := x^2",
+    ] {
+        let analysis = analyze(bad, &scope);
+        assert!(
+            !analysis.diagnostics.is_empty() && analysis.compiled.is_none(),
+            "expected diagnostic failure for '{bad}'"
+        );
+    }
+}
