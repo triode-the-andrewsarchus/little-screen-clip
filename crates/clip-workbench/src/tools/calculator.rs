@@ -1,17 +1,26 @@
 //! Standard calculator. The tape owns immutable input snapshots and worker replies.
 mod check;
 pub(super) mod expression;
+mod latex;
 mod panel;
 mod plot;
 mod workers;
 use super::{AppPalette, Ui, hex_to_c32};
 use check::{Check, Vote};
-use clip_studios::diagram_preview::Preview;
+use clip_studios::diagram_preview::{LiveEquationState, Preview};
 use egui::{Key, RichText, ScrollArea};
 use expression::{Input, Scope};
 use workers::ENGINES;
 use workers::{Answer, State, Worker};
 type Result<T> = std::result::Result<T, String>;
+
+struct CachedAnalysis {
+    prompt: String,
+    mode: latex::InputMode,
+    scope_version: u64,
+    analysis: latex::Analysis,
+    numeric_val: Option<f64>,
+}
 
 #[derive(Default)]
 pub(super) struct Calculator {
@@ -19,7 +28,13 @@ pub(super) struct Calculator {
     syntax_open: bool,
     followup: Option<usize>,
     prompt: String,
+    input_mode: latex::InputMode,
+    prompt_preview: Preview,
+    cached_analysis: Option<CachedAnalysis>,
     scope: Scope,
+    scope_version: u64,
+    binding_row: std::collections::HashMap<String, usize>,
+    plot_generation: u64,
     tape: Vec<Row>,
     selected: usize,
     history: Option<usize>,
@@ -27,6 +42,7 @@ pub(super) struct Calculator {
     error: Option<String>,
     focus: bool,
     scroll_to_latest: bool,
+    toolbar_controls_width: f32,
 }
 struct Row {
     text: String,
@@ -68,11 +84,7 @@ impl Row {
             )
     }
     fn primary_result(&self) -> Option<&State> {
-        if self.questionable() || !matches!(self.vote, Vote::Agreed | Vote::Single) {
-            return None;
-        }
-        shared_result(&self.states)
-            .or_else(|| self.states.iter().find(|state| state.answer().is_some()))
+        primary_state(&self.states, self.vote, self.questionable())
     }
     fn status(&self) -> String {
         if self.graph.is_some() {
@@ -131,7 +143,14 @@ impl Row {
             }
         }
     }
-    fn card(&mut self, ui: &mut Ui, id: usize, selected: bool, format: panel::Format) -> bool {
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        id: usize,
+        selected: bool,
+        format: panel::Format,
+        plot_generation: u64,
+    ) -> bool {
         let mut clicked = false;
         ui.horizontal_wrapped(|ui| {
             clicked = ui
@@ -162,12 +181,14 @@ impl Row {
             self.preview.suspend();
         }
         if let Some(g) = &mut self.graph {
-            g.show(ui, id);
+            g.show(ui, id, plot_generation);
             return clicked;
         }
         if self.questionable() || self.vote == Vote::Unknown {
             self.comparison_lines(ui);
-        } else if let Some(a) = self.states.iter().find_map(State::answer) {
+        } else if let Some(a) =
+            primary_state(&self.states, self.vote, self.questionable()).and_then(State::answer)
+        {
             ui.horizontal_wrapped(|ui| {
                 if !a.latex.as_deref().is_some_and(|tex| {
                     tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
@@ -192,6 +213,8 @@ impl Row {
 impl Calculator {
     pub(super) fn insert_constant(&mut self, value: String) {
         self.prompt.push_str(&value);
+        self.error = None;
+        self.history = None;
         self.focus = true;
     }
     fn overlay(&self, body: &str) -> Result<(Input, plot::Graph)> {
@@ -215,7 +238,12 @@ impl Calculator {
             .graph
             .clone()
             .ok_or_else(|| format!("#{} is not a plot.", idx + 1))?;
-        let mut input = self.scope.compile(&format!("plot {function}"))?;
+        let mut input = if latex::effective_is_latex(function, self.input_mode) {
+            latex::compile(&format!("plot {function}"), &self.scope)
+                .map_err(|diags| format_diagnostics(&diags))?
+        } else {
+            self.scope.compile(&format!("plot {function}"))?
+        };
         if input.expr.0 != "plot" {
             return Err("Enter one function to add to the plot.".into());
         }
@@ -225,11 +253,17 @@ impl Calculator {
     }
     fn submit(&mut self) -> Result<()> {
         let mut states = vec![];
+        let is_latex = latex::effective_is_latex(&self.prompt, self.input_mode);
         let (input, graph) = if let Some(body) = plot::overlay_command(&self.prompt) {
             let (input, graph) = self.overlay(body)?;
             (input, Some(graph))
         } else {
-            let input = self.scope.compile(&self.prompt)?;
+            let input = if is_latex {
+                latex::compile(&self.prompt, &self.scope)
+                    .map_err(|diags| format_diagnostics(&diags))?
+            } else {
+                self.scope.compile(&self.prompt)?
+            };
             let graph = if input.expr.0 == "plot" {
                 Some(plot::Graph::new(&input.expr)?)
             } else {
@@ -251,8 +285,10 @@ impl Calculator {
             vote: Vote::Empty,
             preview: Default::default(),
         });
+        self.cached_analysis = None;
+        self.prompt_preview = Preview::default();
         if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
-            self.panel.record(row);
+            self.panel.record(None, row);
         }
         self.history = None;
         self.focus = true;
@@ -262,14 +298,18 @@ impl Calculator {
         for (idx, row) in self.tape.iter_mut().enumerate() {
             let done = row.poll();
             if done {
-                self.panel.record(row);
+                self.panel.record(Some(ui.ctx()), row);
             }
             if done && !row.questionable() && row.answers().next().is_some() {
                 let source = row.reference();
                 self.scope.refs.insert(idx + 1, source.clone());
-                if let Some(name) = &row.input.binding {
+                if let Some(name) = &row.input.binding
+                    && self.binding_row.get(name).is_none_or(|&prev| idx >= prev)
+                {
+                    self.binding_row.insert(name.clone(), idx);
                     self.scope.vars.insert(name.clone(), source);
                 }
+                self.scope_version = self.scope_version.wrapping_add(1);
             }
             if row.pending() {
                 ui.ctx()
@@ -283,17 +323,68 @@ impl Calculator {
         self.history = None;
         self.focus = true;
     }
+    fn current_analysis(&mut self) -> &CachedAnalysis {
+        let scope_version = self.scope_version;
+        let stale = self.cached_analysis.as_ref().is_none_or(|c| {
+            c.prompt != self.prompt || c.mode != self.input_mode || c.scope_version != scope_version
+        });
+        if stale {
+            let analysis = latex::analyze(&self.prompt, &self.scope);
+            let numeric_val = analysis
+                .compiled
+                .as_ref()
+                .and_then(|c| check::value(&c.expr, "", 0.));
+            self.cached_analysis = Some(CachedAnalysis {
+                prompt: self.prompt.clone(),
+                mode: self.input_mode,
+                scope_version,
+                analysis,
+                numeric_val,
+            });
+        }
+        self.cached_analysis.as_ref().unwrap()
+    }
+    fn mode_label(&self) -> &'static str {
+        match self.input_mode {
+            latex::InputMode::Auto => "Auto",
+            latex::InputMode::Latex => "LaTeX",
+            latex::InputMode::Plain => "Plain",
+        }
+    }
+    fn cycle_input_mode(&mut self) {
+        self.input_mode = match self.input_mode {
+            latex::InputMode::Auto => latex::InputMode::Latex,
+            latex::InputMode::Latex => latex::InputMode::Plain,
+            latex::InputMode::Plain => latex::InputMode::Auto,
+        };
+    }
+    fn clear_tape(&mut self) {
+        *self = Self {
+            panel: std::mem::take(&mut self.panel),
+            input_mode: self.input_mode,
+            toolbar_controls_width: self.toolbar_controls_width,
+            plot_generation: self.plot_generation.wrapping_add(1),
+            ..Default::default()
+        };
+    }
     fn toolbar(&mut self, ui: &mut Ui, palette: &AppPalette) {
         ui.horizontal(|ui| {
+            let reserved = if self.toolbar_controls_width > 0.0 {
+                self.toolbar_controls_width + ui.spacing().item_spacing.x
+            } else {
+                340.0
+            };
+            let input_width = (ui.available_width() - reserved).max(60.0);
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.prompt)
                     .font(egui::TextStyle::Monospace)
-                    .hint_text("Expression, command or #row")
-                    .desired_width((ui.available_width() - 381.).max(100.)),
+                    .hint_text("Expression, LaTeX, command or #row")
+                    .desired_width(input_width),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if self.focus
                 || (self.tape.is_empty()
+                    && !self.panel.open
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.memory(|m| m.focused().is_none()))
             {
@@ -307,28 +398,39 @@ impl Calculator {
             if edit.has_focus() && !self.tape.is_empty() {
                 self.recall(ui)
             }
-
-            let calculate = ui
-                .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
-                .clicked();
+            let mut calculate = false;
+            let mut clear_clicked = false;
+            let controls = ui.horizontal(|ui| {
+                calculate = ui
+                    .add(clip_ui::buttons::ButtonRole::Primary.button("Calculate", palette))
+                    .clicked();
+                let mode_btn = ui
+                    .add(egui::Button::new(self.mode_label()).min_size(egui::vec2(56., 0.)))
+                    .on_hover_text("Input mode: Auto detects LaTeX, or force LaTeX / Plain");
+                if mode_btn.clicked() {
+                    self.cycle_input_mode();
+                }
+                if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
+                    self.syntax_open = false;
+                }
+                if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
+                    self.panel.open = false;
+                }
+                clear_clicked = ui
+                    .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
+                    .clicked();
+            });
+            let measured = controls.response.rect.width();
+            if (measured - self.toolbar_controls_width).abs() > 1.0 {
+                self.toolbar_controls_width = measured;
+                ui.ctx().request_repaint();
+            }
             if calculate || enter {
                 self.error = self.submit().err();
                 edit.request_focus();
             }
-            if ui.toggle_value(&mut self.panel.open, "Tools").clicked() {
-                self.syntax_open = false;
-            }
-            if ui.toggle_value(&mut self.syntax_open, "Syntax").clicked() {
-                self.panel.open = false;
-            }
-            if ui
-                .add_enabled(!self.tape.is_empty(), egui::Button::new("Clear tape"))
-                .clicked()
-            {
-                *self = Self {
-                    panel: std::mem::take(&mut self.panel),
-                    ..Default::default()
-                };
+            if clear_clicked {
+                self.clear_tape();
                 edit.request_focus();
             }
         });
@@ -344,20 +446,125 @@ impl Calculator {
             return;
         };
         self.history = Some(next);
+        self.error = None;
         self.prompt = self
             .tape
             .get(next)
             .map(|r| r.text.clone())
             .unwrap_or_default();
     }
+    fn live_latex_preview(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        let format = self.panel.format;
+        let input_mode = self.input_mode;
+        let has_diags = !self.current_analysis().analysis.diagnostics.is_empty();
+        let border = if has_diags {
+            ui.visuals().error_fg_color
+        } else {
+            hex_to_c32(&palette.chrome_border)
+        };
+        egui::Panel::bottom("calculator_latex_preview")
+            .resizable(false)
+            .max_size(220.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(hex_to_c32(&palette.colors.surface_recessed))
+                    .stroke(egui::Stroke::new(1., border))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .outer_margin(egui::Margin::symmetric(0, 4)),
+            )
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("calculator_latex_preview_scroll")
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        let cached = self.current_analysis();
+                        let display_tex = cached.analysis.display_tex.clone();
+                        let diags = cached.analysis.diagnostics.clone();
+                        let compiled_source =
+                            cached.analysis.compiled.as_ref().map(|c| c.lowered.clone());
+                        let numeric_val = cached.numeric_val;
+                        let first_kind = diags.first().map(|d| d.kind);
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(if input_mode == latex::InputMode::Auto {
+                                "LaTeX (auto)"
+                            } else {
+                                "LaTeX"
+                            });
+                            if let Some(kind) = first_kind {
+                                let (label, color) = match kind {
+                                    latex::DiagnosticKind::Ambiguous => {
+                                        ("⚠ Ambiguous LaTeX", ui.visuals().error_fg_color)
+                                    }
+                                    latex::DiagnosticKind::Incomplete => {
+                                        ("Incomplete LaTeX", ui.visuals().warn_fg_color)
+                                    }
+                                    latex::DiagnosticKind::Unsupported => {
+                                        ("⚠ Unsupported LaTeX", ui.visuals().error_fg_color)
+                                    }
+                                };
+                                ui.colored_label(color, RichText::new(label).strong());
+                            } else if let Some(lowered) = &compiled_source {
+                                let preview_str = if lowered.chars().count() > 72 {
+                                    format!("{}…", lowered.chars().take(72).collect::<String>())
+                                } else {
+                                    lowered.clone()
+                                };
+                                ui.weak(format!("→ {preview_str}"));
+                                if let Some(v) = numeric_val {
+                                    ui.label(
+                                        RichText::new(format!("≈ {}", format.render(v)))
+                                            .color(ui.visuals().hyperlink_color),
+                                    );
+                                }
+                            }
+                        });
+
+                        let eq_state = ui
+                            .vertical(|ui| {
+                                ui.set_min_height(32.0);
+                                self.prompt_preview.show_live_equation(ui, &display_tex)
+                            })
+                            .inner;
+                        if matches!(
+                            eq_state,
+                            LiveEquationState::Error | LiveEquationState::Stale { error: true }
+                        ) && diags.is_empty()
+                        {
+                            ui.weak("Incomplete LaTeX…");
+                        }
+                        for diag in diags.iter().take(2) {
+                            let color = match diag.kind {
+                                latex::DiagnosticKind::Incomplete => ui.visuals().warn_fg_color,
+                                latex::DiagnosticKind::Ambiguous
+                                | latex::DiagnosticKind::Unsupported => ui.visuals().error_fg_color,
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(color, &diag.message);
+                                if let Some(hint) = &diag.hint {
+                                    ui.weak(format!("· {hint}"));
+                                }
+                            });
+                        }
+                    });
+            });
+    }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        self.panel.load();
+        self.panel.poll(ui.ctx());
         self.poll(ui);
         egui::Panel::bottom("calculator_input")
             .resizable(false)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 5)))
             .exact_size(ui.spacing().interact_size.y + 10.)
             .show(ui, |ui| self.toolbar(ui, palette));
+        let show_latex_preview = !self.prompt.trim().is_empty()
+            && latex::effective_is_latex(&self.prompt, self.input_mode);
+        if show_latex_preview {
+            self.live_latex_preview(ui, palette);
+        } else {
+            self.prompt_preview = Preview::default();
+        }
         if self.syntax_open {
             Self::syntax(ui);
             ui.separator();
@@ -372,10 +579,12 @@ impl Calculator {
             }
             ui.separator();
         }
-        if let Some(v) = self.scope.preview(&self.prompt) {
+        if !show_latex_preview && let Some(v) = self.scope.preview(&self.prompt) {
             ui.monospace(format!("≈ {}", self.panel.format.render(v)));
         }
-        if let Some(err) = &self.error {
+        let suppress_submit_error =
+            show_latex_preview && !self.current_analysis().analysis.diagnostics.is_empty();
+        if !suppress_submit_error && let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
         self.tape_ui(ui, palette);
@@ -409,8 +618,13 @@ impl Calculator {
                             .fill(hex_to_c32(fill))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                let clicked =
-                                    self.tape[i].card(ui, i + 1, selected, self.panel.format);
+                                let clicked = self.tape[i].card(
+                                    ui,
+                                    i + 1,
+                                    selected,
+                                    self.panel.format,
+                                    self.plot_generation,
+                                );
                                 if selected {
                                     self.details(ui);
                                 }
@@ -451,7 +665,7 @@ impl Calculator {
             }
         });
         if self.followup == Some(id) {
-            next = followup(ui, id, row.input.expr.variable()).or(next);
+            next = followup(ui, id, row.input.expr.variable(), self.input_mode).or(next);
         }
         if row.graph.is_none() && (row.questionable() || shared_result(&row.states).is_none()) {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
@@ -498,9 +712,39 @@ impl Calculator {
                         ],
                     );
                 });
+                super::view::syntax_guide(
+                    ui,
+                    "LaTeX input (auto-detected)",
+                    &[
+                        (r"\frac{a}{b}, \sqrt[n]{x}, \binom{n}{k}, \alpha + x_1", "Fractions, nth roots, binomials, Greek & subscripted vars"),
+                        (r"\sum_{i=1}^n i^2, \prod_{i=1}^n i, \lim_{x\to 0^+} f(x)", "Sums, products and limits"),
+                        (r"\int_0^1 x\,dx, \iint_{[0,1]\times[0,1]} xy\,dx\,dy, \oint_{|z|=1} \frac{1}{z}\,dz", "1D, box and circle-contour integrals"),
+                        (r"\begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}", "Piecewise functions"),
+                        (r"\bigcup_{i=1}^3 \{i\}, \bigoplus_{i=1}^2 A, \bigotimes_{i=1}^2 A", "Indexed unions, direct sums and tensor products"),
+                    ],
+                );
             });
     }
 }
+
+fn format_diagnostics(diags: &[latex::Diagnostic]) -> String {
+    diags
+        .iter()
+        .take(2)
+        .map(|d| match &d.hint {
+            Some(h) => format!("{} ({h})", d.message),
+            None => d.message.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+fn primary_state(states: &[State], vote: Vote, questionable: bool) -> Option<&State> {
+    if questionable || !matches!(vote, Vote::Agreed | Vote::Single) {
+        return None;
+    }
+    shared_result(states).or_else(|| states.iter().find(|state| state.answer().is_some()))
+}
+
 // Numerical agreement alone does not imply identical clipboard text.
 fn shared_result(states: &[State]) -> Option<&State> {
     let [first, second, third] = states else {
@@ -524,23 +768,75 @@ fn shared_result(states: &[State]) -> Option<&State> {
     )
 }
 
-fn followup(ui: &mut Ui, id: usize, variable: &str) -> Option<String> {
+#[derive(Clone, Copy)]
+enum FollowupAction {
+    InsertReference,
+    Factor,
+    Plot,
+    Differentiate,
+    Integrate,
+}
+
+fn format_latex_var(variable: &str) -> String {
+    const GREEK: &[&str] = &[
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu", "nu", "xi", "omicron", "rho", "sigma", "tau", "upsilon", "phi", "chi",
+        "psi", "omega", "Delta", "Theta", "Lambda", "Xi", "Sigma", "Upsilon", "Phi", "Psi",
+        "Omega",
+    ];
+    let digit_idx = variable.find(|c: char| c.is_ascii_digit());
+    let (base, sub) = match digit_idx {
+        Some(i) => (&variable[..i], Some(&variable[i..])),
+        None => (variable, None),
+    };
+    let base_tex = if GREEK.contains(&base) {
+        format!("\\{base}")
+    } else {
+        base.to_owned()
+    };
+    match sub {
+        Some(s) => format!("{base_tex}_{{{s}}}"),
+        None => base_tex,
+    }
+}
+
+fn format_followup(
+    id: usize,
+    variable: &str,
+    mode: latex::InputMode,
+    action: FollowupAction,
+) -> String {
+    if mode == latex::InputMode::Latex {
+        let var = format_latex_var(variable);
+        return match action {
+            FollowupAction::InsertReference => format!("#{id}"),
+            FollowupAction::Factor => format!("factor(#{id})"),
+            FollowupAction::Plot => format!("plot #{id}, {var}=-\\pi..\\pi"),
+            FollowupAction::Differentiate => format!("\\frac{{d}}{{d {var}}}\\left(#{id}\\right)"),
+            FollowupAction::Integrate => format!("\\int #{id}\\,d {var}"),
+        };
+    }
+    match action {
+        FollowupAction::InsertReference => format!("#{id}"),
+        FollowupAction::Factor => format!("factor #{id}"),
+        FollowupAction::Plot => format!("plot #{id}, {variable}=-pi..pi"),
+        FollowupAction::Differentiate => format!("diff #{id} wrt {variable}"),
+        FollowupAction::Integrate => format!("integral #{id} wrt {variable}"),
+    }
+}
+
+fn followup(ui: &mut Ui, id: usize, variable: &str, mode: latex::InputMode) -> Option<String> {
     let mut next = None;
     ui.horizontal_wrapped(|ui| {
-        for (label, prefix) in [
-            ("Insert reference", ""),
-            ("Factor", "factor "),
-            ("Plot", "plot "),
-            ("Differentiate", "diff "),
-            ("Integrate", "integral "),
+        for (label, action) in [
+            ("Insert reference", FollowupAction::InsertReference),
+            ("Factor", FollowupAction::Factor),
+            ("Plot", FollowupAction::Plot),
+            ("Differentiate", FollowupAction::Differentiate),
+            ("Integrate", FollowupAction::Integrate),
         ] {
             if ui.button(label).clicked() {
-                let suffix = match prefix {
-                    "plot " => format!(", {variable}=-pi..pi"),
-                    "diff " | "integral " => format!(" wrt {variable}"),
-                    _ => String::new(),
-                };
-                next = Some(format!("{prefix}#{id}{suffix}"));
+                next = Some(format_followup(id, variable, mode, action));
             }
         }
     });
@@ -785,5 +1081,181 @@ mod tests {
     fn comparison_tolerates_roundoff() {
         assert_eq!(check::agree(&number(0.3), &number(0.1 + 0.2)), Some(true));
         assert_eq!(check::agree(&number(1.), &number(1.1)), Some(false));
+    }
+
+    #[test]
+    fn ambiguous_latex_refuses_submission_and_preserves_wip_prompt() {
+        let mut calc = Calculator::default();
+        for wip in [
+            r"\sin^{-1} x",
+            r"\int x^2",
+            r"\oint_C z\,dz",
+            r"\frac{xy}{2}",
+        ] {
+            calc.prompt = wip.into();
+            let err = calc.submit().unwrap_err();
+            assert!(!err.is_empty());
+            assert_eq!(calc.prompt, wip, "WIP input must not be cleared on refusal");
+            assert!(calc.tape.is_empty(), "refused input must not push to tape");
+        }
+        calc.input_mode = latex::InputMode::Latex;
+        calc.prompt = "xy + 1".into();
+        let err = calc.submit().unwrap_err();
+        assert!(!err.is_empty());
+        assert_eq!(calc.prompt, "xy + 1");
+        assert!(calc.tape.is_empty());
+    }
+
+    #[test]
+    fn valid_latex_submits_and_clears_prompt() {
+        let mut calc = Calculator {
+            prompt: r"\begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}".into(),
+            ..Default::default()
+        };
+        calc.submit().unwrap();
+        assert!(calc.prompt.is_empty());
+        assert_eq!(calc.tape.len(), 1);
+        assert_eq!(calc.tape[0].input.expr.0, "piecewise");
+        assert_eq!(check::value(&calc.tape[0].input.expr, "x", -2.0), Some(2.0));
+        assert_eq!(check::value(&calc.tape[0].input.expr, "x", 3.0), Some(9.0));
+    }
+
+    #[test]
+    fn variable_rebinding_invalidates_cached_numeric_preview() {
+        let mut calc = Calculator {
+            prompt: r"\alpha + 1".into(),
+            ..Default::default()
+        };
+        calc.scope.vars.insert("alpha".into(), "10".into());
+        calc.scope_version = 1;
+        assert_eq!(calc.current_analysis().numeric_val, Some(11.0));
+
+        // Same map length (1), updated value + bumped version.
+        calc.scope.vars.insert("alpha".into(), "25".into());
+        calc.scope_version = 2;
+        assert_eq!(calc.current_analysis().numeric_val, Some(26.0));
+    }
+
+    #[test]
+    fn toolbar_mode_and_recall_reset_transient_state() {
+        let mut calc = Calculator {
+            prompt: r"\frac{1}{2}".into(),
+            ..Default::default()
+        };
+        assert_eq!(calc.mode_label(), "Auto");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "LaTeX");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "Plain");
+        calc.cycle_input_mode();
+        assert_eq!(calc.mode_label(), "Auto");
+
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let _ = calc.prompt_preview.show_live_equation(ui, r"\frac{1}{2}");
+            });
+        });
+        assert!(!calc.prompt_preview.is_clear());
+
+        calc.submit().unwrap();
+        assert!(calc.prompt_preview.is_clear());
+        assert!(calc.cached_analysis.is_none());
+
+        calc.error = Some("stale error".into());
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = clip_ui::test_support::run_frame(&ctx, raw, |ctx| {
+            ctx.root_ui(|ui| calc.recall(ui));
+        });
+        assert_eq!(calc.prompt, r"\frac{1}{2}");
+        assert!(calc.error.is_none());
+    }
+
+    #[test]
+    fn latex_mode_followups_compile_cleanly_including_greek_subscripts() {
+        let mut scope = Scope::default();
+        scope.refs.insert(1, "(alpha1^2+1)".into());
+        for var in ["x", "x1", "alpha", "alpha1"] {
+            for action in [
+                FollowupAction::InsertReference,
+                FollowupAction::Factor,
+                FollowupAction::Plot,
+                FollowupAction::Differentiate,
+                FollowupAction::Integrate,
+            ] {
+                let cmd = format_followup(1, var, latex::InputMode::Latex, action);
+                assert!(
+                    latex::compile(&cmd, &scope).is_ok(),
+                    "failed to compile follow-up '{cmd}' for var '{var}'"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn poll_keeps_newer_binding_when_older_row_finishes_last_and_insert_constant_clears_state() {
+        let mut calc = Calculator::default();
+        let (tx_old, rx_old) = tokio::sync::oneshot::channel();
+        let (tx_new, rx_new) = tokio::sync::oneshot::channel();
+        let make_row = |prompt: &str, rx| Row {
+            text: prompt.into(),
+            input: latex::compile(prompt, &calc.scope).unwrap(),
+            graph: None,
+            states: vec![State::Pending(rx)],
+            vote: Vote::Empty,
+            preview: Default::default(),
+        };
+        calc.tape.push(make_row("a = 1", rx_old));
+        calc.tape.push(make_row("a = 2", rx_new));
+
+        let ctx = egui::Context::default();
+        assert!(tx_new.send(Ok(number(2.0))).is_ok());
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| calc.poll(ui));
+        });
+        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+
+        assert!(tx_old.send(Ok(number(1.0))).is_ok());
+        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| calc.poll(ui));
+        });
+        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+
+        calc.error = Some("stale error".into());
+        calc.history = Some(0);
+        calc.insert_constant("3.14".into());
+        assert_eq!(calc.prompt, "3.14");
+        assert!(calc.error.is_none());
+        assert!(calc.history.is_none());
+        assert!(calc.focus);
+    }
+
+    #[test]
+    fn clear_tape_increments_plot_generation_and_resets_bindings() {
+        let mut calc = Calculator {
+            prompt: "plot sin(x)".into(),
+            input_mode: latex::InputMode::Latex,
+            ..Default::default()
+        };
+        calc.submit().unwrap();
+        calc.scope.vars.insert("a".into(), "1".into());
+        calc.binding_row.insert("a".into(), 0);
+        let before = calc.plot_generation;
+
+        calc.clear_tape();
+        assert_eq!(calc.plot_generation, before + 1);
+        assert!(calc.tape.is_empty());
+        assert!(calc.binding_row.is_empty());
+        assert!(calc.scope.vars.is_empty());
+        assert_eq!(calc.input_mode, latex::InputMode::Latex);
     }
 }

@@ -4,17 +4,44 @@ use egui_plot::{PlotPoint, PlotResponse};
 use std::collections::BTreeMap;
 
 pub fn bind(e: &Expr, var: &str, params: &mut BTreeMap<String, f64>) -> Expr {
-    if e.1.is_empty()
-        && e.0 != var
-        && !matches!(e.0.as_str(), "pi" | "e")
-        && e.0.starts_with(char::is_alphabetic)
+    bind_with(e, &[var], params)
+}
+
+fn bind_with(e: &Expr, bound: &[&str], params: &mut BTreeMap<String, f64>) -> Expr {
+    if e.1.is_empty() {
+        if !bound.contains(&e.0.as_str())
+            && !matches!(
+                e.0.as_str(),
+                "pi" | "e" | "otherwise" | "true" | "false" | "oo" | "infinity" | "i" | "I"
+            )
+            && e.0.starts_with(char::is_alphabetic)
+        {
+            let v = params.entry(e.0.clone()).or_insert(1.);
+            return Expr(v.to_string(), vec![]);
+        }
+        return e.clone();
+    }
+    if matches!(e.0.as_str(), "sum" | "product")
+        && let [body, loop_var, lo, hi] = e.1.as_slice()
+        && loop_var.1.is_empty()
     {
-        let v = params.entry(e.0.clone()).or_insert(1.);
-        return Expr(v.to_string(), vec![]);
+        let mut inner = bound.to_vec();
+        inner.push(loop_var.0.as_str());
+        return Expr(
+            e.0.clone(),
+            vec![
+                bind_with(body, &inner, params),
+                loop_var.clone(),
+                bind_with(lo, bound, params),
+                bind_with(hi, bound, params),
+            ],
+        );
     }
     Expr(
         e.0.clone(),
-        e.1.iter().map(|child| bind(child, var, params)).collect(),
+        e.1.iter()
+            .map(|child| bind_with(child, bound, params))
+            .collect(),
     )
 }
 impl Graph {
@@ -50,7 +77,7 @@ impl Graph {
                 c.area = None;
                 c.bound = bind(&c.expr, &c.variable, &mut c.params);
             }
-            self.sample(self.range);
+            self.request_sample(ui.ctx(), self.range, true);
         }
     }
     pub(super) fn measurements(
@@ -123,7 +150,12 @@ impl Graph {
 }
 fn area(c: &Curve, a: f64, b: f64) -> Option<f64> {
     let f = |x| c.value(x);
-    let coarse = super::super::check::simpson(f, a, b, 128)?;
-    let fine = super::super::check::simpson(f, a, b, 512)?;
+    let (coarse_n, fine_n) = if super::has_loop_op(&c.bound) {
+        (32, 128)
+    } else {
+        (128, 512)
+    };
+    let coarse = super::super::check::simpson(f, a, b, coarse_n)?;
+    let fine = super::super::check::simpson(f, a, b, fine_n)?;
     ((coarse - fine).abs() < 1e-6 * (1. + fine.abs())).then_some(fine)
 }

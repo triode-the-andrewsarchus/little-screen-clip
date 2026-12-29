@@ -1,9 +1,14 @@
 use super::{Result, check::value, expression::Expr};
 use egui_plot::{Line, Plot};
+use little_clip_core::{BackgroundJobs, jobs::task::Task};
 mod measure;
 mod scale;
 mod snap;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+
+pub(super) fn has_loop_op(e: &Expr) -> bool {
+    matches!(e.0.as_str(), "sum" | "product") || e.1.iter().any(has_loop_op)
+}
 
 pub(super) fn overlay_command(text: &str) -> Option<&str> {
     let text = text.trim();
@@ -92,7 +97,8 @@ impl Curve {
     }
 }
 
-#[derive(Clone)]
+type ResampleResult = ([f64; 2], Vec<Arc<Samples>>, Vec<snap::Target>);
+
 pub struct Graph {
     measure: bool,
     cursors: Vec<f64>,
@@ -101,6 +107,23 @@ pub struct Graph {
     curves: Vec<Curve>,
     intersections: Vec<snap::Target>,
     axes: scale::Axes,
+    resample_job: Option<Task<ResampleResult>>,
+    pending_range: Option<[f64; 2]>,
+}
+impl Clone for Graph {
+    fn clone(&self) -> Self {
+        Self {
+            measure: self.measure,
+            cursors: self.cursors.clone(),
+            domain: self.domain,
+            range: self.range,
+            curves: self.curves.clone(),
+            intersections: self.intersections.clone(),
+            axes: self.axes,
+            resample_job: None,
+            pending_range: None,
+        }
+    }
 }
 impl Graph {
     pub fn new(e: &Expr) -> Result<Self> {
@@ -126,6 +149,8 @@ impl Graph {
             curves: vec![],
             intersections: vec![],
             axes: Default::default(),
+            resample_job: None,
+            pending_range: None,
         };
         g.add(e)?;
         Ok(g)
@@ -147,6 +172,8 @@ impl Graph {
     }
     fn sample(&mut self, range: [f64; 2]) {
         self.range = range;
+        self.resample_job = None;
+        self.pending_range = None;
         for curve in &mut self.curves {
             curve.sample(self.axes, range);
         }
@@ -155,6 +182,32 @@ impl Graph {
             for other in &self.curves[..i] {
                 snap::intersections(other, curve, self.axes, &mut self.intersections);
             }
+        }
+    }
+    fn request_sample(&mut self, ctx: &egui::Context, range: [f64; 2], force: bool) {
+        if self.curves.iter().any(|c| has_loop_op(&c.bound)) {
+            if !force && self.pending_range == Some(range) {
+                return;
+            }
+            self.pending_range = Some(range);
+            let mut curves = self.curves.clone();
+            let axes = self.axes;
+            self.resample_job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
+                for c in &mut curves {
+                    c.sample(axes, range);
+                }
+                let mut intersections = Vec::new();
+                for (i, curve) in curves.iter().enumerate() {
+                    for other in &curves[..i] {
+                        snap::intersections(other, curve, axes, &mut intersections);
+                    }
+                }
+                let samples = curves.into_iter().map(|c| c.data).collect();
+                (range, samples, intersections)
+            }));
+            ctx.request_repaint_after(Duration::from_millis(25));
+        } else {
+            self.sample(range);
         }
     }
 }
@@ -186,8 +239,9 @@ impl Curve {
         let mut data = Samples::default();
         let f = |u| self.value(axes.x.original(u)?);
         let mut line = Vec::<[f64; 2]>::new();
-        for i in 0..=768 {
-            let x = range[0] + (range[1] - range[0]) * (i as f64 / 768.);
+        let steps = if has_loop_op(&self.bound) { 192 } else { 768 };
+        for i in 0..=steps {
+            let x = range[0] + (range[1] - range[0]) * (i as f64 / steps as f64);
             let y = f(x).filter(|&v| axes.y.project(v).is_some());
             if y.is_none()
                 || line.last().is_some_and(|p| {
@@ -220,7 +274,22 @@ impl Curve {
     }
 }
 impl Graph {
-    pub fn show(&mut self, ui: &mut egui::Ui, id: usize) {
+    pub fn show(&mut self, ui: &mut egui::Ui, id: usize, generation: u64) {
+        if let Some(job) = &self.resample_job {
+            if let Some(res) = job.poll() {
+                self.resample_job = None;
+                self.pending_range = None;
+                if let Ok((range, samples, intersections)) = res {
+                    self.range = range;
+                    for (c, s) in self.curves.iter_mut().zip(samples) {
+                        c.data = s;
+                    }
+                    self.intersections = intersections;
+                }
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(25));
+            }
+        }
         // Resolve once per curve in the current appearance. Markers, probe,
         // controls and labels must agree even when the user changes theme.
         let inks: Vec<_> = self
@@ -245,10 +314,10 @@ impl Graph {
             .inner;
         let domain = self.axes.x.domain(self.domain).unwrap_or(self.domain);
         if reset {
-            self.sample(domain);
+            self.request_sample(ui.ctx(), domain, true);
         }
 
-        let plot = Plot::new(("calculator_plot", id))
+        let plot = Plot::new(("calculator_plot", generation, id))
             .grid_spacing(22.0..=330.0)
             .grid_color(ui.visuals().text_color().gamma_multiply(0.52))
             .height((ui.clip_rect().height() * 0.61).clamp(215., 525.))
@@ -258,12 +327,13 @@ impl Graph {
             .show_y(false)
             .show_crosshair(false);
         let plot = if reset { plot.reset() } else { plot };
+        let mut next_range = None;
         let plot = self.axes.format(plot).show(ui, |p| {
             scale::wheel(p);
             let b = p.plot_bounds();
             let range = [b.min()[0], b.max()[0]];
             if range != self.range {
-                self.sample(range)
+                next_range = Some(range);
             }
             for (curve, &ink) in self.curves.iter().zip(&inks) {
                 for segment in &curve.data.segments {
@@ -271,6 +341,9 @@ impl Graph {
                 }
             }
         });
+        if let Some(range) = next_range {
+            self.request_sample(ui.ctx(), range, false);
+        }
         if self
             .curves
             .iter()
@@ -388,5 +461,41 @@ mod tests {
         let g = Graph::new(&scope.compile("plot sin(x) x=-2..7").unwrap().expr).unwrap();
         assert_eq!(g.domain, [-2., 7.]);
         assert!(scope.compile("plot sin(x), x=1").is_err());
+    }
+
+    #[test]
+    fn piecewise_and_sum_plots_preserve_reserved_atoms_and_loop_vars() {
+        let scope = Scope::default();
+
+        let pw = crate::tools::calculator::latex::compile(
+            r"plot \begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}",
+            &scope,
+        )
+        .unwrap();
+        let g_pw = Graph::new(&pw.expr).unwrap();
+        assert!(g_pw.curves[0].params.is_empty());
+        assert_eq!(g_pw.curves[0].value(-2.0), Some(2.0));
+        assert_eq!(g_pw.curves[0].value(3.0), Some(9.0));
+
+        let sum_e =
+            crate::tools::calculator::latex::compile(r"plot \sum_{k=1}^4 \frac{x^k}{k}", &scope)
+                .unwrap();
+        let g_sum = Graph::new(&sum_e.expr).unwrap();
+        assert!(g_sum.curves[0].params.is_empty());
+        let expected = 1.0 + 0.5 + 1.0 / 3.0 + 0.25;
+        assert!((g_sum.curves[0].value(1.0).unwrap() - expected).abs() < 1e-12);
+
+        let mixed =
+            crate::tools::calculator::latex::compile(r"plot a \cdot \sum_{k=1}^3 k x", &scope)
+                .unwrap();
+        let g_mixed = Graph::new(&mixed.expr).unwrap();
+        let keys: Vec<&str> = g_mixed.curves[0]
+            .params
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["a"]);
+        assert!(has_loop_op(&g_sum.curves[0].bound));
+        assert!(!has_loop_op(&g_pw.curves[0].bound));
     }
 }

@@ -81,7 +81,9 @@ impl Axes {
             }
         })
         .response
-        .on_hover_text("Graph settings · Drag to pan · Scroll to zoom · Double-click to reset");
+        .on_hover_text(
+            "Graph settings · Drag to pan · Ctrl+Scroll to zoom · Double-click to reset",
+        );
         if *self != Self::default() {
             ui.strong(format!("X {}  ·  Y {}", self.x.name(), self.y.name()));
         }
@@ -98,8 +100,13 @@ impl Axes {
     }
 }
 
+pub(super) fn should_wheel_zoom(hovered: bool, modifiers: egui::Modifiers) -> bool {
+    hovered && (modifiers.ctrl || modifiers.command)
+}
+
 pub(super) fn wheel(p: &mut PlotUi<'_>) {
-    if !p.response().hovered() {
+    let modifiers = p.ctx().input(|i| i.modifiers);
+    if !should_wheel_zoom(p.response().hovered(), modifiers) {
         return;
     }
     let delta = p
@@ -126,5 +133,9 @@ mod tests {
         assert_eq!(Scale::Log.domain([-1., 1000.]), Some([0., 3.]));
         assert_eq!(Scale::Log.domain([-5., 0.]), None);
         assert_eq!(Scale::Exp.project(500.), None);
+        assert!(!should_wheel_zoom(true, egui::Modifiers::NONE));
+        assert!(!should_wheel_zoom(false, egui::Modifiers::CTRL));
+        assert!(should_wheel_zoom(true, egui::Modifiers::CTRL));
+        assert!(should_wheel_zoom(true, egui::Modifiers::COMMAND));
     }
 }

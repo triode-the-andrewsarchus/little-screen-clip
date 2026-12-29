@@ -9,6 +9,10 @@ import sage.all as sa
 OPS = {
     "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
     "^": operator.pow, "neg": operator.neg, "==": operator.eq,
+    "!=": operator.ne, "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+    "and": lambda a, b: bool(a) and bool(b),
+    "or": lambda a, b: bool(a) or bool(b),
+    "not": lambda a: not bool(a),
     "list": lambda *xs: list(xs), "ln": sa.log, "abs": abs, "diff": sa.diff,
     "sign": sa.sgn, "simplify": lambda x: sa.SR(x).simplify_full(),
     "asin": sa.arcsin, "acos": sa.arccos, "atan": sa.arctan,
@@ -19,9 +23,32 @@ for name in ("sin cos tan sinh cosh tanh arcsin arccos arctan sqrt exp log floor
              "erf gamma mod").split():
     if hasattr(sa, name):
         OPS[name] = getattr(sa, name)
-OPS.update({"min": min, "max": max, "len": len})
-METHODS = {"det", "transpose", "inverse", "rref", "rank", "eigenvalues", "trace", "simplify_full"}
-CONSTANTS = {"pi": sa.pi, "e": sa.e, "oo": sa.oo, "infinity": sa.oo, "i": sa.I, "I": sa.I}
+def _safe_extremum(sym_name, py_fn, xs):
+    args = xs[0] if len(xs) == 1 and isinstance(xs[0], (list, tuple)) else xs
+    if any(hasattr(a, "variables") and a.variables() for a in args) and hasattr(sa, sym_name):
+        return getattr(sa, sym_name)(*args)
+    return py_fn(args)
+
+
+def safe_min(*xs):
+    return _safe_extremum("min_symbolic", min, xs)
+
+
+def safe_max(*xs):
+    return _safe_extremum("max_symbolic", max, xs)
+
+
+OPS.update({"min": safe_min, "max": safe_max, "len": len})
+MATRIX_METHODS = {"det", "transpose", "inverse", "rref", "rank", "eigenvalues", "trace"}
+METHODS = MATRIX_METHODS | {"simplify_full"}
+CONSTANTS = {
+    "pi": sa.pi, "e": sa.e, "oo": sa.oo, "infinity": sa.oo, "i": sa.I, "I": sa.I,
+    "true": True, "false": False,
+}
+GREEK_VARIABLES = frozenset(
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron "
+    "rho sigma tau upsilon phi chi psi omega Delta Theta Lambda Xi Sigma Upsilon Phi Psi Omega".split()
+)
 UNITS = {
     "km": "length.kilometer", "mi": "length.mile", "m": "length.meter",
     "cm": "length.centimeter", "mm": "length.millimeter", "ft": "length.foot",
@@ -32,6 +59,287 @@ UNITS = {
 }
 
 
+def is_variable(name):
+    if not name or len(name) > 16 or not name.isascii():
+        return False
+    i = 0
+    while i < len(name) and not name[i].isdigit():
+        i += 1
+    base, suffix = name[:i], name[i:]
+    if suffix and (len(suffix) > 6 or not suffix.isdigit()):
+        return False
+    valid_base = (len(base) == 1 and "a" <= base <= "z") or base in GREEK_VARIABLES
+    return valid_base and name not in CONSTANTS
+
+
+def is_loop_variable(name):
+    return (len(name) == 1 and "a" <= name <= "z") or is_variable(name)
+
+
+def subst_ast(tree, var_name, value_tree):
+    op, children = tree
+    if not children:
+        return value_tree if op == var_name else tree
+    if op in (
+        "sum", "product", "indexed_union", "indexed_intersect",
+        "indexed_direct_sum", "indexed_tensor_product",
+    ) and len(children) == 4 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+    if op in ("integrate", "integral", "nintegrate"):
+        if len(children) == 2 and children[1] == [var_name, []]:
+            return tree
+        if len(children) == 4 and children[1] == [var_name, []]:
+            return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+        if (
+            len(children) == 2
+            and children[1][0] == "list"
+            and len(children[1][1]) == 3
+            and children[1][1][0] == [var_name, []]
+        ):
+            lst = children[1][1]
+            return [op, [children[0], ["list", [lst[0], subst_ast(lst[1], var_name, value_tree), subst_ast(lst[2], var_name, value_tree)]]]]
+    if op == "plot" and len(children) == 2 and children[1][0] == "list" and len(children[1][1]) == 3 and children[1][1][0] == [var_name, []]:
+        lst = children[1][1]
+        return [op, [children[0], ["list", [lst[0], subst_ast(lst[1], var_name, value_tree), subst_ast(lst[2], var_name, value_tree)]]]]
+    if op in ("diff", "derivative"):
+        if len(children) == 2 and children[1] == [var_name, []]:
+            return tree
+        if len(children) == 3 and children[1] == [var_name, []]:
+            return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree)]]
+    if op == "limit" and len(children) >= 2 and children[1][0] == "==" and len(children[1][1]) == 2 and children[1][1][0] == [var_name, []]:
+        eq = children[1][1]
+        return [op, [children[0], ["==", [eq[0], subst_ast(eq[1], var_name, value_tree)]], *[subst_ast(c, var_name, value_tree) for c in children[2:]]]]
+    if op == "solve" and len(children) == 2 and children[1] == [var_name, []]:
+        return tree
+    if op == "taylor" and len(children) == 4 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+    return [op, [subst_ast(child, var_name, value_tree) for child in children]]
+
+
+def collect_vars(tree, out):
+    op, children = tree
+    if not children:
+        if is_variable(op):
+            out.add(op)
+        return
+    for child in children:
+        collect_vars(child, out)
+
+
+def collect_atoms(tree, out):
+    op, children = tree
+    if not children:
+        out.add(op)
+        return
+    for child in children:
+        collect_atoms(child, out)
+
+
+def pick_safe_loop_var(body_tree, raw_var):
+    if raw_var not in ("i", "e"):
+        return raw_var
+    used = set()
+    collect_atoms(body_tree, used)
+    for cand in ("k", "j", "m", "n", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"):
+        if cand not in used:
+            return cand
+    for idx in range(100):
+        cand = f"k{idx}"
+        if cand not in used:
+            return cand
+    return "loopK0"
+
+
+def _bound_realset(rel_op, bound):
+    if rel_op == "<":
+        return sa.RealSet.open(-sa.oo, bound)
+    if rel_op == "<=":
+        return sa.RealSet.open_closed(-sa.oo, bound)
+    if rel_op == ">":
+        return sa.RealSet.open(bound, sa.oo)
+    if rel_op == ">=":
+        return sa.RealSet.closed_open(bound, sa.oo)
+    if rel_op == "==":
+        return sa.RealSet.point(bound)
+    return sa.RealSet.open(-sa.oo, bound).union(sa.RealSet.open(bound, sa.oo))
+
+
+def _relational_to_realset(rel, var_sym):
+    if not hasattr(rel, "operator"):
+        raise ValueError("Irreducible piecewise condition")
+    op_map = {
+        operator.lt: "<",
+        operator.le: "<=",
+        operator.gt: ">",
+        operator.ge: ">=",
+        operator.eq: "==",
+        operator.ne: "!=",
+    }
+    rel_op = op_map.get(rel.operator())
+    if rel_op is None:
+        raise ValueError(f"Unsupported piecewise relation {rel.operator()}")
+    flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+    lhs, rhs = rel.lhs(), rel.rhs()
+    if lhs == var_sym and (not hasattr(rhs, "variables") or var_sym not in rhs.variables()):
+        return _bound_realset(rel_op, rhs)
+    if rhs == var_sym and (not hasattr(lhs, "variables") or var_sym not in lhs.variables()):
+        return _bound_realset(flipped[rel_op], lhs)
+    raise ValueError("Irreducible piecewise condition")
+
+
+def cond_to_realset(tree, var_name):
+    op, children = tree
+    if op == "true" and not children:
+        return sa.RealSet(-sa.oo, sa.oo)
+    if op == "false" and not children:
+        return sa.RealSet()
+    if op == "not" and len(children) == 1:
+        return sa.RealSet(-sa.oo, sa.oo).difference(cond_to_realset(children[0], var_name))
+    if op == "and" and len(children) == 2:
+        return cond_to_realset(children[0], var_name).intersection(cond_to_realset(children[1], var_name))
+    if op == "or" and len(children) == 2:
+        return cond_to_realset(children[0], var_name).union(cond_to_realset(children[1], var_name))
+    if op in ("<", "<=", ">", ">=", "==", "!=") and len(children) == 2:
+        lhs, rhs = children
+        flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+        if lhs == [var_name, []]:
+            return _bound_realset(op, evaluate(rhs))
+        if rhs == [var_name, []]:
+            return _bound_realset(flipped[op], evaluate(lhs))
+        var_sym = sa.SR.var(var_name)
+        rel = OPS[op](evaluate(lhs), evaluate(rhs))
+        solved = sa.solve(rel, var_sym)
+        if not isinstance(solved, (list, tuple)):
+            raise ValueError("Irreducible piecewise condition")
+        acc = sa.RealSet()
+        for clause in solved:
+            items = clause if isinstance(clause, (list, tuple)) else [clause]
+            if not items:
+                continue
+            part = _relational_to_realset(items[0], var_sym)
+            for item in items[1:]:
+                part = part.intersection(_relational_to_realset(item, var_sym))
+            acc = acc.union(part)
+        return acc
+    raise ValueError(f"Unsupported piecewise condition {op}")
+
+
+def eval_piecewise(branches):
+    if not branches:
+        raise ValueError("Piecewise requires at least one branch")
+    free_vars = set()
+    for branch in branches:
+        if branch[0] != "branch" or len(branch[1]) != 2:
+            raise ValueError("Invalid piecewise branch")
+        if branch[1][1] != ["otherwise", []]:
+            collect_vars(branch[1][1], free_vars)
+    if not free_vars:
+        for idx, branch in enumerate(branches):
+            val_tree, cond_tree = branch[1]
+            if cond_tree == ["otherwise", []] and idx + 1 == len(branches):
+                return evaluate(val_tree)
+            if bool(evaluate(cond_tree)):
+                return evaluate(val_tree)
+        raise ValueError("No piecewise branch matched")
+    if len(free_vars) != 1:
+        raise ValueError("Symbolic piecewise supports a single condition variable")
+    var_name = next(iter(free_vars))
+    var_sym = sa.SR.var(var_name)
+    covered = sa.RealSet()
+    pieces = []
+    for idx, branch in enumerate(branches):
+        val_tree, cond_tree = branch[1]
+        if cond_tree == ["otherwise", []] and idx + 1 == len(branches):
+            domain = sa.RealSet(-sa.oo, sa.oo).difference(covered)
+        else:
+            domain = cond_to_realset(cond_tree, var_name).difference(covered)
+            covered = covered.union(domain)
+        if not domain.is_empty():
+            pieces.append((domain, evaluate(val_tree)))
+    return sa.piecewise(pieces, var=var_sym)
+
+
+def to_set(val):
+    if hasattr(val, "union") and hasattr(val, "intersection"):
+        return val
+    if isinstance(val, (list, tuple)):
+        return sa.Set(val)
+    raise ValueError("Set operation requires a set or list")
+
+
+def to_matrix(val):
+    if hasattr(val, "rows"):
+        return val
+    if isinstance(val, (list, tuple)) and val and all(isinstance(r, (list, tuple)) for r in val):
+        return sa.matrix(val)
+    if isinstance(val, (list, tuple)):
+        return sa.matrix([[x] for x in val])
+    raise ValueError("Matrix or vector expected")
+
+
+def as_exact_int(val):
+    if isinstance(val, bool):
+        raise ValueError(f"Expected integer bound, got {val}")
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"Expected integer bound, got {val}") from None
+    if not math.isfinite(f) or f != math.trunc(f):
+        raise ValueError(f"Expected integer bound, got {val}")
+    return int(f)
+
+
+def eval_indexed(op, children):
+    body, var_tree, lo_tree, hi_tree = children
+    if var_tree[1] or not is_loop_variable(var_tree[0]):
+        raise ValueError("Expected valid loop variable")
+    lo = as_exact_int(evaluate(lo_tree))
+    hi = as_exact_int(evaluate(hi_tree))
+    limit = 10 if op == "indexed_tensor_product" else 32 if op == "indexed_direct_sum" else 64
+    if hi < lo or hi - lo > limit:
+        raise ValueError(f"Indexed range {lo}..{hi} is empty or exceeds {limit}")
+    items = [evaluate(subst_ast(body, var_tree[0], [str(k), []])) for k in range(lo, hi + 1)]
+    if op == "indexed_union":
+        acc = to_set(items[0])
+        for it in items[1:]:
+            acc = acc.union(to_set(it))
+        return acc
+    if op == "indexed_intersect":
+        acc = to_set(items[0])
+        for it in items[1:]:
+            acc = acc.intersection(to_set(it))
+        return acc
+    if op == "indexed_direct_sum":
+        return eval_direct_sum(items)
+    return eval_tensor_product(items)
+
+
+def eval_direct_sum(args):
+    if not args:
+        raise ValueError("Direct sum requires at least one operand")
+    are_mats = all(hasattr(a, "rows") or (isinstance(a, (list, tuple)) and a and isinstance(a[0], (list, tuple))) for a in args)
+    if are_mats:
+        return sa.block_diagonal_matrix([to_matrix(a) for a in args])
+    out = []
+    for a in args:
+        if isinstance(a, (list, tuple)):
+            out.extend(a)
+        elif hasattr(a, "list"):
+            out.extend(a.list())
+        else:
+            raise ValueError("Direct sum expects matrices or vectors")
+    return out
+
+
+def eval_tensor_product(args):
+    if not args:
+        raise ValueError("Tensor product requires at least one operand")
+    acc = to_matrix(args[0])
+    for a in args[1:]:
+        acc = acc.tensor_product(to_matrix(a))
+    return acc
+
+
 def atom(name, quantity):
     if name in CONSTANTS:
         return CONSTANTS[name]
@@ -40,7 +348,7 @@ def atom(name, quantity):
     if quantity and name in UNITS:
         family, unit = UNITS[name].split(".")
         return getattr(getattr(sa.units, family), unit)
-    if len(name) == 1 and name.isascii() and name.isalpha():
+    if is_variable(name):
         return sa.SR.var(name)
     if name.isdigit():
         return sa.Integer(name)
@@ -57,12 +365,114 @@ def evaluate(tree, quantity=False):
     if op == "__casette_convert":
         args = [evaluate(item, True) for item in children]
         return args[0].convert(args[1]) if len(args) == 2 else sa.SR(args[0]).simplify_full()
+    if op == "piecewise":
+        return eval_piecewise(children)
+    if op in ("indexed_union", "indexed_intersect", "indexed_direct_sum", "indexed_tensor_product") and len(children) == 4:
+        return eval_indexed(op, children)
+    if op in ("sum", "product") and len(children) == 4:
+        body_tree, var_tree, lo_tree, hi_tree = children
+        if var_tree[1] or not is_loop_variable(var_tree[0]):
+            raise ValueError("Expected valid loop variable")
+        if op not in OPS:
+            raise ValueError(f"Unsupported operation {op}")
+        safe_var = pick_safe_loop_var(body_tree, var_tree[0])
+        if safe_var != var_tree[0]:
+            body_tree = subst_ast(body_tree, var_tree[0], [safe_var, []])
+        return OPS[op](
+            evaluate(body_tree, quantity),
+            sa.SR.var(safe_var),
+            evaluate(lo_tree, quantity),
+            evaluate(hi_tree, quantity),
+        )
     if op == "limit":
+        if len(children) not in (2, 3):
+            raise ValueError("limit expects 2 or 3 arguments")
+        if children[1][0] != "==" or len(children[1][1]) != 2:
+            raise ValueError("limit expects var == point")
         var, point = children[1][1]
-        return sa.limit(evaluate(children[0]), **{str(evaluate(var)): evaluate(point)})
+        if var[1] or not is_loop_variable(var[0]):
+            raise ValueError("Expected valid limit variable")
+        safe_var = pick_safe_loop_var(children[0], var[0])
+        body_tree = subst_ast(children[0], var[0], [safe_var, []]) if safe_var != var[0] else children[0]
+        if len(children) == 3:
+            if children[2][1] or children[2][0] not in ("+", "-"):
+                raise ValueError("Unsupported limit direction")
+            return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)}, dir=children[2][0])
+        return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)})
+    if op in ("integrate", "integral", "nintegrate"):
+        if (
+            len(children) == 2
+            and children[1][0] == "list"
+            and len(children[1][1]) == 3
+            and not children[1][1][0][1]
+            and is_loop_variable(children[1][1][0][0])
+        ):
+            var_name = children[1][1][0][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [
+                evaluate(body_tree, quantity),
+                sa.SR.var(safe_var),
+                evaluate(children[1][1][1], quantity),
+                evaluate(children[1][1][2], quantity),
+            ]
+        elif len(children) == 2 and not children[1][1] and is_loop_variable(children[1][0]):
+            var_name = children[1][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [evaluate(body_tree, quantity), sa.SR.var(safe_var)]
+        elif len(children) == 4 and not children[1][1] and is_loop_variable(children[1][0]):
+            var_name = children[1][0]
+            safe_var = pick_safe_loop_var(children[0], var_name)
+            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+            call_args = [
+                evaluate(body_tree, quantity),
+                sa.SR.var(safe_var),
+                evaluate(children[2], quantity),
+                evaluate(children[3], quantity),
+            ]
+        else:
+            call_args = None
+        if call_args is not None:
+            if op == "nintegrate":
+                if len(call_args) != 4:
+                    raise ValueError("Numerical integration requires lower and upper bounds")
+                value, error = sa.numerical_integral(call_args[0], call_args[2], call_args[3], eps_abs=1e-10, eps_rel=1e-10)
+                if not math.isfinite(error) or error > 1e-8 * max(1, abs(value)):
+                    raise ValueError("Numerical integration did not converge")
+                return value
+            if op not in OPS:
+                raise ValueError(f"Unsupported operation {op}")
+            return OPS[op](*call_args)
+    if op in ("diff", "derivative") and len(children) in (2, 3) and not children[1][1] and is_loop_variable(children[1][0]):
+        var_name = children[1][0]
+        safe_var = pick_safe_loop_var(children[0], var_name)
+        body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
+        if len(children) == 2:
+            return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var))
+        return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var), evaluate(children[2], quantity))
     args = [evaluate(item, quantity) for item in children]
+    if op == "set":
+        return sa.Set(args)
+    if op == "union":
+        acc = to_set(args[0])
+        for it in args[1:]:
+            acc = acc.union(to_set(it))
+        return acc
+    if op == "intersect":
+        acc = to_set(args[0])
+        for it in args[1:]:
+            acc = acc.intersection(to_set(it))
+        return acc
+    if op == "set_diff" and len(args) == 2:
+        return to_set(args[0]).difference(to_set(args[1]))
+    if op == "direct_sum":
+        return eval_direct_sum(args)
+    if op == "tensor_product":
+        return eval_tensor_product(args)
     if op in METHODS and len(args) == 1:
-        return getattr(args[0], op)()
+        target = to_matrix(args[0]) if op in MATRIX_METHODS and isinstance(args[0], (list, tuple)) else args[0]
+        return getattr(target, op)()
     if op in ("integrate", "integral", "nintegrate") and isinstance(args[-1], list):
         args = [args[0], *args[-1]]
     if op == "nintegrate":
@@ -160,11 +570,11 @@ def answer(request):
         raise ValueError("Result is too large")
     value = number(result)
     samples = []
-    if value is None and hasattr(result, "subs") and request["points"]:
+    if value is None and hasattr(result, "subs") and request["points"] and is_variable(request["variable"]):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
-    if plain in ("ind", "und", "NaN", "Infinity", "unsigned_infinity") or "integrate(" in plain:
+    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain:
         warning = "No conclusive result"
     decimal = approximate(result, request["expr"]) if value is None and not warning else None
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
