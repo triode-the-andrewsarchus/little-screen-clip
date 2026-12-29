@@ -194,8 +194,19 @@ impl Sources {
         } else {
             kind
         };
+        // Only the matching SigMF pair may share a private working directory.
+        // Both members must independently pass the board's path and byte limits.
+        let path = Path::new(name);
+        let companion = if little_clip_core::engineering::iq::is_sigmf_path(path) {
+            let meta = path.extension()?.eq_ignore_ascii_case("sigmf-meta");
+            let other = path.with_extension(if meta { "sigmf-data" } else { "sigmf-meta" });
+            let file = self.admit(other.to_str()?, Kind::Card)?;
+            Some((other, file))
+        } else {
+            None
+        };
         match kind {
-            Kind::Card => match cards::load(&mut file, name, self.edge, cancel)? {
+            Kind::Card => match cards::load(&mut file, name, self.edge, cancel, companion)? {
                 cards::Output::Card(card) => Some(Preview::Card(card)),
                 cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
             },

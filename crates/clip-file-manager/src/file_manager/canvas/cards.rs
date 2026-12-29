@@ -40,28 +40,9 @@ pub(super) enum Output {
 }
 
 pub(super) fn accepts(path: &Path) -> bool {
-    Format::for_path(path).is_some_and(|fmt| {
-        matches!(
-            fmt,
-            Format::Notebook
-                | Format::Book
-                | Format::Cartridge
-                | Format::Calendar
-                | Format::Mail
-                | Format::Database
-                | Format::Subtitle
-                | Format::Toolpath
-                | Format::VcvPatch
-                | Format::Font
-                | Format::JsonCanvas
-                | Format::ObsidianBase
-                | Format::Geography
-                | Format::Multisample
-                | Format::Eda
-                | Format::Spreadsheet
-                | Format::Embroidery
-        )
-    }) || photo(path)
+    Format::for_path(path).is_some()
+        || file_format::ambiguous_engineering_path(path)
+        || photo(path)
         || file_format::is_splat_file(path)
         || model3d::is_3d_model_file(path)
         || brushes::is_brush_file(path)
@@ -85,7 +66,13 @@ fn photo(path: &Path) -> bool {
         || little_clip_core::raw_image::is_raw_image_path(path)
 }
 
-pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
+pub(super) fn load(
+    file: &mut File,
+    name: &str,
+    edge: u32,
+    token: &AtomicBool,
+    companion: Option<(std::path::PathBuf, File)>,
+) -> Option<Output> {
     let source = FileSource::capture_file(file).ok()?;
     let path = Path::new(name);
     let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
@@ -120,7 +107,7 @@ pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -
                 data.waveform_colors,
             )))?
         }
-        _ => isolated(file, path, edge, token)?,
+        _ => isolated(file, path, edge, token, companion)?,
     };
     source.check_file(file).ok()?;
     Some(result)
@@ -129,10 +116,25 @@ pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -
 // These existing readers dispatch by filename. Give them the confined bytes in
 // a private directory, so neither a path swap nor implicit sidecar resolution
 // can turn a board tile into access to a different file.
-fn isolated(file: &mut File, path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+fn isolated(
+    file: &mut File,
+    path: &Path,
+    edge: u32,
+    token: &AtomicBool,
+    companion: Option<(std::path::PathBuf, File)>,
+) -> Option<Output> {
     let dir = tempfile::tempdir().ok()?;
     let path = dir.path().join(path.file_name()?);
-    let mut copy = File::create_new(&path).ok()?;
+    if let Some((name, mut other)) = companion {
+        copy_source(&mut other, &dir.path().join(name.file_name()?), token)?;
+    }
+    copy_source(file, &path, token)?;
+    project(&path, edge, token)
+}
+
+fn copy_source(file: &mut File, path: &Path, token: &AtomicBool) -> Option<()> {
+    let source = FileSource::capture_file(file).ok()?;
+    let mut copy = File::create_new(path).ok()?;
     let length = file.metadata().ok()?.len();
     if length > 256 * 1024 * 1024 {
         return None;
@@ -149,8 +151,7 @@ fn isolated(file: &mut File, path: &Path, edge: u32, token: &AtomicBool) -> Opti
         }
         copy.write_all(&buf[..read]).ok()?;
     }
-    drop(copy);
-    project(&path, edge, token)
+    source.check_file(file).ok()
 }
 
 fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
@@ -174,6 +175,13 @@ fn bounded(image: ImageThumbnail, edge: u32) -> Option<ColorImage> {
 }
 
 fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    // Identify ambiguous CSV, CAN, tag, radio and binary captures before
+    // generic sheets, source listings and LTspice files claim their suffixes.
+    if let Some(format) = file_format::recognize_engineering(path, token)
+        .or_else(|| Format::for_path(path).filter(|f| f.is_engineering()))
+    {
+        return records::load(path, format, edge, token);
+    }
     if little_clip_core::notebook::is_candidate_path(path)
         || little_clip_core::document::is_office_document(path)
     {
@@ -249,7 +257,8 @@ fn midi(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 }
 
 fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
-    let card = match Format::for_path(path) {
+    let format = Format::for_path(path);
+    let card = match format {
         Some(Format::VcvPatch) => {
             return pixels(files::vcv_strip::load(path, token).image?, edge);
         }
@@ -263,7 +272,7 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
             | Format::Subtitle
             | Format::Toolpath,
         ) => {
-            return records::load(path, edge, token);
+            return records::load(path, format?, edge, token);
         }
         Some(Format::Font) => {
             let data = files::font_strip::load(path, token);

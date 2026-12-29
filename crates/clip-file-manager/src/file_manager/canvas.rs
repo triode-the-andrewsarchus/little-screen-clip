@@ -503,12 +503,41 @@ mod tests {
             .unwrap();
         let mut file = std::fs::File::open(&path).unwrap();
         let Some(cards::Output::Pixels(image)) =
-            cards::load(&mut file, "art.tiff", 20, &AtomicBool::new(false))
+            cards::load(&mut file, "art.tiff", 20, &AtomicBool::new(false), None)
         else {
             panic!("expected TIFF")
         };
         assert_eq!(image.resolution(), [20, 12]);
         assert_eq!(image[(0, 0)].to_array(), [100, 0, 0, 128]);
+    }
+
+    #[test]
+    fn engineering_tiles_probe_ambiguous_csv_and_confine_sigmf_pairs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name| dir.path().join(name);
+        std::fs::write(file("channels.csv"), "Location,Name,Frequency,Duplex,Offset,Mode,rToneFreq\n1,North,145.125000,-,0.6,FM,88.5\n").unwrap();
+        std::fs::write(file("samples.sigmf-meta"), r#"{"global":{"core:datatype":"cf32_le","core:version":"1.0.0","core:sample_rate":8000},"captures":[{"core:sample_start":0}],"annotations":[]}"#).unwrap();
+        std::fs::write(file("samples.sigmf-data"), [0; 8192]).unwrap();
+        let path = board(
+            dir.path(),
+            &[
+                "channels.csv".into(),
+                "samples.sigmf-meta".into(),
+                "samples.sigmf-data".into(),
+            ],
+        );
+        let load = || {
+            let mut v =
+                Viewer::load(&path, &AtomicBool::new(false), CompanionScope::Local).unwrap();
+            settle(&mut v);
+            v.assets.cards
+        };
+        let cards = load();
+        assert_eq!(cards.len(), 3);
+        assert!(matches!(cards["channels.csv"], cards::Card::Record(_)));
+        std::fs::remove_file(file("samples.sigmf-data")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", file("samples.sigmf-data")).unwrap();
+        assert_eq!(load().len(), 1);
     }
 
     #[test]

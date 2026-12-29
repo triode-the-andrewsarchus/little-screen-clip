@@ -9,22 +9,28 @@ use files::{
 
 pub(in crate::file_manager::canvas) struct Record {
     entry: Entry,
+    format: Format,
     ready: Ready,
     image: Option<ColorImage>,
 }
 
-pub(super) fn load(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -> Option<Output> {
     let child = std::fs::read_dir(path.parent()?)
         .ok()?
         .flatten()
         .find(|child| child.path() == path)?;
     let entry = files::filesystem::read_entry(child, true);
-    let format = entry.document_format()?;
     let mut data = if format == Format::Notebook {
         files::notebook::canvas_excerpt(path, token)?
     } else {
         let source = Source::for_document(format, path.into(), entry.revision);
         let data = source.load_scoped(CompanionScope::SourceOnly, token);
+        if format == Format::AnalysisSession {
+            return Some(Output::Card(Card::Label(format!(
+                "Analysis session\n{}",
+                data.detail
+            ))));
+        }
         if matches!(data.payload, PreviewPayload::Empty) {
             return None;
         }
@@ -39,6 +45,7 @@ pub(super) fn load(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output>
     let ready = Ready::new(data);
     Some(Output::Card(Card::Record(Box::new(Record {
         entry,
+        format,
         ready,
         image,
     }))))
@@ -109,12 +116,26 @@ impl Record {
         let columns = ListColumns::canvas(rect);
         let entry = &self.entry;
         let ready = Some(&self.ready);
-        match entry.document_format() {
-            Some(Format::Notebook) => self.excerpt(&child, rect, colors),
-            Some(Format::Toolpath) => {
+        match self.format {
+            format if format.is_engineering() => {
+                let mut response = child.response();
+                files::previews::EntryPreviews::paint_engineering(
+                    &mut child,
+                    rect,
+                    entry,
+                    columns,
+                    colors,
+                    format,
+                    ready,
+                    &mut None,
+                    &mut response,
+                );
+            }
+            Format::Notebook => self.excerpt(&child, rect, colors),
+            Format::Toolpath => {
                 files::gcode::show_list(&mut child, rect, entry, columns, ready, colors);
             }
-            Some(Format::Subtitle) => {
+            Format::Subtitle => {
                 files::subtitle_strip::show_list(&mut child, rect, entry, columns, ready, colors);
             }
             _ => {

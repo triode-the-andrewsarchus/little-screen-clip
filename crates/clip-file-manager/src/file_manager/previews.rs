@@ -561,6 +561,36 @@ impl EntryPreviews {
         format: super::document_format::Format,
         response: &mut egui::Response,
     ) -> (Option<super::DocumentPosition>, bool) {
+        let id = self.identity(entry);
+        self.listing(entry);
+        Self::paint_engineering(
+            ui,
+            row,
+            entry,
+            columns,
+            colors,
+            format,
+            self.cache.get(id),
+            &mut self.scope_selection,
+            response,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shared engineering strip geometry and interaction state"
+    )]
+    pub(super) fn paint_engineering(
+        ui: &mut egui::Ui,
+        row: egui::Rect,
+        entry: &Entry,
+        columns: super::ui::ListColumns,
+        colors: crate::ui_appearance::WorkbenchColors,
+        format: super::document_format::Format,
+        ready: Option<&super::shelf::preview::Ready>,
+        selection: &mut Option<super::scope_view::strip::Selection>,
+        response: &mut egui::Response,
+    ) -> (Option<super::DocumentPosition>, bool) {
         use super::document_format::Format;
         type Strip = fn(
             &mut egui::Ui,
@@ -571,9 +601,6 @@ impl EntryPreviews {
             Option<&super::shelf::preview::Ready>,
             &mut egui::Response,
         ) -> (Option<super::DocumentPosition>, bool);
-        let id = self.identity(entry);
-        self.listing(entry);
-        let ready = self.cache.get(id);
         let show: Strip = match format {
             Format::AnalysisSession => {
                 let detail = ready.map_or("Analysis session", |ready| ready.data.detail.as_str());
@@ -582,14 +609,7 @@ impl EntryPreviews {
             }
             Format::Oscilloscope | Format::PowerRecording => {
                 return super::scope_view::strip::show(
-                    ui,
-                    row,
-                    entry,
-                    columns,
-                    colors,
-                    ready,
-                    &mut self.scope_selection,
-                    response,
+                    ui, row, entry, columns, colors, ready, selection, response,
                 );
             }
             Format::Touchstone => super::touchstone_view::strip::show,
