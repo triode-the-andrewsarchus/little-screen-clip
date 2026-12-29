@@ -13,7 +13,7 @@ type Archive<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 type Color = [f32; 4];
 pub(super) const MAX_XML: usize = 64 << 20;
 
-fn xml(bytes: &[u8]) -> Result<Document<'_>, String> {
+pub(super) fn xml(bytes: &[u8]) -> Result<Document<'_>, String> {
     crate::xml_content::validate(bytes, 2_000_000, 64)?;
     let text = std::str::from_utf8(bytes).map_err(|_| "Expected UTF-8 model XML")?;
     Document::parse_with_options(

@@ -3,6 +3,7 @@
 //! Application navigation, document sessions, native dialogs and audio-device
 //! ownership belong to their hosts. This crate does not depend on either app
 //! or on the raster/scene renderers.
+pub mod animation;
 pub mod buttons;
 pub mod icons;
 pub mod sliders;

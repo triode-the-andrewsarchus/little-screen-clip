@@ -1,0 +1,20 @@
+<sdf version="1.7">
+  <world name="Studio">
+    <model name="Lift">
+      <pose>2 0 0 0 0 0</pose>
+      <link name="Floor">
+        <visual name="Floor"><geometry><box><size>1 1 0.05</size></box></geometry></visual>
+      </link>
+      <link name="Platform">
+        <pose>0 0 0.4 0 0 0</pose>
+        <sensor name="Camera" type="camera"/>
+        <visual name="Platform"><geometry><cylinder><radius>0.35</radius><length>0.1</length></cylinder></geometry></visual>
+        <collision name="Limit"><geometry><box><size>0.75 0.75 0.15</size></box></geometry></collision>
+      </link>
+      <joint name="Lift" type="prismatic">
+        <parent>Floor</parent><child>Platform</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-0.3</lower><upper>0.6</upper></limit></axis>
+      </joint>
+    </model>
+  </world>
+</sdf>

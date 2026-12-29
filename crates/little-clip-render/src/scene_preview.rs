@@ -220,6 +220,11 @@ pub(crate) fn deferred(path: &Path) -> bool {
                     | ModelFormat::Dxf
                     | ModelFormat::Step
                     | ModelFormat::Iges
+                    | ModelFormat::Bvh
+                    | ModelFormat::Las
+                    | ModelFormat::Laz
+                    | ModelFormat::Urdf
+                    | ModelFormat::Sdf
             )
         )
 }

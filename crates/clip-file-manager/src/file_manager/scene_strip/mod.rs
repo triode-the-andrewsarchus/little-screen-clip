@@ -12,7 +12,7 @@ pub(super) fn test_first_frame(entry: &Entry) -> Result<image::RgbaImage, String
     )?;
     Ok(ready.frame.image)
 }
-pub(super) use backend::thumbnail;
+pub(super) use backend::{spatial_thumbnail, thumbnail};
 mod hover;
 mod ui;
 use super::{filesystem::Entry, preview_job::Task};

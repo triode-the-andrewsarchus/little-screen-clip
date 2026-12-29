@@ -4,6 +4,7 @@
 //! painter's algorithm depth sorting, directional shading with material tinting,
 //! wireframe mode, and background async asset parsing.
 
+mod spatial;
 use crate::icons::Icon;
 use crate::shell::{EscapeHatch, EscapeHatchLauncher, StudioShell};
 use crate::ui_ext::StatusToast;
@@ -52,6 +53,7 @@ pub struct Model3dViewerState {
     load_ticket: Option<JobTicket>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     plates: Vec<egui::TextureHandle>,
+    spatial: spatial::Controls,
     pub pitch: f32, // X rotation (radians)
     pub yaw: f32,   // Y rotation (radians)
     pub zoom: f32,
@@ -77,6 +79,33 @@ pub struct InlineModel3dPreview {
     pan_offset: Vec2,
     up_axis: UpAxis,
     wireframe: bool,
+}
+
+// Both hosts use the same primary orbit, secondary pan and wheel limits.
+fn orbit_input(
+    response: &egui::Response,
+    yaw: &mut f32,
+    pitch: &mut f32,
+    pan_offset: &mut Vec2,
+    zoom: &mut f32,
+) -> bool {
+    let rotating = response.dragged_by(egui::PointerButton::Primary);
+    if rotating {
+        let delta = response.drag_delta();
+        *yaw += delta.x * 0.01;
+        *pitch = (*pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+    }
+    if response.dragged_by(egui::PointerButton::Secondary)
+        || response.dragged_by(egui::PointerButton::Middle)
+    {
+        *pan_offset += response.drag_delta();
+    }
+    let scroll = clip_ui::ui_ext::wheel_delta(&response.ctx).y;
+    if scroll.abs() > 0.1 && response.hovered() {
+        *zoom = (*zoom * if scroll > 0.0 { 1.15 } else { 0.85 }).clamp(0.1, 20.0);
+    }
+
+    rotating
 }
 
 impl InlineModel3dPreview {
@@ -120,21 +149,13 @@ impl InlineModel3dPreview {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        if response.dragged_by(egui::PointerButton::Primary) {
-            let delta = response.drag_delta();
-            self.yaw += delta.x * 0.01;
-            self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
-        }
-        if response.dragged_by(egui::PointerButton::Secondary)
-            || response.dragged_by(egui::PointerButton::Middle)
-        {
-            self.pan_offset += response.drag_delta();
-        }
-        let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-        if scroll.abs() > 0.1 && response.hovered() {
-            self.zoom = (self.zoom * if scroll > 0.0 { 1.15 } else { 0.85 }).clamp(0.1, 20.0);
-        }
-
+        orbit_input(
+            &response,
+            &mut self.yaw,
+            &mut self.pitch,
+            &mut self.pan_offset,
+            &mut self.zoom,
+        );
         let painter = ui.painter_at(rect);
         let background = crate::hex_to_c32(&palette.colors.surface_recessed);
         painter.rect_filled(
@@ -164,6 +185,7 @@ impl InlineModel3dPreview {
             self.up_axis,
             accent,
             INLINE_MODEL3D_TRIANGLE_BUDGET,
+            None,
         );
         response
     }
@@ -241,12 +263,13 @@ impl Model3dViewerState {
             yaw: 0.6,
             zoom: 1.0,
             pan_offset: Vec2::ZERO,
-            auto_rotate: true,
+            auto_rotate: !format.is_some_and(ModelFormat::is_spatial),
             wireframe: false,
             up_axis,
             status_toast: StatusToast::new(),
             config: None,
             plates: Vec::new(),
+            spatial: Default::default(),
         }
     }
 
@@ -722,6 +745,7 @@ impl Model3dViewerState {
                 ui.add_space(crate::ui_ext::SPACE_XS);
             }
 
+            self.spatial.show(ui, mesh);
             source_details(ui, mesh, &mut self.plates);
             let toast_tuple = self.status_toast.active(now).cloned();
             // Place the footer first in a bottom-up region. Its actual wrapped height is
@@ -743,26 +767,15 @@ impl Model3dViewerState {
                     b_low,
                 );
 
-                // Mouse interaction
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    let delta = response.drag_delta();
-                    self.yaw += delta.x * 0.01;
-                    self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+                if orbit_input(
+                    &response,
+                    &mut self.yaw,
+                    &mut self.pitch,
+                    &mut self.pan_offset,
+                    &mut self.zoom,
+                ) {
                     self.auto_rotate = false;
                 }
-
-                if response.dragged_by(egui::PointerButton::Secondary)
-                    || response.dragged_by(egui::PointerButton::Middle)
-                {
-                    self.pan_offset += response.drag_delta();
-                }
-
-                let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-                if scroll.abs() > 0.1 && response.hovered() {
-                    let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
-                    self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
-                }
-
                 let budget = self
                     .config
                     .as_ref()
@@ -781,6 +794,7 @@ impl Model3dViewerState {
                     self.up_axis,
                     accent,
                     budget,
+                    Some((&self.spatial, response.dragged() || self.auto_rotate)),
                 );
             });
         });
@@ -803,6 +817,7 @@ fn render_mesh_projection(
     up_axis: UpAxis,
     accent: Color32,
     budget: usize,
+    spatial: Option<(&spatial::Controls, bool)>,
 ) {
     let center = canvas_rect.center() + pan_offset;
     let max_dim = mesh.max_dimension.max(0.001);
@@ -838,22 +853,13 @@ fn render_mesh_projection(
     };
 
     if !mesh.details.marks.is_empty() {
-        let mut dots = egui::epaint::Mesh::default();
-        let step = triangle_sample_step(mesh.details.marks.len(), budget);
-        for mark in mesh.details.marks.iter().step_by(step) {
-            let color = mark
-                .color
-                .map_or(accent, |[r, g, b]| Color32::from_rgb(r, g, b));
-            let start = project(&mark.start).0;
-            if let Some(end) = mark.end {
-                painter.line_segment([start, project(&end).0], Stroke::new(1.25, color));
-            } else {
-                dots.add_colored_rect(egui::Rect::from_center_size(start, Vec2::splat(2.5)), color);
-            }
+        spatial::ProjectedMarks {
+            controls: spatial.map(|(state, _)| state),
+            moving: spatial.is_some_and(|(_, moving)| moving),
+            zoom,
+            budget,
         }
-        if !dots.is_empty() {
-            painter.add(dots);
-        }
+        .paint(mesh, painter, accent, project);
     }
 
     let total_tris = mesh.triangles.len();
@@ -1290,6 +1296,29 @@ endsolid test_cache
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn spatial_sources_present_their_own_controls_in_the_orbit_view() {
+        for (name, expected) in [
+            ("survey.las", "Classification"),
+            ("survey.laz", "Intensity"),
+            ("walk.bvh", "Play"),
+            ("arm.urdf", "Reset joints"),
+            ("lab.sdf", "Collision"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/models")
+                .join(name);
+            let model = Model3d::load_file(&path).unwrap();
+            let mut viewer = Model3dViewerState::from_model(model, None);
+            assert!(!viewer.auto_rotate);
+            let output = render_text_at_width(&mut viewer, 1024.);
+            assert!(
+                output.iter().any(|(s, _, _, _)| s.contains(expected)),
+                "{name} missing {expected}"
+            );
+        }
     }
 
     fn render_interaction_frame(

@@ -1,0 +1,26 @@
+<robot name="Studio arm">
+  <link name="Base">
+    <visual><geometry><cylinder radius="0.27" length="0.18"/></geometry></visual>
+    <collision><geometry><box size="0.54 0.54 0.18"/></geometry></collision>
+  </link>
+  <link name="Upper arm">
+    <inertial><mass value="1.25"/><inertia ixx="0.02" iyy="0.02" izz="0.04"/></inertial>
+    <visual><origin xyz="0 0 0.36"/><geometry><box size="0.16 0.16 0.72"/></geometry>
+        <material name="Sand"><color rgba="0.94 0.67 0.2 1"/></material>
+    </visual>
+    <collision><origin xyz="0 0 0.36"/><geometry><cylinder radius="0.13" length="0.72"/></geometry></collision>
+  </link>
+  <link name="Gripper">
+    <visual><origin xyz="0.3 0 0"/><geometry><box size="0.6 0.13 0.15"/></geometry></visual>
+    <visual><origin xyz="0.6 0 0"/><geometry><sphere radius="0.12"/></geometry></visual>
+    <collision><origin xyz="0.3 0 0"/><geometry><box size="0.7 0.22 0.22"/></geometry></collision>
+  </link>
+  <joint name="Shoulder" type="revolute">
+    <parent link="Base"/><child link="Upper arm"/><origin xyz="0 0 0.09"/>
+    <axis xyz="0 1 0"/><limit lower="-1.57" upper="1.57" effort="12" velocity="1"/>
+  </joint>
+  <joint name="Elbow" type="revolute">
+    <parent link="Upper arm"/><child link="Gripper"/><origin xyz="0 0 0.72"/>
+    <axis xyz="0 1 0"/><limit lower="-2.4" upper="1.57" effort="12" velocity="1"/>
+  </joint>
+</robot>

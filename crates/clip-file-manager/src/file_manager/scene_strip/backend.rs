@@ -132,9 +132,36 @@ fn load_mesh(
     palette: &AppPalette,
     token: &AtomicBool,
 ) -> Result<(Renderer, Metadata), String> {
-    let (input, _) = ReadCheck::default().open(path, Some(source), token)?;
-    let mesh = Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?;
+    let (mut input, _) = ReadCheck::default().open(path, Some(source), token)?;
+    let mesh = if little_clip_core::model3d::is_survey(path) {
+        Arc::new(Model3d::load_spatial_input(
+            path,
+            &mut input,
+            true,
+            token,
+            |_| None,
+        )?)
+    } else {
+        Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?
+    };
     cancelled(token)?;
+    Ok(mesh_renderer(&mesh, palette))
+}
+
+pub(in crate::file_manager) fn spatial_thumbnail(
+    mesh: &Model3d,
+    edge: u32,
+    token: &AtomicBool,
+) -> Result<egui::ColorImage, String> {
+    let (mut renderer, _) = mesh_renderer(mesh, &AppPalette::default());
+    let frame = render(&mut renderer, camera(0, 0.), [edge, edge], token)?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [edge as usize; 2],
+        frame.image.as_raw(),
+    ))
+}
+
+fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
     let preview = Model3d {
         name: mesh.name.clone(),
@@ -180,13 +207,13 @@ fn load_mesh(
     let mut rasterizer = little_clip_render::ScreenRenderer::fallback(Default::default());
     rasterizer.config.model3d.preview_triangle_limit = MESH_TRIANGLES;
     rasterizer.palette = palette.clone();
-    Ok((
+    (
         Renderer::Mesh {
             model: Box::new(preview),
             rasterizer: Box::new(rasterizer),
         },
         metadata,
-    ))
+    )
 }
 
 pub(super) fn render(

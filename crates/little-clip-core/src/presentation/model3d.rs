@@ -14,8 +14,12 @@ pub use import::{Details, Mark};
 mod fbx;
 #[path = "model3d/inputs.rs"]
 mod inputs;
+mod lidar;
 #[path = "model3d/materials.rs"]
 pub mod materials;
+pub use lidar::{Cloud, CloudColor, is_survey};
+mod rig;
+pub use rig::{DisplayPose, Joint, Rig};
 mod ply;
 mod printing;
 mod vrm;
@@ -180,8 +184,9 @@ fn model_cache_identity(
 ) -> Option<ModelCacheIdentity> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     let dependencies = match extension.as_str() {
-        // GLB may reference external assets in its JSON chunk: bypass caching.
-        "glb" => return None,
+        // GLB and robot dependencies are resolved at import. Survey sampling
+        // is adjusted to current headroom and the requesting preview budget.
+        "glb" | "urdf" | "sdf" | "las" | "laz" => return None,
         "obj" => {
             let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
             materials::obj_libraries(input, limit)
@@ -402,6 +407,16 @@ pub enum ModelFormat {
     Step,
     /// IGES model with tessellated faces.
     Iges,
+    /// LiDAR survey.
+    Las,
+    /// LASzip-compressed LiDAR survey.
+    Laz,
+    /// Motion capture hierarchy.
+    Bvh,
+    /// Robot description.
+    Urdf,
+    /// Simulation Description Format.
+    Sdf,
 }
 
 impl ModelFormat {
@@ -419,6 +434,11 @@ impl ModelFormat {
             Self::Dxf => "DXF",
             Self::Step => "STEP",
             Self::Iges => "IGES",
+            Self::Las => "LAS",
+            Self::Laz => "LAZ",
+            Self::Bvh => "BVH",
+            Self::Urdf => "URDF",
+            Self::Sdf => "SDF",
         }
     }
 
@@ -426,17 +446,33 @@ impl ModelFormat {
     pub fn z_up(self) -> bool {
         matches!(
             self,
-            Self::Stl | Self::ThreeMf | Self::Amf | Self::Dxf | Self::Step | Self::Iges
+            Self::Stl
+                | Self::ThreeMf
+                | Self::Amf
+                | Self::Dxf
+                | Self::Step
+                | Self::Iges
+                | Self::Urdf
+                | Self::Sdf
+                | Self::Las
+                | Self::Laz
         )
     }
     /// Coordinate units after import.
     pub fn units(self) -> &'static str {
         match self {
-            Self::Fbx | Self::Vrm => "m",
+            Self::Fbx | Self::Vrm | Self::Urdf | Self::Sdf => "m",
             Self::ThreeMf | Self::Amf | Self::Step | Self::Iges => "mm",
             _ => "model units",
         }
     }
+    pub fn is_spatial(self) -> bool {
+        matches!(
+            self,
+            Self::Las | Self::Laz | Self::Bvh | Self::Urdf | Self::Sdf
+        )
+    }
+
     /// Identifies model format from file extension.
     pub fn from_extension(ext: &str) -> Option<Self> {
         let ext = ext.trim().to_ascii_lowercase();
@@ -452,9 +488,22 @@ impl ModelFormat {
             "dxf" => Some(Self::Dxf),
             "step" | "stp" => Some(Self::Step),
             "iges" | "igs" => Some(Self::Iges),
+            "las" => Some(Self::Las),
+            "laz" => Some(Self::Laz),
+            "bvh" => Some(Self::Bvh),
+            "urdf" => Some(Self::Urdf),
+            "sdf" => Some(Self::Sdf),
             _ => None,
         }
     }
+}
+
+/// Uses the pinned spatial reader for surveys, motion capture and robots.
+pub fn is_spatial(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .and_then(ModelFormat::from_extension)
+        .is_some_and(ModelFormat::is_spatial)
 }
 
 /// Returns `true` for a supported mesh or point-cloud extension.
@@ -527,6 +576,43 @@ impl Model3d {
         Self::load_input(path, &mut inputs::open(path)?, usize::MAX, token)
     }
 
+    /// Load a bounded spatial preview from an already admitted file. Companion
+    /// names are relative to the source directory and must be checked by the host.
+    pub fn load_spatial_input(
+        path: &Path,
+        input: &mut File,
+        preview: bool,
+        token: &AtomicBool,
+        mut companion: impl FnMut(&str) -> Option<File>,
+    ) -> Result<Self, String> {
+        let revision = pinned_revision(input).ok_or("Missing spatial source")?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Scene")
+            .to_owned();
+        let format = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .and_then(ModelFormat::from_extension)
+            .ok_or("Unknown spatial format")?;
+        let data = match format {
+            ModelFormat::Las | ModelFormat::Laz => lidar::read(&mut *input, preview, token)?,
+            ModelFormat::Urdf | ModelFormat::Sdf => rig::robot(
+                &inputs::bounded(input, rig::MAX_BYTES)?,
+                format,
+                &mut companion,
+                token,
+            )?,
+            ModelFormat::Bvh => rig::motion(&inputs::bounded(input, rig::MAX_BYTES)?, token)?,
+            _ => return Err("Unsupported spatial data".into()),
+        };
+        if token.load(Ordering::Relaxed) || pinned_revision(input).as_ref() != Some(&revision) {
+            return Err("Spatial source changed or cancelled".into());
+        }
+        data.mesh(name, format)
+    }
+
     fn load_input(
         path: &Path,
         input: &mut File,
@@ -549,6 +635,16 @@ impl Model3d {
             .to_string();
 
         match format {
+            ModelFormat::Las
+            | ModelFormat::Laz
+            | ModelFormat::Bvh
+            | ModelFormat::Urdf
+            | ModelFormat::Sdf => {
+                let directory = crate::kernel_interface::DocumentResources::new(path).ok();
+                Self::load_spatial_input(path, input, limit != usize::MAX, token, |name| {
+                    directory.as_ref()?.open_reference(name).ok()
+                })
+            }
             ModelFormat::Step | ModelFormat::Iges => {
                 let bytes = inputs::bounded(input, limit.min(cad::INPUT))?;
                 cad::load(bytes, name, format, token)
@@ -668,6 +764,17 @@ impl Model3d {
                     &AtomicBool::new(false),
                 )
             }
+            ModelFormat::Las | ModelFormat::Laz => {
+                lidar::read(std::io::Cursor::new(buffer), false, &AtomicBool::new(false))?
+                    .mesh(default_name, format)
+            }
+            ModelFormat::Urdf | ModelFormat::Sdf => {
+                rig::robot(buffer, format, &mut |_| None, &AtomicBool::new(false))?
+                    .mesh(default_name, format)
+            }
+            ModelFormat::Bvh => {
+                rig::motion(buffer, &AtomicBool::new(false))?.mesh(default_name, format)
+            }
             ModelFormat::Dxf => dxf::parse(buffer)?.mesh(default_name, format),
             ModelFormat::ThreeMf => printing::three_mf(buffer)?.mesh(default_name, format),
             ModelFormat::Amf => printing::amf(buffer)?.mesh(default_name, format),
@@ -680,15 +787,19 @@ impl Model3d {
                 Self::build_mesh(default_name, ModelFormat::Stl, triangles)
             }
             ModelFormat::Obj | ModelFormat::Gltf | ModelFormat::Fbx => {
-                let mut temp = tempfile::Builder::new()
-                    .suffix(&format!(".{}", ext))
-                    .tempfile()
-                    .map_err(|e| format!("Failed to create temporary 3D file: {}", e))?;
-                temp.write_all(buffer)
-                    .map_err(|e| format!("Failed to write temporary 3D data: {}", e))?;
-                Self::load_file(temp.path())
+                Self::import_temporary(buffer, ext)
             }
         }
+    }
+
+    fn import_temporary(buffer: &[u8], ext: &str) -> Result<Self, String> {
+        let mut temp = tempfile::Builder::new()
+            .suffix(&format!(".{}", ext))
+            .tempfile()
+            .map_err(|e| format!("Failed to create temporary 3D file: {}", e))?;
+        temp.write_all(buffer)
+            .map_err(|e| format!("Failed to write temporary 3D data: {}", e))?;
+        Self::load_file(temp.path())
     }
 
     fn load_obj_file(
@@ -768,6 +879,12 @@ impl Model3d {
     pub fn summary(&self) -> String {
         if !self.triangles.is_empty() {
             return format!("{} triangles", self.triangles.len());
+        }
+        if let Some(cloud) = &self.details.cloud {
+            return format!("{} of {} points", self.details.marks.len(), cloud.count);
+        }
+        if let Some(rig) = &self.details.rig {
+            return format!("{} joints", rig.joints.len());
         }
         let primitive = if self.format == ModelFormat::Ply {
             "points"
