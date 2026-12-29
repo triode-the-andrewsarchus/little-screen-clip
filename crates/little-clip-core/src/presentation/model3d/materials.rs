@@ -25,6 +25,12 @@ pub struct TextureReference {
     target: Option<(Arc<DocumentResources>, PathBuf)>,
 }
 impl TextureReference {
+    /// The validated relative reference, including any subdirectories.
+    /// Document hosts must resolve it through their own pinned resource root.
+    pub fn relative_path(&self) -> Option<&Path> {
+        self.target.as_ref().map(|(_, path)| path.as_path())
+    }
+
     /// Checks the current texture target within the original material directory.
     pub fn available(&self) -> bool {
         self.target

@@ -204,6 +204,13 @@ impl Sources {
         } else {
             kind
         };
+        if little_clip_core::model3d::materials::is_material_file(Path::new(name)) {
+            let image = cards::specimens(&mut file, Path::new(name), self.edge, cancel, |name| {
+                Kind::of(name)?;
+                self.admit(name, Kind::Image)
+            })?;
+            return Some(Preview::Image(image, None));
+        }
         // Only the matching SigMF pair may share a private working directory.
         // Both members must independently pass the board's path and byte limits.
         let path = Path::new(name);

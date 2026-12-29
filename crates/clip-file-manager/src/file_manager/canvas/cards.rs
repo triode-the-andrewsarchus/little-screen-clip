@@ -1,6 +1,7 @@
 //! Read-only card projections. Keep only the part displayed on the board, never
 //! the full studio document, sample buffers, GPU renderer or source workspace.
 mod draw;
+mod materials;
 mod records;
 use super::*;
 use crate::file_manager::{self as files, text_strip};
@@ -11,6 +12,7 @@ use little_clip_core::{
     presentation::model3d,
     spreadsheet, text_format,
 };
+pub(super) use materials::specimens;
 use std::{
     fs::File,
     io::{Read, Write},
@@ -49,6 +51,7 @@ pub(super) fn accepts(path: &Path) -> bool {
         || files::binary_strip::known(path)
         || photo(path)
         || file_format::is_splat_file(path)
+        || model3d::materials::is_material_file(path)
         || model3d::is_3d_model_file(path)
         || brushes::is_brush_file(path)
         || file_format::is_midi(path)
