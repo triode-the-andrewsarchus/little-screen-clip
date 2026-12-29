@@ -142,6 +142,12 @@ impl InlineModel3dPreview {
         }
     }
 
+    /// Replace the displayed geometry without resetting the orbit camera.
+    pub fn set_view(&mut self, mesh: Arc<Model3d>, size: Vec2) {
+        self.mesh = mesh;
+        self.host_size = size.max(Vec2::splat(1.));
+    }
+
     /// Draws a bounded mesh preview; drag to orbit/pan and scroll to zoom.
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> egui::Response {
         let (rect, response) = ui

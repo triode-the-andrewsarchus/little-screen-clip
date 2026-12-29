@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 pub(super) fn supported(format: EdaFormat) -> bool {
     matches!(
         format,
-        EdaFormat::PickAndPlace
+        EdaFormat::Drawing(..)
+            | EdaFormat::PickAndPlace
             | EdaFormat::GerberJob
             | EdaFormat::KicadProject
             | EdaFormat::KicadPcb
@@ -22,6 +23,12 @@ pub(super) fn supported(format: EdaFormat) -> bool {
 
 pub(super) fn prepare(facts: &mut Facts, document: &Document) {
     match document {
+        Document::Drawing(sheet) => {
+            for (layer, count) in &sheet.layers {
+                facts.add(&format!("Layer · {layer}"), count);
+            }
+            grouped(facts, sheet.details.iter().cloned());
+        }
         Document::PickAndPlace(doc) => grouped(
             facts,
             doc.placements.iter().map(|part| {
@@ -328,7 +335,7 @@ pub(super) fn prepare(facts: &mut Facts, document: &Document) {
     }
 }
 
-fn grouped(facts: &mut Facts, entries: impl Iterator<Item = (String, String)>) {
+pub(super) fn grouped(facts: &mut Facts, entries: impl Iterator<Item = (String, String)>) {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (key, value) in entries {
         groups.entry(key).or_default().push(value);
