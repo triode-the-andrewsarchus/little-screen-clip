@@ -188,7 +188,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         };
 
-        let (integrand, vars) = self.parse_integral_body(dims, op_span.clone())?;
+        let outer = self.in_integral;
+        self.in_integral = true;
+        let parsed = self.parse_integral_body(dims, op_span.clone());
+        self.in_integral = outer;
+        let (integrand, vars) = parsed?;
         if let Bounds::Circle {
             var,
             center,
@@ -433,6 +437,15 @@ impl<'a, 'b> Parser<'a, 'b> {
         loop {
             if diffs.len() < needed_diffs {
                 if let Some(v) = self.try_consume_differential() {
+                    if pending_op == Some("/") {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            self.tokens[self.pos - 1].span.clone(),
+                            "A differential cannot be a divisor",
+                            None,
+                        );
+                        return None;
+                    }
                     diffs.push(v);
                     self.consume_trailing_differentials(&mut diffs, needed_diffs);
                     if factors.is_empty()
@@ -446,11 +459,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     break;
                 }
-                if matches!(pending_op, None | Some("*"))
-                    && let Some(frac_tok) = self.peek().cloned()
-                    && matches!(&frac_tok.kind, TokenKind::Command(c) if matches!(c.as_str(), "frac" | "dfrac" | "tfrac"))
-                    && let Some((frac_expr, frac_var)) =
-                        self.try_parse_differential_frac(frac_tok.span)
+                if pending_op != Some("/")
+                    && let Some((frac_expr, frac_var)) = self.try_parse_differential_frac()
                 {
                     if let Some(op) = pending_op.take() {
                         let prev = factors.pop().unwrap();
@@ -496,6 +506,15 @@ impl<'a, 'b> Parser<'a, 'b> {
             it.fold(first, |a, b| self.node("*", vec![a, b]))
         };
         Some((expr, diffs))
+    }
+
+    pub(super) fn at_differential(&mut self) -> bool {
+        let (pos, nodes, diagnostics) = (self.pos, *self.nodes, self.diagnostics.len());
+        let found = self.try_consume_differential().is_some();
+        self.pos = pos;
+        *self.nodes = nodes;
+        self.diagnostics.truncate(diagnostics);
+        found
     }
 
     fn try_consume_differential(&mut self) -> Option<String> {
@@ -548,7 +567,13 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    fn try_parse_differential_frac(&mut self, span: Range<usize>) -> Option<(Expr, String)> {
+    fn try_parse_differential_frac(&mut self) -> Option<(Expr, String)> {
+        let tok = self.peek()?;
+        if !matches!(&tok.kind, TokenKind::Command(c) if matches!(c.as_str(), "frac" | "dfrac" | "tfrac"))
+        {
+            return None;
+        }
+        let span = tok.span.clone();
         let saved = self.pos;
         let saved_diags = self.diagnostics.len();
         let saved_nodes = *self.nodes;
@@ -559,7 +584,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             *self.nodes = saved_nodes;
             return None;
         };
-        let Some(den_tokens) = self.read_braced_token_slice(span, "") else {
+        let Some(den_tokens) = self.read_braced_token_slice(span.clone(), "") else {
             self.pos = saved;
             self.diagnostics.truncate(saved_diags);
             *self.nodes = saved_nodes;
@@ -567,6 +592,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         };
 
         let num_res = self.with_sub(num_tokens, |p| {
+            p.in_integral = true;
             let pair = p.parse_integral_term(1)?;
             p.at_eof().then_some(pair)
         });
@@ -582,8 +608,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             *self.nodes = saved_nodes;
             return None;
         }
-        let den_res = self.with_sub(den_tokens, |p| p.parse_equation());
-        let Some(Some(den_expr)) = den_res else {
+        let Some(den_expr) = self.parse_slice(
+            den_tokens,
+            span,
+            "Empty denominator in differential fraction",
+        ) else {
             self.pos = saved;
             self.diagnostics.truncate(saved_diags);
             *self.nodes = saved_nodes;

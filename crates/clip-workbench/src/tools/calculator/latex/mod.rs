@@ -8,7 +8,7 @@ mod symbols;
 #[cfg(test)]
 mod tests;
 
-use super::expression::{Expr, Input, Scope, is_variable};
+use super::expression::{Expr, Input, PlotTarget, Scope, is_variable};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -89,12 +89,18 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     if let Some(body) = super::plot::overlay_command(unwrapped) {
         let (raw_tex, compiled) = match super::plot::overlay_args(body) {
-            Ok((_, func_slice)) => {
+            Ok((target, func_slice)) => {
                 let raw_tex = func_slice.to_owned();
                 let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &mut diagnostics);
                 let bounds = expr_opt.as_ref().map(default_plot_bounds);
-                let compiled =
-                    finish_plot_analysis(scope, expr_opt, bounds, &mut diagnostics, raw_tex.len());
+                let compiled = finish_plot_analysis(
+                    scope,
+                    expr_opt,
+                    bounds,
+                    PlotTarget::Overlay(target),
+                    &mut diagnostics,
+                    raw_tex.len(),
+                );
                 (raw_tex, compiled)
             }
             Err(err) => {
@@ -102,7 +108,7 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
                 diagnostics.push(Diagnostic {
                     kind: DiagnosticKind::Incomplete,
                     span: 0..raw_tex.len(),
-                    message: err.into(),
+                    message: err,
                     hint: None,
                 });
                 (raw_tex, None)
@@ -144,8 +150,14 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
             )),
         };
 
-        let compiled =
-            finish_plot_analysis(scope, expr_opt, bounds, &mut diagnostics, raw_tex.len());
+        let compiled = finish_plot_analysis(
+            scope,
+            expr_opt,
+            bounds,
+            PlotTarget::New,
+            &mut diagnostics,
+            raw_tex.len(),
+        );
 
         let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
         return Analysis {
@@ -179,28 +191,17 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
                 Expr("==".into(), vec![ast, Expr("0".into(), vec![])])
             };
             let var = solve_var
-                .or_else(|| infer_plot_var(&eq))
+                .or_else(|| eq.free_variable().map(str::to_owned))
                 .unwrap_or_else(|| "x".into());
             let wrapped = Expr("solve".into(), vec![eq, Expr(var, vec![])]);
-            match scope.resolve(wrapped, &mut 512, 0) {
-                Ok(resolved) => {
-                    let lowered = resolved.source();
-                    Some(Input {
-                        expr: resolved,
-                        binding: None,
-                        lowered,
-                    })
-                }
-                Err(err) => {
-                    diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Unsupported,
-                        span: 0..raw_tex.len(),
-                        message: err,
-                        hint: None,
-                    });
-                    None
-                }
-            }
+            resolve_input(
+                scope,
+                wrapped,
+                None,
+                PlotTarget::New,
+                &mut diagnostics,
+                raw_tex.len(),
+            )
         } else {
             None
         };
@@ -219,25 +220,14 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         && let Some(ast) = ast_opt
     {
         let (bind, body) = extract_binding(ast);
-        match scope.resolve(body, &mut 512, 0) {
-            Ok(resolved) => {
-                let lowered = resolved.source();
-                Some(Input {
-                    expr: resolved,
-                    binding: bind,
-                    lowered,
-                })
-            }
-            Err(err) => {
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Unsupported,
-                    span: 0..raw_tex.len(),
-                    message: err,
-                    hint: None,
-                });
-                None
-            }
-        }
+        resolve_input(
+            scope,
+            body,
+            bind,
+            PlotTarget::New,
+            &mut diagnostics,
+            raw_tex.len(),
+        )
     } else {
         None
     };
@@ -315,7 +305,7 @@ fn extract_binding(ast: Expr) -> (Option<String>, Expr) {
             )
             && (is_variable(&lhs.0)
                 || (lhs.0.len() == 1 && lhs.0.as_bytes()[0].is_ascii_alphabetic()));
-        if valid_lhs && rhs.0 != "==" && !contains_var(&rhs, &lhs.0) {
+        if valid_lhs && rhs.0 != "==" && !rhs.has_free(&lhs.0) {
             return (Some(lhs.0), rhs);
         }
         return (None, Expr("==".into(), vec![lhs, rhs]));
@@ -323,28 +313,8 @@ fn extract_binding(ast: Expr) -> (Option<String>, Expr) {
     (None, ast)
 }
 
-fn contains_var(expr: &Expr, name: &str) -> bool {
-    if expr.1.is_empty() {
-        return expr.0 == name;
-    }
-    expr.1.iter().any(|c| contains_var(c, name))
-}
-
-fn infer_plot_var(expr: &Expr) -> Option<String> {
-    if expr.1.is_empty() {
-        if is_variable(&expr.0) {
-            return Some(expr.0.clone());
-        }
-        return None;
-    }
-    if contains_var(expr, "x") {
-        return Some("x".into());
-    }
-    expr.1.iter().find_map(infer_plot_var)
-}
-
 fn default_plot_bounds(expr: &Expr) -> Expr {
-    let var = infer_plot_var(expr).unwrap_or_else(|| "x".into());
+    let var = expr.free_variable().unwrap_or("x").to_owned();
     Expr(
         "list".into(),
         vec![
@@ -359,6 +329,7 @@ fn finish_plot_analysis(
     scope: &Scope,
     expr_opt: Option<Expr>,
     bounds: Option<Expr>,
+    target: PlotTarget,
     diagnostics: &mut Vec<Diagnostic>,
     raw_len: usize,
 ) -> Option<Input> {
@@ -367,12 +338,31 @@ fn finish_plot_analysis(
     }
     let body = expr_opt?;
     let bounds = bounds?;
-    match scope.resolve(Expr("plot".into(), vec![body, bounds]), &mut 512, 0) {
+    resolve_input(
+        scope,
+        Expr("plot".into(), vec![body, bounds]),
+        None,
+        target,
+        diagnostics,
+        raw_len,
+    )
+}
+
+fn resolve_input(
+    scope: &Scope,
+    body: Expr,
+    binding: Option<String>,
+    target: PlotTarget,
+    diagnostics: &mut Vec<Diagnostic>,
+    raw_len: usize,
+) -> Option<Input> {
+    match scope.resolve(body, &mut 512, 0) {
         Ok(resolved) => {
             let lowered = resolved.source();
             Some(Input {
+                target,
                 expr: resolved,
-                binding: None,
+                binding,
                 lowered,
             })
         }
@@ -399,7 +389,7 @@ fn contains_unescaped(inner: &str, close: &str) -> bool {
             backslashes += 1;
             idx -= 1;
         }
-        if backslashes % 2 == 0 {
+        if backslashes.is_multiple_of(2) {
             return true;
         }
         start = pos + close.len();

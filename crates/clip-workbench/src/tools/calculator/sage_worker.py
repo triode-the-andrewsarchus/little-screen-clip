@@ -143,11 +143,10 @@ def pick_safe_loop_var(body_tree, raw_var):
     for cand in ("k", "j", "m", "n", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"):
         if cand not in used:
             return cand
-    for idx in range(100):
+    for idx in range(len(used) + 1):
         cand = f"k{idx}"
         if cand not in used:
             return cand
-    return "loopK0"
 
 
 def _bound_realset(rel_op, bound):
@@ -298,7 +297,10 @@ def eval_indexed(op, children):
     limit = 10 if op == "indexed_tensor_product" else 32 if op == "indexed_direct_sum" else 64
     if hi < lo or hi - lo > limit:
         raise ValueError(f"Indexed range {lo}..{hi} is empty or exceeds {limit}")
-    items = [evaluate(subst_ast(body, var_tree[0], [str(k), []])) for k in range(lo, hi + 1)]
+    items = []
+    for k in range(lo, hi + 1):
+        index = ["neg", [[str(-k), []]]] if k < 0 else [str(k), []]
+        items.append(evaluate(subst_ast(body, var_tree[0], index)))
     if op == "indexed_union":
         acc = to_set(items[0])
         for it in items[1:]:
@@ -360,7 +362,7 @@ def atom(name, quantity):
 
 def evaluate(tree, quantity=False):
     op, children = tree
-    if not children:
+    if not children and op not in ("list", "set"):
         return atom(op, quantity)
     if op == "__casette_convert":
         args = [evaluate(item, True) for item in children]
@@ -369,21 +371,17 @@ def evaluate(tree, quantity=False):
         return eval_piecewise(children)
     if op in ("indexed_union", "indexed_intersect", "indexed_direct_sum", "indexed_tensor_product") and len(children) == 4:
         return eval_indexed(op, children)
-    if op in ("sum", "product") and len(children) == 4:
+    integral = op in ("integrate", "integral", "nintegrate")
+    if integral and len(children) == 2 and children[1][0] == "list":
+        children = [children[0], *children[1][1]]
+    if (integral or op in ("sum", "product")) and len(children) == 4:
         body_tree, var_tree, lo_tree, hi_tree = children
         if var_tree[1] or not is_loop_variable(var_tree[0]):
             raise ValueError("Expected valid loop variable")
-        if op not in OPS:
-            raise ValueError(f"Unsupported operation {op}")
-        safe_var = pick_safe_loop_var(body_tree, var_tree[0])
+        safe_var = pick_safe_loop_var(tree, var_tree[0])
         if safe_var != var_tree[0]:
             body_tree = subst_ast(body_tree, var_tree[0], [safe_var, []])
-        return OPS[op](
-            evaluate(body_tree, quantity),
-            sa.SR.var(safe_var),
-            evaluate(lo_tree, quantity),
-            evaluate(hi_tree, quantity),
-        )
+        children = [body_tree, [safe_var, []], lo_tree, hi_tree]
     if op == "limit":
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")
@@ -392,66 +390,19 @@ def evaluate(tree, quantity=False):
         var, point = children[1][1]
         if var[1] or not is_loop_variable(var[0]):
             raise ValueError("Expected valid limit variable")
-        safe_var = pick_safe_loop_var(children[0], var[0])
+        safe_var = pick_safe_loop_var(tree, var[0])
         body_tree = subst_ast(children[0], var[0], [safe_var, []]) if safe_var != var[0] else children[0]
         if len(children) == 3:
             if children[2][1] or children[2][0] not in ("+", "-"):
                 raise ValueError("Unsupported limit direction")
             return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)}, dir=children[2][0])
         return sa.limit(evaluate(body_tree, quantity), **{safe_var: evaluate(point, quantity)})
-    if op in ("integrate", "integral", "nintegrate"):
-        if (
-            len(children) == 2
-            and children[1][0] == "list"
-            and len(children[1][1]) == 3
-            and not children[1][1][0][1]
-            and is_loop_variable(children[1][1][0][0])
-        ):
-            var_name = children[1][1][0][0]
-            safe_var = pick_safe_loop_var(children[0], var_name)
-            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
-            call_args = [
-                evaluate(body_tree, quantity),
-                sa.SR.var(safe_var),
-                evaluate(children[1][1][1], quantity),
-                evaluate(children[1][1][2], quantity),
-            ]
-        elif len(children) == 2 and not children[1][1] and is_loop_variable(children[1][0]):
-            var_name = children[1][0]
-            safe_var = pick_safe_loop_var(children[0], var_name)
-            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
-            call_args = [evaluate(body_tree, quantity), sa.SR.var(safe_var)]
-        elif len(children) == 4 and not children[1][1] and is_loop_variable(children[1][0]):
-            var_name = children[1][0]
-            safe_var = pick_safe_loop_var(children[0], var_name)
-            body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
-            call_args = [
-                evaluate(body_tree, quantity),
-                sa.SR.var(safe_var),
-                evaluate(children[2], quantity),
-                evaluate(children[3], quantity),
-            ]
-        else:
-            call_args = None
-        if call_args is not None:
-            if op == "nintegrate":
-                if len(call_args) != 4:
-                    raise ValueError("Numerical integration requires lower and upper bounds")
-                value, error = sa.numerical_integral(call_args[0], call_args[2], call_args[3], eps_abs=1e-10, eps_rel=1e-10)
-                if not math.isfinite(error) or error > 1e-8 * max(1, abs(value)):
-                    raise ValueError("Numerical integration did not converge")
-                return value
-            if op not in OPS:
-                raise ValueError(f"Unsupported operation {op}")
-            return OPS[op](*call_args)
-    if op in ("diff", "derivative") and len(children) in (2, 3) and not children[1][1] and is_loop_variable(children[1][0]):
-        var_name = children[1][0]
-        safe_var = pick_safe_loop_var(children[0], var_name)
-        body_tree = subst_ast(children[0], var_name, [safe_var, []]) if safe_var != var_name else children[0]
-        if len(children) == 2:
-            return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var))
-        return sa.diff(evaluate(body_tree, quantity), sa.SR.var(safe_var), evaluate(children[2], quantity))
+    if (integral and len(children) == 2) or (op in ("diff", "derivative") and len(children) in (2, 3)):
+        if not children[1][1] and not is_variable(children[1][0]):
+            raise ValueError("Expected a symbolic variable")
     args = [evaluate(item, quantity) for item in children]
+    if op == "nthroot":
+        return sa.real_nth_root(*args)
     if op == "set":
         return sa.Set(args)
     if op == "union":
@@ -473,9 +424,9 @@ def evaluate(tree, quantity=False):
     if op in METHODS and len(args) == 1:
         target = to_matrix(args[0]) if op in MATRIX_METHODS and isinstance(args[0], (list, tuple)) else args[0]
         return getattr(target, op)()
-    if op in ("integrate", "integral", "nintegrate") and isinstance(args[-1], list):
-        args = [args[0], *args[-1]]
     if op == "nintegrate":
+        if len(args) != 4:
+            raise ValueError("Numerical integration requires lower and upper bounds")
         value, error = sa.numerical_integral(args[0], args[2], args[3], eps_abs=1e-10, eps_rel=1e-10)
         if not math.isfinite(error) or error > 1e-8 * max(1, abs(value)):
             raise ValueError("Numerical integration did not converge")

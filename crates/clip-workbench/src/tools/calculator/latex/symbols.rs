@@ -22,7 +22,6 @@ pub(super) fn is_ignored_spacing_or_style(cmd: &str) -> bool {
             | "nolimits"
             | "mathstrut"
             | "strut"
-            | "phantom"
     )
 }
 

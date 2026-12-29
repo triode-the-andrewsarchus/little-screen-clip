@@ -15,6 +15,8 @@ Press **F4** and select **Standard**. Type in the bottom input and press Enter. 
 
 Simple expressions preview an approximate result while typing. Try `sin(30°)` for degrees or `sin(pi/6)` for radians. Use `ans` for the latest reusable result.
 
+**Auto** detects LaTeX commands and math delimiters. Switch to **LaTeX** or **Plain** to choose the parser explicitly. Try `\frac{1}{2} + \sqrt[3]{-8}` or `plot \sum_{k=1}^3 k t`. Write products as `x\,y` or `x \cdot y` to keep adjacent letters unambiguous. Use `x` or `t` for differentiation. The constants `i` and `e` can serve as local sum indices. For negative numbers, an odd root such as `\sqrt[3]{-8}` gives the real root. Even roots and fractional powers can have complex values that the real preview omits.
+
 **Tools** opens an inline panel. **Number format** sets decimal places, significant figures, scientific or engineering notation for approximations. **Constants** inserts a numeric value into your expression. Units shown are descriptive. In **Complex plane**, enter pairs like `1,2 ; -3,4` or choose polynomial roots and enter coefficients such as `1 0 1`. Apply a transform such as `z^2`, `conj(z)` or `exp(i*pi/4)*z` to the points.
 
 The live tape is local to this popup. **Tools → History** searches the tape or optionally remembers up to 256 inputs and result summaries in `calculator-history.json` in your user configuration directory. Choosing a row restores its input for editing. Opening history never reruns calculations. Clear tape leaves saved history alone. Erase saved history or disable saving to remove archived entries.
@@ -23,7 +25,7 @@ Use `#1` for the first calculation. Up to 20 recent reusable expressions are ava
 
 The tape shows decimal approximations alongside exact values when available, including lists and solution sets. Use **Copy** for raw engine text, **Copy LaTeX** for the engine’s TeX source when available and **Copy ≈** for a decimal. One-variable real solution sets are compared independently of the order in which the engines return their roots.
 
-Scroll over a graph to zoom at the pointer, drag to pan, and double-click to restore the bounds. Scroll outside a graph to move through the tape. The gear menu controls X and Y scales independently. Linear is the default. Logarithmic and exponential scales use base 10. Logarithmic axes omit nonpositive values. When a logarithmic X axis would start at or below zero, the initial view shows three decades ending at the upper bound.
+Hold Ctrl or Command and scroll over a graph to zoom at the pointer. Drag to pan and double-click to restore the bounds. Scroll without a modifier to move through the tape. The gear menu controls X and Y scales independently. Linear is the default. Logarithmic and exponential scales use base 10. Logarithmic axes omit nonpositive values. When a logarithmic X axis would start at or below zero, the initial view shows three decades ending at the upper bound.
 
 Move the pointer within 18 screen points horizontally of a local minimum, maximum or zero crossing to snap the crosshair to it.
 

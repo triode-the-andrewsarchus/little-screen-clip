@@ -1,6 +1,6 @@
 //! Line-oriented calculator sidecar. Only emit Wolfram syntax from typed,
 //! allow-listed math operations. Never splice raw calculator source into it.
-use clip_calc_engines::{Expr, Request, Result};
+use clip_calc_engines::{Expr, Request, Result, expand_indexed, is_matrix_expr, render_arguments};
 use serde_json::{Value, json};
 trait Wolfram {
     fn wolfram(&self) -> Result<String>;
@@ -35,6 +35,7 @@ fn function(op: &str) -> Result<&'static str> {
         "log" | "ln" => "Log",
         "exp" => "Exp",
         "sqrt" => "Sqrt",
+        "nthroot" => "Surd",
         "abs" => "Abs",
         "floor" => "Floor",
         "ceil" => "Ceiling",
@@ -95,140 +96,8 @@ fn wolfram_piecewise(branches: &[Expr]) -> Result<String> {
     Ok(match default_val {
         Some(def) if pairs.is_empty() => def,
         Some(def) => format!("Piecewise[{{{}}},{def}]", pairs.join(",")),
-        None => format!("Piecewise[{{{}}}]", pairs.join(",")),
+        None => format!("Piecewise[{{{}}},Indeterminate]", pairs.join(",")),
     })
-}
-fn subst_expr(expr: &Expr, var: &str, replacement: &str) -> Expr {
-    if expr.1.is_empty() {
-        return if expr.0 == var {
-            Expr(replacement.to_owned(), vec![])
-        } else {
-            expr.clone()
-        };
-    }
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        (
-            "sum"
-            | "product"
-            | "indexed_union"
-            | "indexed_intersect"
-            | "indexed_direct_sum"
-            | "indexed_tensor_product",
-            [body, v, lo, hi],
-        ) if v.1.is_empty() && v.0 == var => {
-            return Expr(
-                expr.0.clone(),
-                vec![
-                    body.clone(),
-                    v.clone(),
-                    subst_expr(lo, var, replacement),
-                    subst_expr(hi, var, replacement),
-                ],
-            );
-        }
-        ("integrate" | "integral" | "nintegrate", [body, v]) if v.1.is_empty() && v.0 == var => {
-            return expr.clone();
-        }
-        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi])
-            if v.1.is_empty() && v.0 == var =>
-        {
-            return Expr(
-                expr.0.clone(),
-                vec![
-                    body.clone(),
-                    v.clone(),
-                    subst_expr(lo, var, replacement),
-                    subst_expr(hi, var, replacement),
-                ],
-            );
-        }
-        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
-            if list.0 == "list"
-                && list.1.len() == 3
-                && list.1[0].1.is_empty()
-                && list.1[0].0 == var =>
-        {
-            return Expr(
-                expr.0.clone(),
-                vec![
-                    body.clone(),
-                    Expr(
-                        list.0.clone(),
-                        vec![
-                            list.1[0].clone(),
-                            subst_expr(&list.1[1], var, replacement),
-                            subst_expr(&list.1[2], var, replacement),
-                        ],
-                    ),
-                ],
-            );
-        }
-        ("diff" | "derivative", [body, v]) if v.1.is_empty() && v.0 == var => {
-            return expr.clone();
-        }
-        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() && v.0 == var => {
-            return Expr(
-                expr.0.clone(),
-                vec![body.clone(), v.clone(), subst_expr(order, var, replacement)],
-            );
-        }
-        ("limit", [body, eq, rest @ ..])
-            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() && eq.1[0].0 == var =>
-        {
-            let mut out = vec![
-                body.clone(),
-                Expr(
-                    eq.0.clone(),
-                    vec![eq.1[0].clone(), subst_expr(&eq.1[1], var, replacement)],
-                ),
-            ];
-            out.extend(rest.iter().map(|c| subst_expr(c, var, replacement)));
-            return Expr(expr.0.clone(), out);
-        }
-        ("solve", [eq, v]) if v.1.is_empty() && v.0 == var => {
-            return expr.clone();
-        }
-        ("taylor", [body, v, pt, order]) if v.1.is_empty() && v.0 == var => {
-            return Expr(
-                expr.0.clone(),
-                vec![
-                    body.clone(),
-                    v.clone(),
-                    subst_expr(pt, var, replacement),
-                    subst_expr(order, var, replacement),
-                ],
-            );
-        }
-        _ => {}
-    }
-    Expr(
-        expr.0.clone(),
-        expr.1
-            .iter()
-            .map(|c| subst_expr(c, var, replacement))
-            .collect(),
-    )
-}
-fn contains_atom(expr: &Expr, target: &str) -> bool {
-    if expr.1.is_empty() {
-        return expr.0 == target;
-    }
-    expr.1.iter().any(|c| contains_atom(c, target))
-}
-fn pick_safe_wolfram_loop_var(body: &Expr, raw_var: &str) -> String {
-    if !matches!(raw_var, "i" | "e") {
-        return raw_var.to_owned();
-    }
-    for cand in [
-        'k', 'j', 'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    ] {
-        let mut buf = [0u8; 1];
-        let s = cand.encode_utf8(&mut buf);
-        if !contains_atom(body, s) {
-            return s.to_owned();
-        }
-    }
-    "clipLoopK".into()
 }
 fn eval_int_bound(expr: &Expr) -> Result<i64> {
     let code = expr.wolfram()?;
@@ -240,163 +109,16 @@ fn eval_int_bound(expr: &Expr) -> Result<i64> {
 impl Wolfram for Expr {
     fn wolfram(&self) -> Result<String> {
         let Expr(op, children) = self;
-        if children.is_empty() {
+        if children.is_empty() && !matches!(op.as_str(), "list" | "set") {
             return symbol(op);
         }
         if op == "piecewise" {
             return wolfram_piecewise(children);
         }
-        if op == "limit"
-            && let Some(eq) = children.get(1)
-            && eq.0 == "=="
-            && eq.1.len() == 2
-        {
-            if !eq.1[0].1.is_empty() || !clip_calc_engines::is_loop_variable(&eq.1[0].0) {
-                return Err("Expected valid limit variable".into());
-            }
-            let safe_var = pick_safe_wolfram_loop_var(&children[0], &eq.1[0].0);
-            let f = if safe_var == eq.1[0].0 {
-                children[0].wolfram()?
-            } else {
-                subst_expr(&children[0], &eq.1[0].0, &safe_var).wolfram()?
-            };
-            let point = eq.1[1].wolfram()?;
-            if children.len() == 2 {
-                return Ok(format!("Limit[{f},{safe_var}->{point}]"));
-            }
-            if children.len() == 3 && children[2].1.is_empty() {
-                let d = match children[2].0.as_str() {
-                    "+" => "\"FromAbove\"",
-                    "-" => "\"FromBelow\"",
-                    other => return Err(format!("Unsupported limit direction {other}")),
-                };
-                return Ok(format!("Limit[{f},{safe_var}->{point},Direction->{d}]"));
-            }
+        if op.starts_with("indexed_") {
+            return expand_indexed(op, children, eval_int_bound)?.wolfram();
         }
-        if matches!(op.as_str(), "integrate" | "integral" | "nintegrate") {
-            match children.as_slice() {
-                [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
-                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
-                    let f = if safe_var == var.0 {
-                        body.wolfram()?
-                    } else {
-                        subst_expr(body, &var.0, &safe_var).wolfram()?
-                    };
-                    return Ok(format!("{}[{f},{safe_var}]", function(op)?));
-                }
-                [body, list]
-                    if list.0 == "list"
-                        && list.1.len() == 3
-                        && list.1[0].1.is_empty()
-                        && clip_calc_engines::is_loop_variable(&list.1[0].0) =>
-                {
-                    let var = &list.1[0];
-                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
-                    let f = if safe_var == var.0 {
-                        body.wolfram()?
-                    } else {
-                        subst_expr(body, &var.0, &safe_var).wolfram()?
-                    };
-                    let a = list.1[1].wolfram()?;
-                    let b = list.1[2].wolfram()?;
-                    return Ok(format!("{}[{f},{{{safe_var},{a},{b}}}]", function(op)?));
-                }
-                [body, var, lo, hi]
-                    if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
-                {
-                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
-                    let f = if safe_var == var.0 {
-                        body.wolfram()?
-                    } else {
-                        subst_expr(body, &var.0, &safe_var).wolfram()?
-                    };
-                    let a = lo.wolfram()?;
-                    let b = hi.wolfram()?;
-                    return Ok(format!("{}[{f},{{{safe_var},{a},{b}}}]", function(op)?));
-                }
-                _ => {}
-            }
-        }
-        if matches!(op.as_str(), "diff" | "derivative") {
-            match children.as_slice() {
-                [body, var] if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) => {
-                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
-                    let f = if safe_var == var.0 {
-                        body.wolfram()?
-                    } else {
-                        subst_expr(body, &var.0, &safe_var).wolfram()?
-                    };
-                    return Ok(format!("D[{f},{safe_var}]"));
-                }
-                [body, var, order]
-                    if var.1.is_empty() && clip_calc_engines::is_loop_variable(&var.0) =>
-                {
-                    let safe_var = pick_safe_wolfram_loop_var(body, &var.0);
-                    let f = if safe_var == var.0 {
-                        body.wolfram()?
-                    } else {
-                        subst_expr(body, &var.0, &safe_var).wolfram()?
-                    };
-                    let n = order.wolfram()?;
-                    return Ok(format!("D[{f},{{{safe_var},{n}}}]"));
-                }
-                _ => {}
-            }
-        }
-        if matches!(op.as_str(), "sum" | "product")
-            && let [body_expr, var_expr, lo_expr, hi_expr] = children.as_slice()
-        {
-            if !var_expr.1.is_empty() || !clip_calc_engines::is_loop_variable(&var_expr.0) {
-                return Err("Expected valid loop variable".into());
-            }
-            let safe_var = pick_safe_wolfram_loop_var(body_expr, &var_expr.0);
-            let safe_body = if safe_var == var_expr.0 {
-                body_expr.wolfram()?
-            } else {
-                subst_expr(body_expr, &var_expr.0, &safe_var).wolfram()?
-            };
-            let lo = lo_expr.wolfram()?;
-            let hi = hi_expr.wolfram()?;
-            let head = if op == "sum" { "Sum" } else { "Product" };
-            return Ok(format!("{head}[{safe_body},{{{safe_var},{lo},{hi}}}]"));
-        }
-        if let (
-            "indexed_union" | "indexed_intersect" | "indexed_direct_sum" | "indexed_tensor_product",
-            [body_expr, var_expr, lo_expr, hi_expr],
-        ) = (op.as_str(), children.as_slice())
-        {
-            if !var_expr.1.is_empty() || !clip_calc_engines::is_loop_variable(&var_expr.0) {
-                return Err("Expected valid loop variable".into());
-            }
-            let a = eval_int_bound(lo_expr)?;
-            let b = eval_int_bound(hi_expr)?;
-            let limit = match op.as_str() {
-                "indexed_tensor_product" => 10,
-                "indexed_direct_sum" => 32,
-                _ => 64,
-            };
-            if b.checked_sub(a).is_none_or(|d| d > limit) {
-                return Err(format!(
-                    "Indexed range {a}..{b} is empty or exceeds {limit}"
-                ));
-            }
-            let expanded = (a..=b)
-                .map(|k| subst_expr(body_expr, &var_expr.0, &k.to_string()).wolfram())
-                .collect::<Result<Vec<_>>>()?
-                .join(",");
-            return Ok(match op.as_str() {
-                "indexed_union" => format!("Union[{expanded}]"),
-                "indexed_intersect" => format!("Intersection[{expanded}]"),
-                "indexed_direct_sum" => format!(
-                    "With[{{dsArgs={{{expanded}}}}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
-                ),
-                _ => format!("KroneckerProduct[{expanded}]"),
-            });
-        }
-        let args = children
-            .iter()
-            .map(Self::wolfram)
-            .collect::<Result<Vec<_>>>()?;
+        let args = render_arguments(op, children, Self::wolfram)?;
         let body = args.join(",");
         Ok(match (op.as_str(), args.as_slice()) {
             ("list", _) => format!("{{{body}}}"),
@@ -409,6 +131,8 @@ impl Wolfram for Expr {
             }
             ("neg", [x]) => format!("(-{x})"),
             ("not", [x]) => format!("(!{x})"),
+            ("*", [a, b]) if children.iter().all(is_matrix_expr) => format!("Dot[{a},{b}]"),
+            ("^", [a, b]) if is_matrix_expr(&children[0]) => format!("MatrixPower[{a},{b}]"),
             ("+" | "-" | "*" | "/" | "^" | "==" | "<" | "<=" | ">" | ">=" | "!=", [a, b]) => {
                 format!("({a}{op}{b})")
             }
@@ -418,6 +142,19 @@ impl Wolfram for Expr {
             ("direct_sum", _) if !args.is_empty() => format!(
                 "With[{{dsArgs={{{body}}}}},If[MatrixQ[First[dsArgs]],Normal[BlockDiagonalMatrix[dsArgs]],Apply[Join,dsArgs]]]"
             ),
+            ("limit", [f, x, point]) => {
+                let suffix = match children.as_slice() {
+                    [_, _] => "",
+                    [_, _, d] if d.1.is_empty() && d.0 == "+" => ",Direction->\"FromAbove\"",
+                    [_, _, d] if d.1.is_empty() && d.0 == "-" => ",Direction->\"FromBelow\"",
+                    _ => return Err("Invalid limit direction".into()),
+                };
+                format!("Limit[{f},{x}->{point}{suffix}]")
+            }
+            ("sum" | "product", [f, x, a, b]) => {
+                let head = if op == "sum" { "Sum" } else { "Product" };
+                format!("{head}[{f},{{{x},{a},{b}}}]")
+            }
             ("sum", [x]) => format!("Total[{x}]"),
             ("derivative" | "diff", [f, x, n]) => format!("D[{f},{{{x},{n}}}]"),
             ("integrate" | "integral" | "nintegrate", [f, x, a, b]) => {
@@ -456,7 +193,7 @@ fn evaluate(req: Request) -> Result<Value> {
     if ["Integrate", "Limit", "Solve", "NIntegrate", "D"]
         .iter()
         .any(|h| has_wolfram_head(&result.result, h))
-        || result.result.contains("Indeterminate")
+        || (result.result.contains("Indeterminate") && !result.result.starts_with("Piecewise["))
         || result.result.contains("ComplexInfinity")
     {
         // N[an unevaluated integral] can turn a divergent integral into
@@ -801,19 +538,38 @@ mod tests {
         );
         assert_eq!(int_i["plain"], "2", "{int_i}");
 
-        let diff_i = req(
-            Expr(
-                "diff".into(),
-                vec![
-                    Expr(
-                        "*".into(),
-                        vec![Expr("2".into(), vec![]), Expr("i".into(), vec![])],
-                    ),
-                    Expr("i".into(), vec![]),
-                ],
-            ),
-            "x",
+        let diff_i = Expr(
+            "diff".into(),
+            vec![Expr("i".into(), vec![]), Expr("i".into(), vec![])],
         );
-        assert_eq!(diff_i["plain"], "2", "{diff_i}");
+        assert!(diff_i.wolfram().is_err());
+        let atom = |name: &str| Expr(name.into(), vec![]);
+        let matrix = Expr(
+            "matrix".into(),
+            vec![Expr(
+                "list".into(),
+                vec![
+                    Expr("list".into(), vec![atom("1"), atom("2")]),
+                    Expr("list".into(), vec![atom("3"), atom("4")]),
+                ],
+            )],
+        );
+        for (op, rhs) in [("*", matrix.clone()), ("^", atom("2"))] {
+            let out = req(Expr(op.into(), vec![matrix.clone(), rhs]), "x");
+            assert_eq!(out["plain"], "{{7, 10}, {15, 22}}");
+        }
+        let scalar = Expr("*".into(), vec![atom("2"), matrix]);
+        assert_eq!(req(scalar, "x")["plain"], "{{2, 4}, {6, 8}}");
+        let root = Expr(
+            "nthroot".into(),
+            vec![Expr("neg".into(), vec![atom("8")]), atom("3")],
+        );
+        assert_eq!(req(root, "x")["plain"], "-2");
+        let unmatched = Expr(
+            "piecewise".into(),
+            vec![Expr("branch".into(), vec![atom("1"), atom("false")])],
+        );
+        assert_ne!(req(unmatched, "x")["warning"], "");
+        assert_eq!(req(atom("set"), "x")["plain"], "{}");
     }
 }

@@ -9,7 +9,7 @@ use super::{AppPalette, Ui, hex_to_c32};
 use check::{Check, Vote};
 use clip_studios::diagram_preview::{LiveEquationState, Preview};
 use egui::{Key, RichText, ScrollArea};
-use expression::{Input, Scope};
+use expression::{Input, PlotTarget, Scope};
 use workers::ENGINES;
 use workers::{Answer, State, Worker};
 type Result<T> = std::result::Result<T, String>;
@@ -211,14 +211,22 @@ impl Row {
 }
 
 impl Calculator {
-    pub(super) fn insert_constant(&mut self, value: String) {
-        self.prompt.push_str(&value);
-        self.error = None;
-        self.history = None;
-        self.focus = true;
+    pub(super) fn poll_save(&mut self, ctx: &egui::Context) -> bool {
+        self.panel.poll_save(ctx)
     }
-    fn overlay(&self, body: &str) -> Result<(Input, plot::Graph)> {
-        let (target, function) = plot::overlay_args(body)?;
+    pub(super) fn insert_constant(&mut self, value: String) {
+        let text = if latex::effective_is_latex(&self.prompt, self.input_mode) {
+            match value.as_str() {
+                "pi" => r"\pi",
+                "((1+sqrt(5))/2)" => r"\frac{1+\sqrt{5}}{2}",
+                other => other,
+            }
+        } else {
+            &value
+        };
+        self.fill(format!("{}{text}", self.prompt));
+    }
+    fn overlay(&self, input: &mut Input, target: Option<usize>) -> Result<plot::Graph> {
         let (idx, row) = if let Some(id) = target {
             let index = id.checked_sub(1).ok_or("Plot numbers start at #1.")?;
             let row = self
@@ -238,42 +246,35 @@ impl Calculator {
             .graph
             .clone()
             .ok_or_else(|| format!("#{} is not a plot.", idx + 1))?;
-        let mut input = if latex::effective_is_latex(function, self.input_mode) {
-            latex::compile(&format!("plot {function}"), &self.scope)
-                .map_err(|diags| format_diagnostics(&diags))?
-        } else {
-            self.scope.compile(&format!("plot {function}"))?
-        };
         if input.expr.0 != "plot" {
             return Err("Enter one function to add to the plot.".into());
         }
         graph.add(&input.expr)?;
         input.lowered = format!("Plot #{} + {}", idx + 1, input.expr.1[0].source());
-        Ok((input, graph))
+        Ok(graph)
     }
     fn submit(&mut self) -> Result<()> {
         let mut states = vec![];
-        let is_latex = latex::effective_is_latex(&self.prompt, self.input_mode);
-        let (input, graph) = if let Some(body) = plot::overlay_command(&self.prompt) {
-            let (input, graph) = self.overlay(body)?;
-            (input, Some(graph))
+        let mut input = if latex::effective_is_latex(&self.prompt, self.input_mode) {
+            latex::compile(&self.prompt, &self.scope).map_err(|diags| format_diagnostics(&diags))?
+        } else if let Some(body) = plot::overlay_command(&self.prompt) {
+            let (target, function) = plot::overlay_args(body)?;
+            let mut input = self.scope.compile(&format!("plot {function}"))?;
+            input.target = PlotTarget::Overlay(target);
+            input
         } else {
-            let input = if is_latex {
-                latex::compile(&self.prompt, &self.scope)
-                    .map_err(|diags| format_diagnostics(&diags))?
-            } else {
-                self.scope.compile(&self.prompt)?
-            };
-            let graph = if input.expr.0 == "plot" {
-                Some(plot::Graph::new(&input.expr)?)
-            } else {
+            self.scope.compile(&self.prompt)?
+        };
+        let graph = match input.target {
+            PlotTarget::Overlay(target) => Some(self.overlay(&mut input, target)?),
+            PlotTarget::New if input.expr.0 == "plot" => Some(plot::Graph::new(&input.expr)?),
+            PlotTarget::New => {
                 let workers = self
                     .workers
                     .get_or_insert_with(|| ENGINES.map(Worker::start));
                 states.extend(workers.iter().map(|w| w.submit(&input.expr)));
                 None
-            };
-            (input, graph)
+            }
         };
         self.scroll_to_latest = true;
         self.selected = self.tape.len();
@@ -288,7 +289,7 @@ impl Calculator {
         self.cached_analysis = None;
         self.prompt_preview = Preview::default();
         if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
-            self.panel.record(None, row);
+            self.panel.record(row);
         }
         self.history = None;
         self.focus = true;
@@ -298,7 +299,7 @@ impl Calculator {
         for (idx, row) in self.tape.iter_mut().enumerate() {
             let done = row.poll();
             if done {
-                self.panel.record(Some(ui.ctx()), row);
+                self.panel.record(row);
             }
             if done && !row.questionable() && row.answers().next().is_some() {
                 let source = row.reference();
@@ -551,7 +552,7 @@ impl Calculator {
             });
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
-        self.panel.poll(ui.ctx());
+        self.panel.start_load(ui.ctx());
         self.poll(ui);
         egui::Panel::bottom("calculator_input")
             .resizable(false)
@@ -572,7 +573,7 @@ impl Calculator {
         if self.panel.open {
             if let Some(text) = self.panel.show(ui, &self.tape) {
                 if self.panel.inserting() {
-                    self.fill(format!("{}{text}", self.prompt));
+                    self.insert_constant(text);
                 } else {
                     self.fill(text)
                 }
@@ -717,8 +718,8 @@ impl Calculator {
                     "LaTeX input (auto-detected)",
                     &[
                         (r"\frac{a}{b}, \sqrt[n]{x}, \binom{n}{k}, \alpha + x_1", "Fractions, nth roots, binomials, Greek & subscripted vars"),
-                        (r"\sum_{i=1}^n i^2, \prod_{i=1}^n i, \lim_{x\to 0^+} f(x)", "Sums, products and limits"),
-                        (r"\int_0^1 x\,dx, \iint_{[0,1]\times[0,1]} xy\,dx\,dy, \oint_{|z|=1} \frac{1}{z}\,dz", "1D, box and circle-contour integrals"),
+                        (r"\sum_{i=1}^n i^2, \prod_{i=1}^n i, \lim_{x\to 0^+} \frac{|x|}{x}", "Sums, products and limits"),
+                        (r"\int_0^1 x\,dx, \iint_{[0,1]\times[0,1]} x\,y\,dx\,dy, \oint_{|z|=1} \frac{1}{z}\,dz", "1D, box and circle-contour integrals"),
                         (r"\begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}", "Piecewise functions"),
                         (r"\bigcup_{i=1}^3 \{i\}, \bigoplus_{i=1}^2 A, \bigotimes_{i=1}^2 A", "Indexed unions, direct sums and tensor products"),
                     ],
@@ -1030,6 +1031,18 @@ mod tests {
         for input in ["integral x, x=-1..1", "integral 0, x=0..3"] {
             assert_eq!(check::test(&expr(input), &number(0.)), Check::Passed);
         }
+        // Sage 10.10's symbolic integral disagrees with its own numerical integral.
+        let endpoint = latex::compile(r"\int_0^1 \frac{\sin x}{x}\,dx", &Scope::default())
+            .unwrap()
+            .expr;
+        assert_eq!(
+            check::test(&endpoint, &number(4.087675723956976)),
+            Check::Mismatch
+        );
+        assert_eq!(
+            check::test(&endpoint, &number(0.946083070367183)),
+            Check::Passed
+        );
         let sinc = expr("integral sin(x)/x, x=-1..1");
         assert_eq!(check::test(&sinc, &number(8.1753514479)), Check::Mismatch);
         assert_eq!(check::test(&sinc, &number(1.89216614073)), Check::Passed);
@@ -1087,11 +1100,23 @@ mod tests {
     fn ambiguous_latex_refuses_submission_and_preserves_wip_prompt() {
         let mut calc = Calculator::default();
         for wip in [
+            r"2\sin",
+            r"2\int",
+            r"2\sqrt{+}",
+            r"2\phantom{3}+4",
+            r"\int_0^1\frac{dx}{2,3}",
+            r"\int_0^1 x/dx",
+            r"\frac{d}{di}i^2",
             r"\sin^{-1} x",
             r"\int x^2",
             r"\oint_C z\,dz",
             r"\frac{xy}{2}",
         ] {
+            let analysis = latex::analyze(wip, &calc.scope);
+            assert!(
+                analysis.compiled.is_none() && !analysis.diagnostics.is_empty(),
+                "{wip}"
+            );
             calc.prompt = wip.into();
             let err = calc.submit().unwrap_err();
             assert!(!err.is_empty());
@@ -1104,6 +1129,50 @@ mod tests {
         assert!(!err.is_empty());
         assert_eq!(calc.prompt, "xy + 1");
         assert!(calc.tape.is_empty());
+    }
+
+    #[test]
+    fn plain_calls_degrees_and_latex_constants() {
+        let mut calc = Calculator::default();
+        for call in ["pi()", "e()", "x()", "ans()"] {
+            assert!(calc.scope.compile(call).is_err(), "{call}");
+        }
+        for empty in ["set()", "[]"] {
+            assert!(calc.scope.compile(empty).is_ok());
+        }
+        for text in ["sin(sqrt(900)°)", "sin(sqrt (900)°)"] {
+            assert!((calc.scope.preview(text).unwrap() - 0.5).abs() < 1e-12);
+        }
+        calc.input_mode = latex::InputMode::Latex;
+        for (constant, expected) in [
+            ("pi", std::f64::consts::PI),
+            ("((1+sqrt(5))/2)", 1.618033988749895),
+        ] {
+            calc.prompt.clear();
+            calc.insert_constant(constant.into());
+            let expr = latex::compile(&calc.prompt, &calc.scope).unwrap().expr;
+            assert_eq!(check::value(&expr, "", 0.), Some(expected));
+        }
+    }
+
+    #[test]
+    fn matrix_vote_uses_sage_rows_without_changing_display() {
+        let matrix = |text: &str| {
+            let mut answer = Answer::default();
+            answer.plain = text.to_owned();
+            answer
+        };
+        let mut sage = matrix("[ 7 10]\n[15 22]");
+        sage.approximation = Some("[[7, 10], [15, 22]]".into());
+        let mut states = [
+            State::Done(matrix("{{7,10},{15,22}}")),
+            State::Done(sage),
+            State::Done(matrix("[[7,10],[15,22]]")),
+        ];
+        assert_eq!(check::vote(&states), Vote::Agreed);
+        states[0] = State::Done(matrix("{{1,4},{9,16}}"));
+        assert_eq!(check::vote(&states), Vote::Split(1, 2));
+        assert_eq!(states[1].answer().unwrap().plain, "[ 7 10]\n[15 22]");
     }
 
     #[test]

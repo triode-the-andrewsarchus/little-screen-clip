@@ -1,10 +1,19 @@
 use super::{Result, check::value, expression::Expr};
 use egui_plot::{Line, Plot};
-use little_clip_core::{BackgroundJobs, jobs::task::Task};
+use little_clip_core::{
+    BackgroundJobs,
+    jobs::{JobError, task::Task},
+};
 mod measure;
 mod scale;
 mod snap;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 pub(super) fn has_loop_op(e: &Expr) -> bool {
     matches!(e.0.as_str(), "sum" | "product") || e.1.iter().any(has_loop_op)
@@ -97,7 +106,12 @@ impl Curve {
     }
 }
 
-type ResampleResult = ([f64; 2], Vec<Arc<Samples>>, Vec<snap::Target>);
+enum Refresh {
+    Ready,
+    Waiting,
+    Running(Task<(Vec<Arc<Samples>>, Vec<snap::Target>)>),
+    Failed(JobError),
+}
 
 pub struct Graph {
     measure: bool,
@@ -107,8 +121,7 @@ pub struct Graph {
     curves: Vec<Curve>,
     intersections: Vec<snap::Target>,
     axes: scale::Axes,
-    resample_job: Option<Task<ResampleResult>>,
-    pending_range: Option<[f64; 2]>,
+    refresh: Refresh,
 }
 impl Clone for Graph {
     fn clone(&self) -> Self {
@@ -120,8 +133,10 @@ impl Clone for Graph {
             curves: self.curves.clone(),
             intersections: self.intersections.clone(),
             axes: self.axes,
-            resample_job: None,
-            pending_range: None,
+            refresh: match self.refresh {
+                Refresh::Ready => Refresh::Ready,
+                _ => Refresh::Waiting,
+            },
         }
     }
 }
@@ -149,65 +164,94 @@ impl Graph {
             curves: vec![],
             intersections: vec![],
             axes: Default::default(),
-            resample_job: None,
-            pending_range: None,
+            refresh: Refresh::Ready,
         };
         g.add(e)?;
         Ok(g)
     }
     pub fn add(&mut self, e: &Expr) -> Result<()> {
         let mut curve = Curve::new(e, self.curves.len());
-        curve.sample(self.axes, self.range);
+        let was_heavy = self.has_loops();
+        let heavy = was_heavy || has_loop_op(&curve.bound);
+        curve.sample(self.axes, self.range, heavy, &AtomicBool::new(false));
         if curve.data.segments.is_empty() {
             return Err(
                 "No real samples in this view. Check the interval, axis scales and variable."
                     .into(),
             );
         }
-        for other in &self.curves {
-            snap::intersections(other, &curve, self.axes, &mut self.intersections);
+        // Intersections require every curve to use the same X grid.
+        if !matches!(self.refresh, Refresh::Ready)
+            || (!self.curves.is_empty() && heavy != was_heavy)
+        {
+            self.refresh = Refresh::Waiting;
+        } else {
+            for other in &self.curves {
+                snap::intersections(other, &curve, self.axes, &mut self.intersections);
+            }
         }
         self.curves.push(curve);
         Ok(())
     }
+
+    fn has_loops(&self) -> bool {
+        self.curves.iter().any(|curve| has_loop_op(&curve.bound))
+    }
+
     fn sample(&mut self, range: [f64; 2]) {
         self.range = range;
-        self.resample_job = None;
-        self.pending_range = None;
-        for curve in &mut self.curves {
-            curve.sample(self.axes, range);
+        if self.has_loops() {
+            // Dropping the previous task cancels it. Keep the requested viewport
+            // and current parameters even if the queue is temporarily full.
+            self.refresh = Refresh::Waiting;
+        } else {
+            self.resample(false, &AtomicBool::new(false));
+            self.refresh = Refresh::Ready;
         }
+    }
+
+    fn resample(&mut self, heavy: bool, cancelled: &AtomicBool) {
         self.intersections.clear();
+        for curve in &mut self.curves {
+            curve.sample(self.axes, self.range, heavy, cancelled);
+        }
         for (i, curve) in self.curves.iter().enumerate() {
             for other in &self.curves[..i] {
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
                 snap::intersections(other, curve, self.axes, &mut self.intersections);
             }
         }
     }
-    fn request_sample(&mut self, ctx: &egui::Context, range: [f64; 2], force: bool) {
-        if self.curves.iter().any(|c| has_loop_op(&c.bound)) {
-            if !force && self.pending_range == Some(range) {
-                return;
+
+    fn poll_refresh(&mut self, pool: &BackgroundJobs) {
+        match &self.refresh {
+            Refresh::Waiting => {
+                let mut graph = self.clone();
+                self.refresh = Refresh::Running(Task::start_unbounded(pool, move |cancelled| {
+                    graph.resample(true, cancelled);
+                    let samples = graph.curves.into_iter().map(|curve| curve.data).collect();
+                    (samples, graph.intersections)
+                }));
             }
-            self.pending_range = Some(range);
-            let mut curves = self.curves.clone();
-            let axes = self.axes;
-            self.resample_job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-                for c in &mut curves {
-                    c.sample(axes, range);
-                }
-                let mut intersections = Vec::new();
-                for (i, curve) in curves.iter().enumerate() {
-                    for other in &curves[..i] {
-                        snap::intersections(other, curve, axes, &mut intersections);
+            Refresh::Running(job) => {
+                let Some(result) = job.poll() else {
+                    return;
+                };
+                self.refresh = match result {
+                    Ok((samples, intersections)) => {
+                        for (curve, data) in self.curves.iter_mut().zip(samples) {
+                            curve.data = data;
+                        }
+                        self.intersections = intersections;
+                        Refresh::Ready
                     }
-                }
-                let samples = curves.into_iter().map(|c| c.data).collect();
-                (range, samples, intersections)
-            }));
-            ctx.request_repaint_after(Duration::from_millis(25));
-        } else {
-            self.sample(range);
+                    Err(JobError::QueueFull) => Refresh::Waiting,
+                    Err(error) => Refresh::Failed(error),
+                };
+            }
+            _ => {}
         }
     }
 }
@@ -235,12 +279,15 @@ impl Curve {
             .zip(axes.x.original(hi))
             .is_some_and(|(a, b)| gap(&self.bound, &self.variable, a, b))
     }
-    fn sample(&mut self, axes: scale::Axes, range: [f64; 2]) {
+    fn sample(&mut self, axes: scale::Axes, range: [f64; 2], heavy: bool, cancelled: &AtomicBool) {
         let mut data = Samples::default();
         let f = |u| self.value(axes.x.original(u)?);
         let mut line = Vec::<[f64; 2]>::new();
-        let steps = if has_loop_op(&self.bound) { 192 } else { 768 };
+        let steps = if heavy { 192 } else { 768 };
         for i in 0..=steps {
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
             let x = range[0] + (range[1] - range[0]) * (i as f64 / steps as f64);
             let y = f(x).filter(|&v| axes.y.project(v).is_some());
             if y.is_none()
@@ -275,21 +322,7 @@ impl Curve {
 }
 impl Graph {
     pub fn show(&mut self, ui: &mut egui::Ui, id: usize, generation: u64) {
-        if let Some(job) = &self.resample_job {
-            if let Some(res) = job.poll() {
-                self.resample_job = None;
-                self.pending_range = None;
-                if let Ok((range, samples, intersections)) = res {
-                    self.range = range;
-                    for (c, s) in self.curves.iter_mut().zip(samples) {
-                        c.data = s;
-                    }
-                    self.intersections = intersections;
-                }
-            } else {
-                ui.ctx().request_repaint_after(Duration::from_millis(25));
-            }
-        }
+        self.poll_refresh(BackgroundJobs::global());
         // Resolve once per curve in the current appearance. Markers, probe,
         // controls and labels must agree even when the user changes theme.
         let inks: Vec<_> = self
@@ -314,7 +347,7 @@ impl Graph {
             .inner;
         let domain = self.axes.x.domain(self.domain).unwrap_or(self.domain);
         if reset {
-            self.request_sample(ui.ctx(), domain, true);
+            self.sample(domain);
         }
 
         let plot = Plot::new(("calculator_plot", generation, id))
@@ -335,6 +368,9 @@ impl Graph {
             if range != self.range {
                 next_range = Some(range);
             }
+            if !matches!(self.refresh, Refresh::Ready) {
+                return;
+            }
             for (curve, &ink) in self.curves.iter().zip(&inks) {
                 for segment in &curve.data.segments {
                     p.line(Line::new("", segment.clone()).color(ink).width(2.));
@@ -342,7 +378,32 @@ impl Graph {
             }
         });
         if let Some(range) = next_range {
-            self.request_sample(ui.ctx(), range, false);
+            self.sample(range);
+        }
+        match &self.refresh {
+            Refresh::Ready => {}
+            Refresh::Failed(error) => {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("Plot update failed. {error}"),
+                );
+                if ui.button("Retry plot update").clicked() {
+                    self.refresh = Refresh::Waiting;
+                    ui.ctx().request_repaint();
+                }
+                return;
+            }
+            Refresh::Waiting | Refresh::Running(_) => {
+                ui.ctx().request_repaint_after(Duration::from_millis(25));
+                ui.painter().text(
+                    plot.transform.frame().center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Updating plot…",
+                    egui::FontId::proportional(15.),
+                    ui.visuals().text_color(),
+                );
+                return;
+            }
         }
         if self
             .curves
@@ -406,11 +467,13 @@ mod tests {
             "onplot x^2",
             "onplot #1, x",
             "onplot(2, 2*x)",
+            r"$onplot #2, \sin(x)$",
+            r"\[onplot #1, x^{3}\]",
         ] {
             calc.prompt = text.into();
             calc.submit().unwrap_or_else(|e| panic!("{text}: {e}"));
         }
-        for (row, count) in calc.tape.iter().zip([1, 2, 3, 2, 3]) {
+        for (row, count) in calc.tape.iter().zip([1, 2, 3, 2, 3, 3, 2]) {
             let g = row.graph.as_ref().unwrap();
             assert_eq!(g.domain, [-8., 9.]);
             assert_eq!(g.curves.len(), count);
@@ -418,8 +481,57 @@ mod tests {
                 assert!(g.curves[..idx].iter().all(|other| other.color != c.color));
             }
         }
-        assert!(calc.overlay("#99 x").is_err());
-        assert!(calc.overlay("#0 x").is_err());
+        for command in ["onplot #99 x", "onplot #0 x"] {
+            calc.prompt = command.into();
+            assert!(calc.submit().is_err());
+        }
+    }
+    #[test]
+    fn saturated_queue_and_overlay_retry_the_latest_parameters() {
+        let jobs = BackgroundJobs::new(1, 1);
+        let (started, running) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let timeout = Duration::from_secs(5);
+        let _first = jobs.submit(Duration::MAX, move || {
+            started.send(()).unwrap();
+            wait.recv_timeout(timeout).unwrap();
+        });
+        running.recv_timeout(timeout).unwrap();
+        let _queued = jobs.submit(Duration::MAX, || ());
+        let scope = Scope::default();
+        let input = super::super::latex::compile(r"plot \sum_{i=1}^2 a x", &scope).unwrap();
+        let mut graph = Graph::new(&input.expr).unwrap();
+        let curve = &mut graph.curves[0];
+        curve.params.insert("a".into(), 3.);
+        curve.bound = measure::bind(&curve.expr, &curve.variable, &mut curve.params);
+        graph.sample([-1., 1.]);
+        graph.poll_refresh(&jobs);
+        graph.poll_refresh(&jobs);
+        assert!(matches!(graph.refresh, Refresh::Waiting));
+        let mut overlay = graph.clone();
+        overlay.add(&scope.compile("plot 1").unwrap().expr).unwrap();
+        release.send(()).unwrap();
+        let start = std::time::Instant::now();
+        for pending in [&mut graph, &mut overlay] {
+            while !matches!(pending.refresh, Refresh::Ready) {
+                assert!(start.elapsed() < timeout);
+                pending.poll_refresh(&jobs);
+                std::thread::yield_now();
+            }
+            assert_eq!(pending.curves[0].data.segments[0][0], [-1., -6.]);
+        }
+        assert_eq!(overlay.intersections.len(), 1);
+        overlay.refresh =
+            Refresh::Running(Task::start_unbounded(&jobs, |_| panic!("failed sample")));
+        while matches!(overlay.refresh, Refresh::Running(_)) {
+            assert!(start.elapsed() < timeout);
+            overlay.poll_refresh(&jobs);
+            std::thread::yield_now();
+        }
+        assert!(matches!(
+            overlay.refresh,
+            Refresh::Failed(JobError::Panicked)
+        ));
     }
     #[test]
     fn offset_poles_break_lines_but_roots_do_not() {

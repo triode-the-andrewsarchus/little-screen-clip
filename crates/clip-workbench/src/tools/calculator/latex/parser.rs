@@ -8,7 +8,7 @@ use super::symbols::{
     is_trig_or_log_inverse_ambiguous, math_function,
 };
 use super::{Diagnostic, DiagnosticKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const MAX_DEPTH: usize = 64;
@@ -24,6 +24,7 @@ pub(super) struct Parser<'a, 'b> {
     pub diagnostics: Vec<Diagnostic>,
     depth: usize,
     in_pipe_abs: bool,
+    pub(super) in_integral: bool,
     pub(super) nodes: &'b mut usize,
 }
 
@@ -43,6 +44,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             diagnostics: Vec::new(),
             depth,
             in_pipe_abs: false,
+            in_integral: false,
             nodes,
         }
     }
@@ -333,13 +335,23 @@ impl<'a, 'b> Parser<'a, 'b> {
                     _ => {}
                 }
             }
-            if self.starts_implicit_factor()
-                && let Some(rhs) = self.parse_unary()
-            {
-                acc = self.node("*", vec![acc, rhs]);
-                continue;
+            if !self.starts_implicit_factor() {
+                break;
             }
-            break;
+            let span = self.span_or_eof();
+            let before = self.diagnostics.len();
+            let Some(rhs) = self.parse_unary() else {
+                if self.diagnostics.len() == before {
+                    self.diag(
+                        DiagnosticKind::Incomplete,
+                        span,
+                        "Incomplete factor in product",
+                        None,
+                    );
+                }
+                return None;
+            };
+            acc = self.node("*", vec![acc, rhs]);
         }
         Some(acc)
     }
@@ -1161,6 +1173,15 @@ impl<'a, 'b> Parser<'a, 'b> {
 
         // Detect \frac{d}{dx}, \frac{d^n}{dx^n}, \frac{\partial}{\partial x}, \frac{\partial^n}{\partial x^n}
         if let Some((var, order)) = self.try_derivative_operator(num_tokens, den_tokens) {
+            if !is_variable(&var) {
+                self.diag(
+                    DiagnosticKind::Unsupported,
+                    span,
+                    "Differentiation requires a variable",
+                    Some("Use x or t".into()),
+                );
+                return None;
+            }
             let target = self.parse_big_op_body();
             let Some(target) = target else {
                 self.diag(
@@ -1282,9 +1303,17 @@ impl<'a, 'b> Parser<'a, 'b> {
         let rad = self.parse_slice(rad_slice, span.clone(), "Empty \\sqrt{}")?;
         if let Some(idx_slice) = index_slice {
             let n = self.parse_slice(idx_slice, span, "Empty root index in \\sqrt[]")?;
-            let one = self.atom("1");
-            let inv = self.node("/", vec![one, n]);
-            Some(self.node("^", vec![rad, inv]))
+            // Even roots have no negative real branch. Keep the principal
+            // complex value, including agreement between square-root spellings.
+            match n.0.parse::<u64>() {
+                Ok(2) => Some(self.node("sqrt", vec![rad])),
+                Ok(index) if index > 0 && index.is_multiple_of(2) => {
+                    let one = self.atom("1");
+                    let inv = self.node("/", vec![one, n]);
+                    Some(self.node("^", vec![rad, inv]))
+                }
+                _ => Some(self.node("nthroot", vec![rad, n])),
+            }
         } else {
             Some(self.node("sqrt", vec![rad]))
         }
@@ -1682,12 +1711,12 @@ impl<'a, 'b> Parser<'a, 'b> {
         Some(arg)
     }
 
-    fn starts_bare_var_or_const(&self) -> bool {
+    fn starts_bare_var_or_const(&mut self) -> bool {
         let Some(tok) = self.peek() else {
             return false;
         };
         match &tok.kind {
-            TokenKind::Ident(_) => true,
+            TokenKind::Ident(_) => !self.in_integral || !self.at_differential(),
             TokenKind::Command(c) => constant_atom(c).is_some() || greek_variable(c).is_some(),
             _ => false,
         }
@@ -1931,7 +1960,12 @@ impl<'a, 'b> Parser<'a, 'b> {
             );
             return None;
         }
-        Some(expr.1)
+        let mut items = expr.1;
+        if expr.0 == "set" {
+            let mut seen = HashSet::new();
+            items.retain(|item| seen.insert(item.clone()));
+        }
+        Some(items)
     }
 
     fn parse_limit(&mut self, op_span: Range<usize>) -> Option<Expr> {
@@ -2119,113 +2153,41 @@ pub(super) fn subst_ast(expr: &Expr, var: &str, val: &Expr, budget: &mut usize) 
             Some(expr.clone())
         };
     }
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        (
-            "sum"
-            | "product"
-            | "indexed_union"
-            | "indexed_intersect"
-            | "indexed_direct_sum"
-            | "indexed_tensor_product",
-            [body, v, lo, hi],
-        ) if v.1.is_empty() && v.0 == var => {
-            return Some(Expr(
-                expr.0.clone(),
-                vec![
-                    clone_within_budget(body, budget)?,
-                    clone_within_budget(v, budget)?,
-                    subst_ast(lo, var, val, budget)?,
-                    subst_ast(hi, var, val, budget)?,
-                ],
-            ));
+    let Some(binder) = expr.binder() else {
+        let args = expr
+            .1
+            .iter()
+            .map(|child| subst_ast(child, var, val, budget))
+            .collect::<Option<_>>()?;
+        return Some(Expr(expr.0.clone(), args));
+    };
+    let args = &expr.1;
+    *budget = budget.checked_sub(1 + usize::from(!args[1].1.is_empty()))?;
+    let mut name = binder.0.clone();
+    let body = if name == var {
+        clone_within_budget(&args[0], budget)?
+    } else if val.has_free(&name) && args[0].has_free(var) {
+        // Rename only the inner binder. Its bounds still see the outer variable.
+        let fresh = (0..=MAX_NODES)
+            .map(|n| format!("t{n}"))
+            .find(|v| v != var && !expr.contains_atom(v) && !val.contains_atom(v))?;
+        let renamed = subst_ast(&args[0], &name, &Expr(fresh.clone(), vec![]), budget)?;
+        name = fresh;
+        subst_ast(&renamed, var, val, budget)?
+    } else {
+        subst_ast(&args[0], var, val, budget)?
+    };
+    let mut declaration = Expr(name, vec![]);
+    if !args[1].1.is_empty() {
+        let mut parts = vec![declaration];
+        for bound in &args[1].1[1..] {
+            parts.push(subst_ast(bound, var, val, budget)?);
         }
-        ("integrate" | "integral" | "nintegrate", [_, v]) if v.1.is_empty() && v.0 == var => {
-            return clone_within_budget(expr, budget);
-        }
-        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi])
-            if v.1.is_empty() && v.0 == var =>
-        {
-            return Some(Expr(
-                expr.0.clone(),
-                vec![
-                    clone_within_budget(body, budget)?,
-                    clone_within_budget(v, budget)?,
-                    subst_ast(lo, var, val, budget)?,
-                    subst_ast(hi, var, val, budget)?,
-                ],
-            ));
-        }
-        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
-            if list.0 == "list"
-                && list.1.len() == 3
-                && list.1[0].1.is_empty()
-                && list.1[0].0 == var =>
-        {
-            return Some(Expr(
-                expr.0.clone(),
-                vec![
-                    clone_within_budget(body, budget)?,
-                    Expr(
-                        list.0.clone(),
-                        vec![
-                            clone_within_budget(&list.1[0], budget)?,
-                            subst_ast(&list.1[1], var, val, budget)?,
-                            subst_ast(&list.1[2], var, val, budget)?,
-                        ],
-                    ),
-                ],
-            ));
-        }
-        ("diff" | "derivative", [_, v]) if v.1.is_empty() && v.0 == var => {
-            return clone_within_budget(expr, budget);
-        }
-        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() && v.0 == var => {
-            return Some(Expr(
-                expr.0.clone(),
-                vec![
-                    clone_within_budget(body, budget)?,
-                    clone_within_budget(v, budget)?,
-                    subst_ast(order, var, val, budget)?,
-                ],
-            ));
-        }
-        ("limit", [body, eq, rest @ ..])
-            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() && eq.1[0].0 == var =>
-        {
-            let mut out = vec![
-                clone_within_budget(body, budget)?,
-                Expr(
-                    eq.0.clone(),
-                    vec![
-                        clone_within_budget(&eq.1[0], budget)?,
-                        subst_ast(&eq.1[1], var, val, budget)?,
-                    ],
-                ),
-            ];
-            for c in rest {
-                out.push(subst_ast(c, var, val, budget)?);
-            }
-            return Some(Expr(expr.0.clone(), out));
-        }
-        ("solve", [_, v]) if v.1.is_empty() && v.0 == var => {
-            return clone_within_budget(expr, budget);
-        }
-        ("taylor", [body, v, pt, order]) if v.1.is_empty() && v.0 == var => {
-            return Some(Expr(
-                expr.0.clone(),
-                vec![
-                    clone_within_budget(body, budget)?,
-                    clone_within_budget(v, budget)?,
-                    subst_ast(pt, var, val, budget)?,
-                    subst_ast(order, var, val, budget)?,
-                ],
-            ));
-        }
-        _ => {}
+        declaration = Expr(args[1].0.clone(), parts);
     }
-    let mut children = Vec::with_capacity(expr.1.len());
-    for c in &expr.1 {
-        children.push(subst_ast(c, var, val, budget)?);
+    let mut children = vec![body, declaration];
+    for child in &args[2..] {
+        children.push(subst_ast(child, var, val, budget)?);
     }
     Some(Expr(expr.0.clone(), children))
 }

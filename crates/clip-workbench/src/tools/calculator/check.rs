@@ -84,77 +84,34 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -
         _ => match e.1.as_slice() {
             [] => match e.0.as_str() {
                 "pi" => std::f64::consts::PI,
-                "e" => std::f64::consts::E,
+                "e" => env("e").unwrap_or(std::f64::consts::E),
                 s => env(s).or_else(|| s.parse().ok())?,
             },
             [a] => unary(&e.0, value_with(a, env, budget)?)?,
-            [base_expr, exp_expr] => {
-                let a = value_with(base_expr, env, budget)?;
-                match e.0.as_str() {
-                    "+" => a + value_with(exp_expr, env, budget)?,
-                    "-" => a - value_with(exp_expr, env, budget)?,
-                    "*" => a * value_with(exp_expr, env, budget)?,
-                    "/" => a / value_with(exp_expr, env, budget)?,
-                    "^" => {
-                        if a < 0.0
-                            && let Some((p, q)) = rational_exp(exp_expr, env, budget)
-                        {
-                            if q % 2 == 1 {
-                                let mag = (-a).powf(p as f64 / q as f64);
-                                if p.abs() % 2 == 1 { -mag } else { mag }
-                            } else {
-                                return None;
-                            }
-                        } else {
-                            let b = value_with(exp_expr, env, budget)?;
-                            a.powf(b)
-                        }
-                    }
-                    "log" => a.log(value_with(exp_expr, env, budget)?),
-                    _ => return None,
-                }
-            }
+            [left, right] => binary(
+                &e.0,
+                value_with(left, env, budget)?,
+                value_with(right, env, budget)?,
+            )?,
             _ => return None,
         },
     };
     v.is_finite().then_some(v)
 }
 
-fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a.max(1)
-}
-
-fn rational_exp(
-    expr: &Expr,
-    env: &dyn Fn(&str) -> Option<f64>,
-    budget: &mut usize,
-) -> Option<(i64, i64)> {
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        ("neg", [inner]) => {
-            let (p, q) = rational_exp(inner, env, budget)?;
-            Some((-p, q))
-        }
-        ("/", [num, den]) => {
-            let p_raw = as_small_int(value_with(num, env, budget)?, -1_000_000, 1_000_000)?;
-            let q_raw = as_small_int(value_with(den, env, budget)?, -1_000_000, 1_000_000)?;
-            if q_raw == 0 {
-                return None;
-            }
-            let (p, q) = if q_raw < 0 {
-                (-p_raw, -q_raw)
-            } else {
-                (p_raw, q_raw)
-            };
-            let g = gcd_u64(p.unsigned_abs(), q.unsigned_abs()) as i64;
-            Some((p / g, q / g))
-        }
-        _ => None,
-    }
+fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
+    Some(match op {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => a * b,
+        "/" => a / b,
+        "^" => a.powf(b),
+        "log" => a.log(b),
+        "nthroot" if b == 0. || b.fract() != 0. => return None,
+        "nthroot" if a < 0. && b.abs() % 2. == 1. => -(-a).powf(b.recip()),
+        "nthroot" => a.powf(b.recip()),
+        _ => return None,
+    })
 }
 
 fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
@@ -274,7 +231,7 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     ) {
         return Some(close(za.re, zb.re) && close(za.im, zb.im));
     }
-    if let Some(res) = structured_collection_agree(&a.plain, &b.plain, 0) {
+    if let Some(res) = structured_collection_agree(collection_text(a), collection_text(b), 0) {
         return Some(res);
     }
     compare(
@@ -316,7 +273,7 @@ fn eval_complex(e: &Expr, depth: usize) -> Option<Complex64> {
     let mut val = match e.1.as_slice() {
         [] => match e.0.as_str() {
             "i" | "I" => Complex64::i(),
-            "pi" => Complex64::new(std::f64::consts::PI, 0.0),
+            "pi" | "Pi" => Complex64::new(std::f64::consts::PI, 0.0),
             "e" => Complex64::new(std::f64::consts::E, 0.0),
             s => Complex64::new(s.parse::<f64>().ok()?, 0.0),
         },
@@ -406,6 +363,20 @@ fn split_top_level_commas(inner: &str) -> Option<Vec<&str>> {
 fn strip_matched_delims(text: &str, open: char, close: char) -> Option<&str> {
     let inner = text.trim().strip_prefix(open)?.strip_suffix(close)?;
     Some(inner)
+}
+
+// Sage displays matrices as whitespace-aligned rows. Its decimal rendering
+// provides unambiguous row and column boundaries, even for a single row.
+fn collection_text(answer: &Answer) -> &str {
+    if answer.plain.starts_with('[')
+        && !answer.plain.starts_with("[[")
+        && let Some(rows) = answer.approximation.as_deref()
+        && rows.starts_with("[[")
+        && rows.len() <= 16384
+    {
+        return rows;
+    }
+    &answer.plain
 }
 
 fn parse_matrix_entries(text: &str) -> Option<Vec<Vec<&str>>> {
@@ -743,8 +714,10 @@ mod tests {
 
     #[test]
     fn agree_supports_complex_matrix_set_and_vector_equivalence() {
+        assert_eq!(agree(&ans("(2*I)*Pi"), &ans("2*I*pi")), Some(true));
         assert_eq!(agree(&ans("1 + 2*i"), &ans("1+2*I")), Some(true));
         assert_eq!(agree(&ans("sqrt(-1)"), &ans("0 + 1i")), Some(true));
+        assert_eq!(agree(&ans("(2*I)*Pi"), &ans("2*I*pi")), Some(true));
         assert_eq!(agree(&ans("1 + 2*i"), &ans("1 + 3*i")), Some(false));
 
         assert_eq!(
@@ -775,14 +748,13 @@ mod tests {
         let pole = |x: f64| (x != 0.0).then(|| 1.0 / x);
         assert!(simpson(pole, 0.0, 1.0, 1024).is_none());
 
-        let expr_cbrt = super::super::expression::parse("(-8)^(1/3)").unwrap();
-        assert!((value(&expr_cbrt, "", 0.0).unwrap() + 2.0).abs() < 1e-12);
-        let expr_2_3 = super::super::expression::parse("(-8)^(2/3)").unwrap();
-        assert!((value(&expr_2_3, "", 0.0).unwrap() - 4.0).abs() < 1e-12);
-        let expr_neg = super::super::expression::parse("(-8)^(-1/3)").unwrap();
-        assert!((value(&expr_neg, "", 0.0).unwrap() + 0.5).abs() < 1e-12);
-        let expr_sqrt = super::super::expression::parse("(-8)^(1/2)").unwrap();
-        assert_eq!(value(&expr_sqrt, "", 0.0), None);
+        let root = super::super::expression::parse("nthroot(-8,3)").unwrap();
+        assert!((value(&root, "", 0.0).unwrap() + 2.0).abs() < 1e-12);
+        // Principal fractional powers are complex here, outside the real preview.
+        for input in ["(-8)^(1/3)", "(-8)^(2/3)", "(-8)^(-1/3)", "(-8)^(1/2)"] {
+            let power = super::super::expression::parse(input).unwrap();
+            assert_eq!(value(&power, "", 0.0), None);
+        }
 
         let diff_expr = super::super::expression::parse("diff(sin(100*x), x)").unwrap();
         let mut good = Answer::default();
