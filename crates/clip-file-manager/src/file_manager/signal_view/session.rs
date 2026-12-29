@@ -60,6 +60,41 @@ pub(in crate::file_manager) fn preview(
     data
 }
 
+/// Saved intervals only. A passive tile never opens any recording.
+pub(in crate::file_manager) struct Timeline {
+    pub span: Range<f64>,
+    pub equations: usize,
+    pub recordings: Vec<(String, Range<f64>)>,
+}
+impl Timeline {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let (recipe, _) = Recipe::read(path)?;
+        let recordings = recipe
+            .sources
+            .iter()
+            .map(|source| {
+                let filename = source
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(64)
+                    .collect::<String>();
+                (
+                    format!("{filename} · {} channels", source.channels.len()),
+                    source.clock().workspace_range(&source.native_domain),
+                )
+            })
+            .collect();
+        Ok(Self {
+            span: recipe.span,
+            equations: recipe.derived.equation_count(),
+            recordings,
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Recipe {
     version: u32,
@@ -376,7 +411,11 @@ impl SavedSource {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<Source, String> {
-        if path.components().any(|c| !matches!(c,std::path::Component::Normal(name) if !name.as_encoded_bytes().starts_with(b"."))) {
+        if path.components().any(|c| match c {
+            std::path::Component::CurDir => false,
+            std::path::Component::Normal(name) => name.as_encoded_bytes().starts_with(b"."),
+            _ => true,
+        }) {
             return Err("Only relative recordings inside this board are available".into());
         }
         let file = root
@@ -1003,6 +1042,9 @@ mod tests {
         Recipe::take(&viewer)
             .write(Target::New(path.clone()))
             .unwrap();
+        let timeline = Timeline::read(&path).unwrap();
+        assert_eq!(timeline.recordings.len(), 1);
+        assert!(timeline.recordings[0].0.contains("trace.vcd"));
         let load = || Viewer::restore(&path, Some((&root, Path::new(""))), &cancel).unwrap();
         let board = load();
         assert!(!board.can_save_open_recipe());

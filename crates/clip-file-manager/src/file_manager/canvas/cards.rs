@@ -33,6 +33,7 @@ pub(super) enum Card {
     Base(Arc<files::bases::Summary>),
     Sheet(Box<spreadsheet::SpreadsheetSheet>),
     Map(Box<files::geography::Preview>),
+    Analysis(files::signal_view::session::Timeline),
     Samples(Vec<little_clip_core::multisample::Region>),
     Code(Vec<text_strip::ExcerptLine>),
     Wave(Vec<f32>, Vec<[u8; 3]>),

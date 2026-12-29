@@ -58,6 +58,7 @@ impl Card {
                 let scene = &board.scene;
                 scene.paint(ui, rect, scene.fit(rect), c, None, None);
             }
+            Self::Analysis(timeline) => analysis(ui, rect, timeline, c),
             Self::Base(summary) => files::bases::show_list(ui, rect, summary, c),
             Self::Map(map) => map.paint_map(ui, rect, maps, c),
             Self::Samples(regions) => samples(&painter, rect, regions, palette),
@@ -97,6 +98,59 @@ impl Card {
                 ),
                 c.text_primary,
             ),
+        }
+    }
+}
+
+fn analysis(
+    ui: &Ui,
+    rect: Rect,
+    session: &files::signal_view::session::Timeline,
+    c: WorkbenchColors,
+) {
+    let painter = ui.painter_at(rect);
+    let span = &session.span;
+    let domain = session.recordings.iter().fold(span.clone(), |d, (_, r)| {
+        d.start.min(r.start)..d.end.max(r.end)
+    });
+    let width = domain.end - domain.start;
+    if !width.is_finite() || width <= 0. {
+        return;
+    }
+    let x = |t: f64| rect.left() + ((t - domain.start) / width) as f32 * rect.width();
+    let count = session.recordings.len();
+    painter.text(
+        rect.left_top(),
+        egui::Align2::LEFT_TOP,
+        format!("{count} recordings · {} equations", session.equations),
+        FontId::proportional(13.),
+        c.text_primary,
+    );
+    let top = rect.top() + 20.;
+    if top >= rect.bottom() {
+        return;
+    }
+    let row = ((rect.bottom() - top) / count.max(1) as f32).min(32.);
+    let area = Rect::from_min_max(pos2(x(span.start), top), pos2(x(span.end), rect.bottom()));
+    painter.rect_filled(area, 1., c.accent.gamma_multiply(0.18));
+    for (i, (label, range)) in session.recordings.iter().enumerate() {
+        let y = top + row * (i + 1) as f32;
+        painter.rect_filled(
+            Rect::from_min_max(
+                pos2(x(range.start), y - (row * 0.4).min(6.)),
+                pos2(x(range.end), y),
+            ),
+            1.,
+            c.accent,
+        );
+        if row >= 22. {
+            painter.text(
+                pos2(rect.left(), y - row),
+                egui::Align2::LEFT_TOP,
+                label,
+                FontId::proportional(11.),
+                c.text_secondary,
+            );
         }
     }
 }
