@@ -15,11 +15,19 @@ impl Graph {
             + self.nodes.iter().map(|n| n.0.capacity()).sum::<usize>()
             + self.edges.capacity() * size_of::<(usize, usize)>()
     }
-    pub fn read(file: &mut (impl Read + Seek), png: bool, token: &AtomicBool) -> Option<Self> {
-        file.rewind().ok()?;
-        if png {
-            return crate::character_card::container::workflow(file, token);
+    pub fn read_json(
+        path: &std::path::Path,
+        file: &mut (impl Read + Seek),
+        bytes: u64,
+        token: &AtomicBool,
+    ) -> Option<Self> {
+        if bytes > 2_097_152
+            || !path.extension()?.eq_ignore_ascii_case("json")
+            || token.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
         }
+        file.rewind().ok()?;
         let mut bytes = vec![];
         file.take(2_097_153).read_to_end(&mut bytes).ok()?;
         Self::parse(&bytes)

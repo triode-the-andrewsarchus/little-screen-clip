@@ -147,3 +147,25 @@ fn reads_webp_exif_comments_with_riff_padding_and_legacy_serializations() {
     truncated[4..8].copy_from_slice(&4_u32.to_le_bytes());
     assert!(card(truncated).is_none());
 }
+
+#[test]
+fn png_metadata_prefers_layout_to_prompt_and_character_to_either() {
+    let layout = png_chunk(
+        b"tEXt",
+        b"workflow\0{\"nodes\":[{\"type\":\"Layout\",\"pos\":[0,0],\"id\":1}],\"links\":[]}",
+    );
+    let prompt = png_chunk(
+        b"tEXt",
+        b"prompt\0{\"1\":{\"class_type\":\"API\",\"inputs\":{}}}",
+    );
+    let read = |chunks| ImageMetadata::read(&mut Cursor::new(png(chunks)), &AtomicBool::new(false));
+    for chunks in [
+        vec![layout.clone(), prompt.clone()],
+        vec![prompt, layout.clone()],
+    ] {
+        assert_eq!(read(chunks).workflow.unwrap().nodes[0].0, "Layout");
+    }
+    let mixed = read(vec![layout, text("chara", V2)]);
+    assert_eq!(mixed.card.unwrap().name, "Iona");
+    assert!(mixed.workflow.is_none());
+}

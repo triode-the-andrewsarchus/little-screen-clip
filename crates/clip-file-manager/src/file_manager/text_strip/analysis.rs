@@ -34,14 +34,9 @@ pub(in crate::file_manager) fn load(
     let neutral =
         bytes > 16 * 1024 * 1024 || shape.lines > 250_000 || shape.longest > stream::LINE_LIMIT;
     let (mut document, syntax, markdown) = prepare(path, source.clone(), &shape, neutral);
-    if bytes <= 2_097_152
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-    {
-        document.workflow =
-            clip_file_formats::workflow::Graph::read(&mut file, false, cancelled).map(Arc::new);
-    }
+    document.workflow =
+        clip_file_formats::workflow::Graph::read_json(path, &mut file, bytes, cancelled)
+            .map(Arc::new);
     document.diagram = super::super::diagram_strip::Document::read(
         path,
         &mut file,

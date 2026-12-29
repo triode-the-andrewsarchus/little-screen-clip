@@ -78,18 +78,8 @@ fn analyze(
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    let (exact, card) = source_metadata(path, &source, cancelled)?;
-    let workflow = if card.is_none()
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-    {
-        let (mut file, _) =
-            crate::file_source::ReadCheck::default().open(path, Some(&source), cancelled)?;
-        clip_file_formats::workflow::Graph::read(&mut file, true, cancelled).map(Arc::new)
-    } else {
-        None
-    };
+    let (exact, character_card::ImageMetadata { card, workflow }) =
+        source_metadata(path, &source, cancelled)?;
     source.check()?;
     super::filesystem::check_revision(path, revision)?;
     if cancelled.load(Ordering::Relaxed) {
@@ -130,24 +120,24 @@ fn source_metadata(
     path: &Path,
     source: &FileSource,
     cancelled: &AtomicBool,
-) -> Result<(Option<String>, Option<character_card::Summary>), String> {
+) -> Result<(Option<String>, character_card::ImageMetadata), String> {
     let Ok(input) = little_clip_core::kernel_interface::open_content(path, true) else {
-        return Ok((None, None));
+        return Ok((None, Default::default()));
     };
     source.check_file(&input)?;
-    let card = if path.extension().is_some_and(|ext| {
+    let embedded = if path.extension().is_some_and(|ext| {
         ext.eq_ignore_ascii_case("png")
             || ext.eq_ignore_ascii_case("apng")
             || ext.eq_ignore_ascii_case("webp")
     }) {
-        character_card::summary(&mut std::io::BufReader::new(&input), cancelled)
+        character_card::ImageMetadata::read(&mut std::io::BufReader::new(&input), cancelled)
     } else {
-        None
+        Default::default()
     };
     let exact = source
         .sha256(&input, cancelled, Duration::from_secs(10))
         .ok();
-    Ok((exact, card))
+    Ok((exact, embedded))
 }
 
 #[cfg(test)]

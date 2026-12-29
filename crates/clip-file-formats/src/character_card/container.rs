@@ -72,30 +72,40 @@ impl Format {
 }
 
 pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Option<Parsed> {
+    scan(input, cancelled, None)
+}
+
+pub(super) fn scan(
+    input: &mut (impl Read + Seek),
+    cancelled: &AtomicBool,
+    mut graph: Option<&mut Option<crate::workflow::Graph>>,
+) -> Option<Parsed> {
+    // Keep the card probe's candidate budget independent from workflow chunks.
+    let mut graphs_left = 8;
     extract(input, cancelled, |kind, buf, candidates| {
         if &kind == b"EXIF" {
             return webp(buf).map(|card| (true, card));
+        }
+        if graphs_left > 0
+            && let Some(slot) = graph.as_deref_mut()
+            && let Some((key, payload)) =
+                png_text(kind, buf, &mut graphs_left, &[b"workflow", b"prompt"])
+        {
+            let layout = key.eq_ignore_ascii_case(b"workflow");
+            if (layout || slot.is_none())
+                && let Some(parsed) = crate::workflow::Graph::parse(&payload)
+            {
+                *slot = Some(parsed);
+                if layout {
+                    graphs_left = 0;
+                }
+            }
+            return None;
         }
         let (keyword, payload) = png_text(kind, buf, candidates, &[b"chara", b"ccv3"])?;
         let v3 = keyword.eq_ignore_ascii_case(b"ccv3");
         let card = parse_payload(&payload)?;
         (!v3 || card.spec == "CCv3").then_some((v3, card))
-    })
-}
-
-pub(crate) fn workflow(
-    input: &mut (impl Read + Seek),
-    cancelled: &AtomicBool,
-) -> Option<crate::workflow::Graph> {
-    extract(input, cancelled, |kind, buf, candidates| {
-        if &kind == b"EXIF" {
-            return None;
-        }
-        let (key, payload) = png_text(kind, buf, candidates, &[b"workflow", b"prompt"])?;
-        Some((
-            key.eq_ignore_ascii_case(b"workflow"),
-            crate::workflow::Graph::parse(&payload)?,
-        ))
     })
 }
 

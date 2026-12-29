@@ -1,6 +1,6 @@
 //! Bounded, read-only character cards. A text chunk alone does not turn an
 //! ordinary portrait into a card. Prompts and asset links remain inert text.
-pub(crate) mod container;
+mod container;
 
 use serde_json::Value;
 use std::{
@@ -239,6 +239,27 @@ fn details(data: &Value) -> Vec<Field> {
         });
     }
     fields
+}
+
+/// One pass over image metadata for both Files and Canvas. A recognized
+/// character card takes priority even when the PNG also embeds its workflow.
+#[derive(Default)]
+pub struct ImageMetadata {
+    pub card: Option<Summary>,
+    pub workflow: Option<std::sync::Arc<crate::workflow::Graph>>,
+}
+
+impl ImageMetadata {
+    pub fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Self {
+        let mut graph = None;
+        let card = container::scan(input, cancelled, Some(&mut graph)).map(|c| c.summary());
+        let workflow = if card.is_none() && !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            graph.map(std::sync::Arc::new)
+        } else {
+            None
+        };
+        Self { card, workflow }
+    }
 }
 
 pub fn summary(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Option<Summary> {

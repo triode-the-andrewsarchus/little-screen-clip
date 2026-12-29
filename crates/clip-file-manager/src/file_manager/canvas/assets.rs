@@ -44,7 +44,7 @@ static VIDEOS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(Pool::External, 1, IN_FLIGHT));
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Image,
     Video,
     Card,
@@ -53,7 +53,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(name: &str) -> Option<Self> {
+    pub(super) fn of(name: &str) -> Option<Self> {
         let path = Path::new(name);
         if path.components().any(|c| match c {
             std::path::Component::CurDir => false,
@@ -280,23 +280,21 @@ impl Sources {
             return None;
         }
         let pixels = raster(&file, &source, self.edge, cancel)?;
-        if matches!(format, Png | WebP)
-            && let Some(card) = clip_file_formats::character_card::summary(&mut file, cancel)
-        {
+        if matches!(format, Png | WebP) {
+            let embedded = clip_file_formats::character_card::ImageMetadata::read(
+                &mut std::io::BufReader::new(&file),
+                cancel,
+            );
             source.check_file(&file).ok()?;
-            return Some(Preview::Character(
-                color_image(pixels, self.edge)?,
-                Box::new(card),
-            ));
-        }
-        if format == Png
-            && let Some(graph) = clip_file_formats::workflow::Graph::read(&mut file, true, cancel)
-        {
-            source.check_file(&file).ok()?;
-            return Some(Preview::Workflow(
-                color_image(pixels, self.edge)?,
-                Arc::new(graph),
-            ));
+            if let Some(card) = embedded.card {
+                return Some(Preview::Character(
+                    color_image(pixels, self.edge)?,
+                    Box::new(card),
+                ));
+            }
+            if let Some(graph) = embedded.workflow {
+                return Some(Preview::Workflow(color_image(pixels, self.edge)?, graph));
+            }
         }
         file.rewind().ok()?;
         if motion::animated(&file, format) {
