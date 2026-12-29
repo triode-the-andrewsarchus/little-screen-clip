@@ -200,6 +200,11 @@ fn is_inspection(ext: &str) -> bool {
             | "deb"
             | "rpm"
             | "appimage"
+            | "msi"
+            | "dmg"
+            | "wpd"
+            | "pages"
+            | "m4s"
             | "pkg.tar.zst"
             | "pkg.tar.xz"
             | "dbc"
@@ -731,6 +736,7 @@ mod tests {
             ("a.VCV", Format::VcvPatch),
             ("a.VCVSS", Format::VcvPatch),
             ("layer.GER", Format::Eda),
+            ("layer.PHO", Format::Eda),
             ("drill.DRL", Format::Eda),
             ("drill.XLN", Format::Eda),
             ("pick.POS", Format::Eda),

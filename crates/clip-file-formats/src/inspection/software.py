@@ -1,4 +1,5 @@
-"""Read package metadata and bytes on stdout. The host prepends libarchive.py.
+"""Read package metadata and bytes on stdout. The host prepends libarchive.py,
+applications.py and disk.py.
 No executable is invoked from the package and no archive path is written.
 """
 
@@ -301,12 +302,12 @@ SEVEN = next(
 )
 
 
-def app_member(name):
+def archive_member(fmt, name, limit=2 << 20):
     # Use exact literal matching. Stop parsing switches and @list files.
-    cmd = [SEVEN, "x", "-so", "-tSquashFS", "-spd", "--", "/input", name]
+    cmd = [SEVEN, "x", "-so", "-t" + fmt, "-spd", "--", "/input", name]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        data = proc.stdout.read((2 << 20) + 1)
-        if len(data) > 2 << 20:
+        data = proc.stdout.read(limit + 1)
+        if len(data) > limit:
             proc.kill()
             return b""
         return data if not proc.wait() else b""
@@ -353,8 +354,8 @@ def squash(inv,f):
     filesystem(inv, "SquashFS")
 
 
-def list_filesystem(inv,fmt):
-    cmd = [SEVEN, "l", "-t"+fmt, "-slt", "-ba", "/input"]
+def list_filesystem(inv, fmt):
+    cmd = [SEVEN, "l", "-t" + fmt, "-slt", "/input"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         listing = proc.stdout.read((8 << 20) + 1)
         if len(listing) > 8 << 20:
@@ -362,24 +363,40 @@ def list_filesystem(inv,fmt):
             inv.limited = True
         elif proc.wait() != 0:
             raise ValueError("Could not list filesystem")
-    return listing.decode(errors="replace").split("\n\n")
+    def fields(entry):
+        return dict(s.split(" = ", 1) for s in entry.splitlines() if " = " in s)
+
+    header, sep, body = listing.decode(errors="replace").partition("\n----------\n")
+    if not sep:
+        raise ValueError("Missing filesystem inventory")
+    if len(listing) > 8 << 20:
+        body = body.rpartition("\n\n")[0]
+    # Nested images have a separate header for the inner filesystem.
+    return fields(header.rpartition("\n--\n")[2]), map(fields, body.split("\n\n"))
 
 
-def filesystem(inv,fmt):
-    for entry in list_filesystem(inv,fmt):
-        fields = dict(s.split(" = ", 1) for s in entry.splitlines() if " = " in s)
+def volume_entry_type(fields):
+    # Windows volumes may expose only 7-Zip's Folder flag. A POSIX mode
+    # takes precedence so a device or pipe is never presented as a file.
+    mode = fields.get("Mode", "")[:1]
+    if mode:
+        return {"-": "File", "d": "Directory", "l": "Symbolic link"}.get(mode, "Special")
+    return {"+": "Directory", "-": "File"}.get(fields.get("Folder"), "Special")
+
+
+def filesystem(inv, fmt):
+    header, entries = list_filesystem(inv, fmt)
+    if inv.ext in ("img", "dmg"):
+        volume_fields(inv, header)
+    for fields in entries:
         name = fields.get("Path", "")
         if not name or name.startswith(("-", "@", "/")):
             continue
-        mode = {"-": "File", "d": "Directory", "l": "Symbolic link"}.get(
-            fields.get("Mode", "")[:1], "Special"
-        )
+        mode = volume_entry_type(fields)
         size = int(fields.get("Size") or 0)
         if inv.ext == "appimage":
-            inv.inspect(name, mode, size, lambda: app_member(name))
+            inv.inspect(name, mode, size, lambda: archive_member("SquashFS", name))
         else:
-            if fmt == "Iso":
-                mode = "Directory" if fields.get("Folder") == "+" else "File"
             inv.add(name, mode, size)
 
 
@@ -388,6 +405,10 @@ def main(ext):
     with open("/input", "rb", buffering=0) as f:
         if ext in ("jar", "war", "ear", "crx", "xpi", "apk"):
             application(inv, f)
+        elif ext == "msi":
+            installer(inv, f)
+        elif ext in ("dmg", "img"):
+            disk_image(inv, f)
         elif ext in ("squashfs","sqfs"):
             squash(inv, f)
         elif ext == "iso":

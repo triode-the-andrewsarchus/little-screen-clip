@@ -1,14 +1,6 @@
 use super::*;
-use std::{fs, path::Path};
-
-fn fixture(name: &str) -> File {
-    File::open(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-    .unwrap()
-}
+use crate::inspection::fixture;
+use std::fs;
 
 fn arrays(preview: Inspection) -> Box<Arrays> {
     let Visual::Arrays(data) = preview.report.visual else {

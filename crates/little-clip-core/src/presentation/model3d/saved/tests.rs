@@ -125,6 +125,158 @@ fn embedded_sketchup_and_dwf_packages_select_named_views() {
 }
 
 #[test]
+fn dwf_uses_absolute_offsets_and_namespaced_thumbnail_roles() {
+    let manifest = br#"<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0">
+        <dwf:Properties><dwf:Property name="SourceProductName" value="Inventor"/></dwf:Properties>
+        <dwf:Sections>
+          <dwf:Section type="com.autodesk.dwf.eModelGlobal" name="global"/>
+          <dwf:Section type="com.autodesk.dwf.eModel" title="Robot arm">
+            <dwf:Toc>
+              <dwf:Resource dwf:role="texture" dwf:href="preview.png"/>
+              <dwf:Resource dwf:role="thumbnail" dwf:href="eModel_9\ABC.png"/>
+              <dwf:Resource dwf:role="3d streaming graphics" dwf:href="eModel_9\ABC.w3d"/>
+            </dwf:Toc>
+          </dwf:Section>
+        </dwf:Sections>
+    </dwf:Manifest>"#;
+    let mut output = Cursor::new(Vec::new());
+    output.write_all(b"(DWF V06.01)").unwrap();
+    let mut zip = zip::ZipWriter::new(output);
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("manifest.xml", options).unwrap();
+    zip.write_all(manifest).unwrap();
+    zip.start_file(r"eModel_9\ABC.png", options).unwrap();
+    zip.write_all(&artwork()).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    assert!(crate::zip_content::archive(&bytes).is_err());
+    assert!(crate::zip_content::archive(&bytes[12..]).is_err());
+    assert!(crate::zip_content::prefixed_archive(&bytes, usize::MAX).is_err());
+    let view = snapshot("DWF", &bytes).unwrap();
+    assert_eq!(view.image.unwrap().width, 3);
+    for pair in [
+        ("DWF version", "06.01"),
+        ("Created with", "Inventor"),
+        ("Resources", "3"),
+        ("Graphics streams", "1"),
+        ("Declared previews", "1"),
+        ("Models", "1"),
+        ("Model 1", "Robot arm"),
+    ] {
+        assert!(view.details.contains(&(pair.0.into(), pair.1.into())));
+    }
+    let only_texture = package(&[("manifest.xml", manifest), ("preview.png", &artwork())]);
+    assert!(snapshot("dwf", &only_texture).unwrap().image.is_none());
+    let repackaged = package(&[
+        ("dwf/documents/1/manifest.xml", manifest),
+        ("dwf/documents/1/eModel_9/ABC.png", &artwork()),
+    ]);
+    assert_eq!(
+        snapshot("dwfx", &repackaged).unwrap().image.unwrap().width,
+        3
+    );
+}
+
+#[test]
+fn dwfx_lists_sheets_and_resolves_an_opc_cover_in_the_package_only() {
+    let manifest = br#"<Manifest version="6.0"><Sections>
+        <Section type="com.autodesk.dwf.ePlot" title="Plan &amp; layout"/>
+        <Section type="com.autodesk.dwf.ePlot" name="Elevation"/>
+    </Sections></Manifest>"#;
+    let properties =
+        br#"<DWFProperties><Property name="DWFFormatVersion" value="7.00"/></DWFProperties>"#;
+    let rels = br#"<Relationships>
+        <Relationship Type="metadata/thumbnail" TargetMode="External" Target="/x.png"/>
+        <Relationship Type="metadata/thumbnail" Target="/data/B234.png"/>
+    </Relationships>"#;
+    let bytes = package(&[
+        ("[Content_Types].xml", b"<Types/>"),
+        ("dwf/documents/1/manifest.xml", manifest),
+        ("dwf/documents/1/7.DWFProperties.xml", properties),
+        ("dwf/documents/1/page.fpage", b"<FixedPage/>"),
+        ("_rels/.rels", rels),
+        ("data/B234.png", &artwork()),
+    ]);
+    let view = snapshot("dwfx", &bytes).unwrap();
+    assert_eq!(view.image.unwrap().height, 2);
+    for pair in [
+        ("DWF version", "7.00"),
+        ("Manifest version", "6.0"),
+        ("Sheets", "2"),
+        ("Sheet 1", "Plan & layout"),
+        ("Sheet 2", "Elevation"),
+        ("Fixed pages", "1"),
+    ] {
+        assert!(view.details.contains(&(pair.0.into(), pair.1.into())));
+    }
+    let malformed = package(&[(
+        "manifest.xml",
+        br#"<!DOCTYPE Manifest [<!ENTITY x 'entity'>]><Manifest>&x;</Manifest>"#,
+    )]);
+    assert!(snapshot("dwfx", &malformed).is_err());
+}
+
+#[test]
+fn dwfx_maps_each_saved_view_to_its_sheet_and_deduplicates_the_cover() {
+    let manifest = br#"<Manifest><Sections>
+       <Section type="com.autodesk.dwf.ePlot" title="Plan">
+         <Resource role="thumbnail" href="/pages/a.png"/>
+       </Section>
+       <Section type="com.autodesk.dwf.ePlot" title="Unpublished"/>
+       <Section type="com.autodesk.dwf.eModel" title="Perspective">
+         <Resource role="thumbnail" href="/pages/b.png"/>
+       </Section>
+    </Sections></Manifest>"#;
+    let rels = br#"<Relationships>
+        <Relationship Type="metadata/thumbnail" Target="/pages/a.png"/>
+    </Relationships>"#;
+    let mut second = Cursor::new(Vec::new());
+    image::RgbaImage::new(7, 5)
+        .write_to(&mut second, ImageFormat::Png)
+        .unwrap();
+    let data = package(&[
+        ("_rels/.rels", rels),
+        ("dwf/documents/1/manifest.xml", manifest),
+        ("pages/a.png", &artwork()),
+        ("pages/b.png", second.get_ref()),
+    ]);
+    let (view, sheets) =
+        read_with_sheets(Path::new("plan.dwfx"), &data, &AtomicBool::new(false)).unwrap();
+    assert!(!sheets.limited);
+    assert_eq!(view.image, snapshot("dwfx", &data).unwrap().image);
+    assert_eq!(sheets.images.len(), 2);
+    for ((row, image), (title, width)) in
+        sheets.images.iter().zip([("Plan", 3), ("Perspective", 7)])
+    {
+        assert_eq!(view.details[row.unwrap()].1, title);
+        assert_eq!(image.width, width);
+    }
+}
+
+#[test]
+fn dwf_caps_sheet_decodes_and_keeps_the_full_count() {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut manifest = String::from("<Manifest>");
+    let image = artwork();
+    let options = zip::write::SimpleFileOptions::default();
+    for i in 0..40 {
+        zip.start_file(format!("{i}.png"), options).unwrap();
+        zip.write_all(&image).unwrap();
+        manifest.push_str(&format!(
+            r#"<Section type="ePlot" title="Page {i}"><Resource role="thumbnail" href="{i}.png"/></Section>"#
+        ));
+    }
+    manifest.push_str("</Manifest>");
+    zip.start_file("manifest.xml", options).unwrap();
+    zip.write_all(manifest.as_bytes()).unwrap();
+    let data = zip.finish().unwrap().into_inner();
+    let (view, sheets) =
+        read_with_sheets(Path::new("plan.dwf"), &data, &AtomicBool::new(false)).unwrap();
+    assert!(sheets.limited);
+    assert_eq!(sheets.images.len(), 32);
+    assert!(view.details.contains(&("Sheets".into(), "40".into())));
+}
+
+#[test]
 fn archicad_uses_project_preview_object_only() {
     let mut bytes = b"ROF FDB ".to_vec();
     bytes.resize(32, 0);

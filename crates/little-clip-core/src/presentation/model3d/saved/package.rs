@@ -1,6 +1,10 @@
 //! Read the saved project view, never a material, user attachment or arbitrary
 //! image in the package. A distributed Fusion archive identifies its root by name.
-use super::{IMAGE_BYTES, Kind, MAX_BYTES, PNG, Preview, ZIP, cancelled, locate, picture, wide};
+mod dwf;
+
+use super::{
+    IMAGE_BYTES, Kind, MAX_BYTES, PNG, Preview, Sheets, ZIP, cancelled, locate, picture, wide,
+};
 use crate::zip_content;
 use std::{io::Cursor, sync::atomic::AtomicBool};
 type Archive<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
@@ -10,6 +14,7 @@ pub(super) fn inspect(
     kind: Kind,
     bytes: &[u8],
     cancel: &AtomicBool,
+    sheets: Option<&mut Sheets>,
 ) -> Result<(), String> {
     if matches!(kind, Kind::Sketchup) {
         let n = usize::from(*bytes.get(35).ok_or("Missing SketchUp version")?);
@@ -25,7 +30,11 @@ pub(super) fn inspect(
         }
     }
     let at = locate(bytes, ZIP, 160).ok_or("Missing CAD package")?;
-    let mut zip = zip_content::archive(&bytes[at..])?;
+    let mut zip = if matches!(kind, Kind::Dwf) {
+        dwf::open(view, bytes, at)?
+    } else {
+        zip_content::archive(&bytes[at..])?
+    };
     cancelled(cancel)?;
     view.details
         .push(("Package entries".into(), zip.len().to_string()));
@@ -40,7 +49,8 @@ pub(super) fn inspect(
             }
             Ok(())
         }
-        Kind::ThreeDXml | Kind::Fusion | Kind::Dwf => design(view, kind, &mut zip),
+        Kind::Dwf => dwf::inspect(view, &mut zip, cancel, sheets),
+        Kind::ThreeDXml | Kind::Fusion => design(view, kind, &mut zip),
         _ => Err("Unsupported CAD package".into()),
     }
 }
@@ -80,7 +90,6 @@ fn design(view: &mut Preview, kind: Kind, zip: &mut Archive<'_>) -> Result<(), S
         let lower = name.to_ascii_lowercase();
         manifest |= match kind {
             Kind::Fusion => lower == "manifest.dat",
-            Kind::Dwf => matches!(lower.as_str(), "manifest.xml" | "[content_types].xml"),
             Kind::ThreeDXml => lower == "manifest.xml",
             _ => false,
         };
@@ -98,6 +107,14 @@ fn design(view: &mut Preview, kind: Kind, zip: &mut Archive<'_>) -> Result<(), S
         view.details
             .push(("Representation files".into(), parts.to_string()));
     }
+    view.image = largest_preview(zip, candidates);
+    Ok(())
+}
+
+fn largest_preview(
+    zip: &mut Archive<'_>,
+    mut candidates: Vec<String>,
+) -> Option<crate::ImageThumbnail> {
     // Prefer larger saved pictures, keeping all access inside the document.
     candidates.sort_by_cached_key(|name| {
         std::cmp::Reverse(
@@ -107,11 +124,10 @@ fn design(view: &mut Preview, kind: Kind, zip: &mut Archive<'_>) -> Result<(), S
                 .filter(|&n| n <= IMAGE_BYTES as u64),
         )
     });
-    view.image = candidates
+    candidates
         .iter()
         .take(3)
-        .find_map(|path| preview(zip, path));
-    Ok(())
+        .find_map(|path| preview(zip, path))
 }
 
 fn is_preview(kind: Kind, name: &str) -> bool {

@@ -31,6 +31,7 @@ fn shared_names_require_layout_records() {
             "Autodesk EAGLE PCB",
         ),
         ("board.asc", "!PADS-POWERPCB-V10.0", "PADS Layout"),
+        ("board.PCB", "!PADS-POWERPCB-V9.4-BASIC!", "PADS Layout"),
         (
             "board.CPA",
             "\n(CADSTARPCB\n (HEADER",

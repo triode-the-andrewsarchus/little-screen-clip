@@ -169,13 +169,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.mxf` — Material eXchange Format; video playback, frame thumbnails, timeline strips and hover scrubbing through the shared bounded FFmpeg/Timelens paths (available codecs depend on installed helpers)
       - [ ] Material Package metadata, track timecodes, and descriptive metadata tracks
     - [x] `.qt` — QuickTime movie; playback and timeline strips via FFmpeg
-  - [ ] Streaming media playlists and segments
-    - [ ] `.m3u8` — HLS playlist
-    - [ ] `.mpd` — MPEG-DASH media presentation description
-    - [ ] `.m4s` — MPEG-DASH ISO media segment
-  - [ ] 360-degree camera video and metadata
-    - [ ] `.insv` — Insta360 video
-    - [ ] `.insp` — Insta360 photo
+  - [x] Streaming media playlists and segments — passive Files and Canvas inspection with decoded-field comparison. No media, manifests or keys are fetched.
+    - [x] `.m3u8`, `.m3u` — HLS master and media playlists, variant bandwidth, duration and partial segment timelines, discontinuities, sequence numbers and byte ranges. Ordinary audio playlists keep local playback.
+    - [x] Identified `.mpd` — MPEG-DASH periods, adaptation sets, representations, inherited codec and size fields, segment templates and compressed timeline runs.
+    - [x] `.m4s` — ISO BMFF initialization and media fragments. Inspect byte ranges, codecs, track timescales, sample counts, decode times and run sizes without scanning media payloads.
+  - [x] 360-degree camera media — display the recorded image or first non-cover video stream. Stitching, stabilization and companion lens pairing are outside the preview.
+    - [x] `.insv` — timeline, player, track count, validated camera trailer and track header comparison. Oversized streams retain a header inspector in Files.
+    - [x] `.insp` — JPEG image strips, full image viewer, camera footer metadata and pixel comparison.
   - [ ] Subtitle and caption files
     - [x] `.srt` — SubRip; UTF-8 cue timeline and list strip with gaps/overlaps, cue/source navigation, and guarded text editing (2 MiB edit / 8 MiB preview limits; formatting retained as literal text)
     - [x] `.ass` — Advanced SubStation Alpha v4+; UTF-8 cue timeline/list strip, speaker and style metadata, cue/source navigation and guarded source editing; styles, override tags, comments and attachments remain passive and preserved in source
@@ -218,7 +218,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.snd` — distinguish Sun/NeXT files from Akai MPC samples
   - [x] `.caf` — Apple Core Audio Format; PCM and Apple Lossless in Audio Studio, playback, waveform strips and region export
   - [ ] `.dts`, `.dtshd` — DTS / DTS-HD audio (May need disambiguation with Device Tree Source files on `.dts`)
-  - [x] `.m3u`, `.m3u8`, `.pls`, `.xspf` — playlist entries and user-selected playback of relative local audio. HLS streams are outside this reader.
+  - [x] `.m3u`, `.m3u8`, `.pls`, `.xspf` — playlist entries and user-selected playback of relative local audio. HLS opens the offline inspector described above.
   - [x] `.asx` — XML playlists with titles and first media references. Local audio can be played on request. Nested playlists and base redirects are excluded.
   - [x] `.m4b` — MPEG-4 audiobook; Audio Studio, playback, waveform strips, and region export
     - [ ] Chapter markers, bookmark metadata, and audiobook tags
@@ -461,7 +461,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.ott` — OpenDocument text templates
   - [ ] `.odm` — OpenDocument master documents and linked chapters
   - [x] `.odg`, `.otg` — OpenDocument drawings and drawing templates through LibreOffice
-  - [ ] `.wpd` — Corel WordPerfect document (file format version, document body text, formatting codes, and metadata headers)
+  - [x] `.wpd` — WordPerfect paragraph reading, formatting summaries, metadata and available WPC header fields via sandboxed libwpd.
   - [x] `.gdoc`, `.gsheet`, `.gslides`, `.gform`, `.gdraw` — JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.
     - [ ] ID-only Drive pointers and separate owner or resource key metadata
   - [x] `.rtf`
@@ -478,8 +478,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Presentation properties, slide titles, and presentation notes
   - [x] `.pptm`, `.potx`, `.potm`, `.ppsx`, `.ppsm`, `.pps`, `.otp` — paginated presentations, templates and slide shows using headless LibreOffice with macros disabled. The viewer works on the converted PDF.
   - [ ] `.mpp` — Microsoft Project plan (task hierarchy outline, Gantt chart milestones, start/finish dates, dependencies, percent complete, and resource allocations)
-  - [ ] `.pages` — Apple Pages document
-  - [ ] `.key` — Apple Keynote presentation (May need disambiguation with cryptographic private keys)
+  - [x] `.pages` — packaged Pages XML and IWA documents with saved previews, extracted paragraphs and format metadata via sandboxed libetonyek.
+  - [x] Identified `.key` — packaged Keynote slides, text and available saved thumbnails. Requires an iWork index and successful Keynote import. Folder packages, encrypted documents and layout reconstruction remain unsupported.
   - [ ] `.one`, `.onepkg` — Microsoft OneNote notebook / package
   - [ ] `.org` — Emacs Org-mode document (May need disambiguation with Lotus Organizer files)
     - [ ] File keywords (`#+TITLE:`, `#+AUTHOR:`, `#+TAGS:`) and property drawers (`:PROPERTIES:`)
@@ -552,7 +552,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.x_t`, `.x_b`, `.x_p` — supported Parasolid parts through xtopen and STEP. Check conversion warnings. Text and binary parts tested.
     - [x] `.jt` — embedded display meshes in supported JT 9.5, 10.0 and 10.3 scenes.
       - [ ] Earlier JT versions, external assemblies and exact surfaces.
-    - [x] `.dwf`, `.dwfx` — published document index and saved preview where present.
+    - [x] `.dwf`, `.dwfx` — published model and sheet records, resources and a selector for up to 32 saved previews. No W2D or W3D rendering.
     - [ ] `.ogex` — Open Game Engine Exchange
     - [ ] `.u3d` — Universal 3D (3D PDF embedding)
     - [ ] `.prc` — Product Representation Compact (3D PDF / CAD) (May need disambiguation with Palm OS applications and Mobipocket eBooks)
@@ -630,9 +630,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] Altium Designer — `.PcbDoc` via KiCad, `.SchDoc` drawings, `.PrjPcb` document lists, `.SchLib` and `.PcbLib` galleries. CircuitMaker, CircuitStudio and SolidWorks PCB board aliases use the same importer where compatible.
         - [ ] Integrated `.IntLib` libraries and edition-specific readers.
       - [x] Allegro `.brd`. OrCAD Capture `.dsn` shows a supported first page or a directory index. `.olb` lists library entries. Distinguish Specctra and Proteus by content.
-      - [x] Siemens PADS Layout ASCII `.asc` and PADS Logic / PowerLogic first schematic sheet in recognized `.sch`, `.txt` or `.asc` exports.
-        - [x] Native `.pcb` revision `0x2026` — board contours, side-specific component origins and net names.
-        - [ ] Native routing, other PADS revisions and binary Logic designs.
+      - [x] Siemens PADS Layout ASCII `.asc`, `.pcb` and PADS Logic / PowerLogic first schematic sheet in recognized `.sch`, `.txt` or `.asc` exports.
+        - [x] Native PADS `.pcb` revisions `0x2021` and `0x2025`–`0x2027` — board contours, rotated and mirrored footprints, pad faces, drills, traces, vias, saved copper pours and net names. Shared strip, layered viewer, geometry comparison and Canvas. Older recognized layouts can expose references and nets. Other validated SDB revisions retain a section inventory.
+        - [ ] Per-trace net assignment, full layer-specific pad stacks, paste and mask artwork, geometry for other PADS revisions and binary Logic designs.
       - [ ] Siemens Xpedition and PADS Professional native databases.
       - [x] CADSTAR `.cpa` board and `.csa` schematic archives. Schematic preview uses first-sheet paths and component origins.
       - [ ] Zuken CR-8000 native designs.
@@ -661,7 +661,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.raw` — SPICE / LTspice waveform data (transient, AC and DC sweeps, and operating points)
     - [x] `.asc` — LTspice schematic (content-probed drawing with local symbol definitions)
     - [x] `.plt` — LTspice plot settings (pane layout and configured trace names)
-    - [x] `.gbr`, `.ger` — Gerber PCB fabrication layer
+    - [x] `.gbr`, `.ger`, `.pho` — Gerber PCB fabrication and photoplot layers
       - [x] RS-274X header attributes (layer type, copper thickness, polarity, units)
     - [x] `.gbrjob` — KiCad Gerber Job specification (JSON board outline dimensions, multi-layer stackup [copper, dielectric, solder mask colors, silkscreen thicknesses], finish type, and layer-to-file mapping)
     - [x] `.pos` — Pick and place / component centroid file for automated surface-mount assembly (RefDes, package, layer [Top/Bottom], X/Y coordinates, and rotation angle)
@@ -1086,14 +1086,14 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.rpm` — RPM headers, required package names and a CPIO payload tree. Signatures are not verified.
     - [x] RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor)
   - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
-  - [ ] `.msi` — Windows Installer package
+  - [x] `.msi` — Windows Installer product metadata and declared directory, component and file tables. No installation, action execution or transform evaluation.
   - [ ] `.appx`, `.msix` — Windows App package
   - [x] `.crx` — Chrome extension v2/v3 container, manifest fields, requested permissions, host scopes, icon and inventory
   - [x] `.xpi` — Firefox WebExtension manifest fields, requested permissions, host scopes, icon and inventory
-  - [ ] `.dmg` — Apple disk image
+  - [x] `.dmg` — UDIF trailer, partition layout and supported single-volume inventories without mounting.
   - [x] `.iso` — ISO 9660 optical disc image
     - [x] Volume descriptors (volume identifier, system identifier, publisher, preparer, timestamps)
-  - [ ] `.img` — raw disk image (May need disambiguation with GEM bitmap images)
+  - [x] Identified `.img` — MBR, GPT and filesystem signatures, supported volume inventories via sandboxed 7-Zip. XFS and exFAT show geometry. Multiple volumes retain their partition map.
   - [ ] `.chd` — Compressed Hunks of Data (MAME / RetroArch lossless compressed optical disc and hard-drive image; media type, hunk size, compression codec, SHA-1 checksum, and track metadata)
   - [ ] `.vdi` — VirtualBox disk image
   - [ ] `.vmdk` — VMware virtual disk image

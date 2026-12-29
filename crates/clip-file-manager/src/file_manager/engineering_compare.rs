@@ -5,6 +5,7 @@ mod eda_fields;
 mod facts;
 mod fonts;
 mod raw;
+mod records;
 mod tag_memory;
 use super::{
     navigation::{self, Wheel},
@@ -56,7 +57,7 @@ struct Input {
     facts: Facts,
     font: Option<fonts::Font>,
     cad: Option<cad::Snapshot>,
-    saved_cad: bool,
+    decoded_fields: bool,
     eda: Option<little_clip_core::eda::EdaFormat>,
 }
 
@@ -127,7 +128,7 @@ impl Viewer {
             }),
             _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
             _ if cad::available(&sources, 0, 1) => Mode::Models,
-            _ if sources[0].saved_cad && sources[1].saved_cad => Mode::Fields,
+            _ if sources[0].decoded_fields && sources[1].decoded_fields => Mode::Fields,
             _ => Mode::Sources,
         };
         Ok(Self {
@@ -664,7 +665,8 @@ fn engineering_format(path: &Path, cancel: &AtomicBool) -> Option<Format> {
 }
 
 pub(super) fn supports_semantic_comparison(path: &Path, cancel: &AtomicBool) -> bool {
-    fonts::candidate(path, cancel)
+    records::candidate(path, cancel)
+        || fonts::candidate(path, cancel)
         || cad::model(path)
         || engineering_format(path, cancel).is_some()
         || super::eda::identified(path, cancel)
@@ -700,6 +702,7 @@ impl Input {
         }
         let font = fonts::load(&path, &mut handle, cancel, &mut facts);
         let (cad, saved_cad) = cad::load(&path, &handle, cancel, &mut facts);
+        let decoded_fields = saved_cad || records::load(&path, &mut handle, cancel, &mut facts);
         if cancel.load(Ordering::Relaxed) {
             return Err("Comparison cancelled".into());
         }
@@ -727,7 +730,7 @@ impl Input {
             facts,
             font,
             cad,
-            saved_cad,
+            decoded_fields,
             eda,
         })
     }
@@ -921,7 +924,7 @@ mod tests {
     #[test]
     fn artwork_pair_keeps_the_physical_cursor_when_switching_sides() {
         let folder = tempfile::tempdir().unwrap();
-        let paths = ["before.gbr", "after.gbr"].map(|name| folder.path().join(name));
+        let paths = ["before.gbr", "after.PHO"].map(|name| folder.path().join(name));
         for (path, coordinate) in paths.iter().zip([4_000_000, 8_000_000]) {
             std::fs::write(
                 path,

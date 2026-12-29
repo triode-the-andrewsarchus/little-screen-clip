@@ -25,6 +25,8 @@ pub(in crate::file_manager) struct Inspector {
     matches: Vec<usize>,
     selected: usize,
     initialized: bool,
+    reading: bool,
+    page: usize,
     seek: bool,
     zoom: f32,
     stretch: f32,
@@ -62,6 +64,7 @@ impl Inspector {
         }
         if !self.initialized {
             self.initialized = true;
+            self.reading = !doc.reading_order.is_empty() && matches!(doc.visual, Visual::List);
             if let Visual::Graph(g) = &doc.visual
                 && let Some(root) = g.nodes.iter().position(|node| node.sheet == 0)
             {
@@ -70,6 +73,9 @@ impl Inspector {
         }
         self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
         self.matches.retain(|i| *i < doc.rows.len());
+        if self.document_text(ui, doc, c) {
+            return;
+        }
         if !self.controls(ui, doc, c) {
             return;
         }
@@ -108,6 +114,72 @@ impl Inspector {
             self.select(index);
         }
         self.records(ui, doc);
+    }
+
+    fn document_text(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) -> bool {
+        // Keep layout bounded even when paragraphs contain a lot of text.
+        const PER_PAGE: usize = 12;
+        if doc.reading_order.is_empty() {
+            return false;
+        }
+        let count = doc.reading_order.len().div_ceil(PER_PAGE);
+        self.page = self.page.min(count - 1);
+        ui.horizontal_wrapped(|ui| {
+            clip_ui::buttons::choice(ui, &mut self.reading, false, "Inspect");
+            clip_ui::buttons::choice(ui, &mut self.reading, true, "Read text");
+            if self.reading {
+                ui.label(&doc.summary);
+                if doc.limited {
+                    ui.colored_label(c.warning, "Partial preview");
+                }
+                if count > 1 {
+                    if ui
+                        .add_enabled(self.page > 0, egui::Button::new("Previous"))
+                        .clicked()
+                    {
+                        self.page -= 1;
+                    }
+                    ui.label(format!("{}/{count}", self.page + 1));
+                    if ui
+                        .add_enabled(self.page + 1 < count, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        self.page += 1;
+                    }
+                }
+            }
+        });
+        if self.reading {
+            egui::ScrollArea::vertical()
+                .id_salt(("text", self.page))
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width().min(840.));
+                    for &index in doc
+                        .reading_order
+                        .iter()
+                        .skip(self.page * PER_PAGE)
+                        .take(PER_PAGE)
+                    {
+                        let row = &doc.rows[index];
+                        ui.add_space(8.);
+                        if ui
+                            .small_button(&row.name)
+                            .on_hover_text("Inspect this record")
+                            .clicked()
+                        {
+                            self.select(index);
+                            self.reading = false;
+                        }
+                        let text = if row.detail.is_empty() {
+                            &row.value
+                        } else {
+                            &row.detail
+                        };
+                        ui.add(egui::Label::new(text).wrap().selectable(true));
+                    }
+                });
+        }
+        self.reading
     }
 
     fn show_record(
@@ -163,6 +235,18 @@ impl Inspector {
                 }
             }
             _ => {
+                let height = if matches!(doc.visual, Visual::Timeline { .. }) {
+                    let lanes = doc
+                        .rows
+                        .iter()
+                        .filter_map(|r| r.span)
+                        .map(|s| s.lane + 1)
+                        .max()
+                        .unwrap_or(1);
+                    height.min(20. + 42. * lanes as f32)
+                } else {
+                    height
+                };
                 let (rect, response) = ui.allocate_exact_size(
                     vec2(ui.available_width().max(1.), height),
                     egui::Sense::click(),
@@ -202,7 +286,9 @@ impl Inspector {
                     .enumerate()
                     .filter_map(|(i, r)| {
                         (r.name.to_lowercase().contains(&needle)
-                            || r.value.to_lowercase().contains(&needle))
+                            || r.value.to_lowercase().contains(&needle)
+                            || (!doc.reading_order.is_empty()
+                                && r.detail.to_lowercase().contains(&needle)))
                         .then_some(i)
                     })
                     .collect();
@@ -503,6 +589,15 @@ fn paint_picture(ui: &Ui, rect: Rect, tex: &egui::TextureHandle) {
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
     if !rect.is_positive() {
         return;
+    }
+    if matches!(doc.visual, Visual::List) && !doc.reading_order.is_empty() {
+        return facts(
+            ui,
+            rect,
+            &doc.summary,
+            doc.reading_order.iter().map(|&i| &doc.rows[i]),
+            c,
+        );
     }
     let n = match &doc.visual {
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
@@ -839,7 +934,10 @@ fn timeline(
         let y = top + s.lane as f32 * height;
         let block = Rect::from_min_max(
             pos2(x(s.start), y),
-            pos2(x(s.end).max(x(s.start) + 1.5), y + (height * 0.85).max(1.)),
+            pos2(
+                (x(s.end) - 1.).max(x(s.start) + 1.5),
+                y + (height * 0.85).max(1.),
+            ),
         )
         .intersect(rect);
         if !block.is_positive() {

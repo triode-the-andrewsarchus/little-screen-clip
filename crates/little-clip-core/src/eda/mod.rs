@@ -64,6 +64,7 @@ pub enum EdaFormat {
 
 const UNIFIED_EXT_MAP: &[(&str, EdaFormat)] = &[
     ("ger", EdaFormat::Gerber),
+    ("pho", EdaFormat::Gerber),
     ("drl", EdaFormat::Excellon),
     ("xln", EdaFormat::Excellon),
     ("pos", EdaFormat::PickAndPlace),
@@ -187,7 +188,12 @@ impl Document {
         cancelled: &AtomicBool,
     ) -> Result<ImageThumbnail, String> {
         match self {
-            Self::Drawing(doc) => doc.render(None, max_size, &Default::default(), cancelled),
+            Self::Drawing(doc) => doc.render_fit(
+                doc.board_bounds.unwrap_or(doc.bounds),
+                max_size,
+                &Default::default(),
+                cancelled,
+            ),
             Self::Gerber(doc) => doc.render_thumbnail(max_size, cancelled),
             Self::PickAndPlace(doc) => doc.render_thumbnail(max_size, cancelled),
             Self::Hpgl(doc) => doc.render_thumbnail(max_size, cancelled),
@@ -444,14 +450,10 @@ fn parse_with_companions(
         return imports::parse(path, bytes, cancelled);
     }
     match ext.as_str() {
-        "gbr" => {
-            if crate::brushes::is_gimp_gbr_header(bytes) {
-                return Err("File is a GIMP binary brush, not a Gerber layer".into());
-            }
-            gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
-                .map(|doc| Document::Gerber(Box::new(doc)))
+        "gbr" if crate::brushes::is_gimp_gbr_header(bytes) => {
+            Err("File is a GIMP binary brush, not a Gerber layer".into())
         }
-        "ger" => {
+        "gbr" | "ger" | "pho" => {
             gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
                 .map(|doc| Document::Gerber(Box::new(doc)))
         }

@@ -6,7 +6,7 @@ Open a supported file in Files to inspect its metadata and preview. List strips 
 
 | Files | Preview and inspection | Limits |
 | --- | --- | --- |
-| Gerber `.gbr`, `.ger` | RS-274X and X2 artwork, units, coordinate format, polarity, aperture counts, file attributes and copper thickness when present. The raster composites dark and clear objects in order. | Content probing separates Gerber `.gbr` from GIMP brushes. The decoder reports unsupported aperture and image transforms. Solid rectangular apertures support legacy linear draws. Other nonstandard sweeps can be approximate. |
+| Gerber `.gbr`, `.ger`, `.pho` | RS-274X and X2 artwork, units, coordinate format, polarity, aperture counts, file attributes and copper thickness when present. The raster composites dark and clear objects in order. | Content probing separates Gerber `.gbr` from GIMP brushes. The decoder reports unsupported aperture and image transforms. Solid rectangular apertures support legacy linear draws. Other nonstandard sweeps can be approximate. |
 | Excellon `.drl`, `.xln` | Drill hits, slots and routed paths in millimeters, with tool diameters, coordinate format and counts from the plotted geometry. | Consecutive cut segments can form one routed path. Tool-up travel is excluded. Commands the flattener cannot interpret are reported. |
 | Placement `.pos` | KiCad ASCII and column-qualified CSV or TSV. Inspect reference, package, side, position and rotation. Coordinates convert mm, inches or mils to millimeters. | The parser retains up to 200,000 placements. The viewer scrolls through all retained rows and uses the original placement when selecting a filtered row. |
 | HPGL `.hpgl`, plotter `.plt` | Pen strokes, arcs, circles, labels, and anisotropic, isotropic and point-factor coordinate scaling. | Invalid or unsupported scaling stops the preview with a source-line diagnostic. Polygon buffers stop a partial preview at `PM`, `EP` or `FP`. Filled rectangles and wedges show a disclosed outline approximation. Device-specific printing, advanced fills and printer containers are outside the preview. |
@@ -25,6 +25,7 @@ Open the drawing to toggle layers, inspect the decoded records and zoom into det
 
 | Source | What to look for |
 | --- | --- |
+| Native PADS `.pcb` | Inspect [footprints and saved copper](Studios/engineering-user.md#pads-boards), including traces, vias, drills and filled areas. **PADS database** in Details identifies the revision. Older or incomplete layouts may show only placements or a record list. Pad faces are approximate and the preview does not check electrical connectivity. |
 | Altium, Allegro, EAGLE XML, PADS Layout ASCII, CADSTAR, P-CAD, gEDA, Fabmaster, EasyEDA and legacy KiCad boards | Look for the source family above the converted board. The source panel shows KiCad’s conversion. To inspect a multi-board EasyEDA project, export one board first. |
 | Altium projects and libraries, EAGLE libraries | Browse document names or a gallery of individually scaled symbols and footprints. The spacing between gallery cells has no physical meaning. |
 | Altium, EAGLE, legacy KiCad, EasyEDA, CADSTAR, OrCAD Capture, PADS Logic, gEDA and Qucs schematics | Inspect wires, labels and component locations. Some readers show only the first sheet or use markers when symbol geometry is missing. |

@@ -323,11 +323,13 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
         include_bytes!("../../../../../little-clip-core/tests/fixtures/embroidery/Wildflower.pes"),
     );
     assert!(matches!(load("sew.pes").unwrap(), View::Embroidery(_)));
-    put(
-        "line.gbr",
-        b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
-    );
-    assert!(matches!(load("line.gbr").unwrap(), View::Eda(..)));
+    for layer in ["line.gbr", "line.PHO"] {
+        put(
+            layer,
+            b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
+        );
+        assert!(matches!(load(layer).unwrap(), View::Eda(..)));
+    }
     put(
         "brush.vbr",
         b"GIMP-VBR\n1.5\nStar Tip\ncircle\n15\n24\n5\n0.75\n1.0\n0.0\n",
@@ -407,6 +409,14 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
         (
             "synth.vcvm",
             r#"{"plugin":"Test","model":"Input","params":[{"id":1,"value":0.8}]}"#,
+        ),
+        (
+            "concert.m3u8",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\ntrack.m4s\n#EXT-X-ENDLIST",
+        ),
+        (
+            "concert.mpd",
+            r#"<MPD><Period><AdaptationSet><Representation id="v1" bandwidth="512000"/></AdaptationSet></Period></MPD>"#,
         ),
         ("match.pgn", "1. e4 e5 2. Nf3 *"),
         (

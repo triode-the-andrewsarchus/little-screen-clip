@@ -73,3 +73,51 @@ pub fn selected_video_stream(
         .find(|(_, stream)| stream["disposition"]["attached_pic"].as_u64().unwrap_or(0) == 0)
         .ok_or_else(|| "No ordinary video stream is available".into())
 }
+
+/// A validated Insta360 footer follows the recorded JPEG or movie bytes.
+/// The length includes the entire metadata block and its 72-byte footer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraTrailer {
+    pub bytes: u64,
+    pub version: u32,
+}
+impl CameraTrailer {
+    pub fn parse(data: &[u8], file_size: u64) -> Option<Self> {
+        let tail = data.last_chunk::<72>()?;
+        if &tail[40..] != b"8db42d694ccc418790edff439fe026bf" {
+            return None;
+        }
+        let bytes = u64::from(u32::from_le_bytes(tail[32..36].try_into().ok()?));
+        let version = u32::from_le_bytes(tail[36..40].try_into().ok()?);
+        (72..=file_size)
+            .contains(&bytes)
+            .then_some(Self { bytes, version })
+    }
+    #[cfg(unix)]
+    pub fn read(file: &std::fs::File, file_size: u64) -> Option<Self> {
+        use std::os::unix::fs::FileExt;
+        let mut tail = [0; 72];
+        file.read_exact_at(&mut tail, file_size.checked_sub(72)?)
+            .ok()?;
+        Self::parse(&tail, file_size)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn camera_metadata_cannot_extend_before_the_start_of_the_file() {
+    let mut tail = [0; 72];
+    tail[32] = 120;
+    tail[36] = 3;
+    tail[40..].copy_from_slice(b"8db42d694ccc418790edff439fe026bf");
+    assert!(CameraTrailer::parse(&tail, 100).is_none());
+    assert_eq!(
+        CameraTrailer::parse(&tail, 500),
+        Some(CameraTrailer {
+            bytes: 120,
+            version: 3
+        })
+    );
+    tail[41] = 0;
+    assert!(CameraTrailer::parse(&tail, 500).is_none());
+}

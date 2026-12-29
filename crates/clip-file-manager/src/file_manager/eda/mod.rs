@@ -27,6 +27,7 @@ use clip_ui::buttons::ButtonRole;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, TextureHandle, Vec2, pos2, vec2};
 use little_clip_core::eda::{
     CompanionScope, Document, EdaFormat, RasterRegion, StripSummary,
+    drawing::Drawing,
     gerber::GerberDocument,
     hpgl::{HpglDocument, pen_rgb},
     kicad::PcbLayerBucket,
@@ -295,6 +296,8 @@ struct ViewerState {
     show_rapid_moves: bool,
     show_vector_overlay: bool,
     hidden_layers: BTreeSet<Arc<str>>,
+    fit_board: bool,
+    pads_side: Option<&'static str>,
     pcb_layers: BTreeSet<PcbLayerBucket>,
     pcb_footprint_rows: Option<(String, Vec<usize>)>,
     filter_query: String,
@@ -437,6 +440,7 @@ impl Viewer {
         if let Document::SpiceNetlist(net) = &doc {
             state.spice_outline = spice::netlist_outline(&net.source_excerpt);
         }
+        state.fit_board = matches!(&doc, Document::Drawing(d) if d.board_bounds.is_some());
         state.drawing = retained::Drawing::prepare(&doc, cancelled);
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("EDA viewer preparation cancelled".into());
@@ -607,6 +611,7 @@ impl Viewer {
             ui.weak(note);
         }
         if reset_view {
+            self.state.fit_board = false;
             self.state.zoom = 1.0;
             self.state.pan = Vec2::ZERO;
         }
@@ -745,37 +750,134 @@ fn render_left_panel(
     }
 }
 
-fn drawing_details(
+fn on_board_side(layer: &str, side: &str) -> bool {
+    layer.starts_with(side) || matches!(layer, "Vias" | "Drills" | "Through pads" | "Board outline")
+}
+
+impl ViewerState {
+    fn layer_visibility(&mut self, layer: &Arc<str>, visible: bool) {
+        if visible {
+            self.hidden_layers.remove(layer);
+        } else {
+            self.hidden_layers.insert(layer.clone());
+        }
+    }
+}
+
+fn layer_group(
     ui: &mut egui::Ui,
-    sheet: &little_clip_core::eda::drawing::Drawing,
+    sheet: &Drawing,
     state: &mut ViewerState,
+    label: &str,
+    include: fn(&str) -> bool,
 ) {
+    let side = state.pads_side;
+    let layers = sheet
+        .layers
+        .keys()
+        .filter(|l| include(l) && side.is_none_or(|s| on_board_side(l, s)));
+    if layers.clone().next().is_none() {
+        return;
+    }
+    let mut visible = layers.clone().any(|l| !state.hidden_layers.contains(l));
+    if ui.checkbox(&mut visible, label).changed() {
+        for layer in layers {
+            state.layer_visibility(layer, visible);
+        }
+    }
+}
+
+fn pads_controls(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
+    ui.horizontal_wrapped(|ui| {
+        for side in ["Top", "Bottom"] {
+            if ui
+                .selectable_label(state.pads_side == Some(side), side)
+                .on_hover_text("Show this side and shared through holes")
+                .clicked()
+            {
+                state.pads_side = Some(side);
+                state.hidden_layers = sheet
+                    .layers
+                    .keys()
+                    .filter(|layer| !on_board_side(layer, side))
+                    .cloned()
+                    .collect();
+            }
+        }
+        if sheet.board_bounds.is_some()
+            && ui
+                .small_button("Fit board")
+                .on_hover_text(
+                    "Zoom to the board outline. Fit view shows off-board components too.",
+                )
+                .clicked()
+        {
+            state.fit_board = true;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        layer_group(ui, sheet, state, "Pours", |l| l.contains("pour"));
+        layer_group(ui, sheet, state, "References", |l| {
+            matches!(l, "Top" | "Bottom")
+        });
+    });
+}
+
+fn drawing_layers(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
+    let pads = sheet.name == "PADS binary PCB" && sheet.units == "mm";
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Layers");
+        if ui.small_button("Show all").clicked() {
+            state.hidden_layers.clear();
+            state.pads_side = None;
+        }
+    });
+    if pads {
+        pads_controls(ui, sheet, state);
+    }
+    for (layer, count) in &sheet.layers {
+        let mut on = !state.hidden_layers.contains(layer);
+        ui.horizontal(|ui| {
+            let [r, g, b, _] = sheet.layer_color(layer);
+            ui.colored_label(Color32::from_rgb(r, g, b), "■");
+            let label = match layer.as_ref() {
+                "Top" if pads => "Top references",
+                "Bottom" if pads => "Bottom references",
+                name => name,
+            };
+            let response = ui
+                .checkbox(&mut on, format!("{label} · {count}"))
+                .on_hover_text("Right-click to isolate this layer");
+            if response.secondary_clicked() {
+                state.pads_side = None;
+                state.hidden_layers = sheet
+                    .layers
+                    .keys()
+                    .filter(|l| *l != layer)
+                    .cloned()
+                    .collect();
+            } else if response.changed() {
+                if on
+                    && state
+                        .pads_side
+                        .is_some_and(|side| !on_board_side(layer, side))
+                {
+                    state.pads_side = None;
+                }
+                state.layer_visibility(layer, on);
+            }
+        });
+    }
+}
+
+fn drawing_details(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
     ui.strong(&sheet.title);
     ui.label(sheet.summary_line());
     for note in &sheet.notes {
         ui.weak(note);
     }
     ui.separator();
-    ui.horizontal(|ui| {
-        ui.strong("Layers");
-        if ui.small_button("Show all").clicked() {
-            state.hidden_layers.clear();
-        }
-    });
-    for (layer, count) in &sheet.layers {
-        let mut on = !state.hidden_layers.contains(layer);
-        ui.horizontal(|ui| {
-            let [r, g, b, _] = little_clip_core::eda::drawing::color(layer);
-            ui.colored_label(Color32::from_rgb(r, g, b), "■");
-            if ui.checkbox(&mut on, format!("{layer} · {count}")).changed() {
-                if on {
-                    state.hidden_layers.remove(layer);
-                } else {
-                    state.hidden_layers.insert(layer.clone());
-                }
-            }
-        });
-    }
+    drawing_layers(ui, sheet, state);
     if !sheet.details.is_empty() {
         ui.separator();
         ui.strong("Details");
@@ -950,6 +1052,11 @@ fn render_center_panel(
         if let Some(request) = RasterRequest::for_document(doc, state) {
             state.raster.update(ui.ctx(), doc, request);
         }
+        if state.fit_board
+            && let Document::Drawing(sheet) = doc.as_ref()
+        {
+            fit_board(rect, state, sheet);
+        }
         update_detail(ui, rect, doc, state);
     }
     let coord_text = paint_canvas_document(ui, rect, &response, doc, state, colors);
@@ -971,6 +1078,27 @@ fn render_center_panel(
     if has_source {
         render_source_rows(ui, source_text_for(doc), state);
     }
+}
+
+// Adjust the camera once the overview arrives. Keep the original world
+// transform so detail tiles, cursor coordinates and off-board parts still agree.
+fn fit_board(rect: Rect, state: &mut ViewerState, sheet: &Drawing) {
+    let Some([x, y, right, bottom]) = sheet.board_bounds else {
+        return;
+    };
+    let Some(texture) = state.raster.texture() else {
+        return;
+    };
+    let (full, _) = fit_preview(rect, texture.resolution_vec2(), 1., Vec2::ZERO);
+    let size = texture.resolution().map(|v| v as u32);
+    let Some(mapping) = RasterMapping::new(full, size, sheet.bounds, true) else {
+        return;
+    };
+    let board = Rect::from_two_pos(mapping.screen([x, y]), mapping.screen([right, bottom]));
+    let ratio = eda_fit_rect(rect).size() / board.size();
+    state.zoom = (ratio.x.min(ratio.y) * 0.96).clamp(1., EDA_MAX_ZOOM);
+    state.pan = (rect.center() - board.center()) * state.zoom;
+    state.fit_board = false;
 }
 
 fn update_detail(ui: &egui::Ui, rect: Rect, doc: &Arc<Document>, state: &mut ViewerState) {
@@ -1866,6 +1994,19 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use little_clip_core::config::WorkbenchAppearance;
 
+    #[test]
+    fn pads_side_presets_show_shared_holes_without_opposite_copper() {
+        for side in ["Top", "Bottom"] {
+            for shared in ["Drills", "Vias", "Board outline", "Through pads"] {
+                assert!(on_board_side(shared, side));
+            }
+            assert!(on_board_side(&format!("{side} pads"), side));
+            assert!(!on_board_side("Inner 2", side));
+        }
+        assert!(!on_board_side("Top copper", "Bottom"));
+        assert!(!on_board_side("Bottom pours", "Top"));
+    }
+
     fn viewer_harness(viewer: Viewer) -> Harness<'static, Viewer> {
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
         Harness::builder()
@@ -2094,6 +2235,8 @@ R2 out 0 1k
             "%TF.FileFunction,Copper,L1,Top*%\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.400000*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
         )
         .unwrap();
+        let pho_path = gbr_path.with_extension("pho");
+        std::fs::copy(&gbr_path, &pho_path).unwrap();
         let drl_path = dir.path().join("drill.xln");
         std::fs::write(
             &drl_path,
@@ -2131,7 +2274,7 @@ R2 out 0 1k
         assert!(brush_strip.eda().is_none());
 
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
-        for path in [&gbr_path, &drl_path, &pos_path, &hpgl_path] {
+        for path in [&gbr_path, &pho_path, &drl_path, &pos_path, &hpgl_path] {
             let mut viewer = Viewer::load(path, &cancel).unwrap();
             render_single_frame(&mut viewer, &palette);
             if matches!(viewer.doc.as_ref(), Document::Gerber(_)) {

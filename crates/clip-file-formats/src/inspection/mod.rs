@@ -8,6 +8,7 @@ pub mod blocks;
 mod collections_tests;
 pub mod levels;
 mod software;
+pub(crate) mod streaming;
 pub mod visual;
 pub mod voxel;
 pub use software::LIBARCHIVE_READER;
@@ -32,6 +33,16 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(test)]
+fn fixture(name: &str) -> File {
+    File::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name),
+    )
+    .unwrap()
+}
+
 const MAX_ROWS: usize = 16_384;
 const MAX_TEXT: usize = 8 << 20;
 
@@ -40,6 +51,8 @@ pub struct Report {
     pub title: String,
     pub summary: String,
     pub rows: Vec<Row>,
+    /// Indices of paragraphs or slides in reading order, excluding metadata.
+    pub reading_order: Vec<usize>,
     pub visual: Visual,
     pub limited: bool,
     pub offline: Option<std::sync::Arc<str>>,
@@ -233,6 +246,7 @@ impl Report {
             _ => 0,
         };
         self.text_bytes
+            + self.reading_order.capacity() * size_of::<usize>()
             + self.offline.as_ref().map_or(0, |s| s.len())
             + self.navigation.as_ref().map_or(0, |n| {
                 n.sections.iter().map(String::capacity).sum::<usize>()
@@ -318,6 +332,9 @@ pub fn read_with_resources(
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
+        "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
+        "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
+        "msi" | "dmg" | "img" => software::read(file, ext, cancel),
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
         "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
         | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"

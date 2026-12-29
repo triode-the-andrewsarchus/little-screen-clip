@@ -1655,10 +1655,30 @@ fn load_scoped(
                 Loaded::Text(Box::new(state), graph)
             })
         }
-        Kind::Video => video::prepare(path).map(Loaded::Video),
+        Kind::Video => load_video(path, cancelled),
         Kind::External => Ok(Loaded::External),
         Kind::Pdf | Kind::Scene | Kind::Model => FileSource::capture(path).map(|_| Loaded::Path),
     }
+}
+fn load_video(path: &Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<Loaded, String> {
+    video::prepare(path).map(Loaded::Video).or_else(|error| {
+        // 5.7K and 8K camera tracks can exceed the playback pixel budget.
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("insv"))
+        {
+            return Err(error);
+        }
+        let (mut file, source) =
+            crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
+        let mut data =
+            super::reference::inspect(&mut file, "insv", cancelled, None).map_err(|_| error)?;
+        data.detail.push_str(" · Playback unavailable");
+        source.check()?;
+        Ok(Loaded::Reference(Box::new(
+            super::reference::Viewer::from_inspection(data),
+        )))
+    })
 }
 fn identify_special_file(
     path: &Path,

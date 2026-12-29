@@ -96,7 +96,10 @@ requires Cargo, and the Python readers need system pip and compatible wheels.
 For DjVu, XPS and dotLottie previews, install the readers you need
 (`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
 bubblewrap and system Python with Pillow. Package inspection uses libarchive.
-Type 2 AppImages, SquashFS and ISO 9660 inventories also need 7-Zip.
+Type 2 AppImages, MSI packages, DMG and raw disk images, SquashFS and
+ISO 9660 inventories also need 7-Zip. For WordPerfect, Pages and Keynote
+install the libwpd and libetonyek tools (`wpd2raw`, `pages2raw` and `key2raw`).
+The readers run in bubblewrap. On Arch install `libwpd libetonyek 7zip`.
 Clip Studio Paint, Sketch and IDML previews use isolated Python 3.11+
 with SQLite support. Offline page layout uses Chromium.
 

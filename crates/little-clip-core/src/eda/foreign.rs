@@ -45,8 +45,8 @@ pub fn detect(path: &Path, prefix: &[u8]) -> Option<&'static str> {
         .trim_ascii_start();
     match ext {
         "brd" => brd(bytes, head),
+        "pcb" | "asc" if pads_layout(head) => Some("PADS Layout"),
         "pcb" => pcb_ascii(head),
-        "asc" if pads_layout(head) => Some("PADS Layout"),
         "cpa" if head.starts_with(b"(CADSTARPCB") => Some("CADSTAR PCB archive"),
         "fab" | "txt" if fabmaster(head) => Some("Fabmaster PCB"),
         "json" if easyeda_kind(head) == Some(3) => Some("EasyEDA Standard PCB"),
@@ -136,6 +136,8 @@ fn convert(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Converted, 
     let ext = extension(path).ok_or("Unknown PCB extension")?;
     let (ext, snapshot) = match ext {
         "epro" | "zip" => easyeda::project(bytes)?,
+        // KiCad selects the ASCII importer by the temporary file extension.
+        "pcb" if family == "PADS Layout" => ("asc", bytes.to_vec()),
         _ => (ext, bytes.to_vec()),
     };
     check_cancelled(cancel, "Board import cancelled")?;

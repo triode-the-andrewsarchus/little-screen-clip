@@ -15,6 +15,7 @@ class Drawing:
     def __init__(self):
         self.rows = []
         self.sheets = []
+        self.reading_order = []
         self.images = {}
         self.swatches = {}
         self.fonts = set()
@@ -64,7 +65,8 @@ class Drawing:
             self.row(font, "Font")
         previews = [(i, len(b)) for i, b in self.images.items()]
         data = dict(title=self.title, summary=self.summary, previews=previews,
-                    sheets=self.sheets, rows=self.rows, limited=self.limited)
+                    sheets=self.sheets, rows=self.rows, limited=self.limited,
+                    reading_order=self.reading_order)
         out = sys.stdout.buffer
         out.write(json.dumps(data, ensure_ascii=False, allow_nan=False).encode() + b"\n")
         for image in self.images.values():

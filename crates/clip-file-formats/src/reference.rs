@@ -249,6 +249,14 @@ fn html(text: &str) -> Result<Preview, String> {
     Ok(Preview::new("HTML · offline", Content::Html(rows, source)))
 }
 fn playlist(ext: &str, text: &str) -> Result<Preview, String> {
+    if matches!(ext, "m3u" | "m3u8")
+        && let Some(report) = crate::inspection::streaming::hls(text)?
+    {
+        return Ok(Preview::new(
+            report.title.clone(),
+            Content::Inspection(Box::new(report)),
+        ));
+    }
     let tracks = match ext {
         "xspf" => xspf(text)?,
         "asx" => asx(text)?,

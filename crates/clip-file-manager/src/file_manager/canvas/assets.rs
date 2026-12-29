@@ -69,7 +69,7 @@ impl Kind {
             .to_ascii_lowercase()
             .as_str()
         {
-            "jpg" | "jpeg" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
+            "jpg" | "jpeg" | "insp" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
             _ if little_clip_core::animation::is_video_path(path) => Some(Self::Video),
             "md" | "markdown" | "mdown" => Some(Self::Note),
             "" if matches!(

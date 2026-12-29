@@ -8,6 +8,16 @@ Use **Fit view** to see the full board layer. Check the decoded units, coordinat
 
 ![Gerber layers in Files](screen:viewer-gerber)
 
+Files also recognizes Gerber photoplots saved as `.pho`. A photoplot depicts one fabrication layer. To check changes, compare it against the corresponding layer in another revision.
+
+## PADS boards
+
+Select **Top** or **Bottom** to follow traces on one side. Through pads, drills and vias stay visible on both. Turn off **Pours** and **References** to see where a trace meets a pad, or right-click a layer to isolate it. **Show all** restores the layers. When parts sit well outside the board, **Fit board** frames the outline and **Fit view** includes the surrounding workspace.
+
+![A two-sided PADS layout with separate copper layers](screen:viewer-pads)
+
+Native layouts show the saved copper. Empty pour boundaries can mean the design has no saved fill. Files lists net names in **Details** but does not assign a net to each trace or verify clearances. For an exported ASCII board, Files uses the KiCad importer when available.
+
 ## KiCad layouts
 
 Compare the board outline with the copper geometry. Use layer controls to isolate the trace and inspect the net and footprint counts. A board can contain an outline and routing even when it has no placed footprints. See [EDA previews](../eda_previews-user.md) for companion files.

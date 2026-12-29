@@ -30,6 +30,12 @@ Try a wider flange. Drag **diameter**, choose a different pattern under **holes*
 
 **Outline** lists definitions and local files. Choose a definition to jump to its line in **Source**. The source tab always shows the original script. A missing renderer or a script error can leave only this source view. Keep referenced files beneath the script folder. Network resources and system-wide libraries are unavailable in the preview.
 
+## Published drawings
+
+Open a DWF or DWFx package and choose an available sheet or model preview. Search the records to find its section and declared resources. A sheet can have geometry without a saved image. Zoom enlarges the stored image.
+
+![Published drawing with two sheets](screen:viewer-dwf)
+
 ## Buildings and scenes
 
 Choose a **Storey** to isolate one floor. Select **Whole building** to see where it fits. Use the details to check which project and schema the model came from.

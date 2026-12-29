@@ -1,5 +1,5 @@
-//! Inspect package metadata and inventory without invoking installers, scripts,
-//! binaries from packages or commands found in desktop entries.
+//! Inspect package and disk inventories without mounting images or invoking
+//! installers, scripts, binaries from packages or commands in desktop entries.
 use super::{ImageThumbnail, Inspection, Report, graph, sandbox};
 use little_clip_core::file_inventory::format_size;
 use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
@@ -16,8 +16,9 @@ struct Package {
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let script = format!(
-        "{LIBARCHIVE_READER}\n{}\n{}",
+        "{LIBARCHIVE_READER}\n{}\n{}\n{}",
         include_str!("applications.py"),
+        include_str!("disk.py"),
         include_str!("software.py")
     );
     let out = sandbox::run(file, &script, &[ext.to_owned()], false, cancel)?;
@@ -64,9 +65,13 @@ impl Package {
             "deb" => "Debian package",
             "rpm" => "RPM package",
             "appimage" => "AppImage",
+            "msi" => "Windows Installer",
+            "dmg" => "Apple disk image",
+            "img" => "Raw disk image",
             _ => "Arch Linux package",
         });
         report.limited = self.limited;
+        let disk = matches!(ext, "dmg" | "img");
         for (key, value) in self.fields {
             if key == "Name" {
                 report.title += &format!(" · {}", value.chars().take(120).collect::<String>());
@@ -78,28 +83,14 @@ impl Package {
                     value.lines().next().unwrap_or_default().to_owned(),
                     value,
                 ),
+                _ if disk => report.row(key, value, "Disk image metadata"),
                 _ => report.row(key, value, "Package metadata"),
             };
             if !added {
                 break;
             }
         }
-        let mut groups = std::collections::BTreeMap::<String, u64>::new();
-        for (path, kind, size) in &self.files {
-            if kind != "Directory" {
-                let group = path.split_once('/').map_or("(root)", |(dir, _)| dir);
-                *groups.entry(group.to_owned()).or_default() += size;
-            }
-        }
-        let mut groups: Vec<_> = groups.into_iter().collect();
-        groups.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
-        for (dir, size) in groups.into_iter().take(8) {
-            report.row(
-                "Storage",
-                format!("{} · {dir}", format_size(size)),
-                format!("{size} bytes · listed file sizes before compression"),
-            );
-        }
+        storage_summary(&mut report, &self.files);
         let mut count = 0;
         let mut total = 0_u64;
         let first = report.rows.len();
@@ -117,13 +108,39 @@ impl Package {
                 break;
             }
         }
-        report.summary = format!(
-            "{} on disk · {count} files · {} listed",
-            format_size(packed),
-            format_size(total)
-        );
-        graph::file_tree(&mut report, first);
+        report.summary = if disk && count == 0 {
+            format!("{} on disk · image metadata", format_size(packed))
+        } else {
+            format!(
+                "{} on disk · {count} file{} · {} listed",
+                format_size(packed),
+                if count == 1 { "" } else { "s" },
+                format_size(total)
+            )
+        };
+        if first < report.rows.len() {
+            graph::file_tree(&mut report, first);
+        }
         Ok(report)
+    }
+}
+
+fn storage_summary(report: &mut Report, files: &[(String, String, u64)]) {
+    let mut groups = std::collections::BTreeMap::<String, u64>::new();
+    for (path, kind, size) in files {
+        if kind != "Directory" {
+            let group = path.split_once('/').map_or("(root)", |(dir, _)| dir);
+            *groups.entry(group.to_owned()).or_default() += size;
+        }
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    for (dir, size) in groups.into_iter().take(8) {
+        report.row(
+            "Storage",
+            format!("{} · {dir}", format_size(size)),
+            format!("{size} bytes · listed file sizes before compression"),
+        );
     }
 }
 
@@ -131,6 +148,83 @@ impl Package {
 mod tests {
     use super::*;
     use crate::inspection::Visual;
+
+    fn sample(ext: &str) -> Vec<u8> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/doc_disk_samples.py"
+        );
+        let source = File::open(path).unwrap();
+        let script = format!(
+            "{}\nimport sys\nsys.stdout.buffer.write({})",
+            std::fs::read_to_string(path).unwrap(),
+            match ext {
+                "msi" => "atlas_installer()",
+                "img" => "atlas_volume()",
+                "dmg" => "udif(atlas_volume())",
+                _ => unreachable!(),
+            }
+        );
+        sandbox::run(&source, &script, &[], false, &AtomicBool::new(false)).unwrap()
+    }
+
+    fn inspect(ext: &str, bytes: &[u8]) -> Result<Report, String> {
+        let package = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(package.path(), bytes).unwrap();
+        let mut file = File::open(package.path()).unwrap();
+        read(&mut file, ext, &AtomicBool::new(false)).map(|i| i.report)
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    fn installer_follows_directory_refs_and_decodes_column_major_sizes() {
+        let bytes = sample("msi");
+        let report = inspect("msi", &bytes).unwrap();
+        assert!(report.title.contains("Atlas Field Notes"));
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|r| r.name == "Version" && r.value == "1.3.0")
+        );
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|r| r.name == "Atlas/Tide readings.csv" && r.detail.contains("9600 bytes"))
+        );
+        assert!(!report.limited);
+        assert!(inspect("msi", &bytes[..512]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    fn disk_images_list_volume_files_and_reject_bad_offsets() {
+        let image = sample("img");
+        let mut mbr = vec![0_u8; 512];
+        mbr[450] = 1; // FAT12
+        mbr[454] = 1; // first LBA
+        mbr[458] = 128;
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+        mbr.extend_from_slice(&image);
+        let mut dmg = sample("dmg");
+        for (ext, bytes, expected) in [
+            ("img", &image, "Filesystem"),
+            ("img", &mbr, "Partition"),
+            ("dmg", &dmg, "Section"),
+        ] {
+            let report = inspect(ext, bytes).unwrap();
+            assert!(report.title.contains("ATLAS"));
+            assert!(report.rows.iter().any(|r| r.name == expected));
+            assert!(report.rows.iter().any(|r| r.name == "TIDES.CSV"));
+            assert!(!report.limited);
+        }
+        let xml = dmg.len() - 512 + 216;
+        dmg[xml..xml + 8].fill(0xff);
+        assert!(inspect("dmg", &dmg).is_err());
+        assert!(inspect("img", &[0_u8; 512]).is_err());
+    }
+
     #[test]
     #[ignore = "requires bubblewrap and libarchive"]
     fn synthetic_debian_package_has_tree_metadata_and_embedded_icon() {

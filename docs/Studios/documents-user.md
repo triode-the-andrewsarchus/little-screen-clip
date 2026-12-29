@@ -102,6 +102,20 @@ Use the page rail to check the converted document, especially page breaks and wi
 
 ![Office documents in Files](screen:viewer-office)
 
+## WordPerfect and iWork
+
+Choose **Read text** to follow paragraphs or slides in order. Select a paragraph number to jump to its record in **Inspect**. The filter searches the extracted text as well as names and values. In WordPerfect, look for the format version, page layout and styles.
+
+![WordPerfect paragraphs](screen:viewer-wordperfect)
+
+Packaged Pages and Keynote files may include a saved preview. Zoom in to check the original layout. Text and thumbnails come from different parts of the file and may differ after a revision.
+
+![Pages preview and metadata](screen:viewer-pages)
+
+Choose a slide in the preview menu to see another saved image. **Read text** keeps the slide order even when a slide has no thumbnail.
+
+![Keynote slide selector](screen:viewer-keynote)
+
 ## Handwritten notes
 
 Click a thumbnail to move between the eleven example pages. Scroll into a stroke, drag to pan and choose **Fit** to see the whole sheet. The page count describes sheets in the saved notebook.

@@ -448,7 +448,7 @@ impl DecodedImageData {
         };
 
         drop(svg);
-        let metadata = extract_image_metadata(&bytes);
+        let metadata = Self::image_metadata(&bytes);
         let layer_document = layers::Document::from_bytes(&bytes, &rgba)?;
         Ok(Self {
             mime,
@@ -459,6 +459,24 @@ impl DecodedImageData {
             metadata: metadata.has_any_metadata().then_some(metadata),
             layer_document,
         })
+    }
+
+    fn image_metadata(bytes: &[u8]) -> ImageMetadataSummary {
+        let mut metadata = extract_image_metadata(bytes);
+        if let Some(info) =
+            little_clip_core::media_stream::CameraTrailer::parse(bytes, bytes.len() as u64)
+        {
+            let mut groups = metadata.groups.to_vec();
+            groups.push(little_clip_ops::metadata::MetadataGroup {
+                title: "Insta360".into(),
+                fields: vec![
+                    ("Trailer version", info.version.to_string()),
+                    ("Trailer bytes", info.bytes.to_string()),
+                ],
+            });
+            metadata.groups = groups.into();
+        }
+        metadata
     }
 
     fn from_raw_bytes(bytes: Vec<u8>) -> Result<Self, String> {

@@ -69,6 +69,7 @@ pub fn is_video_path(path: &Path) -> bool {
         ext.as_deref(),
         Some(
             "mp4"
+                | "insv"
                 | "mkv"
                 | "webm"
                 | "mov"
@@ -464,6 +465,7 @@ mod tests {
     #[test]
     fn test_video_detection() {
         assert!(is_video_path(Path::new("movie.mp4")));
+        assert!(is_video_path(Path::new("VID_00.INSV")));
         assert!(is_video_path(Path::new("/path/to/clip.mkv")));
         assert!(is_video_path(Path::new("web.webm")));
         assert!(is_video_path(Path::new("movie.mpeg")));

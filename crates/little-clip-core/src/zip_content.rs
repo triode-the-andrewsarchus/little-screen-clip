@@ -7,8 +7,18 @@ use zip::ZipArchive;
 /// # Errors
 /// Rejects malformed, duplicate-entry, ZIP64, and oversized containers.
 pub fn archive(bytes: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
+    prefixed_archive(bytes, 0)
+}
+
+/// Check the ZIP signature after a format-specific header while retaining
+/// absolute member and directory offsets from the beginning of the document.
+pub(crate) fn prefixed_archive(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
+    let body = bytes.get(offset..).ok_or("Truncated content archive")?;
     if bytes.len() > 64 * 1024 * 1024
-        || !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06"))
+        || !(body.starts_with(b"PK\x03\x04") || body.starts_with(b"PK\x05\x06"))
     {
         return Err("Invalid or oversized content archive".into());
     }

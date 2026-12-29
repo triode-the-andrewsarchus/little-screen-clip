@@ -37,6 +37,8 @@ pub struct Drawing {
     pub source_excerpt: String,
     pub layers: BTreeMap<Arc<str>, usize>,
     pub bounds: [f64; 4],
+    /// Initial framing when the board is much smaller than the full workspace.
+    pub board_bounds: Option<[f64; 4]>,
     shapes: Vec<(Arc<str>, PcbPrim)>,
     labels: Vec<(Arc<str>, Point, String)>,
     vertices: usize,
@@ -66,6 +68,40 @@ pub fn color(name: &str) -> [u8; 4] {
 }
 
 impl Drawing {
+    /// The list swatch and the physical drawing use the same colors.
+    pub fn layer_color(&self, layer: &str) -> [u8; 4] {
+        if self.name != "PADS binary PCB" {
+            return color(layer);
+        }
+        match layer {
+            "Board outline" => [241, 220, 131, 255],
+            "Top copper" => Layer::FrontCopper.rgba(),
+            "Bottom copper" => Layer::BackCopper.rgba(),
+            "Top pads" => [255, 162, 106, 255],
+            "Bottom pads" => [101, 208, 255, 255],
+            "Through pads" => [253, 212, 105, 255],
+            "Top silk" => [245, 243, 213, 215],
+            "Bottom silk" => [154, 231, 212, 200],
+            "Vias" => [239, 194, 90, 255],
+            "Drills" => [12, 16, 25, 255],
+            "Top" | "Bottom" => [230, 239, 252, 255],
+            name if name.contains("pour") => {
+                let mut c = if name.starts_with("Top") {
+                    Layer::FrontCopper
+                } else if name.starts_with("Bottom") {
+                    Layer::BackCopper
+                } else {
+                    Layer::InnerCopper
+                }
+                .rgba();
+                c[3] = if name.ends_with("outlines") { 164 } else { 88 };
+                c
+            }
+            name if name.starts_with("Inner ") => [111, 220, 151, 192],
+            _ => color(layer),
+        }
+    }
+
     pub(super) fn new(name: &'static str, title: String, units: &'static str) -> Self {
         Self {
             name,
@@ -76,6 +112,7 @@ impl Drawing {
             source_excerpt: String::new(),
             layers: BTreeMap::new(),
             bounds: [0.; 4],
+            board_bounds: None,
             shapes: vec![],
             labels: vec![],
             vertices: 0,
@@ -126,7 +163,12 @@ impl Drawing {
     }
 
     pub(super) fn polygon(&mut self, layer: &str, points: &[Point]) {
-        if points.len() >= 3
+        self.closed_path(layer, points, true, 0.);
+    }
+
+    pub(super) fn closed_path(&mut self, layer: &str, points: &[Point], fill: bool, stroke: f64) {
+        if (0.0..=1e9).contains(&stroke)
+            && points.len() >= 3
             && points.iter().copied().all(valid)
             && let Some(key) = self.admit(layer, points.len())
         {
@@ -135,8 +177,8 @@ impl Drawing {
                 PcbPrim::Polygon {
                     layer: bucket(layer),
                     points: points.iter().copied().map(screen).collect(),
-                    fill: true,
-                    stroke: 0.,
+                    fill,
+                    stroke,
                 },
             ));
         }
@@ -186,15 +228,29 @@ impl Drawing {
         }
     }
 
+    /// Preserve the input draw order within a layer, including composite apertures.
+    pub(super) fn order_layers(&mut self, priority: impl Fn(&str) -> u8) {
+        self.shapes.sort_by_key(|(layer, _)| priority(layer));
+    }
+
     pub(super) fn finish(mut self, bytes: &[u8]) -> Result<Self, String> {
         let mut bounds = None;
-        for (_, prim) in &self.shapes {
-            prim.extend_bounds(&mut bounds)
+        let mut board = None;
+        for (layer, prim) in &self.shapes {
+            prim.extend_bounds(&mut bounds);
+            if self.name == "PADS binary PCB" && layer.as_ref() == "Board outline" {
+                prim.extend_bounds(&mut board);
+            }
         }
         for (_, [x, y], _) in &self.labels {
             super::update_bounds(&mut bounds, *x, *y)
         }
         self.bounds = bounds.ok_or("No supported drawing objects found")?;
+        self.board_bounds = board.filter(|[x, y, right, bottom]| {
+            let [a, b, c, d] = self.bounds;
+            let (w, h) = (right - x, bottom - y);
+            w > 0. && h > 0. && (c - a > w * 1.1 || d - b > h * 1.1)
+        });
         if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
             self.source_excerpt = super::bounded_source_text(bytes);
         }
@@ -211,7 +267,7 @@ impl Drawing {
     }
 
     pub fn summary_line(&self) -> String {
-        let [x, y, x2, y2] = self.bounds;
+        let [x, y, x2, y2] = self.board_bounds.unwrap_or(self.bounds);
         format!(
             "{} · {} layers · {} objects · {:.2} × {:.2} {}{}",
             self.name,
@@ -240,12 +296,33 @@ impl Drawing {
         hidden: &BTreeSet<Arc<str>>,
         cancel: &AtomicBool,
     ) -> Result<ImageThumbnail, String> {
-        let bg = Color::from_rgba8(18, 22, 26, 255);
-        let (mut pix, transform, scale) = match region {
-            Some(r) => r.canvas(bg)?,
-            None => allocate_canvas_with_y_flip(self.bounds, size, bg, true)
-                .ok_or("Invalid drawing dimensions")?,
+        let Some(region) = region else {
+            return self.render_fit(self.bounds, size, hidden, cancel);
         };
+        let canvas = region.canvas(Color::from_rgba8(18, 22, 26, 255))?;
+        self.paint(canvas, Some(region), hidden, cancel)
+    }
+
+    pub(super) fn render_fit(
+        &self,
+        bounds: [f64; 4],
+        size: [u32; 2],
+        hidden: &BTreeSet<Arc<str>>,
+        cancel: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
+        let canvas =
+            allocate_canvas_with_y_flip(bounds, size, Color::from_rgba8(18, 22, 26, 255), true)
+                .ok_or("Invalid drawing dimensions")?;
+        self.paint(canvas, None, hidden, cancel)
+    }
+
+    fn paint(
+        &self,
+        (mut pix, transform, scale): (Pixmap, Transform, f32),
+        region: Option<RasterRegion>,
+        hidden: &BTreeSet<Arc<str>>,
+        cancel: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
         for (i, (layer, primitive)) in self.shapes.iter().enumerate() {
             if i.is_multiple_of(256) {
                 check_cancelled(cancel, "Drawing cancelled")?;
@@ -256,7 +333,7 @@ impl Drawing {
             pcb::draw_pcb_prim(
                 &mut pix,
                 primitive,
-                color(layer),
+                self.layer_color(layer),
                 transform,
                 1.35 / f64::from(scale),
             );
@@ -272,10 +349,13 @@ impl Drawing {
         hidden: &BTreeSet<Arc<str>>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let [x, y, x2, y2] = self.bounds;
+        let [x, y, x2, y2] = self.board_bounds.unwrap_or(self.bounds);
         let size = ((x2 - x).max(y2 - y) / 100.).max(0.001);
         let scale = transform.sx;
-        if size * f64::from(scale) < 4. && self.labels.len() > 128 && !self.shapes.is_empty() {
+        if size * f64::from(scale) < 4.
+            && (self.labels.len() > 128 || self.name == "PADS binary PCB")
+            && !self.shapes.is_empty()
+        {
             return Ok(());
         }
         let mut drawn = 0;

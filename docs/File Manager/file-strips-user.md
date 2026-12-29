@@ -22,10 +22,13 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw .ac3 .ape .mpc .tta .wv .au .dsf .dff | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
 | [Tracker audio](strip:tracker) | .mod .xm .s3m .it | Rendered waveform. Hover to see a pattern excerpt and instrument names for supported module layouts. Open the Audio Studio or focus a Canvas attachment for more pattern rows and the saved order excerpt. Playback uses the media worker and an FFmpeg build with libopenmpt. |
 | [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Quick staff excerpt. Open the file and choose **Engrave full score** for paginated notation. |
+| [HLS playlists](strip:hls) | .m3u8 .m3u | Read segment durations or compare variant bitrates. Media and encryption keys stay offline. |
+| [MPEG-DASH manifests](strip:dash) | .mpd | Compare advertised bandwidth, codecs and frame sizes. Select a representation to see its segment template. |
+| [Media fragments](strip:fragment) | .m4s | Inspect the box layout, sample runs, track timing or initialization records without playing the stream. |
 | [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf .asx | Ordered track names. XML ASX lists use the first reference for each entry. Open the list and select a relative local audio file to play it. |
 | [Cue sheets](strip:cue-sheet) | .cue | Track numbers, titles and start times. Open the sheet and select a chapter to play its bounded range in the referenced local audio file. |
 | [MIDI](strip:midi) | .mid .midi .kar .rmi | Piano roll with time and pitch. Select a passage to audition it. |
-| [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
+| [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf .insv | Frame timeline. Insta360 shows one recorded video stream. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
 | [Elementary MPEG video](strip:mpeg-video) | .m1v .m2v | MPEG-1 or MPEG-2 video frame preview. Raw streams may need playback to establish their duration. |
 | [Pure Data patches](strip:patches) | .pd | Follow the cables between saved objects. Select a subpatch and open it to inspect its own wiring. |
 | [Max patches](strip:maxpatch) | .maxpat | Follow each cable to its inlet or outlet and open saved subpatches. The patch stays stopped. |
@@ -55,7 +58,7 @@ For an **AI character card**, hover over the small portrait and move the pointer
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [Raster images](strip:raster) | .jpg .jpeg .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
+| [Raster images](strip:raster) | .jpg .jpeg .insp .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
 | [AI character cards](strip:character-card) | .png .webp | Embedded profile, artwork, tags and greeting counts. Hover over the portrait. |
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
@@ -110,6 +113,9 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [DjVu scans](strip:scans) | .djvu .djv | Scan preview with page navigation and zoom. |
 | [Bibliographies](strip:bibliography) | .bib .ris | Filter by title, author or year. Select an entry to copy its citation or inspect the saved fields. |
 | [PDF](strip:pdf) | .pdf | Page thumbnails. Click a page to open it or select a range to copy. |
+| [WordPerfect](strip:wordperfect) | .wpd | Read the document, then inspect version, styles and metadata. |
+| [Apple Pages](strip:pages) | .pages | Saved preview and extracted text from a packaged document. |
+| [Apple Keynote](strip:keynote) | .key | Browse saved slide images and select slide text. Private keys are excluded. |
 | [Office documents](strip:office) | .doc .docx .odt .rtf .ppt .pptx .odp .docm .dotx .dotm .ott .odg .otg .pptm .potx .potm .ppsx .ppsm .pps .otp | Page previews after conversion. Drawings, slides and some templates need LibreOffice. Macros stay disabled. |
 | [Spreadsheets and delimited text](strip:sheet) | .csv .tsv .xlsx .xls .xlsb .ods .xlsm .xltx .xltm .xlam .ots | Worksheet cells. Measurements, radio channels and trajectories can take priority over a CSV grid. |
 | [Handwritten notebooks](strip:handwriting) | .note .xopp .xoj .rm .rmdoc .rmn | Supernote, Xournal and reMarkable pages, subject to header and version checks. |
@@ -177,6 +183,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [Anycubic Photon](strip:photon) | .photon | Compare the saved preview with the primary exposure plane for a selected layer. |
 | [Photon Workshop](strip:pwma) | .pws .pwma | Scrub the layers and inspect exposure and lift settings. |
 | [Print packages](strip:print-package) | .3mf .amf | Mesh previews with saved units and available print metadata. |
+| [Published drawings](strip:dwf) | .dwf .dwfx | Browse saved views and inspect sheet, model and resource details. |
 | [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
@@ -211,8 +218,9 @@ An analysis session can show just the recording and equation counts. Open it in 
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [Gerber and drill files](strip:gerber) | .ger .gbr .gbrjob .drl .xln | [Board layers and drill patterns](../eda_previews-user.md). Files checks .gbr for a brush or a board. |
+| [Gerber and drill files](strip:gerber) | .ger .gbr .pho .gbrjob .drl .xln | [Board layers and drill patterns](../eda_previews-user.md). Files checks .gbr for a brush or a board. |
 | [Placement and plot data](strip:plot) | .pos .hpgl .plt | Pick-and-place coordinates or HPGL drawing. LTspice plot settings also use .plt. |
+| [PADS Layout](strip:pads) | .pcb | [Board outline, footprints, routing and saved copper](../Studios/engineering-user.md#pads-boards). |
 | [KiCad](strip:kicad) | .kicad_pcb .kicad_sch .kicad_pro .kicad_mod .kicad_sym | Board, schematic, project, footprint or symbol library. |
 | [SPICE and LTspice](strip:spice) | .cir .sp .spice .asc .raw .plt | Netlist, schematic, waveform or plot settings. Files checks shared suffixes before choosing this preview. |
 | [Oscilloscope](strip:scope) | .wfm .csv .bin .trc | Signal traces. Shared names require matching measurement headers. |
@@ -286,6 +294,9 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [Java archives](strip:java-archive) | .jar .war .ear | Inspect manifest attributes, bundled dependencies and file sizes. |
 | [Chrome extensions](strip:chrome-extension) | .crx | Check requested permissions and host access before browsing the included files. |
 | [Firefox extensions](strip:firefox-extension) | .xpi | Review the WebExtension manifest and browse files without installing the extension. |
+| [Windows Installer](strip:installer) | .msi | Check the product, version, publisher and declared file destinations without installing anything. |
+| [Apple disk images](strip:apple-disk) | .dmg | Read the UDIF layout and available volume contents without mounting. |
+| [Disk images](strip:disk-image) | .img | Recognized partition maps and volumes. Select a directory to see listed sizes. |
 | [ISO 9660 images](strip:iso) | .iso | Read volume details and compare directory sizes without mounting the disc. |
 | [SquashFS images](strip:squashfs) | .squashfs .sqfs | Check the compression method, inode count and block size, then browse the directory tree. |
 | [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. Recognized ZIP documents can switch between their reader and **Archive contents**. |

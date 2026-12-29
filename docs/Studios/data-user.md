@@ -47,3 +47,17 @@ Select **Markdown** to find explanatory cells and **Code** to review inputs. Cho
 Select a member in the sample ZIP and compare the text, table and image previews. The path at the top is inside the archive. Use **Up** to return from a nested directory. This is a read-only view. A member that cannot be previewed may still be present in the archive.
 
 ![Archives in Files](screen:viewer-archives)
+
+## Installers and disk images
+
+Open an MSI package to inspect its product version, publisher and declared files. Filter by filename to check a destination. Install-time choices can change actual paths. Files never runs the installer.
+
+![Windows Installer file inventory](screen:viewer-installer)
+
+An Apple disk image shows the UDIF layout and the files available on a readable volume. Files reads the inventory without mounting it.
+
+![Apple disk image inventory](screen:viewer-apple-disk)
+
+A raw disk image can contain a partition map or a single filesystem. Check the layout and capacity first. A file list can cover just one volume, and its total reflects only the entries shown. It does not measure free space.
+
+![Raw disk with a FAT volume](screen:viewer-disk-image)

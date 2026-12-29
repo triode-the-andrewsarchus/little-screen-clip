@@ -211,14 +211,6 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn sample(name: &str) -> File {
-        File::open(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures")
-                .join(name),
-        )
-        .unwrap()
-    }
     fn frames(doc: &Report) -> &Frames {
         let Visual::Frames(f) = &doc.visual else {
             panic!()
@@ -234,7 +226,7 @@ mod tests {
             ("oxps", "harbor.xps", 2),
             ("djvu", "shore.djvu", 1),
         ] {
-            let doc = read(&sample(name), ext, &cancel).unwrap().report;
+            let doc = read(&fixture(name), ext, &cancel).unwrap().report;
             let first = frames(&doc);
             assert_eq!(first.pages, n);
             let page = doc
@@ -257,7 +249,7 @@ mod tests {
     #[ignore = "requires bubblewrap and libtlottie"]
     fn switch_animation_and_scrub_past_the_first_window() {
         let cancel = AtomicBool::new(false);
-        let doc = read(&sample("beacon.lottie"), "lottie", &cancel)
+        let doc = read(&fixture("beacon.lottie"), "lottie", &cancel)
             .unwrap()
             .report;
         let first = frames(&doc);
@@ -280,7 +272,7 @@ mod tests {
     #[ignore = "requires bubblewrap and PyArrow"]
     fn wide_table_crosses_row_groups_and_column_windows() {
         let cancel = AtomicBool::new(false);
-        let doc = tables::read(&sample("wide.parquet"), "parquet", &cancel).unwrap();
+        let doc = tables::read(&fixture("wide.parquet"), "parquet", &cancel).unwrap();
         let nav = doc.navigation.unwrap();
         assert!(nav.more);
         for (page, start, n) in [(1, 128, 128), (2, 256, 14)] {

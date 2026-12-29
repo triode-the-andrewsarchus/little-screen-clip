@@ -11,6 +11,10 @@ import wave
 from zipfile import ZipFile
 import zlib
 
+from doc_disk_samples import disk_examples
+from doc_dwf_sample import dwf_example
+from doc_office_samples import office_examples
+from doc_pads_sample import pads_example
 import ui_acceptance_fixtures as fixtures
 
 
@@ -433,6 +437,54 @@ def asset_examples(sample):
         archive.writestr('manifest.json', '{}')
 
 
+def stream_examples(sample):
+    sample('hls', 'Morning.m3u8').write_text("""#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:117
+#EXT-X-MAP:URI="init.mp4"
+#EXTINF:5.75,
+pier.m4s
+#EXTINF:4.25,
+bay.m4s
+#EXT-X-DISCONTINUITY
+#EXTINF:3.2,
+hills.m4s
+#EXTINF:2.0,
+trail.m4s
+#EXT-X-ENDLIST
+""")
+    sample('dash', 'Harbor.mpd').write_text("""<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"
+        type="static" mediaPresentationDuration="PT2M" minBufferTime="PT2S">
+      <Period id="main">
+        <AdaptationSet mimeType="video/mp4" codecs="avc1.4D401F">
+          <SegmentTemplate timescale="1000" media="$RepresentationID$/part-$Number$.m4s"
+                           initialization="$RepresentationID$/init.mp4">
+            <SegmentTimeline><S t="0" d="5000" r="23"/></SegmentTimeline>
+          </SegmentTemplate>
+          <Representation id="high" bandwidth="5800000" width="1920" height="1080"/>
+          <Representation id="mid" bandwidth="3400000" width="1280" height="720"/>
+          <Representation id="low" bandwidth="1100000" width="854" height="480"/>
+        </AdaptationSet>
+      </Period>
+    </MPD>""")
+
+    # A structural fragment with four inert samples and explicit durations.
+    def box(tag, body):
+        return struct.pack('>I4s', 8 + len(body), tag) + body
+
+    def fragment(offset):
+        header = box(b'mfhd', struct.pack('>II', 0, 117))
+        track = box(b'tfhd', struct.pack('>III', 0x20008, 1, 1024))
+        time = box(b'tfdt', struct.pack('>II', 0, 16384))
+        run = box(b'trun', struct.pack('>7I', 0x201, 4, offset, 12, 8, 8, 12))
+        return box(b'moof', header + box(b'traf', track + time + run))
+
+    data = box(b'styp', b'msdh' + bytes(4) + b'msdhmsix')
+    sample('fragment', 'Pier.m4s').write_bytes(
+        data + fragment(len(fragment(0)) + 8) + box(b'mdat', bytes(40)))
+
+
 def web_font_example(path):
     """Add inert sample blocks to the guide's private copy of the WOFF fixture."""
     data = bytearray(path.read_bytes())
@@ -472,6 +524,11 @@ def samples(root):
     shutil.copyfile(FORMATS / 'harbor.vtf', paths['valvematerials'].with_suffix('.vtf'))
     model_examples(paths, sample)
     asset_examples(sample)
+    disk_examples(sample)
+    dwf_example(sample)
+    pads_example(sample)
+    office_examples(sample)
+    stream_examples(sample)
     reading_room(sample)
     cartridge_examples(sample)
     for key, (name, source) in TEXT.items():

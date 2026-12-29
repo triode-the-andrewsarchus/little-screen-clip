@@ -35,6 +35,16 @@ pub struct Preview {
     pub notes: Vec<String>,
 }
 
+/// Collects the saved views of individual sections for a document viewer.
+#[derive(Default)]
+pub struct Sheets {
+    /// Each image is paired with its row in [`Preview::details`]. A standalone
+    /// cover has no row. The first image also supplies the strip preview.
+    pub images: Vec<(Option<usize>, ImageThumbnail)>,
+    /// The reader skipped one or more images that were unreadable or over budget.
+    pub limited: bool,
+}
+
 impl Preview {
     fn describe_picture(&mut self) {
         if let Some(image) = &self.image {
@@ -136,6 +146,34 @@ fn classify(path: &Path, prefix: &[u8]) -> Option<(Kind, &'static str)> {
 /// # Errors
 /// Rejects cancelled, oversized, unrelated and malformed documents.
 pub fn read(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Preview, String> {
+    inspect(path, bytes, cancel, None)
+}
+
+/// Reads a document with its available sheet thumbnails under a shared budget.
+///
+/// # Errors
+/// Returns the same document and cancellation errors as [`read`].
+pub fn read_with_sheets(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+) -> Result<(Preview, Sheets), String> {
+    let mut sheets = Sheets::default();
+    let view = inspect(path, bytes, cancel, Some(&mut sheets))?;
+    if sheets.images.is_empty()
+        && let Some(image) = &view.image
+    {
+        sheets.images.push((None, image.clone()));
+    }
+    Ok((view, sheets))
+}
+
+fn inspect(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    sheets: Option<&mut Sheets>,
+) -> Result<Preview, String> {
     use Kind::*;
     cancelled(cancel)?;
     if bytes.len() > MAX_BYTES {
@@ -160,7 +198,7 @@ pub fn read(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Preview, S
         Catia => drawings::catia(&mut view, bytes)?,
         Archicad => drawings::archicad(&mut view, bytes, cancel)?,
         Sketchup | Fusion | FusionSet | Dwf | ThreeDXml => {
-            package::inspect(&mut view, kind, bytes, cancel)?
+            package::inspect(&mut view, kind, bytes, cancel, sheets)?
         }
     }
     cancelled(cancel)?;
