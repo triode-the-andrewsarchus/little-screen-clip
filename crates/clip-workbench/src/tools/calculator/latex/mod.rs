@@ -127,6 +127,17 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         };
     }
 
+    if let Some(plot_spec) = split_special_plot_latex(unwrapped, scope, &mut diagnostics) {
+        let raw_tex = unwrapped.to_owned();
+        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
+        return Analysis {
+            raw_tex,
+            display_tex,
+            diagnostics,
+            compiled: plot_spec,
+        };
+    }
+
     if let Some(plot_spec) = split_plot_command(unwrapped) {
         let raw_tex = plot_spec.body.to_owned();
         let mut expr_opt =
@@ -1049,6 +1060,90 @@ fn split_top_level_rel_tex(s: &str) -> Option<(&str, &'static str, &str)> {
             _ => {}
         }
         i += ch.len_utf8();
+    }
+    None
+}
+
+fn split_special_plot_latex(
+    s: &str,
+    scope: &Scope,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Option<Input>> {
+    let trimmed = s.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    // Parametric: `plot (x(t), y(t))[, t=a..b]`
+    if lower.starts_with("plot ") {
+        let rest = trimmed[5..].trim();
+        let inner_opt = if let Some(after) = rest.strip_prefix(r"\left(") {
+            after
+                .find(r"\right)")
+                .map(|idx| (&after[..idx], after[idx + 7..].trim()))
+        } else if rest.starts_with('(') {
+            let mut depth = 0usize;
+            let mut close = None;
+            for (i, ch) in rest.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            close.map(|c| (&rest[1..c], rest[c + 1..].trim()))
+        } else {
+            None
+        };
+        if let Some((inner, tail)) = inner_opt {
+            let pair = split_top_level_commas_tex(inner);
+            if pair.len() == 2 {
+                let x_opt =
+                    parse_tex_fragment(pair[0].trim(), &scope.vars, &scope.funcs, diagnostics);
+                let y_opt =
+                    parse_tex_fragment(pair[1].trim(), &scope.vars, &scope.funcs, diagnostics);
+                let tail = tail.strip_prefix(',').unwrap_or(tail).trim();
+                let bounds = if let Some((v, rng)) = tail.split_once('=')
+                    && let Some((lo_s, hi_s)) = rng.split_once("..")
+                {
+                    let lo =
+                        parse_tex_fragment(lo_s.trim(), &scope.vars, &scope.funcs, diagnostics);
+                    let hi =
+                        parse_tex_fragment(hi_s.trim(), &scope.vars, &scope.funcs, diagnostics);
+                    lo.zip(hi).map(|(a, b)| {
+                        Expr("list".into(), vec![Expr(v.trim().into(), vec![]), a, b])
+                    })
+                } else {
+                    let two_pi = Expr(
+                        "*".into(),
+                        vec![Expr("2".into(), vec![]), Expr("pi".into(), vec![])],
+                    );
+                    Some(Expr(
+                        "list".into(),
+                        vec![Expr("t".into(), vec![]), Expr("0".into(), vec![]), two_pi],
+                    ))
+                };
+                if diagnostics.is_empty()
+                    && let (Some(xe), Some(ye), Some(b)) = (x_opt, y_opt, bounds)
+                {
+                    let expr = Expr("plot_parametric".into(), vec![xe, ye, b]);
+                    let lowered = expr.source();
+                    return Some(Some(Input {
+                        target: PlotTarget::New,
+                        expr,
+                        binding: None,
+                        func_binding: None,
+                        unit_output: None,
+                        post: super::modifiers::PostProcess::default(),
+                        lowered,
+                    }));
+                }
+                return Some(None);
+            }
+        }
     }
     None
 }

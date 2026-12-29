@@ -72,7 +72,14 @@ impl Row {
         match self.input.target {
             PlotTarget::Overlay(Some(id)) => Some(format!("onplot #{id}")),
             PlotTarget::Overlay(None) => Some("onplot".into()),
-            PlotTarget::New if self.input.expr.0 == "plot" => Some("plot".into()),
+            PlotTarget::New
+                if matches!(
+                    self.input.expr.0.as_str(),
+                    "plot" | "plot_parametric" | "plot_polar" | "plot3d"
+                ) =>
+            {
+                Some("plot".into())
+            }
             PlotTarget::New
                 if self.input.expr.0 == "solve"
                     && self
@@ -326,7 +333,10 @@ impl Calculator {
             .graph
             .clone()
             .ok_or_else(|| format!("#{} is not a plot.", idx + 1))?;
-        if input.expr.0 != "plot" {
+        if !matches!(
+            input.expr.0.as_str(),
+            "plot" | "plot_parametric" | "plot_polar" | "plot3d"
+        ) {
             return Err("Enter one function to add to the plot.".into());
         }
         graph.add(&input.expr)?;
@@ -408,7 +418,14 @@ impl Calculator {
         } else {
             match input.target {
                 PlotTarget::Overlay(target) => Some(self.overlay(&mut input, target)?),
-                PlotTarget::New if input.expr.0 == "plot" => Some(plot::Graph::new(&input.expr)?),
+                PlotTarget::New
+                    if matches!(
+                        input.expr.0.as_str(),
+                        "plot" | "plot_parametric" | "plot_polar" | "plot3d"
+                    ) =>
+                {
+                    Some(plot::Graph::new(&input.expr)?)
+                }
                 PlotTarget::New => {
                     let workers = self
                         .workers
@@ -1016,6 +1033,9 @@ impl Calculator {
                             ("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0)=1, y'(0)=0)", "Solve ODE / IVP"),
                             ("plot a*sin(b*x)", "Plot with adjustable parameters"),
                             ("plot sin(x), x=0..10", "Set a domain"),
+                            ("plot (cos(t), sin(t)), t=0..2*pi", "2D parametric curve"),
+                            ("plot polar 1 + cos(theta) · plot r = ...", "2D polar curve"),
+                            ("plot3d sin(x)*cos(y) · plot z = x^2 - y^2", "Interactive 3D surface"),
                             ("onplot cos(x)", "Add to the last plot"),
                             ("onplot #2, x^2", "Add to plot 2"),
                         ],
@@ -1780,8 +1800,10 @@ mod tests {
         let ctx = egui::Context::default();
         let palette =
             AppPalette::for_appearance(little_clip_core::config::WorkbenchAppearance::Dark);
-        let mut calc = Calculator::default();
-        calc.prompt = "10*J/(196x^2)=4*kW/s".into();
+        let mut calc = Calculator {
+            prompt: "10*J/(196x^2)=4*kW/s".into(),
+            ..Default::default()
+        };
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             calc.show(ui, &palette);
         });
@@ -1803,8 +1825,10 @@ mod tests {
 
     #[test]
     fn date_arithmetic_submits_deterministically_and_preserves_integer_subtraction() {
-        let mut calc = Calculator::default();
-        calc.prompt = "2027-01-01 - 2026-12-29".into();
+        let mut calc = Calculator {
+            prompt: "2027-01-01 - 2026-12-29".into(),
+            ..Default::default()
+        };
         calc.submit().unwrap();
         assert_eq!(calc.tape.len(), 1);
         assert_eq!(calc.tape[0].answers().next().unwrap().plain, "3 days");

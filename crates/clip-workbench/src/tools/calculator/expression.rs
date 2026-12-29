@@ -514,6 +514,28 @@ impl Scope {
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_pre, self));
         if unit_target.is_none()
             && where_clause.is_none()
+            && let Some(special_res) = try_compile_special_plot(&input, self)
+        {
+            return match special_res {
+                Ok(compiled) => PlainInterpretation {
+                    expanded: Some(compiled.lowered),
+                    notes: vec![format!("Plot ({})", compiled.expr.0)],
+                    approx: None,
+                    error: None,
+                    incomplete: false,
+                },
+                Err(e) => PlainInterpretation {
+                    expanded: Some(input),
+                    notes: vec!["Plot".into()],
+                    approx: None,
+                    incomplete: is_incomplete_syntax_error(&e)
+                        || has_unbalanced_delimiters(&normalized),
+                    error: Some(e),
+                },
+            };
+        }
+        if unit_target.is_none()
+            && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
         {
             if dsolve_args_raw.trim().is_empty() {
@@ -855,6 +877,12 @@ impl Scope {
         let lhs_pre = desugar_plain_literals_percents_bitwise(&lhs_raw);
         let input =
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_pre, self));
+        if unit_target.is_none()
+            && where_clause.is_none()
+            && let Some(special_res) = try_compile_special_plot(&input, self)
+        {
+            return special_res;
+        }
         if unit_target.is_none()
             && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
@@ -2229,6 +2257,173 @@ fn emit_diff_call(inner: &str, var: &str, order: usize) -> String {
     } else {
         format!("diff({inner}, {var}, {order})")
     }
+}
+
+fn parse_plot_range_spec(
+    spec: &str,
+    default_var: &str,
+    default_lo: &str,
+    default_hi: &str,
+) -> Result<Expr> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return parse(&format!("[{default_var},{default_lo},{default_hi}]"));
+    }
+    let (var, range) = match trimmed.split_once('=') {
+        Some((v, r)) => (v.trim(), r.trim()),
+        None => (default_var, trimmed),
+    };
+    let (lo, hi) = range
+        .split_once("..")
+        .ok_or_else(|| format!("Expected range like {var}={default_lo}..{default_hi}."))?;
+    let var_expr = Expr(var.to_owned(), vec![]);
+    let lo_expr = parse(lo.trim())?;
+    let hi_expr = parse(hi.trim())?;
+    Ok(Expr("list".into(), vec![var_expr, lo_expr, hi_expr]))
+}
+
+fn try_compile_special_plot(input: &str, scope: &Scope) -> Option<Result<Input>> {
+    let trimmed = input.trim().replace('θ', "theta");
+    let lower = trimmed.to_ascii_lowercase();
+
+    // 1. 3D surface: `plot3d <expr>[, x=a..b, y=c..d]` or `plot z = <expr>[, x=a..b, y=c..d]`
+    let plot3d_body = if lower.starts_with("plot3d") && trimmed[6..].starts_with([' ', '\t', '(']) {
+        Some(trimmed[6..].trim())
+    } else if lower.starts_with("plot ") {
+        let rest = trimmed[5..].trim();
+        if let Some(after_z) = rest.strip_prefix('z').map(str::trim_start)
+            && let Some(rhs) = after_z.strip_prefix('=').filter(|r| !r.starts_with('='))
+        {
+            Some(rhs.trim())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(body) = plot3d_body {
+        let res = (|| -> Result<Input> {
+            let parts = split_top_level_args(body)?;
+            if parts.is_empty() || parts[0].trim().is_empty() {
+                return Err("Use plot3d sin(x)*cos(y) or plot z = x^2 - y^2.".into());
+            }
+            let z_raw = lower_primes(parts[0].trim(), scope)?;
+            let z_expr =
+                scope.resolve_with_bound(parse(&z_raw)?, &["x".into(), "y".into()], &mut 512, 0)?;
+            let bx = parts.get(1).map_or_else(
+                || parse_plot_range_spec("", "x", "-pi", "pi"),
+                |s| parse_plot_range_spec(s, "x", "-pi", "pi"),
+            )?;
+            let by = parts.get(2).map_or_else(
+                || parse_plot_range_spec("", "y", "-pi", "pi"),
+                |s| parse_plot_range_spec(s, "y", "-pi", "pi"),
+            )?;
+            let expr = Expr("plot3d".into(), vec![z_expr, bx, by]);
+            let lowered = expr.source();
+            Ok(Input {
+                target: PlotTarget::New,
+                expr,
+                binding: None,
+                func_binding: None,
+                unit_output: None,
+                post: super::modifiers::PostProcess::default(),
+                lowered,
+            })
+        })();
+        return Some(res);
+    }
+
+    // 2. Polar plot: `plot polar <expr>[, theta=a..b]` or `plot r = <expr>[, theta=a..b]`
+    let polar_body = if lower.starts_with("plot ") {
+        let rest = trimmed[5..].trim();
+        let rest_lower = rest.to_ascii_lowercase();
+        if rest_lower.starts_with("polar ") || rest_lower.starts_with("polar\t") {
+            Some(rest[6..].trim())
+        } else if let Some(after_r) = rest.strip_prefix('r').map(str::trim_start)
+            && let Some(rhs) = after_r.strip_prefix('=').filter(|r| !r.starts_with('='))
+        {
+            Some(rhs.trim())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(body) = polar_body {
+        let res = (|| -> Result<Input> {
+            let parts = split_top_level_args(body)?;
+            if parts.is_empty() || parts[0].trim().is_empty() {
+                return Err("Use plot polar 1 + cos(theta) or plot r = 1 + cos(theta).".into());
+            }
+            let r_raw = lower_primes(parts[0].trim(), scope)?;
+            let parsed = parse(&r_raw)?;
+            let default_var = if parsed.has_free("theta") {
+                "theta"
+            } else if parsed.has_free("t") {
+                "t"
+            } else {
+                "theta"
+            };
+            let r_expr =
+                scope.resolve_with_bound(parsed, &[default_var.to_owned()], &mut 512, 0)?;
+            let bounds = match parts.get(1) {
+                Some(spec) => parse_plot_range_spec(spec, default_var, "0", "2*pi")?,
+                None => parse_plot_range_spec("", default_var, "0", "2*pi")?,
+            };
+            let expr = Expr("plot_polar".into(), vec![r_expr, bounds]);
+            let lowered = expr.source();
+            Ok(Input {
+                target: PlotTarget::New,
+                expr,
+                binding: None,
+                func_binding: None,
+                unit_output: None,
+                post: super::modifiers::PostProcess::default(),
+                lowered,
+            })
+        })();
+        return Some(res);
+    }
+
+    // 3. Parametric plot: `plot (x(t), y(t))[, t=a..b]`
+    if lower.starts_with("plot ") {
+        let rest = trimmed[5..].trim();
+        if rest.starts_with('(')
+            && let Ok(close) = find_matching_paren(rest, 0)
+            && let Ok(pair) = split_top_level_args(&rest[1..close])
+            && pair.len() == 2
+        {
+            let res = (|| -> Result<Input> {
+                let x_raw = lower_primes(pair[0].trim(), scope)?;
+                let y_raw = lower_primes(pair[1].trim(), scope)?;
+                let tail = rest[close + 1..].trim();
+                let tail = tail.strip_prefix(',').unwrap_or(tail).trim();
+                let bounds = if tail.is_empty() {
+                    parse_plot_range_spec("", "t", "0", "2*pi")?
+                } else {
+                    parse_plot_range_spec(tail, "t", "0", "2*pi")?
+                };
+                let var_name = bounds.1[0].0.clone();
+                let x_expr =
+                    scope.resolve_with_bound(parse(&x_raw)?, &[var_name.clone()], &mut 512, 0)?;
+                let y_expr = scope.resolve_with_bound(parse(&y_raw)?, &[var_name], &mut 512, 0)?;
+                let expr = Expr("plot_parametric".into(), vec![x_expr, y_expr, bounds]);
+                let lowered = expr.source();
+                Ok(Input {
+                    target: PlotTarget::New,
+                    expr,
+                    binding: None,
+                    func_binding: None,
+                    unit_output: None,
+                    post: super::modifiers::PostProcess::default(),
+                    lowered,
+                })
+            })();
+            return Some(res);
+        }
+    }
+
+    None
 }
 
 fn split_dsolve_call(input: &str) -> Option<&str> {

@@ -177,7 +177,7 @@ Expose domain functions directly inside the main calculator rather than requirin
 
 Extend `crates/clip-workbench/src/tools/calculator/plot.rs` (and `plot/` submodules) beyond 2D Cartesian `y = f(x)` curves.
 
-- [ ] **2D Parametric plots:** Support `plot (cos(t), sin(t)), t=0..2*pi` (and LaTeX equivalents) with live parameter sliders (`plot (a*cos(t), b*sin(t))`) and `onplot` overlay compatibility.
-- [ ] **2D Polar plots:** Support `plot polar 1 + cos(theta)` / `plot r = 1 + cos(theta)` with polar gridguides, angular domain defaults (`0..2*pi`), and polar hover readout `(r, θ)` alongside Cartesian `(x, y)`.
-- [ ] **3D Surface plots:** Support `plot3d sin(x)*cos(y)` / `plot z = x^2 - y^2` with bounded off-thread/cached mesh sampling, interactive orbit + zoom controls, color-mapped height/contours, and live parameter sliders.
-- [ ] Keep mesh/curve evaluation bounded and responsive during slider drags and add unit tests in `plot.rs` covering parametric, polar, and 3D command parsing, domain defaults, bounds checks, and parameter slider extraction.
+- [x] **2D Parametric plots:** Support `plot (cos(t), sin(t)), t=0..2*pi` (and LaTeX equivalents) with live parameter sliders (`plot (a*cos(t), b*sin(t))`) and `onplot` overlay compatibility.
+- [x] **2D Polar plots:** Support `plot polar 1 + cos(theta)` / `plot r = 1 + cos(theta)` with polar gridguides, angular domain defaults (`0..2*pi`), and polar hover readout `(r, θ)` alongside Cartesian `(x, y)`.
+- [x] **3D Surface plots:** Support `plot3d sin(x)*cos(y)` / `plot z = x^2 - y^2` with bounded off-thread/cached mesh sampling, interactive orbit + zoom controls, color-mapped height/contours, and live parameter sliders.
+- [x] Keep mesh/curve evaluation bounded and responsive during slider drags and add unit tests in `plot.rs` covering parametric, polar, and 3D command parsing, domain defaults, bounds checks, and parameter slider extraction.

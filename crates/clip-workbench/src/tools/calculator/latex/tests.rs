@@ -786,4 +786,7 @@ fn latex_global_where_and_to_modifiers() {
 
     let pct = compile(r"100 + 10\%", &scope).unwrap();
     assert!((check::value(&pct.expr, "", 0.0).unwrap() - 110.0).abs() < 1e-12);
+
+    let param = compile(r"plot (\cos t, \sin t), t=0..2\pi", &scope).unwrap();
+    assert_eq!(param.expr.0, "plot_parametric");
 }

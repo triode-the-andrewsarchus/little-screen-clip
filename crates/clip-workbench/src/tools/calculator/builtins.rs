@@ -451,7 +451,7 @@ pub(super) fn lower_builtins(expr: Expr) -> Result<Expr> {
             }
             let k = kv.floor() as i64;
             let n = nv.round() as i64;
-            if n < 0 || n > 500 {
+            if !(0..=500).contains(&n) {
                 return Err("binomcdf requires integer 0 <= n <= 500.".into());
             }
             if k < 0 {
