@@ -975,9 +975,12 @@ pub(in crate::file_manager) fn upload_texture(
 ) -> egui::TextureHandle {
     ctx.load_texture(
         name,
-        egui::ColorImage::from_rgba_premultiplied(
-            [image.width as usize, image.height as usize],
-            &image.premultiplied_rgba,
+        clip_ui::fit_texture(
+            ctx,
+            egui::ColorImage::from_rgba_premultiplied(
+                [image.width as usize, image.height as usize],
+                &image.premultiplied_rgba,
+            ),
         ),
         options,
     )

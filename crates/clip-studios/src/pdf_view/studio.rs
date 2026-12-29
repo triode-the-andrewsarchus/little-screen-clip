@@ -35,10 +35,7 @@ impl PdfEditorState {
             }
         }
         self.page_shortcuts(ctx);
-        if !self.source.read_only()
-            && !ctx.egui_wants_keyboard_input()
-            && !self.document_tools.ocr_busy()
-        {
+        if self.can_edit() && !ctx.egui_wants_keyboard_input() && !self.document_tools.ocr_busy() {
             if ctx.input(|input| {
                 input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
             }) {
@@ -65,7 +62,7 @@ impl PdfEditorState {
                 if self.page_count > 0 {
                     shell = shell.with_badge(format!("{} pages", self.page_count), None);
                 }
-                if !read_only {
+                if self.can_edit() {
                     shell = shell.with_escape_hatch(EscapeHatch::primary("Okular", "okular", "Open PDF in Okular").with_icon(Icon::Pdf));
                 }
                 let hatch = shell.render_header(ui, |ui| {
@@ -103,6 +100,10 @@ impl PdfEditorState {
             && !self.document_tools.ocr_busy()
             && self.selected_page.is_some();
         self.navigation_buttons(ui, palette);
+        if !self.can_edit() {
+            ui.weak("Read-only conversion");
+            return (false, false);
+        }
         let rotate = ui
             .add_enabled(
                 enabled,

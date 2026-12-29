@@ -1,11 +1,65 @@
 use super::*;
 
+fn canvas_upload(ctx: &egui::Context, state: &mut ImagePreviewState) -> egui::epaint::ImageDelta {
+    let palette = AppPalette::default();
+    let mut close = false;
+    let (_, uploads) = clip_ui::test_support::run_frame_with_uploads(
+        ctx,
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(960.0, 720.0))),
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    state.render_ui(ui, ctx, &palette, &mut close);
+                })
+            });
+        },
+    );
+    let id = state
+        .texture
+        .as_ref()
+        .expect("canvas texture uploaded")
+        .id();
+    let (_, uploaded) = uploads
+        .into_iter()
+        .rev()
+        .find(|(texture_id, _)| *texture_id == id)
+        .expect("updated canvas texture sent to renderer");
+
+    uploaded
+}
+
+#[test]
+fn small_svg_uses_a_smooth_display_raster_only_for_original_pixels() {
+    let ctx = egui::Context::default();
+    let svg = br#"<svg width="96" height="48" xmlns="http://www.w3.org/2000/svg"><circle cx="24" cy="24" r="22"/></svg>"#;
+    let mut state = ImagePreviewState::from_bytes_with_meta(
+        svg.to_vec(),
+        "image/svg+xml".into(),
+        None,
+        "Circle".into(),
+        &AppConfig::default(),
+    )
+    .unwrap();
+    let uploaded = canvas_upload(&ctx, &mut state);
+    assert_eq!(uploaded.options, egui::TextureOptions::LINEAR);
+    let egui::ImageData::Color(image) = uploaded.image;
+    assert_eq!(image.source_size(), Vec2::new(96., 48.));
+    let [w, h] = image.resolution();
+    assert!(w > 96 && w <= 1536 && w == h * 2);
+    assert_eq!(state.current_rgba.dimensions(), (96, 48));
+    state.rotate_cw();
+    assert_eq!(canvas_upload(&ctx, &mut state).image.resolution(), [48, 96]);
+    state.undo();
+    assert_eq!(canvas_upload(&ctx, &mut state).image.resolution(), [w, h]);
+}
+
 #[test]
 fn image_texture_sampling_changes_when_edits_cross_the_pixel_art_threshold() {
     let ctx = egui::Context::default();
-    let palette = AppPalette::default();
     let mut state = image_state_from_png((8, 8), "Pixel sampling");
-    let mut close = false;
     for (size, expected) in [
         ((8, 8), egui::TextureOptions::NEAREST),
         ((499, 499), egui::TextureOptions::NEAREST),
@@ -15,30 +69,7 @@ fn image_texture_sampling_changes_when_edits_cross_the_pixel_art_threshold() {
     ] {
         state.current_rgba = Arc::new(RgbaImage::new(size.0, size.1));
         state.dirty_texture = true;
-        let (_, uploads) = clip_ui::test_support::run_frame_with_uploads(
-            &ctx,
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(960.0, 720.0))),
-                ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        state.render_ui(ui, ctx, &palette, &mut close);
-                    })
-                });
-            },
-        );
-        let id = state
-            .texture
-            .as_ref()
-            .expect("canvas texture uploaded")
-            .id();
-        let (_, uploaded) = uploads
-            .iter()
-            .rev()
-            .find(|(texture_id, _)| *texture_id == id)
-            .expect("updated canvas texture sent to renderer");
+        let uploaded = canvas_upload(&ctx, &mut state);
         assert_eq!(uploaded.options, expected, "sampling for {size:?}");
     }
 }

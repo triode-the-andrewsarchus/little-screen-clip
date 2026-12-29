@@ -446,9 +446,10 @@ impl PdfEditorState {
             self.navigation.right = Some(RightTab::Find);
             self.navigation.focus_find = true;
         }
-        if ui
-            .add(ButtonRole::Secondary.button("OCR", palette))
-            .clicked()
+        if self.can_edit()
+            && ui
+                .add(ButtonRole::Secondary.button("OCR", palette))
+                .clicked()
         {
             self.navigation.right = Some(RightTab::Ocr);
         }
@@ -468,8 +469,13 @@ impl PdfEditorState {
             Tab::new(RightTab::Find, "Find").icon(Icon::Search),
             Tab::new(RightTab::Ocr, "OCR").icon(Icon::Text),
         ];
+        let tabs = if self.can_edit() {
+            &tabs[..]
+        } else {
+            &tabs[..1]
+        };
         ui.horizontal(|ui| {
-            if let Some(tab) = TabBar::new("pdf-right-tabs", tab, &tabs, palette).show(ui) {
+            if let Some(tab) = TabBar::new("pdf-right-tabs", tab, tabs, palette).show(ui) {
                 self.navigation.right = Some(tab);
                 self.navigation.focus_find = tab == RightTab::Find;
             }

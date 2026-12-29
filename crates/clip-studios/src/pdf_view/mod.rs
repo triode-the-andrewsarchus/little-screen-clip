@@ -553,7 +553,7 @@ pub struct PdfEditorState {
     detail: detail::PageDetail,
     navigation: navigation::PdfNavigation,
     document_tools: document_tools::PdfDocumentTools,
-    _office_workspace: Option<little_clip_core::staging::TemporaryWorkspace>,
+    office_workspace: Option<little_clip_core::staging::TemporaryWorkspace>,
 }
 
 impl PdfEditorState {
@@ -593,7 +593,7 @@ impl PdfEditorState {
             detail: detail::PageDetail::default(),
             navigation: navigation::PdfNavigation::default(),
             document_tools: document_tools::PdfDocumentTools::default(),
-            _office_workspace: None,
+            office_workspace: None,
         }
     }
 
@@ -608,8 +608,14 @@ impl PdfEditorState {
         mut self,
         workspace: little_clip_core::staging::TemporaryWorkspace,
     ) -> Self {
-        self._office_workspace = Some(workspace);
+        self.office_workspace = Some(workspace);
         self
+    }
+
+    // An Office rendering is deleted when this session closes. It supports
+    // PDF search and selection, but has no durable sibling output path.
+    fn can_edit(&self) -> bool {
+        !self.source.read_only() && self.office_workspace.is_none()
     }
 
     /// Prevents Files page edits and OCR from replacing an existing sibling file.

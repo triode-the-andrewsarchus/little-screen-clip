@@ -135,6 +135,7 @@ pub struct ImagePreviewState {
 
     // Committed revisions are shared until an in-place edit calls Arc::make_mut.
     pub original_rgba: Arc<RgbaImage>,
+    svg_preview: Option<Arc<RgbaImage>>,
     pub current_rgba: Arc<RgbaImage>,
     /// Increases whenever the committed pixel buffer changes.
     pub(crate) pixel_revision: u64,
@@ -296,6 +297,7 @@ pub struct DecodedImageData {
     mime: String,
     encoded_bytes: Arc<Vec<u8>>,
     original_rgba: Arc<RgbaImage>,
+    svg_preview: Option<Arc<RgbaImage>>,
     is_svg: bool,
     metadata: Option<ImageMetadataSummary>,
     layer_document: Option<Arc<layers::Document>>,
@@ -324,6 +326,7 @@ impl DecodedImageData {
             mime: "image/png".into(),
             encoded_bytes: Arc::new(bytes),
             original_rgba: image,
+            svg_preview: None,
             is_svg: false,
             metadata: None,
             layer_document: None,
@@ -376,13 +379,21 @@ impl DecodedImageData {
             || path.as_ref().is_some_and(|path| {
                 little_clip_core::item::guess_image_mime(path) == "image/svg+xml"
             });
+        let mut svg_preview = None;
         let rgba = if is_svg {
             let source = svg.as_deref().map_err(|error| error.to_string())?;
-            little_clip_core::svg_image::render_rgba(
-                source,
-                None,
-                &std::sync::atomic::AtomicBool::new(false),
-            )?
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let intrinsic = little_clip_core::svg_image::render_rgba(source, None, &cancel)?;
+            // Decode on the same worker as the original. The display raster
+            // costs at most 9 MiB, and a failed second render is non-fatal.
+            const EDGE: u32 = 1536;
+            if intrinsic.width().max(intrinsic.height()) < EDGE {
+                svg_preview =
+                    little_clip_core::svg_image::render_rgba(source, Some((EDGE, EDGE)), &cancel)
+                        .ok()
+                        .map(Arc::new);
+            }
+            intrinsic
         } else {
             use image::ImageDecoder;
             let mut decoder = little_clip_core::item::image_reader(&bytes, Some(&mime))
@@ -412,6 +423,7 @@ impl DecodedImageData {
             mime,
             encoded_bytes: Arc::new(bytes),
             original_rgba: Arc::new(rgba),
+            svg_preview,
             is_svg,
             metadata: metadata.has_any_metadata().then_some(metadata),
             layer_document,
@@ -452,6 +464,7 @@ impl DecodedImageData {
             mime: CAMERA_RAW_MIME.into(),
             encoded_bytes: Arc::new(bytes),
             original_rgba: Arc::new(decoded.pixels),
+            svg_preview: None,
             is_svg: false,
             metadata: Some(metadata),
             layer_document,
@@ -490,15 +503,12 @@ impl InlineImagePreview {
         }
 
         if self.texture.is_none() {
-            let pixels = self.source.original_rgba.as_ref();
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                [pixels.width() as usize, pixels.height() as usize],
-                pixels.as_raw(),
-            );
-            self.texture = Some(ui.ctx().load_texture(
+            self.texture = Some(display_texture(
+                ui.ctx(),
                 "inline_image_preview",
-                color_image,
-                image_texture_options(pixels),
+                &self.source.original_rgba,
+                self.source.svg_preview.as_deref(),
+                self.source.is_svg,
             ));
         }
 
@@ -676,6 +686,7 @@ impl ImagePreviewState {
             mime,
             encoded_bytes,
             original_rgba,
+            svg_preview,
             is_svg,
             metadata,
             layer_document,
@@ -695,6 +706,7 @@ impl ImagePreviewState {
             is_svg,
             raw_bytes: encoded_bytes,
             original_rgba: original_rgba.clone(),
+            svg_preview,
             current_rgba: original_rgba,
             pixel_revision: 0,
             texture: None,

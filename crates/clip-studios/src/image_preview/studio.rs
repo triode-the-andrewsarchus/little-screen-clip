@@ -348,17 +348,13 @@ impl ImagePreviewState {
 
     fn sync_studio_texture(&mut self, ctx: &egui::Context) {
         if self.texture.is_none() || self.dirty_texture {
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                [
-                    self.current_rgba.width() as usize,
-                    self.current_rgba.height() as usize,
-                ],
-                self.current_rgba.as_raw(),
-            );
-            self.texture = Some(ctx.load_texture(
+            let original_svg = self.is_svg && Arc::ptr_eq(&self.current_rgba, &self.original_rgba);
+            self.texture = Some(display_texture(
+                ctx,
                 "image_preview_tex",
-                color_image,
-                image_texture_options(&self.current_rgba),
+                &self.current_rgba,
+                self.svg_preview.as_deref().filter(|_| original_svg),
+                original_svg,
             ));
             self.dirty_texture = false;
         }
