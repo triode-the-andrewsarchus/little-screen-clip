@@ -369,7 +369,12 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
             }
         }
     }
-    let ast_opt = parse_tex_fragment(&parse_tex, &scope.vars, &scope.funcs, &mut diagnostics);
+    let parse_tex_pct = if parse_tex.contains(r"\%") {
+        super::expression::desugar_percentages(&parse_tex)
+    } else {
+        parse_tex.clone()
+    };
+    let ast_opt = parse_tex_fragment(&parse_tex_pct, &scope.vars, &scope.funcs, &mut diagnostics);
     let mut compiled = if diagnostics.is_empty()
         && let Some(ast) = ast_opt
     {

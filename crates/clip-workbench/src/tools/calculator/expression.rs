@@ -509,8 +509,9 @@ impl Scope {
             Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
             None => (before_to, None),
         };
+        let lhs_pre = desugar_plain_literals_percents_bitwise(&lhs_raw);
         let input =
-            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
+            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_pre, self));
         if unit_target.is_none()
             && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
@@ -851,8 +852,9 @@ impl Scope {
         } else {
             (Vec::new(), Vec::new())
         };
+        let lhs_pre = desugar_plain_literals_percents_bitwise(&lhs_raw);
         let input =
-            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
+            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_pre, self));
         if unit_target.is_none()
             && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
@@ -1952,6 +1954,274 @@ fn has_top_level_comma(text: &str) -> bool {
     false
 }
 
+fn desugar_base_literals(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_ok && bytes[i] == b'0' && i + 2 < bytes.len() {
+            let radix = match bytes[i + 1] {
+                b'x' | b'X' => Some(16u32),
+                b'b' | b'B' => Some(2u32),
+                b'o' | b'O' => Some(8u32),
+                _ => None,
+            };
+            if let Some(r) = radix {
+                let start = i + 2;
+                let mut end = start;
+                while end < bytes.len() {
+                    let b = bytes[end];
+                    let valid = b == b'_'
+                        || match r {
+                            16 => b.is_ascii_hexdigit(),
+                            2 => matches!(b, b'0' | b'1'),
+                            8 => matches!(b, b'0'..=b'7'),
+                            _ => false,
+                        };
+                    if valid {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if end > start {
+                    let digits: String = input[start..end].replace('_', "");
+                    if !digits.is_empty()
+                        && let Ok(val) = u128::from_str_radix(&digits, r)
+                    {
+                        out.push_str(&val.to_string());
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Desugar standalone `B%` -> `(B/100)` and relative `A + B%` / `A - B%` -> `(A*(1+(B/100)))` / `(A*(1-(B/100)))`.
+/// Handles both plain `%` and LaTeX `\%` safely.
+pub(crate) fn desugar_percentages(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+    let src = input.replace(r"\%", "%");
+    // Only run top-level / simple numeric percent rewrite; respect parentheses recursively.
+    fn rewrite_group(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 8);
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        // Track whether the previous emitted value was already a standalone percent literal.
+        let mut prev_start: Option<usize> = None;
+        let mut prev_was_percent = false;
+        let mut pending_op: Option<(char, usize)> = None;
+        while i < bytes.len() {
+            let ch = s[i..].chars().next().unwrap();
+            if ch == '(' {
+                if let Ok(close) = find_matching_paren(s, i) {
+                    let inner = rewrite_group(&s[i + 1..close]);
+                    let start = out.len();
+                    out.push('(');
+                    out.push_str(&inner);
+                    out.push(')');
+                    prev_start = Some(start);
+                    prev_was_percent = false;
+                    pending_op = None;
+                    i = close + 1;
+                    continue;
+                }
+            }
+            if ch.is_ascii_digit()
+                || (ch == '.' && bytes.get(i + 1).is_some_and(|b| b.is_ascii_digit()))
+            {
+                let num_start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                    i += 1;
+                }
+                let num = &s[num_start..i];
+                let mut j = i;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'%') {
+                    if let Some((op, op_out_len)) = pending_op.take()
+                        && let Some(lhs_start) = prev_start
+                        && !prev_was_percent
+                    {
+                        let lhs = out[lhs_start..op_out_len].trim_end().to_owned();
+                        out.truncate(lhs_start);
+                        out.push_str(&format!("({lhs}*(1{op}({num}/100)))"));
+                        prev_start = Some(lhs_start);
+                        prev_was_percent = false;
+                        i = j + 1;
+                        continue;
+                    }
+                    let start = out.len();
+                    out.push_str(&format!("({num}/100)"));
+                    prev_start = Some(start);
+                    prev_was_percent = true;
+                    i = j + 1;
+                    continue;
+                }
+                let start = out.len();
+                out.push_str(num);
+                prev_start = Some(start);
+                prev_was_percent = false;
+                pending_op = None;
+                continue;
+            }
+            if matches!(ch, '+' | '-') && prev_start.is_some() {
+                let op_pos = out.len();
+                out.push(ch);
+                pending_op = Some((ch, op_pos));
+                i += ch.len_utf8();
+                continue;
+            }
+            if !ch.is_ascii_whitespace() {
+                pending_op = None;
+                prev_start = None;
+                prev_was_percent = false;
+            }
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+    rewrite_group(&src)
+}
+
+fn desugar_bitwise_ops(input: &str) -> String {
+    if !input.contains('&')
+        && !input.contains('|')
+        && !input.contains('~')
+        && !input.contains("<<")
+        && !input.contains(">>")
+    {
+        return input.to_owned();
+    }
+    fn parse_bitor(s: &str) -> String {
+        let parts = split_top_level_str(s, "|");
+        if parts.len() == 1 {
+            return parse_bitand(parts[0]);
+        }
+        parts
+            .into_iter()
+            .map(parse_bitand)
+            .reduce(|acc, item| format!("bitor({acc},{item})"))
+            .unwrap()
+    }
+    fn parse_bitand(s: &str) -> String {
+        let parts = split_top_level_str(s, "&");
+        if parts.len() == 1 {
+            return parse_shift(parts[0]);
+        }
+        parts
+            .into_iter()
+            .map(parse_shift)
+            .reduce(|acc, item| format!("bitand({acc},{item})"))
+            .unwrap()
+    }
+    fn parse_shift(s: &str) -> String {
+        let mut depth = 0usize;
+        let bytes = s.as_bytes();
+        let mut ops: Vec<(usize, &str)> = Vec::new();
+        let mut i = 0usize;
+        while i + 1 < bytes.len() {
+            match bytes[i] {
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth = depth.saturating_sub(1),
+                b'<' if depth == 0 && bytes[i + 1] == b'<' => {
+                    ops.push((i, "shl"));
+                    i += 2;
+                    continue;
+                }
+                b'>' if depth == 0 && bytes[i + 1] == b'>' => {
+                    ops.push((i, "shr"));
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if ops.is_empty() {
+            return parse_bitnot(s);
+        }
+        let mut acc = parse_bitnot(&s[..ops[0].0]);
+        for idx in 0..ops.len() {
+            let (pos, op_name) = ops[idx];
+            let next_end = ops.get(idx + 1).map_or(s.len(), |(p, _)| *p);
+            let rhs = parse_bitnot(&s[pos + 2..next_end]);
+            acc = format!("{op_name}({acc},{rhs})");
+        }
+        acc
+    }
+    fn parse_bitnot(s: &str) -> String {
+        let t = s.trim();
+        if let Some(rest) = t.strip_prefix('~') {
+            return format!("bitnot({})", parse_bitnot(rest));
+        }
+        // Recurse inside parenthesized sub-expressions and function args.
+        let mut out = String::with_capacity(t.len());
+        let bytes = t.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'('
+                && let Ok(close) = find_matching_paren(t, i)
+            {
+                let inner = &t[i + 1..close];
+                let inner_parts = split_top_level_str(inner, ",");
+                let rewritten: Vec<String> = inner_parts.into_iter().map(parse_bitor).collect();
+                out.push('(');
+                out.push_str(&rewritten.join(","));
+                out.push(')');
+                i = close + 1;
+                continue;
+            }
+            let ch = t[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+    fn split_top_level_str<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
+        let mut parts = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        let mut i = 0usize;
+        let bytes = s.as_bytes();
+        while i < bytes.len() {
+            let ch = s[i..].chars().next().unwrap();
+            match ch {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                _ if depth == 0 && s[i..].starts_with(sep) => {
+                    parts.push(s[start..i].trim());
+                    i += sep.len();
+                    start = i;
+                    continue;
+                }
+                _ => {}
+            }
+            i += ch.len_utf8();
+        }
+        parts.push(s[start..].trim());
+        parts
+    }
+    parse_bitor(input)
+}
+
+fn desugar_plain_literals_percents_bitwise(input: &str) -> String {
+    let base = desugar_base_literals(input);
+    let pct = desugar_percentages(&base);
+    desugar_bitwise_ops(&pct)
+}
+
 fn emit_diff_call(inner: &str, var: &str, order: usize) -> String {
     if order <= 1 {
         format!("diff({inner}, {var})")
@@ -3038,4 +3308,54 @@ fn dsolve_parses_general_ivp_and_infers_func_and_ivar() {
     assert_eq!(first.expr.0, "dsolve");
     assert_eq!(first.expr.1[1].0, "y");
     assert_eq!(first.expr.1[2].0, "t");
+}
+
+#[test]
+fn percentages_base_literals_and_bitwise_desugar_cleanly() {
+    let scope = Scope::default();
+
+    assert_eq!(
+        super::check::value(&scope.compile("20%").unwrap().expr, "", 0.0),
+        Some(0.2)
+    );
+    assert!(
+        (super::check::value(&scope.compile("100 + 10%").unwrap().expr, "", 0.0).unwrap() - 110.0)
+            .abs()
+            < 1e-12
+    );
+    assert!(
+        (super::check::value(&scope.compile("250 - 15%").unwrap().expr, "", 0.0).unwrap() - 212.5)
+            .abs()
+            < 1e-12
+    );
+    assert!(
+        (super::check::value(&scope.compile("50% + 25%").unwrap().expr, "", 0.0).unwrap() - 0.75)
+            .abs()
+            < 1e-12
+    );
+
+    assert_eq!(
+        super::check::value(&scope.compile("0xFF + 0b1010").unwrap().expr, "", 0.0),
+        Some(265.0)
+    );
+    assert_eq!(
+        super::check::value(&scope.compile("0o755").unwrap().expr, "", 0.0),
+        Some(493.0)
+    );
+    assert_eq!(
+        super::check::value(&scope.compile("0xFF & 0x0F").unwrap().expr, "", 0.0),
+        Some(15.0)
+    );
+    assert_eq!(
+        super::check::value(
+            &scope.compile("(0b1010 << 2) | 0b11").unwrap().expr,
+            "",
+            0.0
+        ),
+        Some(43.0)
+    );
+    assert_eq!(
+        super::check::value(&scope.compile("~0").unwrap().expr, "", 0.0),
+        Some(-1.0)
+    );
 }

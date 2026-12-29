@@ -2820,9 +2820,206 @@ pub fn has_any_unit_syntax(expr: &Expr, scope: &Scope) -> bool {
     single_letters.len() >= 2
 }
 
+struct PhysConstDef {
+    symbol: &'static str,
+    full_name: &'static str,
+    value_str: String,
+    dim: DimExp,
+    context_only: bool,
+}
+
+static CODATA_CONSTANTS: LazyLock<Vec<PhysConstDef>> = LazyLock::new(|| {
+    const TSV: &str = include_str!("../science/constants.tsv");
+    let mut by_tsv_name: HashMap<&str, &str> = HashMap::new();
+    for line in TSV.lines() {
+        let mut cols = line.split('\t');
+        if let (Some(name), Some(val)) = (cols.next(), cols.next()) {
+            by_tsv_name.insert(name.trim(), val.trim());
+        }
+    }
+    let clean_val = |tsv_name: &str, fallback: &str| -> String {
+        by_tsv_name
+            .get(tsv_name)
+            .map(|v| v.replace("...", "").replace(' ', ""))
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    let d = |l: i16, m: i16, t: i16, i: i16, th: i16, n: i16| -> DimExp {
+        DimExp([
+            SmallRat::from_int(l),
+            SmallRat::from_int(m),
+            SmallRat::from_int(t),
+            SmallRat::from_int(i),
+            SmallRat::from_int(th),
+            SmallRat::from_int(n),
+            SmallRat::ZERO,
+            SmallRat::ZERO,
+        ])
+    };
+    let mut defs = Vec::new();
+    let mut push = |symbol: &'static str,
+                    full_name: &'static str,
+                    tsv_name: &str,
+                    fallback: &str,
+                    dim: DimExp,
+                    context_only: bool| {
+        defs.push(PhysConstDef {
+            symbol,
+            full_name,
+            value_str: clean_val(tsv_name, fallback),
+            dim,
+            context_only,
+        });
+    };
+    push(
+        "c_0",
+        "speed of light",
+        "speed of light in vacuum",
+        "299792458",
+        d(1, 0, -1, 0, 0, 0),
+        false,
+    );
+    push(
+        "c",
+        "speed of light",
+        "speed of light in vacuum",
+        "299792458",
+        d(1, 0, -1, 0, 0, 0),
+        true,
+    );
+    push(
+        "h",
+        "Planck constant",
+        "Planck constant",
+        "6.62607015e-34",
+        d(2, 1, -1, 0, 0, 0),
+        true,
+    );
+    push(
+        "hbar",
+        "reduced Planck constant",
+        "reduced Planck constant",
+        "1.054571817e-34",
+        d(2, 1, -1, 0, 0, 0),
+        false,
+    );
+    push(
+        "G",
+        "gravitational constant",
+        "Newtonian constant of gravitation",
+        "6.67430e-11",
+        d(3, -1, -2, 0, 0, 0),
+        true,
+    );
+    push(
+        "g_0",
+        "standard gravity",
+        "standard acceleration of gravity",
+        "9.80665",
+        d(1, 0, -2, 0, 0, 0),
+        false,
+    );
+    push(
+        "gn",
+        "standard gravity",
+        "standard acceleration of gravity",
+        "9.80665",
+        d(1, 0, -2, 0, 0, 0),
+        false,
+    );
+    push(
+        "k_B",
+        "Boltzmann constant",
+        "Boltzmann constant",
+        "1.380649e-23",
+        d(2, 1, -2, 0, -1, 0),
+        false,
+    );
+    push(
+        "N_A",
+        "Avogadro constant",
+        "Avogadro constant",
+        "6.02214076e23",
+        d(0, 0, 0, 0, 0, -1),
+        false,
+    );
+    push(
+        "R_gas",
+        "molar gas constant",
+        "molar gas constant",
+        "8.314462618",
+        d(2, 1, -2, 0, -1, -1),
+        false,
+    );
+    push(
+        "eps0",
+        "vacuum electric permittivity",
+        "vacuum electric permittivity",
+        "8.8541878188e-12",
+        d(-3, -1, 4, 2, 0, 0),
+        false,
+    );
+    push(
+        "mu0",
+        "vacuum magnetic permeability",
+        "vacuum mag. permeability",
+        "1.25663706127e-6",
+        d(1, 1, -2, -2, 0, 0),
+        false,
+    );
+    push(
+        "m_e",
+        "electron mass",
+        "electron mass",
+        "9.1093837139e-31",
+        d(0, 1, 0, 0, 0, 0),
+        false,
+    );
+    push(
+        "m_p",
+        "proton mass",
+        "proton mass",
+        "1.67262192595e-27",
+        d(0, 1, 0, 0, 0, 0),
+        false,
+    );
+    push(
+        "q_e",
+        "elementary charge",
+        "elementary charge",
+        "1.602176634e-19",
+        d(0, 0, 1, 1, 0, 0),
+        false,
+    );
+    push(
+        "sigma_sb",
+        "Stefan-Boltzmann constant",
+        "Stefan-Boltzmann constant",
+        "5.670374419e-8",
+        d(0, 1, -3, 0, -4, 0),
+        false,
+    );
+    defs
+});
+
+fn lookup_phys_const(
+    sym: &str,
+    scope: &Scope,
+    unit_context: bool,
+) -> Option<&'static PhysConstDef> {
+    if scope.vars.contains_key(sym) || scope.funcs.contains_key(sym) {
+        return None;
+    }
+    CODATA_CONSTANTS
+        .iter()
+        .find(|c| c.symbol == sym && (!c.context_only || unit_context))
+}
+
 fn has_unambiguous_unit(expr: &Expr, scope: &Scope) -> bool {
     if expr.1.is_empty() {
         if decode_unit_marker(&expr.0).is_some() {
+            return true;
+        }
+        if lookup_phys_const(&expr.0, scope, false).is_some() {
             return true;
         }
         if !scope.vars.contains_key(&expr.0)
@@ -3132,6 +3329,15 @@ fn convert_si_term_to_target(term: DimTerm, target: &TargetMode) -> Result<Expr,
 
 fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimTerm, String> {
     if expr.1.is_empty() {
+        if decode_unit_marker(&expr.0).is_none()
+            && let Some(pc) = lookup_phys_const(&expr.0, scope, unit_context)
+        {
+            return Ok(DimTerm {
+                ast: Expr(pc.value_str.clone(), vec![]),
+                dim: pc.dim,
+                kind: UnitKind::Linear,
+            });
+        }
         if let Some(u) = resolve_atom_as_unit(&expr.0, scope, unit_context) {
             return Ok(match u.kind {
                 UnitKind::Affine { offset_si } => DimTerm {
@@ -3908,8 +4114,19 @@ pub fn format_expanded_expr(
                             expanded_unit_name(&u)
                         ),
                     );
+                } else if let Some(pc) = CODATA_CONSTANTS.iter().find(|c| c.symbol == e.0) {
+                    push_unique(
+                        shadowed,
+                        format!("{}: bound variable (shadows {})", e.0, pc.full_name),
+                    );
                 }
                 return e.0.clone();
+            }
+            if decode_unit_marker(&e.0).is_none()
+                && let Some(pc) = lookup_phys_const(&e.0, scope, unit_ctx)
+            {
+                push_unique(resolved_units, format!("{} ({})", pc.symbol, pc.full_name));
+                return pc.full_name.to_owned();
             }
             if let Some(u) = resolve_atom_as_unit(&e.0, scope, unit_ctx) {
                 let sym = decode_unit_marker(&e.0).unwrap_or(&u.symbol).to_owned();

@@ -843,4 +843,94 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_three_engines_handle_codata_constants_bitwise_and_arbitrary_precision() {
+        let mut scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        // 1. CODATA dimensional calculations
+        let me_c2 = scope.compile("m_e * c^2 to MeV").unwrap();
+        let photon = scope.compile("h * c / (532 nm) to eV").unwrap();
+        for (src, inp, expected, tol) in [
+            ("m_e * c^2 to MeV", &me_c2, 0.51099895, 1e-4),
+            ("h * c / (532 nm) to eV", &photon, 2.3305, 1e-3),
+        ] {
+            for (engine, w) in &workers {
+                let ans =
+                    eval_with_worker_post(w, &inp.expr, inp.unit_output.clone(), inp.post.clone())
+                        .unwrap_or_else(|e| panic!("{} failed on {src}: {e}", engine.name()));
+                let v = ans.value.unwrap_or_else(|| {
+                    panic!("{} missing value on {src}: {}", engine.name(), ans.plain)
+                });
+                assert!(
+                    (v - expected).abs() < tol,
+                    "{} expected ~{expected}, got {v} on {src}",
+                    engine.name()
+                );
+            }
+        }
+
+        // Bound `c` shadows speed of light in live preview notes
+        scope.vars.insert("c".into(), "5".into());
+        let shadowed = scope.interpret_plain("m_e * c^2");
+        assert!(
+            shadowed
+                .notes
+                .iter()
+                .any(|n| n.contains("c: bound variable (shadows speed of light)")),
+            "{:?}",
+            shadowed.notes
+        );
+        scope.vars.clear();
+
+        // 2. Bitwise arithmetic & base literals across all 3 engines
+        for (src, expected_sub) in [
+            ("0xFF & 0x0F", "15"),
+            ("(0b1010 << 2) | 0b11 to bin", "0b101011"),
+            ("~0", "-1"),
+            ("100 + 10%", "110"),
+        ] {
+            let inp = scope.compile(src).unwrap();
+            for (engine, w) in &workers {
+                let ans =
+                    eval_with_worker_post(w, &inp.expr, inp.unit_output.clone(), inp.post.clone())
+                        .unwrap_or_else(|e| panic!("{} failed on {src}: {e}", engine.name()));
+                assert!(
+                    ans.plain.contains(expected_sub),
+                    "{} expected '{expected_sub}' in '{}' for '{src}'",
+                    engine.name(),
+                    ans.plain
+                );
+            }
+        }
+
+        // 3. Arbitrary precision N(pi, 50) across all 3 engines + cross-engine agreement
+        let npi = scope.compile("N(pi, 50)").unwrap();
+        let mut answers = Vec::new();
+        for (engine, w) in &workers {
+            let ans = eval_with_worker(w, &npi.expr)
+                .unwrap_or_else(|e| panic!("{} failed on N(pi, 50): {e}", engine.name()));
+            assert!(
+                ans.plain
+                    .starts_with("3.141592653589793238462643383279502884197169399"),
+                "{} truncated N(pi, 50): {}",
+                engine.name(),
+                ans.plain
+            );
+            answers.push((*engine, ans));
+        }
+        for i in 0..answers.len() {
+            for j in (i + 1)..answers.len() {
+                assert_eq!(
+                    check::agree(&answers[i].1, &answers[j].1),
+                    Some(true),
+                    "{} disagreed with {} on N(pi, 50)",
+                    answers[i].0.name(),
+                    answers[j].0.name()
+                );
+            }
+        }
+    }
 }

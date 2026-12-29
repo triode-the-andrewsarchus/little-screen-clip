@@ -116,6 +116,28 @@ fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
         "/" => a / b,
         "^" => a.powf(b),
         "log" => a.log(b),
+        "bitand" => {
+            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
+                & as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+        }
+        "bitor" => {
+            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
+                | as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+        }
+        "bitxor" => {
+            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
+                ^ as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+        }
+        "shl" => {
+            let v = as_small_int(a, i64::MIN / 2, i64::MAX / 2)?;
+            let n = as_small_int(b, 0, 52)?;
+            v.checked_shl(n as u32)? as f64
+        }
+        "shr" => {
+            let v = as_small_int(a, i64::MIN / 2, i64::MAX / 2)?;
+            let n = as_small_int(b, 0, 62)?;
+            (v >> n) as f64
+        }
         "nthroot" if b == 0. || b.fract() != 0. => return None,
         "nthroot" if a < 0. && b.abs() % 2. == 1. => -(-a).powf(b.recip()),
         "nthroot" => a.powf(b.recip()),
@@ -173,6 +195,7 @@ fn unary(op: &str, x: f64) -> Option<f64> {
         "sqrt" => x.sqrt(),
         "ln" | "log" => x.ln(),
         "abs" => x.abs(),
+        "bitnot" => (!as_small_int(x, i64::MIN / 2, i64::MAX / 2)?) as f64,
         "sinh" => x.sinh(),
         "cosh" => x.cosh(),
         "tanh" => x.tanh(),
@@ -206,6 +229,21 @@ pub fn points(e: &Expr) -> Vec<f64> {
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-10 + 1e-8 * a.abs().max(b.abs())
 }
+fn high_precision_decimal_agree(a: &str, b: &str) -> Option<bool> {
+    fn clean(s: &str) -> Option<&str> {
+        let s = s.trim();
+        let s = s.split_once('`').map_or(s, |(p, _)| p);
+        (s.len() > 16
+            && s.contains('.')
+            && s.trim_start_matches('-')
+                .bytes()
+                .all(|c| c.is_ascii_digit() || c == b'.'))
+        .then_some(s)
+    }
+    let (sa, sb) = (clean(a)?, clean(b)?);
+    let prefix_len = sa.len().min(sb.len()).saturating_sub(2);
+    (prefix_len >= 14).then_some(sa[..prefix_len] == sb[..prefix_len])
+}
 fn compare(pairs: impl Iterator<Item = (f64, f64)>) -> Option<bool> {
     let mut n = 0;
     for (a, b) in pairs {
@@ -222,6 +260,9 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     }
     if a.plain == b.plain {
         return Some(true);
+    }
+    if let Some(hp) = high_precision_decimal_agree(&a.plain, &b.plain) {
+        return Some(hp);
     }
     let parse_bool = |s: &str| match s.trim() {
         "True" | "true" => Some(true),

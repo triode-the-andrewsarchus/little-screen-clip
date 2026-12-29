@@ -478,6 +478,25 @@ def evaluate(tree, quantity=False):
     if op == "factorint" and len(children) == 1:
         n = as_exact_int(evaluate(children[0], quantity))
         return sa.factor(sa.Integer(n))
+    if op in ("N", "n") and len(children) in (1, 2):
+        val = evaluate(children[0], quantity)
+        if len(children) == 2:
+            digits = max(1, min(500, as_exact_int(evaluate(children[1], quantity))))
+            return sa.N(val, digits=digits)
+        return sa.N(val)
+    if op in ("bitand", "bitor", "bitxor") and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        b = as_exact_int(evaluate(children[1], quantity))
+        return sa.Integer(a & b if op == "bitand" else a | b if op == "bitor" else a ^ b)
+    if op == "bitnot" and len(children) == 1:
+        a = as_exact_int(evaluate(children[0], quantity))
+        return sa.Integer(~a)
+    if op in ("shl", "shr") and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        n = as_exact_int(evaluate(children[1], quantity))
+        if n < 0 or n > 4096:
+            raise ValueError("Bit shift count must be between 0 and 4096")
+        return sa.Integer(a << n if op == "shl" else a >> n)
     if op == "limit":
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")
@@ -622,6 +641,7 @@ def answer(request):
     if len(plain) > 16384:
         raise ValueError("Result is too large")
     value = number(result)
+    is_high_prec = tree[0] in ("N", "n") and len(tree[1]) == 2
     samples = []
     if value is None and hasattr(result, "subs") and request["points"] and is_variable(request["variable"]):
         variable = sa.SR.var(request["variable"])
@@ -629,7 +649,7 @@ def answer(request):
     warning = ""
     if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain or "desolve(" in plain:
         warning = "No conclusive result"
-    decimal = approximate(result, request["expr"]) if value is None and not warning else None
+    decimal = plain if is_high_prec and not warning else (approximate(result, request["expr"]) if value is None and not warning else None)
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
                 warning=warning, approximation=decimal)
 

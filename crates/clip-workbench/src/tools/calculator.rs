@@ -352,6 +352,15 @@ impl Calculator {
             (self.scope.compile(&self.prompt)?, None)
         };
         let pending_func_def = input.func_binding.clone();
+        if matches!(input.expr.0.as_str(), "N" | "n")
+            && input.expr.1.len() == 1
+            && self.panel.format.precision_digits != 15
+        {
+            input.expr.1.push(expression::Expr(
+                self.panel.format.precision_digits.to_string(),
+                Vec::new(),
+            ));
+        }
         let graph = if pending_func_def.is_some() {
             None
         } else {

@@ -783,4 +783,7 @@ fn latex_global_where_and_to_modifiers() {
     assert_eq!(constrained.expr.0, "solve");
     assert_eq!(constrained.post.constraints.len(), 1);
     assert_eq!(constrained.post.constraints[0].var, "x");
+
+    let pct = compile(r"100 + 10\%", &scope).unwrap();
+    assert!((check::value(&pct.expr, "", 0.0).unwrap() - 110.0).abs() < 1e-12);
 }

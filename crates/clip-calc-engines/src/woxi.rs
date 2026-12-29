@@ -69,6 +69,12 @@ fn function(op: &str) -> Result<&'static str> {
         "erf" => "Erf",
         "gamma" => "Gamma",
         "mod" => "Mod",
+        "bitand" => "BitAnd",
+        "bitor" => "BitOr",
+        "bitxor" => "BitXor",
+        "bitnot" => "BitNot",
+        "shl" => "BitShiftLeft",
+        "shr" => "BitShiftRight",
         "union" => "Union",
         "intersect" => "Intersection",
         "set_diff" => "Complement",
@@ -169,6 +175,22 @@ impl Wolfram for Expr {
             }
             ("taylor", [f, x, a, n]) => format!("Normal[Series[{f},{{{x},{a},{n}}}]]"),
             ("log", [x, base]) => format!("Log[{base},{x}]"),
+            ("N" | "n", [x, _]) => {
+                let digits = eval_int_bound(&children[1])?.clamp(1, 500);
+                format!("N[{x},{digits}]")
+            }
+            ("shl" | "shr", [x, _]) => {
+                let shift = eval_int_bound(&children[1])?;
+                if !(0..=4096).contains(&shift) {
+                    return Err("Bit shift count must be between 0 and 4096".into());
+                }
+                let head = if op == "shl" {
+                    "BitShiftLeft"
+                } else {
+                    "BitShiftRight"
+                };
+                format!("{head}[{x},{shift}]")
+            }
             _ => format!("{}[{body}]", function(op)?),
         })
     }
@@ -212,12 +234,29 @@ fn evaluate(req: Request) -> Result<Value> {
         .expr
         .as_ref()
         .map(woxi::functions::string_ast::expr_to_tex);
-    let decimal = woxi::interpret("N[calcValue]")
-        .ok()
-        .unwrap_or_default()
-        .replace("*^", "e");
+    let is_high_prec = matches!(req.expr.0.as_str(), "N" | "n") && req.expr.1.len() == 2;
+    let plain = if is_high_prec {
+        result
+            .result
+            .split_once('`')
+            .map_or(result.result.clone(), |(prefix, _)| prefix.to_owned())
+    } else {
+        result.result.clone()
+    };
+    let decimal = if is_high_prec {
+        plain.replace("*^", "e")
+    } else {
+        woxi::interpret("N[calcValue]")
+            .ok()
+            .unwrap_or_default()
+            .replace("*^", "e")
+    };
     let number = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
-    let approximation = clip_calc_engines::decimal_output(&decimal, &req.variable);
+    let approximation = if is_high_prec {
+        Some(decimal.clone())
+    } else {
+        clip_calc_engines::decimal_output(&decimal, &req.variable)
+    };
     let mut samples = vec![];
     if number.is_none() && clip_calc_engines::is_variable(&req.variable) {
         for x in req.points.into_iter().take(20) {
@@ -228,7 +267,7 @@ fn evaluate(req: Request) -> Result<Value> {
         }
     }
     Ok(
-        json!({"plain":result.result,"latex":latex,"value":number,"approximation":approximation,"samples":samples,"warning":warnings.join(" ")}),
+        json!({"plain":plain,"latex":latex,"value":number,"approximation":approximation,"samples":samples,"warning":warnings.join(" ")}),
     )
 }
 

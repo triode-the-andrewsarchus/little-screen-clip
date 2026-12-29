@@ -142,12 +142,12 @@ Match Qalculate's global pipeline semantics where `where` / `/.` binds local sub
 
 Integrate the workbench's existing CODATA physical constants into symbolic calculations and support everyday percentage, mixed bitwise, base literal, and arbitrary-precision workflows.
 
-- [ ] Wire core unit-bearing physical constants from `crates/clip-workbench/src/tools/science/constants.tsv` (`c_0`/`c`, `h`, `hbar`, `G`, `g_0`/`gn`, `k_B`, `N_A`, `R_gas`, `eps0`, `mu0`, `m_e`, `m_p`, `q_e`, `sigma_sb`) into the unit/dimensional solver so expressions like `m_e * c^2 to MeV` and `h * c / (532 nm) to eV` evaluate dimensionally with clear variable-vs-constant disambiguation in the live preview.
-- [ ] Support percentage arithmetic (`20%` → `0.2`, `100 + 10%` → `110`, `250 - 15%` → `212.5`) consistently in plain and LaTeX inputs, rendering the expanded interpretation in the live preview so relative additions/subtractions are transparent.
-- [ ] Support inline integer base literals (`0xFF`, `0b1010`, `0o755`) in plain arithmetic alongside `to hex` / `to bin` / `to oct`.
-- [ ] Support inline bitwise operators for mixed arithmetic + bit-level expressions: `bitand`, `bitor`, `bitxor`, `bitnot`, `<<`, `>>`, plus plain-mode `&` / `|` / `~` (safely disambiguated from LaTeX `|x|` absolute value and matrix/cases `&` column separators) evaluated across integer operands and cross-checked across engines.
-- [ ] Support arbitrary-precision numerical evaluation (`N(expr, digits)` and a configurable display/approximation digit count) routed cleanly to Woxi/Sage/Giac arbitrary-precision evaluation and preserved beyond `f64` string limits.
-- [ ] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, mixed-base + bitwise arithmetic, and arbitrary-precision `N(pi, 50)`.
+- [x] Wire core unit-bearing physical constants from `crates/clip-workbench/src/tools/science/constants.tsv` (`c_0`/`c`, `h`, `hbar`, `G`, `g_0`/`gn`, `k_B`, `N_A`, `R_gas`, `eps0`, `mu0`, `m_e`, `m_p`, `q_e`, `sigma_sb`) into the unit/dimensional solver so expressions like `m_e * c^2 to MeV` and `h * c / (532 nm) to eV` evaluate dimensionally with clear variable-vs-constant disambiguation in the live preview.
+- [x] Support percentage arithmetic (`20%` → `0.2`, `100 + 10%` → `110`, `250 - 15%` → `212.5`) consistently in plain and LaTeX inputs, rendering the expanded interpretation in the live preview so relative additions/subtractions are transparent.
+- [x] Support inline integer base literals (`0xFF`, `0b1010`, `0o755`) in plain arithmetic alongside `to hex` / `to bin` / `to oct`.
+- [x] Support inline bitwise operators for mixed arithmetic + bit-level expressions: `bitand`, `bitor`, `bitxor`, `bitnot`, `<<`, `>>`, plus plain-mode `&` / `|` / `~` (safely disambiguated from LaTeX `|x|` absolute value and matrix/cases `&` column separators) evaluated across integer operands and cross-checked across engines.
+- [x] Support arbitrary-precision numerical evaluation (`N(expr, digits)` and a configurable display/approximation digit count) routed cleanly to Woxi/Sage/Giac arbitrary-precision evaluation and preserved beyond `f64` string limits.
+- [x] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, mixed-base + bitwise arithmetic, and arbitrary-precision `N(pi, 50)`.
 
 ---
 

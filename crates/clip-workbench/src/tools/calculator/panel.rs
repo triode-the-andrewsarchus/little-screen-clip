@@ -38,12 +38,14 @@ pub enum Style {
 pub struct Format {
     style: Style,
     digits: usize,
+    pub precision_digits: usize,
 }
 impl Default for Format {
     fn default() -> Self {
         Self {
             style: Style::Auto,
             digits: 6,
+            precision_digits: 15,
         }
     }
 }
@@ -410,6 +412,14 @@ impl Panel {
                                 .suffix(" digits"),
                         );
                     }
+                    ui.separator();
+                    ui.label("N() precision:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.format.precision_digits)
+                            .min_size(number_size(ui, "500 digits"))
+                            .range(1..=500)
+                            .suffix(" digits"),
+                    );
                 });
                 ui.weak("Formatting applies to approximate values. Changing digits preserves the exact result and engine precision.");
             }
@@ -754,7 +764,8 @@ fn plane_transform_and_engineering() {
     assert_eq!(
         Format {
             style: Style::Engineering,
-            digits: 2
+            digits: 2,
+            precision_digits: 15,
         }
         .render(0.000123),
         "123.00e-6"
@@ -802,6 +813,7 @@ fn complex_transform_supports_elementary_funcs_and_format_decimal_respects_warni
     let fmt = Format {
         style: Style::Decimal,
         digits: 2,
+        precision_digits: 15,
     };
     let mut warn_ans: Answer = serde_json::from_value(serde_json::json!({
         "plain": "x",

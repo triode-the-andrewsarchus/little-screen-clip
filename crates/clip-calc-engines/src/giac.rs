@@ -20,7 +20,7 @@ fn variable(s: &str) -> bool {
     clip_calc_engines::is_variable(s)
 }
 fn operation(op: &str) -> Result<&str> {
-    const ALLOWED: &str = "sin cos tan asin acos atan sinh cosh tanh log exp sqrt abs floor ceil round sign factorial binomial gcd lcm min max mean variance factor simplify expand solve integrate sum product det transpose inverse eigenvalues rref rank trace erf gamma limit";
+    const ALLOWED: &str = "sin cos tan asin acos atan sinh cosh tanh log exp sqrt abs floor ceil round sign factorial binomial gcd lcm min max mean variance factor simplify expand solve integrate sum product det transpose inverse eigenvalues rref rank trace erf gamma limit bitand bitor bitxor";
     Ok(match op {
         "nthroot" => "surd",
         "ln" => "log",
@@ -101,6 +101,21 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
     }
     if op == "nintegrate" {
         return Ok(format!("evalf(integrate({}))", args.join(",")));
+    }
+    if matches!(op.as_str(), "N" | "n") && children.len() == 2 {
+        let digits = eval_int_bound(ctx, &children[1])?.clamp(1, 500);
+        return Ok(format!("evalf({},{digits})", args[0]));
+    }
+    if matches!(op.as_str(), "shl" | "shr") && children.len() == 2 {
+        let shift = eval_int_bound(ctx, &children[1])?;
+        if !(0..=4096).contains(&shift) {
+            return Err("Bit shift count must be between 0 and 4096".into());
+        }
+        return Ok(if op == "shl" {
+            format!("(({})*(2^{shift}))", args[0])
+        } else {
+            format!("iquo(({}),(2^{shift}))", args[0])
+        });
     }
     render_operation(op, children, &args)
 }
@@ -240,6 +255,7 @@ fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<Stri
         }
         ("tensor_product", _) => fold_left("kron", args)?,
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
+        ("bitnot", [x]) => format!("(-({x})-1)"),
         ("subst", [f, x, v]) if children[1].1.is_empty() => {
             if !variable(&children[1].0) {
                 return Err("Expected a symbolic variable".into());
@@ -284,13 +300,21 @@ fn evaluate(req: Request) -> Result<Value> {
             .ok()
             .filter(|x| x.is_finite())
     };
-    let decimal = ctx
-        .eval("evalf(calcvalue)")
-        .ok()
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let is_high_prec = matches!(req.expr.0.as_str(), "N" | "n") && req.expr.1.len() == 2;
+    let decimal = if is_high_prec {
+        plain.clone()
+    } else {
+        ctx.eval("evalf(calcvalue)")
+            .ok()
+            .map(|v| v.to_string())
+            .unwrap_or_default()
+    };
     let value = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
-    let approximation = clip_calc_engines::decimal_output(&decimal, &req.variable);
+    let approximation = if is_high_prec {
+        Some(decimal.clone())
+    } else {
+        clip_calc_engines::decimal_output(&decimal, &req.variable)
+    };
     let mut samples = vec![];
     if value.is_none() && variable(&req.variable) {
         for x in req.points.into_iter().take(20) {
