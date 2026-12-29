@@ -5,6 +5,9 @@ Enhancements inspired by comparison against `tom-pytel/sympad` and Qalculate, ta
 ## Explicit Non-Goals (Out of Scope)
 
 - **RPN mode / stack calculator:** Explicitly excluded per user preference.
+- **Live currency conversion & exchange rates:** Excluded intentionally so the calculator stays 100% offline with no network access.
+- **Inline uncertainty & interval arithmetic (`±`, `interval(...)`):** Excluded from the main CAS because the dedicated Uncertainty tab (`crates/clip-workbench/src/tools/calc_extra/uncertainty.rs`) already owns uncertainty propagation.
+- **Persistent session variable assumptions (`assume x > 0`):** Excluded; per-expression `where` constraints (Task 7) cover domain restrictions locally without hidden global modes.
 - **Copy as Python / SymPy export:** Excluded intentionally because it does not match our multi-engine (`Woxi` / `Sage` / `Giac`) AST and result model.
 - **Single-script / standalone portability:** Deferred to future work.
 
@@ -86,6 +89,7 @@ Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit exp
   - Reattach `dim(x)` to every returned root/value, verify numerically via `check.rs`, and format exact fractional results with automatic readable SI prefix selection (`25/7 ms`) alongside formatted decimal approximations.
 - [ ] Support explicit unit conversions (`... to <unit>`, `... in <unit>`) using the same unified engine-independent dimensional converter (eliminating Sage-only unit failures when Woxi/Giac participate).
 - [ ] Update `crates/clip-workbench/src/tools/calculator/panel.rs` constants/units browser if needed to align unit symbols/descriptions.
+- [ ] Add persisted custom user-defined units & prefixes in config, layered strictly on top of (and never replacing) the built-in ~400+ unit catalog, with conflict warnings if a custom symbol shadows a built-in unit.
 - [ ] **Mandatory flagship acceptance test case:**
   - Input: `10*J/(196x^2)=4*kW/s`
   - Dimensional check: `[M L^2 T^-2] / dim(x)^2 = [M L^2 T^-4]` -> `dim(x) = [T]` (time)
@@ -134,11 +138,46 @@ Match Qalculate's global pipeline semantics where `where` / `/.` binds local sub
 
 ---
 
-## Task 8 — Unit-Bearing Physical Constants, Percentage Arithmetic & Base Literals
+## Task 8 — Unit-Bearing Physical Constants, Percentages, Bitwise & Arbitrary Precision
 
-Integrate the workbench's existing CODATA physical constants into symbolic calculations and support everyday percentage and radix literals.
+Integrate the workbench's existing CODATA physical constants into symbolic calculations and support everyday percentage, mixed bitwise, base literal, and arbitrary-precision workflows.
 
 - [ ] Wire core unit-bearing physical constants from `crates/clip-workbench/src/tools/science/constants.tsv` (`c_0`/`c`, `h`, `hbar`, `G`, `g_0`/`gn`, `k_B`, `N_A`, `R_gas`, `eps0`, `mu0`, `m_e`, `m_p`, `q_e`, `sigma_sb`) into the unit/dimensional solver so expressions like `m_e * c^2 to MeV` and `h * c / (532 nm) to eV` evaluate dimensionally with clear variable-vs-constant disambiguation in the live preview.
 - [ ] Support percentage arithmetic (`20%` → `0.2`, `100 + 10%` → `110`, `250 - 15%` → `212.5`) consistently in plain and LaTeX inputs, rendering the expanded interpretation in the live preview so relative additions/subtractions are transparent.
 - [ ] Support inline integer base literals (`0xFF`, `0b1010`, `0o755`) in plain arithmetic alongside `to hex` / `to bin` / `to oct`.
-- [ ] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, and mixed-base arithmetic.
+- [ ] Support inline bitwise operators for mixed arithmetic + bit-level expressions: `bitand`, `bitor`, `bitxor`, `bitnot`, `<<`, `>>`, plus plain-mode `&` / `|` / `~` (safely disambiguated from LaTeX `|x|` absolute value and matrix/cases `&` column separators) evaluated across integer operands and cross-checked across engines.
+- [ ] Support arbitrary-precision numerical evaluation (`N(expr, digits)` and a configurable display/approximation digit count) routed cleanly to Woxi/Sage/Giac arbitrary-precision evaluation and preserved beyond `f64` string limits.
+- [ ] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, mixed-base + bitwise arithmetic, and arbitrary-precision `N(pi, 50)`.
+
+---
+
+## Task 9 — Simple Text-Based Date & Time Arithmetic
+
+Support offline calendar date and time arithmetic in plain text inputs with a user-configurable date format.
+
+- [ ] Add a configurable input/display date format preference (e.g., ISO `YYYY-MM-DD`, US `MM/DD/YYYY`, EU `DD/MM/YYYY`, optional `HH:MM[:SS]` and numeric/UTC offsets) in calculator settings (`panel.rs` / persisted config).
+- [ ] Disambiguate date literals (such as `2026-12-29` under ISO mode) cleanly from ordinary subtraction (`2026 - 12 - 29`) based on format matching and delimiter shape without breaking arithmetic.
+- [ ] Support `now` / `today`, date + duration (`2026-12-29 + 45 days`, `2026-12-29 + 3 weeks`), date differences (`2027-01-01 - 2026-12-29` → `3 days`), and local/UTC offset conversions (`... to UTC`) offline using pure calendar math (no network calls).
+- [ ] Add unit tests covering ISO/US/EU date parsing, leap years, duration addition/subtraction, date subtraction vs integer subtraction, and timezone offset conversions.
+
+---
+
+## Task 10 — Built-In Statistics, Finance & Number-Theory Function Libraries
+
+Expose domain functions directly inside the main calculator rather than requiring users to switch to separate tabs.
+
+- [ ] **Statistics & Distributions:** Add `median`, `mode`, `stdev` / `std`, `cov`, `corr`, `linreg`, `normpdf` / `normcdf`, `binompdf` / `binomcdf`, `poissonpdf` / `poissoncdf`, and `quantile` / `percentile` (accepting vectors/lists or variadic arguments).
+- [ ] **Finance / Economics:** Add `pmt`, `fv`, `pv`, `nper`, `rate`, `npv`, `irr`, and compound-interest / effective-rate helpers cleanly on the AST and workers.
+- [ ] **Number Theory & Combinatorics:** Add `perm` (`nPr`), `comb` (`nCr`), `isprime`, `nextprime`, `primefactors` / `factorint`, `totient` (`phi`), `modpow`, and `modinv` with cross-engine voting and `check.rs` verification where applicable.
+- [ ] Update the calculator Syntax guide (`calculator.rs`) and add unit tests covering each function group across edge cases (empty lists, negative rates, non-prime/coprime inputs).
+
+---
+
+## Task 11 — Parametric, Polar & 3D Surface Plotting
+
+Extend `crates/clip-workbench/src/tools/calculator/plot.rs` (and `plot/` submodules) beyond 2D Cartesian `y = f(x)` curves.
+
+- [ ] **2D Parametric plots:** Support `plot (cos(t), sin(t)), t=0..2*pi` (and LaTeX equivalents) with live parameter sliders (`plot (a*cos(t), b*sin(t))`) and `onplot` overlay compatibility.
+- [ ] **2D Polar plots:** Support `plot polar 1 + cos(theta)` / `plot r = 1 + cos(theta)` with polar gridguides, angular domain defaults (`0..2*pi`), and polar hover readout `(r, θ)` alongside Cartesian `(x, y)`.
+- [ ] **3D Surface plots:** Support `plot3d sin(x)*cos(y)` / `plot z = x^2 - y^2` with bounded off-thread/cached mesh sampling, interactive orbit + zoom controls, color-mapped height/contours, and live parameter sliders.
+- [ ] Keep mesh/curve evaluation bounded and responsive during slider drags and add unit tests in `plot.rs` covering parametric, polar, and 3D command parsing, domain defaults, bounds checks, and parameter slider extraction.
