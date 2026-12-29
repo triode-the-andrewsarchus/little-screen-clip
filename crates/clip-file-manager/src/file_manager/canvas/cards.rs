@@ -375,11 +375,45 @@ fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
         return electronics(path, edge, token);
     }
     if photo(path) {
-        use little_clip_core::gallery_image::{metadata, thumbnail};
-        let orientation = metadata::probe_current(path).map_or(1, |m| m.orientation);
-        return pixels(thumbnail::load(path, edge, orientation, token)?, edge);
+        return photograph(path, edge, token);
     }
     document(path, edge, token)
+}
+
+fn photograph(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    use little_clip_core::{
+        gallery_image::{metadata, thumbnail},
+        raw_image,
+    };
+    if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        && !raw_image::phase_one_capture(path, token)
+    {
+        return None;
+    }
+    let dimensions = metadata::probe_current(path).ok();
+    let orientation = dimensions.as_ref().map_or(1, |m| m.orientation);
+    if let Some(thumbnail) = thumbnail::load(path, edge, orientation, token) {
+        return pixels(thumbnail, edge);
+    }
+    if !raw_image::is_raw_image_path(path) || token.load(Ordering::Relaxed) {
+        return None;
+    }
+    let source = FileSource::capture(path).ok()?;
+    let mut meta = little_clip_ops::metadata::ImageMetadataSummary::default();
+    little_clip_ops::metadata::enrich_embedded_raw_metadata(path, &source, Some(token), &mut meta)
+        .ok()?;
+    let size = dimensions
+        .map(|m| format!("{} × {}", m.width, m.height))
+        .unwrap_or_default();
+    let name = meta
+        .model
+        .or(meta.make)
+        .unwrap_or_else(|| "Camera RAW".to_string());
+    Some(Output::Card(Card::Label(format!(
+        "{name} {size}\nNo embedded preview · double-click to develop"
+    ))))
 }
 
 fn electronics(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {

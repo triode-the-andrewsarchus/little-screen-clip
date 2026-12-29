@@ -48,9 +48,70 @@ pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> Previe
             data.image = Some(image);
             data.photo = Some(Arc::new(analysis));
         }
-        Err(error) => data.detail = error,
+        Err(error) => {
+            data.detail = error;
+            if little_clip_core::raw_image::is_raw_image_path(path)
+                && !cancelled.load(Ordering::Relaxed)
+                && let Ok(source) = FileSource::capture(path)
+                && super::filesystem::check_revision(path, revision).is_ok()
+                && let Some(meta) = photo_metadata(path, &source, 0, cancelled)
+            {
+                data.photo_metadata = Some(meta);
+                describe_missing_preview(&mut data, path, revision, cancelled);
+                if cancelled.load(Ordering::Relaxed)
+                    || source.check().is_err()
+                    || super::filesystem::check_revision(path, revision).is_err()
+                {
+                    data.detail = "Photo changed or loading cancelled".into();
+                    data.photo_metadata = None;
+                }
+            }
+        }
     }
     data
+}
+
+pub(super) fn photo_metadata(
+    path: &Path,
+    source: &FileSource,
+    header_limit: usize,
+    cancelled: &AtomicBool,
+) -> Option<little_clip_ops::metadata::ImageMetadataSummary> {
+    if cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    if little_clip_core::raw_image::is_raw_image_path(path) {
+        let mut summary = little_clip_ops::metadata::ImageMetadataSummary::default();
+        little_clip_ops::metadata::enrich_raw_metadata(path, source, Some(cancelled), &mut summary)
+            .ok()?;
+        return Some(summary);
+    }
+    crate::file_source::read_file_bytes(path, header_limit, false, true)
+        .ok()
+        .map(|bytes| little_clip_ops::metadata::extract_image_metadata(&bytes))
+}
+
+pub(super) fn describe_missing_preview(
+    data: &mut PreviewData,
+    path: &Path,
+    revision: u64,
+    cancelled: &AtomicBool,
+) {
+    if !little_clip_core::raw_image::is_raw_image_path(path) {
+        return;
+    }
+    let Some(meta) = &data.photo_metadata else {
+        return;
+    };
+    let mut detail = String::from("RAW · No embedded preview available");
+    if let Ok(size) = super::gallery::metadata::probe_cancellable(path, revision, cancelled) {
+        detail.push_str(&format!(" · {} × {}", size.width, size.height));
+    }
+    if let Some(camera) = meta.model.as_ref().or(meta.make.as_ref()) {
+        detail.push_str(" · ");
+        detail.push_str(camera);
+    }
+    data.detail = detail;
 }
 
 fn analyze(
@@ -71,9 +132,7 @@ fn analyze(
             histogram[channel][usize::from(pixel[channel])] += 1;
         }
     }
-    let metadata = crate::file_source::read_file_bytes(path, 2 * 1024 * 1024, false, true)
-        .map(|bytes| little_clip_ops::metadata::extract_image_metadata(&bytes))
-        .unwrap_or_default();
+    let metadata = photo_metadata(path, &source, 2 * 1024 * 1024, cancelled).unwrap_or_default();
     let perceptual = difference_hash(&rgba);
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
@@ -147,6 +206,45 @@ mod tests {
     use crate::file_manager::shelf::preview::{Data, Ready};
     use crate::ui_appearance::WorkbenchColors;
     use egui::{Pos2, Rect, Vec2, pos2, vec2};
+
+    #[test]
+    fn raw_without_an_embedded_image_still_reports_camera_details() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("camera.dng");
+        // Header only: two dimensions, inline model and DNGVersion. No sensor strip or thumbnail.
+        let mut bytes = b"II\x2a\0\x08\0\0\0\x04\0".to_vec();
+        for (tag, kind, count, value) in [
+            (256u16, 4u16, 1u32, 2400u32),
+            (257, 4, 1, 1800),
+            (272, 2, 4, u32::from_le_bytes(*b"ABC\0")),
+            (50706, 1, 4, 0x0401),
+        ] {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 4]);
+        std::fs::write(&path, bytes).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let revision = crate::file_manager::filesystem::read_directory(root.path(), &cancelled)
+            .unwrap()
+            .entries[0]
+            .revision;
+        let data = load(&path, revision, &cancelled);
+        assert!(data.image.is_none() && data.photo.is_none());
+        assert!(data.detail.contains("No embedded preview"));
+        let metadata = data.photo_metadata.unwrap();
+        if metadata.has_exif {
+            assert_eq!(metadata.model.as_deref(), Some("ABC"));
+            assert!(data.detail.contains("2400 × 1800 · ABC"));
+        }
+        assert!(
+            load(&path, revision.wrapping_add(1), &cancelled)
+                .photo_metadata
+                .is_none()
+        );
+    }
 
     fn test_analysis() -> Analysis {
         let mut img = image::RgbaImage::new(4, 4);

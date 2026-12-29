@@ -48,9 +48,10 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
         || brushes::is_brush_file(path)
         || document::is_office_document(path)
         || notebook::is_candidate_path(path)
+        || little_clip_core::raw_image::is_raw_image_path(path)
         || path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("raw") || e.eq_ignore_ascii_case("asc"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("asc"))
 }
 
 pub(super) fn open_named(
@@ -64,6 +65,9 @@ pub(super) fn open_named(
         let mut eda = files::eda::Viewer::load_scoped(path, CompanionScope::SourceOnly, token)?;
         eda.enable_simulation(false);
         return Ok(View::Eda(Box::new(eda), dir));
+    }
+    if little_clip_core::raw_image::is_raw_image_path(path) {
+        return camera(path, token);
     }
     match format {
         Some(Format::Toolpath) => Ok(View::Toolpath(Box::new(files::gcode::Viewer::load(
@@ -146,4 +150,31 @@ fn office(path: &Path, sub: &str, token: &AtomicBool) -> Result<View, String> {
             ))))
         }
     }
+}
+
+/// Only an explicit focus may develop sensor data. Keep an existing embedded
+/// preview usable if the camera or its compression is unsupported.
+fn camera(path: &Path, cancel: &AtomicBool) -> Result<View, String> {
+    use little_clip_core::{ImageThumbnail, file_source, raw_image};
+    if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        && !raw_image::phase_one_capture(path, cancel)
+    {
+        return Ok(View::Preview);
+    }
+    let (bytes, source) =
+        file_source::read_file_snapshot_with_source(path, raw_image::DEVELOP_MAX_BYTES)
+            .map_err(|e| e.to_string())?;
+    let Ok(frame) = raw_image::develop_file(path, &source, &bytes, cancel) else {
+        return Ok(View::Preview);
+    };
+    let pixels = if frame.pixels.width().max(frame.pixels.height()) > 2048 {
+        image::DynamicImage::ImageRgba8(frame.pixels)
+            .thumbnail(2048, 2048)
+            .into_rgba8()
+    } else {
+        frame.pixels
+    };
+    Ok(View::Raster(Some(ImageThumbnail::from_rgba(pixels)), None))
 }

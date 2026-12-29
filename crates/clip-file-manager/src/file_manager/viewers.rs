@@ -1341,7 +1341,14 @@ fn checked_file_kind(
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Viewer opening cancelled".into());
     }
-    let kind = if little_clip_core::model3d::recognize_colmap(path) {
+    let kind = if format.is_none()
+        && path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        && !little_clip_core::raw_image::phase_one_capture(path, cancelled)
+    {
+        Kind::External
+    } else if little_clip_core::model3d::recognize_colmap(path) {
         Kind::Model
     } else {
         format.map_or_else(|| kind(path), Kind::Document)
@@ -1478,7 +1485,7 @@ fn load_image(
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Loaded, String> {
     let source = FileSource::capture(path)?;
-    let decoded = DecodedImageData::from_path_bounded(path, max_bytes)?;
+    let decoded = DecodedImageData::from_path_cancellable(path, max_bytes, cancelled)?;
     if FileSource::capture(path)? != source {
         return Err("Source changed while opening; open it again.".into());
     }

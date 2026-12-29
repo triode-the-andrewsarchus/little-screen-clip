@@ -536,3 +536,26 @@ fn check_inspection_route(
         "{name}"
     );
 }
+
+#[test]
+fn focused_camera_develops_the_sensor_while_the_node_uses_the_embedded_image() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("shot.DNG");
+    let original =
+        include_bytes!("../../../../../little-clip-core/tests/fixtures/raw/oriented-preview.dng");
+    std::fs::write(&path, original).unwrap();
+    let token = AtomicBool::new(false);
+    let mut file = File::open(&path).unwrap();
+    let Some(cards::Output::Pixels(picture)) =
+        cards::load(&mut file, "shot.DNG", 256, &token, None)
+    else {
+        panic!("missing embedded photo")
+    };
+    assert!(picture.width() > 0);
+    let View::Raster(Some(picture), None) =
+        documents::open_named(&path, directory, "", &token).unwrap()
+    else {
+        panic!("missing developed image")
+    };
+    assert_eq!((picture.width, picture.height), (20, 32));
+}

@@ -1340,7 +1340,7 @@ fn gallery_preview(
         data.detail = format!("{orig_w} × {orig_h}");
     } else {
         let orientation = orientation.unwrap_or_else(|| {
-            super::super::gallery::metadata::probe(path, revision)
+            super::super::gallery::metadata::probe_cancellable(path, revision, cancelled)
                 .map_or(1, |metadata| metadata.orientation)
         });
         data.image = super::super::gallery::thumbnail::load(path, edge, orientation, cancelled);
@@ -1359,9 +1359,11 @@ fn gallery_preview(
         }
     }
     // Header metadata stays independent of full image/Hilbert analysis.
-    data.photo_metadata = crate::file_source::read_file_bytes(path, 256 * 1024, false, true)
-        .ok()
-        .map(|bytes| little_clip_ops::metadata::extract_image_metadata(&bytes));
+    data.photo_metadata =
+        super::super::image_strip::photo_metadata(path, &source, 256 * 1024, cancelled);
+    if data.image.is_none() {
+        super::super::image_strip::describe_missing_preview(&mut data, path, revision, cancelled);
+    }
     if source.check().is_err()
         || super::super::filesystem::check_revision(path, revision).is_err()
         || crate::file_source::FileSource::capture(path).ok().as_ref() != Some(&source)

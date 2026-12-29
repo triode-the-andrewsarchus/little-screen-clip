@@ -343,17 +343,48 @@ impl DecodedImageData {
     /// `max_bytes` are rejected before decoding; raster decoding retains the
     /// image library's default allocation limits.
     pub fn from_path_bounded(path: &Path, max_bytes: usize) -> Result<Self, String> {
+        Self::from_path_cancellable(path, max_bytes, &std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// Open a pinned file on a loading worker, including its camera metadata.
+    pub fn from_path_cancellable(
+        path: &Path,
+        max_bytes: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
         use little_clip_core::raw_image;
-        let bytes = if raw_image::is_raw_image_path(path) {
-            crate::file_source::read_file_snapshot_with_source(
+        if raw_image::is_raw_image_path(path) {
+            let (bytes, source) = crate::file_source::read_file_snapshot_with_source(
                 path,
                 max_bytes.min(raw_image::DEVELOP_MAX_BYTES),
             )
-            .map(|(bytes, _)| bytes)
-        } else {
-            crate::file_source::read_file_bytes(path, max_bytes, true, true)
+            .map_err(|e| format!("Failed to read camera file: {e}"))?;
+            let frame = raw_image::develop_file(path, &source, &bytes, cancel)?;
+            let reduced = frame.half_size;
+            let mut data = Self::from_raw_frame(bytes, frame)?;
+            little_clip_ops::metadata::enrich_raw_metadata(
+                path,
+                &source,
+                Some(cancel),
+                data.metadata.get_or_insert_default(),
+            )?;
+            if reduced {
+                let meta = data.metadata.get_or_insert_default();
+                let mut groups = meta.groups.to_vec();
+                groups.push(little_clip_ops::metadata::MetadataGroup {
+                    title: "RAW development".into(),
+                    fields: vec![(
+                        "Resolution",
+                        "Half size · sensor exceeds the full-resolution pixel limit".into(),
+                    )],
+                });
+                meta.groups = groups.into();
+            }
+            source.check()?;
+            return Ok(data);
         }
-        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+        let bytes = crate::file_source::read_file_bytes(path, max_bytes, true, true)
+            .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
         Self::from_bytes(
             bytes,
             little_clip_core::item::guess_image_mime(path),
@@ -432,6 +463,13 @@ impl DecodedImageData {
 
     fn from_raw_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let decoded = little_clip_core::raw_image::develop(&bytes)?;
+        Self::from_raw_frame(bytes, decoded)
+    }
+
+    fn from_raw_frame(
+        bytes: Vec<u8>,
+        decoded: little_clip_core::raw_image::DevelopedImage,
+    ) -> Result<Self, String> {
         let raw = decoded.metadata;
         let present = |text: String| (!text.trim().is_empty()).then(|| text.trim().to_owned());
         let metadata = ImageMetadataSummary {
@@ -458,6 +496,7 @@ impl DecodedImageData {
             gps_longitude: raw.gps.as_ref().and_then(|gps| gps.longitude),
             gps_altitude: raw.gps.as_ref().and_then(|gps| gps.altitude),
             has_exif: false,
+            ..Default::default()
         };
         let layer_document = layers::Document::from_bytes(&bytes, &decoded.pixels)?;
         Ok(Self {
