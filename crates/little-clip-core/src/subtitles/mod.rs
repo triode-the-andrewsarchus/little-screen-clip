@@ -1,6 +1,7 @@
 //! Passive subtitle cue parsing and bounded timeline summaries.
 mod substation;
 mod timeline;
+mod ttml;
 #[cfg(test)]
 mod webvtt_tests;
 use std::{
@@ -25,11 +26,14 @@ pub enum Format {
     AdvancedSubStationAlpha,
     /// SSA v4 event rows with editing marks and centisecond timestamps.
     SubStationAlpha,
+    /// Timed Text Markup Language, with media-relative timing.
+    Ttml,
 }
 impl Format {
     /// Recognizes a supported filename extension without a leading dot.
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
+            "ttml" => Some(Self::Ttml),
             "srt" => Some(Self::SubRip),
             "vtt" => Some(Self::WebVtt),
             "ass" => Some(Self::AdvancedSubStationAlpha),
@@ -129,6 +133,7 @@ impl Document {
         };
         let source = normalized.trim_start_matches('\u{feff}');
         let cues = match format {
+            Format::Ttml => ttml::parse(source, cancelled)?,
             Format::AdvancedSubStationAlpha | Format::SubStationAlpha => {
                 substation::parse(source, format, cancelled)?
             }
