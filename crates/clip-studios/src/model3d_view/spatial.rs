@@ -5,7 +5,10 @@ use little_clip_core::model3d::{CloudColor, DisplayPose, Mark, Rig};
 
 #[derive(Default)]
 pub(super) struct Controls {
+    pub scene: super::scene::Controls,
     color: CloudColor,
+    station: Option<usize>,
+    hide_cameras: bool,
     pose: Option<DisplayPose>,
     joint: usize,
     transport: Transport,
@@ -16,8 +19,13 @@ pub(super) struct Controls {
 
 impl Controls {
     pub fn show(&mut self, ui: &mut egui::Ui, mesh: &Model3d) {
+        self.scene.show(ui, mesh);
         if let Some(cloud) = &mesh.details.cloud {
             ui.horizontal_wrapped(|ui| {
+                self.stations(ui, cloud);
+                if cloud.sample_count() == 0 {
+                    return;
+                }
                 ui.label("Point color");
                 if cloud.has_rgb {
                     ui.selectable_value(&mut self.color, CloudColor::Source, "RGB");
@@ -25,19 +33,67 @@ impl Controls {
                     self.color = CloudColor::Elevation;
                 }
                 ui.selectable_value(&mut self.color, CloudColor::Elevation, "Elevation");
-                ui.selectable_value(&mut self.color, CloudColor::Intensity, "Intensity");
-                ui.selectable_value(
-                    &mut self.color,
-                    CloudColor::Classification,
-                    "Classification",
-                )
-                .on_hover_text("Ground is brown, vegetation green, buildings red and water blue");
+                if cloud.has_intensity {
+                    ui.selectable_value(&mut self.color, CloudColor::Intensity, "Intensity");
+                }
+                if cloud.has_classification {
+                    ui.selectable_value(
+                        &mut self.color,
+                        CloudColor::Classification,
+                        "Classification",
+                    )
+                    .on_hover_text(
+                        "Ground is brown, vegetation green, buildings red and water blue",
+                    );
+                }
             });
+            if let Some(station) = self.station.and_then(|i| cloud.stations.get(i)) {
+                ui.small(&station.info);
+            }
         }
         if let Some(rig) = &mesh.details.rig {
             self.articulation(ui, rig);
         }
     }
+    fn stations(&mut self, ui: &mut egui::Ui, cloud: &little_clip_core::model3d::Cloud) {
+        if cloud.stations.is_empty() {
+            return;
+        }
+        let all = if cloud.cameras {
+            "All cameras"
+        } else {
+            "All scans"
+        };
+        let label = self
+            .station
+            .and_then(|i| cloud.stations.get(i))
+            .map_or(all, |s| s.label.as_str());
+        egui::ComboBox::from_id_salt("survey-station")
+            .selected_text(label)
+            .width(195.)
+            .truncate()
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.station, None, all);
+                egui::ScrollArea::vertical().max_height(230.).show_rows(
+                    ui,
+                    ui.spacing().interact_size.y,
+                    cloud.stations.len(),
+                    |ui, range| {
+                        for i in range {
+                            ui.selectable_value(
+                                &mut self.station,
+                                Some(i),
+                                &cloud.stations[i].label,
+                            );
+                        }
+                    },
+                );
+            });
+        if cloud.cameras && cloud.sample_count() > 0 {
+            ui.checkbox(&mut self.hide_cameras, "Hide cameras");
+        }
+    }
+
     fn articulation(&mut self, ui: &mut egui::Ui, rig: &Rig) {
         if self.positions.len() != rig.joints.len() {
             self.positions = rig
@@ -191,6 +247,26 @@ impl ProjectedMarks<'_> {
             .min((72_000. * self.zoom.max(1.).powi(2)) as usize)
     }
 
+    // Keep camera edges intact when reducing point density during motion.
+    fn ranges(&self, mesh: &Model3d, n: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let Some(cloud) = &mesh.details.cloud else {
+            return (0..n, 0..0);
+        };
+        let selected = self
+            .controls
+            .and_then(|state| state.station)
+            .and_then(|i| cloud.stations.get(i));
+        if !cloud.cameras {
+            return (selected.map_or(0..n, |s| s.marks.clone()), 0..0);
+        }
+        let points = cloud.sample_count();
+        let edges = if self.controls.is_some_and(|state| state.hide_cameras) {
+            0..0
+        } else {
+            selected.map_or(points..n, |s| s.marks.clone())
+        };
+        (0..points, edges)
+    }
     pub fn paint(
         &self,
         mesh: &Model3d,
@@ -200,16 +276,20 @@ impl ProjectedMarks<'_> {
     ) {
         let pose = self.controls.and_then(|c| c.pose.as_ref());
         let marks: &[Mark] = pose.map_or(&mesh.details.marks, |p| &p.marks);
-        let step = triangle_sample_step(marks.len(), self.samples(mesh));
+        let (points, lines) = self.ranges(mesh, marks.len());
+        let step = triangle_sample_step(points.len(), self.samples(mesh));
         let mut dots = egui::epaint::Mesh::default();
         let visible = painter.clip_rect().expand(3.);
-        for (i, mark) in marks.iter().enumerate().step_by(step) {
+        for i in points.step_by(step).chain(lines) {
+            let mark = &marks[i];
             let start = project(&mark.start).0;
             if mark.end.is_none() && !visible.contains(start) {
                 continue;
             }
             let rgb = match (&mesh.details.cloud, self.controls) {
-                (Some(c), Some(state)) => Some(c.color(state.color, i, mark.start.z)),
+                (Some(c), Some(state)) if mark.end.is_none() => {
+                    Some(c.color(state.color, i, mark.start.z))
+                }
                 _ => mark.color,
             };
             let color = rgb.map_or(accent, |[r, g, b]| Color32::from_rgb(r, g, b));

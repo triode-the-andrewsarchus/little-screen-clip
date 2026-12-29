@@ -76,11 +76,9 @@ impl Previews {
         }
     }
     fn request(&mut self, entry: &Entry, palette: &little_clip_core::palette::AppPalette) {
-        if self
-            .files
-            .get(&entry.path)
-            .is_some_and(|cached| cached.revision != entry.revision || cached.palette != *palette)
-        {
+        if self.files.get(&entry.path).is_some_and(|cached| {
+            cached.revision != entry.scene_revision() || cached.palette != *palette
+        }) {
             self.files.remove(&entry.path);
         }
         let pending = self
@@ -92,7 +90,7 @@ impl Previews {
             .files
             .entry(entry.path.clone())
             .or_insert_with(|| Cached {
-                revision: entry.revision,
+                revision: entry.scene_revision(),
                 palette: palette.clone(),
                 metadata: None,
                 textures: Default::default(),

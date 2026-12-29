@@ -298,7 +298,7 @@ impl Sources {
     }
 
     fn scene_tile(&self, mut file: File, path: &Path, cancel: &AtomicBool) -> Option<Preview> {
-        let image = if little_clip_core::model3d::is_spatial(path) {
+        let image = if !little_clip_core::model3d::materials::is_material_file(path) {
             let model = spatial_model(path, &mut file, true, cancel, |name| {
                 self.admit(name, Kind::Card)
             })
@@ -316,6 +316,7 @@ impl Sources {
     fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
         let path = Path::new(name);
         if little_clip_core::model3d::is_spatial(path)
+            || little_clip_core::model3d::colmap_input(path, &file)
             || little_clip_core::model3d::materials::is_material_file(path)
         {
             return self.scene_tile(file, path, cancel);
@@ -780,6 +781,29 @@ fn example_sources(dir: &Path) -> Arc<Sources> {
         note_images: Default::default(),
         edge: 120,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn colmap_reconstruction_shares_guarded_companions_in_files_and_canvas() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../little-clip-core/tests/fixtures/models")
+        .canonicalize()
+        .unwrap();
+    let sources = example_sources(&folder);
+    let token = AtomicBool::new(false);
+    let dir =
+        crate::file_manager::filesystem::read_directory(&folder.join("colmap"), &token).unwrap();
+    for entry in &dir.entries {
+        assert!(entry.is_scene());
+        let frame = crate::file_manager::scene_strip::test_first_frame(entry).unwrap();
+        assert!(frame.pixels().any(|p| p != frame.get_pixel(0, 0)));
+        let name = format!("colmap/{}", entry.name);
+        let Some(Preview::Image(tile, _)) = sources.load(&name, Kind::Card, &token) else {
+            panic!("{name}")
+        };
+        assert!(tile.pixels().iter().any(|p| *p != tile.pixels()[0]));
+    }
 }
 
 #[cfg(test)]

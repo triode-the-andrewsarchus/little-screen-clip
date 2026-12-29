@@ -1341,7 +1341,11 @@ fn checked_file_kind(
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Viewer opening cancelled".into());
     }
-    let kind = format.map_or_else(|| kind(path), Kind::Document);
+    let kind = if little_clip_core::model3d::recognize_colmap(path) {
+        Kind::Model
+    } else {
+        format.map_or_else(|| kind(path), Kind::Document)
+    };
     let limit = match kind {
         Kind::Image { max_bytes } => max_bytes as u64,
         Kind::Midi | Kind::Document(Format::Spreadsheet | Format::Notebook) => 32 * 1024 * 1024,

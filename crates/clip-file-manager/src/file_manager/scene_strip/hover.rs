@@ -96,14 +96,12 @@ impl Hover {
         }
         self.seen = true;
         let now = ui.input(|input| input.time);
-        if !self
-            .key
-            .as_ref()
-            .is_some_and(|key| key.0 == entry.path && key.1 == entry.revision && key.2 == *palette)
-        {
+        if !self.key.as_ref().is_some_and(|key| {
+            key.0 == entry.path && key.1 == entry.scene_revision() && key.2 == *palette
+        }) {
             self.clear();
             self.seen = true;
-            self.key = Some((entry.path.clone(), entry.revision, palette.clone()));
+            self.key = Some((entry.path.clone(), entry.scene_revision(), palette.clone()));
             self.started = now;
         }
         let width = bounds.x.min(640.0).min(height * 16.0 / 9.0);

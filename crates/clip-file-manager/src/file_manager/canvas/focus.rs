@@ -372,7 +372,9 @@ fn media(
             files::geography::Viewer::from_named_document(path, document),
         )));
     }
-    if little_clip_core::model3d::is_spatial(path) {
+    if little_clip_core::model3d::is_spatial(path)
+        || little_clip_core::model3d::colmap_input(path, file)
+    {
         let model = assets::spatial_model(path, file, false, token, |name| {
             root.open_reference(name).ok()
         })?;

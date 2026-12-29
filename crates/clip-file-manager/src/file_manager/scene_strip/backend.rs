@@ -134,12 +134,18 @@ fn load_mesh(
 ) -> Result<(Renderer, Metadata), String> {
     let (mut input, _) = ReadCheck::default().open(path, Some(source), token)?;
     let mesh = if little_clip_core::model3d::is_survey(path) {
+        let root = path
+            .parent()
+            .filter(|_| little_clip_core::model3d::is_colmap(path))
+            .and_then(|folder| {
+                little_clip_core::kernel_interface::DocumentResources::in_directory(folder).ok()
+            });
         Arc::new(Model3d::load_spatial_input(
             path,
             &mut input,
             true,
             token,
-            |_| None,
+            |name| root.as_ref()?.open_reference(name).ok(),
         )?)
     } else {
         Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?
@@ -161,19 +167,30 @@ pub(in crate::file_manager) fn spatial_thumbnail(
     ))
 }
 
+// Thin whole camera glyphs rather than discarding individual frustum edges.
+fn preview_marks(mesh: &Model3d) -> Vec<little_clip_core::model3d::Mark> {
+    let src = &mesh.details.marks;
+    let cameras = mesh.details.cloud.as_ref().filter(|cloud| cloud.cameras);
+    let points = cameras.map_or(src.len(), |c| c.sample_count());
+    let mut result = Vec::new();
+    if let Some(cloud) = cameras {
+        // Reserve most of the strip budget for the point cloud.
+        let stride = cloud.stations.len().div_ceil(128).max(1);
+        for station in cloud.stations.iter().step_by(stride) {
+            result.extend_from_slice(&src[station.marks.clone()]);
+        }
+    }
+    let step = points.div_ceil(MESH_TRIANGLES - result.len()).max(1);
+    result.extend(src[..points].iter().step_by(step).copied());
+    result
+}
 fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
     let preview = Model3d {
         name: mesh.name.clone(),
         format: mesh.format,
         details: little_clip_core::model3d::Details {
-            marks: mesh
-                .details
-                .marks
-                .iter()
-                .step_by(mesh.details.marks.len().div_ceil(MESH_TRIANGLES).max(1))
-                .copied()
-                .collect(),
+            marks: preview_marks(mesh),
             ..Default::default()
         },
         triangles: Vec::new(),

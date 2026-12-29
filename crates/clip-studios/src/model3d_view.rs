@@ -4,6 +4,8 @@
 //! painter's algorithm depth sorting, directional shading with material tinting,
 //! wireframe mode, and background async asset parsing.
 
+mod scad;
+mod scene;
 mod spatial;
 use crate::icons::Icon;
 use crate::shell::{EscapeHatch, EscapeHatchLauncher, StudioShell};
@@ -54,6 +56,7 @@ pub struct Model3dViewerState {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     plates: Vec<egui::TextureHandle>,
     spatial: spatial::Controls,
+    scad: Option<Box<scad::Controls>>,
     pub pitch: f32, // X rotation (radians)
     pub yaw: f32,   // Y rotation (radians)
     pub zoom: f32,
@@ -202,7 +205,13 @@ impl Model3dViewerState {
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 check.read(&token, || {
-                    Model3d::load_file_cancellable(&path, &token).map(Arc::new)
+                    if ModelFormat::from_path(&path) == Some(ModelFormat::Scad) {
+                        let input = little_clip_core::kernel_interface::open_content(&path, true)
+                            .map_err(|e| e.to_string())?;
+                        Model3d::load_cached_input_cancellable(&path, input, usize::MAX, &token)
+                    } else {
+                        Model3d::load_file_cancellable(&path, &token).map(Arc::new)
+                    }
                 })
             });
 
@@ -236,12 +245,10 @@ impl Model3dViewerState {
             .unwrap_or("3D Model")
             .to_string();
 
-        let format = mesh.as_ref().map(|m| m.format).or_else(|| {
-            path.as_ref()?
-                .extension()?
-                .to_str()
-                .and_then(ModelFormat::from_extension)
-        });
+        let format = mesh
+            .as_ref()
+            .map(|m| m.format)
+            .or_else(|| ModelFormat::from_path(path.as_ref()?));
         let up_axis = if format.is_some_and(ModelFormat::z_up) {
             UpAxis::ZUp
         } else {
@@ -270,6 +277,7 @@ impl Model3dViewerState {
             config: None,
             plates: Vec::new(),
             spatial: Default::default(),
+            scad: Default::default(),
         }
     }
 
@@ -330,6 +338,15 @@ impl Model3dViewerState {
                 self.render_error(ui, &err_msg, palette, close, now, bg);
             }
             ModelLoadingStatus::Ready => {
+                if self
+                    .mesh
+                    .as_ref()
+                    .is_some_and(|model| model.details.scad.is_some())
+                {
+                    self.scad
+                        .get_or_insert_with(Default::default)
+                        .update(ui.ctx(), &mut self.mesh);
+                }
                 self.render_ready(ui, palette, close, now, bg, b_low);
             }
         }
@@ -552,6 +569,19 @@ impl Model3dViewerState {
         });
     }
 
+    fn external(&self) -> (&'static str, &'static str, &'static str) {
+        if self
+            .mesh
+            .as_ref()
+            .is_some_and(|m| m.format == ModelFormat::Scad)
+            || self.path.as_deref().and_then(ModelFormat::from_path) == Some(ModelFormat::Scad)
+        {
+            ("OpenSCAD", "openscad", "Open original script in OpenSCAD")
+        } else {
+            ("Blender", "blender", "Open 3D model in Blender / FreeCAD")
+        }
+    }
+
     fn render_error(
         &mut self,
         ui: &mut egui::Ui,
@@ -562,30 +592,23 @@ impl Model3dViewerState {
         bg: Color32,
     ) {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let external = self.external();
             let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
                 .with_badge("Failed to load".to_string(), None)
                 .with_escape_hatch(
-                    EscapeHatch::primary(
-                        "Blender",
-                        "blender",
-                        "Open 3D model in Blender / FreeCAD",
-                    )
-                    .with_icon(Icon::Model3d),
+                    EscapeHatch::primary(external.0, external.1, external.2)
+                        .with_icon(Icon::Model3d),
                 )
                 .with_footer_hints("Press Esc to close");
 
             let clicked_hatch = shell.render_header(ui, |_ui| {});
-            if let Some(0) = clicked_hatch
-                && let Some(ref p) = self.path
-            {
-                EscapeHatchLauncher::launch(
-                    "3D Model Viewer",
-                    "blender",
-                    p,
-                    &mut self.status_toast,
-                    now,
-                );
-            }
+            launch_original(
+                clicked_hatch,
+                external.1,
+                self.path.as_ref(),
+                &mut self.status_toast,
+                now,
+            );
 
             shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
                 crate::ui_ext::empty_state(
@@ -624,6 +647,7 @@ impl Model3dViewerState {
         let size_y = mesh.size.y;
         let size_z = mesh.size.z;
         let format_badge = mesh.format.badge_label();
+        let external = self.external();
         let auto_rotate = self.auto_rotate;
         let wireframe = self.wireframe;
         let up_axis = self.up_axis;
@@ -649,12 +673,8 @@ impl Model3dViewerState {
             let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
                 .with_badge(info_badge, None)
                 .with_escape_hatch(
-                    EscapeHatch::primary(
-                        "Blender",
-                        "blender",
-                        "Open 3D model in Blender / FreeCAD",
-                    )
-                    .with_icon(Icon::Model3d),
+                    EscapeHatch::primary(external.0, external.1, external.2)
+                        .with_icon(Icon::Model3d),
                 )
                 .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
                 .with_footer_readout(format!(
@@ -678,20 +698,13 @@ impl Model3dViewerState {
                     );
                 }
             });
-            if let Some(0) = clicked_hatch {
-                if let Some(ref p) = self.path {
-                    EscapeHatchLauncher::launch(
-                        "3D Model Viewer",
-                        "blender",
-                        p,
-                        &mut self.status_toast,
-                        now,
-                    );
-                } else {
-                    self.status_toast
-                        .set("No on-disk file path for this 3D model", now);
-                }
-            }
+            launch_original(
+                clicked_hatch,
+                external.1,
+                self.path.as_ref(),
+                &mut self.status_toast,
+                now,
+            );
 
             let (rot, wire, axis_clicked, reset) = if controls_in_header {
                 header_clicked
@@ -745,6 +758,9 @@ impl Model3dViewerState {
                 ui.add_space(crate::ui_ext::SPACE_XS);
             }
 
+            if let Some((controls, script)) = self.scad.as_mut().zip(mesh.details.scad.as_deref()) {
+                controls.show(ui, script);
+            }
             self.spatial.show(ui, mesh);
             source_details(ui, mesh, &mut self.plates);
             let toast_tuple = self.status_toast.active(now).cloned();
@@ -767,6 +783,22 @@ impl Model3dViewerState {
                     b_low,
                 );
 
+                if let Some(error) = &mesh.details.scad_error {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(canvas_rect.shrink(12.))
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.heading("Source preview");
+                            egui::ScrollArea::vertical()
+                                .min_scrolled_height(0.)
+                                .show(ui, |ui| {
+                                    ui.label(error);
+                                });
+                        },
+                    );
+                    return;
+                }
                 if orbit_input(
                     &response,
                     &mut self.yaw,
@@ -820,8 +852,14 @@ fn render_mesh_projection(
     spatial: Option<(&spatial::Controls, bool)>,
 ) {
     let center = canvas_rect.center() + pan_offset;
-    let max_dim = mesh.max_dimension.max(0.001);
-    let base_scale = (canvas_rect.width().min(canvas_rect.height()) * 0.4) / max_dim;
+    // Keep the entire bounding sphere visible through a complete orbit.
+    let fit =
+        if spatial.is_some() && (mesh.format.is_spatial() || mesh.format == ModelFormat::ThreeMf) {
+            0.90 / mesh.size.length().max(0.001)
+        } else {
+            0.4 / mesh.max_dimension.max(0.001)
+        };
+    let base_scale = canvas_rect.width().min(canvas_rect.height()) * fit;
     let scale = base_scale * zoom;
 
     let cy = yaw.cos();
@@ -862,11 +900,12 @@ fn render_mesh_projection(
         .paint(mesh, painter, accent, project);
     }
 
-    let total_tris = mesh.triangles.len();
+    let selection = scene::Selection::new(mesh, spatial.map(|(controls, _)| &controls.scene));
+    let total_tris = selection.range.len();
     let skip_step = triangle_sample_step(total_tris, budget);
 
     let mut projected_tris = Vec::with_capacity(total_tris / skip_step + 1);
-    for i in (0..total_tris).step_by(skip_step) {
+    for i in selection.range.clone().step_by(skip_step) {
         let t = &mesh.triangles[i];
         let (p1, z1) = project(&t.v1);
         let (p2, z2) = project(&t.v2);
@@ -887,7 +926,7 @@ fn render_mesh_projection(
             continue;
         }
 
-        projected_tris.push((avg_z, [p1, p2, p3], rotated_normal, t.color));
+        projected_tris.push((avg_z, [p1, p2, p3], rotated_normal, i));
     }
 
     projected_tris.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -902,8 +941,9 @@ fn render_mesh_projection(
             painter.line_segment([pts[2], pts[0]], stroke);
         }
     } else {
-        let mut mesh_shape = egui::epaint::Mesh::default();
-        for (_, pts, norm, tri_color) in &projected_tris {
+        let mut mesh_shape = egui::epaint::Mesh::with_texture(selection.texture);
+        for &(_, pts, norm, index) in &projected_tris {
+            let (tri_color, uv) = selection.surface(index);
             let dot = (norm.x * light_dir.x + norm.y * light_dir.y + norm.z * light_dir.z).max(0.0);
             let ambient = 0.25;
             let intensity = (ambient + dot * 0.75).clamp(0.0, 1.0);
@@ -920,27 +960,37 @@ fn render_mesh_projection(
             );
 
             let idx = mesh_shape.vertices.len() as u32;
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[0],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[1],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[2],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
+            for (pos, uv) in pts.into_iter().zip(uv) {
+                mesh_shape.vertices.push(egui::epaint::Vertex {
+                    pos,
+                    uv,
+                    color: face_color,
+                });
+            }
             mesh_shape
                 .indices
                 .extend_from_slice(&[idx, idx + 1, idx + 2]);
         }
 
         painter.add(egui::Shape::mesh(mesh_shape));
+    }
+}
+
+fn launch_original(
+    clicked: Option<usize>,
+    application: &str,
+    path: Option<&PathBuf>,
+    toast: &mut StatusToast,
+    now: f64,
+) {
+    if clicked != Some(0) {
+        return;
+    }
+    match path {
+        Some(path) => {
+            EscapeHatchLauncher::launch("3D Model Viewer", application, path, toast, now);
+        }
+        None => toast.set("No on-disk file path for this 3D model", now),
     }
 }
 
@@ -996,7 +1046,7 @@ impl Drop for Model3dViewerState {
 mod tests {
     use super::*;
 
-    fn inline_test_mesh() -> Arc<Model3d> {
+    pub(super) fn inline_test_mesh() -> Arc<Model3d> {
         let triangle = little_clip_core::presentation::model3d::Triangle::new(
             Vec3::new(0.0, 0.0, 1.0),
             Vec3::new(-0.5, -0.5, 0.0),
@@ -1303,6 +1353,8 @@ endsolid test_cache
         for (name, expected) in [
             ("survey.las", "Classification"),
             ("survey.laz", "Intensity"),
+            ("atrium.e57", "All scans"),
+            ("colmap/images.txt", "All cameras"),
             ("walk.bvh", "Play"),
             ("arm.urdf", "Reset joints"),
             ("lab.sdf", "Collision"),
