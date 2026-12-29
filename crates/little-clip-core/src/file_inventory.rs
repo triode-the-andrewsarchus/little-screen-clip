@@ -16,6 +16,7 @@ use std::{
 #[derive(Clone, Copy, Debug)]
 pub enum FormatHint {
     Document(file_format::Format),
+    PhaseOneCapture,
     IqCapture { pair_revision: Option<u64> },
     Colmap { group_revision: u64 },
 }
@@ -76,7 +77,7 @@ impl Entry {
             .then(|| match self.recognized_format {
                 Some(FormatHint::Document(format)) => Some(format),
                 Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
-                Some(FormatHint::Colmap { .. }) => None,
+                Some(FormatHint::Colmap { .. } | FormatHint::PhaseOneCapture) => None,
                 None => file_format::Format::for_path(&self.path),
             })
             .flatten()
@@ -184,6 +185,14 @@ impl Entry {
                 || matches!(self.recognized_format, Some(FormatHint::Colmap { .. })))
     }
     pub fn is_photo(&self) -> bool {
+        if self
+            .path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        {
+            return self.regular_file
+                && matches!(self.recognized_format, Some(FormatHint::PhaseOneCapture));
+        }
         self.regular_file
             && (crate::item::is_image_path(&self.path)
                 || crate::raw_image::is_raw_image_path(&self.path))
@@ -354,6 +363,9 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
         return Some(FormatHint::IqCapture {
             pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });
+    }
+    if crate::raw_image::phase_one_capture(path, cancelled) {
+        return Some(FormatHint::PhaseOneCapture);
     }
     let format = file_format::recognize_engineering(path, cancelled)
         .or_else(|| crate::eda::ltspice::is_schematic_path(path).then_some(Format::Eda))?;
@@ -561,6 +573,37 @@ pub(crate) fn current_revision(path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phase_one_cap_is_a_photo_only_with_a_camera_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let token = AtomicBool::new(false);
+        for (name, header) in [("big.cap", b"MMMMRawT"), ("little.CAP", b"IIIITwaR")] {
+            std::fs::write(folder.join(name), header).unwrap();
+        }
+        std::fs::write(folder.join("unknown.cap"), b"not a raw camera").unwrap();
+        std::fs::write(
+            folder.join("wire.cap"),
+            [
+                0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0,
+                0, 0,
+            ],
+        )
+        .unwrap();
+        let snapshot = read_directory(folder, &token).unwrap();
+        assert_eq!(snapshot.entries.len(), 4);
+        for entry in snapshot.entries {
+            assert_eq!(
+                entry.is_photo(),
+                matches!(entry.name.as_str(), "big.cap" | "little.CAP")
+            );
+            assert_eq!(
+                entry.document_format(),
+                (entry.name == "wire.cap").then_some(file_format::Format::PacketCapture)
+            );
+        }
+    }
 
     #[test]
     fn pinned_directory_classification_uses_its_original_mount() {

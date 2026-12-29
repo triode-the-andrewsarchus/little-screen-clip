@@ -203,6 +203,33 @@ fn read_exif(reader: &mut BufReader<std::fs::File>, mime: &str) -> (u8, Option<[
 }
 
 fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Metadata, String> {
+    let mut result = exiftool_metadata(path, cancel);
+    // A Mamiya file may have only a thumbnail in IFD0. Keep its orientation
+    // and GPS tags but ask the RAW header reader for the sensor dimensions.
+    if result.as_ref().is_ok_and(|m| m.width.max(m.height) > 512) {
+        return result;
+    }
+    if let Some((width, height, orientation)) = crate::raw_image::fallback_dimensions(path, cancel)
+    {
+        match &mut result {
+            Ok(m) => (m.width, m.height) = (width, height),
+            Err(_) => {
+                return Ok(Metadata {
+                    width,
+                    height,
+                    orientation,
+                    location: None,
+                });
+            }
+        }
+    }
+    result
+}
+
+fn exiftool_metadata(
+    path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Metadata, String> {
     let output = crate::process::CommandRequest::new("exiftool")
         .args([
             "-j",
@@ -256,6 +283,9 @@ fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hash);
     revision.hash(&mut hash);
+    if crate::raw_image::is_raw_image_path(path) {
+        "raw-sensor-dimensions-v2".hash(&mut hash);
+    }
     if crate::item::guess_image_mime(path) == "image/svg+xml" {
         "svg-xml-dimensions-v2".hash(&mut hash);
     }
