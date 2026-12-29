@@ -24,7 +24,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub(super) use web::Offline;
+pub(super) use web::{Offline, Shortcut};
 
 pub(super) struct Summary {
     scene: paint::Scene,

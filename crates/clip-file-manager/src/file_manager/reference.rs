@@ -70,7 +70,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         content.as_ref(),
         Content::Swatches(_) | Content::Chart | Content::Sprite(_)
     ) {
-        artwork(ui, rect, ready, content);
+        artwork(ui, rect, ready, content, None);
         return;
     }
     if let Some(tex) = &ready.texture {
@@ -198,6 +198,8 @@ pub(super) struct Viewer {
     root: Option<Arc<DocumentResources>>,
     player: Player,
     offline: Offline,
+    link: super::canvas::Shortcut,
+    sprite: AnimationControls,
 }
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
@@ -218,6 +220,8 @@ impl Viewer {
             root,
             player: Player::default(),
             offline: Offline::default(),
+            link: Default::default(),
+            sprite: Default::default(),
         })
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
@@ -235,13 +239,14 @@ impl Viewer {
             return;
         };
         match content.as_ref() {
-            Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {
+            Content::Sprite(_) => self.sprite.show(ui, &self.ready, content),
+            Content::Swatches(_) | Content::Chart => {
                 let rect = ui.available_rect_before_wrap().shrink(8.0);
-                artwork(ui, rect, &self.ready, content);
+                artwork(ui, rect, &self.ready, content, None);
             }
             Content::Playlist(t) => self.player.show(ui, t, Path::new(""), self.root.clone()),
             Content::Link(s) => {
-                ui.hyperlink(s);
+                self.link.show(ui, s);
             }
             Content::Lines(_) | Content::Score(_) | Content::Html(_, _) => {
                 reader(ui, &self.ready, content, &mut self.offline)
@@ -300,7 +305,54 @@ pub(super) fn reader(ui: &mut Ui, ready: &Ready, content: &Content, offline: &mu
     }
 }
 
-fn artwork(ui: &Ui, rect: Rect, ready: &Ready, content: &Content) {
+#[derive(Default)]
+pub(super) struct AnimationControls {
+    selected: Option<usize>,
+    since: u64,
+}
+impl AnimationControls {
+    pub fn show(&mut self, ui: &mut Ui, ready: &Ready, content: &Content) {
+        let Content::Sprite(anim) = content else {
+            return;
+        };
+        let before = self.selected;
+        if !anim.tags.is_empty() {
+            egui::ComboBox::from_label("Animation")
+                .selected_text(self.selected.map_or("All frames", |i| &anim.tags[i].name))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.selected, None, "All frames");
+                    for (i, tag) in anim.tags.iter().enumerate() {
+                        ui.add_enabled_ui(
+                            tag.first <= tag.last && tag.last < anim.durations.len(),
+                            |ui| {
+                                ui.selectable_value(&mut self.selected, Some(i), &tag.name);
+                            },
+                        )
+                        .response
+                        .on_disabled_hover_text("Outside the 64-frame preview");
+                    }
+                });
+        }
+        if self.selected != before {
+            self.since = ui.input(|i| (i.time * 1000.) as u64);
+        }
+        artwork(
+            ui,
+            ui.available_rect_before_wrap().shrink(8.),
+            ready,
+            content,
+            Some(self),
+        );
+    }
+}
+
+fn artwork(
+    ui: &Ui,
+    rect: Rect,
+    ready: &Ready,
+    content: &Content,
+    playback: Option<&AnimationControls>,
+) {
     if !rect.is_positive() {
         return;
     }
@@ -335,7 +387,11 @@ fn artwork(ui: &Ui, rect: Rect, ready: &Ready, content: &Content) {
     let Some(tex) = &ready.texture else { return };
     let mut uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
     if let Content::Sprite(anim) = content {
-        let (i, wait) = anim.frame(ui.input(|i| (i.time * 1000.) as u64));
+        let (i, wait) = anim.frame(
+            ui.input(|i| (i.time * 1000.) as u64)
+                .saturating_sub(playback.map_or(0, |p| p.since)),
+            playback.and_then(|p| p.selected),
+        );
         let cols = anim.columns;
         let rows = anim.durations.len().div_ceil(cols);
         let size = egui::vec2(1. / cols as f32, 1. / rows as f32);

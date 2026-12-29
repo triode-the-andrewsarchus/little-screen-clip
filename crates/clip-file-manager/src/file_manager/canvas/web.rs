@@ -245,6 +245,19 @@ impl Offline {
     }
 }
 
+#[derive(Default)]
+pub(in crate::file_manager) struct Shortcut(Option<Active>);
+
+impl Shortcut {
+    pub(in crate::file_manager) fn show(&mut self, ui: &mut Ui, url: &str) {
+        ui.hyperlink(url);
+        controls(ui, &mut self.0, 0, url, ui.available_rect_before_wrap());
+        if let Some(page) = &mut self.0 {
+            page.focused(ui);
+        }
+    }
+}
+
 pub(super) fn controls(
     ui: &mut Ui,
     page: &mut Option<Active>,

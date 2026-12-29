@@ -34,6 +34,7 @@ pub(super) struct Interaction {
     spectrum: Option<TextureHandle>,
     show_spectrum: bool,
     offline: Offline,
+    sprite: files::reference::AnimationControls,
 }
 #[derive(Default)]
 struct Plane {
@@ -94,6 +95,7 @@ impl Interaction {
             spectrum: None,
             show_spectrum: false,
             offline: Offline::default(),
+            sprite: Default::default(),
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -237,6 +239,10 @@ impl Interaction {
             match r.reference() {
                 Some(content @ (Content::Score(_) | Content::Lines(_) | Content::Html(_, _))) => {
                     files::reference::reader(ui, &r.ready, content, &mut self.offline);
+                    return;
+                }
+                Some(content @ Content::Sprite(_)) => {
+                    self.sprite.show(ui, &r.ready, content);
                     return;
                 }
                 Some(Content::Playlist(t)) => {

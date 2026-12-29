@@ -4,34 +4,66 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
 #[derive(Serialize, Deserialize)]
+pub struct Tag {
+    pub name: String,
+    pub first: usize,
+    pub last: usize,
+    direction: Direction,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Direction {
+    Forward,
+    Reverse,
+    PingPong,
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct Animation {
     pub columns: usize,
     pub durations: Vec<u32>,
-    pub tags: Vec<(String, u32, u32)>,
+    pub tags: Vec<Tag>,
     pub width: u32,
     pub height: u32,
 }
 impl Animation {
     pub fn heap_bytes(&self) -> usize {
-        self.tags.capacity() * size_of::<(String, u32, u32)>()
-            + self.tags.iter().map(|t| t.0.capacity()).sum::<usize>()
+        self.tags.capacity() * size_of::<Tag>()
+            + self.tags.iter().map(|t| t.name.capacity()).sum::<usize>()
             + self.durations.capacity() * 4
     }
-    pub fn frame(&self, elapsed: u64) -> (usize, u64) {
+    pub fn frame(&self, elapsed: u64, selection: Option<usize>) -> (usize, u64) {
+        let tag = selection
+            .and_then(|i| self.tags.get(i))
+            .filter(|t| t.first <= t.last && t.last < self.durations.len());
+        let (first, last, direction) = tag
+            .map_or((0, self.durations.len() - 1, &Direction::Forward), |t| {
+                (t.first, t.last, &t.direction)
+            });
+        let count = last - first + 1;
+        let frames = match direction {
+            Direction::PingPong if count > 1 => count * 2 - 2,
+            _ => count,
+        };
+        let order = (0..frames).map(|n| match direction {
+            Direction::Reverse => last - n,
+            Direction::PingPong if n >= count => first + frames - n,
+            _ => first + n,
+        });
         let mut time = elapsed
-            % self
-                .durations
-                .iter()
-                .map(|d| u64::from(*d))
+            % order
+                .clone()
+                .map(|i| u64::from(self.durations[i]))
                 .sum::<u64>()
                 .max(1);
-        for (i, &ms) in self.durations.iter().enumerate() {
-            if time < u64::from(ms) {
-                return (i, u64::from(ms) - time);
+        for i in order {
+            let duration = u64::from(self.durations[i]);
+            if time < duration {
+                return (i, duration - time);
             }
-            time -= u64::from(ms);
+            time -= duration;
         }
-        (0, 100)
+        (first, 100)
     }
 }
 pub fn worker() -> Result<(), String> {
@@ -69,12 +101,15 @@ pub fn worker() -> Result<(), String> {
     }
     let tags = (0..file.num_tags().min(32))
         .map(|i| file.tag(i))
-        .map(|t| {
-            (
-                t.name().chars().take(64).collect(),
-                t.from_frame(),
-                t.to_frame(),
-            )
+        .map(|t| Tag {
+            name: t.name().chars().take(64).collect(),
+            first: t.from_frame() as usize,
+            last: t.to_frame() as usize,
+            direction: match t.animation_direction() {
+                ah_asefile::AnimationDirection::Forward => Direction::Forward,
+                ah_asefile::AnimationDirection::Reverse => Direction::Reverse,
+                ah_asefile::AnimationDirection::PingPong => Direction::PingPong,
+            },
         })
         .collect();
     let metadata = Animation {
@@ -106,7 +141,7 @@ pub fn decode(output: &[u8]) -> Option<Preview> {
     let tags = info
         .tags
         .iter()
-        .map(|(name, _, _)| name.as_str())
+        .map(|tag| tag.name.as_str())
         .collect::<Vec<_>>()
         .join(" · ");
     Some(Preview {
@@ -114,4 +149,25 @@ pub fn decode(output: &[u8]) -> Option<Preview> {
         content: Content::Sprite(info),
         image: Some(ImageThumbnail::from_rgba(atlas)),
     })
+}
+
+#[test]
+fn tag_loops_respect_frame_durations_and_do_not_double_endpoints() {
+    let mut a = Animation {
+        columns: 2,
+        width: 2,
+        height: 2,
+        durations: vec![15, 20, 40, 30],
+        tags: vec![Tag {
+            name: "wave".into(),
+            first: 1,
+            last: 3,
+            direction: Direction::PingPong,
+        }],
+    };
+    let frames = |a: &Animation| [0, 20, 60, 90, 130].map(|t| a.frame(t, Some(0)).0);
+    assert_eq!(frames(&a), [1, 2, 3, 2, 1]);
+    a.tags[0].direction = Direction::Reverse;
+    assert_eq!(frames(&a), [3, 3, 2, 3, 2]);
+    assert_eq!(a.frame(15, None), (1, 20));
 }
