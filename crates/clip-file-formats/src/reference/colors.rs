@@ -131,17 +131,20 @@ fn adobe_color(mut data: &[u8]) -> Option<[u8; 3]> {
         let value = f32::from_be_bytes(take(&mut data)?);
         value.is_finite().then_some(value)
     };
+    let first = component()?;
+    if &space == b"Gray" {
+        return Some([channel(first); 3]);
+    }
+    let components = [first, component()?, component()?];
     let rgb = match &space {
-        b"RGB " => [component()?, component()?, component()?],
-        b"Gray" => [component()?; 3],
+        b"RGB " => components,
         b"CMYK" => {
-            let cmy = [component()?, component()?, component()?];
             let k = component()?;
-            cmy.map(|v| (1. - v) * (1. - k))
+            components.map(|v| (1. - v) * (1. - k))
         }
         b"LAB " => {
-            let srgb: Srgb =
-                Srgb::from_color(Lab::new(component()? * 100., component()?, component()?));
+            let [l, a, b] = components;
+            let srgb: Srgb = Srgb::from_color(Lab::new(l * 100., a, b));
             [srgb.red, srgb.green, srgb.blue]
         }
         _ => return None,
