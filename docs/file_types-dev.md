@@ -540,7 +540,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
     - [x] `.dxf` — ASCII points, lines, faces, circles, arcs, ellipses, polyline bulges, transformed block arrays and saved dimension blocks. Curves use chords of at most 5°.
       - [ ] Binary DXF, dimension text and arbitrary extrusion axes.
-    - [ ] `.dwg` — AutoCAD drawing
+    - [ ] `.dwg` — AutoCAD and BricsCAD drawings.
+    - [ ] `.brep`, `.brp` — Open CASCADE boundary representations.
+    - [ ] `.sat`, `.sab` — ACIS text and binary solids.
     - [x] `.usd`, `.usda`, `.usdc`, `.usdz` — static OpenUSD scene at the start time. Inspect prim paths, mesh cages, basic solids, diffuse colors, available textures and packed USDZ maps.
       - [x] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
       - [ ] Animated playback, subdivision, complex shader graphs and external resources for standalone USDC.
@@ -571,8 +573,24 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [ ] Full BIM property sets and semantic relationships.
       - [ ] `.sldprt`, `.sldasm`, `.slddrw` — SolidWorks Part, Assembly, and Drawing
         - [ ] Summary info (mass properties, configuration count, embedded thumbnail)
-      - [ ] `.ipt`, `.iam` — Autodesk Inventor Part and Assembly
+      - [ ] `.ipt`, `.iam`, `.idw` — Autodesk Inventor parts, assemblies and drawings.
         - [ ] Document summary properties, physical mass properties, active material
+      - [ ] `.f3d`, `.f3z` — Autodesk Fusion designs and assembly archives.
+      - [ ] `.prt` — Siemens NX. Identify independently from Creo.
+      - [ ] `.par`, `.asm`, `.psm`, `.dft` — Solid Edge parts, assemblies, sheet metal and drafts.
+      - [ ] `.prt`, `.asm`, `.drw`, including numbered revisions — Creo and Pro/ENGINEER.
+      - [ ] `.CATPart`, `.CATProduct`, `.CATDrawing`, `.3dxml` — CATIA documents and published scenes.
+      - [ ] `.3dm` — Rhino models, including stored render meshes and openNURBS geometry.
+      - [ ] `.gh`, `.ghx` — Grasshopper graph, components and wires without executing definitions.
+      - [ ] `.slvs` — SolveSpace sketches and constraints.
+      - [ ] `.skp` — SketchUp.
+      - [ ] `.rvt`, `.rfa` — Revit models and families, saved thumbnail and document information.
+      - [ ] `.pln`, `.pla` — Archicad projects and archives.
+      - [ ] `.dgn` — Bentley MicroStation V7 and V8.
+      - [ ] `.vwx` — Vectorworks.
+      - [ ] `.ifczip` — compressed IFC building model.
+      - [ ] 3D PDF — identify embedded U3D and PRC scenes independently of ordinary page rendering.
+      - [ ] Compare model geometry, part inventory and properties separately from binary data.
     - [ ] Point clouds and LiDAR surveys
       - [x] `.las`, `.laz` — LAS 1.0–1.4 and chunked LASzip. Files and Canvas stream a bounded sample. The viewer varies point density with zoom, movement and memory headroom. Color by elevation, intensity, classification or available RGB.
         - [x] Source point count, XYZ bounds, local origin, returns, WKT or inline EPSG keys from variable-length records and GPS time range of sampled points.
@@ -600,10 +618,28 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.kicad_pro` — KiCad project configuration (JSON)
     - [x] `.kicad_mod` — KiCad footprint module (S-expression)
     - [x] `.kicad_sym` — KiCad symbol library (S-expression)
-    - [ ] `.brd`, `.sch` — Autodesk EAGLE board layout and schematic (XML/binary) (May need disambiguation with generic board and schematic files)
-      - [ ] Layer setup, component count, net count
-    - [ ] `.PcbDoc`, `.SchDoc` — Altium Designer PCB layout and schematic (OLE compound binary)
-      - [ ] Embedded document summary, sheet parameters, layer definitions
+    - [x] Artwork comparison for KiCad boards and sheets, Gerber, Excellon and LTspice drawings. Compare decoded fields for KiCad libraries and projects, placements, SPICE and plot settings. Waveform comparison includes overlay and compatible real-valued residuals.
+    - [ ] Native boards, schematics, projects and libraries. Check file signatures for shared extensions, especially `.brd`, `.sch`, `.pcb`, `.asc` and `.dsn`. Track board import separately from schematic support.
+      - [ ] Autodesk EAGLE / Fusion Electronics — `.brd`, `.sch`, `.lbr` and legacy binary designs.
+      - [ ] Altium Designer / CircuitMaker / CircuitStudio — `.PcbDoc`, `.SchDoc`, `.PrjPcb`, `.PcbLib`, `.SchLib` and `.IntLib`. Inspect sheet parameters and layers.
+      - [ ] Cadence Allegro boards and OrCAD schematics and libraries — `.brd`, `.dsn`, `.olb`. Distinguish Specctra routing data.
+      - [ ] Siemens PADS Layout / Logic — `.pcb`, `.sch` and ASCII `.asc`.
+      - [ ] Siemens Xpedition and PADS Professional native databases.
+      - [ ] Zuken CADSTAR PCB and schematic archives (`.cpa`, `.csa`) and separate CR-8000 native designs.
+      - [ ] EasyEDA Standard JSON and Pro board, sheet and project archives.
+      - [ ] DipTrace `.dip`, `.dch`.
+      - [ ] Proteus `.pdsprj`, `.dsn`, `.lyt`.
+      - [ ] NI Multisim / Ultiboard — versioned `.ms*` designs and `.ewprj` projects.
+      - [ ] DesignSpark PCB / Easy-PC — `.pcb`, `.sch` and project manifests.
+      - [ ] TARGET 3001!, Sprint Layout, P-CAD and legacy Protel designs.
+      - [ ] gEDA and Lepton EDA schematics and symbols, gEDA PCB and pcb-rnd layouts.
+    - [ ] Interchange and manufacturing data
+      - [x] Gerber X2 file attributes, layer roles and ordered polarity comparison for supported artwork.
+      - [ ] ODB++ job archives, matrix, layers, components and drill data.
+      - [ ] IPC-2581 XML, GenCAD and boardview outlines, placements, pads and nets.
+      - [ ] Ansys HFSS EDB databases.
+    - [ ] IC layout and physical design — GDSII, OASIS, layout CIF, LEF and DEF. Distinguish crystallographic CIF and unrelated DEF files.
+    - [ ] Circuit simulation — PSpice, Qucs-S, Micro-Cap and Keysight ADS. Read-only previews must never run a deck or resolve arbitrary includes.
     - [x] `.cir`, `.sp`, `.spice` — SPICE circuit simulation netlist
       - [x] Subcircuit definitions, node count, component count, analysis directives
     - [x] `.raw` — SPICE / LTspice waveform data (transient, AC and DC sweeps, and operating points)
