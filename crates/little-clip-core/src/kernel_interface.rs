@@ -457,6 +457,14 @@ impl DocumentResources {
         self.open(Self::relative(name)?)
     }
 
+    /// Pin an ordinary subdirectory under this same document root.
+    ///
+    /// # Errors
+    /// Returns an error for invalid references, escapes and protected directories.
+    pub fn directory_reference(&self, name: &str) -> io::Result<PinnedContentDir> {
+        PinnedContentDir::try_from(self.resolve(Self::relative(name)?)?)
+    }
+
     /// Reads a relative resource without exceeding the supplied byte limit.
     ///
     /// # Errors

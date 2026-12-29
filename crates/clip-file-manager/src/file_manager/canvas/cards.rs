@@ -12,7 +12,7 @@ use little_clip_core::{
     presentation::model3d,
     spreadsheet, text_format,
 };
-pub(super) use materials::specimens;
+pub(super) use materials::{contact_sheet, specimens};
 use std::{
     fs::File,
     io::{Read, Write},

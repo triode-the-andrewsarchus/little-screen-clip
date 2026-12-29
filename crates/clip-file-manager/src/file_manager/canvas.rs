@@ -666,6 +666,24 @@ mod tests {
     }
 
     #[test]
+    fn folder_mosaics_never_walk_outside_the_board() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("vault");
+        let folder = dir.join("April.2025");
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbImage::new(16, 16)
+            .save(folder.join("sample.png"))
+            .unwrap();
+        std::os::unix::fs::symlink(root.path(), dir.join("escape")).unwrap();
+        let path = board(&dir, &["April.2025".into(), "escape".into()]);
+        let mut viewer =
+            Viewer::load(&path, &AtomicBool::new(false), CompanionScope::Local).unwrap();
+        settle(&mut viewer);
+        assert!(viewer.assets.texture("April.2025").is_some());
+        assert!(!viewer.assets.cards.contains_key("escape"));
+    }
+
+    #[test]
     fn vault_images_stream_beyond_the_old_limit_and_reuse_duplicate_textures() {
         let root = tempfile::tempdir().unwrap();
         let nested = root.path().join("boards");

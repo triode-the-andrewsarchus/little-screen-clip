@@ -46,7 +46,10 @@ pub(in crate::file_manager::canvas) fn specimens(
     contact_sheet(samples, edge)
 }
 
-fn contact_sheet(samples: Vec<ImageThumbnail>, edge: u32) -> Option<ColorImage> {
+pub(in crate::file_manager::canvas) fn contact_sheet(
+    samples: Vec<ImageThumbnail>,
+    edge: u32,
+) -> Option<ColorImage> {
     if samples.is_empty() {
         return None;
     }

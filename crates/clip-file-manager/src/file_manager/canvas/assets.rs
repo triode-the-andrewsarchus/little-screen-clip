@@ -2,6 +2,7 @@
 //! session's tasks can publish to it. Dropping the viewer cancels pending work.
 mod budget;
 mod detail;
+mod folder;
 mod motion;
 pub(in crate::file_manager) mod playback;
 use super::*;
@@ -48,6 +49,7 @@ enum Kind {
     Video,
     Card,
     Note,
+    Folder,
 }
 
 impl Kind {
@@ -78,7 +80,7 @@ impl Kind {
                 Some(Self::Note)
             }
             _ if cards::accepts(path) || path.extension().is_none() => Some(Self::Card),
-            _ => None,
+            _ => Some(Self::Folder),
         }
     }
 }
@@ -158,6 +160,9 @@ impl Sources {
     }
 
     fn admit(&self, name: &str, kind: Kind) -> Option<File> {
+        if kind == Kind::Folder {
+            return None;
+        }
         let file = self.root.open_reference(name).ok()?;
         let size = file.metadata().ok()?.len();
         // A movie poster is sampled through a size- and time-limited child,
@@ -166,13 +171,13 @@ impl Sources {
             Kind::Video => size.min(8 * 1024 * 1024),
             // A compressed or tiny document can still retain sizeable geometry
             // or syntax runs. Bound their total count independently of input size.
-            Kind::Card => size.max(512 * 1024),
+            Kind::Card | Kind::Folder => size.max(512 * 1024),
             Kind::Note => size.max(4096),
             Kind::Image => size,
         };
         let (budget, limit) = match kind {
             Kind::Note => (&self.remaining_notes, 64 * 1024),
-            Kind::Card => (&self.remaining, 256 * 1024 * 1024),
+            Kind::Card | Kind::Folder => (&self.remaining, 256 * 1024 * 1024),
             Kind::Image | Kind::Video => (&self.remaining, 64 * 1024 * 1024),
         };
         if size > limit {
@@ -190,16 +195,17 @@ impl Sources {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        // A world-folder link resolves only its ordinary save marker. Never
-        // enumerate arbitrary directories to discover a preview.
-        let marker;
+        // A real save marker takes precedence over a bounded folder mosaic.
         let (file, name) = match self.admit(name, kind) {
             Some(file) => (file, name),
-            None if kind == Kind::Card && Path::new(name).extension().is_none() => {
-                marker = format!("{name}/level.dat");
-                (self.admit(&marker, kind)?, marker.as_str())
+            None => {
+                let directory = self.root.directory_reference(name).ok()?;
+                let marker = format!("{name}/level.dat");
+                if let Some(file) = self.admit(&marker, Kind::Card) {
+                    return self.card(file, &marker, cancel);
+                }
+                return self.folder(directory, cancel);
             }
-            None => return None,
         };
         // Transport streams and TypeScript share .ts. Probe the held input,
         // never the path supplied by the canvas.
@@ -217,6 +223,7 @@ impl Sources {
             kind
         };
         match kind {
+            Kind::Folder => None,
             Kind::Card => self.card(file, name, cancel),
             Kind::Note => self.note(&file, name, cancel),
             Kind::Video => {
@@ -620,7 +627,7 @@ impl Assets {
                 .unwrap_or(0);
             let request = self.pending.swap_remove(next);
             let pool = match request.kind {
-                Kind::Card => &DOCUMENTS,
+                Kind::Card | Kind::Folder => &DOCUMENTS,
                 Kind::Video => &VIDEOS,
                 _ => &RASTERS,
             };
