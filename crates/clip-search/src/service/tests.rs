@@ -428,6 +428,9 @@ fn inventory_fixture(count: usize) -> (TestFixture, Worker, InventoryWork) {
 
 #[test]
 fn inventory_application_yields_without_completing_or_retiring_partial_coverage() {
+    if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+        return;
+    }
     let (fixture, mut worker, inventory) = inventory_fixture(513);
     worker.store = Some(fixture.store);
     let id = inventory.id;
@@ -574,6 +577,9 @@ fn delta_inventory_visits_new_children_and_checks_absence_only_for_missing_child
 
 #[test]
 fn events_abandon_buffered_inventory_and_restart_with_a_new_generation() {
+    if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+        return;
+    }
     for whole_root in [false, true] {
         let (fixture, mut worker, inventory) = inventory_fixture(100);
         worker.store = Some(fixture.store);

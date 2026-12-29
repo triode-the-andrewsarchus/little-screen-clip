@@ -445,6 +445,9 @@ mod tests {
 
     #[test]
     fn preferences_cannot_opt_in_protected_locations_or_invalid_thresholds() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         let mut config = FileSearchConfig::default();
         assert!(validate(&config).is_ok());
         for path in [

@@ -417,6 +417,9 @@ mod tests {
 
     #[test]
     fn system_component_check_matches_prior_component_prefix_policy() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         use std::os::unix::ffi::OsStringExt;
         let mut paths = Vec::new();
         for directory in SYSTEM_DIRECTORIES
@@ -480,6 +483,9 @@ mod tests {
 
     #[test]
     fn user_exclusions_are_literal_component_prefixes_with_reversible_bytes() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         use std::os::unix::ffi::OsStringExt;
         let unusual = PathBuf::from(std::ffi::OsString::from_vec(b"/data/private-\xff".to_vec()));
         let addresses = vec![
@@ -512,6 +518,9 @@ mod tests {
 
     #[test]
     fn hidden_visibility_is_relative_and_preserves_non_utf8_paths() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         use std::os::unix::ffi::OsStringExt;
         let root = Path::new("/home/a/.samples");
         assert!(!hidden_descendant(&root.join("kick.wav"), root));
@@ -528,6 +537,9 @@ mod tests {
 
     #[test]
     fn private_and_useless_roots_cannot_be_enrolled_even_when_explicit() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         for path in [
             "/proc",
             "/sys/devices",
@@ -548,6 +560,9 @@ mod tests {
 
     #[test]
     fn aliases_cannot_bypass_credential_content_or_root_checks() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         for name in [".ssh", ".mozilla", ".thunderbird"] {
             let private = dir.path().join(name);

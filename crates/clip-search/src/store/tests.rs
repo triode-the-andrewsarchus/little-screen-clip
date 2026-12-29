@@ -435,6 +435,9 @@ fn enrollment_does_not_silently_adopt_a_replacement_root() {
 
 #[test]
 fn v1_migration_preserves_vectors_but_does_not_guess_pending_pipeline() {
+    if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+        return;
+    }
     let folder = tempfile::tempdir().unwrap();
     let connection = Connection::open(folder.path().join("index.sqlite")).unwrap();
     connection

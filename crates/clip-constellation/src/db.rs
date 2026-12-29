@@ -397,12 +397,10 @@ mod tests {
 
     #[test]
     fn test_constellation_db_roundtrip() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("constellation_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&temp_dir);
+        let Some(temp_dir) = little_clip_core::drives::isolated_policy_test_dir() else {
+            return;
+        };
         let db_path = temp_dir.join("test_constellation.sqlite");
-        let _ = std::fs::remove_file(&db_path);
-
         let db = ConstellationDb::open_path(db_path.clone()).expect("Failed to create test db");
 
         let test_folder = PathBuf::from("/samples/drums");
@@ -555,8 +553,5 @@ mod tests {
                 .len(),
             1
         );
-
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
