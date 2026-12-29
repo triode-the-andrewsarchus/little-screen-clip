@@ -3,6 +3,9 @@ use little_clip_core::ImageThumbnail;
 
 pub(super) struct Paper {
     file: Arc<File>,
+    // Notebook readers select their decoder by suffix. Keep the isolated,
+    // named source alive for page changes and high-resolution redraws.
+    notebook: Option<Arc<TempDir>>,
     source: FileSource,
     count: usize,
     page: usize,
@@ -13,10 +16,32 @@ pub(super) struct Paper {
 }
 impl Paper {
     pub fn new(file: &File, sub: &str, token: &AtomicBool) -> Result<Self, String> {
+        let count = little_clip_core::pdf::get_pdf_info_cancellable(&held(file), token)?.page_count;
+        Self::pages(file, sub, count, None)
+    }
+
+    pub fn notebook(
+        path: &Path,
+        dir: TempDir,
+        sub: &str,
+        token: &AtomicBool,
+    ) -> Result<Self, String> {
+        let count = little_clip_core::notebook::inspect(path, token)?
+            .pages
+            .len();
+        let file = little_clip_core::kernel_interface::open_content(path, true)
+            .map_err(|e| e.to_string())?;
+        Self::pages(&file, sub, count, Some(Arc::new(dir)))
+    }
+
+    fn pages(
+        file: &File,
+        sub: &str,
+        count: usize,
+        notebook: Option<Arc<TempDir>>,
+    ) -> Result<Self, String> {
         let source = FileSource::capture_file(file)?;
-        let count = little_clip_core::pdf::get_pdf_info_cancellable(&held(file), token)?
-            .page_count
-            .max(1);
+        let count = count.max(1);
         let page = sub
             .trim_start_matches('#')
             .split('&')
@@ -24,6 +49,7 @@ impl Paper {
             .unwrap_or(1)
             .clamp(1, count);
         Ok(Self {
+            notebook,
             file: Arc::new(file.try_clone().map_err(|e| e.to_string())?),
             source,
             count,
@@ -81,12 +107,19 @@ impl Paper {
     fn request(&mut self, edge: u32) {
         let file = self.file.clone();
         let source = self.source.clone();
+        let notebook = self.notebook.clone();
         let page = self.page;
         self.requested = edge;
         self.failure = false;
         self.job = Some(Task::start(&JOBS, Duration::from_secs(20), move |token| {
             source.check_file(&file).ok()?;
-            let pixels = files::pdf_strip::load_page(&held(&file), page, edge, token).image?;
+            let path = held(&file);
+            let input = if notebook.is_some() {
+                source.path()
+            } else {
+                &path
+            };
+            let pixels = files::pdf_strip::load_page(input, page, edge, token).image?;
             source.check_file(&file).ok()?;
             Some(pixels)
         }));

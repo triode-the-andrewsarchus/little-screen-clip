@@ -1,4 +1,5 @@
 //! The parent board retains its camera while a single attachment owns input.
+mod documents;
 mod paper;
 use super::*;
 use crate::file_manager as files;
@@ -17,6 +18,11 @@ enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, TempDir),
     Midi(Box<crate::midi_view::MidiViewerState>),
+    Base(Box<files::bases::Viewer>),
+    Eda(Box<files::eda::Viewer>, TempDir),
+    Embroidery(Box<files::embroidery::Viewer>),
+    Rack(Box<files::vcv_strip::Viewer>),
+    Office(Box<clip_studios::text_preview::InlineTextPreview>),
     Map(Box<files::geography::Viewer>),
     Board(Box<Viewer>),
     Paper(paper::Paper),
@@ -112,6 +118,15 @@ impl Interaction {
                 View::Midi(score) => {
                     score.tick(ui.ctx());
                     score.render_playback(ui, palette, &mut back);
+                }
+                View::Base(view) => view.ui(ui, &mut back, palette),
+                View::Eda(view, _dir) => view.ui(ui, &mut back, palette),
+                View::Embroidery(view) => view.ui(ui, &mut back, palette),
+                View::Rack(view) => view.ui(ui, &mut back, palette),
+                View::Office(text) => {
+                    ui.weak("Text view · page rendering unavailable");
+                    text.resize(ui.available_size().max(Vec2::splat(1.)));
+                    text.show(ui, palette);
                 }
                 View::Map(map) => {
                     map.poll_background(ui.ctx());
@@ -297,7 +312,8 @@ fn open(
         _ if little_clip_core::audio::is_audio_path(path) => {
             View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
         }
-        _ => studio(&mut file, path, token)?,
+        b"base" => documents::base(&file, path, &root, token)?,
+        _ => studio(&mut file, path, sub, token)?,
     };
     source.check_file(&file)?;
     if token.load(Ordering::Relaxed) {
@@ -314,11 +330,13 @@ fn drawing(file: &File) -> Result<View, String> {
     Ok(View::Vector(files::diagram_strip::vector_scene(&outlined)?))
 }
 
-fn studio(file: &mut File, name: &Path, token: &AtomicBool) -> Result<View, String> {
+fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result<View, String> {
     let format = Format::for_path(name);
     let model = little_clip_core::presentation::model3d::is_3d_model_file(name);
     let splat = file_format::is_splat_file(name);
-    if !model
+    let local = documents::candidate(name, format);
+    if !local
+        && !model
         && !splat
         && !matches!(format, Some(Format::Spreadsheet | Format::Geography))
         && little_clip_core::diagram::Format::from_path(name).is_none()
@@ -328,6 +346,9 @@ fn studio(file: &mut File, name: &Path, token: &AtomicBool) -> Result<View, Stri
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join(name.file_name().ok_or("Missing filename")?);
     cards::copy_source(file, &path, token).ok_or("Document exceeds the viewer budget")?;
+    if local {
+        return documents::open_named(&path, dir, sub, token);
+    }
     let session = match format {
         Some(Format::Geography) => {
             return Ok(View::Map(Box::new(files::geography::Viewer::load(

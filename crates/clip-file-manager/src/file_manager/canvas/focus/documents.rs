@@ -1,0 +1,96 @@
+//! Only selected, locally resolved attachments may open interactive readers.
+use super::*;
+use clip_file_formats::bases::{Base, Snapshot};
+use little_clip_core::{brushes, document, notebook};
+
+pub(super) fn base(
+    file: &File,
+    name: &Path,
+    root: &DocumentResources,
+    token: &AtomicBool,
+) -> Result<View, String> {
+    let folder = name
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|p| !p.is_empty())
+        .unwrap_or(".");
+    let directory = root
+        .directory_reference(folder)
+        .map_err(|e| e.to_string())?;
+    let local = directory
+        .anchor()
+        .join(name.file_name().ok_or("Missing base filename")?);
+    let snapshot = Snapshot::from_source(
+        Base::read(&held(file))?,
+        &local,
+        token,
+        CompanionScope::Local,
+    )?;
+    Ok(View::Base(Box::new(files::bases::Viewer::from_snapshot(
+        snapshot,
+    )?)))
+}
+
+pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
+    matches!(
+        format,
+        Some(Format::VcvPatch | Format::Embroidery | Format::Eda)
+    ) || brushes::is_brush_file(path)
+        || document::is_office_document(path)
+        || notebook::is_candidate_path(path)
+        || path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("raw") || e.eq_ignore_ascii_case("asc"))
+}
+
+pub(super) fn open_named(
+    path: &Path,
+    dir: TempDir,
+    sub: &str,
+    token: &AtomicBool,
+) -> Result<View, String> {
+    let format = Format::for_path(path);
+    if format == Some(Format::Eda)
+        || files::eda::is_gerber_gbr_file(path)
+        || files::eda::is_spice_raw_file(path)
+        || little_clip_core::eda::ltspice::is_schematic_path(path)
+    {
+        let mut eda = files::eda::Viewer::load_scoped(path, CompanionScope::SourceOnly, token)?;
+        eda.enable_simulation(false);
+        return Ok(View::Eda(Box::new(eda), dir));
+    }
+    match format {
+        Some(Format::Embroidery) => Ok(View::Embroidery(Box::new(
+            files::embroidery::Viewer::load(path, token)?,
+        ))),
+        Some(Format::VcvPatch) => Ok(View::Rack(Box::new(
+            files::vcv_strip::Viewer::load(path, token)?.without_panel_actions(),
+        ))),
+        _ if notebook::is_candidate_path(path) => {
+            Ok(View::Paper(paper::Paper::notebook(path, dir, sub, token)?))
+        }
+        _ if document::is_office_document(path) => office(path, sub, token),
+        _ => Ok(View::Preview),
+    }
+}
+
+fn office(path: &Path, sub: &str, token: &AtomicBool) -> Result<View, String> {
+    match document::prepare_office_preview(path)? {
+        document::PreparedOfficePreview::Pdf {
+            pdf_path,
+            workspace: _workspace,
+        } => {
+            let pdf = little_clip_core::kernel_interface::open_content(&pdf_path, true)
+                .map_err(|e| e.to_string())?;
+            Ok(View::Paper(paper::Paper::new(&pdf, sub, token)?))
+        }
+        document::PreparedOfficePreview::Markdown(text) => {
+            use clip_studios::text_preview::{InlineTextPreview, TextPreviewData};
+            let data = TextPreviewData::from_source(Arc::new(text), Some("markdown"));
+            Ok(View::Office(Box::new(InlineTextPreview::new(
+                data,
+                vec2(800., 500.),
+            ))))
+        }
+    }
+}

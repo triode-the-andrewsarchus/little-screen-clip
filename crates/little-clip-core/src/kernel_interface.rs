@@ -462,7 +462,12 @@ impl DocumentResources {
     /// # Errors
     /// Returns an error for invalid references, escapes and protected directories.
     pub fn directory_reference(&self, name: &str) -> io::Result<PinnedContentDir> {
-        PinnedContentDir::try_from(self.resolve(Self::relative(name)?)?)
+        let relative = if name == "." {
+            Path::new(".")
+        } else {
+            Self::relative(name)?
+        };
+        PinnedContentDir::try_from(self.resolve(relative)?)
     }
 
     /// Reads a relative resource without exceeding the supplied byte limit.

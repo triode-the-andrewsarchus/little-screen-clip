@@ -126,3 +126,37 @@ fn midi_attachment_opens_the_playable_score() {
         Ok(View::Midi(_))
     ));
 }
+
+#[test]
+fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false));
+    let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    put(
+        "work.base",
+        b"views:\n  - type: table\n    name: Reading\n    order: [file.name, author]\n",
+    );
+    put("note.md", b"---\nauthor: Jane\n---\nBook");
+    assert!(matches!(load("work.base").unwrap(), View::Base(_)));
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("escape")).unwrap();
+    std::fs::copy(
+        dir.path().join("work.base"),
+        outside.path().join("work.base"),
+    )
+    .unwrap();
+    assert!(matches!(load("escape/work.base").unwrap(), View::Preview));
+    put(
+        "sew.pes",
+        include_bytes!("../../../../../little-clip-core/tests/fixtures/embroidery/Wildflower.pes"),
+    );
+    assert!(matches!(load("sew.pes").unwrap(), View::Embroidery(_)));
+    put(
+        "line.gbr",
+        b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
+    );
+    assert!(matches!(load("line.gbr").unwrap(), View::Eda(..)));
+    put("rack.vcv",br#"{"version":"2.6.0","modules":[{"id":1,"plugin":"Fundamental","model":"VCO","pos":[0,0]}],"cables":[]}"#);
+    assert!(matches!(load("rack.vcv").unwrap(), View::Rack(_)));
+}

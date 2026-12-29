@@ -458,6 +458,7 @@ pub(in crate::file_manager) struct Viewer {
     fitted_once: bool,
     panel_textures: HashMap<(String, String), TextureHandle>,
     has_local_rack: bool,
+    panel_actions: bool,
     panel_job: Option<PanelJob>,
     panel_status: Option<String>,
 }
@@ -489,9 +490,15 @@ impl Viewer {
             fitted_once: false,
             panel_textures: HashMap::new(),
             has_local_rack: local_rack_available(),
+            panel_actions: true,
             panel_job: None,
             panel_status: None,
         })
+    }
+
+    pub fn without_panel_actions(mut self) -> Self {
+        self.panel_actions = false;
+        self
     }
 
     pub fn panel_job_pending(&self) -> bool {
@@ -717,7 +724,9 @@ impl Viewer {
             {
                 self.fitted_once = false;
             }
-            self.panel_controls(ui, palette);
+            if self.panel_actions {
+                self.panel_controls(ui, palette);
+            }
         });
         self.show_rack(ui, palette);
     }

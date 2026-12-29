@@ -163,7 +163,10 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
-        let snapshot = Snapshot::load(path, token, scope)?;
+        Self::from_snapshot(Snapshot::load(path, token, scope)?)
+    }
+
+    pub fn from_snapshot(snapshot: Snapshot) -> Result<Self, String> {
         let source = InlineTextPreview::new(
             TextPreviewData::from_source(Arc::new(snapshot.source.clone()), Some("yaml")),
             egui::vec2(800., 500.),
