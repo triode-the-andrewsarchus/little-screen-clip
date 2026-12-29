@@ -15,7 +15,11 @@ struct Package {
 }
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
-    let script = format!("{LIBARCHIVE_READER}\n{}", include_str!("software.py"));
+    let script = format!(
+        "{LIBARCHIVE_READER}\n{}\n{}",
+        include_str!("applications.py"),
+        include_str!("software.py")
+    );
     let out = sandbox::run(file, &script, &[ext.to_owned()], false, cancel)?;
     let split = out
         .iter()
@@ -29,10 +33,14 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
 }
 
 fn icon(data: &[u8]) -> Option<ImageThumbnail> {
-    if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.len() > 2 << 20 {
+    if data.len() > 2 << 20 {
         return None;
     }
-    let mut reader = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Png);
+    let format = image::guess_format(data).ok()?;
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::WebP) {
+        return None;
+    }
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(1024);
     limits.max_image_height = Some(1024);
@@ -45,6 +53,14 @@ fn icon(data: &[u8]) -> Option<ImageThumbnail> {
 impl Package {
     fn report(self, packed: u64, ext: &str) -> Result<Report, String> {
         let mut report = Report::new(match ext {
+            "apk" => "Android application",
+            "xpi" => "Firefox extension",
+            "crx" => "Chrome extension",
+            "jar" => "Java archive",
+            "war" => "Java web archive",
+            "ear" => "Java enterprise archive",
+            "iso" => "ISO 9660",
+            "squashfs" | "sqfs" => "SquashFS",
             "deb" => "Debian package",
             "rpm" => "RPM package",
             "appimage" => "AppImage",
@@ -68,6 +84,22 @@ impl Package {
                 break;
             }
         }
+        let mut groups = std::collections::BTreeMap::<String, u64>::new();
+        for (path, kind, size) in &self.files {
+            if kind != "Directory" {
+                let group = path.split_once('/').map_or("(root)", |(dir, _)| dir);
+                *groups.entry(group.to_owned()).or_default() += size;
+            }
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+        for (dir, size) in groups.into_iter().take(8) {
+            report.row(
+                "Storage",
+                format!("{} · {dir}", format_size(size)),
+                format!("{size} bytes · listed file sizes before compression"),
+            );
+        }
         let mut count = 0;
         let mut total = 0_u64;
         let first = report.rows.len();
@@ -86,7 +118,7 @@ impl Package {
             }
         }
         report.summary = format!(
-            "{} package · {count} files · {} listed",
+            "{} on disk · {count} files · {} listed",
             format_size(packed),
             format_size(total)
         );

@@ -1,0 +1,426 @@
+versioninfo
+{
+ "editorversion" "400"
+ "editorbuild" "1234"
+ "mapversion" "3"
+}
+visgroups
+{
+ visgroup
+ {
+  "name" "Courtyard"
+  "visgroupid" "42"
+ }
+}
+world
+{
+ "id" "1"
+ "classname" "worldspawn"
+ "message" "Courtyard"
+ solid
+ {
+  "id" "2"
+  side
+  {
+   "id" "100"
+   "plane" "(0 0 -8) (0 288 -8) (0 0 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "101"
+   "plane" "(480 0 -8) (480 0 0) (480 288 -8)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "102"
+   "plane" "(0 0 -8) (0 0 0) (480 0 -8)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "103"
+   "plane" "(0 288 -8) (480 288 -8) (0 288 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "104"
+   "plane" "(0 0 -8) (480 0 -8) (0 288 -8)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "105"
+   "plane" "(0 0 0) (0 288 0) (480 0 0)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "3"
+  side
+  {
+   "id" "106"
+   "plane" "(0 0 0) (0 8 0) (0 0 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "107"
+   "plane" "(480 0 0) (480 0 160) (480 8 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "108"
+   "plane" "(0 0 0) (0 0 160) (480 0 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "109"
+   "plane" "(0 8 0) (480 8 0) (0 8 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "110"
+   "plane" "(0 0 0) (480 0 0) (0 8 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "111"
+   "plane" "(0 0 160) (0 8 160) (480 0 160)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "4"
+  side
+  {
+   "id" "112"
+   "plane" "(0 280 0) (0 288 0) (0 280 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "113"
+   "plane" "(480 280 0) (480 280 160) (480 288 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "114"
+   "plane" "(0 280 0) (0 280 160) (480 280 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "115"
+   "plane" "(0 288 0) (480 288 0) (0 288 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "116"
+   "plane" "(0 280 0) (480 280 0) (0 288 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "117"
+   "plane" "(0 280 160) (0 288 160) (480 280 160)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "5"
+  side
+  {
+   "id" "118"
+   "plane" "(0 8 0) (0 280 0) (0 8 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "119"
+   "plane" "(8 8 0) (8 8 160) (8 280 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "120"
+   "plane" "(0 8 0) (0 8 160) (8 8 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "121"
+   "plane" "(0 280 0) (8 280 0) (0 280 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "122"
+   "plane" "(0 8 0) (8 8 0) (0 280 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "123"
+   "plane" "(0 8 160) (0 280 160) (8 8 160)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "6"
+  side
+  {
+   "id" "124"
+   "plane" "(472 8 0) (472 280 0) (472 8 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "125"
+   "plane" "(480 8 0) (480 8 160) (480 280 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "126"
+   "plane" "(472 8 0) (472 8 160) (480 8 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "127"
+   "plane" "(472 280 0) (480 280 0) (472 280 160)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "128"
+   "plane" "(472 8 0) (480 8 0) (472 280 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "129"
+   "plane" "(472 8 160) (472 280 160) (480 8 160)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "7"
+  side
+  {
+   "id" "130"
+   "plane" "(145 76 0) (145 211 0) (145 76 12)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "131"
+   "plane" "(338 76 0) (338 76 12) (338 211 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "132"
+   "plane" "(145 76 0) (145 76 12) (338 76 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "133"
+   "plane" "(145 211 0) (338 211 0) (145 211 12)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "134"
+   "plane" "(145 76 0) (338 76 0) (145 211 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "135"
+   "plane" "(145 76 12) (145 211 12) (338 76 12)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "8"
+  side
+  {
+   "id" "136"
+   "plane" "(41 46 0) (41 68 0) (41 46 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "137"
+   "plane" "(64 46 0) (64 46 120) (64 68 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "138"
+   "plane" "(41 46 0) (41 46 120) (64 46 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "139"
+   "plane" "(41 68 0) (64 68 0) (41 68 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "140"
+   "plane" "(41 46 0) (64 46 0) (41 68 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "141"
+   "plane" "(41 46 120) (41 68 120) (64 46 120)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "9"
+  side
+  {
+   "id" "142"
+   "plane" "(416 46 0) (416 68 0) (416 46 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "143"
+   "plane" "(439 46 0) (439 46 120) (439 68 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "144"
+   "plane" "(416 46 0) (416 46 120) (439 46 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "145"
+   "plane" "(416 68 0) (439 68 0) (416 68 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "146"
+   "plane" "(416 46 0) (439 46 0) (416 68 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "147"
+   "plane" "(416 46 120) (416 68 120) (439 46 120)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "10"
+  side
+  {
+   "id" "148"
+   "plane" "(41 220 0) (41 242 0) (41 220 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "149"
+   "plane" "(64 220 0) (64 220 120) (64 242 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "150"
+   "plane" "(41 220 0) (41 220 120) (64 220 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "151"
+   "plane" "(41 242 0) (64 242 0) (41 242 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "152"
+   "plane" "(41 220 0) (64 220 0) (41 242 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "153"
+   "plane" "(41 220 120) (41 242 120) (64 220 120)"
+   "material" "courtyard/stone"
+  }
+ }
+ solid
+ {
+  "id" "11"
+  side
+  {
+   "id" "154"
+   "plane" "(416 220 0) (416 242 0) (416 220 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "155"
+   "plane" "(439 220 0) (439 220 120) (439 242 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "156"
+   "plane" "(416 220 0) (416 220 120) (439 220 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "157"
+   "plane" "(416 242 0) (439 242 0) (416 242 120)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "158"
+   "plane" "(416 220 0) (439 220 0) (416 242 0)"
+   "material" "courtyard/stone"
+  }
+  side
+  {
+   "id" "159"
+   "plane" "(416 220 120) (416 242 120) (439 220 120)"
+   "material" "courtyard/stone"
+  }
+ }
+}
+entity
+{
+ "id" "999"
+ "classname" "light"
+ "origin" "240 144 244"
+}

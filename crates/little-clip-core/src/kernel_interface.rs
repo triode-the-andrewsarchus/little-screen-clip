@@ -432,6 +432,11 @@ fn require_regular_content(file: &File) -> io::Result<()> {
 /// Ordinary document directory retained for resolution of relative resource names.
 pub struct DocumentResources(PinnedContentDir);
 
+impl From<PinnedContentDir> for DocumentResources {
+    fn from(dir: PinnedContentDir) -> Self {
+        Self(dir)
+    }
+}
 impl DocumentResources {
     pub(crate) fn new(source: &Path) -> io::Result<Self> {
         let parent = source

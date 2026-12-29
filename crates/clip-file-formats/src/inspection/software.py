@@ -319,15 +319,54 @@ def appimage(inv, f):
     arch = int.from_bytes(header[18:20], "little" if header[5] == 1 else "big")
     names = {3: "x86", 62: "x86-64", 40: "ARM", 183: "AArch64", 243: "RISC-V"}
     inv.field("Architecture", names.get(arch, str(arch)))
-    cmd = [SEVEN, "l", "-tSquashFS", "-slt", "-ba", "/input"]
+    filesystem(inv,"SquashFS")
+
+
+def iso(inv, f):
+    f.seek(16 * 2048)
+    for _ in range(64):
+        b = f.read(2048)
+        if len(b) != 2048 or b[1:6] != b"CD001" or b[0] == 255:
+            break
+        if b[0] == 1:
+            for key, start, end in (("Name",40,72),("System",8,40),("Publisher",318,446),
+                                    ("Preparer",446,574),("Application",574,702),("Created",813,829),
+                                    ("Modified",830,846)):
+                value = b[start:end].decode("ascii", errors="replace").strip(" \0")
+                inv.field(key, value)
+            inv.field("Logical blocks", str(int.from_bytes(b[80:84],"little")))
+            inv.field("Block bytes", str(int.from_bytes(b[128:130],"little")))
+            filesystem(inv, "Iso")
+            return
+    raise ValueError("No ISO 9660 primary volume")
+
+
+def squash(inv,f):
+    magic, inodes, timestamp, block, fragments, codec, _, _, _, major, minor, _, size = struct.unpack("<4s4I6HQQ", f.read(48))
+    if magic != b"hsqs" or major != 4 or size > os.fstat(f.fileno()).st_size:
+        raise ValueError("Invalid SquashFS 4 superblock")
+    compressors = {1:"gzip",2:"lzma",3:"lzo",4:"xz",5:"lz4",6:"zstd"}
+    for key, value in (("Version",f"{major}.{minor}"), ("Compression",compressors.get(codec,codec)),
+                       ("Block bytes",block),("Inodes",inodes),("Fragments",fragments),
+                       ("Filesystem bytes",size),("Created (Unix)",timestamp)):
+        inv.field(key,str(value))
+    filesystem(inv, "SquashFS")
+
+
+def list_filesystem(inv,fmt):
+    cmd = [SEVEN, "l", "-t"+fmt, "-slt", "-ba", "/input"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         listing = proc.stdout.read((8 << 20) + 1)
         if len(listing) > 8 << 20:
             proc.kill()
             inv.limited = True
         elif proc.wait() != 0:
-            raise ValueError("Could not list AppImage filesystem")
-    for entry in listing.decode(errors="replace").split("\n\n"):
+            raise ValueError("Could not list filesystem")
+    return listing.decode(errors="replace").split("\n\n")
+
+
+def filesystem(inv,fmt):
+    for entry in list_filesystem(inv,fmt):
         fields = dict(s.split(" = ", 1) for s in entry.splitlines() if " = " in s)
         name = fields.get("Path", "")
         if not name or name.startswith(("-", "@", "/")):
@@ -335,13 +374,25 @@ def appimage(inv, f):
         mode = {"-": "File", "d": "Directory", "l": "Symbolic link"}.get(
             fields.get("Mode", "")[:1], "Special"
         )
-        inv.inspect(name, mode, int(fields.get("Size") or 0), lambda: app_member(name))
+        size = int(fields.get("Size") or 0)
+        if inv.ext == "appimage":
+            inv.inspect(name, mode, size, lambda: app_member(name))
+        else:
+            if fmt == "Iso":
+                mode = "Directory" if fields.get("Folder") == "+" else "File"
+            inv.add(name, mode, size)
 
 
 def main(ext):
     inv = Inventory(ext)
     with open("/input", "rb", buffering=0) as f:
-        if ext == "deb":
+        if ext in ("jar", "war", "ear", "crx", "xpi", "apk"):
+            application(inv, f)
+        elif ext in ("squashfs","sqfs"):
+            squash(inv, f)
+        elif ext == "iso":
+            iso(inv, f)
+        elif ext == "deb":
             debian(inv, f)
         elif ext == "rpm":
             rpm(inv, f)
@@ -356,5 +407,5 @@ def main(ext):
 
 try:
     main(sys.argv[1])
-except (ValueError, struct.error, OSError) as exc:
+except (ValueError, IndexError, struct.error, zipfile.BadZipFile, OSError, ET.ParseError) as exc:
     sys.exit(str(exc))

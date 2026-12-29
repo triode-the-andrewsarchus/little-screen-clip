@@ -86,6 +86,9 @@ pub enum Format {
 /// weights and packages that should not be copied to a Canvas workspace.
 pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
     if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+        if matches!(name, "zarr.json" | ".zarray" | ".zgroup") {
+            return Some(Cow::Borrowed("zarr-directory"));
+        }
         for ext in ["pkg.tar.zst", "pkg.tar.xz", "psf.gz", "psfu.gz", "pcf.gz"] {
             if name
                 .get(name.len().saturating_sub(ext.len() + 1)..)
@@ -160,6 +163,45 @@ fn is_inspection(ext: &str) -> bool {
             | "parquet"
             | "duckdb"
             | "ddb"
+            | "apk"
+            | "jar"
+            | "war"
+            | "ear"
+            | "crx"
+            | "xpi"
+            | "iso"
+            | "squashfs"
+            | "sqfs"
+            | "clip"
+            | "sketch"
+            | "idml"
+            | "vmf"
+            | "vpk"
+            | "vmt"
+            | "bsp"
+            | "maxpat"
+            | "sb3"
+            | "blocks"
+            | "hdf"
+            | "h4"
+            | "hdf4"
+            | "h5"
+            | "hdf5"
+            | "nc4"
+            | "zarr"
+            | "grib"
+            | "grib2"
+            | "grb"
+            | "grb2"
+            | "nbt"
+            | "mcr"
+            | "schematic"
+            | "schem"
+            | "litematic"
+            | "mcworld"
+            | "mctemplate"
+            | "mcpack"
+            | "mcaddon"
     )
 }
 
@@ -231,7 +273,7 @@ impl Format {
     }
 }
 
-fn lowercase_extension(path: &Path) -> Option<Cow<'_, str>> {
+pub fn lowercase_extension(path: &Path) -> Option<Cow<'_, str>> {
     let extension = path.extension()?.to_str()?;
     Some(if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
         Cow::Owned(extension.to_ascii_lowercase())
@@ -527,6 +569,13 @@ mod tests {
             ("Space.GBC", Format::Cartridge),
             ("Adventure.z64", Format::Cartridge),
             ("a.DB3", Format::Database),
+            ("disk.ISO", Format::Reference),
+            ("map.bsp", Format::Reference),
+            ("art.clip", Format::Reference),
+            ("archive.JAR", Format::Reference),
+            ("store.zarr", Format::Reference),
+            ("zarr.json", Format::Reference),
+            ("shader.vmt", Format::Reference),
             ("a.GPX", Format::Geography),
             ("a.GEOJSON", Format::Geography),
             ("a.KML", Format::Geography),
@@ -583,7 +632,9 @@ mod tests {
             "ordinary.exs",
             "ordinary.xpm",
             "ordinary.preset",
-            "ordinary.iso",
+            "ordinary.json",
+            "ordinary.nc",
+            "ordinary.mat",
         ] {
             assert_eq!(Format::for_path(Path::new(path)), None);
         }

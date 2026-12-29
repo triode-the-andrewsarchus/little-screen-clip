@@ -6,6 +6,9 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+hound = "3.5.1"
+glam = "0.33"
+cesu8 = "1.1"
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 rustix.workspace = true

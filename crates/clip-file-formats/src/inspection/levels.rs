@@ -5,7 +5,10 @@ mod package;
 #[cfg(test)]
 mod tests;
 mod texture;
+mod valve;
+mod vpk;
 mod wad;
+pub(super) use vpk::{material, read_vpk};
 
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Ordering, Report, Visual};
 use std::sync::atomic::AtomicU64;
@@ -150,24 +153,26 @@ pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Ins
         textures: 0,
         map_files: 0,
     };
-    if ext == "wad" {
-        wad::read(file, &mut c)?;
-    } else {
-        package::read(file, &mut c)?;
+    match ext {
+        "wad" => wad::read(file, &mut c)?,
+        "bsp" | "vmf" => valve::read(file, ext, &mut c)?,
+        _ => package::read(file, &mut c)?,
     }
     if c.report.rows.is_empty() {
         return Err("Empty level package".into());
     }
-    c.report.summary = format!(
-        "Resources {} · Maps {} · Plans {} · Models {} · Sounds {} · Textures {} ({} shown)",
-        c.report.rows.len(),
-        c.map_files,
-        c.view.maps.len(),
-        c.models,
-        c.sounds,
-        c.textures,
-        c.view.textures.len()
-    );
+    if c.report.summary.is_empty() {
+        c.report.summary = format!(
+            "Resources {} · Maps {} · Plans {} · Models {} · Sounds {} · Textures {} ({} shown)",
+            c.report.rows.len(),
+            c.map_files,
+            c.view.maps.len(),
+            c.models,
+            c.sounds,
+            c.textures,
+            c.view.textures.len()
+        );
+    }
     c.report.visual = Visual::Levels(Box::new(c.view));
     Ok(Inspection {
         report: c.report,

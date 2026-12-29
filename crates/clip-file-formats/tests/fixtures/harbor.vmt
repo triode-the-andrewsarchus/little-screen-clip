@@ -1,0 +1,6 @@
+"LightmappedGeneric"
+{
+ "$basetexture" "harbor"
+ "$surfaceprop" "wood"
+ "$bumpmap" "harbor_normal"
+}

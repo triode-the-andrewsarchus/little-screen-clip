@@ -1,9 +1,15 @@
 //! Bounded, passive inspection from a single retained ordinary file. Rows carry
 //! their visual data so a selection in a strip and a reader uses the same source.
+pub mod arrays;
+pub mod artwork;
 mod bibliography;
+pub mod blocks;
+#[cfg(test)]
+mod collections_tests;
 pub mod levels;
 mod software;
 pub mod visual;
+pub mod voxel;
 pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
@@ -44,6 +50,10 @@ pub struct Report {
 pub enum Visual {
     #[default]
     List,
+    Artwork(Box<artwork::Artwork>),
+    Arrays(Box<arrays::Arrays>),
+    Voxel(Box<voxel::Voxel>),
+    Blocks(Box<blocks::Blocks>),
     Levels(Box<levels::Levels>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
@@ -177,6 +187,10 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::Artwork(v) => v.heap_bytes(),
+            Visual::Arrays(v) => v.heap_bytes(),
+            Visual::Voxel(v) => v.heap_bytes(),
+            Visual::Blocks(v) => v.heap_bytes(),
             Visual::Levels(v) => v.heap_bytes(),
             Visual::Graph(g) => g.heap_bytes(),
             Visual::Frames(f) => f.pixels.capacity(),
@@ -249,12 +263,25 @@ fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
 }
 
 pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    read_with_resources(file, ext, cancel, None)
+}
+
+pub fn read_with_resources(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    root: Option<&little_clip_core::kernel_interface::DocumentResources>,
+) -> Result<Inspection, String> {
     let source = FileSource::capture_file(file)?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
     file.rewind().map_err(|e| e.to_string())?;
-    let result = decode(file, ext, cancel)?;
+    let result = match (ext, root) {
+        ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
+        ("vmt", dir) => levels::material(file, dir, cancel)?,
+        _ => decode(file, ext, cancel)?,
+    };
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
@@ -264,9 +291,16 @@ pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspectio
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
-        "deb" | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => {
-            software::read(file, ext, cancel)
-        }
+        "clip" | "sketch" | "idml" => artwork::read(file, ext, cancel),
+        "vpk" => levels::read_vpk(file, cancel),
+        "vmf" | "bsp" => levels::read(file, ext, cancel),
+        "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
+        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb"
+        | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),
+        "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"
+        | "mcpack" | "mcaddon" => voxel::read(file, ext, cancel),
+        "apk" | "jar" | "war" | "ear" | "crx" | "xpi" | "iso" | "squashfs" | "sqfs" | "deb"
+        | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => software::read(file, ext, cancel),
         "wad" | "pk3" | "pk4" => levels::read(file, ext, cancel),
         "ktx" | "ktx2" | "vtf" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
         | "pcf.gz" | "bdf" | "pcf" | "sysx" | "wt" | "vstpreset" | "vcvs" | "vcvm" => {

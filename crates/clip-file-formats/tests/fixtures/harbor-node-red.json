@@ -1,0 +1,66 @@
+[
+  {
+    "id": "harbor",
+    "type": "tab",
+    "label": "Harbor"
+  },
+  {
+    "id": "a",
+    "type": "inject",
+    "name": "Read depth",
+    "z": "harbor",
+    "x": 100,
+    "y": 110,
+    "wires": [
+      [
+        "b"
+      ]
+    ]
+  },
+  {
+    "id": "b",
+    "type": "switch",
+    "name": "Depth > 5",
+    "z": "harbor",
+    "x": 285,
+    "y": 110,
+    "wires": [
+      [
+        "c"
+      ],
+      [
+        "d"
+      ]
+    ],
+    "property": "payload",
+    "rules": [
+      {
+        "t": "gt",
+        "v": "5",
+        "vt": "num"
+      },
+      {
+        "t": "else"
+      }
+    ],
+    "outputs": 2
+  },
+  {
+    "id": "c",
+    "type": "debug",
+    "name": "Deep water",
+    "z": "harbor",
+    "x": 470,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "d",
+    "type": "debug",
+    "name": "Shallows",
+    "z": "harbor",
+    "x": 470,
+    "y": 160,
+    "wires": []
+  }
+]

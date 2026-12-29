@@ -44,13 +44,7 @@ impl Patch {
             let (Some(&a), Some(&b)) = (self.nodes.get(from), self.nodes.get(to)) else {
                 return Err("Invalid patch cable".into());
             };
-            d.edge(a, b)?;
-            let detail = &mut d.report.rows[a].detail;
-            if detail.len() < 4096 {
-                let link = format!("\nOutlet {out} → #{} inlet {input}", b + 1);
-                d.report.text_bytes += link.len();
-                detail.push_str(&link);
-            }
+            d.cable(a, out, b, input)?;
         }
         Ok(())
     }

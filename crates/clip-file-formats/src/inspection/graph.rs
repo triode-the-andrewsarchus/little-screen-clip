@@ -1,17 +1,27 @@
 //! Passive graph readers. Coordinates come from saved patches or an outline layout.
+mod flows;
 mod godot;
+mod max;
 mod mind;
 mod patch;
 use super::*;
+pub(super) use flows::{detect, workflow};
+pub(super) use max::patcher;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct Graph {
+    /// The number of metadata rows preceding a searchable file inventory.
+    pub inventory_start: Option<usize>,
     pub nodes: Vec<Node>,
     pub edges: Vec<(usize, usize)>,
+    /// Outlet and inlet numbers for wired diagrams, in edge order.
+    pub jacks: Vec<[u16; 2]>,
     pub sheets: Vec<String>,
 }
 pub struct Node {
+    pub ports: [u16; 2],
+    pub size: Option<[f32; 2]>,
     pub scene: Option<[f32; 2]>,
     pub target: Option<usize>,
     pub sheet: usize,
@@ -22,6 +32,7 @@ impl Graph {
     pub(super) fn heap_bytes(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>()
             + self.edges.capacity() * size_of::<(usize, usize)>()
+            + self.jacks.capacity() * size_of::<[u16; 2]>()
             + self.sheets.iter().map(String::capacity).sum::<usize>()
     }
 }
@@ -67,6 +78,8 @@ impl Diagram {
             return Err("Invalid diagram coordinate".into());
         }
         self.graph.nodes.push(Node {
+            ports: [0, 0],
+            size: None,
             scene: None,
             target: None,
             sheet: self.sheet,
@@ -83,6 +96,30 @@ impl Diagram {
             return Err("Too many connections".into());
         }
         self.graph.edges.push((a, b));
+        Ok(())
+    }
+    fn cable(&mut self, a: usize, out: usize, b: usize, input: usize) -> Result<(), String> {
+        if out >= 4096 || input >= 4096 {
+            return Err("Port number exceeds diagram limit".into());
+        }
+        self.edge(a, b)?;
+        self.graph.jacks.push([out as u16, input as u16]);
+        let source = &mut self.graph.nodes[a].ports[1];
+        *source = (*source).max(out as u16 + 1);
+        let destination = &mut self.graph.nodes[b].ports[0];
+        *destination = (*destination).max(input as u16 + 1);
+        for (node, link) in [
+            (a, format!("\nOutlet {out} → #{} inlet {input}", b + 1)),
+            (b, format!("\nInlet {input} ← #{} outlet {out}", a + 1)),
+        ] {
+            let detail = &mut self.report.rows[node].detail;
+            if detail.len() < 4096 && self.report.text_bytes + link.len() <= MAX_TEXT {
+                self.report.text_bytes += link.len();
+                detail.push_str(&link);
+            } else {
+                self.report.limited = true;
+            }
+        }
         Ok(())
     }
     fn finish(mut self) -> Result<Report, String> {
@@ -115,6 +152,7 @@ pub(super) fn read(file: &mut File, ext: &str) -> Result<Report, String> {
 
 pub(super) fn file_tree(report: &mut Report, first: usize) {
     let mut graph = Graph {
+        inventory_start: Some(first),
         sheets: vec!["Contents".into()],
         ..Default::default()
     };
@@ -136,6 +174,8 @@ pub(super) fn file_tree(report: &mut Report, first: usize) {
             path.matches('/').count()
         };
         graph.nodes.push(Node {
+            ports: [0, 0],
+            size: None,
             scene: None,
             target: None,
             sheet: 0,
