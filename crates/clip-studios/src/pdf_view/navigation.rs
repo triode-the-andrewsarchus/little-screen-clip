@@ -1,7 +1,9 @@
 use super::*;
 use crate::ui_tabs::{Tab, TabBar};
 use clip_ui::buttons::ButtonRole;
-use little_clip_core::pdf::{PdfOutlineEntry, extract_pdf_page_text, read_pdf_outline};
+use little_clip_core::pdf::{
+    PdfNavigationIndex, PdfOutlineEntry, extract_pdf_page_text, read_pdf_navigation,
+};
 use std::sync::mpsc::channel;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -17,7 +19,7 @@ pub(super) enum RightTab {
 }
 
 enum IndexMessage {
-    Outline(Result<Vec<PdfOutlineEntry>, String>),
+    Outline(Result<PdfNavigationIndex, String>),
     Page(usize, String),
 }
 type IndexWorker = (JobTicket, Receiver<Result<Result<(), String>, JobError>>);
@@ -34,6 +36,8 @@ pub(super) struct PdfNavigation {
     find_cursor: usize,
     contents_cursor: usize,
     outline: Vec<PdfOutlineEntry>,
+    models: Vec<PdfOutlineEntry>,
+    models_limited: bool,
     text: Vec<String>,
     attempted: bool,
     error: Option<String>,
@@ -76,9 +80,9 @@ impl PdfNavigation {
         let repaint = ctx.clone();
         self.worker = Some(BackgroundJobs::global().submit(Duration::MAX, move || {
             let result = (|| {
-                let _ = tx.send(IndexMessage::Outline(
-                    check.read(&worker_cancel, || read_pdf_outline(&path)),
-                ));
+                let _ = tx.send(IndexMessage::Outline(check.read(&worker_cancel, || {
+                    read_pdf_navigation(&path, &worker_cancel)
+                })));
                 for page in 1..=count {
                     if worker_cancel.load(Ordering::SeqCst) {
                         break;
@@ -101,7 +105,14 @@ impl PdfNavigation {
         if let Some(rx) = &self.messages {
             while let Ok(message) = rx.try_recv() {
                 match message {
-                    IndexMessage::Outline(Ok(outline)) => self.outline = outline,
+                    IndexMessage::Outline(Ok(index)) => {
+                        self.models = index.models;
+                        self.models_limited = index.models_limited;
+                        match index.bookmarks {
+                            Ok(outline) => self.outline = outline,
+                            Err(error) => self.error = Some(format!("Contents: {error}")),
+                        }
+                    }
                     IndexMessage::Outline(Err(error)) => {
                         self.error = Some(format!("Contents: {error}"))
                     }
@@ -140,7 +151,15 @@ impl PdfNavigation {
     ) {
         let tabs = [
             Tab::new(LeftTab::Pages, "Pages").icon(Icon::Pdf),
-            Tab::new(LeftTab::Contents, "ToC").icon(Icon::Book),
+            Tab::new(
+                LeftTab::Contents,
+                if self.models.is_empty() {
+                    "ToC"
+                } else {
+                    "ToC + 3D"
+                },
+            )
+            .icon(Icon::Book),
         ];
         if let Some(tab) = TabBar::new("pdf-left-tabs", self.left, &tabs, palette)
             .equal_widths()
@@ -154,8 +173,9 @@ impl PdfNavigation {
 
     fn contents(&self) -> Vec<(usize, String)> {
         let mut entries = self
-            .outline
+            .models
             .iter()
+            .chain(&self.outline)
             .filter_map(|entry| {
                 fuzzy_score(&entry.title, &self.contents_query).map(|score| (score, entry))
             })
@@ -180,6 +200,13 @@ impl PdfNavigation {
     }
 
     pub fn render_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<usize> {
+        if !self.models.is_empty() {
+            ui.label(format!("Embedded 3D models · {}", self.models.len()));
+            ui.small("Select a model to view its page. Models and scripts stay inactive.");
+        }
+        if self.models_limited {
+            ui.small("Model search reached the inspection limit.");
+        }
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.contents_query)
                 .hint_text("Fuzzy search ToC…")
@@ -202,7 +229,7 @@ impl PdfNavigation {
         if reading {
             ui.label("Reading contents…");
         } else if results.is_empty() && self.worker.is_none() {
-            ui.label("No matching bookmarks");
+            ui.label("No matching bookmarks or models");
         }
         render_result_list(
             ui,
@@ -349,6 +376,8 @@ impl PdfEditorState {
         self.navigation.cancel();
         self.navigation.text.clear();
         self.navigation.outline.clear();
+        self.navigation.models.clear();
+        self.navigation.models_limited = false;
         self.navigation.error = None;
         self.navigation.attempted = false;
         self.navigation.result_cache = None;
@@ -588,6 +617,20 @@ mod tests {
         assert!(fuzzy_score("Chapter Two: Rendering", "chtr rnd").is_some());
         assert!(fuzzy_score("École", "écl").is_some());
         assert!(fuzzy_score("Chapter", "xyz").is_none());
+    }
+    #[test]
+    fn model_search_returns_one_based_page_links() {
+        let mut navigation = PdfNavigation::default();
+        navigation.models.push(PdfOutlineEntry {
+            title: "3D · PRC · Housing".into(),
+            page: 5,
+            depth: 0,
+        });
+        navigation.contents_query = "prc hous".into();
+        assert_eq!(
+            navigation.contents(),
+            [(5, "3D · PRC · Housing · 5".into())]
+        );
     }
     #[test]
     fn search_keeps_page_boundaries_and_case_insensitive_matches() {
