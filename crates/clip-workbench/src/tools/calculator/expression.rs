@@ -499,6 +499,34 @@ impl Scope {
         };
         let input =
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
+        if unit_target.is_none()
+            && let Some(dsolve_args_raw) = split_dsolve_call(&input)
+        {
+            if dsolve_args_raw.trim().is_empty() {
+                return PlainInterpretation {
+                    expanded: Some("dsolve(…)".into()),
+                    incomplete: true,
+                    ..Default::default()
+                };
+            }
+            return match self.compile_dsolve(dsolve_args_raw) {
+                Ok(compiled) => PlainInterpretation {
+                    expanded: Some(compiled.lowered),
+                    notes: vec!["ODE solve".into()],
+                    approx: None,
+                    error: None,
+                    incomplete: false,
+                },
+                Err(e) => PlainInterpretation {
+                    expanded: Some(format!("dsolve({dsolve_args_raw})")),
+                    notes: vec!["ODE solve".into()],
+                    approx: None,
+                    incomplete: is_incomplete_syntax_error(&e)
+                        || has_unbalanced_delimiters(&normalized),
+                    error: Some(e),
+                },
+            };
+        }
 
         if unit_target.is_none()
             && let Some((name, params, rhs)) = self.split_function_definition(&input)
@@ -776,6 +804,11 @@ impl Scope {
         let input =
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
         if unit_target.is_none()
+            && let Some(dsolve_args_raw) = split_dsolve_call(&input)
+        {
+            return self.compile_dsolve(dsolve_args_raw);
+        }
+        if unit_target.is_none()
             && let Some((name, params, rhs)) = self.split_function_definition(&input)
         {
             let lowered_rhs = lower_primes(rhs, self)?;
@@ -931,6 +964,33 @@ impl Scope {
         parse(body)
     }
 
+    fn compile_dsolve(&self, raw_args: &str) -> Result<Input> {
+        let parts = split_top_level_args(raw_args)?;
+        if parts.is_empty() {
+            return Err("dsolve expects an ODE, e.g. dsolve(y'' - 4y' - 12y = 3*exp(5t)).".into());
+        }
+        let mut parsed_args = Vec::with_capacity(parts.len());
+        for part in parts {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                return Err("Empty argument in dsolve(...).".into());
+            }
+            let lowered = lower_primes(trimmed, self)?;
+            let normalized_eq = normalize_single_eq(&lowered);
+            parsed_args.push(parse(&normalized_eq)?);
+        }
+        let expr = build_dsolve_expr(parsed_args)?;
+        let lowered = expr.source();
+        Ok(Input {
+            target: PlotTarget::New,
+            expr,
+            binding: None,
+            func_binding: None,
+            unit_output: None,
+            lowered,
+        })
+    }
+
     fn split_function_definition<'a>(
         &self,
         input: &'a str,
@@ -950,6 +1010,8 @@ impl Scope {
             "simplify ",
             "taylor ",
             "det ",
+            "dsolve ",
+            "dsolve(",
         ] {
             if lower.starts_with(cmd) {
                 return None;
@@ -1578,6 +1640,12 @@ impl Expr {
             .join(",")
     }
     pub fn variable(&self) -> &str {
+        if self.0 == "dsolve"
+            && let Some(ivar) = self.1.get(2)
+            && ivar.1.is_empty()
+        {
+            return &ivar.0;
+        }
         if self.0 == "limit"
             && let Some(Self(eq, eq_args)) = self.1.get(1)
             && eq == "=="
@@ -1739,6 +1807,311 @@ fn emit_diff_call(inner: &str, var: &str, order: usize) -> String {
     } else {
         format!("diff({inner}, {var}, {order})")
     }
+}
+
+fn split_dsolve_call(input: &str) -> Option<&str> {
+    let trimmed = input.trim();
+    let rest = trimmed
+        .strip_prefix("dsolve")
+        .or_else(|| trimmed.strip_prefix("DSolve"))
+        .or_else(|| trimmed.strip_prefix("desolve"))?;
+    let rest = rest.trim_start();
+    if !rest.starts_with('(') {
+        return None;
+    }
+    let close = find_matching_paren(rest, 0).ok()?;
+    if rest[close + 1..].trim().is_empty() {
+        Some(&rest[1..close])
+    } else {
+        None
+    }
+}
+
+fn split_top_level_args(input: &str) -> Result<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut depth_paren = 0usize;
+    let mut depth_bracket = 0usize;
+    let mut start = 0usize;
+    for (idx, b) in input.bytes().enumerate() {
+        match b {
+            b'(' => depth_paren += 1,
+            b')' => depth_paren = depth_paren.saturating_sub(1),
+            b'[' => depth_bracket += 1,
+            b']' => depth_bracket = depth_bracket.saturating_sub(1),
+            b',' if depth_paren == 0 && depth_bracket == 0 => {
+                parts.push(&input[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth_paren != 0 || depth_bracket != 0 {
+        return Err("Unclosed parenthesis or bracket in argument list.".into());
+    }
+    let tail = &input[start..];
+    if !parts.is_empty() || !tail.trim().is_empty() {
+        parts.push(tail);
+    }
+    Ok(parts)
+}
+
+fn normalize_single_eq(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len() + 2);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'=' {
+            let prev = i.checked_sub(1).map(|p| bytes[p]);
+            let next = bytes.get(i + 1).copied();
+            if !matches!(prev, Some(b'<' | b'>' | b'!' | b'=')) && next != Some(b'=') {
+                out.push_str("==");
+                i += 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn find_ode_func_and_ivar(e: &Expr, funcs: &mut Vec<String>, calls: &mut Vec<(String, String)>) {
+    match (e.0.as_str(), e.1.as_slice()) {
+        ("prime", [target, _]) => {
+            if target.1.is_empty() && is_variable(&target.0) {
+                if !funcs.contains(&target.0) {
+                    funcs.push(target.0.clone());
+                }
+            } else if target.1.len() == 1
+                && is_variable(&target.0)
+                && target.1[0].1.is_empty()
+                && is_variable(&target.1[0].0)
+            {
+                if !funcs.contains(&target.0) {
+                    funcs.push(target.0.clone());
+                }
+                calls.push((target.0.clone(), target.1[0].0.clone()));
+            }
+            return;
+        }
+        ("diff" | "derivative", [target, ivar, ..]) => {
+            if is_variable(&target.0) && ivar.1.is_empty() && is_variable(&ivar.0) {
+                if !funcs.contains(&target.0) {
+                    funcs.push(target.0.clone());
+                }
+                calls.push((target.0.clone(), ivar.0.clone()));
+            }
+            return;
+        }
+        _ => {}
+    }
+    for c in &e.1 {
+        find_ode_func_and_ivar(c, funcs, calls);
+    }
+}
+
+fn normalize_ode_ast(e: Expr, func: &str, ivar: &str) -> Expr {
+    if e.1.is_empty() {
+        return if e.0 == func {
+            Expr(func.to_owned(), vec![Expr(ivar.to_owned(), vec![])])
+        } else {
+            e
+        };
+    }
+    match (e.0.as_str(), e.1.as_slice()) {
+        ("prime", [target, order]) => {
+            let is_target = (target.0 == func && target.1.is_empty())
+                || (target.0 == func
+                    && target.1.len() == 1
+                    && target.1[0].1.is_empty()
+                    && target.1[0].0 == ivar);
+            if is_target {
+                let y_of_t = Expr(func.to_owned(), vec![Expr(ivar.to_owned(), vec![])]);
+                if order.1.is_empty() && order.0 == "1" {
+                    return Expr("diff".into(), vec![y_of_t, Expr(ivar.to_owned(), vec![])]);
+                }
+                return Expr(
+                    "diff".into(),
+                    vec![y_of_t, Expr(ivar.to_owned(), vec![]), order.clone()],
+                );
+            }
+        }
+        ("diff" | "derivative", [target, v]) if target.0 == func && target.1.is_empty() => {
+            let y_of_t = Expr(func.to_owned(), vec![v.clone()]);
+            return Expr("diff".into(), vec![y_of_t, v.clone()]);
+        }
+        ("diff" | "derivative", [target, v, order]) if target.0 == func && target.1.is_empty() => {
+            let y_of_t = Expr(func.to_owned(), vec![v.clone()]);
+            return Expr("diff".into(), vec![y_of_t, v.clone(), order.clone()]);
+        }
+        _ => {}
+    }
+    Expr(
+        e.0,
+        e.1.into_iter()
+            .map(|c| normalize_ode_ast(c, func, ivar))
+            .collect(),
+    )
+}
+
+fn normalize_ic_lhs(lhs: Expr, func: &str) -> Result<Expr> {
+    match lhs {
+        Expr(op, mut args) if op == func && args.len() == 1 => Ok(Expr(op, vec![args.remove(0)])),
+        Expr(op, mut args)
+            if op == "*" && args.len() == 2 && args[0].1.is_empty() && args[0].0 == func =>
+        {
+            Ok(Expr(func.to_owned(), vec![args.remove(1)]))
+        }
+        Expr(op, mut args) if op == "prime" && args.len() == 2 => {
+            let ord = args.remove(1);
+            let inner = normalize_ic_lhs(args.remove(0), func)?;
+            if inner.0 != func || inner.1.len() != 1 {
+                return Err(format!(
+                    "Initial condition derivative must be of the form {func}'(t0) = v."
+                ));
+            }
+            Ok(Expr("prime".into(), vec![inner, ord]))
+        }
+        _ => Err(format!(
+            "Initial condition must be of the form {func}(t0) = v or {func}'(t0) = v."
+        )),
+    }
+}
+
+pub(crate) fn build_dsolve_expr(args: Vec<Expr>) -> Result<Expr> {
+    if args.is_empty() {
+        return Err("dsolve expects an ODE equation.".into());
+    }
+    let mut iter = args.into_iter();
+    let raw_ode = iter.next().unwrap();
+    let rest: Vec<Expr> = iter.collect();
+
+    let ode_eq = if raw_ode.0 == "==" && raw_ode.1.len() == 2 {
+        raw_ode
+    } else {
+        Expr("==".into(), vec![raw_ode, Expr("0".into(), vec![])])
+    };
+
+    let mut explicit_func: Option<String> = None;
+    let mut explicit_ivar: Option<String> = None;
+    let mut raw_ics: Vec<Expr> = Vec::new();
+
+    match rest.as_slice() {
+        [] => {}
+        [single] if single.1.is_empty() && is_variable(&single.0) => {
+            explicit_func = Some(single.0.clone());
+        }
+        [single]
+            if single.1.len() == 1
+                && is_variable(&single.0)
+                && single.1[0].1.is_empty()
+                && is_variable(&single.1[0].0) =>
+        {
+            explicit_func = Some(single.0.clone());
+            explicit_ivar = Some(single.1[0].0.clone());
+        }
+        [f, t] if f.1.is_empty() && is_variable(&f.0) && t.1.is_empty() && is_variable(&t.0) => {
+            explicit_func = Some(f.0.clone());
+            explicit_ivar = Some(t.0.clone());
+        }
+        [f, t, ic_list]
+            if f.1.is_empty()
+                && is_variable(&f.0)
+                && t.1.is_empty()
+                && is_variable(&t.0)
+                && ic_list.0 == "list" =>
+        {
+            explicit_func = Some(f.0.clone());
+            explicit_ivar = Some(t.0.clone());
+            raw_ics.extend(ic_list.1.iter().cloned());
+        }
+        _ if rest.iter().all(|a| a.0 == "==" || a.0 == "list") => {
+            for a in rest {
+                if a.0 == "list" {
+                    raw_ics.extend(a.1);
+                } else {
+                    raw_ics.push(a);
+                }
+            }
+        }
+        _ if rest.len() >= 2
+            && rest[0].1.is_empty()
+            && is_variable(&rest[0].0)
+            && rest[1].1.is_empty()
+            && is_variable(&rest[1].0)
+            && rest[2..].iter().all(|a| a.0 == "==") =>
+        {
+            explicit_func = Some(rest[0].0.clone());
+            explicit_ivar = Some(rest[1].0.clone());
+            raw_ics.extend(rest[2..].iter().cloned());
+        }
+        _ => {
+            return Err(
+                "Use dsolve(ode), dsolve(ode, y(0)=1, y'(0)=0), or dsolve(ode, y, t).".into(),
+            );
+        }
+    }
+
+    let mut found_funcs = Vec::new();
+    let mut found_calls = Vec::new();
+    find_ode_func_and_ivar(&ode_eq, &mut found_funcs, &mut found_calls);
+
+    let func = explicit_func
+        .or_else(|| found_funcs.into_iter().next())
+        .ok_or("Could not infer dependent function in dsolve; specify dsolve(ode, y, t).")?;
+
+    let mut free_vars = Vec::new();
+    collect_distinct_free_variables(&ode_eq, &mut free_vars);
+    free_vars.retain(|v| v != &func);
+
+    let ivar = explicit_ivar
+        .or_else(|| {
+            found_calls
+                .into_iter()
+                .find(|(f, _)| f == &func)
+                .map(|(_, t)| t)
+        })
+        .or_else(|| {
+            if free_vars.iter().any(|v| v == "t") {
+                Some("t".to_owned())
+            } else if free_vars.iter().any(|v| v == "x") {
+                Some("x".to_owned())
+            } else if free_vars.len() == 1 {
+                Some(free_vars.remove(0))
+            } else if free_vars.is_empty() {
+                Some(if func == "t" { "x" } else { "t" }.to_owned())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| {
+            format!(
+                "Multiple possible independent variables ({}); specify dsolve(ode, {func}, var).",
+                free_vars.join(", ")
+            )
+        })?;
+
+    if func == ivar {
+        return Err("ODE dependent function and independent variable must differ.".into());
+    }
+
+    let norm_ode = normalize_ode_ast(ode_eq, &func, &ivar);
+    let mut children = vec![norm_ode, Expr(func.clone(), vec![]), Expr(ivar, vec![])];
+    if !raw_ics.is_empty() {
+        let mut norm_ics = Vec::with_capacity(raw_ics.len());
+        for ic in raw_ics {
+            if ic.0 != "==" || ic.1.len() != 2 {
+                return Err("Initial condition must be an equation like y(0) = 1.".into());
+            }
+            let mut it = ic.1.into_iter();
+            let lhs = normalize_ic_lhs(it.next().unwrap(), &func)?;
+            let rhs = it.next().unwrap();
+            norm_ics.push(Expr("==".into(), vec![lhs, rhs]));
+        }
+        children.push(Expr("list".into(), norm_ics));
+    }
+    Ok(Expr("dsolve".into(), children))
 }
 
 fn lower_prime_expr_target(inner: &str, order: usize, scope: &Scope) -> Result<String> {
@@ -2489,4 +2862,29 @@ fn plain_interpretation_expands_units_flagship_shadowed_vars_and_semantic_errors
     // Incomplete input flags incomplete without claiming valid completion.
     let wip = clean_scope.interpret_plain("10*J/(196*");
     assert!(wip.incomplete, "{wip:?}");
+}
+
+#[test]
+fn dsolve_parses_general_ivp_and_infers_func_and_ivar() {
+    let scope = Scope::default();
+    let general = scope
+        .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t))")
+        .unwrap();
+    assert_eq!(general.expr.0, "dsolve");
+    assert_eq!(general.expr.1.len(), 3);
+    assert_eq!(general.expr.1[1].0, "y");
+    assert_eq!(general.expr.1[2].0, "t");
+
+    let ivp = scope
+        .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0) = 1, y'(0) = 0)")
+        .unwrap();
+    assert_eq!(ivp.expr.0, "dsolve");
+    assert_eq!(ivp.expr.1.len(), 4);
+    assert_eq!(ivp.expr.1[3].0, "list");
+    assert_eq!(ivp.expr.1[3].1.len(), 2);
+
+    let first = scope.compile("dsolve(y' + 2y = 0)").unwrap();
+    assert_eq!(first.expr.0, "dsolve");
+    assert_eq!(first.expr.1[1].0, "y");
+    assert_eq!(first.expr.1[2].0, "t");
 }

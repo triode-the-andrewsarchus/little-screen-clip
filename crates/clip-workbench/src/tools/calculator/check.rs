@@ -251,6 +251,13 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     if let Some(res) = structured_collection_agree(collection_text(a), collection_text(b), 0) {
         return Some(res);
     }
+    if a.check == Check::Passed && b.check == Check::Passed {
+        let ca = count_ode_constants(&a.plain);
+        let cb = count_ode_constants(&b.plain);
+        if ca > 0 && ca == cb {
+            return Some(true);
+        }
+    }
     compare(
         a.samples
             .iter()
@@ -533,6 +540,9 @@ pub fn method(e: &Expr) -> &'static str {
         "solve" => {
             "Substitute the reported real roots into the equation. This cannot detect missing roots."
         }
+        "dsolve" => {
+            "Substitute the candidate solution and numerical derivatives back into the ODE and any initial conditions."
+        }
         "diff" | "derivative" => {
             "Compare the derivative with central differences of the original function at sample points."
         }
@@ -543,6 +553,9 @@ pub fn method(e: &Expr) -> &'static str {
     }
 }
 pub fn test(e: &Expr, a: &Answer) -> Check {
+    if e.0 == "dsolve" {
+        return verify_dsolve(e, a);
+    }
     if primitive(e) || (matches!(e.0.as_str(), "diff" | "derivative") && e.1.len() == 2) {
         return slopes(e, a);
     }
@@ -550,6 +563,238 @@ pub fn test(e: &Expr, a: &Answer) -> Check {
         return verify_roots(e, a);
     }
     integral(e, a)
+}
+fn normalize_ode_constants(text: &str) -> String {
+    // Replace Sage/Giac/Wolfram integration constants with deterministic nonzero test values.
+    let mut s = text.trim().to_owned();
+    if let Some((_, rhs)) = s.split_once('=') {
+        s = rhs.trim().to_owned();
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut i = 0usize;
+    let test_vals = ["(1.3)", "(-0.7)", "(0.41)", "(2.1)"];
+    let mut seen: Vec<String> = Vec::new();
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_ok && (bytes[i] == b'_' || bytes[i] == b'c' || bytes[i] == b'C') {
+            let start = i;
+            let mut end = i;
+            if bytes[i..].starts_with(b"_K")
+                || bytes[i..].starts_with(b"_C")
+                || bytes[i..].starts_with(b"c_")
+            {
+                end += 2;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end > start + 2 || bytes[start..end] == *b"_C" {
+                    let name = &s[start..end];
+                    let idx = seen
+                        .iter()
+                        .position(|existing| existing == name)
+                        .unwrap_or_else(|| {
+                            seen.push(name.to_owned());
+                            seen.len() - 1
+                        });
+                    out.push_str(test_vals[idx % test_vals.len()]);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn eval_ode_residual(
+    e: &Expr,
+    func: &str,
+    ivar: &str,
+    y_fn: &dyn Fn(f64, usize) -> Option<f64>,
+    t: f64,
+    budget: &mut usize,
+) -> Option<f64> {
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
+    if e.1.is_empty() {
+        if e.0 == func {
+            return y_fn(t, 0);
+        }
+        return match e.0.as_str() {
+            "pi" => Some(std::f64::consts::PI),
+            "e" => Some(std::f64::consts::E),
+            s if s == ivar => Some(t),
+            s => s.parse().ok(),
+        };
+    }
+    match (e.0.as_str(), e.1.as_slice()) {
+        (name, [arg]) if name == func => {
+            let tv = eval_ode_residual(arg, func, ivar, y_fn, t, budget)?;
+            y_fn(tv, 0)
+        }
+        ("diff" | "derivative", [target, _])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            y_fn(t, 1)
+        }
+        ("diff" | "derivative", [target, _, order])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            let k = value(order, "", 0.0)? as usize;
+            y_fn(t, k)
+        }
+        ("prime", [target, order])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            let k = value(order, "", 0.0)? as usize;
+            y_fn(t, k)
+        }
+        (_, [a]) => unary(&e.0, eval_ode_residual(a, func, ivar, y_fn, t, budget)?),
+        (_, [l, r]) => binary(
+            &e.0,
+            eval_ode_residual(l, func, ivar, y_fn, t, budget)?,
+            eval_ode_residual(r, func, ivar, y_fn, t, budget)?,
+        ),
+        _ => None,
+    }
+}
+
+fn count_ode_constants(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_ok
+            && (bytes[i..].starts_with(b"_K")
+                || bytes[i..].starts_with(b"_C")
+                || bytes[i..].starts_with(b"c_"))
+        {
+            let start = i;
+            let mut end = i + 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > start + 2 || &bytes[start..end] == b"_C" {
+                let name = &text[start..end];
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    seen.len()
+}
+
+fn verify_dsolve(e: &Expr, a: &Answer) -> Check {
+    if !a.warning.is_empty() || a.plain.trim().is_empty() {
+        return Check::None;
+    }
+    let [ode, func_expr, ivar_expr, rest @ ..] = e.1.as_slice() else {
+        return Check::None;
+    };
+    if ode.0 != "==" || ode.1.len() != 2 {
+        return Check::None;
+    }
+    let func = func_expr.0.as_str();
+    let ivar = ivar_expr.0.as_str();
+    let cleaned = normalize_ode_constants(&a.plain);
+    let Ok(sol_expr) = super::expression::parse(&cleaned) else {
+        return Check::None;
+    };
+    let y_val = |t: f64| value(&sol_expr, ivar, t);
+    let y_deriv = |t: f64, order: usize| -> Option<f64> {
+        let h = 1e-3;
+        match order {
+            0 => y_val(t),
+            1 => {
+                let l = y_val(t - h)?;
+                let r = y_val(t + h)?;
+                Some((r - l) / (2.0 * h))
+            }
+            2 => {
+                let l = y_val(t - h)?;
+                let c = y_val(t)?;
+                let r = y_val(t + h)?;
+                Some((r - 2.0 * c + l) / (h * h))
+            }
+            _ => None,
+        }
+    };
+    let mut checked = 0usize;
+    for t in [-0.7, -0.15, 0.25, 0.6] {
+        let mut b1 = VALUE_BUDGET;
+        let mut b2 = VALUE_BUDGET;
+        let (Some(lhs), Some(rhs)) = (
+            eval_ode_residual(&ode.1[0], func, ivar, &y_deriv, t, &mut b1),
+            eval_ode_residual(&ode.1[1], func, ivar, &y_deriv, t, &mut b2),
+        ) else {
+            continue;
+        };
+        let scale = 1.0 + lhs.abs().max(rhs.abs());
+        if (lhs - rhs).abs() > 1e-4 * scale {
+            return Check::Mismatch;
+        }
+        checked += 1;
+    }
+    if checked < 3 {
+        return Check::None;
+    }
+    if let [ic_list] = rest
+        && ic_list.0 == "list"
+    {
+        for ic in &ic_list.1 {
+            if ic.0 != "==" || ic.1.len() != 2 {
+                return Check::None;
+            }
+            let expected = match value(&ic.1[1], "", 0.0) {
+                Some(v) => v,
+                None => return Check::None,
+            };
+            let (order, pt_expr) = match (&ic.1[0].0, ic.1[0].1.as_slice()) {
+                (name, [pt]) if name == func => (0usize, pt),
+                (op, [inner, ord]) if op == "prime" && inner.0 == func && inner.1.len() == 1 => {
+                    let Some(k) = value(ord, "", 0.0) else {
+                        return Check::None;
+                    };
+                    (k as usize, &inner.1[0])
+                }
+                _ => return Check::None,
+            };
+            let Some(t0) = value(pt_expr, "", 0.0) else {
+                return Check::None;
+            };
+            let Some(actual) = y_deriv(t0, order) else {
+                return Check::None;
+            };
+            let scale = 1.0 + expected.abs().max(actual.abs());
+            if (actual - expected).abs() > 1e-4 * scale {
+                return Check::Mismatch;
+            }
+        }
+    }
+    Check::Passed
 }
 fn verify_roots(e: &Expr, a: &Answer) -> Check {
     if let Some(roots) = &a.roots
@@ -781,5 +1026,43 @@ mod tests {
         let mut bad = Answer::default();
         bad.samples = X.iter().map(|&x| Some(99.0 * (100.0 * x).cos())).collect();
         assert_eq!(test(&diff_expr, &bad), Check::Mismatch);
+    }
+
+    #[test]
+    fn dsolve_residual_verification_accepts_valid_and_rejects_wrong_solutions() {
+        let ans = |plain: &str| {
+            let mut a = Answer::default();
+            a.plain = plain.into();
+            a
+        };
+        let scope = super::super::expression::Scope::default();
+        let ode = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t))")
+            .unwrap()
+            .expr;
+        let good = ans("_K1*e^(6*t) + _K2*e^(-2*t) - 3/7*e^(5*t)");
+        assert_eq!(test(&ode, &good), Check::Passed);
+
+        let good_giac = ans("c_0*exp(6*t)+c_1*exp(-2*t)-3*exp(5*t)/7");
+        assert_eq!(test(&ode, &good_giac), Check::Passed);
+
+        let mut g1 = good;
+        g1.check = Check::Passed;
+        let mut g2 = good_giac;
+        g2.check = Check::Passed;
+        assert_eq!(agree(&g1, &g2), Some(true));
+
+        let bad = ans("_K1*e^(6*t) + _K2*e^(-2*t) + 3/7*e^(5*t)");
+        assert_eq!(test(&ode, &bad), Check::Mismatch);
+
+        let ivp = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0) = 1, y'(0) = 0)")
+            .unwrap()
+            .expr;
+        let good_ivp = ans("5/8*e^(6*t) - 3/7*e^(5*t) + 45/56*e^(-2*t)");
+        assert_eq!(test(&ivp, &good_ivp), Check::Passed);
+
+        let bad_ic = ans("e^(6*t) - 3/7*e^(5*t)");
+        assert_eq!(test(&ivp, &bad_ic), Check::Mismatch);
     }
 }

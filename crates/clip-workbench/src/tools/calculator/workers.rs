@@ -662,4 +662,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn sage_and_giac_solve_odes_and_sage_limit_regression() {
+        let scope = super::super::expression::Scope::default();
+        let sage = Worker::start(Engine::Sage);
+        let giac = Worker::start(Engine::Giac);
+
+        // Regression test for restored `if op == "limit":` in sage_worker.py.
+        let lim_expr = scope.compile("limit(sin(x)/x, x = 0)").unwrap().expr;
+        let sage_lim = eval_with_worker(&sage, &lim_expr).unwrap();
+        assert_eq!(sage_lim.value, Some(1.0), "sage limit: {}", sage_lim.plain);
+
+        // 1st order ODE
+        let ode1 = scope.compile("dsolve(y' + 2y = 0)").unwrap().expr;
+        let s1 = eval_with_worker(&sage, &ode1).unwrap();
+        let g1 = eval_with_worker(&giac, &ode1).unwrap();
+        assert_eq!(s1.check, check::Check::Passed, "sage ode1: {}", s1.plain);
+        assert_eq!(g1.check, check::Check::Passed, "giac ode1: {}", g1.plain);
+        assert_eq!(check::agree(&s1, &g1), Some(true));
+
+        // 2nd order forced ODE + IVP
+        let ode2 = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t))")
+            .unwrap()
+            .expr;
+        let s2 = eval_with_worker(&sage, &ode2).unwrap();
+        let g2 = eval_with_worker(&giac, &ode2).unwrap();
+        assert_eq!(s2.check, check::Check::Passed, "sage ode2: {}", s2.plain);
+        assert_eq!(g2.check, check::Check::Passed, "giac ode2: {}", g2.plain);
+        assert_eq!(check::agree(&s2, &g2), Some(true));
+
+        let ivp = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0) = 1, y'(0) = 0)")
+            .unwrap()
+            .expr;
+        let si = eval_with_worker(&sage, &ivp).unwrap();
+        let gi = eval_with_worker(&giac, &ivp).unwrap();
+        assert_eq!(si.check, check::Check::Passed, "sage ivp: {}", si.plain);
+        assert_eq!(gi.check, check::Check::Passed, "giac ivp: {}", gi.plain);
+        assert_eq!(check::agree(&si, &gi), Some(true));
+
+        // LaTeX equivalent
+        let latex_ode = super::super::latex::compile(
+            r"\operatorname{dsolve}(y'' - 4y' - 12y = 3e^{5t})",
+            &scope,
+        )
+        .unwrap()
+        .expr;
+        let sl = eval_with_worker(&sage, &latex_ode).unwrap();
+        assert_eq!(
+            sl.check,
+            check::Check::Passed,
+            "sage latex ode: {}",
+            sl.plain
+        );
+    }
 }

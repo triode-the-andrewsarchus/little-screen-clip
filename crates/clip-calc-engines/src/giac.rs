@@ -81,6 +81,9 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
     if op == "piecewise" {
         return render_piecewise(ctx, children);
     }
+    if op == "dsolve" {
+        return render_dsolve(ctx, children);
+    }
     if op.starts_with("indexed_") {
         let expanded = expand_indexed(op, children, |bound| eval_int_bound(ctx, bound))?;
         return render(ctx, &expanded);
@@ -99,6 +102,111 @@ fn render(ctx: &Context, Expr(op, children): &Expr) -> Result<String> {
         return Ok(format!("evalf(integrate({}))", args.join(",")));
     }
     render_operation(op, children, &args)
+}
+
+fn render_ode_node(ctx: &Context, expr: &Expr, func: &str, ivar: &str) -> Result<String> {
+    if expr.1.is_empty() {
+        return atom(&expr.0);
+    }
+    if expr.0 == func && expr.1.len() == 1 && expr.1[0].1.is_empty() && expr.1[0].0 == ivar {
+        return Ok(func.to_owned());
+    }
+    if matches!(expr.0.as_str(), "diff" | "derivative") && matches!(expr.1.len(), 2 | 3) {
+        let target = &expr.1[0];
+        let is_y = (target.0 == func && target.1.is_empty())
+            || (target.0 == func
+                && target.1.len() == 1
+                && target.1[0].1.is_empty()
+                && target.1[0].0 == ivar);
+        if is_y {
+            let order = if expr.1.len() == 3 {
+                eval_int_bound(ctx, &expr.1[2])?
+            } else {
+                1
+            };
+            if !(1..=8).contains(&order) {
+                return Err("ODE derivative order must be between 1 and 8".into());
+            }
+            return Ok(format!("{func}{}", "'".repeat(order as usize)));
+        }
+    }
+    if expr.0 == "prime" && expr.1.len() == 2 {
+        let target = &expr.1[0];
+        let is_y = (target.0 == func && target.1.is_empty())
+            || (target.0 == func
+                && target.1.len() == 1
+                && target.1[0].1.is_empty()
+                && target.1[0].0 == ivar);
+        if is_y {
+            let order = eval_int_bound(ctx, &expr.1[1])?;
+            if !(1..=8).contains(&order) {
+                return Err("ODE derivative order must be between 1 and 8".into());
+            }
+            return Ok(format!("{func}{}", "'".repeat(order as usize)));
+        }
+    }
+    let args = expr
+        .1
+        .iter()
+        .map(|c| render_ode_node(ctx, c, func, ivar))
+        .collect::<Result<Vec<_>>>()?;
+    render_operation(&expr.0, &expr.1, &args)
+}
+
+fn render_ode_ic(ctx: &Context, ic: &Expr, func: &str) -> Result<String> {
+    if ic.0 != "==" || ic.1.len() != 2 {
+        return Err("Initial condition must be an equation".into());
+    }
+    let lhs = &ic.1[0];
+    let rhs = render(ctx, &ic.1[1])?;
+    if lhs.0 == func && lhs.1.len() == 1 {
+        let pt = render(ctx, &lhs.1[0])?;
+        return Ok(format!("{func}({pt})=({rhs})"));
+    }
+    if lhs.0 == "prime" && lhs.1.len() == 2 && lhs.1[0].0 == func && lhs.1[0].1.len() == 1 {
+        let order = eval_int_bound(ctx, &lhs.1[1])?;
+        if !(1..=8).contains(&order) {
+            return Err("ODE derivative order must be between 1 and 8".into());
+        }
+        let pt = render(ctx, &lhs.1[0].1[0])?;
+        return Ok(format!(
+            "{func}{}({pt})=({rhs})",
+            "'".repeat(order as usize)
+        ));
+    }
+    Err("Initial condition must be of the form y(t0)=v or y'(t0)=v".into())
+}
+
+fn render_dsolve(ctx: &Context, children: &[Expr]) -> Result<String> {
+    if !matches!(children.len(), 3 | 4) {
+        return Err("dsolve expects (ode, func, ivar[, ics])".into());
+    }
+    let (ode, func, ivar) = (&children[0], &children[1], &children[2]);
+    if !func.1.is_empty() || !variable(&func.0) || !ivar.1.is_empty() || !variable(&ivar.0) {
+        return Err(
+            "ODE dependent function and independent variable must be valid variables".into(),
+        );
+    }
+    let ode_str = render_ode_node(ctx, ode, &func.0, &ivar.0)?;
+    if children.len() == 4 {
+        let ic_list = &children[3];
+        if ic_list.0 != "list" {
+            return Err("ODE initial conditions must be a list".into());
+        }
+        if !ic_list.1.is_empty() {
+            let mut eqs = vec![ode_str];
+            for ic in &ic_list.1 {
+                eqs.push(render_ode_ic(ctx, ic, &func.0)?);
+            }
+            return Ok(format!(
+                "desolve([{}],{},{})",
+                eqs.join(","),
+                ivar.0,
+                func.0
+            ));
+        }
+    }
+    Ok(format!("desolve({ode_str},{},{})", ivar.0, func.0))
 }
 
 fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<String> {
@@ -191,7 +299,7 @@ fn evaluate(req: Request) -> Result<Value> {
             )));
         }
     }
-    let warning = if ["undef", "integrate(", "limit(", "solve(", "?"]
+    let warning = if ["undef", "integrate(", "limit(", "solve(", "desolve(", "?"]
         .iter()
         .any(|k| plain.contains(k))
     {
@@ -228,4 +336,68 @@ fn set_operators_use_giac_infix_syntax_and_preserve_negative_bases() {
     let power = Expr("^".into(), vec![atom("i"), atom("2")]);
     let code = render(&ctx, &clip_calc_engines::subst_expr(&power, "i", "-2")).unwrap();
     assert_eq!(ctx.eval(&code).unwrap().to_string(), "4");
+}
+
+#[test]
+fn dsolve_renders_general_and_ivp_odes_for_giac() {
+    let ctx = Context::new();
+    let a = |s: &str| Expr(s.into(), vec![]);
+    let yt = Expr("y".into(), vec![a("t")]);
+    // y'' - 4*y' - 12*y = 3*exp(5*t)
+    let ode = Expr(
+        "==".into(),
+        vec![
+            Expr(
+                "-".into(),
+                vec![
+                    Expr(
+                        "-".into(),
+                        vec![
+                            Expr("diff".into(), vec![yt.clone(), a("t"), a("2")]),
+                            Expr(
+                                "*".into(),
+                                vec![a("4"), Expr("diff".into(), vec![yt.clone(), a("t")])],
+                            ),
+                        ],
+                    ),
+                    Expr("*".into(), vec![a("12"), yt]),
+                ],
+            ),
+            Expr(
+                "*".into(),
+                vec![
+                    a("3"),
+                    Expr("exp".into(), vec![Expr("*".into(), vec![a("5"), a("t")])]),
+                ],
+            ),
+        ],
+    );
+    let general = Expr("dsolve".into(), vec![ode.clone(), a("y"), a("t")]);
+    let g_code = render(&ctx, &general).unwrap();
+    let g_out = ctx.eval(&g_code).unwrap().to_string();
+    assert!(
+        g_out.contains("exp(6*t)") && g_out.contains("exp(-2*t)"),
+        "{g_out}"
+    );
+
+    let ics = Expr(
+        "list".into(),
+        vec![
+            Expr("==".into(), vec![Expr("y".into(), vec![a("0")]), a("1")]),
+            Expr(
+                "==".into(),
+                vec![
+                    Expr("prime".into(), vec![Expr("y".into(), vec![a("0")]), a("1")]),
+                    a("0"),
+                ],
+            ),
+        ],
+    );
+    let ivp = Expr("dsolve".into(), vec![ode, a("y"), a("t"), ics]);
+    let i_code = render(&ctx, &ivp).unwrap();
+    let i_out = ctx.eval(&i_code).unwrap().to_string();
+    assert!(
+        i_out.contains("5/8") && i_out.contains("45/56") && i_out.contains("3*exp(5*t)/7"),
+        "{i_out}"
+    );
 }

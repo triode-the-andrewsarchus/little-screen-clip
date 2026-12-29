@@ -196,7 +196,7 @@ fn evaluate(req: Request) -> Result<Value> {
         return Err("Result is too large".into());
     }
     let mut warnings = result.warnings;
-    if ["Integrate", "Limit", "Solve", "NIntegrate", "D"]
+    if ["Integrate", "Limit", "Solve", "DSolve", "NIntegrate", "D"]
         .iter()
         .any(|h| has_wolfram_head(&result.result, h))
         || (result.result.contains("Indeterminate") && !result.result.starts_with("Piecewise["))

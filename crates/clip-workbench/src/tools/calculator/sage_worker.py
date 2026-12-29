@@ -360,6 +360,89 @@ def atom(name, quantity):
         raise ValueError(f"Unknown symbol {name}") from None
 
 
+def eval_ode_node(tree, func_name, ivar_name, y_func, t_sym):
+    op, children = tree
+    if not children:
+        if op == func_name:
+            return y_func
+        if op == ivar_name:
+            return t_sym
+        return atom(op, False)
+    if op == func_name and len(children) == 1:
+        arg = eval_ode_node(children[0], func_name, ivar_name, y_func, t_sym)
+        if arg == t_sym:
+            return y_func
+        return y_func.subs({t_sym: arg})
+    if op in ("diff", "derivative") and len(children) in (2, 3):
+        target = children[0]
+        if target == [func_name, [[ivar_name, []]]] or target == [func_name, []]:
+            order = as_exact_int(evaluate(children[2])) if len(children) == 3 else 1
+            if order < 1 or order > 8:
+                raise ValueError("ODE derivative order must be between 1 and 8")
+            return sa.diff(y_func, t_sym, order)
+    if op == "prime" and len(children) == 2:
+        target = children[0]
+        if target == [func_name, [[ivar_name, []]]] or target == [func_name, []]:
+            order = as_exact_int(evaluate(children[1]))
+            if order < 1 or order > 8:
+                raise ValueError("ODE derivative order must be between 1 and 8")
+            return sa.diff(y_func, t_sym, order)
+    if op == "==" and len(children) == 2:
+        lhs = eval_ode_node(children[0], func_name, ivar_name, y_func, t_sym)
+        rhs = eval_ode_node(children[1], func_name, ivar_name, y_func, t_sym)
+        return lhs == rhs
+    args = [eval_ode_node(c, func_name, ivar_name, y_func, t_sym) for c in children]
+    if op not in OPS:
+        raise ValueError(f"Unsupported operation {op} in ODE")
+    return OPS[op](*args)
+
+
+def parse_ic_entry(ic_tree, func_name):
+    if ic_tree[0] != "==" or len(ic_tree[1]) != 2:
+        raise ValueError("Initial condition must be an equation like y(0) = 1")
+    lhs, rhs = ic_tree[1]
+    val = evaluate(rhs)
+    if lhs[0] == func_name and len(lhs[1]) == 1:
+        return (0, evaluate(lhs[1][0]), val)
+    if lhs[0] == "prime" and len(lhs[1]) == 2 and lhs[1][0][0] == func_name and len(lhs[1][0][1]) == 1:
+        order = as_exact_int(evaluate(lhs[1][1]))
+        return (order, evaluate(lhs[1][0][1][0]), val)
+    raise ValueError("Initial condition must be of the form y(t0) = v or y'(t0) = v")
+
+
+def eval_dsolve(children):
+    if len(children) not in (3, 4):
+        raise ValueError("dsolve expects (ode, func, ivar[, ics])")
+    ode_tree, func_tree, ivar_tree = children[:3]
+    if func_tree[1] or not is_variable(func_tree[0]):
+        raise ValueError("ODE dependent function must be a valid variable")
+    if ivar_tree[1] or not is_variable(ivar_tree[0]):
+        raise ValueError("ODE independent variable must be a valid variable")
+    func_name, ivar_name = func_tree[0], ivar_tree[0]
+    t_sym = sa.SR.var(ivar_name)
+    y_func = sa.function(func_name)(t_sym)
+    ode_expr = eval_ode_node(ode_tree, func_name, ivar_name, y_func, t_sym)
+    ics = None
+    if len(children) == 4:
+        ic_list = children[3]
+        if ic_list[0] != "list":
+            raise ValueError("ODE initial conditions must be a list")
+        if ic_list[1]:
+            entries = [parse_ic_entry(c, func_name) for c in ic_list[1]]
+            pts = sorted({t0 for _, t0, _ in entries})
+            if len(pts) == 1:
+                t0 = pts[0]
+                by_order = {order: val for order, _, val in entries}
+                max_order = max(by_order)
+                ics = [t0] + [by_order[k] for k in range(max_order + 1)]
+            elif len(entries) == 2 and all(order == 0 for order, _, _ in entries):
+                entries.sort(key=lambda e: e[1])
+                ics = [entries[0][1], entries[0][2], entries[1][1], entries[1][2]]
+            else:
+                raise ValueError("Initial conditions must share a point y(t0)=v0, y'(t0)=v1 or be a 2-point boundary condition")
+    return sa.desolve(ode_expr, y_func, ivar=t_sym, ics=ics)
+
+
 def evaluate(tree, quantity=False):
     op, children = tree
     if not children and op not in ("list", "set"):
@@ -390,6 +473,9 @@ def evaluate(tree, quantity=False):
         val_eval = evaluate(val_tree, quantity)
         var_sym = sa.SR.var(var_tree[0])
         return target_val.subs({var_sym: val_eval}) if hasattr(target_val, "subs") else target_val
+    if op == "dsolve":
+        return eval_dsolve(children)
+    if op == "limit":
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")
         if children[1][0] != "==" or len(children[1][1]) != 2:
@@ -538,7 +624,7 @@ def answer(request):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
-    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain:
+    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain or "desolve(" in plain:
         warning = "No conclusive result"
     decimal = approximate(result, request["expr"]) if value is None and not warning else None
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,

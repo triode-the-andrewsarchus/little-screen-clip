@@ -191,6 +191,62 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         };
     }
 
+    if let Some(dsolve_body) = split_dsolve_command(unwrapped) {
+        let raw_tex = unwrapped.to_owned();
+        let parts = split_top_level_commas_tex(dsolve_body);
+        let mut parsed_args = Vec::with_capacity(parts.len());
+        for part in parts {
+            let frag = part.trim();
+            if frag.is_empty() {
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Incomplete,
+                    span: 0..raw_tex.len(),
+                    message: "Empty argument in dsolve(...)".into(),
+                    hint: None,
+                });
+                continue;
+            }
+            if let Some(expr) =
+                parse_tex_fragment(frag, &scope.vars, &scope.funcs, &mut diagnostics)
+            {
+                parsed_args.push(expr);
+            }
+        }
+        let compiled = if diagnostics.is_empty() {
+            match super::expression::build_dsolve_expr(parsed_args) {
+                Ok(expr) => {
+                    let lowered = expr.source();
+                    Some(Input {
+                        target: PlotTarget::New,
+                        expr,
+                        binding: None,
+                        func_binding: None,
+                        unit_output: None,
+                        lowered,
+                    })
+                }
+                Err(msg) => {
+                    diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Unsupported,
+                        span: 0..raw_tex.len(),
+                        message: msg,
+                        hint: None,
+                    });
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
+        return Analysis {
+            raw_tex,
+            display_tex,
+            diagnostics,
+            compiled,
+        };
+    }
+
     if let Some((eq_slice, var_slice)) = split_solve_command(unwrapped) {
         let raw_tex = eq_slice.to_owned();
         let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
@@ -863,6 +919,55 @@ fn split_plot_command(s: &str) -> Option<PlotSpec<'_>> {
         body: rest,
         bounds: None,
     })
+}
+
+fn split_dsolve_command(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    let rest = if let Some(after) = trimmed.strip_prefix(r"\operatorname{dsolve}") {
+        after
+    } else if let Some(after) = trimmed.strip_prefix(r"\mathrm{dsolve}") {
+        after
+    } else if trimmed
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case("dsolve"))
+    {
+        &trimmed[6..]
+    } else {
+        return None;
+    };
+    let rest = rest.trim_start();
+    if let Some(inner) = rest
+        .strip_prefix(r"\left(")
+        .and_then(|r| r.strip_suffix(r"\right)"))
+    {
+        return Some(inner);
+    }
+    rest.strip_prefix('(').and_then(|r| r.strip_suffix(')'))
+}
+
+fn split_top_level_commas_tex(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut brace = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            ',' if brace == 0 && paren == 0 && bracket == 0 => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
 }
 
 fn split_solve_command(s: &str) -> Option<(&str, Option<&str>)> {

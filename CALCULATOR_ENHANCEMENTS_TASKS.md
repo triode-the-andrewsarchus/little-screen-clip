@@ -117,10 +117,10 @@ Give the user Qalculate-style transparency into how the calculator parses units,
 
 Add bounded, cross-checked ODE solving so prime-notation ODEs work naturally in both plain and LaTeX inputs.
 
-- [ ] Add a structured `dsolve` operation (`dsolve(ode, func, indep_var)`) to `expression.rs`, `latex/`, and worker IPC serialization.
-- [ ] Support `dsolve(y'' - 4y' - 12y = 3e^{5t})` (and optional initial conditions `y(0) = 1, y'(0) = 0`) in `sage_worker.py` (`sa.desolve`) and investigate Giac (`desolve`) / Woxi support in `crates/clip-calc-engines/src/`.
-- [ ] Add ODE residual checking in `crates/clip-workbench/src/tools/calculator/check.rs` by substituting the returned solution and its numerical/symbolic derivatives back into the ODE.
-- [ ] Add unit tests covering 1st- and 2nd-order linear ODEs with constants/forcing terms (including `dsolve(y'' - 4y' - 12y = 3*exp(5*t))` and LaTeX equivalent).
+- [x] Add a structured `dsolve` operation (`dsolve(ode, func, indep_var)`) to `expression.rs`, `latex/`, and worker IPC serialization.
+- [x] Support `dsolve(y'' - 4y' - 12y = 3e^{5t})` (and optional initial conditions `y(0) = 1, y'(0) = 0`) in `sage_worker.py` (`sa.desolve`) and investigate Giac (`desolve`) / Woxi support in `crates/clip-calc-engines/src/`.
+- [x] Add ODE residual checking in `crates/clip-workbench/src/tools/calculator/check.rs` by substituting the returned solution and its numerical/symbolic derivatives back into the ODE.
+- [x] Add unit tests covering 1st- and 2nd-order linear ODEs with constants/forcing terms (including `dsolve(y'' - 4y' - 12y = 3*exp(5*t))` and LaTeX equivalent).
 
 ---
 
