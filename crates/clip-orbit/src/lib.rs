@@ -11,7 +11,8 @@ pub enum SceneError {
     Invalid(String),
     #[error("3D rendering unavailable: {0}")]
     Gpu(String),
-    #[error("GLB contains ordinary mesh data")]
+    /// A supported scene container has ordinary mesh or point data.
+    #[error("Scene contains ordinary mesh or point-cloud data")]
     MeshGlb,
     #[error("Scene rendering cancelled")]
     Cancelled,

@@ -527,18 +527,10 @@ impl SlotManager {
                 ) {
                     return true;
                 }
-                if let Some(fp) = item.file_path()
-                    && let Some(ext) = fp.extension().and_then(|e| e.to_str())
-                {
-                    let e = ext.to_ascii_lowercase();
-                    if matches!(
-                        e.as_str(),
-                        "stl" | "obj" | "gltf" | "glb" | "fbx" | "ply" | "splat" | "sog" | "spz"
-                    ) {
-                        return true;
-                    }
-                }
-                false
+                item.file_path().is_some_and(|path| {
+                    crate::model3d::is_3d_model_file(&path)
+                        || crate::file_format::is_splat_file(&path)
+                })
             } else {
                 false
             }

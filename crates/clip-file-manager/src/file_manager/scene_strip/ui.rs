@@ -98,18 +98,19 @@ fn metadata_text(metadata: &backend::Metadata) -> String {
             if *linear { "Linear RGB" } else { "sRGB" }
         ),
         backend::Metadata::Mesh {
-            triangles,
-            preview_triangles,
+            summary,
+            preview_count,
+            properties,
             dimensions: [x, y, z],
             units,
             colored,
             z_up,
         } => format!(
-            "{triangles} triangles · {}\nSize {x:.3} × {y:.3} × {z:.3} {units}\nPreview {preview_triangles} triangles · {}",
+            "{summary} · {}\nSize {x:.3} × {y:.3} × {z:.3} {units}\nPreview {preview_count} · {}\n{properties}",
             if *colored {
                 "Material colors"
             } else {
-                "Shaded surface"
+                "Single color"
             },
             if *z_up { "Z up" } else { "Y up" }
         ),

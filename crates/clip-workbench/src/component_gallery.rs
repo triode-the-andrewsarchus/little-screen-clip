@@ -224,6 +224,7 @@ fn gallery_model3d_source() -> Arc<Model3d> {
     Arc::new(Model3d {
         name: "gallery-model.obj".to_owned(),
         format: ModelFormat::Obj,
+        details: Default::default(),
         triangles: vec![triangle],
         thumbnail_triangles: vec![triangle],
         min_bounds: Vec3::new(-0.5, -0.5, 0.0),

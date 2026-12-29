@@ -202,9 +202,9 @@ impl PropertyAccess for ParsedGaussian {
 
 fn validate_gaussian_ply_vertex(vertex: &ElementDef) -> Result<usize, SceneError> {
     if !vertex.properties.contains_key("f_dc_0") {
-        return Err(SceneError::Invalid(
-            "PLY contains mesh or point-cloud data; only Gaussian PLY is supported".into(),
-        ));
+        // The worker already uses this outcome to hand ordinary GLBs to the
+        // mesh reader. Reuse the same handoff for non-Gaussian PLY headers.
+        return Err(SceneError::MeshGlb);
     }
     for name in [
         "x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
@@ -319,6 +319,15 @@ pub(crate) mod tests {
 
     use super::*;
     use wgpu_3dgs_viewer::core::{Gaussians, GaussiansSource};
+
+    #[test]
+    fn non_gaussian_ply_returns_to_the_mesh_reader() {
+        let bytes=b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+        assert!(matches!(
+            read_ply(std::io::Cursor::new(bytes), MAX_PLY_BYTES),
+            Err(SceneError::MeshGlb)
+        ));
+    }
 
     #[test]
     fn compressed_ply_normalizes_exported_records_and_rejects_truncation() {

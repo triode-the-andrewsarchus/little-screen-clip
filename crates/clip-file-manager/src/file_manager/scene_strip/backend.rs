@@ -22,8 +22,9 @@ pub(super) enum Metadata {
         linear: bool,
     },
     Mesh {
-        triangles: usize,
-        preview_triangles: usize,
+        summary: String,
+        preview_count: usize,
+        properties: String,
         dimensions: [f32; 3],
         units: &'static str,
         colored: bool,
@@ -33,7 +34,7 @@ pub(super) enum Metadata {
 pub(super) enum Renderer {
     Gaussian(Box<SplatRenderer>),
     Mesh {
-        model: Model3d,
+        model: Box<Model3d>,
         rasterizer: Box<little_clip_render::ScreenRenderer>,
     },
 }
@@ -132,12 +133,22 @@ fn load_mesh(
     token: &AtomicBool,
 ) -> Result<(Renderer, Metadata), String> {
     let (input, _) = ReadCheck::default().open(path, Some(source), token)?;
-    let mesh = Model3d::load_cached_input(path, input, 256 * 1024 * 1024)?;
+    let mesh = Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?;
     cancelled(token)?;
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
     let preview = Model3d {
         name: mesh.name.clone(),
         format: mesh.format,
+        details: little_clip_core::model3d::Details {
+            marks: mesh
+                .details
+                .marks
+                .iter()
+                .step_by(mesh.details.marks.len().div_ceil(MESH_TRIANGLES).max(1))
+                .copied()
+                .collect(),
+            ..Default::default()
+        },
         triangles: Vec::new(),
         thumbnail_triangles: mesh.triangles.iter().step_by(step).copied().collect(),
         min_bounds: mesh.min_bounds,
@@ -147,26 +158,31 @@ fn load_mesh(
         max_dimension: mesh.max_dimension,
     };
     let metadata = Metadata::Mesh {
-        triangles: mesh.triangles.len(),
-        preview_triangles: preview.thumbnail_triangles.len(),
+        summary: mesh.summary(),
+        preview_count: preview.thumbnail_triangles.len() + preview.details.marks.len(),
+        properties: mesh
+            .details
+            .properties
+            .iter()
+            .take(4)
+            .map(|(name, value)| format!("{name}  {value}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
         dimensions: [mesh.size.x, mesh.size.y, mesh.size.z],
-        units: if mesh.format == little_clip_core::presentation::model3d::ModelFormat::Fbx {
-            "meters"
-        } else {
-            "model units"
-        },
+        units: mesh.format.units(),
         colored: mesh
             .triangles
             .iter()
-            .any(|triangle| triangle.color.is_some()),
-        z_up: mesh.format == little_clip_core::presentation::model3d::ModelFormat::Stl,
+            .any(|triangle| triangle.color.is_some())
+            || mesh.details.marks.iter().any(|mark| mark.color.is_some()),
+        z_up: mesh.format.z_up(),
     };
     let mut rasterizer = little_clip_render::ScreenRenderer::fallback(Default::default());
     rasterizer.config.model3d.preview_triangle_limit = MESH_TRIANGLES;
     rasterizer.palette = palette.clone();
     Ok((
         Renderer::Mesh {
-            model: preview,
+            model: Box::new(preview),
             rasterizer: Box::new(rasterizer),
         },
         metadata,

@@ -387,6 +387,20 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_ply_opens_both_face_and_point_only_geometry() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/models");
+        for (name, faces, points) in [("face.ply", 2, 0), ("cloud.ply", 0, 3)] {
+            let mut viewer = SplatViewerState::from_file(folder.join(name));
+            finish_job(&mut viewer, &egui::Context::default());
+            let mesh = viewer.mesh.as_ref().unwrap().mesh.as_ref().unwrap();
+            assert_eq!(mesh.triangles.len(), faces);
+            assert_eq!(mesh.details.marks.len(), points);
+            assert!(viewer.renderer.is_none());
+        }
+    }
+
+    #[test]
     fn deferred_mesh_completion_keeps_the_relocated_title_and_path() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("original.glb");

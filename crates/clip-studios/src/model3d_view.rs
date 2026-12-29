@@ -50,6 +50,8 @@ pub struct Model3dViewerState {
     pub mesh: Option<Arc<Model3d>>,
     pub rx: Option<little_clip_core::jobs::JobReceiver<Result<Arc<Model3d>, String>>>,
     load_ticket: Option<JobTicket>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    plates: Vec<egui::TextureHandle>,
     pub pitch: f32, // X rotation (radians)
     pub yaw: f32,   // Y rotation (radians)
     pub zoom: f32,
@@ -87,7 +89,7 @@ impl InlineModel3dPreview {
                 && host_size.y > 0.0,
             "inline Model3D preview requires a positive finite host size"
         );
-        let up_axis = if mesh.format == ModelFormat::Stl {
+        let up_axis = if mesh.format.z_up() {
             UpAxis::ZUp
         } else {
             UpAxis::YUp
@@ -173,48 +175,18 @@ impl Model3dViewerState {
         Self::from_file_checked(path, crate::file_source::ReadCheck::default())
     }
     pub fn from_file_checked(path: PathBuf, check: crate::file_source::ReadCheck) -> Self {
-        let title = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("3D Model")
-            .to_string();
-
-        let up_axis = if path
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|e| e.eq_ignore_ascii_case("stl"))
-            .unwrap_or(false)
-        {
-            UpAxis::ZUp
-        } else {
-            UpAxis::YUp
-        };
-
-        let load_path = path.clone();
+        let mut viewer = Self::new(Some(path.clone()), None);
+        let token = viewer.cancelled.clone();
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
-                check.read(&std::sync::atomic::AtomicBool::new(false), || {
-                    Model3d::load_file(&load_path).map(Arc::new)
+                check.read(&token, || {
+                    Model3d::load_file_cancellable(&path, &token).map(Arc::new)
                 })
             });
 
-        Self {
-            path: Some(path),
-            title,
-            status: ModelLoadingStatus::Loading,
-            mesh: None,
-            rx: Some(rx),
-            load_ticket: Some(ticket),
-            pitch: 0.4,
-            yaw: 0.6,
-            zoom: 1.0,
-            pan_offset: Vec2::ZERO,
-            auto_rotate: true,
-            wireframe: false,
-            up_axis,
-            status_toast: StatusToast::new(),
-            config: None,
-        }
+        viewer.rx = Some(rx);
+        viewer.load_ticket = Some(ticket);
+        viewer
     }
 
     /// Attaches 3D configuration settings (e.g. facet budgets).
@@ -231,6 +203,10 @@ impl Model3dViewerState {
 
     /// Constructs an immediate ready viewer from shared parsed model data.
     pub fn from_shared_model(mesh: Arc<Model3d>, path: Option<PathBuf>) -> Self {
+        Self::new(path, Some(mesh))
+    }
+
+    fn new(path: Option<PathBuf>, mesh: Option<Arc<Model3d>>) -> Self {
         let title = path
             .as_ref()
             .and_then(|p| p.file_name())
@@ -238,19 +214,29 @@ impl Model3dViewerState {
             .unwrap_or("3D Model")
             .to_string();
 
-        let up_axis = if mesh.format == ModelFormat::Stl {
+        let format = mesh.as_ref().map(|m| m.format).or_else(|| {
+            path.as_ref()?
+                .extension()?
+                .to_str()
+                .and_then(ModelFormat::from_extension)
+        });
+        let up_axis = if format.is_some_and(ModelFormat::z_up) {
             UpAxis::ZUp
         } else {
             UpAxis::YUp
         };
-
         Self {
             path,
             title,
-            status: ModelLoadingStatus::Ready,
-            mesh: Some(mesh),
+            status: if mesh.is_some() {
+                ModelLoadingStatus::Ready
+            } else {
+                ModelLoadingStatus::Loading
+            },
+            mesh,
             rx: None,
             load_ticket: None,
+            cancelled: Default::default(),
             pitch: 0.4,
             yaw: 0.6,
             zoom: 1.0,
@@ -260,6 +246,7 @@ impl Model3dViewerState {
             up_axis,
             status_toast: StatusToast::new(),
             config: None,
+            plates: Vec::new(),
         }
     }
 
@@ -269,7 +256,7 @@ impl Model3dViewerState {
         {
             match res {
                 Ok(Ok(m)) => {
-                    self.up_axis = if m.format == ModelFormat::Stl {
+                    self.up_axis = if m.format.z_up() {
                         UpAxis::ZUp
                     } else {
                         UpAxis::YUp
@@ -609,7 +596,7 @@ impl Model3dViewerState {
             ui.ctx().request_repaint();
         }
 
-        let tri_count = mesh.triangles.len();
+        let summary = mesh.summary();
         let size_x = mesh.size.x;
         let size_y = mesh.size.y;
         let size_z = mesh.size.z;
@@ -627,8 +614,13 @@ impl Model3dViewerState {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
             let controls_in_header = ui.available_width() >= 900.0;
             let info_badge = format!(
-                "{} • {} triangles • {:.1}×{:.1}×{:.1} mm",
-                format_badge, tri_count, size_x, size_y, size_z
+                "{} • {} • {:.1}×{:.1}×{:.1} {}",
+                format_badge,
+                summary,
+                size_x,
+                size_y,
+                size_z,
+                mesh.format.units()
             );
 
             let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
@@ -730,6 +722,7 @@ impl Model3dViewerState {
                 ui.add_space(crate::ui_ext::SPACE_XS);
             }
 
+            source_details(ui, mesh, &mut self.plates);
             let toast_tuple = self.status_toast.active(now).cloned();
             // Place the footer first in a bottom-up region. Its actual wrapped height is
             // reserved before allocating the canvas, so narrow hosts do not clip it and
@@ -844,6 +837,25 @@ fn render_mesh_projection(
         (Pos2::new(px, py), rz)
     };
 
+    if !mesh.details.marks.is_empty() {
+        let mut dots = egui::epaint::Mesh::default();
+        let step = triangle_sample_step(mesh.details.marks.len(), budget);
+        for mark in mesh.details.marks.iter().step_by(step) {
+            let color = mark
+                .color
+                .map_or(accent, |[r, g, b]| Color32::from_rgb(r, g, b));
+            let start = project(&mark.start).0;
+            if let Some(end) = mark.end {
+                painter.line_segment([start, project(&end).0], Stroke::new(1.25, color));
+            } else {
+                dots.add_colored_rect(egui::Rect::from_center_size(start, Vec2::splat(2.5)), color);
+            }
+        }
+        if !dots.is_empty() {
+            painter.add(dots);
+        }
+    }
+
     let total_tris = mesh.triangles.len();
     let skip_step = triangle_sample_step(total_tris, budget);
 
@@ -926,8 +938,48 @@ fn render_mesh_projection(
     }
 }
 
+fn source_details(ui: &mut egui::Ui, mesh: &Model3d, plates: &mut Vec<egui::TextureHandle>) {
+    if mesh.details.properties.is_empty() && mesh.details.plates.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("{} details", mesh.format.badge_label())).show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .max_height((ui.available_height() * 0.4).max(0.))
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                if plates.is_empty() {
+                    for plate in &mesh.details.plates {
+                        let image = egui::ColorImage::from_rgba_premultiplied(
+                            [plate.width as _, plate.height as _],
+                            &plate.premultiplied_rgba,
+                        );
+                        plates.push(ui.ctx().load_texture(
+                            "Slicer plate",
+                            image,
+                            Default::default(),
+                        ));
+                    }
+                }
+                if !plates.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for plate in plates.iter() {
+                            ui.add(egui::Image::from_texture(plate).max_width(164.));
+                        }
+                    });
+                }
+                for (key, value) in &mesh.details.properties {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(key);
+                        ui.label(value);
+                    });
+                }
+            });
+    });
+}
+
 impl Drop for Model3dViewerState {
     fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
         if let Some(ticket) = &self.load_ticket {
             ticket.cancel();
         }
@@ -948,6 +1000,7 @@ mod tests {
         Arc::new(Model3d {
             name: "inline-shape.obj".to_owned(),
             format: ModelFormat::Obj,
+            details: Default::default(),
             triangles: vec![triangle; INLINE_MODEL3D_TRIANGLE_BUDGET * 3],
             thumbnail_triangles: vec![triangle],
             min_bounds: Vec3::new(-0.5, -0.5, 0.0),
@@ -1084,6 +1137,7 @@ mod tests {
         Model3d {
             name: "shape.obj".to_owned(),
             format: ModelFormat::Obj,
+            details: Default::default(),
             triangles: vec![],
             thumbnail_triangles: vec![],
             min_bounds: Vec3::ZERO,
@@ -1307,6 +1361,7 @@ endsolid test_cache
         let stl_model = Model3d {
             name: "test.stl".to_string(),
             format: ModelFormat::Stl,
+            details: Default::default(),
             triangles: vec![],
             thumbnail_triangles: vec![],
             min_bounds: Vec3::ZERO,
@@ -1318,6 +1373,7 @@ endsolid test_cache
         let obj_model = Model3d {
             name: "test.obj".to_string(),
             format: ModelFormat::Obj,
+            details: Default::default(),
             triangles: vec![],
             thumbnail_triangles: vec![],
             min_bounds: Vec3::ZERO,

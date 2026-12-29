@@ -185,8 +185,10 @@ pub(crate) fn request(path: &Path, size: [u32; 2], renderer: &crate::ScreenRende
                     .unwrap_or_else(|| match bake_scene(&source, &cancelled) {
                         Ok(orbit) => Ok(orbit),
                         Err(clip_orbit::SceneError::MeshGlb) => {
-                            let model =
-                                little_clip_core::model3d::Model3d::load_file(&source.path)?;
+                            let model = little_clip_core::model3d::Model3d::load_file_cancellable(
+                                &source.path,
+                                &cancelled,
+                            )?;
                             let mut renderer = crate::ScreenRenderer::fallback(config);
                             renderer.palette = palette;
                             bake_mesh(&renderer, &model, source.size, || {
@@ -204,7 +206,28 @@ pub(crate) fn request(path: &Path, size: [u32; 2], renderer: &crate::ScreenRende
         })
 }
 
+pub(crate) fn deferred(path: &Path) -> bool {
+    use little_clip_core::model3d::ModelFormat;
+    little_clip_core::file_format::is_splat_file(path)
+        || matches!(
+            path.extension()
+                .and_then(|s| s.to_str())
+                .and_then(ModelFormat::from_extension),
+            Some(
+                ModelFormat::ThreeMf
+                    | ModelFormat::Amf
+                    | ModelFormat::Vrm
+                    | ModelFormat::Dxf
+                    | ModelFormat::Step
+                    | ModelFormat::Iges
+            )
+        )
+}
+
 fn bake_scene(source: &Key, cancelled: &AtomicBool) -> Result<OrbitLoop, clip_orbit::SceneError> {
+    if !little_clip_core::file_format::is_splat_file(&source.path) {
+        return Err(clip_orbit::SceneError::MeshGlb);
+    }
     let host = std::env::current_exe()?;
     // Cargo puts unit-test hosts in deps/ beside the profile's binaries.
     let directory = host
@@ -258,7 +281,7 @@ pub(crate) fn retain_visible(
         .iter()
         .filter_map(|slot| manager.get(slot.slot_id))
         .filter_map(little_clip_core::ClipItem::file_path)
-        .filter(|path| little_clip_core::file_format::is_splat_file(path))
+        .filter(|path| deferred(path))
         .collect();
     renderer
         .scene_previews

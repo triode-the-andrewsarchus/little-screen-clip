@@ -4,19 +4,31 @@
 //! diffuse color tinting, and multi-format model loading for STL, Wavefront OBJ,
 //! glTF / GLB, and static FBX assets.
 
+mod cad;
+mod dxf;
+mod import;
+#[cfg(test)]
+mod import_tests;
+pub use import::{Details, Mark};
 #[path = "model3d/fbx.rs"]
 mod fbx;
 #[path = "model3d/inputs.rs"]
 mod inputs;
 #[path = "model3d/materials.rs"]
 pub mod materials;
+mod ply;
+mod printing;
+mod vrm;
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +140,7 @@ pub(crate) fn release_models() {
 fn model_retained_bytes(model: &Model3d) -> usize {
     std::mem::size_of::<Model3d>()
         .saturating_add(model.name.capacity())
+        .saturating_add(model.details.retained_bytes())
         .saturating_add(
             model
                 .triangles
@@ -375,6 +388,20 @@ pub enum ModelFormat {
     Gltf,
     /// Autodesk FBX (.fbx), imported as a static scene.
     Fbx,
+    /// Manufacturing package with a default build.
+    ThreeMf,
+    /// Additive manufacturing geometry.
+    Amf,
+    /// Static humanoid avatar.
+    Vrm,
+    /// Polygon mesh or point cloud, excluding Gaussian splats.
+    Ply,
+    /// AutoCAD ASCII Drawing Exchange Format.
+    Dxf,
+    /// STEP physical file with tessellated solid faces.
+    Step,
+    /// IGES model with tessellated faces.
+    Iges,
 }
 
 impl ModelFormat {
@@ -385,9 +412,31 @@ impl ModelFormat {
             Self::Obj => "OBJ",
             Self::Gltf => "GLTF",
             Self::Fbx => "FBX",
+            Self::ThreeMf => "3MF",
+            Self::Amf => "AMF",
+            Self::Vrm => "VRM",
+            Self::Ply => "PLY",
+            Self::Dxf => "DXF",
+            Self::Step => "STEP",
+            Self::Iges => "IGES",
         }
     }
 
+    /// Whether the conventional build plane is XY.
+    pub fn z_up(self) -> bool {
+        matches!(
+            self,
+            Self::Stl | Self::ThreeMf | Self::Amf | Self::Dxf | Self::Step | Self::Iges
+        )
+    }
+    /// Coordinate units after import.
+    pub fn units(self) -> &'static str {
+        match self {
+            Self::Fbx | Self::Vrm => "m",
+            Self::ThreeMf | Self::Amf | Self::Step | Self::Iges => "mm",
+            _ => "model units",
+        }
+    }
     /// Identifies model format from file extension.
     pub fn from_extension(ext: &str) -> Option<Self> {
         let ext = ext.trim().to_ascii_lowercase();
@@ -396,12 +445,19 @@ impl ModelFormat {
             "obj" => Some(Self::Obj),
             "gltf" | "glb" => Some(Self::Gltf),
             "fbx" => Some(Self::Fbx),
+            "3mf" => Some(Self::ThreeMf),
+            "amf" => Some(Self::Amf),
+            "vrm" => Some(Self::Vrm),
+            "ply" => Some(Self::Ply),
+            "dxf" => Some(Self::Dxf),
+            "step" | "stp" => Some(Self::Step),
+            "iges" | "igs" => Some(Self::Iges),
             _ => None,
         }
     }
 }
 
-/// Returns `true` for a supported mesh extension (.stl, .obj, .gltf, .glb, .fbx).
+/// Returns `true` for a supported mesh or point-cloud extension.
 pub fn is_3d_model_file<P: AsRef<Path>>(path: P) -> bool {
     let p = path.as_ref();
     if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
@@ -428,6 +484,9 @@ pub struct Model3d {
     pub name: String,
     /// Underlying file format.
     pub format: ModelFormat,
+    /// Imported properties and non-surface primitives.
+    #[serde(default)]
+    pub details: Details,
     /// Triangle facets making up the 3D surface.
     pub triangles: Vec<Triangle>,
     /// Pre-downsampled triangles (~2,000 facets) for microsecond card preview rasterization.
@@ -457,11 +516,26 @@ impl Model3d {
 
     /// Loads a 3D model file from disk, auto-detecting format from extension.
     pub fn load_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
-        let path = path.as_ref();
-        Self::load_input(path, &mut inputs::open(path)?, usize::MAX)
+        Self::load_file_cancellable(path.as_ref(), &AtomicBool::new(false))
     }
 
-    fn load_input(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
+    /// Loads a file and cancels any external tessellation when the viewer closes.
+    ///
+    /// # Errors
+    /// Reports inaccessible, cancelled, unsupported or malformed sources.
+    pub fn load_file_cancellable(path: &Path, token: &AtomicBool) -> Result<Self, String> {
+        Self::load_input(path, &mut inputs::open(path)?, usize::MAX, token)
+    }
+
+    fn load_input(
+        path: &Path,
+        input: &mut File,
+        limit: usize,
+        token: &AtomicBool,
+    ) -> Result<Self, String> {
+        if token.load(Ordering::Relaxed) {
+            return Err("Model loading cancelled".into());
+        }
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -475,8 +549,23 @@ impl Model3d {
             .to_string();
 
         match format {
-            ModelFormat::Stl => {
-                let bytes = inputs::bounded(input, limit)?;
+            ModelFormat::Step | ModelFormat::Iges => {
+                let bytes = inputs::bounded(input, limit.min(cad::INPUT))?;
+                cad::load(bytes, name, format, token)
+            }
+            ModelFormat::Dxf
+            | ModelFormat::ThreeMf
+            | ModelFormat::Amf
+            | ModelFormat::Ply
+            | ModelFormat::Vrm
+            | ModelFormat::Stl => {
+                let cap = match format {
+                    ModelFormat::Dxf => dxf::MAX_INPUT,
+                    ModelFormat::ThreeMf | ModelFormat::Amf => printing::MAX_XML,
+                    ModelFormat::Ply | ModelFormat::Vrm => 256 << 20,
+                    _ => inputs::MAX_SOURCE,
+                };
+                let bytes = inputs::bounded(input, limit.min(cap))?;
                 Self::load_bytes(&bytes, ext, name)
             }
             ModelFormat::Obj => Self::load_obj_file(path, input, limit, name),
@@ -511,10 +600,19 @@ impl Model3d {
     /// # Errors
     /// Returns an error if the input exceeds the byte limit, changes during
     /// import, or cannot be decoded.
-    pub fn load_cached_input(
+    pub fn load_cached_input(path: &Path, input: File, limit: usize) -> Result<Arc<Self>, String> {
+        Self::load_cached_input_cancellable(path, input, limit, &AtomicBool::new(false))
+    }
+
+    /// Load a pinned model with cancellation for external conversion workers.
+    ///
+    /// # Errors
+    /// Reports import failures, cancellations and changes to the pinned input.
+    pub fn load_cached_input_cancellable(
         path: &Path,
         mut input: File,
         limit: usize,
+        token: &AtomicBool,
     ) -> Result<Arc<Self>, String> {
         let source = pinned_revision(&input).ok_or("Invalid mesh file")?;
         if source.len > limit as u64 {
@@ -535,7 +633,7 @@ impl Model3d {
         let newly_loaded = cached.is_none();
         let model = match cached {
             Some(model) => model,
-            None => Arc::new(Self::load_input(path, &mut input, limit)?),
+            None => Arc::new(Self::load_input(path, &mut input, limit, token)?),
         };
         if pinned_revision(&input).as_ref() != Some(&source) {
             return Err("Mesh changed during import.".into());
@@ -559,6 +657,22 @@ impl Model3d {
         let format = ModelFormat::from_extension(ext)
             .ok_or_else(|| format!("Unsupported 3D file format: .{}", ext))?;
         match format {
+            ModelFormat::Step | ModelFormat::Iges => {
+                if buffer.len() > cad::INPUT {
+                    return Err("CAD source exceeds the 64 MiB limit".into());
+                }
+                cad::load(
+                    buffer.to_vec(),
+                    default_name,
+                    format,
+                    &AtomicBool::new(false),
+                )
+            }
+            ModelFormat::Dxf => dxf::parse(buffer)?.mesh(default_name, format),
+            ModelFormat::ThreeMf => printing::three_mf(buffer)?.mesh(default_name, format),
+            ModelFormat::Amf => printing::amf(buffer)?.mesh(default_name, format),
+            ModelFormat::Ply => ply::parse(buffer)?.mesh(default_name, format),
+            ModelFormat::Vrm => vrm::parse(buffer)?.mesh(default_name, format),
             ModelFormat::Stl => {
                 let geom = scenix_loader::stl::load_bytes(buffer)
                     .map_err(|e| format!("Failed to parse STL bytes: {:?}", e))?;
@@ -639,8 +753,39 @@ impl Model3d {
         triangles: Vec<Triangle>,
         preview_budget: usize,
     ) -> Result<Self, String> {
-        if triangles.is_empty() {
-            return Err("3D model contains no triangles".to_string());
+        Self::from_geometry(
+            name,
+            format,
+            import::Geometry {
+                triangles,
+                ..Default::default()
+            },
+            preview_budget,
+        )
+    }
+
+    /// Counts primitives by type for model badges and thumbnails.
+    pub fn summary(&self) -> String {
+        if !self.triangles.is_empty() {
+            return format!("{} triangles", self.triangles.len());
+        }
+        let primitive = if self.format == ModelFormat::Ply {
+            "points"
+        } else {
+            "strokes"
+        };
+        format!("{} {primitive}", self.details.marks.len())
+    }
+
+    fn from_geometry(
+        name: String,
+        format: ModelFormat,
+        data: import::Geometry,
+        preview_budget: usize,
+    ) -> Result<Self, String> {
+        let import::Geometry { triangles, details } = data;
+        if triangles.is_empty() && details.marks.is_empty() {
+            return Err("3D model contains no geometry".to_string());
         }
 
         let mut min_x = f32::INFINITY;
@@ -650,27 +795,21 @@ impl Model3d {
         let mut max_y = f32::NEG_INFINITY;
         let mut max_z = f32::NEG_INFINITY;
 
-        for t in &triangles {
-            for v in &[t.v1, t.v2, t.v3] {
-                if v.x < min_x {
-                    min_x = v.x;
-                }
-                if v.x > max_x {
-                    max_x = v.x;
-                }
-                if v.y < min_y {
-                    min_y = v.y;
-                }
-                if v.y > max_y {
-                    max_y = v.y;
-                }
-                if v.z < min_z {
-                    min_z = v.z;
-                }
-                if v.z > max_z {
-                    max_z = v.z;
-                }
+        let corners = triangles.iter().flat_map(|t| [t.v1, t.v2, t.v3]);
+        let marks = details
+            .marks
+            .iter()
+            .flat_map(|mark| std::iter::once(mark.start).chain(mark.end));
+        for v in corners.chain(marks) {
+            if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+                return Err("Non-finite model vertex".into());
             }
+            min_x = min_x.min(v.x);
+            max_x = max_x.max(v.x);
+            min_y = min_y.min(v.y);
+            max_y = max_y.max(v.y);
+            min_z = min_z.min(v.z);
+            max_z = max_z.max(v.z);
         }
 
         let min_bounds = Vec3::new(min_x, min_y, min_z);
@@ -693,6 +832,7 @@ impl Model3d {
         Ok(Self {
             name,
             format,
+            details,
             triangles,
             thumbnail_triangles,
             min_bounds,
@@ -970,6 +1110,7 @@ mod tests {
         Arc::new(Model3d {
             name: "cache test model".to_owned(),
             format: ModelFormat::Stl,
+            details: Default::default(),
             triangles: vec![triangle; triangle_count],
             thumbnail_triangles: Vec::new(),
             min_bounds: Vec3::ZERO,

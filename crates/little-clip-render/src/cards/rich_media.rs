@@ -148,12 +148,13 @@ impl ScreenRenderer {
         y += 28.0;
 
         let info = format!(
-            "{} • {} facets • {:.1}×{:.1}×{:.1}mm",
+            "{} • {} • {:.1}×{:.1}×{:.1} {}",
             mesh.name,
-            mesh.triangles.len(),
+            mesh.summary(),
             mesh.size.x,
             mesh.size.y,
-            mesh.size.z
+            mesh.size.z,
+            mesh.format.units()
         );
         self.draw_text_clipped(
             pixmap,
@@ -210,7 +211,7 @@ impl ScreenRenderer {
         let sin_x = tilt_x.sin();
         let cos_x = tilt_x.cos();
 
-        let is_z_up = mesh.format == model3d::ModelFormat::Stl;
+        let is_z_up = mesh.format.z_up();
         let center = mesh.center;
         let max_dim = mesh.max_dimension.max(0.001);
         let scale = (vp_w.min(vp_h) * 0.42) / (max_dim * 0.5);
@@ -226,6 +227,23 @@ impl ScreenRenderer {
             &mesh.triangles
         };
         let step = source_triangles.len().div_ceil(budget).max(1);
+
+        let transform_v = |v: model3d::Vec3| -> (f32, f32, f32) {
+            let (dx, dy, dz) = if is_z_up {
+                (v.x - center.x, v.z - center.z, -(v.y - center.y))
+            } else {
+                (v.x - center.x, v.y - center.y, v.z - center.z)
+            };
+
+            let rx = dx * cos_y + dz * sin_y;
+            let rz = -dx * sin_y + dz * cos_y;
+            let ry = dy;
+
+            let fy = ry * cos_x - rz * sin_x;
+            let fz = ry * sin_x + rz * cos_x;
+
+            (cx + rx * scale, cy - fy * scale, fz)
+        };
 
         let mut projected = Vec::with_capacity(source_triangles.len() / step + 1);
         for tri in source_triangles.iter().step_by(step) {
@@ -245,23 +263,6 @@ impl ScreenRenderer {
             if rotated_normal.z <= 0.02 {
                 continue;
             }
-
-            let transform_v = |v: model3d::Vec3| -> (f32, f32, f32) {
-                let (dx, dy, dz) = if is_z_up {
-                    (v.x - center.x, v.z - center.z, -(v.y - center.y))
-                } else {
-                    (v.x - center.x, v.y - center.y, v.z - center.z)
-                };
-
-                let rx = dx * cos_y + dz * sin_y;
-                let rz = -dx * sin_y + dz * cos_y;
-                let ry = dy;
-
-                let fy = ry * cos_x - rz * sin_x;
-                let fz = ry * sin_x + rz * cos_x;
-
-                (cx + rx * scale, cy - fy * scale, fz)
-            };
 
             let (p1x, p1y, p1z) = transform_v(tri.v1);
             let (p2x, p2y, p2z) = transform_v(tri.v2);
@@ -299,6 +300,27 @@ impl ScreenRenderer {
             (wire_c.blue() * 255.0) as u8,
             220,
         ));
+
+        let mark_step = mesh.details.marks.len().div_ceil(budget).max(1);
+        let mut paint = Paint::default();
+        for mark in mesh.details.marks.iter().step_by(mark_step) {
+            let (x, y, _) = transform_v(mark.start);
+            paint.set_color(
+                mark.color
+                    .map_or(base_c, |[r, g, b]| Color::from_rgba8(r, g, b, 255)),
+            );
+            if let Some(end) = mark.end {
+                let (ex, ey, _) = transform_v(end);
+                let mut line = PathBuilder::new();
+                line.move_to(x, y);
+                line.line_to(ex, ey);
+                if let Some(path) = line.finish() {
+                    pixmap.stroke_path(&path, &paint, &line_stroke, Transform::identity(), None);
+                }
+            } else if let Some(rect) = tiny_skia::Rect::from_xywh(x - 1., y - 1., 2., 2.) {
+                pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+            }
+        }
 
         for (_, diff, tri_color, (p1x, p1y), (p2x, p2y), (p3x, p3y)) in projected {
             let mut pb = PathBuilder::new();

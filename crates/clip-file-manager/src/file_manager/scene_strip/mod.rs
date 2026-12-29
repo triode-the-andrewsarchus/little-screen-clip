@@ -1,5 +1,17 @@
 //! Four progressive orbit views and one coalesced live hover renderer.
 mod backend;
+#[cfg(test)]
+pub(super) fn test_first_frame(entry: &Entry) -> Result<image::RgbaImage, String> {
+    let ready = backend::load(
+        &entry.path,
+        entry.revision,
+        backend::camera(0, 0.),
+        SIZE,
+        &Default::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
+    Ok(ready.frame.image)
+}
 pub(super) use backend::thumbnail;
 mod hover;
 mod ui;

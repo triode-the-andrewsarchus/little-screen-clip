@@ -201,6 +201,7 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     let model = little_clip_core::presentation::model3d::Model3d {
         name: "synthetic.obj".to_owned(),
         format: little_clip_core::presentation::model3d::ModelFormat::Obj,
+        details: Default::default(),
         triangles: Vec::new(),
         thumbnail_triangles: Vec::new(),
         min_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
@@ -346,6 +347,7 @@ fn ready_idle_3d_viewer_escape_returns_to_originating_workbench_view() {
     let model = little_clip_core::presentation::model3d::Model3d {
         name: "ready synthetic.obj".to_owned(),
         format: little_clip_core::presentation::model3d::ModelFormat::Obj,
+        details: Default::default(),
         triangles: Vec::new(),
         thumbnail_triangles: Vec::new(),
         min_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
