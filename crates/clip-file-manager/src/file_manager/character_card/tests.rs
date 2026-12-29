@@ -26,7 +26,7 @@ fn row_and_viewer_detect_the_same_real_image_and_reject_a_substituted_source() {
         let data = image_strip::load(&path, entry.revision, &cancelled);
         let analysis = data.photo.expect("decoded photo");
         let decoded = DecodedImageData::from_path(&path).unwrap();
-        let prepared = Prepared::detect(&decoded, &cancelled);
+        let prepared = Prepared::detect(&decoded, &cancelled, &mut None);
         assert_eq!(analysis.card.is_some(), prepared.is_some());
         (entry, analysis)
     };

@@ -10,6 +10,7 @@ use crate::{
     splat_view::SplatViewerState,
     spreadsheet_view::SpreadsheetViewerState,
 };
+use clip_file_formats::workflow::Graph;
 use clip_studios::diff_view::DiffViewerState;
 use egui::{Context, Ui};
 use little_clip_core::{AppConfig, BackgroundJobs, JobError, JobTicket, palette::AppPalette};
@@ -54,9 +55,10 @@ enum Loaded {
         DecodedImageData,
         FileSource,
         Option<Box<super::character_card::Prepared>>,
+        Option<Graph>,
     ),
     Audio(Option<little_clip_core::audio::AudioMetadata>, FileSource),
-    Text(Box<super::text_editor::TextSession>),
+    Text(Box<super::text_editor::TextSession>, Option<Graph>),
     Sheet(little_clip_core::presentation::spreadsheet::SpreadsheetData),
     Midi(little_clip_core::presentation::midi::MidiData),
     Handwritten,
@@ -156,6 +158,7 @@ pub(super) struct Viewers {
     pub(super) archive_location: Option<(PathBuf, PathBuf)>,
     pub(super) archive_export_directory: Option<PathBuf>,
     session: Option<ViewerSession>,
+    workflow: Option<super::workflow_view::Workflow>,
     path: Option<PathBuf>,
     error: Option<String>,
     pub(super) external_request: Option<super::external::Request>,
@@ -490,7 +493,13 @@ impl Viewers {
                     self.path = None;
                 }
             }
-            Ok(loaded) => {
+            Ok(mut loaded) => {
+                self.workflow = match &mut loaded {
+                    Loaded::Image(_, _, _, graph) | Loaded::Text(_, graph) => {
+                        graph.take().map(super::workflow_view::Workflow::new)
+                    }
+                    _ => None,
+                };
                 let mut opened = session(
                     loaded,
                     path,
@@ -1074,6 +1083,11 @@ impl Viewers {
         let Some(viewer) = &mut self.session else {
             return;
         };
+        if let Some(workflow) = &mut self.workflow
+            && workflow.show(ui, palette, close)
+        {
+            return;
+        }
         let mut target = self
             .link_back
             .as_ref()
@@ -1195,6 +1209,7 @@ impl Viewers {
             state.stop_playback();
         }
         self.session = None;
+        self.workflow = None;
         self.source = None;
         self.source_path = None;
         self.source_request = None;
@@ -1454,8 +1469,10 @@ fn load_image(
     if FileSource::capture(path)? != source {
         return Err("Source changed while opening; open it again.".into());
     }
-    let card = super::character_card::Prepared::detect(&decoded, cancelled).map(Box::new);
-    Ok(Loaded::Image(decoded, source, card))
+    let mut graph = None;
+    let card =
+        super::character_card::Prepared::detect(&decoded, cancelled, &mut graph).map(Box::new);
+    Ok(Loaded::Image(decoded, source, card, graph))
 }
 
 fn load_scoped(
@@ -1604,12 +1621,20 @@ fn load_scoped(
             }),
             little_clip_core::document::PreparedOfficePreview::Markdown(md) => {
                 let text_session = super::text_editor::TextSession::from_markdown(path, md, config);
-                Ok(Loaded::Text(Box::new(text_session)))
+                Ok(Loaded::Text(Box::new(text_session), None))
             }
         },
         Kind::Text | Kind::Document(Format::Subtitle) => {
-            super::text_editor::TextSession::load(path, config)
-                .map(|state| Loaded::Text(Box::new(state)))
+            let state = super::text_editor::TextSession::load(path, config)?;
+            let graph = path
+                .extension()
+                .filter(|s| s.eq_ignore_ascii_case("json"))
+                .and_then(|_| {
+                    let mut file =
+                        little_clip_core::kernel_interface::open_content(path, true).ok()?;
+                    Graph::read_json(path, &mut file, metadata.len(), cancelled)
+                });
+            Ok(Loaded::Text(Box::new(state), graph))
         }
         Kind::Video => video::prepare(path).map(Loaded::Video),
         Kind::External => Ok(Loaded::External),
@@ -1734,7 +1759,7 @@ fn session(
         Loaded::System(document) => {
             ViewerSession::System(super::system::Inspector::new(*document).into())
         }
-        Loaded::Image(data, source, card) => {
+        Loaded::Image(data, source, card, _) => {
             let title = super::display_path(&path);
             let image = Box::new(
                 ImagePreviewState::from_decoded(data, Some(path), title, config)
@@ -1757,7 +1782,7 @@ fn session(
         Loaded::VideoAudio(prepared) => {
             ViewerSession::Shared(Studio::Audio(Box::new(prepared.studio(config))))
         }
-        Loaded::Text(state) => ViewerSession::Shared(Studio::Text(state)),
+        Loaded::Text(state, _) => ViewerSession::Shared(Studio::Text(state)),
         Loaded::Sheet(data) => {
             ViewerSession::Shared(Studio::Sheet(SpreadsheetViewerState::new(data, Some(path))))
         }
@@ -1863,6 +1888,28 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn comfy_json_keeps_source_and_loads_an_inspectable_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workflow.json");
+        std::fs::write(
+            &path,
+            r#"{"nodes":[{"id":1,"type":"Sampler","pos":[10,20]}],"links":[]}"#,
+        )
+        .unwrap();
+        let token = std::sync::atomic::AtomicBool::new(false);
+        let Loaded::Text(_, Some(graph)) = load(&path, &AppConfig::default(), &token).unwrap()
+        else {
+            panic!("Missing workflow")
+        };
+        assert_eq!(graph.nodes[0].0, "Sampler");
+        std::fs::write(&path, r#"{"version":2}"#).unwrap();
+        assert!(matches!(
+            load(&path, &AppConfig::default(), &token).unwrap(),
+            Loaded::Text(_, None)
+        ));
     }
 
     #[test]
@@ -2351,7 +2398,7 @@ mod tests {
         std::fs::write(&path, "<notes><sample>ordinary XML</sample></notes>").unwrap();
         assert!(matches!(
             load(&path, &AppConfig::default(), &cancelled).unwrap(),
-            Loaded::Text(_)
+            Loaded::Text(..)
         ));
     }
 
@@ -2816,7 +2863,7 @@ internal events logged
             )
             .unwrap();
             assert_eq!((thumbnail.width, thumbnail.height), (16, 8));
-            let Loaded::Image(data, _, None) = load(
+            let Loaded::Image(data, _, None, None) = load(
                 &path,
                 &AppConfig::default(),
                 &std::sync::atomic::AtomicBool::new(false),
@@ -2844,7 +2891,7 @@ internal events logged
             .save(&path)
             .unwrap();
         let original = std::fs::read(&path).unwrap();
-        let Loaded::Image(data, source, None) = load(
+        let Loaded::Image(data, source, None, None) = load(
             &path,
             &AppConfig::default(),
             &std::sync::atomic::AtomicBool::new(false),
@@ -2888,7 +2935,7 @@ internal events logged
             &std::sync::atomic::AtomicBool::new(false),
         )
         .unwrap();
-        let Loaded::Image(_, source, None) = loaded else {
+        let Loaded::Image(_, source, None, None) = loaded else {
             panic!("expected Picture Studio");
         };
         assert_eq!(source.path(), path);

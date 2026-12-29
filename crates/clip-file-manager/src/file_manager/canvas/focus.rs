@@ -36,38 +36,7 @@ pub(super) struct Interaction {
     offline: Offline,
     sprite: files::reference::AnimationControls,
 }
-#[derive(Default)]
-struct Plane {
-    factor: Option<f32>,
-    pan: Vec2,
-}
-impl Plane {
-    fn region(&mut self, ui: &mut Ui, size: Vec2) -> (Rect, Rect) {
-        let (rect, response) = ui.allocate_exact_size(
-            ui.available_size().max(Vec2::splat(1.)),
-            egui::Sense::click_and_drag(),
-        );
-        let size = size.max(Vec2::splat(1.));
-        if response.double_clicked() {
-            *self = Self::default()
-        }
-        if response.dragged() {
-            self.pan += response.drag_delta();
-        }
-        let mut factor = self.factor.unwrap_or(1.);
-        if let Some((at, wheel)) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical) {
-            let next = (factor * (wheel.y * 0.005).exp()).clamp(0.2, 24.);
-            self.pan += (at - rect.center() - self.pan) * (1. - next / factor);
-            factor = next;
-            self.factor = Some(next);
-        }
-        let fit = (rect.size() / size).min_elem();
-        (
-            rect,
-            Rect::from_center_size(rect.center() + self.pan, size * (fit * factor)),
-        )
-    }
-}
+use files::navigation::Plane;
 fn held(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }

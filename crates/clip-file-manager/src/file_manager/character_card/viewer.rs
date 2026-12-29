@@ -27,9 +27,13 @@ impl Prepared {
     pub(in crate::file_manager) fn detect(
         image: &DecodedImageData,
         cancelled: &AtomicBool,
+        graph: &mut Option<clip_file_formats::workflow::Graph>,
     ) -> Option<Self> {
-        let mut card =
-            character_card::document(&mut Cursor::new(image.encoded_bytes()), cancelled)?;
+        let mut card = character_card::document_with_workflow(
+            &mut Cursor::new(image.encoded_bytes()),
+            cancelled,
+            graph,
+        )?;
         if cancelled.load(Ordering::Relaxed) {
             return None;
         }

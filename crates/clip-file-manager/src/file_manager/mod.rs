@@ -89,6 +89,7 @@ mod video_playback;
 mod video_timeline;
 mod view_preferences;
 mod viewers;
+mod workflow_view;
 pub use app::{run, run_file, run_location, run_pinned_map};
 #[cfg(test)]
 mod tests;

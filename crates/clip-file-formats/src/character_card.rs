@@ -267,7 +267,17 @@ pub fn summary(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Option
 }
 
 pub fn document(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Option<Document> {
-    let card = container::read(input, cancelled)?;
+    document_with_workflow(input, cancelled, &mut None)
+}
+
+/// Collect optional ComfyUI metadata during the same bounded PNG scan.
+pub fn document_with_workflow(
+    input: &mut (impl Read + Seek),
+    cancelled: &AtomicBool,
+    workflow: &mut Option<crate::workflow::Graph>,
+) -> Option<Document> {
+    let card = container::scan(input, cancelled, Some(workflow))?;
+    *workflow = None;
     Some(Document {
         summary: card.summary(),
         fields: details(card.data()),

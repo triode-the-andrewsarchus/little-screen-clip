@@ -168,6 +168,39 @@ impl CanvasTransform {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Plane {
+    pub(super) factor: Option<f32>,
+    pan: Vec2,
+}
+impl Plane {
+    pub fn region(&mut self, ui: &mut egui::Ui, size: Vec2) -> (Rect, Rect) {
+        let (rect, response) = ui.allocate_exact_size(
+            ui.available_size().max(Vec2::splat(1.)),
+            egui::Sense::click_and_drag(),
+        );
+        let size = size.max(Vec2::splat(1.));
+        if response.double_clicked() {
+            *self = Self::default()
+        }
+        if response.dragged() {
+            self.pan += response.drag_delta();
+        }
+        let mut factor = self.factor.unwrap_or(1.);
+        if let Some((at, wheel)) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical) {
+            let next = (factor * (wheel.y * 0.005).exp()).clamp(0.2, 24.);
+            self.pan += (at - rect.center() - self.pan) * (1. - next / factor);
+            factor = next;
+            self.factor = Some(next);
+        }
+        let fit = (rect.size() / size).min_elem();
+        (
+            rect,
+            Rect::from_center_size(rect.center() + self.pan, size * (fit * factor)),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
