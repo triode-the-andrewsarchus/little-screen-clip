@@ -1,0 +1,309 @@
+use super::*;
+use cozy_chess::{Board, Color, Square, util::parse_san_move};
+use std::collections::HashMap;
+
+pub(super) fn read(bytes: &[u8], ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Expected UTF-8 text")?
+        .trim_start_matches('\u{feff}');
+    if ext == "pgn" {
+        pgn(text, cancel)
+    } else {
+        genealogy(text, cancel)
+    }
+}
+
+fn genealogy(text: &str, token: &AtomicBool) -> Result<Report, String> {
+    if !text.starts_with("0 HEAD") {
+        return Err("Missing GEDCOM header".into());
+    }
+    let mut report = Report::new("GEDCOM");
+    let mut ids = HashMap::new();
+    let mut relationships = Vec::new();
+    let mut person = None;
+    let mut people = 0;
+    let mut context = "";
+    for line in text.lines() {
+        if token.load(Ordering::Relaxed) {
+            return Err("Genealogy cancelled".into());
+        }
+        let mut fields = line.splitn(3, ' ');
+        let (Some(level), Some(tag)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let value = fields.next().unwrap_or_default();
+        if level == "0" {
+            person = None;
+            context = "";
+            if !matches!(value, "INDI" | "FAM") || !tag.starts_with('@') {
+                continue;
+            }
+            if !report.row(tag, if value == "INDI" { "Person" } else { "Family" }, tag) {
+                break;
+            }
+            people += usize::from(value == "INDI");
+            let i = report.rows.len() - 1;
+            if ids.insert(tag, i).is_some() {
+                return Err("Duplicate GEDCOM reference".into());
+            }
+            person = Some(i);
+            continue;
+        }
+        let Some(i) = person else { continue };
+        update_record(
+            &mut report.rows[i],
+            &mut context,
+            level,
+            tag,
+            value,
+            &mut report.limited,
+        );
+        if matches!(tag, "CHIL" | "HUSB" | "WIFE" | "FAMC" | "FAMS") {
+            if relationships.len() >= 50_000 {
+                report.limited = true;
+                break;
+            }
+            relationships.push((i, value));
+        }
+    }
+    if people == 0 {
+        return Err("No individuals found".into());
+    }
+    report.summary = format!(
+        "{people} people · {} families · select a relative or family link",
+        report.rows.len() - people
+    );
+    report.visual = Visual::Family(family_links(&ids, relationships));
+    report.text_bytes = report
+        .rows
+        .iter()
+        .map(|r| r.name.capacity() + r.value.capacity() + r.detail.capacity())
+        .sum();
+    Ok(report)
+}
+
+fn family_links(ids: &HashMap<&str, usize>, relationships: Vec<(usize, &str)>) -> Vec<Vec<usize>> {
+    let mut links = vec![vec![]; ids.len()];
+    for (i, to) in relationships {
+        if let Some(&j) = ids.get(to) {
+            links[i].push(j);
+            links[j].push(i);
+        }
+    }
+    for row in &mut links {
+        row.sort_unstable();
+        row.dedup();
+    }
+    links
+}
+
+fn update_record<'a>(
+    row: &mut Row,
+    context: &mut &'a str,
+    level: &str,
+    tag: &'a str,
+    value: &str,
+    limited: &mut bool,
+) {
+    if level == "1" {
+        *context = tag;
+    }
+    if tag == "NAME" && level == "1" {
+        row.name = value[..value.floor_char_boundary(512)].replace('/', "");
+        *limited |= value.len() > 512;
+    } else if tag == "DATE" && matches!(*context, "BIRT" | "DEAT" | "MARR") {
+        if row.value.len() + value.len() <= 1024 {
+            row.value += &format!(" · {context} {value}");
+        } else {
+            *limited = true;
+        }
+    }
+    if row.detail.len() + tag.len() + value.len() <= 256 << 10 {
+        row.detail += &format!("\n{tag}  {value}");
+    } else {
+        *limited = true;
+    }
+}
+
+fn position(board: &Board) -> [u8; 64] {
+    std::array::from_fn(|i| {
+        let square = Square::index(i ^ 56);
+        let Some(piece) = board.piece_on(square) else {
+            return b' ';
+        };
+        let letter = b"pnbrqk"[piece as usize];
+        if board.color_on(square) == Some(Color::White) {
+            letter.to_ascii_uppercase()
+        } else {
+            letter
+        }
+    })
+}
+fn mainline(text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut nesting = 0u32;
+    let mut comment = false;
+    for line in text.lines() {
+        if line.starts_with('%') {
+            continue;
+        }
+        for c in line.chars() {
+            match c {
+                '}' if comment => {
+                    comment = false;
+                    out.push(' ');
+                }
+                _ if comment => (),
+                '{' => comment = true,
+                ';' => break,
+                '(' => nesting += 1,
+                ')' => {
+                    nesting = nesting
+                        .checked_sub(1)
+                        .ok_or("Unexpected PGN variation end")?
+                }
+                _ if nesting == 0 => out.push(c),
+                _ => (),
+            }
+        }
+        out.push(' ');
+    }
+    if comment || nesting != 0 {
+        return Err("Unclosed PGN variation or comment".into());
+    }
+    Ok(out)
+}
+struct Game<'a> {
+    tags: HashMap<&'a str, &'a str>,
+    moves: String,
+    multiple: bool,
+}
+fn first_game(text: &str) -> Result<Game<'_>, String> {
+    let mut tags = HashMap::new();
+    let mut moves = String::new();
+    let mut multiple = false;
+    for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if line.starts_with('[') {
+            if !moves.is_empty() {
+                multiple = true;
+                break;
+            }
+            let (key, value) = line
+                .trim_matches(['[', ']'])
+                .split_once(' ')
+                .ok_or("Malformed PGN tag")?;
+            if key.len() > 128 || value.len() > 4096 || tags.len() >= 256 {
+                return Err("Oversized PGN header".into());
+            }
+            tags.insert(key, value.trim_matches('"'));
+        } else {
+            moves.push_str(line);
+            moves.push('\n');
+        }
+    }
+    Ok(Game {
+        tags,
+        moves,
+        multiple,
+    })
+}
+
+fn pgn(text: &str, token: &AtomicBool) -> Result<Report, String> {
+    let Game {
+        tags,
+        moves,
+        multiple,
+    } = first_game(text)?;
+    let mut board = match tags.get("FEN") {
+        Some(f) => Board::from_fen(f, false).map_err(|_| "Invalid starting FEN")?,
+        None => Board::default(),
+    };
+    let tag = |name, default| tags.get(name).copied().unwrap_or(default);
+    let mut report = Report::new(format!(
+        "{}  ·  {}",
+        tag("White", "White"),
+        tag("Black", "Black")
+    ));
+    report.limited = multiple;
+    report.summary = format!(
+        "{}   {}   {}   ·   Main line",
+        tag("Event", ""),
+        tag("Date", ""),
+        tag("Result", "")
+    );
+    report.row("Starting position", "", board.to_string());
+    let mut boards = vec![position(&board)];
+    for raw in mainline(&moves)?.split_whitespace() {
+        if token.load(Ordering::Relaxed) {
+            return Err("PGN cancelled".into());
+        }
+        let mv = raw
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(['!', '?']);
+        if mv.starts_with('$') || mv.is_empty() {
+            continue;
+        }
+        if matches!(mv, "1-0" | "0-1" | "1/2-1/2" | "*") {
+            break;
+        }
+        if !apply_move(&mut board, mv, &mut report)? {
+            break;
+        }
+        boards.push(position(&board));
+    }
+    if boards.len() < 2 && tags.is_empty() {
+        return Err("No PGN moves found".into());
+    }
+    report.visual = Visual::Board(boards);
+    Ok(report)
+}
+fn apply_move(board: &mut Board, mv: &str, report: &mut Report) -> Result<bool, String> {
+    if !mv.is_ascii() || mv.len() > 16 {
+        return Err("Invalid algebraic move".into());
+    }
+    let action = parse_san_move(board, mv).map_err(|_| format!("Illegal PGN move {mv}"))?;
+    let number = board.fullmove_number();
+    let turn = if board.side_to_move() == Color::White {
+        "."
+    } else {
+        "..."
+    };
+    board.try_play(action).map_err(|_| "Illegal PGN position")?;
+    Ok(report.row(
+        format!("{number}{turn} {mv}"),
+        action.to_string(),
+        board.to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pgn_tracks_positions_and_skips_variations() {
+        let r = pgn(
+            "[Event \"Sample\"]\n1.e4 {test} (1. d4) e5 2. Nf3 *",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let Visual::Board(b) = r.visual else { panic!() };
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[1][36], b'P');
+        assert_eq!(b[3][45], b'N');
+        assert!(pgn("1. Qe8", &AtomicBool::new(false)).is_err());
+    }
+    #[test]
+    fn family_links_are_bidirectional() {
+        let doc = genealogy(
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Test /Example/\n0 @F1@ FAM\n1 CHIL @I1@\n0 TRLR",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let Visual::Family(links) = doc.visual else {
+            panic!()
+        };
+        assert_eq!(links, [vec![1], vec![0]]);
+    }
+}

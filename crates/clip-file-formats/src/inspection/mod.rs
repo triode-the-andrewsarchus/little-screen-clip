@@ -1,0 +1,299 @@
+//! Bounded, passive inspection from a single retained ordinary file. Rows carry
+//! their visual data so a selection in a strip and a reader uses the same source.
+mod astronomy;
+mod correspondence;
+mod games;
+mod models;
+mod packages;
+mod projects;
+mod tables;
+
+use little_clip_core::{ImageThumbnail, file_source::FileSource};
+use std::{
+    fs::File,
+    io::{Read, Seek},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const MAX_ROWS: usize = 16_384;
+const MAX_TEXT: usize = 8 << 20;
+
+#[derive(Default)]
+pub struct Report {
+    pub title: String,
+    pub summary: String,
+    pub rows: Vec<Row>,
+    pub visual: Visual,
+    pub limited: bool,
+    text_bytes: usize,
+    pub lane_colors: std::collections::BTreeMap<usize, [u8; 3]>,
+    media: Vec<(usize, String)>,
+}
+
+#[derive(Default)]
+pub enum Visual {
+    #[default]
+    List,
+    Timeline {
+        unit: &'static str,
+    },
+    Board(Vec<[u8; 64]>),
+    Score(Vec<Vec<crate::reference::score::Mark>>),
+    Table(Vec<Vec<String>>),
+    Family(Vec<Vec<usize>>),
+    Bits(Vec<Vec<u16>>),
+    Sky {
+        width: usize,
+        height: usize,
+        samples: Vec<f32>,
+    },
+}
+
+pub struct Row {
+    pub name: String,
+    pub value: String,
+    pub detail: String,
+    pub span: Option<Span>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lane: usize,
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Report {
+    fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+    fn row(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> bool {
+        let mut r = Row {
+            name: name.into(),
+            value: value.into(),
+            detail: detail.into(),
+            span: None,
+        };
+        for (s, n) in [
+            (&mut r.name, 512),
+            (&mut r.value, 1024),
+            (&mut r.detail, 256 << 10),
+        ] {
+            if s.len() > n {
+                s.truncate(s.floor_char_boundary(n));
+                s.push('…');
+                s.shrink_to_fit();
+                self.limited = true;
+            }
+        }
+        let len = r.name.capacity() + r.value.capacity() + r.detail.capacity();
+        if self.rows.len() >= MAX_ROWS || self.text_bytes + len > MAX_TEXT {
+            self.limited = true;
+            return false;
+        }
+        self.text_bytes += len;
+        self.rows.push(r);
+        true
+    }
+    fn track_color(&mut self, lane: usize, value: &str) {
+        if let Some(rgb) = value
+            .strip_prefix('#')
+            .filter(|s| s.len() == 6)
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+        {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            self.lane_colors.insert(lane, [r, g, b]);
+        }
+    }
+    fn media_reference(&mut self, reference: &str) {
+        if self.media.len() < 256 && reference.len() <= 4096 {
+            self.media.push((self.rows.len(), reference.to_string()));
+        } else {
+            self.limited = true;
+        }
+    }
+    /// Check relative samples only within the source directory of a locally
+    /// opened project. Canvas and passive folder strips never perform this scan.
+    pub fn check_media(
+        &mut self,
+        dir: &little_clip_core::kernel_interface::DocumentResources,
+        token: &AtomicBool,
+    ) {
+        let mut missing = 0;
+        for (index, name) in std::mem::take(&mut self.media) {
+            if token.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some(row) = self.rows.get_mut(index) else {
+                continue;
+            };
+            let status = match dir.open_reference(&name) {
+                Ok(_) => "Available",
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    missing += 1;
+                    "Missing"
+                }
+                Err(_) => "Unavailable or outside project",
+            };
+            row.detail += &format!("\n{status} · {name}");
+            self.text_bytes += status.len() + name.len() + 4;
+        }
+        if missing > 0 {
+            self.summary += &format!(" · {missing} missing local references");
+        }
+    }
+    fn span(&mut self, lane: usize, start: f64, end: f64) {
+        if start.is_finite()
+            && end.is_finite()
+            && start >= 0.
+            && end >= start
+            && end < 1e25
+            && let Some(row) = self.rows.last_mut()
+        {
+            row.span = Some(Span { lane, start, end });
+        }
+    }
+    pub fn heap_bytes(&self) -> usize {
+        let visual = match &self.visual {
+            Visual::Table(v) => {
+                v.capacity() * size_of::<Vec<String>>()
+                    + v.iter()
+                        .map(|r| {
+                            r.capacity() * size_of::<String>()
+                                + r.iter().map(String::capacity).sum::<usize>()
+                        })
+                        .sum::<usize>()
+            }
+            Visual::Score(v) => {
+                v.capacity() * size_of::<Vec<crate::reference::score::Mark>>()
+                    + v.iter()
+                        .map(|m| m.capacity() * size_of::<crate::reference::score::Mark>())
+                        .sum::<usize>()
+            }
+            Visual::Board(v) => v.capacity() * 64,
+            Visual::Family(v) => {
+                v.capacity() * size_of::<Vec<usize>>()
+                    + v.iter()
+                        .map(|a| a.capacity() * size_of::<usize>())
+                        .sum::<usize>()
+            }
+            Visual::Bits(v) => {
+                v.capacity() * size_of::<Vec<u16>>()
+                    + v.iter().map(|a| a.capacity() * 2).sum::<usize>()
+            }
+            Visual::Sky { samples, .. } => samples.capacity() * 4,
+            _ => 0,
+        };
+        self.text_bytes
+            + self.media.capacity() * size_of::<(usize, String)>()
+            + self
+                .media
+                .iter()
+                .map(|(_, name)| name.capacity())
+                .sum::<usize>()
+            + self.lane_colors.len() * 32
+            + self.summary.capacity()
+            + self.title.capacity()
+            + self.rows.capacity() * size_of::<Row>()
+            + visual
+    }
+}
+
+pub struct Inspection {
+    pub report: Report,
+    pub image: Option<ImageThumbnail>,
+}
+
+fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
+    if file.metadata().map_err(|e| e.to_string())?.len() > limit {
+        return Err("File exceeds the preview limit".into());
+    }
+    let mut result = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut result)
+        .map_err(|e| e.to_string())?;
+    if result.len() as u64 > limit {
+        return Err("Source grew while reading".into());
+    }
+    Ok(result)
+}
+
+pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let source = FileSource::capture_file(file)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    file.rewind().map_err(|e| e.to_string())?;
+    let result = decode(file, ext, cancel)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    source.check_file(file)?;
+    Ok(result)
+}
+
+fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let mut image = None;
+    let report = match ext {
+        "safetensors" | "gguf" | "onnx" => models::read(file, ext, cancel)?,
+        "fcstd" | "mscz" => packages::read(file, ext, &mut image)?,
+        "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => tables::read(file, ext, cancel)?,
+        "fits" | "xisf" => astronomy::read(file, ext, &mut image, cancel)?,
+        "als" | "rpp" | "dawproject" | "bwproject" => projects::read(file, ext, cancel)?,
+        "dbc" => dbc(&bytes(file, 8 << 20)?, cancel)?,
+        "pgn" | "ged" => games::read(&bytes(file, 4 << 20)?, ext, cancel)?,
+        "har" | "mht" | "mhtml" | "mbox" => {
+            correspondence::read(&bytes(file, 16 << 20)?, ext, cancel)?
+        }
+        _ => return Err("Unknown inspection format".into()),
+    };
+    Ok(Inspection { report, image })
+}
+
+fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
+    let db = little_clip_core::engineering::can::dbc::Database::parse(input, cancel)?;
+    let mut report = Report::new(format!("CAN database · {} messages", db.message_count()));
+    let mut bits = Vec::new();
+    'messages: for msg in db.messages() {
+        let id = format!("{} · {}", msg.id, msg.name);
+        if msg.signals.is_empty() && report.row(&id, "No signals", "") {
+            bits.push(Vec::new());
+        }
+        for field in &msg.signals {
+            let detail = format!(
+                "Physical value = raw × {} + {} {}\nBit positions, least significant first · {:?}",
+                field.factor,
+                field.offset,
+                field.unit,
+                field.bits()
+            );
+            if !report.row(
+                &id,
+                format!(
+                    "{} · {} bits  {}",
+                    field.name,
+                    field.bits().len(),
+                    field.unit
+                ),
+                detail,
+            ) {
+                break 'messages;
+            }
+            bits.push(field.bits().to_vec());
+        }
+    }
+    report.summary = format!(
+        "{} fields · select a signal to highlight its bit positions",
+        bits.len()
+    );
+    report.visual = Visual::Bits(bits);
+    Ok(report)
+}

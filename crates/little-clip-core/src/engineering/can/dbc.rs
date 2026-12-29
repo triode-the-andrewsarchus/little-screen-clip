@@ -75,6 +75,11 @@ impl Database {
         Ok(Self { messages })
     }
 
+    /// Lists messages in arbitration ID order for standalone inspection.
+    pub fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages.values()
+    }
+
     /// Looks up the exact standard or extended arbitration identifier.
     pub fn message(&self, id: Identifier) -> Option<&Message> {
         self.messages.get(&id)

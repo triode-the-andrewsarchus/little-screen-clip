@@ -1,0 +1,199 @@
+//! Size and topology inspection. Tensor payloads, external data and inference
+//! runtimes are deliberately outside this reader.
+mod gguf;
+mod onnx;
+use super::*;
+use std::io::BufReader;
+
+pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Report, String> {
+    let mut r = Reader {
+        end: file.metadata().map_err(|e| e.to_string())?.len(),
+        stream: BufReader::new(file),
+        token,
+        steps: 0,
+        position: 0,
+    };
+    match ext {
+        "safetensors" => safe(&mut r),
+        "onnx" => onnx::read(&mut r),
+        _ => gguf::read(&mut r),
+    }
+}
+
+struct Reader<'a> {
+    stream: BufReader<&'a mut File>,
+    end: u64,
+    token: &'a AtomicBool,
+    steps: u32,
+    position: u64,
+}
+type R<T> = Result<T, String>;
+impl Reader<'_> {
+    fn room(&mut self, n: u64) -> R<u64> {
+        self.steps += 1;
+        if self.steps > 4_000_000 || self.token.load(Ordering::Relaxed) {
+            return Err("Model header limit or cancellation".into());
+        }
+        self.position
+            .checked_add(n)
+            .filter(|v| *v <= self.end)
+            .ok_or_else(|| "Truncated model field".into())
+    }
+    fn raw<const N: usize>(&mut self) -> R<[u8; N]> {
+        self.position = self.room(N as u64)?;
+        let mut v = [0; N];
+        self.stream.read_exact(&mut v).map_err(|e| e.to_string())?;
+        Ok(v)
+    }
+    fn bytes(&mut self, n: u64, cap: u64) -> R<Vec<u8>> {
+        self.position = self.room(n)?;
+        if n > cap {
+            return Err("Oversized model header field".into());
+        }
+        let mut data = vec![0; n as usize];
+        self.stream
+            .read_exact(&mut data)
+            .map_err(|e| e.to_string())?;
+        Ok(data)
+    }
+    fn skip(&mut self, n: u64) -> R<()> {
+        self.position = self.room(n)?;
+        self.stream
+            .seek_relative(i64::try_from(n).map_err(|_| "Oversized model field")?)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn u32(&mut self) -> R<u32> {
+        Ok(u32::from_le_bytes(self.raw()?))
+    }
+    fn u64(&mut self) -> R<u64> {
+        Ok(u64::from_le_bytes(self.raw()?))
+    }
+}
+fn parameters(shape: &[u64]) -> R<u64> {
+    if shape.len() > 64 {
+        return Err("Excessive tensor rank".into());
+    }
+    shape.iter().try_fold(1u64, |n, d| {
+        n.checked_mul(*d)
+            .ok_or_else(|| "Oversized tensor shape".to_owned())
+    })
+}
+fn safe(r: &mut Reader<'_>) -> R<Report> {
+    let size = r.u64()?;
+    let header = r.bytes(size, 8 << 20)?;
+    let data_size = r.end - r.position;
+    let mut obj: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&header).map_err(|e| e.to_string())?;
+    let mut report = Report::new(format!(
+        "SafeTensors · {} tensors",
+        obj.len() - usize::from(obj.contains_key("__metadata__"))
+    ));
+    report.visual = Visual::Timeline { unit: "MiB" };
+    if let Some(meta) = obj.remove("__metadata__") {
+        if !meta.is_object() {
+            return Err("Invalid tensor metadata".into());
+        }
+        report.row("Metadata", "Embedded fields", meta.to_string());
+    }
+    safe_ranges(&mut report, obj, data_size)?;
+    Ok(report)
+}
+fn safe_ranges(
+    report: &mut Report,
+    obj: serde_json::Map<String, serde_json::Value>,
+    data_size: u64,
+) -> R<()> {
+    let mut total = 0u128;
+    let mut tensors = Vec::new();
+    #[derive(serde::Deserialize)]
+    struct Tensor {
+        shape: Vec<u64>,
+        dtype: String,
+        data_offsets: [u64; 2],
+    }
+    for (k, v) in obj {
+        let t: Tensor = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        let [start, end] = t.data_offsets;
+        if start > end || end > data_size {
+            return Err("Invalid tensor offsets".into());
+        }
+        total += u128::from(parameters(&t.shape)?);
+        tensors.push((start, end, k, t));
+    }
+    tensors.sort_by_key(|t| (t.0, t.1));
+    let mut pos = 0;
+    for (i, (start, end, k, t)) in tensors.into_iter().enumerate() {
+        if pos != start {
+            return Err("Tensor ranges overlap or have gaps".into());
+        }
+        pos = end;
+        if report.row(
+            k,
+            format!("{}  {:?}  ·  {} B", t.dtype, t.shape, end - start),
+            format!(
+                "{} parameters · payload bytes {start}..{end}",
+                parameters(&t.shape)?
+            ),
+        ) {
+            report.span(i % 8, start as f64 / 1048576., end as f64 / 1048576.);
+        }
+    }
+    if pos != data_size {
+        return Err("Unindexed tensor data".into());
+    }
+    report.summary =
+        format!("{total} parameters · {data_size} bytes · tensor offsets in memory order");
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    fn run(ext: &str, bytes: &[u8], extra: u64) -> R<Report> {
+        let mut f = tempfile::tempfile().unwrap();
+        f.write_all(bytes).unwrap();
+        f.set_len(bytes.len() as u64 + extra).unwrap();
+        f.rewind().unwrap();
+        read(&mut f, ext, &AtomicBool::new(false))
+    }
+    #[test]
+    fn large_sparse_weights_only_need_the_header() {
+        let header = br#"{"a":{"dtype":"F32","shape":[1073741824],"data_offsets":[0,4294967296]}}"#;
+        let mut buf = (header.len() as u64).to_le_bytes().to_vec();
+        buf.extend(header);
+        assert!(run("safetensors", &buf, 0).is_err());
+        assert!(
+            run("safetensors", &buf, 1 << 32)
+                .unwrap()
+                .summary
+                .contains("1073741824")
+        );
+    }
+    #[test]
+    fn gguf_arrays_leave_tensor_directory_aligned() {
+        let mut buf = b"GGUF\x03\0\0\0".to_vec();
+        buf.extend(1u64.to_le_bytes());
+        buf.extend(1u64.to_le_bytes());
+        buf.extend(4u64.to_le_bytes());
+        buf.extend(b"list");
+        buf.extend(9u32.to_le_bytes());
+        buf.extend(4u32.to_le_bytes());
+        buf.extend(2u64.to_le_bytes());
+        buf.extend([0; 8]);
+        buf.extend(1u64.to_le_bytes());
+        buf.push(b'w');
+        buf.extend(1u32.to_le_bytes());
+        buf.extend(1u64.to_le_bytes());
+        buf.extend([0; 12]);
+        let doc = run("gguf", &buf, 44).unwrap();
+        assert_eq!(doc.rows.last().unwrap().name, "w");
+    }
+    #[test]
+    fn onnx_graph_names_and_ops() {
+        let sample = b"\x08\x08\x3a\x0e\x0a\x07\x22\x05ReluX\x5a\x03\x0a\x01x";
+        let doc = run("onnx", sample, 0).unwrap();
+        assert_eq!(doc.rows.len(), 2);
+        assert!(run("onnx", &sample[..9], 0).is_err());
+    }
+}

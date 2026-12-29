@@ -1,0 +1,130 @@
+//! Read-only project structure. Device state and media references remain passive.
+mod ableton;
+mod bitwig;
+mod exchange;
+mod reaper;
+#[cfg(test)]
+mod tests;
+
+use super::{Report, Visual, bytes};
+use flate2::read::GzDecoder;
+use roxmltree::Node;
+use std::{
+    fs::File,
+    io::Read,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const PROJECT_BYTES: u64 = 32 << 20;
+type Xml<'a, 'input> = Node<'a, 'input>;
+
+pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
+    check(cancel)?;
+    match ext {
+        "rpp" => reaper::read(&bytes(file, PROJECT_BYTES)?, cancel),
+        "dawproject" => exchange::read(file, cancel),
+        "als" => {
+            let input = bytes(file, PROJECT_BYTES)?;
+            let mut xml = Vec::new();
+            GzDecoder::new(input.as_slice())
+                .take(PROJECT_BYTES + 1)
+                .read_to_end(&mut xml)
+                .map_err(|e| format!("Invalid compressed Ableton Live set: {e}"))?;
+            if xml.len() as u64 > PROJECT_BYTES {
+                return Err("Expanded Ableton Live set exceeds the preview limit".into());
+            }
+            check(cancel)?;
+            ableton::read(&xml, cancel)
+        }
+        "bwproject" => bitwig::read(file, cancel),
+        _ => Err("Unknown project format".into()),
+    }
+}
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Project inspection cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn item<'a, 'input>(node: Xml<'a, 'input>, name: &str) -> Option<Xml<'a, 'input>> {
+    node.children().find(|child| child.has_tag_name(name))
+}
+
+fn value<'a>(node: Xml<'a, '_>, name: &str) -> Option<&'a str> {
+    item(node, name)?.attribute("Value")
+}
+
+fn number(text: Option<&str>) -> Option<f64> {
+    text?.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn meter(report: &mut Report, numerator: Option<&str>, denominator: Option<&str>) {
+    if let (Some(numerator), Some(denominator)) = (numerator, denominator) {
+        report.row(
+            "Time signature",
+            format!("{numerator}/{denominator}"),
+            "Saved meter",
+        );
+    }
+}
+
+fn automation_points<'a>(
+    report: &mut Report,
+    track: &str,
+    target: &str,
+    lane: usize,
+    unit: &str,
+    display_unit: &str,
+    points: impl Iterator<Item = (f64, Option<&'a str>)>,
+) -> bool {
+    use std::fmt::Write;
+    let mut detail = format!("Track: {track}\nTarget: {target}");
+    let mut count = 0;
+    let mut first = f64::INFINITY;
+    let mut last = f64::NEG_INFINITY;
+    for (time, value) in points {
+        first = first.min(time);
+        last = last.max(time);
+        count += 1;
+        if count <= 32 {
+            let _ = write!(detail, "\n{time} {unit}: {}", value.unwrap_or("?"));
+        }
+    }
+    count == 0
+        || timed(
+            report,
+            "Automation",
+            &format!("{count} points"),
+            detail,
+            lane,
+            (unit == display_unit).then_some((first, last)),
+        )
+}
+
+fn timed(
+    report: &mut Report,
+    label: &str,
+    kind: &str,
+    detail: String,
+    lane: usize,
+    span: Option<(f64, f64)>,
+) -> bool {
+    if !report.row(label, kind, detail) {
+        return false;
+    }
+    if let Some((start, end)) = span
+        && end >= 0.0
+    {
+        report.span(lane, start.max(0.0), end);
+    }
+    true
+}
+
+fn arrangement_report(title: &str, unit: &'static str) -> Report {
+    let mut report = Report::new(title);
+    report.visual = Visual::Timeline { unit };
+    report
+}
