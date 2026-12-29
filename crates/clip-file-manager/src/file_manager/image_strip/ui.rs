@@ -90,6 +90,10 @@ pub(in crate::file_manager) fn show(
     if rest.width() < 80.0 {
         return;
     }
+    if let Some(graph) = &analysis.workflow {
+        super::super::reference::graph(ui, rest, graph, colors);
+        return;
+    }
     let tags = if rest.width() > 650.0 { 100.0 } else { 0.0 };
     let available = (rest.width() - tags - 24.0).max(1.0);
     let barcode_width = body.height() * 2.0 + 8.0;

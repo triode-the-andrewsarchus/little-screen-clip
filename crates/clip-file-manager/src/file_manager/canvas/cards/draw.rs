@@ -17,6 +17,21 @@ impl Card {
         }
         let rect = rect.shrink(3.);
         match self {
+            Self::Workflow(graph, texture) => {
+                let mut body = rect;
+                if let Some(tex) = texture {
+                    let size = tex.resolution_vec2();
+                    let fit = size * (rect.height() / size.y).min(rect.width() * 0.4 / size.x);
+                    painter.image(
+                        tex.id(),
+                        Rect::from_min_size(rect.min, fit),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                    body.min.x += fit.x + 4.;
+                }
+                files::reference::graph(ui, body, graph, c)
+            }
             Self::Character(card, portrait) => {
                 files::character_card::strip(ui, rect, Some(portrait), card, c);
             }

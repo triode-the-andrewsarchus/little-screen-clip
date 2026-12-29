@@ -18,6 +18,7 @@ use std::{
 pub(super) use ui::show;
 
 pub(super) struct Analysis {
+    pub workflow: Option<Arc<clip_file_formats::workflow::Graph>>,
     pub card: Option<character_card::Summary>,
     pub dimensions: (u32, u32),
     pub orientation: u8,
@@ -78,6 +79,17 @@ fn analyze(
         return Err("Cancelled".into());
     }
     let (exact, card) = source_metadata(path, &source, cancelled)?;
+    let workflow = if card.is_none()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        let (mut file, _) =
+            crate::file_source::ReadCheck::default().open(path, Some(&source), cancelled)?;
+        clip_file_formats::workflow::Graph::read(&mut file, true, cancelled).map(Arc::new)
+    } else {
+        None
+    };
     source.check()?;
     super::filesystem::check_revision(path, revision)?;
     if cancelled.load(Ordering::Relaxed) {
@@ -95,6 +107,7 @@ fn analyze(
     Ok((
         thumbnail,
         Analysis {
+            workflow,
             card,
             dimensions: size,
             orientation: dimensions.orientation,
@@ -153,6 +166,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let strip = Arc::new(hilbert::HilbertStrip::read(&img, 8, &cancelled).unwrap());
         Analysis {
+            workflow: None,
             card: None,
             dimensions: (100, 100),
             orientation: 1,
@@ -335,6 +349,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let strip = Arc::new(hilbert::HilbertStrip::read(&img, 2, &cancelled).unwrap());
         let analysis = Analysis {
+            workflow: None,
             card: None,
             dimensions: (10, 2),
             orientation: 1,

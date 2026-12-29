@@ -1,6 +1,6 @@
 //! Bounded, read-only character cards. A text chunk alone does not turn an
 //! ordinary portrait into a card. Prompts and asset links remain inert text.
-mod container;
+pub(crate) mod container;
 
 use serde_json::Value;
 use std::{

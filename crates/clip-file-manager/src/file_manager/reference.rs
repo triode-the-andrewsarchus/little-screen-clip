@@ -326,3 +326,58 @@ fn artwork(ui: &Ui, rect: Rect, ready: &Ready, content: &Content) {
         egui::Color32::WHITE,
     );
 }
+
+pub(super) fn graph(
+    ui: &Ui,
+    rect: Rect,
+    graph: &clip_file_formats::workflow::Graph,
+    c: WorkbenchColors,
+) {
+    use egui::{pos2, vec2};
+    if !rect.is_positive() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    let node_size = vec2(174., 58.);
+    let bounds = graph.nodes.iter().fold(Rect::NOTHING, |bounds, (_, pos)| {
+        bounds.union(Rect::from_min_size(pos2(pos[0], pos[1]), node_size))
+    });
+    let scale = (rect.size() / bounds.size()).min_elem();
+    let cell = |i: usize| {
+        let [x, y] = graph.nodes[i].1;
+        Rect::from_min_size(
+            rect.center() + (pos2(x, y) - bounds.center()) * scale,
+            node_size * scale,
+        )
+    };
+    for &(a, b) in &graph.edges {
+        let start = cell(a).right_center();
+        let end = cell(b).left_center();
+        let dx = vec2((end.x - start.x).abs() * 0.45, 0.);
+        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+            [start, start + dx, end - dx, end],
+            false,
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.4, c.link),
+        ));
+    }
+    for (i, (label, _)) in graph.nodes.iter().enumerate() {
+        let r = cell(i);
+        p.rect_filled(r, 3., c.recessed);
+        p.rect_stroke(
+            r,
+            3.,
+            egui::Stroke::new(1., c.accent),
+            egui::StrokeKind::Inside,
+        );
+        if r.height() >= 11. {
+            p.with_clip_rect(r.intersect(rect)).text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional((r.width() / 13.).clamp(8., 18.)),
+                c.text_primary,
+            );
+        }
+    }
+}

@@ -184,6 +184,7 @@ impl PreviewData {
         let photo = self.photo.as_ref().map_or(0, |analysis| {
             let strip = &analysis.hilbert_strip;
             size_of_val(analysis.as_ref())
+                + analysis.workflow.as_ref().map_or(0, |g| g.heap_bytes())
                 + analysis.card.as_ref().map_or(0, |card| card.buffer_bytes())
                 + size_of_val(strip.source_map.segments.as_slice())
                 + size_of_val(strip.source_colors.as_slice())

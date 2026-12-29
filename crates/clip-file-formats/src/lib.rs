@@ -12,3 +12,4 @@ pub mod html_preview;
 pub mod license;
 pub mod reference;
 pub mod vcv;
+pub mod workflow;

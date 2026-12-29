@@ -123,6 +123,7 @@ struct Sources {
 
 enum Preview {
     Image(ColorImage, Option<FileSource>),
+    Workflow(ColorImage, Arc<clip_file_formats::workflow::Graph>),
     Character(ColorImage, Box<clip_file_formats::character_card::Summary>),
     Note(String, Option<Box<Markdown>>),
     Animated(ColorImage, motion::Animation),
@@ -279,6 +280,15 @@ impl Sources {
             return Some(Preview::Character(
                 color_image(pixels, self.edge)?,
                 Box::new(card),
+            ));
+        }
+        if format == Png
+            && let Some(graph) = clip_file_formats::workflow::Graph::read(&mut file, true, cancel)
+        {
+            source.check_file(&file).ok()?;
+            return Some(Preview::Workflow(
+                color_image(pixels, self.edge)?,
+                Arc::new(graph),
             ));
         }
         file.rewind().ok()?;
@@ -531,6 +541,11 @@ impl Assets {
                     }
                     let texture = ctx.load_texture("canvas-image", image, SAMPLER);
                     self.textures.insert(request.name, texture);
+                }
+                Ok(Some(Preview::Workflow(image, graph))) => {
+                    let texture = ctx.load_texture("workflow", image, SAMPLER);
+                    self.cards
+                        .insert(request.name, cards::Card::Workflow(graph, Some(texture)));
                 }
                 Ok(Some(Preview::Character(image, card))) => {
                     let texture = ctx.load_texture("canvas-character", image, SAMPLER);

@@ -72,6 +72,38 @@ impl Format {
 }
 
 pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Option<Parsed> {
+    extract(input, cancelled, |kind, buf, candidates| {
+        if &kind == b"EXIF" {
+            return webp(buf).map(|card| (true, card));
+        }
+        let (keyword, payload) = png_text(kind, buf, candidates, &[b"chara", b"ccv3"])?;
+        let v3 = keyword.eq_ignore_ascii_case(b"ccv3");
+        let card = parse_payload(&payload)?;
+        (!v3 || card.spec == "CCv3").then_some((v3, card))
+    })
+}
+
+pub(crate) fn workflow(
+    input: &mut (impl Read + Seek),
+    cancelled: &AtomicBool,
+) -> Option<crate::workflow::Graph> {
+    extract(input, cancelled, |kind, buf, candidates| {
+        if &kind == b"EXIF" {
+            return None;
+        }
+        let (key, payload) = png_text(kind, buf, candidates, &[b"workflow", b"prompt"])?;
+        Some((
+            key.eq_ignore_ascii_case(b"workflow"),
+            crate::workflow::Graph::parse(&payload)?,
+        ))
+    })
+}
+
+fn extract<T>(
+    input: &mut (impl Read + Seek),
+    cancelled: &AtomicBool,
+    mut parse: impl FnMut([u8; 4], &[u8], &mut usize) -> Option<(bool, T)>,
+) -> Option<T> {
     let mut format = Format::detect(input)?;
     let mut remaining = METADATA_BYTES;
     let mut candidates = 8usize;
@@ -102,10 +134,10 @@ pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Op
         let mut buf = vec![0; len + trailer];
         input.read_exact(&mut buf).ok()?;
         if matches!(format, Format::WebP { .. }) {
-            return webp(&buf[..len]);
+            return parse(kind, &buf[..len], &mut candidates).map(|p| p.1);
         }
-        if let Some((preferred, card)) = png_text(kind, &buf, &mut candidates) {
-            // CCv3 specifically takes precedence over a backfilled chara chunk.
+        if let Some((preferred, card)) = parse(kind, &buf, &mut candidates) {
+            // Prefer the richest metadata over a legacy fallback.
             if preferred {
                 return Some(card);
             }
@@ -115,11 +147,15 @@ pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> Op
     backup
 }
 
-fn png_text(kind: [u8; 4], buf: &[u8], candidates: &mut usize) -> Option<(bool, Parsed)> {
+fn png_text<'a>(
+    kind: [u8; 4],
+    buf: &'a [u8],
+    candidates: &mut usize,
+    keys: &[&[u8]],
+) -> Option<(&'a [u8], Vec<u8>)> {
     let (chunk, crc) = buf.split_at(buf.len() - 4);
     let (keyword, raw) = split_nul(chunk)?;
-    let v3 = keyword.eq_ignore_ascii_case(b"ccv3");
-    if !v3 && !keyword.eq_ignore_ascii_case(b"chara") {
+    if !keys.iter().any(|key| keyword.eq_ignore_ascii_case(key)) {
         return None;
     }
     *candidates -= 1;
@@ -144,12 +180,11 @@ fn png_text(kind: [u8; 4], buf: &[u8], candidates: &mut usize) -> Option<(bool, 
         if inflated.len() > METADATA_BYTES {
             return None;
         }
-        &inflated[..]
+        inflated
     } else {
-        bytes
+        bytes.to_vec()
     };
-    let card = parse_payload(payload)?;
-    (!v3 || card.spec == "CCv3").then_some((v3, card))
+    Some((keyword, payload))
 }
 
 fn split_nul(bytes: &[u8]) -> Option<(&[u8], &[u8])> {

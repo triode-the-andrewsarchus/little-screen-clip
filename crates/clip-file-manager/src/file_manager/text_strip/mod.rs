@@ -79,6 +79,7 @@ pub(in crate::file_manager) struct Document {
     pub badge: String,
     pub note: String,
     pub metadata: Option<metadata::Summary>,
+    pub workflow: Option<std::sync::Arc<clip_file_formats::workflow::Graph>>,
     pub diagram: Option<super::diagram_strip::Document>,
     pub license: Option<clip_file_formats::license::Match>,
     pub markdown: Option<crate::file_source::FileSource>,
@@ -148,6 +149,7 @@ impl Document {
 
     pub(super) fn retained_bytes(&self) -> usize {
         let mut bytes = size_of::<Self>()
+            + self.workflow.as_ref().map_or(0, |g| g.heap_bytes())
             + self.language.capacity()
             + self.badge.capacity()
             + self.note.capacity()

@@ -20,6 +20,10 @@ use std::{
 };
 
 pub(super) enum Card {
+    Workflow(
+        Arc<clip_file_formats::workflow::Graph>,
+        Option<TextureHandle>,
+    ),
     Character(
         Box<clip_file_formats::character_card::Summary>,
         TextureHandle,
@@ -404,6 +408,9 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 
 fn source_excerpt(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     let text = text_strip::load(path, token).ok()?;
+    if let Some(g) = &text.workflow {
+        return Some(Output::Card(Card::Workflow(g.clone(), None)));
+    }
     if let Some(matched) = text.license {
         return Some(Output::Card(Card::License(matched)));
     }

@@ -912,6 +912,14 @@ impl EntryPreviews {
             );
             return (None, false);
         }
+        if let Some(graph) = self
+            .listing(entry)
+            .and_then(|r| r.data.document.as_ref()?.workflow.as_ref())
+        {
+            let rect = super::ui::information_strip(ui, row, entry, "ComfyUI", columns, colors);
+            super::reference::graph(ui, rect, graph, colors);
+            return (None, false);
+        }
         if let Some(license) = self.license(entry) {
             super::license_strip::show(ui, row, entry, columns, colors, license);
             return (None, false);
