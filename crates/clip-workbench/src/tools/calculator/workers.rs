@@ -1,6 +1,12 @@
 use super::{Result, check, expression::Expr};
 use little_clip_core::process::CommandRequest;
-use std::{io, process::Stdio, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::OnceLock,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout},
@@ -157,6 +163,88 @@ impl Worker {
         }
     }
 }
+fn resolve_sage_python() -> &'static PathBuf {
+    static SAGE_PYTHON: OnceLock<PathBuf> = OnceLock::new();
+    SAGE_PYTHON.get_or_init(|| {
+        let mut candidates = Vec::new();
+        if let Some(env_py) = std::env::var_os("CLIP_SAGE_PYTHON")
+            && !env_py.is_empty()
+        {
+            candidates.push(PathBuf::from(env_py));
+        }
+        candidates.push(PathBuf::from("python3"));
+        if let Some(conda) = std::env::var_os("CONDA_PREFIX")
+            && !conda.is_empty()
+        {
+            candidates.push(PathBuf::from(conda).join("bin/python3"));
+        }
+        if let Some(home) = std::env::var_os("HOME")
+            && !home.is_empty()
+        {
+            let home = PathBuf::from(home);
+            for rel in [
+                "miniforge3/envs/sage/bin/python3",
+                "mambaforge/envs/sage/bin/python3",
+                "miniconda3/envs/sage/bin/python3",
+                "anaconda3/envs/sage/bin/python3",
+                ".conda/envs/sage/bin/python3",
+            ] {
+                candidates.push(home.join(rel));
+            }
+        }
+        for cand in candidates {
+            if cand.components().count() > 1 && !cand.is_file() {
+                continue;
+            }
+            let ok = CommandRequest::new(&cand)
+                .args(["-I", "-c", "import sage.all"])
+                .build_command()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|st| st.success());
+            if ok {
+                return cand;
+            }
+        }
+        PathBuf::from("python3")
+    })
+}
+
+fn resolve_engine_binary(engine: Engine) -> io::Result<PathBuf> {
+    let bin_name = format!("clip-{}", engine.name().to_lowercase());
+    let exe = std::env::current_exe()?;
+    let direct = exe.with_file_name(&bin_name);
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    if cfg!(test) {
+        let mut dir: Option<&Path> = exe.parent();
+        while let Some(ancestor) = dir {
+            if ancestor.file_name().is_some_and(|n| n == "deps")
+                && let Some(parent) = ancestor.parent()
+            {
+                let candidate = parent.join(&bin_name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+            if ancestor
+                .file_name()
+                .is_some_and(|n| n == "debug" || n == "release")
+            {
+                let candidate = ancestor.join(&bin_name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+            dir = ancestor.parent();
+        }
+    }
+    Ok(direct)
+}
+
 struct Session {
     child: Child,
     input: ChildStdin,
@@ -165,12 +253,14 @@ struct Session {
 impl Session {
     fn launch(engine: Engine) -> io::Result<Self> {
         let request = if matches!(engine, Engine::Sage) {
-            CommandRequest::new("python3").args(["-I", "-u", "-c", include_str!("sage_worker.py")])
+            CommandRequest::new(resolve_sage_python()).args([
+                "-I",
+                "-u",
+                "-c",
+                include_str!("sage_worker.py"),
+            ])
         } else {
-            CommandRequest::new(
-                std::env::current_exe()?
-                    .with_file_name(format!("clip-{}", engine.name().to_lowercase())),
-            )
+            CommandRequest::new(resolve_engine_binary(engine)?)
         };
         let command = request
             .die_with_parent()
@@ -291,5 +381,70 @@ mod tests {
         answer.value = Some(42.);
         answer.prepare_decimal();
         assert!(answer.approximation.is_none());
+    }
+
+    fn eval_with_worker(worker: &Worker, expr: &Expr) -> Result<Answer> {
+        let mut state = worker.submit(expr);
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            if state.poll() {
+                return match state {
+                    State::Done(ans) => Ok(ans),
+                    State::Error(err) => Err(err),
+                    State::Pending(_) => unreachable!(),
+                };
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Timed out waiting for worker response".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn all_three_engines_evaluate_and_agree() {
+        let add_expr = Expr(
+            "+".into(),
+            vec![Expr("2".into(), vec![]), Expr("3".into(), vec![])],
+        );
+        let diff_expr = Expr(
+            "diff".into(),
+            vec![
+                Expr(
+                    "^".into(),
+                    vec![Expr("x".into(), vec![]), Expr("3".into(), vec![])],
+                ),
+                Expr("x".into(), vec![]),
+            ],
+        );
+
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        for expr in [&add_expr, &diff_expr] {
+            let answers: Vec<(Engine, Answer)> = workers
+                .iter()
+                .map(|(engine, worker)| {
+                    let ans = eval_with_worker(worker, expr).unwrap_or_else(|err| {
+                        panic!("{} failed on {}: {err}", engine.name(), expr.source())
+                    });
+                    (*engine, ans)
+                })
+                .collect();
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(
+                        check::agree(&answers[i].1, &answers[j].1),
+                        Some(true),
+                        "{} ({}) disagreed with {} ({}) on {}",
+                        answers[i].0.name(),
+                        answers[i].1.plain,
+                        answers[j].0.name(),
+                        answers[j].1.plain,
+                        expr.source()
+                    );
+                }
+            }
+        }
     }
 }
