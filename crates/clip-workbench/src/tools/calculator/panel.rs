@@ -583,10 +583,12 @@ fn record_queues_history_write_without_ui_thread_disk_io() {
     };
     let row = Row {
         text: "1 + 1".into(),
+        input_latex: None,
         input: Scope::default().compile("1 + 1").unwrap(),
         graph: None,
         states: vec![],
         vote: Vote::Empty,
+        input_preview: Default::default(),
         preview: Default::default(),
     };
     panel.record(&row);
@@ -633,10 +635,12 @@ fn load_merges_early_rows_only_when_saving_was_enabled() {
         let mut panel = Panel::default();
         let row = Row {
             text: "2".into(),
+            input_latex: None,
             input: Scope::default().compile("2").unwrap(),
             graph: None,
             states: vec![],
             vote: Vote::Empty,
+            input_preview: Default::default(),
             preview: Default::default(),
         };
         panel.record(&row);

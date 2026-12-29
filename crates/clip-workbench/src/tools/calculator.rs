@@ -43,16 +43,37 @@ pub(super) struct Calculator {
     focus: bool,
     scroll_to_latest: bool,
     toolbar_controls_width: f32,
+    latex_preview_content_height: f32,
 }
 struct Row {
     text: String,
+    input_latex: Option<String>,
     input: Input,
     graph: Option<plot::Graph>,
     states: Vec<State>,
     vote: Vote,
+    input_preview: Preview,
     preview: Preview,
 }
 impl Row {
+    fn latex_command_prefix(&self) -> Option<String> {
+        match self.input.target {
+            PlotTarget::Overlay(Some(id)) => Some(format!("onplot #{id}")),
+            PlotTarget::Overlay(None) => Some("onplot".into()),
+            PlotTarget::New if self.input.expr.0 == "plot" => Some("plot".into()),
+            PlotTarget::New
+                if self.input.expr.0 == "solve"
+                    && self
+                        .text
+                        .trim_start()
+                        .to_ascii_lowercase()
+                        .starts_with("solve") =>
+            {
+                Some("solve".into())
+            }
+            PlotTarget::New => None,
+        }
+    }
     fn pending(&self) -> bool {
         self.states.iter().any(|s| matches!(s, State::Pending(_)))
     }
@@ -152,17 +173,25 @@ impl Row {
         plot_generation: u64,
     ) -> bool {
         let mut clicked = false;
+        let input_tex = self.input_latex.as_deref().filter(|tex| tex.len() <= 2048);
+        let command_prefix = input_tex.and_then(|_| self.latex_command_prefix());
         ui.horizontal_wrapped(|ui| {
             clicked = ui
                 .selectable_label(selected, format!("#{id}"))
                 .on_hover_text("Inspect this calculation")
                 .clicked();
-            clicked |= ui
-                .add(
-                    egui::Label::new(RichText::new(&self.text).monospace())
-                        .sense(egui::Sense::click()),
-                )
-                .clicked();
+            if input_tex.is_some() {
+                if let Some(prefix) = &command_prefix {
+                    ui.weak(prefix);
+                }
+            } else {
+                clicked |= ui
+                    .add(
+                        egui::Label::new(RichText::new(&self.text).monospace())
+                            .sense(egui::Sense::click()),
+                    )
+                    .clicked();
+            }
             let status = self.status();
             if self.vote == Vote::Different {
                 ui.colored_label(ui.visuals().error_fg_color, status);
@@ -178,7 +207,30 @@ impl Row {
             .y_range()
             .contains(ui.cursor().top());
         if !visible {
+            self.input_preview.suspend();
             self.preview.suspend();
+        }
+        let mut rendered_input = false;
+        if let Some(tex) = input_tex {
+            let input_response = visible
+                .then(|| {
+                    ui.push_id("input_equation", |ui| {
+                        self.input_preview.show_equation(ui, tex)
+                    })
+                    .inner
+                })
+                .flatten();
+            if let Some(response) = input_response {
+                clicked |= response.clicked();
+                rendered_input = true;
+            } else {
+                clicked |= ui
+                    .add(
+                        egui::Label::new(RichText::new(&self.text).monospace())
+                            .sense(egui::Sense::click()),
+                    )
+                    .clicked();
+            }
         }
         if let Some(g) = &mut self.graph {
             g.show(ui, id, plot_generation);
@@ -190,8 +242,11 @@ impl Row {
             primary_state(&self.states, self.vote, self.questionable()).and_then(State::answer)
         {
             ui.horizontal_wrapped(|ui| {
+                if rendered_input {
+                    ui.label(RichText::new("=").size(19.).weak());
+                }
                 if !a.latex.as_deref().is_some_and(|tex| {
-                    tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex)
+                    tex.len() <= 2048 && visible && self.preview.show_equation(ui, tex).is_some()
                 }) {
                     ui.label(RichText::new(&a.plain).size(21.));
                 }
@@ -260,15 +315,24 @@ impl Calculator {
     }
     fn submit(&mut self) -> Result<()> {
         let mut states = vec![];
-        let mut input = if latex::effective_is_latex(&self.prompt, self.input_mode) {
-            latex::compile(&self.prompt, &self.scope).map_err(|diags| format_diagnostics(&diags))?
+        let (mut input, input_latex) = if latex::effective_is_latex(&self.prompt, self.input_mode) {
+            let analysis = latex::analyze(&self.prompt, &self.scope);
+            if !analysis.diagnostics.is_empty() {
+                return Err(format_diagnostics(&analysis.diagnostics));
+            }
+            let raw_tex = (!analysis.raw_tex.is_empty() && analysis.raw_tex.len() <= 2048)
+                .then_some(analysis.raw_tex);
+            let compiled = analysis
+                .compiled
+                .ok_or_else(|| "Incomplete LaTeX expression".to_owned())?;
+            (compiled, raw_tex)
         } else if let Some(body) = plot::overlay_command(&self.prompt) {
             let (target, function) = plot::overlay_args(body)?;
             let mut input = self.scope.compile(&format!("plot {function}"))?;
             input.target = PlotTarget::Overlay(target);
-            input
+            (input, None)
         } else {
-            self.scope.compile(&self.prompt)?
+            (self.scope.compile(&self.prompt)?, None)
         };
         let graph = match input.target {
             PlotTarget::Overlay(target) => Some(self.overlay(&mut input, target)?),
@@ -281,18 +345,26 @@ impl Calculator {
                 None
             }
         };
+        let input_preview = if input_latex.is_some() {
+            std::mem::take(&mut self.prompt_preview)
+        } else {
+            Preview::default()
+        };
         self.scroll_to_latest = true;
         self.selected = self.tape.len();
         self.tape.push(Row {
             text: std::mem::take(&mut self.prompt),
+            input_latex,
             input,
             graph,
             states,
             vote: Vote::Empty,
+            input_preview,
             preview: Default::default(),
         });
         self.cached_analysis = None;
         self.prompt_preview = Preview::default();
+        self.latex_preview_content_height = 0.0;
         if let Some(row) = self.tape.last().filter(|r| r.graph.is_some()) {
             self.panel.record(row);
         }
@@ -468,21 +540,35 @@ impl Calculator {
         } else {
             hex_to_c32(&palette.chrome_border)
         };
+        let frame = egui::Frame::new()
+            .fill(hex_to_c32(&palette.colors.surface_recessed))
+            .stroke(egui::Stroke::new(1., border))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .outer_margin(egui::Margin::symmetric(0, 4));
+        let frame_vertical = frame.total_margin().sum().y;
+        let available_height = ui.available_height().max(0.0);
+        let max_panel_height = (available_height * 0.55)
+            .clamp(140.0, 360.0)
+            .min(available_height);
+        let max_content_height = (max_panel_height - frame_vertical).max(0.0);
+        let desired_content = if self.latex_preview_content_height > 0.0 {
+            self.latex_preview_content_height
+        } else {
+            56.0
+        }
+        .min(max_content_height);
+        let target_outer = (desired_content.ceil() + frame_vertical).min(max_panel_height);
         egui::Panel::bottom("calculator_latex_preview")
             .resizable(false)
-            .max_size(220.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(hex_to_c32(&palette.colors.surface_recessed))
-                    .stroke(egui::Stroke::new(1., border))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 6))
-                    .outer_margin(egui::Margin::symmetric(0, 4)),
-            )
+            .show_separator_line(false)
+            .exact_size(target_outer)
+            .frame(frame)
             .show(ui, |ui| {
-                ScrollArea::vertical()
+                let scroll_out = ScrollArea::vertical()
                     .id_salt("calculator_latex_preview_scroll")
-                    .max_height(200.0)
+                    .max_height(max_content_height)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let cached = self.current_analysis();
                         let display_tex = cached.analysis.display_tex.clone();
@@ -554,6 +640,14 @@ impl Calculator {
                             });
                         }
                     });
+                let measured = scroll_out.content_size.y;
+                if measured.is_finite()
+                    && measured > 0.0
+                    && (measured - self.latex_preview_content_height).abs() > 0.5
+                {
+                    self.latex_preview_content_height = measured;
+                    ui.ctx().request_repaint();
+                }
             });
     }
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
@@ -570,6 +664,7 @@ impl Calculator {
             self.live_latex_preview(ui, palette);
         } else {
             self.prompt_preview = Preview::default();
+            self.latex_preview_content_height = 0.0;
         }
         if self.syntax_open {
             Self::syntax(ui);
@@ -1018,6 +1113,7 @@ mod tests {
         answer.value = None;
         let row = Row {
             input: scope.compile("integral x").unwrap(),
+            input_latex: None,
             states: vec![
                 State::Error("offline".into()),
                 State::Error("offline".into()),
@@ -1026,6 +1122,7 @@ mod tests {
             vote: Vote::Single,
             text: String::new(),
             graph: None,
+            input_preview: Default::default(),
             preview: Default::default(),
         };
         let expr = expression::parse(&row.reference()).unwrap();
@@ -1246,6 +1343,8 @@ mod tests {
         calc.submit().unwrap();
         assert!(calc.prompt_preview.is_clear());
         assert!(calc.cached_analysis.is_none());
+        assert_eq!(calc.tape[0].input_latex.as_deref(), Some(r"\frac{1}{2}"));
+        assert!(!calc.tape[0].input_preview.is_clear());
 
         calc.error = Some("stale error".into());
         let raw = egui::RawInput {
@@ -1293,10 +1392,12 @@ mod tests {
         let (tx_new, rx_new) = tokio::sync::oneshot::channel();
         let make_row = |prompt: &str, rx| Row {
             text: prompt.into(),
+            input_latex: None,
             input: latex::compile(prompt, &calc.scope).unwrap(),
             graph: None,
             states: vec![State::Pending(rx)],
             vote: Vote::Empty,
+            input_preview: Default::default(),
             preview: Default::default(),
         };
         calc.tape.push(make_row("a = 1", rx_old));
@@ -1342,5 +1443,74 @@ mod tests {
         assert!(calc.binding_row.is_empty());
         assert!(calc.scope.vars.is_empty());
         assert_eq!(calc.input_mode, latex::InputMode::Latex);
+    }
+
+    #[test]
+    fn live_latex_preview_panel_grows_to_fit_tall_content_and_resets_when_hidden() {
+        let mut calc = Calculator {
+            prompt: r"\unknowncmd + \frac{1}{ + \alpha + \beta + \gamma".into(),
+            ..Default::default()
+        };
+        let palette = AppPalette::default();
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(520.0, 520.0),
+            )),
+            ..Default::default()
+        };
+
+        let render = |calc: &mut Calculator| -> f32 {
+            let mut panel_height = 0.0_f32;
+            let _ = clip_ui::test_support::run_frame(&ctx, input(), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let before = ui.available_height();
+                        calc.live_latex_preview(ui, &palette);
+                        panel_height = (before - ui.available_height()).max(0.0);
+                    });
+                });
+            });
+            panel_height
+        };
+
+        // Frame 1 uses the initial fallback height; subsequent frames grow to fit full content.
+        let initial_height = render(&mut calc);
+        let settled_height = render(&mut calc);
+        let stable_height = render(&mut calc);
+        assert!(
+            settled_height > initial_height,
+            "preview strip should grow to fit wrapped diagnostics: initial={initial_height}, settled={settled_height}"
+        );
+        assert!(
+            (stable_height - settled_height).abs() < 1.0,
+            "preview strip height should stabilize: settled={settled_height}, stable={stable_height}"
+        );
+        assert!(
+            settled_height >= calc.latex_preview_content_height,
+            "panel height ({settled_height}) should hold full content height ({})",
+            calc.latex_preview_content_height
+        );
+
+        // Switching to a shorter valid prompt shrinks the preview strip back down.
+        calc.prompt = r"\frac{1}{2}".into();
+        let _ = render(&mut calc);
+        let shrunk_height = render(&mut calc);
+        assert!(
+            shrunk_height < settled_height,
+            "preview strip should shrink back for shorter content: settled={settled_height}, shrunk={shrunk_height}"
+        );
+
+        // Clearing the prompt hides the strip in `show()` and resets cached preview height.
+        calc.prompt.clear();
+        let _ = clip_ui::test_support::run_frame(&ctx, input(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    calc.show(ui, &palette);
+                });
+            });
+        });
+        assert_eq!(calc.latex_preview_content_height, 0.0);
     }
 }
