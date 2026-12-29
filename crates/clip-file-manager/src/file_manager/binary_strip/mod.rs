@@ -77,6 +77,23 @@ impl Document {
                 .map_or(0, |image| image.premultiplied_rgba.capacity())
     }
 
+    pub(super) fn section_list(&self) -> String {
+        self.sections
+            .iter()
+            .take(8)
+            .map(|section| {
+                let name: String = section
+                    .name
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(48)
+                    .collect();
+                format!("{:08X}  {name}", section.start)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn region(&self, offset: u64) -> (&str, [u8; 3]) {
         if self.uf2 {
             let within = offset % 512;

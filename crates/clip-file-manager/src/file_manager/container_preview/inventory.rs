@@ -67,6 +67,26 @@ pub(in crate::file_manager) fn archive(path: &Path) -> bool {
         })
 }
 
+/// A short, non-actionable inventory. No member is extracted or opened.
+pub(in crate::file_manager) fn excerpt(path: &Path, cancel: &AtomicBool) -> Option<String> {
+    let source = FileSource::capture(path).ok()?;
+    let contents = read_archive(&source, None, cancel).ok()?;
+    let suffix = if contents.complete { "" } else { "+" };
+    let mut text = format!("Archive  ·  {}{suffix} entries\n", contents.observed);
+    for child in contents.children.iter().take(16) {
+        text.push('\n');
+        text.push_str(if child.directory() { "▸  " } else { "    " });
+        text.extend(child.name().chars().filter(|ch| !ch.is_control()).take(110));
+    }
+    if contents.children.len() > 16 || !contents.complete {
+        text.push_str("\n…");
+    }
+    if contents.omitted > 0 {
+        text.push_str(&format!("\n{} omitted", contents.omitted));
+    }
+    Some(text)
+}
+
 pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> Result<Inventory, String> {
     checkpoint(cancel)?;
     filesystem::check_revision(&entry.path, entry.revision)?;

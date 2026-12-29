@@ -45,6 +45,8 @@ pub(super) fn accepts(path: &Path) -> bool {
         || little_clip_core::minecraft::is_map_file(path)
         || little_clip_core::geography::trajectory::Trajectory::is_candidate(path)
         || files::optical_view::media(path).is_some()
+        || files::container_preview::inventory::archive(path)
+        || files::binary_strip::known(path)
         || photo(path)
         || file_format::is_splat_file(path)
         || model3d::is_3d_model_file(path)
@@ -226,13 +228,27 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     {
         return records::load(path, format, edge, token);
     }
+    if files::container_preview::inventory::archive(path) {
+        return Some(Output::Card(Card::Label(
+            files::container_preview::inventory::excerpt(path, token)?,
+        )));
+    }
+    if files::binary_strip::known(path)
+        || path.extension().is_none() && !text_format::known_text(path)
+    {
+        return records::binary(path, edge, token);
+    }
     if little_clip_core::notebook::is_candidate_path(path)
         || little_clip_core::document::is_office_document(path)
     {
-        return pixels(
-            files::pdf_strip::load_page(path, 1, edge, token).image?,
-            edge,
-        );
+        if let Some(image) = files::pdf_strip::load_page(path, 1, edge, token).image {
+            return pixels(image, edge);
+        }
+        if !little_clip_core::document::is_office_document(path) || token.load(Ordering::Relaxed) {
+            return None;
+        }
+        let text = little_clip_core::document::render_to_markdown(path).ok()?;
+        return Some(Output::Card(Card::Label(text.chars().take(1200).collect())));
     }
     if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
         return Some(Output::Pixels(

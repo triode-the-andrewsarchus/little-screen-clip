@@ -9,17 +9,13 @@ use files::{
 
 pub(in crate::file_manager::canvas) struct Record {
     entry: Entry,
-    format: Format,
+    format: Option<Format>,
     ready: Ready,
     image: Option<ColorImage>,
 }
 
 pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -> Option<Output> {
-    let child = std::fs::read_dir(path.parent()?)
-        .ok()?
-        .flatten()
-        .find(|child| child.path() == path)?;
-    let entry = files::filesystem::read_entry(child, true);
+    let entry = snapshot(path)?;
     let mut data = if format == Format::Notebook {
         files::notebook::canvas_excerpt(path, token)?
     } else {
@@ -41,6 +37,32 @@ pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -
     {
         return pixels(image, edge);
     }
+    record(entry, Some(format), data, edge)
+}
+
+pub(super) fn binary(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let mut data = files::binary_strip::load(path, token);
+    let doc = data.binary()?;
+    data.text = doc.section_list();
+    data.image = files::binary_strip::render(data.binary()?, edge, edge / 2, token);
+    data.payload = PreviewPayload::Empty;
+    record(snapshot(path)?, None, data, edge)
+}
+
+fn snapshot(path: &Path) -> Option<Entry> {
+    let child = std::fs::read_dir(path.parent()?)
+        .ok()?
+        .flatten()
+        .find(|child| child.path() == path)?;
+    Some(files::filesystem::read_entry(child, false))
+}
+
+fn record(
+    entry: Entry,
+    format: Option<Format>,
+    mut data: PreviewData,
+    edge: u32,
+) -> Option<Output> {
     let image = data.image.take().and_then(|image| bounded(image, edge));
     let ready = Ready::new(data);
     Some(Output::Card(Card::Record(Box::new(Record {
@@ -117,7 +139,7 @@ impl Record {
         let entry = &self.entry;
         let ready = Some(&self.ready);
         match self.format {
-            format if format.is_engineering() => {
+            Some(format) if format.is_engineering() => {
                 let mut response = child.response();
                 files::previews::EntryPreviews::paint_engineering(
                     &mut child,
@@ -131,11 +153,11 @@ impl Record {
                     &mut response,
                 );
             }
-            Format::Notebook => self.excerpt(&child, rect, colors),
-            Format::Toolpath => {
+            None | Some(Format::Notebook) => self.excerpt(&child, rect, colors),
+            Some(Format::Toolpath) => {
                 files::gcode::show_list(&mut child, rect, entry, columns, ready, colors);
             }
-            Format::Subtitle => {
+            Some(Format::Subtitle) => {
                 files::subtitle_strip::show_list(&mut child, rect, entry, columns, ready, colors);
             }
             _ => {
