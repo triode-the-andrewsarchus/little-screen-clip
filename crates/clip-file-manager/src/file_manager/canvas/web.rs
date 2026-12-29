@@ -114,27 +114,129 @@ impl Page {
     }
 }
 
-pub(super) fn controls(ui: &mut Ui, page: &mut Option<Page>, index: usize, raw: &str, tile: Rect) {
+pub(super) enum Active {
+    Embedded {
+        index: usize,
+        url: url::Url,
+        id: egui::Id,
+    },
+    Chromium(Page),
+}
+
+impl Active {
+    pub fn index(&self) -> usize {
+        match self {
+            Self::Embedded { index, .. } => *index,
+            Self::Chromium(page) => page.index,
+        }
+    }
+
+    pub fn chromium(&self) -> Option<&Page> {
+        match self {
+            Self::Chromium(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    pub fn show(&self, board: &mut Ui, tile: Rect, view: CanvasTransform) {
+        let Self::Embedded { id, url, .. } = self else {
+            return;
+        };
+        // Limit the offscreen browser surface even when a node has enormous
+        // world coordinates. Keep the page alive while panning off screen.
+        let bounds = Rect::from_min_max(view.point(tile.min), view.point(tile.max));
+        let area = bounds.intersect(board.clip_rect());
+        if area.width() < 32. || area.height() < 32. {
+            let _ = egui_webview::WebView::keep_alive(board.ctx(), *id);
+            return;
+        }
+        let size = area
+            .size()
+            .min(vec2(2048., 1536.) / board.ctx().pixels_per_point());
+        let rect = Rect::from_center_size(area.center(), size);
+        let mut ui = board.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        ui.set_clip_rect(rect);
+        egui_webview::WebView::new(*id)
+            .url(url)
+            .size(size)
+            .show(&mut ui);
+    }
+}
+
+pub(super) fn controls(
+    ui: &mut Ui,
+    page: &mut Option<Active>,
+    index: usize,
+    raw: &str,
+    tile: Rect,
+) {
     let Some(url) = address(raw) else {
         ui.weak("Only HTTP and HTTPS pages can be embedded.");
         return;
     };
-    if let Some(current) = page.as_ref().filter(|p| p.index == index) {
-        ui.small(&current.status);
-        ui.weak("Click or scroll inside the page. Zoom from outside the tile.");
+    if let Some(current) = page.as_ref().filter(|p| p.index() == index) {
+        match current {
+            Active::Chromium(page) => {
+                ui.small(&page.status);
+                ui.weak("Click or scroll inside the page. Zoom from outside the tile.");
+            }
+            Active::Embedded { id, .. } => {
+                ui.horizontal(|ui| {
+                    if ui.button("Back").clicked() {
+                        egui_webview::WebView::back(ui.ctx(), *id);
+                    }
+                    if ui.button("Forward").clicked() {
+                        egui_webview::WebView::forward(ui.ctx(), *id);
+                    }
+                    if ui.button("Reload").clicked() {
+                        egui_webview::WebView::reload(ui.ctx(), *id);
+                    }
+                });
+                ui.weak("Click inside the page to type. Zoom from outside the tile.");
+            }
+        }
         if ui.button("Close page").clicked() {
             *page = None;
         }
-    } else {
-        ui.weak("Loading this page connects to the site in a temporary Chromium profile.");
-        if ui.button("Load web page").clicked() {
-            *page = Some(Page::start(
-                ui.ctx().clone(),
-                index,
-                url,
-                tile.aspect_ratio(),
-            ));
-        }
+        return;
+    }
+    ui.weak(
+        "Loading connects to this site. Embedded pages share a temporary profile for this run.",
+    );
+    let installed = matches!(
+        egui_webview::cef_status(),
+        egui_webview::CefInstallStatus::Installed
+    );
+    if !installed {
+        ui.collapsing("Enable keyboard input with embedded Chromium", |ui| {
+            egui_webview::cef_install_ui(ui);
+        });
+    }
+    if installed && ui.button("Load web page").clicked() {
+        *page = Some(Active::Embedded {
+            index,
+            id: ui.make_persistent_id(("canvas-page", index, url.as_str())),
+            url,
+        });
+    } else if ui
+        .button(if installed {
+            "Use system Chromium"
+        } else {
+            "Load web page"
+        })
+        .on_hover_text("Use installed Chromium or Chrome with mouse input only")
+        .clicked()
+    {
+        *page = Some(Active::Chromium(Page::start(
+            ui.ctx().clone(),
+            index,
+            url,
+            tile.aspect_ratio(),
+        )));
     }
 }
 

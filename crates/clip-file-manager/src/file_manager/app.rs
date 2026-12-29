@@ -70,6 +70,7 @@ impl DropDestination {
 }
 
 struct FileManagerApp {
+    webviews: egui_webview::WebViews,
     vector_runtime: Option<clip_ui::vectors::Runtime>,
     map_runtime: Option<clip_studios::geography::Runtime>,
     embroidery_runtime: Option<super::embroidery::gpu::Runtime>,
@@ -173,6 +174,7 @@ impl FileManagerApp {
             Startup::Location(location) => viewers.open_location(&location),
         }
         Self {
+            webviews: egui_webview::WebViews::new(ctx, cc.embedded_views()),
             vector_runtime,
             map_runtime,
             embroidery_runtime,
@@ -899,6 +901,10 @@ impl FileManagerApp {
 }
 
 impl eframe::App for FileManagerApp {
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        self.webviews.update(ctx, output);
+    }
+
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         // Retire outstanding reads and release the shared text encoder even
         // when Files exits directly from the similarity view.
@@ -1138,7 +1144,9 @@ mod media_view_removal_tests {
         let (_root, path) =
             crate::audio_preview::test_support::generate_fixture_wav("list-range", 0.1);
         let source = crate::file_source::FileSource::capture(&path).unwrap();
+        let cc = eframe::CreationContext::_new_kittest(Default::default());
         let mut app = FileManagerApp {
+            webviews: egui_webview::WebViews::new(&cc.egui_ctx, cc.embedded_views()),
             vector_runtime: None,
             map_runtime: None,
             embroidery_runtime: None,

@@ -28,7 +28,7 @@ The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, gr
 
 Select a video or audio tile and choose **Play** on the tile or in the inspector. The inspector has pause and resume controls, plus a seek bar for video. Selecting another file stops playback. Up to two visible GIF, animated WebP or animated PNG files play automatically. Select one to give it priority, or choose **Show still** in the inspector.
 
-Select an HTTP or HTTPS link and choose **Load web page** to connect to the site. This needs Chromium or Google Chrome. Click links and scroll inside the tile. Scroll outside the tile to zoom the board. **Close page** or select another node to discard the temporary browser profile. Page audio, typing and downloads are unavailable.
+Select an HTTP or HTTPS link and choose **Load web page** to connect. With system Chromium or Chrome you can click and scroll. To type into a page, expand **Enable keyboard input with embedded Chromium** and install CEF. Once installed, **Load web page** uses CEF and **Use system Chromium** remains available. Embedded pages share a temporary browser profile until Files exits. Zoom outside the tile. Select another node or choose **Close page** to stop browsing.
 
 Document tiles show the first PDF page, the first sheet of a spreadsheet, highlighted code excerpts or a one-level overview of a nested board. The overview skips linked attachments, so boards can safely reference one another. Other tiles show SVG artwork, mesh and Gaussian splat views, geographic features, MIDI notes, multisample key and velocity ranges, circuit and board artwork, embroidery stitches and brush samples.
 

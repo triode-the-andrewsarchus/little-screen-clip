@@ -26,6 +26,7 @@ little-clip-render = { path = "../little-clip-render" }
 little-clip-scene = { path = "../little-clip-scene" }
 little-clip-ops = { path = "../little-clip-ops" }
 eframe.workspace = true
+egui_webview = { version = "0.3.0", default-features = false, features = ["cef-sandbox", "cef-download"] }
 egui.workspace = true
 egui-winit.workspace = true
 egui_extras.workspace = true

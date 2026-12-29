@@ -142,7 +142,7 @@ pub(super) struct Viewer {
     scene: paint::Scene,
     assets: Assets,
     pub(super) maps: super::geography::Strips,
-    web: Option<web::Page>,
+    web: Option<web::Active>,
     selected: Option<usize>,
     center: Option<Pos2>,
     scale: Option<f32>,
@@ -251,9 +251,13 @@ impl Viewer {
         let (anchor, mut scroll) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
             .unwrap_or((rect.center(), Vec2::ZERO));
         let page_input = response.hovered()
-            && self.web.as_ref().is_some_and(|page| {
-                page.interact(&self.scene, view, anchor, scroll.y, response.clicked())
-            });
+            && self
+                .web
+                .as_ref()
+                .and_then(web::Active::chromium)
+                .is_some_and(|page| {
+                    page.interact(&self.scene, view, anchor, scroll.y, response.clicked())
+                });
         if page_input {
             scroll.y = 0.;
         }
@@ -290,9 +294,9 @@ impl Viewer {
     ) {
         let colors = WorkbenchColors::from_palette(palette);
         if let Some(page) = &mut self.web {
-            if Some(page.index) != self.selected {
+            if Some(page.index()) != self.selected {
                 self.web = None;
-            } else {
+            } else if let web::Active::Chromium(page) = page {
                 page.poll(ui.ctx());
             }
         }
@@ -314,9 +318,12 @@ impl Viewer {
                 assets: &self.assets,
                 palette,
                 maps: &mut self.maps,
-                web: self.web.as_ref(),
+                web: self.web.as_ref().and_then(web::Active::chromium),
             }),
         );
+        if let (Some(page), Some(tile)) = (&self.web, selection) {
+            page.show(&mut board, tile.rect, view);
+        }
         if let Some(tile) = selection
             && let Some(name) = tile.resource.as_deref()
         {

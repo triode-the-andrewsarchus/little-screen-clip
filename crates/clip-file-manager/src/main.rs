@@ -1,6 +1,12 @@
 use std::path::PathBuf;
 
 fn main() -> Result<(), eframe::Error> {
+    // CEF re-execs this binary for its subprocesses. The main process only
+    // starts the engine when a user explicitly loads a link on a board.
+    let _web_runtime = egui_webview::Runtime::with_cef_options(egui_webview::CefInitOptions {
+        sandbox: true,
+        ..Default::default()
+    });
     if clip_file_manager::worker_cli::run() {
         return Ok(());
     }
