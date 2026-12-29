@@ -5,7 +5,7 @@ use super::{
     shelf::preview::{HoverRaster, Previews as Cache, Ready, Source},
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
-use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
+use egui::{FontId, Rect, Ui, pos2, vec2};
 use little_clip_core::model3d::materials::Material;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -62,30 +62,15 @@ impl Previews {
         let summary = materials
             .map(|materials| format!("MTL · {} materials", materials.len()))
             .unwrap_or_else(|| "MTL".into());
-        super::ui::media_header(
-            ui,
-            Rect::from_min_size(row.min + vec2(6.0, 0.0), vec2(row.width() - 12.0, 24.0)),
-            entry,
-            Some(summary),
-            columns,
-            colors,
-        );
-        let body = super::ui::strip_body(ui, row, Icon::Palette, colors);
+        let body =
+            super::ui::library_strip(ui, row, entry, columns, Icon::Palette, summary, colors);
         let Some(materials) = materials.filter(|materials| !materials.is_empty()) else {
-            let message = ready.map_or("Loading materials…", |ready| {
-                if ready.data.materials().is_some() {
-                    "No materials in this library"
-                } else {
-                    &ready.data.detail
-                }
-            });
-            ui.painter().text(
-                body.left_center(),
-                Align2::LEFT_CENTER,
-                message,
-                FontId::proportional(13.0),
-                colors.text_secondary,
-            );
+            let message = match (materials, ready) {
+                (Some(_), _) => "No materials in this library",
+                (_, Some(ready)) => &ready.data.detail,
+                _ => "Loading materials…",
+            };
+            super::ui::strip_notice(ui, body, message, colors);
             return;
         };
         let preferred_width = body.height() + 112.0;

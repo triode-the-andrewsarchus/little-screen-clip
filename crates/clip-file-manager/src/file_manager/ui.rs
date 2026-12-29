@@ -1485,6 +1485,37 @@ pub(super) fn model_thumbnail(
 
 pub(super) use clip_ui::ui_ext::{popup_open, preview_hovered};
 
+/// Brush and material libraries share the row header, icon gutter and status area.
+pub(super) fn library_strip(
+    ui: &Ui,
+    row: Rect,
+    entry: &super::filesystem::Entry,
+    columns: Option<ListColumns>,
+    icon: Icon,
+    summary: String,
+    colors: WorkbenchColors,
+) -> Rect {
+    media_header(
+        ui,
+        Rect::from_min_size(row.min + vec2(6.0, 0.0), vec2(row.width() - 12.0, 24.0)),
+        entry,
+        Some(summary),
+        columns,
+        colors,
+    );
+    strip_body(ui, row, icon, colors)
+}
+
+pub(super) fn strip_notice(ui: &Ui, body: Rect, message: &str, colors: WorkbenchColors) {
+    ui.painter_at(body).text(
+        body.left_center(),
+        egui::Align2::LEFT_CENTER,
+        message,
+        FontId::proportional(13.0),
+        colors.text_secondary,
+    );
+}
+
 /// Paints a file-type icon and reserves the shared strip area beside it.
 pub(super) fn strip_body(ui: &Ui, row: Rect, icon: Icon, colors: WorkbenchColors) -> Rect {
     let thumbnail = Rect::from_min_size(row.min + vec2(6.0, 32.0), vec2(64.0, 66.0));

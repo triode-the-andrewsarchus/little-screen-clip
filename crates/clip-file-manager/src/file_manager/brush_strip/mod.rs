@@ -5,7 +5,7 @@ use super::{
     shelf::preview::{HoverRaster, Previews as Cache, Ready, Source},
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
-use egui::{Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 use little_clip_core::{
     Oklch,
     brushes::{
@@ -183,30 +183,14 @@ impl Previews {
                     .map_or("BRUSH", |f| f.label())
                     .into()
             });
-        super::ui::media_header(
-            ui,
-            Rect::from_min_size(row.min + vec2(6.0, 0.0), vec2(row.width() - 12.0, 24.0)),
-            entry,
-            Some(summary),
-            columns,
-            colors,
-        );
-        let body = super::ui::strip_body(ui, row, Icon::Brush, colors);
+        let body = super::ui::library_strip(ui, row, entry, columns, Icon::Brush, summary, colors);
         let Some(library) = library.filter(|lib| !lib.brushes.is_empty()) else {
-            let message = ready.map_or("Loading brushes…", |ready| {
-                if ready.data.brush().is_some() {
-                    "No readable brushes in file"
-                } else {
-                    &ready.data.detail
-                }
-            });
-            ui.painter().text(
-                body.left_center(),
-                Align2::LEFT_CENTER,
-                message,
-                FontId::proportional(13.0),
-                colors.text_secondary,
-            );
+            let message = match (library, ready) {
+                (Some(_), _) => "No readable brushes in file",
+                (_, Some(ready)) => &ready.data.detail,
+                _ => "Loading brushes…",
+            };
+            super::ui::strip_notice(ui, body, message, colors);
             return;
         };
 

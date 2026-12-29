@@ -42,6 +42,13 @@ pub(in crate::file_manager) struct Document {
     pub summary: Arc<PatchSummary>,
 }
 
+fn rack_texture(ready: &Ready) -> Option<&TextureHandle> {
+    ready
+        .texture
+        .as_ref()
+        .filter(|texture| !texture.resolution().contains(&0))
+}
+
 #[derive(Clone, Copy)]
 enum Artwork {
     RankedStrip,
@@ -138,10 +145,8 @@ impl Hover {
             );
         }
         self.strips
-            .get(id)?
-            .texture
-            .as_ref()
-            .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
+            .get(id)
+            .and_then(rack_texture)
             .map(TextureHandle::id)
     }
 
@@ -209,10 +214,7 @@ impl Hover {
                 let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
                 let placeholder_fg = ui.visuals().weak_text_color();
                 ui.painter().rect_filled(rect.expand(2.0), 6.0, bg);
-                if let Some(texture) = ready
-                    .and_then(|ready| ready.texture.as_ref())
-                    .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
-                {
+                if let Some(texture) = ready.and_then(rack_texture) {
                     ui.painter().image(
                         texture.id(),
                         rect,
@@ -341,10 +343,7 @@ pub(in crate::file_manager) fn show_list(
 
     let dark = ui.visuals().dark_mode;
     let (lineup, full) = strip_for_preview(&doc.summary, body.size());
-    let ranked = ready
-        .and_then(|ready| ready.texture.as_ref())
-        .filter(|texture| texture.resolution_vec2().min_elem() > 0.0)
-        .map(TextureHandle::id);
+    let ranked = ready.and_then(rack_texture).map(TextureHandle::id);
     let selected = if dark && !full {
         ranked.map(|texture| (texture, lineup))
     } else {
