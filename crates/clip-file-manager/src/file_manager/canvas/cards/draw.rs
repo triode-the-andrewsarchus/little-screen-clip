@@ -4,7 +4,7 @@ use egui::{Color32, FontId, Stroke, StrokeKind};
 impl Card {
     pub(in crate::file_manager::canvas) fn paint(
         &self,
-        ui: &Ui,
+        ui: &mut Ui,
         rect: Rect,
         palette: &AppPalette,
         maps: &mut files::geography::Strips,
@@ -19,6 +19,21 @@ impl Card {
         match self {
             Self::Character(card, portrait) => {
                 files::character_card::strip(ui, rect, Some(portrait), card, c);
+            }
+            Self::License(matched) => {
+                painter.text(
+                    rect.min,
+                    egui::Align2::LEFT_TOP,
+                    &matched.template.title,
+                    FontId::proportional(15.),
+                    c.text_primary,
+                );
+                files::license_strip::paint(
+                    ui,
+                    rect.shrink2(vec2(0., 12.)).translate(vec2(0., 12.)),
+                    c,
+                    *matched,
+                );
             }
             Self::Sheet(sheet) => {
                 clip_studios::spreadsheet_view::paint_sheet_corner(ui, rect, sheet, palette)

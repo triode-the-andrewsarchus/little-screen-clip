@@ -22,6 +22,11 @@ pub(super) fn show(
         Quality::Similar(percent) => format!("{percent}% phrase overlap"),
     };
     let rect = information_strip(ui, row, entry, &detail, columns, colors);
+    paint(ui, rect, colors, matched);
+}
+
+pub(super) fn paint(ui: &Ui, rect: Rect, colors: WorkbenchColors, matched: Match) {
+    let license = matched.template;
     if !rect.is_positive() {
         return;
     }

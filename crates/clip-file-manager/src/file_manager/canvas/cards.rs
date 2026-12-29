@@ -28,6 +28,7 @@ pub(super) enum Card {
     Samples(Vec<little_clip_core::multisample::Region>),
     Code(Vec<text_strip::ExcerptLine>),
     Wave(Vec<f32>, Vec<[u8; 3]>),
+    License(clip_file_formats::license::Match),
     Label(String),
 }
 
@@ -55,6 +56,9 @@ pub(super) fn accepts(path: &Path) -> bool {
         || brushes::is_brush_file(path)
         || file_format::is_midi(path)
         || little_clip_core::audio::is_audio_path(path)
+        || little_clip_core::document::is_office_document(path)
+        || little_clip_core::notebook::is_candidate_path(path)
+        || little_clip_core::diagram::Format::from_path(path).is_some()
         || text_format::known_text(path)
         || path.extension().is_some_and(|ext| {
             ext.eq_ignore_ascii_case("blend")
@@ -155,6 +159,14 @@ fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
 }
 
 fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if little_clip_core::notebook::is_candidate_path(path)
+        || little_clip_core::document::is_office_document(path)
+    {
+        return pixels(
+            files::pdf_strip::load_page(path, 1, edge, token).image?,
+            edge,
+        );
+    }
     if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
         return Some(Output::Pixels(
             files::scene_strip::thumbnail(path, edge, token).ok()?,
@@ -258,7 +270,20 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
             let data = files::bases::load(path, token, CompanionScope::SourceOnly);
             Card::Base(data.obsidian_base()?.clone())
         }
-        _ => Card::Code(text_strip::load(path, token).ok()?.excerpt(32)),
+        _ => {
+            let text = text_strip::load(path, token).ok()?;
+            if let Some(matched) = text.license {
+                return Some(Output::Card(Card::License(matched)));
+            }
+            if let Some(diagram) = &text.diagram {
+                let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
+                diagram.render(&mut data, token);
+                if let Some(image) = data.image {
+                    return pixels(image, edge);
+                }
+            }
+            Card::Code(text.excerpt(32))
+        }
     };
     Some(Output::Card(card))
 }

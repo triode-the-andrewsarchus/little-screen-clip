@@ -187,7 +187,7 @@ impl Scene {
     }
     pub fn paint(
         &self,
-        ui: &Ui,
+        ui: &mut Ui,
         rect: Rect,
         view: CanvasTransform,
         c: WorkbenchColors,
@@ -317,7 +317,7 @@ impl Line {
 }
 
 impl Layer<'_> {
-    fn paint_content(&mut self, ui: &Ui, area: Rect, tile: &Tile, index: usize) -> bool {
+    fn paint_content(&mut self, ui: &mut Ui, area: Rect, tile: &Tile, index: usize) -> bool {
         if let Some(tex) = self
             .web
             .filter(|page| page.index == index)
@@ -329,6 +329,30 @@ impl Layer<'_> {
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
+            return true;
+        }
+        if !tile.group
+            && area.width() >= 100.
+            && area.height() >= 55.
+            && let Some(note) = tile
+                .resource
+                .as_deref()
+                .and_then(|key| self.assets.markdown.get(key))
+        {
+            ui.painter_at(area).rect_filled(
+                area,
+                3.,
+                WorkbenchColors::from_palette(self.palette).recessed,
+            );
+            let body = area.shrink(6.);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("canvas-note", index))
+                    .max_rect(body)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            child.set_clip_rect(body.intersect(ui.clip_rect()));
+            note.show(&mut child, self.palette, body.height());
             return true;
         }
         if !tile.group

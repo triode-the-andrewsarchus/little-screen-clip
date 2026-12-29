@@ -7,6 +7,7 @@ mod playback;
 use super::*;
 #[cfg(test)]
 pub(super) use budget::Capacity;
+use clip_studios::text_preview::{MarkdownAssetScope, MarkdownExcerptData, MarkdownExcerptView};
 use little_clip_core::file_source::{FileSource, ReadCheck};
 use little_clip_core::{
     BackgroundJobs, ImageThumbnail,
@@ -68,10 +69,64 @@ impl Kind {
         {
             "jpg" | "jpeg" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
             _ if little_clip_core::animation::is_video_path(path) => Some(Self::Video),
-            "md" | "txt" => Some(Self::Note),
+            "md" | "markdown" | "mdown" | "txt" => Some(Self::Note),
+            "" if matches!(
+                path.file_name()?.to_str()?.to_ascii_lowercase().as_str(),
+                "copying" | "license" | "licence"
+            ) =>
+            {
+                Some(Self::Note)
+            }
             _ if cards::accepts(path) => Some(Self::Card),
             _ => None,
         }
+    }
+}
+
+pub(super) struct Markdown(std::cell::RefCell<MarkdownExcerptView>);
+
+impl Markdown {
+    fn prepare(
+        sources: Arc<Sources>,
+        name: &str,
+        file: &File,
+        text: &str,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
+        let data = MarkdownExcerptData::prepare(text, 1, cancel).ok()?;
+        let source = FileSource::capture_file(file).ok()?;
+        let path = source.path().to_owned();
+        let dir = path.parent()?.to_owned();
+        let relative = Path::new(name).parent()?.to_owned();
+        // Markdown normally also searches Hugo ancestors. A board may only
+        // load ordinary images beside its note, via the original pinned root.
+        let scope = MarkdownAssetScope::for_source(source).with_authorization(
+            ReadCheck::default(),
+            move |asset| {
+                let tail = asset.strip_prefix(&dir).map_err(|e| e.to_string())?;
+                let reference = relative.join(tail);
+                let name = reference.to_str().ok_or("Invalid image path")?;
+                if Kind::of(name).is_none() || !little_clip_core::item::is_image_path(asset) {
+                    return Err("Unsupported note image".into());
+                }
+                let file = sources
+                    .root
+                    .open_reference(name)
+                    .map_err(|e| e.to_string())?;
+                let held = FileSource::capture_file(&file)?;
+                if held.path() != asset || held.observed_size() > 16 * 1024 * 1024 {
+                    return Err("Note image unavailable".into());
+                }
+                Ok(ReadCheck::new(move |_| held.check()))
+            },
+        );
+        let view = MarkdownExcerptView::new(data).with_asset_scope(&path, scope);
+        Some(Self(std::cell::RefCell::new(view)))
+    }
+    pub fn show(&self, ui: &mut Ui, palette: &AppPalette, height: f32) {
+        let mut view = self.0.borrow_mut();
+        view.tick(ui.ctx());
+        view.show(ui, height, palette);
     }
 }
 
@@ -85,7 +140,7 @@ struct Sources {
 enum Preview {
     Image(ColorImage, Option<FileSource>),
     Character(ColorImage, Box<clip_file_formats::character_card::Summary>),
-    Note(String),
+    Note(String, Option<Box<Markdown>>),
     Animated(ColorImage, motion::Animation),
     Card(cards::Card),
 }
@@ -119,7 +174,7 @@ impl Sources {
         Some(file)
     }
 
-    fn load(&self, name: &str, kind: Kind, cancel: &AtomicBool) -> Option<Preview> {
+    fn load(self: &Arc<Self>, name: &str, kind: Kind, cancel: &AtomicBool) -> Option<Preview> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
@@ -147,7 +202,17 @@ impl Sources {
             Kind::Note => {
                 let held = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
                 let data = crate::file_source::read_file_snapshot(&held, 64 * 1024).ok()?;
-                String::from_utf8(data).ok().map(Preview::Note)
+                let text = String::from_utf8(data).ok()?;
+                if let Some(matched) = clip_file_formats::license::recognize(Path::new(name), &text)
+                {
+                    return Some(Preview::Card(cards::Card::License(matched)));
+                }
+                let markdown = if name.to_lowercase().ends_with(".txt") {
+                    None
+                } else {
+                    Markdown::prepare(self.clone(), name, &file, &text, cancel).map(Box::new)
+                };
+                Some(Preview::Note(text, markdown))
             }
             Kind::Video => {
                 let pixels = poster(file, self.edge.min(384), cancel)?;
@@ -274,6 +339,7 @@ pub(super) struct Assets {
     pub(super) textures: HashMap<String, TextureHandle>,
     pub(super) cards: HashMap<String, cards::Card>,
     pub(super) notes: HashMap<String, String>,
+    pub(super) markdown: HashMap<String, Box<Markdown>>,
     sources: Option<Arc<Sources>>,
     player: Option<playback::Playback>,
     motion: motion::Motion,
@@ -439,7 +505,10 @@ impl Assets {
                 Ok(Some(Preview::Card(card))) => {
                     self.cards.insert(request.name, card);
                 }
-                Ok(Some(Preview::Note(text))) => {
+                Ok(Some(Preview::Note(text, markdown))) => {
+                    if let Some(markdown) = markdown {
+                        self.markdown.insert(request.name.clone(), markdown);
+                    }
                     self.notes.insert(request.name, text);
                     notes_changed = true;
                 }

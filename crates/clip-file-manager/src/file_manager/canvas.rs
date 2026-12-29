@@ -70,7 +70,7 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> PreviewData {
 }
 
 pub(super) fn show_list(
-    ui: &Ui,
+    ui: &mut Ui,
     rect: Rect,
     summary: &Summary,
     colors: WorkbenchColors,
@@ -309,7 +309,7 @@ impl Viewer {
         let mut board = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         board.set_clip_rect(ui.clip_rect().intersect(rect));
         self.scene.paint(
-            &board,
+            &mut board,
             rect,
             view,
             colors,
@@ -356,6 +356,8 @@ impl Viewer {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(width, width * 0.75), egui::Sense::hover());
                 card.paint(ui, rect, palette, &mut self.maps);
+            } else if let Some(markdown) = self.assets.markdown.get(name) {
+                markdown.show(ui, palette, ui.available_height().clamp(80., 480.));
             } else if let Some(text) = self.assets.notes.get(name) {
                 ui.separator();
                 ui.add(egui::Label::new(text).wrap());
@@ -516,6 +518,8 @@ mod tests {
         let files = [
             ("test.rs", "fn test() { let _x = 5; }"),
             ("test.ts", "const sample: number = 3;"),
+            ("graph.gv", "digraph { A -> B }"),
+            ("readme.md", "# Heading\n\n**Formatted** text."),
             ("sheet.csv", "one,two\n3,4\n"),
             (
                 "icon.svg",
@@ -546,6 +550,8 @@ mod tests {
         assert!(matches!(&cards["route.geojson"], cards::Card::Map(_)));
         assert!(matches!(&cards["bank.sfz"],cards::Card::Samples(regions) if regions.len()==1));
         assert!(v.assets.texture("icon.svg").is_some());
+        assert!(v.assets.texture("graph.gv").is_some());
+        assert!(v.assets.markdown.contains_key("readme.md"));
         assert!(!cards.contains_key("../hidden.rs"));
         let restricted = Viewer::load(&path, &token, CompanionScope::SourceOnly).unwrap();
         assert!(!restricted.assets.loading());
