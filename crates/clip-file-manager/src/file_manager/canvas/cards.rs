@@ -350,7 +350,8 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
             return pixels(files::vcv_strip::load(path, token).image?, edge);
         }
         Some(
-            Format::Notebook
+            Format::Reference
+            | Format::Notebook
             | Format::Book
             | Format::Cartridge
             | Format::Calendar

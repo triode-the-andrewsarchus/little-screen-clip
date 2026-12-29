@@ -168,7 +168,9 @@ fn format_family(entry: &Entry) -> Category {
 fn extension_category(entry: &Entry) -> Category {
     use super::document_format::Format;
     match entry.document_format() {
-        Some(Format::JsonCanvas | Format::ObsidianBase) => return Category::Document,
+        Some(Format::Reference | Format::JsonCanvas | Format::ObsidianBase) => {
+            return Category::Document;
+        }
         Some(Format::Cartridge) => return Category::Binary,
         Some(Format::AnalysisSession) => return Category::AnalysisSession,
         Some(Format::Oscilloscope) => return Category::Oscilloscope,

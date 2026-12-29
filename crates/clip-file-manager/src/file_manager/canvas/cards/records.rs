@@ -74,6 +74,12 @@ fn record(
 }
 
 impl Record {
+    pub(in crate::file_manager::canvas) fn reference(
+        &self,
+    ) -> Option<&clip_file_formats::reference::Content> {
+        self.ready.data.reference().map(AsRef::as_ref)
+    }
+
     pub(in crate::file_manager::canvas) fn upload(&mut self, ctx: &egui::Context) {
         if let Some(image) = self.image.take() {
             self.ready.texture =

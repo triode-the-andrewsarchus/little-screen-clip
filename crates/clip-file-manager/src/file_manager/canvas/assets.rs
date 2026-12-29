@@ -3,7 +3,7 @@
 mod budget;
 mod detail;
 mod motion;
-mod playback;
+pub(in crate::file_manager) mod playback;
 use super::*;
 #[cfg(test)]
 pub(super) use budget::Capacity;
@@ -114,7 +114,7 @@ impl Markdown {
 }
 
 struct Sources {
-    root: DocumentResources,
+    root: Arc<DocumentResources>,
     remaining: AtomicU64,
     remaining_notes: AtomicU64,
     note_images: std::sync::Mutex<HashSet<(PathBuf, PathBuf)>>,
@@ -424,7 +424,7 @@ impl Assets {
             .max(1);
         let budget = budget::Budget::new();
         let sources = Sources {
-            root,
+            root: Arc::new(root),
             remaining: AtomicU64::new(INPUT_BYTES),
             remaining_notes: AtomicU64::new(NOTE_BYTES),
             note_images: Default::default(),
@@ -499,6 +499,9 @@ impl Assets {
         !self.pending.is_empty() || !self.active.is_empty()
     }
 
+    pub(super) fn resources(&self) -> Option<Arc<DocumentResources>> {
+        Some(self.sources.as_ref()?.root.clone())
+    }
     pub(super) fn status(&self) -> String {
         if self.total == 0 {
             return String::new();

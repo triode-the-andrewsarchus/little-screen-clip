@@ -38,6 +38,7 @@ enum Loaded {
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
+    Reference(Box<super::reference::Viewer>),
     Canvas(Box<super::canvas::Viewer>),
     Base(Box<super::bases::Viewer>),
     Cartridge(Box<super::cartridge::Viewer>),
@@ -91,6 +92,7 @@ enum ViewerSession {
     Book(super::ebook::Viewer),
     Mail(super::mail::Viewer),
     Calendar(super::calendar::Viewer),
+    Reference(Box<super::reference::Viewer>),
     Canvas(Box<super::canvas::Viewer>),
     Base(Box<super::bases::Viewer>),
     Cartridge(Box<super::cartridge::Viewer>),
@@ -703,6 +705,7 @@ impl Viewers {
             Some(
                 ViewerSession::Mail(_)
                 | ViewerSession::Calendar(_)
+                | ViewerSession::Reference(_)
                 | ViewerSession::Canvas(_)
                 | ViewerSession::Base(_)
                 | ViewerSession::Cartridge(_)
@@ -1553,6 +1556,9 @@ fn load_scoped(
         Kind::Document(Format::Calendar) => {
             super::calendar::Viewer::load(path, cancelled).map(Loaded::Calendar)
         }
+        Kind::Document(Format::Reference) => super::reference::Viewer::load(path, cancelled, scope)
+            .map(Box::new)
+            .map(Loaded::Reference),
         Kind::Document(Format::JsonCanvas) => super::canvas::Viewer::load(path, cancelled, scope)
             .map(Box::new)
             .map(Loaded::Canvas),
@@ -1716,6 +1722,7 @@ fn session(
         }
         Loaded::Database(viewer) => ViewerSession::Database(viewer),
         Loaded::Calendar(viewer) => ViewerSession::Calendar(viewer),
+        Loaded::Reference(viewer) => ViewerSession::Reference(viewer),
         Loaded::Canvas(mut viewer) => {
             viewer.maps.configure(config.geo_assets_dir());
             ViewerSession::Canvas(viewer)
@@ -1816,6 +1823,7 @@ fn render(
         ViewerSession::Minecraft(state) => state.ui(ui, palette),
         ViewerSession::Database(state) => state.ui(ui, close, palette),
         ViewerSession::Calendar(state) => state.ui(ui, close, palette),
+        ViewerSession::Reference(state) => state.ui(ui, close, palette),
         ViewerSession::Canvas(state) => state.ui(ui, close, palette),
         ViewerSession::Base(state) => state.ui(ui, close, palette),
         ViewerSession::Cartridge(state) => state.ui(ui, close, palette),

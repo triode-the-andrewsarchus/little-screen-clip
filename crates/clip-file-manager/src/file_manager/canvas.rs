@@ -1,5 +1,6 @@
 //! Shared spatial overview and read-only JSON Canvas viewer.
 mod assets;
+pub(super) use assets::playback::Playback;
 mod cards;
 mod paint;
 mod web;
@@ -143,6 +144,7 @@ pub(super) struct Viewer {
     assets: Assets,
     pub(super) maps: super::geography::Strips,
     web: Option<web::Active>,
+    playlist: super::reference::Player,
     selected: Option<usize>,
     center: Option<Pos2>,
     scale: Option<f32>,
@@ -167,6 +169,7 @@ impl Viewer {
             assets,
             maps: Default::default(),
             web: None,
+            playlist: Default::default(),
             selected: None,
             center: None,
             scale: None,
@@ -300,6 +303,8 @@ impl Viewer {
                 page.poll(ui.ctx());
             }
         }
+        self.playlist
+            .retain_selection(self.selected.filter(|_| self.inspect), ui.ctx());
         let selection = self.selected.and_then(|i| self.scene.tiles.get(i));
         self.assets
             .tick_player(ui.ctx(), selection.and_then(|t| t.resource.as_deref()));
@@ -352,6 +357,29 @@ impl Viewer {
             if let Some(tex) = self.assets.texture(name) {
                 ui.add(egui::Image::new(tex).max_width(ui.available_width()));
             } else if let Some(card) = self.assets.cards.get(name) {
+                if let cards::Card::Record(record) = card {
+                    use clip_file_formats::reference::Content;
+                    match record.reference() {
+                        Some(Content::Link(raw)) => web::controls(
+                            ui,
+                            &mut self.web,
+                            index,
+                            raw,
+                            self.scene.tiles[index].rect,
+                        ),
+                        Some(Content::Playlist(tracks)) => {
+                            self.playlist.select(index);
+                            self.playlist.show(
+                                ui,
+                                tracks,
+                                Path::new(name).parent().unwrap_or(Path::new("")),
+                                self.assets.resources(),
+                            );
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 let width = ui.available_width();
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(width, width * 0.75), egui::Sense::hover());

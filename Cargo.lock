@@ -1841,6 +1841,7 @@ dependencies = [
  "little-clip-core",
  "mail-parser",
  "percent-encoding",
+ "plist",
  "regex",
  "resvg 0.50.0",
  "roxmltree 0.21.2",

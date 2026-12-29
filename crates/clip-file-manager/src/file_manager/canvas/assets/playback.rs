@@ -22,16 +22,13 @@ enum State {
     Error(String),
 }
 
-pub(super) struct Playback {
+pub(in crate::file_manager) struct Playback {
     pub name: String,
     state: State,
 }
 
-fn open(sources: &Sources, name: &str, token: &AtomicBool) -> Result<Input, String> {
-    let file = sources
-        .root
-        .open_reference(name)
-        .map_err(|e| e.to_string())?;
+fn open(sources: &DocumentResources, name: &str, token: &AtomicBool) -> Result<Input, String> {
+    let file = sources.open_reference(name).map_err(|e| e.to_string())?;
     if little_clip_core::audio::is_audio_path(Path::new(name)) {
         let input = little_clip_core::audio::audio_input_from_file(file, token)?;
         let decoder =
@@ -70,7 +67,7 @@ impl Input {
 }
 
 impl Playback {
-    pub fn start(name: &str, sources: Arc<Sources>) -> Self {
+    pub fn start(name: &str, sources: Arc<DocumentResources>) -> Self {
         let key = name.to_owned();
         let task = Task::start(&VIDEOS, Duration::from_secs(15), move |token| {
             open(&sources, &key, token)
@@ -134,9 +131,17 @@ impl Playback {
                     }
                 }
                 if let Some(length) = duration {
-                    ui.add(egui::ProgressBar::new(
-                        player.get_pos().as_secs_f32() / length.as_secs_f32().max(0.001),
-                    ));
+                    let mut position = player.get_pos().as_secs_f32();
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut position, 0.0..=length.as_secs_f32())
+                                .suffix(" s"),
+                        )
+                        .changed()
+                        && let Err(error) = player.try_seek(Duration::from_secs_f32(position))
+                    {
+                        ui.weak(error.to_string());
+                    }
                 }
             }
             State::Video(video) => {
@@ -195,7 +200,7 @@ impl Assets {
             None => ui.button(text),
         };
         if button.clicked() {
-            self.player = (!active).then(|| Playback::start(name, sources.clone()));
+            self.player = (!active).then(|| Playback::start(name, sources.root.clone()));
         }
         if overlay.is_none()
             && let Some(player) = self.player.as_mut().filter(|p| p.name == name)
@@ -218,13 +223,7 @@ mod tests {
             dir.path().join("movie.mp4"),
         )
         .unwrap();
-        let sources = Sources {
-            root: DocumentResources::in_directory(dir.path()).unwrap(),
-            remaining: AtomicU64::new(INPUT_BYTES),
-            remaining_notes: AtomicU64::new(NOTE_BYTES),
-            note_images: Default::default(),
-            edge: 256,
-        };
+        let sources = DocumentResources::in_directory(dir.path()).unwrap();
         let token = AtomicBool::new(false);
         let Input::Video(video) = open(&sources, "movie.mp4", &token).unwrap() else {
             panic!("wrong media type")

@@ -304,8 +304,8 @@ fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
         | IqCapture(_)
         | CharacterCard(_) => return None,
         Font(_) | Notebook(_) | Toolpath(_) | PulseSignals(_) | RadioProgramming(_)
-        | Flowgraph(_) | Database(_) | Calendar(_) | Canvas(_) | Base(_) | Cartridge(_)
-        | Mail(_) => RenameTarget::Header,
+        | Flowgraph(_) | Database(_) | Calendar(_) | Reference(_) | Canvas(_) | Base(_)
+        | Cartridge(_) | Mail(_) => RenameTarget::Header,
         Eda(_) => RenameTarget::ReloadEda,
         Embroidery(s) => RenameTarget::Title(&mut s.title),
         Optical(s) => RenameTarget::Title(&mut s.title),

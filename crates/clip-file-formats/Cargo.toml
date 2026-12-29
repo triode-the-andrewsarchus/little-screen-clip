@@ -18,6 +18,7 @@ kamadak-exif = "0.6.2"
 crc32fast = "1"
 url.workspace = true
 image.workspace = true
+plist = "1.8"
 percent-encoding.workspace = true
 chrono = "0.4"
 regex.workspace = true

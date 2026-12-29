@@ -72,6 +72,7 @@ preview_payloads! {
     spreadsheet => Spreadsheet(Arc<little_clip_core::spreadsheet::SpreadsheetSheet>),
     database => Database(Arc<super::database::Summary>),
     calendar => Calendar(Arc<super::calendar::Summary>),
+    reference => Reference(Arc<clip_file_formats::reference::Content>),
     canvas => JsonCanvas(Arc<super::canvas::Summary>),
     obsidian_base => ObsidianBase(Arc<super::bases::Summary>),
     cartridge => Cartridge(Arc<super::cartridge::Summary>),
@@ -122,6 +123,7 @@ impl PreviewPayload {
         use little_clip_core::brushes::{BrushPreset, BrushTipKind};
         match self {
             Self::Font(font) => font.heap_bytes(),
+            Self::Reference(doc) => doc.heap_bytes(),
             Self::JsonCanvas(canvas) => canvas.heap_bytes(),
             Self::ObsidianBase(base) => base.heap_bytes(),
             Self::Cartridge(cartridge) => cartridge.heap_bytes(),

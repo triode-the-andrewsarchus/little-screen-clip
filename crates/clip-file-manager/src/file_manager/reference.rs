@@ -1,0 +1,233 @@
+//! The same passive content is used in a row, on a board and in the reader.
+//! Active actions live only in the reader and selected attachment controls.
+use super::{
+    canvas::Playback,
+    media::{PreviewData, PreviewPayload},
+    shelf::preview::{Ready, upload_texture},
+};
+use crate::{icons::Icon, shell::StudioShell, ui_appearance::WorkbenchColors};
+use clip_file_formats::reference::{self, Content, Track};
+use egui::{Align2, FontId, Rect, Ui};
+use little_clip_core::{
+    eda::CompanionScope, kernel_interface::DocumentResources, palette::AppPalette,
+};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+fn read(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
+    let (bytes, source) =
+        little_clip_core::file_source::read_file_snapshot_with_source(path, 4 * 1024 * 1024)
+            .map_err(|e| e.to_string())?;
+    let doc = reference::parse(path, &bytes)?;
+    if token.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    source.check()?;
+    let mut data = PreviewData::new(String::new(), doc.title, Icon::Text);
+    data.payload = PreviewPayload::Reference(Arc::new(doc.content));
+    data.image = doc.image;
+    Ok(data)
+}
+pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
+    read(path, token).unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
+}
+pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {
+    let Some(content) = ready.data.reference() else {
+        return;
+    };
+    let p = ui.painter_at(rect);
+    if let Some(tex) = &ready.texture {
+        let size = tex.resolution_vec2();
+        let scaled = size * (rect.height() / size.y).min(rect.width() * 0.35 / size.x);
+        p.image(
+            tex.id(),
+            Rect::from_min_size(rect.min, scaled),
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            egui::Color32::WHITE,
+        );
+        rect.min.x += scaled.x + 10.;
+    }
+    let mut row = |key: &str, value: &str| {
+        let mut line = rect.left_top();
+        let heading = key == "#";
+        if !key.is_empty() && !heading {
+            p.text(line, Align2::LEFT_TOP, key, FontId::monospace(11.), c.link);
+            line.x += 66.;
+        }
+        let font = FontId::proportional(if heading { 17. } else { 13. });
+        let text = p.layout_no_wrap(value.into(), font, c.text_primary);
+        rect.min.y += text.size().y + 3.;
+        p.galley(line, text, c.text_primary);
+        rect.top() < rect.bottom()
+    };
+    match content.as_ref() {
+        Content::Lines(rows) => {
+            for (key, value) in rows {
+                if !row(key, value) {
+                    break;
+                }
+            }
+        }
+        Content::Link(link) => {
+            row("Web", link);
+        }
+        Content::Playlist(tracks) => {
+            for (i, t) in tracks.iter().enumerate() {
+                if !row(&(i + 1).to_string(), &t.label) {
+                    break;
+                }
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Player(Option<Playback>, Option<usize>);
+impl Player {
+    pub fn select(&mut self, index: usize) {
+        self.1 = Some(index);
+    }
+    pub fn retain_selection(&mut self, index: Option<usize>, ctx: &egui::Context) {
+        if self.1 != index || self.0.as_mut().is_some_and(|p| !p.poll(ctx)) {
+            self.stop();
+        }
+    }
+    pub fn stop(&mut self) {
+        self.0 = None;
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tracks: &[Track],
+        folder: &Path,
+        root: Option<Arc<DocumentResources>>,
+    ) {
+        if let Some(player) = &mut self.0 {
+            if player.poll(ui.ctx()) {
+                ui.horizontal(|ui| player.controls(ui));
+            } else {
+                self.stop()
+            }
+        }
+        if root.is_none() {
+            ui.weak("Local audio playback unavailable here.");
+        }
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height().min(420.))
+            .show(ui, |ui| {
+                for (index, track) in tracks.iter().enumerate() {
+                    let path = folder.join(&track.source);
+                    let name = path.to_str().unwrap_or("");
+                    let active = self.0.as_ref().is_some_and(|p| p.name == name);
+                    let local = !name.is_empty()
+                        && root.is_some()
+                        && little_clip_core::audio::is_audio_path(&path)
+                        && path.components().all(|part| match part {
+                            std::path::Component::Normal(s) => {
+                                !s.as_encoded_bytes().starts_with(b".")
+                            }
+                            std::path::Component::CurDir => true,
+                            _ => false,
+                        });
+                    let text = format!(
+                        "{}  {}  {}",
+                        if active {
+                            "Stop"
+                        } else if local {
+                            "Play"
+                        } else {
+                            "—"
+                        },
+                        index + 1,
+                        track.label
+                    );
+                    if ui
+                        .add_enabled(local, egui::Button::selectable(active, text))
+                        .on_hover_text(&track.source)
+                        .clicked()
+                    {
+                        self.0 = root
+                            .as_ref()
+                            .filter(|_| !active)
+                            .map(|dir| Playback::start(name, dir.clone()));
+                    }
+                }
+            });
+    }
+}
+pub(super) struct Viewer {
+    ready: Ready,
+    root: Option<Arc<DocumentResources>>,
+    player: Player,
+}
+impl Viewer {
+    pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
+        let data = read(path, token)?;
+        let root = if matches!(scope, CompanionScope::Local)
+            && matches!(
+                data.reference().map(AsRef::as_ref),
+                Some(Content::Playlist(_))
+            ) {
+            path.parent()
+                .and_then(|dir| DocumentResources::in_directory(dir).ok())
+                .map(Arc::new)
+        } else {
+            None
+        };
+        Ok(Self {
+            ready: Ready::new(data),
+            root,
+            player: Player::default(),
+        })
+    }
+    pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
+        StudioShell::new(&self.ready.data.detail, Icon::Text, palette, close)
+            .render_header(ui, |_| {});
+        if let Some(image) = self.ready.data.image.take() {
+            self.ready.texture = Some(upload_texture(
+                ui.ctx(),
+                "document",
+                &image,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        let Some(content) = self.ready.data.reference() else {
+            return;
+        };
+        match content.as_ref() {
+            Content::Playlist(t) => self.player.show(ui, t, Path::new(""), self.root.clone()),
+            Content::Link(s) => {
+                ui.hyperlink(s);
+            }
+            Content::Lines(lines) => {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(tex) = &self.ready.texture {
+                        ui.image(tex);
+                    }
+                    ui.set_max_width(780.);
+                    for (k, v) in lines {
+                        match k.as_str() {
+                            "#" => {
+                                ui.heading(v);
+                            }
+                            "" => {
+                                ui.label(v);
+                            }
+                            _ => {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.strong(k);
+                                    ui.label(v);
+                                });
+                            }
+                        }
+                        ui.add_space(6.);
+                    }
+                });
+            }
+        }
+    }
+}

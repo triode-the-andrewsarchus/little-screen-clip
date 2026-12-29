@@ -650,6 +650,15 @@ impl EntryPreviews {
     ) -> Option<Option<super::DocumentPosition>> {
         use super::{DocumentPosition, document_format::Format};
         let position = match entry.document_format()? {
+            Format::Reference => {
+                let detail = ready.map_or("Loading preview…", |r| &r.data.detail);
+                let strip =
+                    super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                if let Some(ready) = ready {
+                    super::reference::paint(ui, strip, ready, colors);
+                }
+                None
+            }
             format @ (Format::JsonCanvas | Format::ObsidianBase | Format::Cartridge) => {
                 let detail = ready.map_or("Loading preview…", |r| r.data.detail.as_str());
                 let strip =

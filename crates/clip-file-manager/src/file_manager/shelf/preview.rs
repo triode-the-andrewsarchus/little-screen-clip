@@ -58,6 +58,7 @@ pub(in crate::file_manager) enum Source {
     Notebook(PathBuf),
     Book(PathBuf),
     Calendar(PathBuf),
+    Reference(PathBuf),
     Canvas(PathBuf),
     Base(PathBuf),
     Cartridge(PathBuf),
@@ -181,6 +182,7 @@ impl Source {
             Format::Book => Source::Book(path),
             Format::Mail => Source::Mail(path),
             Format::Calendar => Source::Calendar(path),
+            Format::Reference => Source::Reference(path),
             Format::JsonCanvas => Source::Canvas(path),
             Format::ObsidianBase => Source::Base(path),
             Format::Cartridge => Source::Cartridge(path),
@@ -231,6 +233,7 @@ impl Source {
             | Self::Notebook(_)
             | Self::Book(_)
             | Self::Calendar(_)
+            | Self::Reference(_)
             | Self::Canvas(_)
             | Self::Base(_)
             | Self::Cartridge(_)
@@ -420,6 +423,7 @@ impl Source {
             }
             Source::Database(path) => super::super::database::load(&path, token),
             Source::Calendar(path) => super::super::calendar::load(&path, token),
+            Source::Reference(path) => super::super::reference::load(&path, token),
             Source::Canvas(path) => super::super::canvas::load(&path, token),
             Source::Base(path) => super::super::bases::load(&path, token, scope),
             Source::Cartridge(path) => super::super::cartridge::load(&path, token, scope),

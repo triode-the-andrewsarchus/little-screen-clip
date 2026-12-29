@@ -67,6 +67,7 @@ mod previews;
 mod pulse_view;
 mod radio_view;
 mod read_job;
+mod reference;
 mod scene_strip;
 mod scope_view;
 pub(crate) mod search;
