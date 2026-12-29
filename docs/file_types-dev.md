@@ -538,11 +538,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.iges`, `.igs` — tessellated faces through Open CASCADE DRAW and bubblewrap.
     - [x] `.step`, `.stp` — STEP model faces through the same isolated CAD converter.
       - [x] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
-    - [x] `.dxf` — ASCII points, lines, faces, circles, arcs, ellipses, polyline bulges, transformed block arrays and saved dimension blocks. Curves use chords of at most 5°.
-      - [ ] Binary DXF, dimension text and arbitrary extrusion axes.
-    - [ ] `.dwg` — AutoCAD and BricsCAD drawings.
-    - [ ] `.brep`, `.brp` — Open CASCADE boundary representations.
-    - [ ] `.sat`, `.sab` — ACIS text and binary solids.
+    - [x] `.dxf` — ASCII and binary DXF. Points, lines, faces, circles, arcs, ellipses, polyline bulges, transformed block arrays and saved dimension blocks. Curves use chords of at most 5°.
+      - [ ] Dimension text and arbitrary extrusion axes.
+    - [x] `.dwg` — isolated LibreDWG conversion followed by the DXF reader. The DXF entity limits apply.
+    - [x] `.brep`, `.brp` — tessellated Open CASCADE boundary representations.
+    - [x] `.sat`, `.sab` — ACIS text and binary headers, topology records and local point ranges. Decoded field comparison.
+      - [ ] Solid geometry, transforms and trimmed faces.
     - [x] `.usd`, `.usda`, `.usdc`, `.usdz` — static OpenUSD scene at the start time. Inspect prim paths, mesh cages, basic solids, diffuse colors, available textures and packed USDZ maps.
       - [x] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
       - [ ] Animated playback, subdivision, complex shader graphs and external resources for standalone USDC.
@@ -552,13 +553,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
     - [ ] `.abc` — Alembic 3D animation cache (HDF5 or Ogawa binary container: animated point clouds, mesh deformations, camera tracks, transformations, and bounding box hierarchy)
     - [x] `.mtl` — Wavefront material library samples in Files and Canvas
-    - [ ] `.x_t`, `.x_b` — Parasolid CAD model (text / binary)
-    - [ ] `.jt` — Siemens JT lightweight CAD visualization (ISO 14306)
-    - [ ] `.dwf` — Autodesk Design Web Format
+    - [x] `.x_t`, `.x_b`, `.x_p` — supported Parasolid parts through xtopen and STEP. Check conversion warnings. Text and binary parts tested.
+    - [x] `.jt` — embedded display meshes in supported JT 9.5, 10.0 and 10.3 scenes.
+      - [ ] Earlier JT versions, external assemblies and exact surfaces.
+    - [x] `.dwf`, `.dwfx` — published document index and saved preview where present.
     - [ ] `.ogex` — Open Game Engine Exchange
     - [ ] `.u3d` — Universal 3D (3D PDF embedding)
     - [ ] `.prc` — Product Representation Compact (3D PDF / CAD) (May need disambiguation with Palm OS applications and Mobipocket eBooks)
-    - [ ] `.p21`, `.210`, `.stpnc`, `.stpx`, `.stpz` — STEP CAD model variants (Part 21, XML, and compressed)
+    - [x] `.stpz` — one STEP member in a compressed archive.
+    - [ ] `.p21`, `.210`, `.stpnc`, `.stpx` — standalone STEP variants.
     - [ ] `.x3db`, `.x3dv` — X3D binary and VRML encodings
     - [ ] Parametric mechanical CAD and Open BIM
       - [x] `.FCStd` — saved FreeCAD preview, grouped component tree and properties.
@@ -571,26 +574,30 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.ifc` — static IFC meshes and selectable building storeys where available through Assimp.
         - [x] Schema, project name, building storey and space counts, total entity count.
         - [ ] Full BIM property sets and semantic relationships.
-      - [ ] `.sldprt`, `.sldasm`, `.slddrw` — SolidWorks Part, Assembly, and Drawing
-        - [ ] Summary info (mass properties, configuration count, embedded thumbnail)
-      - [ ] `.ipt`, `.iam`, `.idw` — Autodesk Inventor parts, assemblies and drawings.
-        - [ ] Document summary properties, physical mass properties, active material
-      - [ ] `.f3d`, `.f3z` — Autodesk Fusion designs and assembly archives.
-      - [ ] `.prt` — Siemens NX. Identify independently from Creo.
-      - [ ] `.par`, `.asm`, `.psm`, `.dft` — Solid Edge parts, assemblies, sheet metal and drafts.
-      - [ ] `.prt`, `.asm`, `.drw`, including numbered revisions — Creo and Pro/ENGINEER.
-      - [ ] `.CATPart`, `.CATProduct`, `.CATDrawing`, `.3dxml` — CATIA documents and published scenes.
-      - [ ] `.3dm` — Rhino models, including stored render meshes and openNURBS geometry.
-      - [ ] `.gh`, `.ghx` — Grasshopper graph, components and wires without executing definitions.
-      - [ ] `.slvs` — SolveSpace sketches and constraints.
-      - [ ] `.skp` — SketchUp.
-      - [ ] `.rvt`, `.rfa` — Revit models and families, saved thumbnail and document information.
-      - [ ] `.pln`, `.pla` — Archicad projects and archives.
-      - [ ] `.dgn` — Bentley MicroStation V7 and V8.
+      - [x] `.sldprt`, `.sldasm` — orbit saved SolidWorks display meshes, including recoverable cached assembly parts. Missing caches or external-only parts can leave a partial or unavailable preview.
+      - [x] `.slddrw` — saved drawing preview and document fields.
+        - [ ] Parametric features, mass properties and configurations.
+      - [x] `.ipt`, `.iam`, `.idw` — Inventor summary and saved view when present.
+      - [x] `.f3d`, `.f3z` — Fusion package contents and saved previews.
+      - [x] `.prt` — Siemens NX parts with a recognized container and recoverable Parasolid data. Drawings without a stored solid cannot be converted.
+      - [x] `.par`, `.asm`, `.psm`, `.dft` — Solid Edge document properties and saved views.
+      - [x] `.prt`, `.asm`, `.drw` — Creo and Pro/ENGINEER UGC document fields and saved views, including numbered revisions. Verified on parts, assemblies and a drawing, including compressed thumbnails.
+      - [x] `.CATPart`, `.CATProduct`, `.CATDrawing`, `.3dxml` — CATIA V5 saved document views and published package inspection. Some V5 directory variants are unreadable.
+      - [x] `.3dm` — Rhino visible polygon objects and stored render meshes for surfaces and extrusions.
+      - [x] `.gh`, `.ghx` — stored Grasshopper component bounds and resolvable wires. Definitions are never executed.
+      - [x] `.slvs` — SolveSpace XY projection from saved sketch entities and parameters.
+        - [ ] Solve constraints and display the resulting solid.
+      - [x] `.skp` — SketchUp header and saved thumbnail.
+      - [x] `.rvt`, `.rfa` — Revit projects and families, document fields and saved image.
+      - [x] `.pln`, `.pla` — recognized Archicad containers and embedded previews. Tested with synthetic fixtures.
+      - [ ] Native geometry for formats with only a document preview above. Use a STEP, JT or IFC export for interactive geometry where available.
+      - [x] `.dgn` — MicroStation V7 drawing elements via GDAL.
+        - [ ] DGN V8.
       - [ ] `.vwx` — Vectorworks.
-      - [ ] `.ifczip` — compressed IFC building model.
-      - [ ] 3D PDF — identify embedded U3D and PRC scenes independently of ordinary page rendering.
-      - [ ] Compare model geometry, part inventory and properties separately from binary data.
+      - [x] `.ifczip` — single IFC model. IfcOpenShell can also read IFC4 designs the default Assimp reader misses.
+      - [x] 3D PDF — searchable page links to standard and RichMedia U3D and PRC annotations. The PDF page remains the preview.
+        - [ ] Orbit the embedded model.
+      - [x] Compare decoded CAD fields and part groups. Compare compatible model geometry in a shared orbit view. Changes count exact decoded faces, segments and points independent of order and face winding. The viewer samples dense results. No alignment, tolerance, material or feature-tree comparison.
     - [ ] Point clouds and LiDAR surveys
       - [x] `.las`, `.laz` — LAS 1.0–1.4 and chunked LASzip. Files and Canvas stream a bounded sample. The viewer varies point density with zoom, movement and memory headroom. Color by elevation, intensity, classification or available RGB.
         - [x] Source point count, XYZ bounds, local origin, returns, WKT or inline EPSG keys from variable-length records and GPS time range of sampled points.
@@ -620,26 +627,39 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.kicad_sym` — KiCad symbol library (S-expression)
     - [x] Artwork comparison for KiCad boards and sheets, Gerber, Excellon and LTspice drawings. Compare decoded fields for KiCad libraries and projects, placements, SPICE and plot settings. Waveform comparison includes overlay and compatible real-valued residuals.
     - [ ] Native boards, schematics, projects and libraries. Check file signatures for shared extensions, especially `.brd`, `.sch`, `.pcb`, `.asc` and `.dsn`. Track board import separately from schematic support.
-      - [ ] Autodesk EAGLE / Fusion Electronics — `.brd`, `.sch`, `.lbr` and legacy binary designs.
-      - [ ] Altium Designer / CircuitMaker / CircuitStudio — `.PcbDoc`, `.SchDoc`, `.PrjPcb`, `.PcbLib`, `.SchLib` and `.IntLib`. Inspect sheet parameters and layers.
-      - [ ] Cadence Allegro boards and OrCAD schematics and libraries — `.brd`, `.dsn`, `.olb`. Distinguish Specctra routing data.
-      - [ ] Siemens PADS Layout / Logic — `.pcb`, `.sch` and ASCII `.asc`.
+      - [x] Autodesk EAGLE / Fusion Electronics XML — board `.brd`, first schematic sheet `.sch` with embedded gates and symbol gallery `.lbr`.
+        - [x] Binary EAGLE 4–5 schematics — first-sheet straight wires, junctions and labels.
+        - [ ] Legacy binary board files, binary symbol art, additional sheets and package artwork.
+      - [x] Legacy KiCad `.brd` and `.sch`. Schematic parts use markers.
+      - [x] Altium Designer — `.PcbDoc` via KiCad, `.SchDoc` drawings, `.PrjPcb` document lists, `.SchLib` and `.PcbLib` galleries. CircuitMaker, CircuitStudio and SolidWorks PCB board aliases use the same importer where compatible.
+        - [ ] Integrated `.IntLib` libraries and edition-specific readers.
+      - [x] Allegro `.brd`. OrCAD Capture `.dsn` shows a supported first page or a directory index. `.olb` lists library entries. Distinguish Specctra and Proteus by content.
+      - [x] Siemens PADS Layout ASCII `.asc` and PADS Logic / PowerLogic first schematic sheet in recognized `.sch`, `.txt` or `.asc` exports.
+        - [x] Native `.pcb` revision `0x2026` — board contours, side-specific component origins and net names.
+        - [ ] Native routing, other PADS revisions and binary Logic designs.
       - [ ] Siemens Xpedition and PADS Professional native databases.
-      - [ ] Zuken CADSTAR PCB and schematic archives (`.cpa`, `.csa`) and separate CR-8000 native designs.
-      - [ ] EasyEDA Standard JSON and Pro board, sheet and project archives.
-      - [ ] DipTrace `.dip`, `.dch`.
-      - [ ] Proteus `.pdsprj`, `.dsn`, `.lyt`.
-      - [ ] NI Multisim / Ultiboard — versioned `.ms*` designs and `.ewprj` projects.
-      - [ ] DesignSpark PCB / Easy-PC — `.pcb`, `.sch` and project manifests.
-      - [ ] TARGET 3001!, Sprint Layout, P-CAD and legacy Protel designs.
-      - [ ] gEDA and Lepton EDA schematics and symbols, gEDA PCB and pcb-rnd layouts.
+      - [x] CADSTAR `.cpa` board and `.csa` schematic archives. Schematic preview uses first-sheet paths and component origins.
+      - [ ] Zuken CR-8000 native designs.
+      - [x] EasyEDA Standard JSON board or first sheet, Standard board backups and single-board Pro archives (`.epro`, `.zip`).
+        - [ ] Multi-board archives and Pro schematic sheets.
+      - [x] DipTrace `.dip`, `.dch` and compatible DesignSpark / Easy-PC `.pcb`, `.sch` — partial stored text indexes.
+        - [ ] Recover geometry, connectivity and project manifests.
+      - [x] Proteus `.pdsprj` and compatible standalone `.dsn` — project records, sheet labels and supported wire paths.
+        - [ ] Legacy `.lyt` and full symbol rendering.
+      - [x] NI Multisim `.ms1x` — supported compressed schematic wire paths and labels. Tested with MS13 and MS14. Ultiboard `.ewprj` has a preliminary project index.
+      - [x] Sprint Layout `.lay6`, P-CAD ASCII `.pcb` and Fabmaster exports.
+      - [x] Protel AutoTrax DOS layouts with PCB FILE 4 or 5 headers. Tested with six version 4 designs.
+      - [ ] TARGET 3001! and later Protel variants including 99 SE.
+      - [x] gEDA / Lepton `.sch` and `.sym` linework and markers, gEDA ASCII `.pcb` and pcb-rnd `.lht` layouts.
     - [ ] Interchange and manufacturing data
       - [x] Gerber X2 file attributes, layer roles and ordered polarity comparison for supported artwork.
-      - [ ] ODB++ job archives, matrix, layers, components and drill data.
-      - [ ] IPC-2581 XML, GenCAD and boardview outlines, placements, pads and nets.
+      - [x] ODB++ archives — first board step, matrix, layer features, pads and placements. IPC-2581 XML profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.
+      - [x] GenCAD `.cad`, `.gcd`, `.gencad`, plaintext BoardView `.brd` / `.bvr` and Specctra router `.dsn`.
       - [ ] Ansys HFSS EDB databases.
-    - [ ] IC layout and physical design — GDSII, OASIS, layout CIF, LEF and DEF. Distinguish crystallographic CIF and unrelated DEF files.
-    - [ ] Circuit simulation — PSpice, Qucs-S, Micro-Cap and Keysight ADS. Read-only previews must never run a deck or resolve arbitrary includes.
+    - [x] GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.
+    - [x] PSpice-style netlists and model libraries with recognized directives, Qucs-S wire and component layouts, Micro-Cap text `.cir` designs with embedded symbols, and recognized Keysight ADS netlist indexes. No simulation during preview.
+      - [ ] Native ADS workspaces and binary simulator databases.
+    - [x] Imported drawings share strips, layer controls, zoom, Canvas and same-format registered artwork comparison. Project indexes and library galleries use decoded fields. Board conversion needs KiCad 10+ and bubblewrap. See [reader setup](../README.md#optional-file-readers).
     - [x] `.cir`, `.sp`, `.spice` — SPICE circuit simulation netlist
       - [x] Subcircuit definitions, node count, component count, analysis directives
     - [x] `.raw` — SPICE / LTspice waveform data (transient, AC and DC sweeps, and operating points)

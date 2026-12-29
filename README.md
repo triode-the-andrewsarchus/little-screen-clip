@@ -66,6 +66,11 @@ Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
 install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
 
+BREP, compressed STEP and Parasolid also use Open CASCADE DRAW. Foreign
+PCB import needs KiCad 10 or later with `/usr/bin/kicad-cli pcb import`.
+Install bubblewrap for these conversions. For chip layouts, install pip for
+the system Python and run `scripts/prepare_klayout.sh`.
+
 OpenSCAD previews use the OpenSCAD command line and bubblewrap. Install
 `openscad` or point `LITTLE_CLIP_OPENSCAD_ROOT` at a trusted absolute prefix
 containing `bin/openscad` and any private libraries under `lib`. Local builds also check
@@ -77,6 +82,12 @@ IFC, COLLADA, 3DS and X3D install the Assimp CLI (`assimp` on Arch or
 `assimp-utils` on Ubuntu). VRML 2 uses VTK Python bindings (`vtk` on Arch
 or `python3-vtk9` on Ubuntu). USD uses the `pxr` bindings from OpenUSD
 or the `usd-core` wheel in the optional module directory below.
+
+For additional CAD readers run `scripts/prepare_cad.sh` with one argument
+at a time. Choose `dwg`, `parasolid` (also Siemens NX), `rhino`, `solidworks`,
+`jt`, `dgn` or `ifc` (IfcOpenShell fallback). The script installs helpers
+under `target/cad-tools`. DWG requires a C toolchain and Make, Parasolid
+requires Cargo, and the Python readers need system pip and compatible wheels.
 
 For DjVu, XPS and dotLottie previews, install the readers you need
 (`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use

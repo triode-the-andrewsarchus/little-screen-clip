@@ -19,6 +19,23 @@ Open a supported file in Files to inspect its metadata and preview. List strips 
 | LTspice settings `.plt` | Analysis sections, panes, axes and configured trace names. Open a same-name RAW file and apply matching trace names from a compatible analysis. Source remains available. | The RAW viewer fits the visible traces. Additional plot expressions, pane layouts, custom scales and annotations stay in the settings file. |
 | LTspice schematic `.asc` | Wires, labels, annotations, graphics and rotated or mirrored symbols from ordinary local `.asy` companions beside the drawing or under its `lib/sym` directory. Version and sheet records distinguish schematics from CAN logs and OpenPGP signatures. | Symbol paths resolve under the source directory for ordinary local files. Search results and archive members preview only their admitted source and show unresolved symbols as labeled placeholders. External libraries, model directives and child-schematic lookups remain outside the preview. The drawing uses approximate text metrics and solid strokes. |
 
+## Imported designs
+
+Open the drawing to toggle layers, inspect the decoded records and zoom into details. Files and Canvas use the same readers. Double-click a Canvas attachment to focus it. For files with shared names such as `.brd`, `.sch`, `.dsn` or `.asc`, the header determines which reader opens.
+
+| Source | What to look for |
+| --- | --- |
+| Altium, Allegro, EAGLE XML, PADS Layout ASCII, CADSTAR, P-CAD, gEDA, Fabmaster, EasyEDA and legacy KiCad boards | Look for the source family above the converted board. The source panel shows KiCad’s conversion. To inspect a multi-board EasyEDA project, export one board first. |
+| Altium projects and libraries, EAGLE libraries | Browse document names or a gallery of individually scaled symbols and footprints. The spacing between gallery cells has no physical meaning. |
+| Altium, EAGLE, legacy KiCad, EasyEDA, CADSTAR, OrCAD Capture, PADS Logic, gEDA and Qucs schematics | Inspect wires, labels and component locations. Some readers show only the first sheet or use markers when symbol geometry is missing. |
+| Proteus, Multisim, Micro-Cap and ADS | Inspect supported schematic paths and labels or a list of netlist records. Project scripts and simulator commands remain inactive. |
+| DipTrace, DesignSpark and OrCAD libraries | Search the stored names. A generated index does not establish connectivity or placement. |
+| pcb-rnd, Sprint Layout, BoardView, GenCAD and Specctra | Look for outlines, available layer geometry, pad locations and part references. BoardView accepts plaintext BRD and BVR records. |
+| ODB++ and IPC-2581 | Inspect supported profiles, tracks and pads. The first ODB++ board step is shown. Negative shapes, cutouts and custom pads may be incomplete. Check fabrication data in the original CAM tool. |
+| GDSII, OASIS, layout CIF, LEF and DEF | Inspect the stored layout and layer names. Missing cell libraries can leave just placements or routing. |
+
+Imported drawings accept up to 32 MiB of source data. A partial preview can omit geometry or labels. The [optional readers](../README.md#optional-file-readers) include KiCad for board conversion and KLayout for chip layouts.
+
 ## Deep zoom
 
 Gerber, Excellon, KiCad schematics and LTspice schematics draw retained geometry in the interactive canvas when it fits the direct-rendering budget. Gerber uses the same ordered polarity composition as artwork Compare. Excellon keeps tool colors and drill order. Schematic wires and stroke glyphs are drawn at the current screen scale. File cards and strips use thumbnails.
@@ -41,6 +58,8 @@ The netlist strip uses the same generated geometry. Files first publishes the sc
 
 Select the files in Files and choose **Compare selected files**. Gerber and Excellon pairs open in **Artwork**. Pair the same layer role, or select two solder mask layers or two solder paste layers. Opposite sides use the coordinates written by the exporter without mirroring. Plain Gerber without a recognized role can still be paired manually. EAGLE's X2 file-attribute comments are decoded with their original spelling preserved in Source. Board sets, archive pairing and guessing the origin of independently exported artwork remain outside the comparison.
 
+- Imported sheets and layouts with matching formats and coordinates use **Artwork**. Library galleries and generated project indexes use **Decoded fields**. Only recovered records take part in the comparison.
+- Compatible CAD models share an orbit camera. Select **A**, **B** or **Changes**. Orange marks removed geometry and cyan marks additions. Counts compare exact decoded triangles, segments and points, ignoring record order and face winding. A change in tessellation can register even when the designed surface is unchanged. The preview samples dense geometry. Saved document images have field comparison only.
 - **Changes** uses cyan for additions and orange for removals. **Changes only** hides the reference artwork. **Overlay** has an independent B-opacity slider. Use **A**, **B** or **Hold B** to see one input at the same zoom, pan and cursor coordinates. Hold **Space** to show B, then release to return to the selected view.
 - Artwork comparison resolves each file’s ordered dark and clear operations into filled coverage in common millimeter coordinates. At 0 µm tolerance, additions are B minus A and removals are A minus B. The UI reports physical area before zoom. The overview and detail tiles draw the same geometry at different resolutions.
 - Coordinates snap to a fixed **0.1 µm grid**. Curves are approximated with chords targeting at most **0.5 µm** deviation, subject to the Gerber aperture parser’s subdivision limit. Equivalent polygonal coverage compares equal. Alternate curve constructions can leave slivers at the approximation scale. The **10, 25, 50 and 100 µm** edge settings dilate the opposite layer before subtraction. The grid and chord settings stay fixed.
