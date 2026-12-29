@@ -57,7 +57,7 @@ pub(super) struct EntryPreviews {
     pub(super) multisample: super::multisample::Preview,
     audio_spectrum: bool,
     audio_dadaspec: bool,
-    identities: BTreeMap<std::path::PathBuf, (EntryRevision, uuid::Uuid)>,
+    identities: BTreeMap<std::path::PathBuf, (EntryRevision, uuid::Uuid, bool)>,
     gallery_sizes: BTreeMap<std::path::PathBuf, u32>,
     rasters: Previews,
     raster_sizes: BTreeMap<uuid::Uuid, (RasterCacheKey, uuid::Uuid)>,
@@ -73,12 +73,14 @@ pub(super) struct EntryPreviews {
     pub(super) scope_selection: Option<super::scope_view::strip::Selection>,
     pub(super) text_selection: super::text_strip::selection::Selection,
     text_status: BTreeMap<std::path::PathBuf, (u64, bool)>,
+    strip_profiles: BTreeMap<std::path::PathBuf, (u64, super::strip_height::StripProfile)>,
 }
 impl EntryPreviews {
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {
         if self.context.replace(context) {
             self.retire();
             self.text_status.clear();
+            self.strip_profiles.clear();
             self.scope_selection = None;
             self.text_selection = Default::default();
             self.multisample.context = context.clone();
@@ -90,7 +92,7 @@ impl EntryPreviews {
         }
     }
     pub(super) fn cached_dhash(&self, entry: &Entry) -> Option<u64> {
-        let (revision, id) = self.identities.get(&entry.path)?;
+        let (revision, id, _) = self.identities.get(&entry.path)?;
         if *revision != entry_revision(entry) {
             return None;
         }
@@ -155,10 +157,12 @@ impl EntryPreviews {
 
     fn identity(&mut self, entry: &Entry) -> uuid::Uuid {
         let revision = entry_revision(entry);
-        let (version, id) = self
+        let candidate = text_candidate(entry);
+        let (version, id, text_cand) = self
             .identities
             .entry(entry.path.clone())
-            .or_insert_with(|| (revision, uuid::Uuid::new_v4()));
+            .or_insert_with(|| (revision, uuid::Uuid::new_v4(), candidate));
+        *text_cand = candidate;
         if *version != revision {
             self.cache.invalidate(*id);
             if let Some((_, raster)) = self.raster_sizes.remove(id) {
@@ -201,7 +205,7 @@ impl EntryPreviews {
         let systems = self
             .identities
             .iter()
-            .filter_map(|(path, (_, id))| {
+            .filter_map(|(path, (_, id, _))| {
                 self.system_refresh.contains_key(id).then_some(())?;
                 self.cache.get(*id).map(|ready| {
                     let failed = ready
@@ -225,26 +229,66 @@ impl EntryPreviews {
             self.gallery_sizes.retain(|path, _| {
                 self.identities
                     .get(path)
-                    .is_some_and(|(_, id)| !evicted_set.contains(id))
+                    .is_some_and(|(_, id, _)| !evicted_set.contains(id))
             });
         }
+        let mut layout_changed = false;
         if changed {
-            for (path, (revision, id)) in &self.identities {
-                if let Some(ready) = self.cache.get(*id) {
-                    self.text_status.insert(
-                        path.clone(),
-                        (
-                            revision.0,
-                            ready.data.document.is_some()
-                                || ready.data.binary().is_some()
-                                || ready.data.multisample().is_some()
-                                || ready.data.solar_trajectory,
-                        ),
-                    );
+            for (path, (revision, id, is_text_cand)) in &self.identities {
+                if !*is_text_cand {
+                    continue;
+                }
+                if let Some(ready) = self.cache.get(*id)
+                    && !ready.data.transient_error
+                {
+                    let new_text = ready.data.document.is_some()
+                        || ready.data.binary().is_some()
+                        || ready.data.multisample().is_some()
+                        || ready.data.solar_trajectory;
+                    let prev_text = self
+                        .text_status
+                        .get(path)
+                        .filter(|(rev, _)| *rev == revision.0)
+                        .map_or_else(
+                            || {
+                                super::text_strip::known_text(path)
+                                    || super::binary_strip::known(path)
+                                    || little_clip_core::diagram::Format::from_path(path).is_some()
+                            },
+                            |(_, known)| *known,
+                        );
+                    self.text_status
+                        .insert(path.clone(), (revision.0, new_text));
+                    if new_text != prev_text {
+                        layout_changed = true;
+                    }
+
+                    let new_profile = super::strip_height::StripProfile::from_ready(ready);
+                    let prev_profile = self
+                        .strip_profiles
+                        .get(path)
+                        .filter(|(rev, _)| *rev == revision.0)
+                        .map_or_else(
+                            || super::strip_height::StripProfile::from_text_path_hint(path),
+                            |(_, profile)| *profile,
+                        );
+                    self.strip_profiles
+                        .insert(path.clone(), (revision.0, new_profile));
+                    if new_profile != prev_profile {
+                        layout_changed = true;
+                    }
                 }
             }
         }
-        changed
+        layout_changed
+    }
+    pub(super) fn reconcile_entries(&mut self, entries: &[Entry]) {
+        let live: BTreeSet<&std::path::Path> =
+            entries.iter().map(|entry| entry.path.as_path()).collect();
+        self.text_status
+            .retain(|path, _| live.contains(path.as_path()));
+        self.strip_profiles
+            .retain(|path, _| live.contains(path.as_path()));
     }
     fn refresh_systems(
         &mut self,
@@ -288,6 +332,7 @@ impl EntryPreviews {
         }
         if visible.is_empty() {
             self.text_status.clear();
+            self.strip_profiles.clear();
             self.geography.suspend();
         }
         self.multisample.retain(visible);
@@ -298,11 +343,11 @@ impl EntryPreviews {
             .identities
             .iter()
             .filter(|(path, _)| visible.contains(*path))
-            .map(|(_, (_, id))| *id)
+            .map(|(_, (_, id, _))| *id)
             .collect();
         let recent_brushes = self.brushes.retain(&ids);
         self.identities
-            .retain(|_, (_, id)| ids.contains(id) || recent_brushes.contains(id));
+            .retain(|_, (_, id, _)| ids.contains(id) || recent_brushes.contains(id));
         self.gallery_sizes.retain(|path, _| visible.contains(path));
         self.cache
             .retain_with_ready(&ids, |id| recent_brushes.contains(&id));
@@ -325,8 +370,8 @@ impl EntryPreviews {
     pub(super) fn cached(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.identities
             .get(&entry.path)
-            .filter(|(revision, _)| *revision == entry_revision(entry))
-            .and_then(|(_, id)| self.cache.get(*id))
+            .filter(|(revision, _, _)| *revision == entry_revision(entry))
+            .and_then(|(_, id, _)| self.cache.get(*id))
     }
     pub fn is_multisample(&self, entry: &Entry) -> bool {
         entry.is_multisample()
@@ -336,6 +381,11 @@ impl EntryPreviews {
     }
     pub fn license(&self, entry: &Entry) -> Option<clip_file_formats::license::Match> {
         self.cached(entry)?.data.document.as_ref()?.license
+    }
+    pub fn has_workflow(&self, entry: &Entry) -> bool {
+        self.cached(entry)
+            .and_then(|ready| ready.data.document.as_ref())
+            .is_some_and(|doc| doc.workflow.is_some())
     }
     pub fn solar_trajectory(&self, entry: &Entry) -> Option<&super::shelf::preview::Ready> {
         self.cached(entry)
@@ -353,9 +403,43 @@ impl EntryPreviews {
             || {
                 super::text_strip::known_text(&entry.path)
                     || super::binary_strip::known(&entry.path)
+                    || little_clip_core::diagram::Format::from_path(&entry.path).is_some()
             },
             |(_, text)| *text,
         )
+    }
+    pub(super) fn strip_profile(&self, entry: &Entry) -> super::strip_height::StripProfile {
+        if entry.is_minecraft()
+            || matches!(
+                entry.document_format(),
+                Some(
+                    super::document_format::Format::JsonCanvas
+                        | super::document_format::Format::Flowgraph
+                )
+            )
+        {
+            return super::strip_height::StripProfile::from_path_hint(entry);
+        }
+        if text_candidate(entry) {
+            return self
+                .strip_profiles
+                .get(&entry.path)
+                .filter(|(revision, _)| *revision == entry.revision)
+                .map_or_else(
+                    || super::strip_height::StripProfile::from_path_hint(entry),
+                    |(_, profile)| *profile,
+                );
+        }
+        super::strip_height::StripProfile::STANDARD
+    }
+    #[cfg(test)]
+    pub(super) fn record_strip_profile_for_test(
+        &mut self,
+        path: std::path::PathBuf,
+        revision: u64,
+        profile: super::strip_height::StripProfile,
+    ) {
+        self.strip_profiles.insert(path, (revision, profile));
     }
     /// Stop hidden preview work without changing this folder's row geometry.
     pub fn retire(&mut self) {
@@ -924,6 +1008,45 @@ impl EntryPreviews {
             super::license_strip::show(ui, row, entry, columns, colors, license);
             return (None, false);
         }
+        let has_tall_profile =
+            self.strip_profile(entry).height != super::strip_height::StripHeight::Standard;
+        let ready = self.cache.get(id);
+        let is_diagram_row = row.height() > super::VIDEO_ROW_HEIGHT
+            && (ready.is_some_and(|r| r.data.rendered_diagram || r.data.transient_error)
+                || (ready.is_none() && has_tall_profile));
+        if is_diagram_row {
+            let strip = egui::Rect::from_min_max(
+                row.min + egui::vec2(6.0, 32.0),
+                row.max - egui::vec2(6.0, 10.0),
+            );
+            ui.painter().rect_filled(strip, 3.0, colors.recessed);
+            if let Some(ready) = ready {
+                if !super::diagram_strip::show(ui, strip, id, ready) {
+                    paint_diagram_unavailable(
+                        ui,
+                        strip,
+                        egui::Id::unique(("diagram_strip_unavailable_hover", id)),
+                        ready,
+                        colors,
+                    );
+                }
+            } else {
+                let message = if little_clip_core::diagram::Format::from_path(&entry.path).is_some()
+                {
+                    "Loading diagram…"
+                } else {
+                    "Loading preview…"
+                };
+                ui.painter().text(
+                    strip.center(),
+                    egui::Align2::CENTER_CENTER,
+                    message,
+                    egui::FontId::proportional(13.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+            return (None, false);
+        }
         let badge = self
             .listing(entry)
             .and_then(|ready| ready.data.document.as_ref())
@@ -980,6 +1103,46 @@ impl EntryPreviews {
             .show(|ui| self.text_hover(ui, id, 0.0, usize::MAX, palette));
         }
         (clicked_line, engaged)
+    }
+    pub(super) fn show_diagram_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: egui::Rect,
+        entry: &Entry,
+        colors: crate::ui_appearance::WorkbenchColors,
+    ) -> Option<String> {
+        let id = self.identity(entry);
+        self.listing(entry);
+        ui.painter().rect_filled(body, 3.0, colors.recessed);
+        let ready = self.cache.get(id);
+        let detail = ready
+            .and_then(|ready| ready.data.document.as_ref())
+            .map(|document| {
+                document.diagram.as_ref().map_or_else(
+                    || format!("{} lines", document.lines),
+                    |diagram| diagram.format.name().to_owned(),
+                )
+            });
+        let Some(ready) = ready else {
+            ui.painter().text(
+                body.center(),
+                egui::Align2::CENTER_CENTER,
+                "Loading diagram…",
+                egui::FontId::proportional(13.0),
+                ui.visuals().weak_text_color(),
+            );
+            return None;
+        };
+        if !super::diagram_strip::show(ui, body, id, ready) {
+            paint_diagram_unavailable(
+                ui,
+                body,
+                egui::Id::unique(("diagram_card_hover", id)),
+                ready,
+                colors,
+            );
+        }
+        detail
     }
     fn text_strip(
         &mut self,
@@ -1160,7 +1323,7 @@ impl EntryPreviews {
 
     pub(super) fn invalidate_gallery_rating(&mut self, path: &std::path::Path) {
         self.gallery_sizes.remove(path);
-        if let Some((_, id)) = self.identities.get(path) {
+        if let Some((_, id, _)) = self.identities.get(path) {
             self.cache.invalidate(*id);
         }
     }
@@ -1321,6 +1484,59 @@ fn preview_tooltip(ui: &mut egui::Ui, ready: &super::shelf::preview::Ready) {
         }
     }
 }
+fn paint_diagram_unavailable(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    tooltip_id: egui::Id,
+    ready: &super::shelf::preview::Ready,
+    colors: crate::ui_appearance::WorkbenchColors,
+) {
+    crate::icons::Icon::Alert.paint(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            rect.center() - egui::vec2(0.0, 12.0),
+            egui::vec2(20.0, 20.0),
+        ),
+        ui.visuals().error_fg_color,
+    );
+    let label = if ready.data.transient_error {
+        "Preview unavailable"
+    } else {
+        "Diagram preview unavailable"
+    };
+    ui.painter().text(
+        rect.center() + egui::vec2(0.0, 12.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        colors.text_secondary,
+    );
+    if super::ui::preview_hovered(ui, rect) {
+        egui::Tooltip::always_open(
+            ui.ctx().clone(),
+            ui.layer_id(),
+            tooltip_id,
+            egui::PopupAnchor::Pointer,
+        )
+        .show(|ui| {
+            if let Some(diagram) = ready
+                .data
+                .document
+                .as_ref()
+                .and_then(|doc| doc.diagram.as_ref())
+            {
+                ui.label(diagram.format.name());
+            }
+            if !ready.data.detail.is_empty() {
+                ui.label(&ready.data.detail);
+            }
+            if ready.data.transient_error && !ready.data.text.is_empty() {
+                ui.small(&ready.data.text);
+            }
+        });
+    }
+}
+
 fn show_trajectory_strip(
     ui: &mut egui::Ui,
     row: egui::Rect,
@@ -2177,7 +2393,7 @@ mod tests {
                     .previews
                     .identities
                     .get(&overlap)
-                    .is_some_and(|(_, id)| {
+                    .is_some_and(|(_, id, _)| {
                         manager
                             .previews
                             .cache
@@ -2364,5 +2580,55 @@ mod tests {
             "oldest gallery entry must be evicted once LRU budget is exceeded"
         );
         assert_eq!(previews.gallery_size(&entries[1].path), 0);
+    }
+
+    #[test]
+    fn poll_ignores_transient_errors_and_skips_layout_rebuild_for_non_text_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+
+        // 1. A non-text photo completing must return `false` from `poll` so the list doesn't rebuild offsets.
+        let photo_dir = dir.path().join("photo");
+        std::fs::create_dir(&photo_dir).unwrap();
+        let photo_path = photo_dir.join("pic.png");
+        image::RgbaImage::new(8, 8).save(&photo_path).unwrap();
+        let photo_entry = single_entry(&photo_dir);
+        previews.request_gallery(&photo_entry, 64, None);
+        let mut saw_ready = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            assert!(
+                !previews.poll(&ctx),
+                "non-text preview completion must not trigger list layout rebuilds"
+            );
+            if previews.cached(&photo_entry).is_some() {
+                saw_ready = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(saw_ready);
+
+        // 2. A transient worker timeout on a diagram must NOT mark it non-text or collapse it to Standard height.
+        let diag_dir = dir.path().join("diag");
+        std::fs::create_dir(&diag_dir).unwrap();
+        std::fs::write(diag_dir.join("arch.mermaid"), "graph TD\nA-->B\n").unwrap();
+        let diag_entry = single_entry(&diag_dir);
+        let id = previews.identity(&diag_entry);
+        previews
+            .cache
+            .enqueue_result_for_test(id, Err(little_clip_core::JobError::TimedOut));
+        assert!(
+            !previews.poll(&ctx),
+            "transient worker error must not trigger list layout rebuild"
+        );
+        let ready = previews.cache.get(id).unwrap();
+        assert!(ready.data.transient_error);
+        assert!(previews.is_text(&diag_entry));
+        assert_eq!(
+            previews.strip_profile(&diag_entry).height,
+            super::super::strip_height::StripHeight::Triple
+        );
     }
 }

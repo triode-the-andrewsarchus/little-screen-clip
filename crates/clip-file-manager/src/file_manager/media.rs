@@ -116,6 +116,7 @@ pub(in crate::file_manager) struct PreviewData {
     pub spice_layout: Option<std::sync::Arc<little_clip_core::eda::spice::SpiceNetlistDocument>>,
     pub solar_trajectory: bool,
     pub document: Option<std::sync::Arc<super::text_strip::Document>>,
+    pub transient_error: bool,
 }
 
 impl PreviewPayload {
@@ -239,6 +240,7 @@ impl PreviewData {
             photo_metadata: None,
             photo: None,
             animated_frames: None,
+            transient_error: false,
         }
     }
 }

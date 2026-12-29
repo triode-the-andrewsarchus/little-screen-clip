@@ -104,20 +104,25 @@ fn show_map_hover(ui: &Ui, id: egui::Id, image: Rect, texture: &TextureHandle) {
         return;
     };
     let size = vec2(400.0, 260.0).min(ui.ctx().content_rect().size() * 0.7);
-    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, image)
-        .width(size.x)
-        .gap(6.0)
-        .show(|popup| {
-            let (viewport, _) = popup.allocate_exact_size(size, Sense::hover());
-            let painter = popup.painter_at(viewport);
-            painter.rect_filled(viewport, 0, popup.visuals().extreme_bg_color);
-            painter.image(
-                texture.id(),
-                magnified_map_rect(image, pointer, viewport, texture.resolution_vec2()),
-                MAP_UV,
-                Color32::WHITE,
-            );
-        });
+    egui::Tooltip::always_open(
+        ui.ctx().clone(),
+        ui.layer_id(),
+        id,
+        egui::PopupAnchor::Pointer,
+    )
+    .width(size.x)
+    .gap(6.0)
+    .show(|popup| {
+        let (viewport, _) = popup.allocate_exact_size(size, Sense::hover());
+        let painter = popup.painter_at(viewport);
+        painter.rect_filled(viewport, 0, popup.visuals().extreme_bg_color);
+        painter.image(
+            texture.id(),
+            magnified_map_rect(image, pointer, viewport, texture.resolution_vec2()),
+            MAP_UV,
+            Color32::WHITE,
+        );
+    });
 }
 
 fn magnified_map_rect(image: Rect, pointer: Pos2, viewport: Rect, blocks: Vec2) -> Rect {

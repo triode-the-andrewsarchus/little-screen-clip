@@ -38,7 +38,8 @@ impl<'a> ListPreviews<'a> {
     ) -> egui::Response {
         if entry.system.is_some()
             || entry.has_content_strip()
-            || (rect.height() > ROW_HEIGHT && self.files.license(entry).is_some())
+            || (rect.height() > ROW_HEIGHT
+                && (self.files.license(entry).is_some() || self.files.has_workflow(entry)))
             || self.files.is_binary(entry)
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()
@@ -163,6 +164,183 @@ impl<'a> ListPreviews<'a> {
             }
         }
         (response, engaged)
+    }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Side-by-side cards share list state and row actions"
+    )]
+    fn side_by_side_row(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        entries: &'a [Entry],
+        visible_indices: &[usize],
+        colors: WorkbenchColors,
+        actions: &mut ListActions,
+    ) {
+        if visible_indices.is_empty() || !rect.is_positive() {
+            return;
+        }
+        let area = Rect::from_min_max(rect.min + vec2(4.0, 4.0), rect.max - vec2(4.0, 4.0));
+        if !area.is_positive() {
+            return;
+        }
+        let count = visible_indices.len();
+        let gap = super::super::strip_height::CARD_GAP;
+        let card_width =
+            ((area.width() - gap * (count.saturating_sub(1) as f32)) / count as f32).max(1.0);
+        ui.advance_cursor_after_rect(rect);
+        let _gap_absorber = ui.interact(
+            rect,
+            ui.make_persistent_id(("side_row_gap", &entries[visible_indices[0]].path)),
+            Sense::click(),
+        );
+        for (slot, &entry_idx) in visible_indices.iter().enumerate() {
+            let entry = &entries[entry_idx];
+            let left = area.left() + slot as f32 * (card_width + gap);
+            let card = Rect::from_min_size(pos2(left, area.top()), vec2(card_width, area.height()));
+            let marked = self
+                .selected
+                .is_some_and(|paths| paths.contains(&entry.path));
+            let response = ui.interact(
+                card,
+                ui.make_persistent_id(("file_row", &entry.path)),
+                Sense::click_and_drag(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::ListItem,
+                    response.enabled(),
+                    marked,
+                    &entry.name,
+                )
+            });
+            let hovered = response.hovered();
+            let fill = if marked {
+                colors.accent.gamma_multiply(0.18)
+            } else if hovered {
+                colors.raised
+            } else {
+                colors.panel
+            };
+            let stroke = if marked {
+                egui::Stroke::new(1.5, colors.accent)
+            } else if hovered {
+                egui::Stroke::new(1.0, colors.accent.gamma_multiply(0.55))
+            } else {
+                egui::Stroke::new(1.0, colors.border)
+            };
+            ui.painter()
+                .rect(card, 6.0, fill, stroke, egui::StrokeKind::Inside);
+            let header = Rect::from_min_size(card.min, vec2(card.width(), 28.0));
+            ui.painter().hline(
+                card.left() + 1.0..=card.right() - 1.0,
+                header.bottom(),
+                egui::Stroke::new(1.0, colors.border),
+            );
+            let icon_rect = Rect::from_center_size(
+                pos2(header.left() + 15.0, header.center().y),
+                vec2(14.0, 14.0),
+            );
+            Icon::Text.paint(ui.painter(), icon_rect, colors.text_secondary);
+
+            let body = Rect::from_min_max(
+                pos2(card.left() + 6.0, header.bottom() + 6.0),
+                card.max - vec2(6.0, 6.0),
+            );
+            let detail = if !entry.directory && self.paths.len() < 128 {
+                self.paths.insert(entry.path.clone());
+                self.files.show_diagram_card(ui, body, entry, colors)
+            } else {
+                None
+            };
+
+            let right_text = if header.width() >= 240.0 {
+                detail
+                    .as_deref()
+                    .map_or_else(|| entry.size.clone(), |d| format!("{d} · {}", entry.size))
+            } else {
+                entry.size.clone()
+            };
+            let right_width = ui
+                .painter()
+                .layout_no_wrap(
+                    right_text.clone(),
+                    egui::FontId::proportional(12.0),
+                    colors.text_secondary,
+                )
+                .size()
+                .x
+                .ceil()
+                + 4.0;
+            let name_left = 28.0;
+            let name_budget = (header.width() - name_left - right_width - 14.0).max(0.0);
+            paint_text(
+                ui,
+                header,
+                name_left,
+                name_budget,
+                &entry.name,
+                colors.text_primary,
+            );
+            if !right_text.is_empty() && header.width() > name_left + right_width + 24.0 {
+                let right_rect = Rect::from_min_max(
+                    pos2(header.right() - right_width - 8.0, header.top()),
+                    pos2(header.right() - 8.0, header.bottom()),
+                );
+                ui.painter()
+                    .with_clip_rect(right_rect.intersect(ui.clip_rect()))
+                    .text(
+                        pos2(right_rect.right(), right_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        &right_text,
+                        egui::FontId::proportional(12.0),
+                        colors.text_secondary,
+                    );
+            }
+            if response.hovered()
+                && !popup_open(ui.ctx())
+                && ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .is_some_and(|point| header.contains(point))
+            {
+                let tooltip = format!(
+                    "{}\n{}{}{}{}",
+                    entry.name,
+                    detail
+                        .as_deref()
+                        .map_or_else(|| entry.size.clone(), |d| format!("{d} · {}", entry.size)),
+                    format_args!("\n{}", entry.modified),
+                    entry
+                        .catalog_status
+                        .map(|status| format!("\n{}: {}", status.label(), status.explanation()))
+                        .unwrap_or_default(),
+                    entry
+                        .warning
+                        .as_ref()
+                        .map(|warning| format!("\nMetadata unavailable: {warning}"))
+                        .unwrap_or_default(),
+                );
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
+                    ui.layer_id(),
+                    Id::unique(("side_card_header", &entry.path)),
+                    egui::PopupAnchor::Pointer,
+                )
+                .show(|ui| {
+                    ui.label(tooltip);
+                });
+            }
+            actions.row(
+                ui,
+                &response,
+                entry,
+                self.selected,
+                self.can_edit,
+                self.selection_count,
+            );
+        }
     }
     #[expect(
         clippy::too_many_arguments,
@@ -381,11 +559,27 @@ impl FileManager {
     ) -> Option<ListOutput> {
         self.tick_metadata(ui.ctx());
         let columns = self.list_header(ui, colors);
+        self.midi.render_feedback(ui, palette);
+        let viewport = ui.available_size();
+        let layout_changed = if viewport.x > 0.0 && viewport.y > 0.0 {
+            let next = super::super::strip_height::ListLayoutMetrics::from_viewport(
+                viewport,
+                self.grouped_by_type(),
+            );
+            if next != self.list_layout {
+                self.list_layout = next;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let anchor = self.list_anchor();
-        if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) {
+        if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) | layout_changed {
             self.reconcile_selection();
             self.rebuild_list_offsets();
-            self.restore_list_anchor(anchor);
+            self.restore_list_anchor_smooth(anchor);
         }
         self.music_previews.poll(ui.ctx());
         self.video_previews.poll(ui.ctx());
@@ -396,7 +590,6 @@ impl FileManager {
                 Sense::focusable_noninteractive(),
             );
         }
-        self.midi.render_feedback(ui, palette);
         let scroll = self.list_scroll(ui, ROW_HEIGHT);
         let Some(directory) = &self.directory else {
             let loading_visible = clip_ui::ui_ext::debounced_busy(
@@ -491,6 +684,8 @@ impl FileManager {
         let images = &self.search.images;
         let answers = &self.search.answers;
         let mut answer_priority = Vec::new();
+        let list_rows = &self.list_rows;
+        let visible = &self.visible;
         let output = media_rows(
             ui,
             scroll,
@@ -509,13 +704,37 @@ impl FileManager {
                 )
                 .1
             },
-            |ui, index, rect| {
-                let entry = &directory.entries[self.visible[index]];
+            |ui, visual_index, rect| {
+                let list_row = &list_rows[visual_index];
+                if list_row.side_by_side {
+                    let first_entry = &directory.entries[visible[list_row.entries.start]];
+                    let columns = columns
+                        .for_family(typed.then_some(super::super::sorting::family(first_entry)));
+                    let (rect, clicked) = group_header(
+                        ui,
+                        rect,
+                        list_row.group,
+                        columns,
+                        sort,
+                        Some(group_sorts),
+                        metadata,
+                        colors,
+                    );
+                    previews.side_by_side_row(
+                        ui,
+                        rect,
+                        &directory.entries,
+                        &visible[list_row.entries.clone()],
+                        colors,
+                        &mut actions,
+                    );
+                    return clicked;
+                }
+                let index = list_row.entries.start;
+                let entry = &directory.entries[visible[index]];
                 let columns =
                     columns.for_family(typed.then_some(super::super::sorting::family(entry)));
-                let family = sort
-                    .filter(|_| grouped)
-                    .and_then(|sort| sort.group_at(directory, &self.visible, index));
+                let family = list_row.group;
                 previews.columns = columns;
                 let (rect, clicked) = group_header(
                     ui,
@@ -545,7 +764,7 @@ impl FileManager {
                     usize::from(images.active()),
                     colors,
                 );
-                answer_priority.push(self.visible[index]);
+                answer_priority.push(visible[index]);
                 if entry.directory && ui.is_enabled() {
                     targets.push((response.rect.intersect(ui.clip_rect()), entry.path.clone()));
                 }
@@ -636,6 +855,13 @@ enum GroupSort {
 impl GroupSort {
     fn apply(self, manager: &mut FileManager) {
         let scroll = manager.location().map_or(0.0, |location| location.scroll);
+        let anchor = manager.list_anchor();
+        let was_grouped = manager.grouped_by_type();
+        let group_family = match self {
+            Self::GroupFile(family, _) | Self::Metadata(family, _) => Some(family),
+            Self::File(_) => None,
+        };
+        let header_before = group_family.and_then(|family| manager.group_offset(family));
         match self {
             Self::File(column) => manager.sort_by(column),
             Self::GroupFile(family, column) => manager.sort_group_by(family, column),
@@ -655,9 +881,23 @@ impl GroupSort {
                 manager.finish_sort();
             }
         }
-        // In-content headers must stay under the pointer while their rows
-        // reorder. Do not jump to the top or reveal an offscreen selection.
-        if let Some(location) = manager.location_mut() {
+        // Preserve viewport anchoring when switching Name <-> Type, keep clicked
+        // group headers aligned under the pointer when group sizes shift, and
+        // preserve raw scroll otherwise. Never jump to reveal offscreen selection.
+        if matches!(self, Self::File(_)) && was_grouped != manager.grouped_by_type() {
+            if let Some(location) = manager.location_mut() {
+                location.scroll = scroll;
+            }
+            manager.restore_list_anchor(anchor);
+            manager.restore_scroll = true;
+        } else if let (Some(before), Some(after)) = (
+            header_before,
+            group_family.and_then(|family| manager.group_offset(family)),
+        ) {
+            if let Some(location) = manager.location_mut() {
+                location.scroll = (scroll + (after - before)).max(0.0);
+            }
+        } else if let Some(location) = manager.location_mut() {
             location.scroll = scroll;
         }
         manager.reveal_selection = false;
@@ -1553,5 +1793,656 @@ mod tests {
         GroupSort::File(Column::Name).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Name);
         assert!(!manager.grouped_by_type());
+    }
+
+    #[test]
+    fn strip_heights_assign_tiers_for_minecraft_diagrams_and_plain_text() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("a.txt"), "plain").unwrap();
+        std::fs::write(root.path().join("b.wavedrom"), "{}").unwrap();
+        std::fs::write(root.path().join("c.pikchr"), "box \"A\"").unwrap();
+        std::fs::write(root.path().join("d.mermaid"), "graph TD; A-->B;").unwrap();
+        std::fs::write(root.path().join("level.dat"), b"nbt").unwrap();
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        let directory = manager.directory.as_ref().unwrap();
+        let row_height_for = |name: &str| {
+            let visible_idx = manager
+                .visible
+                .iter()
+                .position(|&idx| directory.entries[idx].name == name)
+                .unwrap();
+            let visual_row = manager.row_for_visible(visible_idx);
+            manager.list_offsets[visual_row + 1] - manager.list_offsets[visual_row]
+        };
+
+        assert_eq!(row_height_for("a.txt"), 108.0);
+        assert_eq!(row_height_for("b.wavedrom"), 108.0);
+        assert_eq!(row_height_for("c.pikchr"), 216.0);
+        assert_eq!(row_height_for("d.mermaid"), 324.0);
+        assert_eq!(row_height_for("level.dat"), 432.0);
+    }
+
+    #[test]
+    fn consecutive_tall_narrow_diagrams_pack_by_format_and_respect_bounds_and_groups() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["r1.rackdiag", "r2.rackdiag", "r3.rackdiag", "s1.seqdiag"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 2);
+        assert!(manager.list_rows[0].side_by_side);
+        assert_eq!(manager.list_rows[0].entries, 0..3);
+        assert_eq!(manager.list_offsets[1] - manager.list_offsets[0], 540.0);
+        assert!(!manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 3..4);
+        assert_eq!(manager.list_offsets[2] - manager.list_offsets[1], 324.0);
+
+        // Narrow viewport drops back to 3 separate 3x rows.
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(400.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 4);
+        assert!(manager.list_rows.iter().all(|row| !row.side_by_side));
+
+        // Even when grouped/sorted by Type, different formats remain separate rows.
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), true);
+        manager.sort_by(Column::Type);
+        assert_eq!(manager.list_rows.len(), 2);
+        assert_eq!(manager.list_rows[0].entries, 0..3);
+        assert!(!manager.list_rows[1].side_by_side);
+    }
+
+    #[test]
+    fn list_anchor_keeps_rows_below_stable_when_above_or_partial_top_row_grows() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["01-top.json", "02-mid.json", "03-bot.json"] {
+            std::fs::write(root.path().join(name), "{}").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Simulate all rows initially 1x = 108px, scrolled partway into row 1 ("02-mid.json").
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 20.0;
+        let anchor = manager.list_anchor().unwrap();
+        let remaining_in_mid_before = (manager.list_offsets[2] - manager.list_offsets[1]) - 20.0;
+
+        // Grow row 0 (offscreen above) AND row 1 (partially scrolled off at top) to 3x.
+        let path0 = root.path().join("01-top.json");
+        let path1 = root.path().join("02-mid.json");
+        let dir = manager.directory.as_ref().unwrap();
+        let rev0 = dir
+            .entries
+            .iter()
+            .find(|e| e.path == path0)
+            .unwrap()
+            .revision;
+        let rev1 = dir
+            .entries
+            .iter()
+            .find(|e| e.path == path1)
+            .unwrap()
+            .revision;
+        manager.previews.record_strip_profile_for_test(
+            path0,
+            rev0,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: None,
+            },
+        );
+        manager.previews.record_strip_profile_for_test(
+            path1,
+            rev1,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: Some(DiagramFormat::Mermaid),
+            },
+        );
+        manager.rebuild_list_offsets();
+        manager.restore_list_anchor(Some(anchor));
+
+        let new_scroll = manager.location().unwrap().scroll;
+        assert_eq!(
+            manager.list_offsets[2] - new_scroll,
+            remaining_in_mid_before,
+            "bottom edge of row 1 (and start of row 2 below) must remain stationary"
+        );
+    }
+
+    #[test]
+    fn list_scroll_aligns_oversized_row_top_without_oscillating() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("level.dat"), b"nbt").unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        let world_path = root.path().join("level.dat");
+        manager.select(world_path);
+        manager.location_mut().unwrap().scroll = 250.0;
+        manager.reveal_selection = true;
+
+        let ctx = egui::Context::default();
+        let mut resolved = None;
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 220.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let height = *manager.list_offsets.last().unwrap();
+                        let output = manager
+                            .list_scroll(ui, ROW_HEIGHT)
+                            .show(ui, |ui| ui.set_min_height(height));
+                        resolved = Some(output.state.clamped_offset().y);
+                    })
+                });
+            },
+        );
+        assert_eq!(resolved, Some(0.0));
+    }
+
+    #[test]
+    fn left_right_arrows_step_inside_side_by_side_row_without_leaving() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["a.rackdiag", "b.rackdiag", "c.rackdiag", "d.txt"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        manager.select(root.path().join("a.rackdiag"));
+
+        let ctx = egui::Context::default();
+        let press = |manager: &mut FileManager, key: egui::Key| {
+            let mut remaining = false;
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 560.0))),
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| {
+                    manager.list_shortcuts(ctx);
+                    remaining = ctx.input(|i| i.key_pressed(key));
+                },
+            );
+            remaining
+        };
+
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("b.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("c.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("c.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowLeft));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("b.rackdiag").as_path())
+        );
+
+        let plain = root.path().join("d.txt");
+        manager.select(plain.clone());
+        assert!(
+            press(&mut manager, egui::Key::ArrowRight),
+            "ArrowRight on non-side-by-side row must remain unconsumed"
+        );
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(plain.as_path())
+        );
+    }
+
+    #[test]
+    fn previews_retain_preserves_strip_profile_for_offscreen_entries() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        let offscreen = root.path().join("offscreen.json");
+        let onscreen = root.path().join("onscreen.txt");
+        std::fs::write(&offscreen, "{}").unwrap();
+        std::fs::write(&onscreen, "ok").unwrap();
+        let directory =
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap();
+        let off_entry = directory
+            .entries
+            .iter()
+            .find(|e| e.path == offscreen)
+            .unwrap()
+            .clone();
+
+        let mut previews = EntryPreviews::default();
+        let profile = StripProfile {
+            height: StripHeight::Triple,
+            tall_narrow_format: Some(DiagramFormat::Mermaid),
+        };
+        previews.record_strip_profile_for_test(offscreen, off_entry.revision, profile);
+
+        let visible = std::collections::BTreeSet::from([onscreen]);
+        previews.retain(&visible);
+        assert_eq!(previews.strip_profile(&off_entry), profile);
+    }
+
+    #[test]
+    fn live_refresh_anchors_through_deletions_and_prunes_removed_profiles() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["02-anchor.json", "03-survivor.txt"] {
+            std::fs::write(root.path().join(name), "{}").unwrap();
+        }
+        let world = root.path().join("01_world");
+        std::fs::create_dir(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"nbt").unwrap();
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        manager.restore_scroll = false;
+
+        let anchor_path = root.path().join("02-anchor.json");
+        let rev = manager
+            .directory
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.path == anchor_path)
+            .unwrap()
+            .revision;
+        manager.previews.record_strip_profile_for_test(
+            anchor_path.clone(),
+            rev,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: None,
+            },
+        );
+        manager.rebuild_list_offsets();
+        // Scroll 15px into `02-anchor.json` (row 1, past `01_world` at 4x = 432px).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 15.0;
+
+        // Case 1: `01_world` above is deleted -> refresh keeps `02-anchor.json` at 15px scrolled.
+        std::fs::remove_dir_all(&world).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, 15.0);
+        assert!(manager.adjust_scroll);
+        assert!(!manager.restore_scroll);
+        manager.adjust_scroll = false;
+
+        // Case 2: Delete `02-anchor.json` itself -> refresh falls back to `03-survivor.txt` (now row 0) and prunes `02-anchor.json`.
+        std::fs::remove_file(&anchor_path).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, 0.0);
+        let deleted_entry = filesystem::Entry {
+            path: anchor_path,
+            name: "02-anchor.json".into(),
+            directory: false,
+            minecraft_world: None,
+            regular_file: true,
+            system: None,
+            typescript: false,
+            recognized_format: None,
+            symlink: false,
+            hidden: false,
+            size: "0 B".into(),
+            size_bytes: 0,
+            modified: String::new(),
+            modified_time: None,
+            created_time: None,
+            warning: None,
+            catalog_status: None,
+            revision: rev,
+            identity: None,
+        };
+        assert_eq!(
+            manager.previews.strip_profile(&deleted_entry).height,
+            StripHeight::Standard,
+            "deleted entry's cached profile must be pruned on live refresh"
+        );
+    }
+
+    #[test]
+    fn group_header_partial_scroll_does_not_push_grown_diagram_off_top() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("01-first.json"), "{}").unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        // Simulate a 52px group header on row 0 by populating a multi-group directory:
+        std::fs::write(root.path().join("02-pic.png"), "png").unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        let first = root.path().join("01-first.json");
+        let vis_idx = manager
+            .visible
+            .iter()
+            .position(|&idx| manager.directory.as_ref().unwrap().entries[idx].path == first)
+            .unwrap();
+        let row_idx = manager.row_for_visible(vis_idx);
+        let row_start = manager.list_offsets[row_idx];
+        // Scroll 12px into the 52px group header (`within = 12 < heading = 52`).
+        manager.location_mut().unwrap().scroll = row_start + 12.0;
+        let anchor = manager.list_anchor().unwrap();
+
+        let rev = manager.directory.as_ref().unwrap().entries[manager.visible[vis_idx]].revision;
+        manager.previews.record_strip_profile_for_test(
+            first,
+            rev,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: Some(DiagramFormat::Mermaid),
+            },
+        );
+        manager.rebuild_list_offsets();
+        manager.restore_list_anchor_smooth(Some(anchor));
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            row_start + 12.0,
+            "scrolling partway through only the group header must keep the newly-grown content visible"
+        );
+    }
+
+    #[test]
+    fn sort_mode_switch_preserves_anchor_across_packing_changes() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "a1.rackdiag",
+            "a2.rackdiag",
+            "a3.rackdiag",
+            "b.txt",
+            "c.png",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        // Scroll into `b.txt` (row 1).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 8.0;
+        GroupSort::File(Column::Type).apply(&mut manager);
+        assert!(manager.grouped_by_type());
+        let directory = manager.directory.as_ref().unwrap();
+        let vis_b = manager
+            .visible
+            .iter()
+            .position(|&idx| directory.entries[idx].name == "b.txt")
+            .unwrap();
+        let row_b = manager.row_for_visible(vis_b);
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            manager.list_offsets[row_b] + 8.0
+        );
+        assert!(manager.restore_scroll);
+        assert!(!manager.reveal_selection);
+    }
+
+    #[test]
+    fn list_vertical_navigation_steps_across_side_by_side_rows_while_columns_stays_linear() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "r1.rackdiag",
+            "r2.rackdiag",
+            "r3.rackdiag",
+            "r4.rackdiag",
+            "r5.rackdiag",
+            "r6.rackdiag",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 2);
+
+        manager.select(root.path().join("r2.rackdiag"));
+        manager.move_selection(true, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r5.rackdiag").as_path())
+        );
+        manager.move_selection(false, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r2.rackdiag").as_path())
+        );
+
+        manager.set_view(BrowserView::Columns);
+        manager.move_selection(true, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r3.rackdiag").as_path())
+        );
+    }
+
+    #[test]
+    fn history_navigation_restores_scroll_anchor_after_layout_change() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        for name in ["01.rackdiag", "02.rackdiag", "03.rackdiag", "04.txt"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Simulate wide layout (`sub/` row 0, packed racks row 1, `04.txt` row 2).
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 460.0), false);
+        manager.rebuild_list_offsets();
+        let row_04_before = {
+            let directory = manager.directory.as_ref().unwrap();
+            let vis_04_before = manager
+                .visible
+                .iter()
+                .position(|&idx| directory.entries[idx].name == "04.txt")
+                .unwrap();
+            manager.row_for_visible(vis_04_before)
+        };
+        let scroll_in_root = manager.list_offsets[row_04_before] + 10.0;
+        let anchor_in_root = {
+            manager.location_mut().unwrap().scroll = scroll_in_root;
+            manager.list_anchor().unwrap()
+        };
+        manager.location_mut().unwrap().scroll_anchor = Some(anchor_in_root);
+
+        // Navigate away to `sub`, resize viewport to narrow (unpacking racks into 3 separate rows), then go Back.
+        manager.commit(
+            filesystem::read_directory(&sub, &std::sync::atomic::AtomicBool::new(false)).unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(400.0, 460.0), false);
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::History(0),
+        );
+        // `04.txt` is now at `list_rows[4]` (`sub` + 3 unpacked racks) -> History restores to `list_offsets[4] + 10.0`!
+        let directory = manager.directory.as_ref().unwrap();
+        let vis_04 = manager
+            .visible
+            .iter()
+            .position(|&idx| directory.entries[idx].name == "04.txt")
+            .unwrap();
+        let row_04 = manager.row_for_visible(vis_04);
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            manager.list_offsets[row_04] + 10.0
+        );
+        assert!(manager.restore_scroll);
+    }
+
+    #[test]
+    fn list_anchor_clamps_bottom_scroll_and_survives_multi_row_deletion() {
+        let root = tempfile::tempdir().unwrap();
+        for i in 1..=6 {
+            std::fs::write(root.path().join(format!("{i:02}.txt")), "hello").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.restore_scroll = false;
+
+        // 1. Scroll >= total height must still anchor to the last visual row.
+        let total = *manager.list_offsets.last().unwrap();
+        manager.location_mut().unwrap().scroll = total;
+        let bottom_anchor = manager.list_anchor().expect("bottom anchor must exist");
+        std::fs::remove_file(root.path().join("06.txt")).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        let new_total = *manager.list_offsets.last().unwrap();
+        assert!(
+            manager.location().unwrap().scroll <= new_total,
+            "removing trailing file must clamp scroll at or below new list height"
+        );
+        assert_ne!(bottom_anchor, manager.list_anchor().unwrap());
+
+        // 2. Deleting 3 consecutive rows at the anchor falls back to the 4th row (04.txt).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[0] + 12.0;
+        for name in ["01.txt", "02.txt", "03.txt"] {
+            std::fs::remove_file(root.path().join(name)).unwrap();
+        }
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, manager.list_offsets[0]);
+        assert!(manager.adjust_scroll);
+        assert!(!manager.restore_scroll);
     }
 }
