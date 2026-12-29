@@ -1,2 +1,5 @@
 # Unified patches require a context prefix before upstream C tab indentation.
 /scripts/drive_tools/*.patch -whitespace
+
+# PDF-compatible Illustrator fixtures use byte offsets and fixed-width xref records.
+/crates/clip-file-formats/tests/fixtures/*.ai binary

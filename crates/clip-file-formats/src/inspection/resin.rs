@@ -306,6 +306,7 @@ pub(super) fn page(
         height: image.height,
         pixels: image.rgba,
         fps: 0.,
+        timestamps: Vec::new(),
         count: 1,
         pages: count + 1,
         first: 0,

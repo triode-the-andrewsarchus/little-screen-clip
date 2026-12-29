@@ -13,6 +13,7 @@ pub mod voxel;
 pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
+mod design;
 mod games;
 pub mod graph;
 mod models;
@@ -22,6 +23,7 @@ mod projects;
 mod resin;
 mod sandbox;
 mod tables;
+mod vector_art;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};
 use std::{
@@ -199,7 +201,7 @@ impl Report {
             Visual::Blocks(v) => v.heap_bytes(),
             Visual::Levels(v) => v.heap_bytes(),
             Visual::Graph(g) => g.heap_bytes(),
-            Visual::Frames(f) => f.pixels.capacity(),
+            Visual::Frames(f) => f.pixels.capacity() + f.timestamps.capacity() * size_of::<f64>(),
             Visual::Asset(asset) => asset.heap_bytes(),
             Visual::Table(v) => {
                 v.capacity() * size_of::<Vec<Option<String>>>()
@@ -285,6 +287,9 @@ pub fn read_with_resources(
     file.rewind().map_err(|e| e.to_string())?;
     let result = match (ext, root) {
         ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
+        ("pxd-directory" | "pxm-directory", Some(dir)) => {
+            design::read_directory(file, dir, cancel)?
+        }
         ("vmt", dir) => levels::material(file, dir, cancel)?,
         _ => decode(file, ext, cancel)?,
     };
@@ -297,7 +302,9 @@ pub fn read_with_resources(
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
-        "clip" | "sketch" | "idml" => artwork::read(file, ext, cancel),
+        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
+        "afphoto" | "afdesign" | "afpub" | "pxd" | "pxm" => design::read(file, ext, cancel),
+        "dpx" | "drm" | "clip" | "sketch" | "idml" => artwork::read(file, ext, cancel),
         "vpk" => levels::read_vpk(file, cancel),
         "vmf" | "bsp" => levels::read(file, ext, cancel),
         "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
@@ -313,7 +320,9 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
             visual::read(file, ext, cancel)
         }
         "ctb" | "photon" | "pws" | "pwma" => resin::read(file, ext, cancel),
-        "djv" | "djvu" | "xps" | "oxps" | "lottie" => paging::read(file, ext, cancel),
+        "djv" | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" => {
+            paging::read(file, ext, cancel)
+        }
         _ => decode_report(file, ext, cancel),
     }
 }

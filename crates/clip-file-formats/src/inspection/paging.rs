@@ -1,6 +1,8 @@
 //! Read further pages from the same pinned file. Never resolve the filename again.
 use super::*;
 use std::sync::Arc;
+#[path = "heif.rs"]
+mod heif;
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
     pub page: usize,
@@ -48,7 +50,7 @@ impl Navigation {
         }
         self.source.check_file(&self.file)?;
         let page = match self.ext.as_str() {
-            "djv" | "djvu" | "xps" | "oxps" | "lottie" => {
+            "djv" | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" => {
                 render(&self.file, &self.ext, at, true, cancel)?
             }
             _ if self.is_resin() => resin::page(&self.file, &self.ext, at.page, cancel)?,
@@ -64,6 +66,9 @@ pub struct Frames {
     pub width: usize,
     pub height: usize,
     pub fps: f32,
+    /// Cumulative presentation times in seconds, including the end of the
+    /// final frame. Empty for sources with only a fixed frame rate.
+    pub timestamps: Vec<f64>,
     pub count: usize,
     pub pixels: Vec<u8>,
     pub pages: usize,
@@ -87,7 +92,35 @@ struct Header {
     first: usize,
     total: usize,
     sections: Vec<String>,
+    #[serde(default)]
+    timestamps: Vec<f64>,
+    sequence: Option<heif::Sequence>,
 }
+impl Header {
+    /// Check the response against both the requested decoder and its RGBA payload.
+    fn decode(out: &mut Vec<u8>, is_sequence: bool) -> Result<Self, String> {
+        let cut = out
+            .iter()
+            .take(256 << 10)
+            .position(|b| *b == b'\n')
+            .ok_or("Missing rendered page header")?;
+        let header: Self = serde_json::from_slice(&out[..cut]).map_err(|e| e.to_string())?;
+        if !(1..=2048).contains(&header.width)
+            || !(1..=2048).contains(&header.height)
+            || !(1..=256).contains(&header.count)
+            || header.width * header.height * 4 * header.count != out.len() - cut - 1
+            || header.first.saturating_add(header.count) > header.total
+            || !header.fps.is_finite()
+            || header.sequence.is_some() != is_sequence
+            || (!is_sequence && !header.timestamps.is_empty())
+        {
+            return Err("Invalid frame dimensions".into());
+        }
+        out.drain(..=cut);
+        Ok(header)
+    }
+}
+
 pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
     let report = render(file, ext, Location::default(), false, token)?;
     let Visual::Frames(ref frames) = report.visual else {
@@ -108,9 +141,15 @@ fn render(
     large: bool,
     token: &AtomicBool,
 ) -> Result<Report, String> {
+    let is_sequence = matches!(ext, "heics" | "heifs");
+    let script = if is_sequence {
+        include_str!("heif/sequence.py")
+    } else {
+        include_str!("pages.py")
+    };
     let mut out = sandbox::run(
         file,
-        include_str!("pages.py"),
+        script,
         &[
             ext.to_owned(),
             at.page.to_string(),
@@ -120,11 +159,7 @@ fn render(
         true,
         token,
     )?;
-    let cut = out
-        .iter()
-        .take(128 << 10)
-        .position(|b| *b == b'\n')
-        .ok_or("Missing rendered page header")?;
+    let header = Header::decode(&mut out, is_sequence)?;
     let Header {
         width,
         height,
@@ -133,36 +168,27 @@ fn render(
         pages,
         first,
         total,
-        sections,
-    } = serde_json::from_slice(&out[..cut]).map_err(|e| e.to_string())?;
-    if !(1..=2048).contains(&width)
-        || !(1..=2048).contains(&height)
-        || !(1..=256).contains(&count)
-        || width * height * 4 * count != out.len() - cut - 1
-        || first.saturating_add(count) > total
-        || !fps.is_finite()
-    {
-        return Err("Invalid frame dimensions".into());
-    }
-    out.drain(..=cut);
-    let mut report = Report::new(if ext == "lottie" {
-        "dotLottie".into()
-    } else {
-        format!("{} document", ext.to_uppercase())
-    });
-    report.summary = if fps > 0. {
-        format!(
+        ..
+    } = header;
+    let mut report = if let Some(sequence) = &header.sequence {
+        sequence.report(&header, ext, at, &mut out)?
+    } else if ext == "lottie" {
+        let mut report = Report::new("dotLottie");
+        report.summary = format!(
             "{total} frames  ·  {fps:.2} fps  ·  {:.2} s",
             total as f32 / fps
-        )
+        );
+        report
     } else {
-        format!("Page {} of {pages}", at.page + 1)
+        let mut report = Report::new(format!("{} document", ext.to_uppercase()));
+        report.summary = format!("Page {} of {pages}", at.page + 1);
+        report
     };
     report.navigation = Some(Navigation::new(
         file,
         ext,
         at,
-        sections,
+        header.sections,
         at.page + 1 < pages,
         0,
     )?);
@@ -173,6 +199,7 @@ fn render(
         height,
         count,
         fps,
+        timestamps: header.timestamps,
         pages,
         first,
         total,

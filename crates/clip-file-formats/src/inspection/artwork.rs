@@ -37,7 +37,7 @@ impl Artwork {
     }
 }
 
-fn thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
+pub(super) fn thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
     let format = image::guess_format(bytes).ok()?;
     if !matches!(
         format,
@@ -61,13 +61,19 @@ fn thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
 }
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
-    let result = sandbox::run(
-        file,
-        include_str!("artwork.py"),
-        &[ext.to_owned()],
-        true,
-        cancel,
-    )?;
+    let script = match ext {
+        "dpx" => concat!(include_str!("artwork_packet.py"), include_str!("film.py")),
+        "drm" => concat!(include_str!("artwork_packet.py"), include_str!("dreams.py")),
+        _ => concat!(
+            include_str!("artwork_packet.py"),
+            include_str!("artwork.py")
+        ),
+    };
+    let result = sandbox::run(file, script, &[ext.to_owned()], true, cancel)?;
+    decode(&result, cancel)
+}
+
+pub(super) fn decode(result: &[u8], cancel: &AtomicBool) -> Result<Inspection, String> {
     let split = result
         .iter()
         .position(|b| *b == b'\n')
@@ -115,6 +121,61 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspec
         }
     }
     let image = artwork.previews.first().map(|(_, p)| p.clone());
-    report.visual = Visual::Artwork(Box::new(artwork));
+    if image.is_some() || artwork.elements.iter().any(|e| e.bounds.is_some()) {
+        report.visual = Visual::Artwork(Box::new(artwork));
+    }
     Ok(Inspection { report, image })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> File {
+        File::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[ignore = "uses the isolated DPX reader and FFmpeg"]
+    fn dpx_exposes_timecode_colorimetry_and_film_edge_code() {
+        let stopped = AtomicBool::new(false);
+        let doc = read(&fixture("bars.dpx"), "dpx", &stopped).unwrap();
+        assert!(doc.image.is_some());
+        assert!(doc.report.summary.contains("10 bit · 01:00:02:19"));
+        assert!(
+            doc.report
+                .rows
+                .iter()
+                .any(|r| r.name == "Film edge code" && r.value.contains("345678"))
+        );
+        assert!(doc.report.rows.iter().any(|r| r.detail.contains("BT.709")));
+        assert!(read(&fixture("harbor.pxm"), "dpx", &stopped).is_err());
+    }
+
+    #[test]
+    #[ignore = "uses the isolated Dreams reader"]
+    fn dreams_requires_the_container_and_a_complete_crc_checked_image() {
+        use std::io::Write;
+        let stopped = AtomicBool::new(false);
+        let mut input = fixture("embedded-preview.drm");
+        let doc = read(&input, "drm", &stopped).unwrap();
+        assert!(doc.image.is_some() && doc.report.limited);
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut input, &mut bytes).unwrap();
+        bytes[65536 + 64] ^= 1;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&bytes).unwrap();
+        assert!(
+            read(file.as_file(), "drm", &stopped)
+                .unwrap()
+                .image
+                .is_none()
+        );
+        assert!(read(&fixture("harbor.afdesign"), "drm", &stopped).is_err());
+    }
 }
