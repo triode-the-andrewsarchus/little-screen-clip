@@ -22,7 +22,7 @@ In this example, the saved text adds a restriction on use. **Closest template** 
 
 ## JSON Canvas
 
-Drag to pan, scroll over a node to zoom and double-click it to focus. Select **All nodes** to search the board again. Click a connection in the inspector to jump to the other end. **Fit** restores the whole board.
+Drag to pan and scroll over a node to zoom. Double-click an attachment or choose **Interact** in the inspector to let it use the board area. **Escape** or **Back to board** returns to the same location and zoom. Select **All nodes** to search the board again. Click a connection in the inspector to jump to the other end. **Fit** restores the whole board.
 
 The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, groups and file references in board order. The layout opens first. The preview count shows how many supported attachments have loaded. Files prioritizes the selected node and visible tiles.
 
@@ -30,8 +30,17 @@ Select a video or audio tile and choose **Play** on the tile or in the inspector
 
 Select an HTTP or HTTPS link and choose **Load web page** to connect. With system Chromium or Chrome you can click and scroll. To type into a page, expand **Enable keyboard input with embedded Chromium** and install CEF. Once installed, **Load web page** uses CEF and **Use system Chromium** remains available. Embedded pages share a temporary browser profile until Files exits. Zoom outside the tile. Select another node or choose **Close page** to stop browsing.
 
+### Interacting with an attachment
+
+- In a PDF, use **Previous**, **Next** or the page number. Zooming requests a sharper page. A saved page reference such as `#page=3` selects the initial page.
+- Drag and zoom to explore a map, mesh, Gaussian scene, SVG or rendered vector diagram. Use a spreadsheet’s tabs to change sheets.
+- While a track plays, click or drag across its waveform to seek. Toggle **Spectrogram** when available. A playlist can play one local audio file at a time from its own folder or a subfolder.
+- A Markdown reference can open at a heading or a block ID, such as `#Landing` or `#^pier`. A nested board opens inside the same vault. You can open up to four levels including the original board. A link back to an open board stops at the overview.
+
 ### What appears on a tile
 
+- **Folders** show a mosaic of up to four nearby images or a short list of names. Other creative files show Aseprite frames, palette swatches, before and after color charts, or ComfyUI graphs from JSON and PNG metadata.
+- **Reading and listening** previews include staff notation, vCard details, local HTML text, playlists and web shortcuts. File previews never run notation commands or workflow nodes.
 - **Images and artwork** show the composite of a layered file, the embedded preview of a RAW photo or the saved thumbnail of a Blender project. Character cards show their portrait and profile. Material libraries show sample spheres and available texture maps.
 - **Documents** show the first page of a PDF, Office file or handwritten notebook, the first spreadsheet sheet, or a book cover or comic page strip. Markdown excerpts can include local images, tables and formatted code. Diagram files fall back to highlighted source if rendering fails. Jupyter tiles show cells and saved output without starting a kernel.
 - **Maps and design files** show geographic features, orbits, Minecraft terrain, a mesh or Gaussian splat view, circuit and board artwork, toolpaths, embroidery stitches, optical data or brush samples.

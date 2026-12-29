@@ -19,6 +19,8 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | --- | --- | --- |
 | [Subtitle cues](strip:subtitles) | .srt .vtt .ass .ssa | SubRip, WebVTT and SubStation Alpha cue coverage and overlaps. Hover over a bar to read its caption. Taller bars show simultaneous captions. |
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
+| [Staff notation](strip:notation) | .musicxml .abc .ly .ily | Opening staff excerpt. Complex engraving and multiple voices may be simplified. |
+| [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf | Ordered track names. Open the list and select a relative local audio file to play it. |
 | [MIDI](strip:midi) | .mid .midi | Piano roll with time and pitch. Select a passage to audition it. |
 | [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
 | [Multisample instruments](strip:instruments) | .sfz .sf2 .nki .dspreset .dslibrary .multisample .xrni .exs .xml | [Keyboard and velocity mapping](../multisample_readers-user.md). EXS and XML need a recognized instrument with mapped regions. |
@@ -50,6 +52,11 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Layered images](strip:layers) | .psd .kra .xcf | Saved composite or rendered canvas. XCF uses a separate GIMP renderer. |
 | [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari | Embedded preview when present. SPICE waveforms also use .raw. |
 | [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Individual brush tips or sets. Gerber artwork can also use .gbr. |
+| [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. The header includes frame tags. |
+| [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |
+| [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
+| [ComfyUI workflow](strip:workflow) | .json | Connections follow the saved node layout when available. Files never runs the workflow. |
+| [Image with workflow](strip:workflow-png) | .png | The graph sits beside the generated image. |
 | [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 | Letter samples from the font or collection. |
 | [Embroidery](strip:embroidery) | .pec .pes .phb .phc .jef .ptn .jef+ .jpx .exp .stx .sew .hus .vip .dst .tap .exy .dsb .dsz .fxy .10o .inb .ksm .u01 .zxy .stc .vp3 .xxx .tbf .shv .emd .mit .pcs .pcq .pmv .spx .zhs | Thread colors and sewn paths. |
 
@@ -75,6 +82,9 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Jupyter](strip:notebook) | .ipynb | Notebook cells and saved content. |
 | [Books and comics](strip:books) | .epub .cbz | Book or comic preview, with navigation into the publication. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
+| [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
+| [Web shortcuts](strip:shortcut) | .url .webloc | Check the address before opening a site. |
+| [Local HTML](strip:offline-html) | .html .htm .xhtml | Offline headings and text without scripts or network requests. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
 | [Markdown](strip:markdown) | .md .markdown | Text minimap with front matter when present. |

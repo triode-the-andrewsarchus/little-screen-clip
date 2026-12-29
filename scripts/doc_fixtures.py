@@ -124,6 +124,73 @@ def rack():
             for i in range(4)]))
 
 
+
+def sprite_fixture():
+    """An eight-frame RGBA cel and an animation tag."""
+    def chunk(code, payload):
+        return struct.pack('<IH', len(payload) + 6, code) + payload
+
+    frames = []
+    for i in range(8):
+        chunks = []
+        if i == 0:
+            layer = struct.pack('<6HB3xH', 1, 0, 0, 0, 0, 0, 255, 4) + b'Buoy'
+            tag = struct.pack('<H8xHHBH6x4xH', 1, 0, 7, 0, 0, 4) + b'Bob!'
+            chunks = [chunk(0x2004, layer), chunk(0x2018, tag)]
+        y0 = 14 + round(math.sin(i * math.pi / 4) * 4)
+        pixels = bytearray()
+        for y in range(32):
+            for x in range(48):
+                color = (16, 39, 67) if y < 21 else (43, 155, 176)
+                if (x - 24)**2 + (y - y0)**2 < 41:
+                    color = (255, 241, 190) if abs(y-y0) < 2 else (244, 97, 65)
+                pixels.extend((*color, 255))
+        cel = struct.pack('<HhhBHh5xHH', 0, 0, 0, 255, 2, 0, 48, 32)
+        chunks.append(chunk(0x2005, cel + zlib.compress(pixels)))
+        data = b''.join(chunks)
+        frames.append(struct.pack('<IHHH2xI', 16 + len(data), 0xf1fa, len(chunks), 110, len(chunks)) + data)
+    body = b''.join(frames)
+    header = struct.pack('<I5HIH8xB3xHBB', 128 + len(body), 0xa5e0, 8, 48, 32, 32, 1, 110, 0, 256, 1, 1)
+    return header.ljust(128, b'\0') + body
+
+
+def reference_examples(sample, audio):
+    from PIL import Image, PngImagePlugin
+    from io import BytesIO
+
+    sample('sprite', 'buoy.aseprite').write_bytes(sprite_fixture())
+    sample('swatches', 'harbor.gpl').write_text(
+        'GIMP Palette\nName: Harbor\nColumns: 4\n#\n16 39 67 Deep\n43 155 176 Tide\n'
+        '244 97 65 Buoy\n255 241 190 Sand\n180 218 218 Mist\n75 101 148 Storm\n')
+    sample('grading', 'warm.cube').write_text(
+        'LUT_3D_SIZE 2\n0.09 0.02 0.03\n1 0.1 0.04\n0.1 0.86 0\n1 1 0.04\n'
+        '0.18 0.14 0.75\n1 0 0.87\n0.11 1 0.9\n1 0.95 0.82\n')
+    workflow = json.dumps(dict(nodes=[
+        dict(id=i, type=t, pos=[i * 220, (i % 2)*68])
+        for i, t in enumerate(['LoadImage', 'ImageScale', 'PreviewImage'])],
+        links=[[1, 0, 0, 1, 0, 'IMAGE'], [2, 1, 0, 2, 0, 'IMAGE']]))
+    sample('workflow', 'resize.json').write_text(workflow)
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text('workflow', workflow, zip=True)
+    image = Image.new('RGB', (72, 48), '#164462')
+    image.paste('#54b2b8', (0, 29, 72, 48))
+    image.paste('#ffd996', (43, 11, 55, 23))
+    image.save(sample('workflow-png', 'resize.png'), pnginfo=meta)
+    portrait = BytesIO()
+    image.save(portrait, format='PNG')
+    sample('contact', 'office.vcf').write_text(
+        'BEGIN:VCARD\nVERSION:3.0\nFN:Harbor Office\nEMAIL:office@example.org\n'
+        'TEL:+1 202 555 0148\nPHOTO;ENCODING=b;TYPE=PNG:' +
+        base64.b64encode(portrait.getvalue()).decode() + '\nEND:VCARD\n')
+    sample('shortcut', 'example.url').write_text('[InternetShortcut]\nURL=https://example.org/\n')
+    sample('offline-html', 'notice.html').write_text(
+        '<h1>Marina notice</h1><p>The footbridge closes at dusk.</p><p>Use the east gate after hours.</p>')
+    playlist = sample('playlist', 'harbor.m3u8')
+    playlist.write_text('#EXTM3U\n#EXTINF:4,Frequency sweep\nsweep.wav\n')
+    shutil.copyfile(audio, playlist.parent / 'sweep.wav')
+    sample('notation', 'exercise.abc').write_text('X:1\nT:Scale exercise\nL:1/4\nK:C\nCDEF|GABc|cBAG|FEDC|\n')
+
+
 def samples(root):
     """Create a private directory per strip, including any paired sidecars."""
     paths = {}
@@ -154,6 +221,7 @@ def samples(root):
         stream.setparams((1, 2, 16000, 0, 'NONE', ''))
         stream.writeframes(b''.join(struct.pack('<h', int(26000 * math.sin(i * (.04 + i / 110000)) *
                                                           (0.15 + .85 * math.sin(i/5000)**2))) for i in range(64000)))
+    reference_examples(sample, paths['audio'])
     sample('rack', 'filter.vcv').write_text(rack())
     sample('binary', 'ramp.bin').write_bytes(bytes(range(256)) * 10)
     sample('system', 'null').write_bytes(b'')
