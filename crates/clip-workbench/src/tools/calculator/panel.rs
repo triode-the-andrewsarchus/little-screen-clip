@@ -1,18 +1,18 @@
 use super::*;
-use crate::tools::{
-    settings::{STORAGE, Writer},
-    view::number_size,
-};
+use crate::tools::{settings::STORAGE, view::number_size};
 use little_clip_core::{
     config::get_user_config_path,
     file_source::{FileSource, create_file_in, read_file_snapshot_with_source},
-    jobs::task::Task,
+    jobs::{
+        JobError,
+        task::{AcceptedWrite, Task},
+    },
     kernel_interface::create_content_directory,
 };
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -107,6 +107,8 @@ struct Saved {
     enabled: bool,
     rows: Vec<(String, String)>,
 }
+type HistorySnapshot = (Option<FileSource>, Saved);
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
@@ -115,13 +117,12 @@ pub struct Panel {
     search: String,
     constants: String,
     saved: Saved,
-    source: Arc<Mutex<Option<FileSource>>>,
-    load_job: Option<Task<Result<(Option<FileSource>, Saved, Option<String>)>>>,
-    writer: Writer<()>,
+    path: Option<PathBuf>,
+    source: Option<FileSource>,
+    load_job: Option<Task<Result<HistorySnapshot>>>,
+    writer: Option<AcceptedWrite<Result<FileSource>>>,
     dirty: bool,
-    user_modified: bool,
-    pub enabled: bool,
-    loaded: bool,
+    ready: bool,
     error: Option<String>,
     plane: String,
     transform: String,
@@ -129,95 +130,112 @@ pub struct Panel {
     points: Vec<Complex64>,
     problem: Option<String>,
 }
+impl Saved {
+    fn read(path: &Path) -> Result<HistorySnapshot> {
+        match read_file_snapshot_with_source(path, 4 * 1024 * 1024) {
+            Ok((bytes, file)) => serde_json::from_slice(&bytes)
+                .map(|saved| (Some(file), saved))
+                .map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, Self::default())),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, path: &Path, source: Option<FileSource>) -> Result<FileSource> {
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("History file full".into());
+        }
+        if let Some(file) = source {
+            return file.write(path, &bytes);
+        }
+        let dir = create_content_directory(path.parent().ok_or("Missing directory")?)
+            .map_err(|e| e.to_string())?;
+        FileSource::capture_file(&create_file_in(path, &bytes, &dir)?)
+    }
+
+    fn trim(&mut self) {
+        self.rows.drain(..self.rows.len().saturating_sub(256));
+    }
+}
+
 impl Panel {
     pub fn inserting(&self) -> bool {
         self.tab == Tab::Constants
     }
-    pub fn poll(&mut self, ctx: &egui::Context) {
-        if !self.loaded {
-            self.loaded = true;
-            self.load_job = Some(Task::start_unbounded(&STORAGE, |_| {
-                let Some(p) = get_user_config_path() else {
-                    return Ok((None, Saved::default(), None));
-                };
-                match read_file_snapshot_with_source(
-                    &p.with_file_name("calculator-history.json"),
-                    4 * 1024 * 1024,
-                ) {
-                    Ok((bytes, file)) => match serde_json::from_slice(&bytes) {
-                        Ok(saved) => Ok((Some(file), saved, None)),
-                        Err(e) => Ok((Some(file), Saved::default(), Some(e.to_string()))),
-                    },
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        Ok((None, Saved::default(), None))
-                    }
-                    Err(e) => Err(e.to_string()),
-                }
-            }));
+    pub fn start_load(&mut self, ctx: &egui::Context) {
+        if self.path.is_none() && self.error.is_none() {
+            self.path = get_user_config_path().map(|p| p.with_file_name("calculator-history.json"));
+            if self.path.is_none() {
+                self.error = Some("No configuration directory".into());
+            }
+            self.poll_save(ctx);
         }
-        if let Some(job) = &self.load_job {
-            if let Some(res) = job.poll() {
+    }
+
+    fn finish_load(&mut self, source: Option<FileSource>, mut saved: Saved) {
+        self.source = source;
+        if saved.enabled && !self.saved.rows.is_empty() {
+            saved.rows.append(&mut self.saved.rows);
+            saved.trim();
+            self.dirty = true;
+        }
+        self.saved = saved;
+        self.ready = true;
+    }
+
+    pub fn poll_save(&mut self, ctx: &egui::Context) -> bool {
+        let Some(path) = self.path.clone() else {
+            return false;
+        };
+        if !self.ready && self.error.is_none() {
+            let job = self.load_job.get_or_insert_with(|| {
+                let path = path.clone();
+                Task::start_unbounded(&STORAGE, move |_| Saved::read(&path))
+            });
+            if let Some(result) = job.poll() {
                 self.load_job = None;
-                match res {
-                    Ok(Ok((file, saved, parse_err))) => {
-                        if let Ok(mut guard) = self.source.lock()
-                            && guard.is_none()
-                        {
-                            *guard = file;
-                        }
-                        if !self.user_modified {
-                            self.saved = saved;
-                            self.enabled = self.saved.enabled;
-                            if let Some(err) = parse_err {
-                                self.error = Some(err);
-                            }
-                        }
-                    }
+                match result {
+                    Ok(Ok((source, saved))) => self.finish_load(source, saved),
+                    Err(JobError::QueueFull) => {}
                     Ok(Err(e)) => self.error = Some(e),
                     Err(e) => self.error = Some(e.to_string()),
                 }
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(25));
             }
         }
-        let _ = self.writer.poll(ctx);
-        if let Some(err) = self.writer.error.take() {
-            self.error = Some(err);
+        if let Some(result) = self.writer.as_ref().and_then(AcceptedWrite::poll) {
+            self.writer = None;
+            match result {
+                Ok(Ok(source)) => self.source = Some(source),
+                Err(JobError::QueueFull) => self.dirty = true,
+                Ok(Err(e)) => self.error = Some(e),
+                Err(e) => self.error = Some(e.to_string()),
+            }
         }
-        if self.dirty && self.load_job.is_none() {
+        // Only the completed write knows the revision for the next snapshot.
+        if self.ready && self.dirty && self.writer.is_none() {
             self.dirty = false;
-            self.enqueue_write(ctx);
+            self.error = None;
+            let snapshot = self.saved.clone();
+            let source = self.source.clone();
+            self.writer = Some(AcceptedWrite::start(&STORAGE, move || {
+                snapshot.write(&path, source)
+            }));
         }
+        let pending = (!self.ready && self.error.is_none()) || self.writer.is_some();
+        if pending {
+            ctx.request_repaint_after(Duration::from_millis(25));
+        }
+        pending
     }
-    fn enqueue_write(&mut self, ctx: &egui::Context) {
-        self.error = None;
-        self.saved.enabled = self.enabled;
-        let snapshot = self.saved.clone();
-        let source = Arc::clone(&self.source);
-        self.writer.start(ctx, move || {
-            let p = get_user_config_path()
-                .ok_or("No configuration directory")?
-                .with_file_name("calculator-history.json");
-            let bytes = serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?;
-            if bytes.len() > 4 * 1024 * 1024 {
-                return Err("History file full".into());
-            }
-            let mut guard = source
-                .lock()
-                .map_err(|_| "History state unavailable".to_string())?;
-            let next = if let Some(f) = guard.as_ref() {
-                f.write(&p, &bytes)?
-            } else {
-                let dir = create_content_directory(p.parent().ok_or("Missing directory")?)
-                    .map_err(|e| e.to_string())?;
-                FileSource::capture_file(&create_file_in(&p, &bytes, &dir)?)?
-            };
-            *guard = Some(next);
-            Ok(())
-        });
+
+    fn erase(&mut self) {
+        self.saved.rows.clear();
+        self.dirty = true;
     }
-    pub fn record(&mut self, ctx: Option<&egui::Context>, row: &Row) {
-        if !self.enabled {
+
+    pub fn record(&mut self, row: &Row) {
+        if self.ready && !self.saved.enabled {
             return;
         }
         let result = if row.graph.is_some() {
@@ -230,61 +248,32 @@ impl Panel {
         self.saved
             .rows
             .push((row.text.clone(), result.chars().take(1024).collect()));
-        if self.saved.rows.len() > 256 {
-            self.saved.rows.remove(0);
-        }
-        self.user_modified = true;
-        if let Some(ctx) = ctx
-            && self.load_job.is_none()
-        {
-            self.enqueue_write(ctx);
-        } else {
-            self.dirty = true;
-        }
+        self.saved.trim();
+        self.dirty = self.ready;
     }
     fn history(&mut self, ui: &mut Ui, tape: &[Row]) -> Option<String> {
         let mut pick = None;
+        if !self.ready && self.error.is_none() {
+            ui.spinner();
+        }
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .checkbox(&mut self.enabled, "Save history on this device")
-                .on_hover_text(
-                    "Keeps 256 inputs and result summaries. Turning this off erases saved history.",
-                )
-                .changed()
-            {
-                if self.enabled {
-                    self.saved.rows.clear();
-                    for row in tape.iter().rev().take(256).rev() {
-                        if !row.pending() {
-                            self.saved.rows.push((
-                                row.text.clone(),
-                                row.answers()
-                                    .next()
-                                    .map(|a| a.plain.chars().take(1024).collect())
-                                    .unwrap_or_default(),
-                            ));
+            ui.add_enabled_ui(self.ready, |ui| {
+                if ui.checkbox(&mut self.saved.enabled, "Save history on this device")
+                    .on_hover_text("Keeps 256 inputs and result summaries. Turning this off erases saved history.")
+                    .changed()
+                {
+                    self.erase();
+                    if self.saved.enabled {
+                        for row in tape.iter().rev().take(256).rev().filter(|row| !row.pending()) {
+                            self.record(row);
                         }
                     }
-                } else {
-                    self.saved.rows.clear();
                 }
-                self.user_modified = true;
-                if self.load_job.is_none() {
-                    self.enqueue_write(ui.ctx());
-                } else {
-                    self.dirty = true;
+                if ui.button("Erase saved history").clicked() {
+                    self.erase();
                 }
-            }
+            });
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search calculations"));
-            if ui.button("Erase saved history").clicked() {
-                self.saved.rows.clear();
-                self.user_modified = true;
-                if self.load_job.is_some() {
-                    self.dirty = true;
-                } else if self.source.lock().is_ok_and(|g| g.is_some()) {
-                    self.enqueue_write(ui.ctx());
-                }
-            }
         });
         let q = self.search.to_lowercase();
         ScrollArea::vertical()
@@ -298,7 +287,7 @@ impl Panel {
                         pick = Some(s.to_owned())
                     }
                 };
-                if self.enabled {
+                if self.saved.enabled {
                     for (s, a) in self.saved.rows.iter().rev() {
                         line(s, a)
                     }
@@ -585,7 +574,11 @@ fn plane_transform_and_engineering() {
 #[test]
 fn record_queues_history_write_without_ui_thread_disk_io() {
     let mut panel = Panel {
-        enabled: true,
+        ready: true,
+        saved: Saved {
+            enabled: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let row = Row {
@@ -596,9 +589,8 @@ fn record_queues_history_write_without_ui_thread_disk_io() {
         vote: Vote::Empty,
         preview: Default::default(),
     };
-    panel.record(None, &row);
+    panel.record(&row);
     assert!(panel.dirty);
-    assert!(panel.user_modified);
     assert_eq!(panel.saved.rows.len(), 1);
     assert_eq!(panel.saved.rows[0].0, "1 + 1");
 }
@@ -633,4 +625,70 @@ fn complex_transform_supports_elementary_funcs_and_format_decimal_respects_warni
         fmt.decimal(&warn_ans).as_deref(),
         Some("theta ∈ {-2.25, 1.50}")
     );
+}
+
+#[test]
+fn load_merges_early_rows_only_when_saving_was_enabled() {
+    for enabled in [true, false] {
+        let mut panel = Panel::default();
+        let row = Row {
+            text: "2".into(),
+            input: Scope::default().compile("2").unwrap(),
+            graph: None,
+            states: vec![],
+            vote: Vote::Empty,
+            preview: Default::default(),
+        };
+        panel.record(&row);
+        assert!(!panel.dirty);
+        let rows = if enabled {
+            vec![("1".into(), "1".into()); 256]
+        } else {
+            vec![]
+        };
+        panel.finish_load(None, Saved { enabled, rows });
+        assert_eq!(panel.dirty, enabled);
+        if enabled {
+            assert_eq!(panel.saved.rows.len(), 256);
+            assert_eq!(panel.saved.rows[0].0, "1");
+            assert_eq!(panel.saved.rows[255].0, "2");
+        } else {
+            assert!(panel.saved.rows.is_empty());
+        }
+    }
+}
+
+#[test]
+fn erase_follows_an_accepted_first_write_using_its_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("history.json");
+    let mut panel = Panel {
+        path: Some(path.clone()),
+        ready: true,
+        ..Default::default()
+    };
+    panel.saved = Saved {
+        enabled: true,
+        rows: vec![("1".into(), "1".into())],
+    };
+    let first = panel.saved.clone();
+    let dest = path.clone();
+    let (release, wait) = std::sync::mpsc::channel();
+    let jobs = little_clip_core::BackgroundJobs::new(1, 1);
+    panel.writer = Some(AcceptedWrite::start(&jobs, move || {
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        first.write(&dest, None)
+    }));
+    let ctx = egui::Context::default();
+    panel.erase();
+    assert!(panel.poll_save(&ctx) && panel.dirty && panel.source.is_none());
+    release.send(()).unwrap();
+    let start = std::time::Instant::now();
+    while panel.poll_save(&ctx) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert!(panel.error.is_none(), "{:?}", panel.error);
+    let (source, saved) = Saved::read(&path).unwrap();
+    assert!(source.is_some() && saved.enabled && saved.rows.is_empty());
 }

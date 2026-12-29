@@ -152,6 +152,7 @@ impl Tools {
             self.midi.modes.poll(ctx),
             self.audio.poll_settings(ctx),
             self.bits.poll_save(ctx, closing),
+            self.calculator.poll_save(ctx),
         ];
         if !closing {
             return false;

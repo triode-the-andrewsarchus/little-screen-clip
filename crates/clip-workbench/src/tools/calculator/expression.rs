@@ -9,7 +9,7 @@ use std::collections::HashMap;
 #[grammar = "tools/calculator/math.pest"]
 struct Math;
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Expr(pub String, pub Vec<Expr>);
 
 #[derive(Default)]
@@ -18,7 +18,14 @@ pub struct Scope {
     pub vars: HashMap<String, String>,
 }
 
+#[derive(Clone, Copy)]
+pub enum PlotTarget {
+    New,
+    Overlay(Option<usize>),
+}
+
 pub struct Input {
+    pub target: PlotTarget,
     pub expr: Expr,
     pub binding: Option<String>,
     pub lowered: String,
@@ -83,11 +90,12 @@ impl Scope {
         if let Some(body) = input.strip_prefix("plot ")
             && !body.contains("..")
             && let Ok(expr) = parse(body)
-            && contains_free_var(&expr, "x", &mut Vec::new())
+            && expr.has_free("x")
         {
             let expr = self.resolve(expr, &mut 512, 0)?;
             let bounds = parse("[x,-pi,pi]")?;
             return Ok(Input {
+                target: PlotTarget::New,
                 expr: Expr("plot".into(), vec![expr, bounds]),
                 binding: None,
                 lowered: input,
@@ -119,6 +127,7 @@ impl Scope {
             expr = expr.1.remove(0);
         }
         Ok(Input {
+            target: PlotTarget::New,
             expr,
             binding,
             lowered,
@@ -185,6 +194,11 @@ impl Scope {
         };
 
         match (op.as_str(), args.as_mut_slice()) {
+            ("diff" | "derivative", [_, v, ..]) | ("integral" | "integrate", [_, v])
+                if v.1.is_empty() && matches!(v.0.as_str(), "i" | "I" | "e" | "pi") =>
+            {
+                return Err("Use a variable such as x or t for symbolic calculus.".into());
+            }
             (
                 "sum"
                 | "product"
@@ -323,6 +337,7 @@ fn build(p: Pair<Rule>) -> Result<Expr> {
             let mut items = p.into_inner().peekable();
             binary(&mut items, 0)
         }
+        Rule::empty_set => Ok(Expr("set".into(), vec![])),
         Rule::call | Rule::list | Rule::tuple => {
             let kind = p.as_rule();
             let mut parts = p.into_inner();
@@ -470,24 +485,59 @@ impl Expr {
             {
                 args.first().map_or(name, |v| &v.0)
             }
-            _ => {
-                let mut bound = Vec::new();
-                if contains_free_var(self, "x", &mut bound) {
-                    "x"
-                } else {
-                    first_free_variable(self, &mut bound).unwrap_or("x")
-                }
-            }
+            _ => self.free_variable().unwrap_or("x"),
         }
+    }
+
+    pub(super) fn free_variable(&self) -> Option<&str> {
+        if self.has_free("x") {
+            Some("x")
+        } else {
+            first_free_variable(self, &mut Vec::new())
+        }
+    }
+
+    pub(super) fn contains_atom(&self, name: &str) -> bool {
+        (self.1.is_empty() && self.0 == name) || self.1.iter().any(|c| c.contains_atom(name))
+    }
+
+    pub(super) fn has_free(&self, name: &str) -> bool {
+        visit_free_variables(self, &mut Vec::new(), &mut |v| (v == name).then_some(())).is_some()
+    }
+
+    // The first argument is the scope. Bounds and orders are outside it.
+    pub(super) fn binder(&self) -> Option<&Expr> {
+        let variable = match (self.0.as_str(), self.1.as_slice()) {
+            ("integrate" | "integral" | "nintegrate" | "plot", [_, list])
+                if list.0 == "list" && list.1.len() == 3 =>
+            {
+                &list.1[0]
+            }
+            ("limit", [_, eq, ..]) if eq.0 == "==" && eq.1.len() == 2 => &eq.1[0],
+            (
+                "integrate"
+                | "integral"
+                | "nintegrate"
+                | "sum"
+                | "product"
+                | "indexed_union"
+                | "indexed_intersect"
+                | "indexed_direct_sum"
+                | "indexed_tensor_product"
+                | "diff"
+                | "derivative"
+                | "solve"
+                | "taylor",
+                [_, v, ..],
+            ) => v,
+            _ => return None,
+        };
+        variable.1.is_empty().then_some(variable)
     }
 }
 
 fn first_free_variable<'a>(expr: &'a Expr, bound: &mut Vec<&'a str>) -> Option<&'a str> {
-    visit_free_variables(expr, bound, &mut Some)
-}
-
-fn contains_free_var<'a>(expr: &'a Expr, target: &str, bound: &mut Vec<&'a str>) -> bool {
-    visit_free_variables(expr, bound, &mut |v| (v == target).then_some(())).is_some()
+    visit_free_variables(expr, bound, &mut |v| is_variable(v).then_some(v))
 }
 
 fn visit_free_variables<'a, R>(
@@ -496,117 +546,57 @@ fn visit_free_variables<'a, R>(
     f: &mut impl FnMut(&'a str) -> Option<R>,
 ) -> Option<R> {
     if expr.1.is_empty() {
-        return (is_variable(&expr.0) && !bound.contains(&expr.0.as_str()))
+        return (!bound.contains(&expr.0.as_str()))
             .then(|| f(&expr.0))
             .flatten();
     }
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        (
-            "sum"
-            | "product"
-            | "indexed_union"
-            | "indexed_intersect"
-            | "indexed_direct_sum"
-            | "indexed_tensor_product",
-            [body, v, lo, hi],
-        ) if v.1.is_empty() => {
-            if let Some(hit) = visit_free_variables(lo, bound, f) {
+    if let Some(var) = expr.binder() {
+        let args = &expr.1;
+        let bounds = args[1].1.iter().skip(1).chain(&args[2..]);
+        for arg in bounds {
+            if let Some(hit) = visit_free_variables(arg, bound, f) {
                 return Some(hit);
             }
-            if let Some(hit) = visit_free_variables(hi, bound, f) {
-                return Some(hit);
-            }
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
         }
-        ("integrate" | "integral" | "nintegrate", [body, v]) if v.1.is_empty() => {
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("integrate" | "integral" | "nintegrate", [body, v, lo, hi]) if v.1.is_empty() => {
-            if let Some(hit) = visit_free_variables(lo, bound, f) {
-                return Some(hit);
-            }
-            if let Some(hit) = visit_free_variables(hi, bound, f) {
-                return Some(hit);
-            }
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("integrate" | "integral" | "nintegrate" | "plot", [body, list])
-            if list.0 == "list" && list.1.len() == 3 && list.1[0].1.is_empty() =>
-        {
-            if let Some(hit) = visit_free_variables(&list.1[1], bound, f) {
-                return Some(hit);
-            }
-            if let Some(hit) = visit_free_variables(&list.1[2], bound, f) {
-                return Some(hit);
-            }
-            bound.push(&list.1[0].0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("diff" | "derivative", [body, v]) if v.1.is_empty() => {
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("diff" | "derivative", [body, v, order]) if v.1.is_empty() => {
-            if let Some(hit) = visit_free_variables(order, bound, f) {
-                return Some(hit);
-            }
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("limit", [body, eq, rest @ ..])
-            if eq.0 == "==" && eq.1.len() == 2 && eq.1[0].1.is_empty() =>
-        {
-            if let Some(hit) = visit_free_variables(&eq.1[1], bound, f) {
-                return Some(hit);
-            }
-            for extra in rest {
-                if let Some(hit) = visit_free_variables(extra, bound, f) {
-                    return Some(hit);
-                }
-            }
-            bound.push(&eq.1[0].0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("solve", [eq, v]) if v.1.is_empty() => {
-            bound.push(&v.0);
-            let res = visit_free_variables(eq, bound, f);
-            bound.pop();
-            return res;
-        }
-        ("taylor", [body, v, pt, order]) if v.1.is_empty() => {
-            if let Some(hit) = visit_free_variables(pt, bound, f) {
-                return Some(hit);
-            }
-            if let Some(hit) = visit_free_variables(order, bound, f) {
-                return Some(hit);
-            }
-            bound.push(&v.0);
-            let res = visit_free_variables(body, bound, f);
-            bound.pop();
-            return res;
-        }
-        _ => {}
+        bound.push(&var.0);
+        let result = visit_free_variables(&args[0], bound, f);
+        bound.pop();
+        result
+    } else {
+        expr.1
+            .iter()
+            .find_map(|child| visit_free_variables(child, bound, f))
     }
-    expr.1
-        .iter()
-        .find_map(|child| visit_free_variables(child, bound, f))
+}
+
+// A degree postfix applies to the entire call, including a function name
+// separated from the opening parenthesis by whitespace.
+fn angle_start(text: &str) -> usize {
+    if !text.ends_with(')') {
+        return text
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+            .len();
+    }
+    let mut depth = 0;
+    for (i, ch) in text.char_indices().rev() {
+        match ch {
+            ')' => depth += 1,
+            '(' => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            let head = text[..i].trim_end();
+            let start = head
+                .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                .len();
+            return if head[start..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                start
+            } else {
+                i
+            };
+        }
+    }
+    text.len()
 }
 
 fn degrees(text: &str) -> String {
@@ -614,28 +604,7 @@ fn degrees(text: &str) -> String {
     for c in text.chars() {
         if c == '°' {
             let end = result.trim_end().len();
-            let start = if result[..end].ends_with(')') {
-                let mut depth = 0usize;
-                let mut open_idx = end;
-                for (i, ch) in result[..end].char_indices().rev() {
-                    match ch {
-                        ')' => depth += 1,
-                        '(' => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                open_idx = i;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                open_idx
-            } else {
-                result[..end]
-                    .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '_')
-                    .map_or(0, |i| i + result[i..].chars().next().unwrap().len_utf8())
-            };
+            let start = angle_start(&result[..end]);
             if start < end {
                 result.truncate(end);
                 result.insert(start, '(');

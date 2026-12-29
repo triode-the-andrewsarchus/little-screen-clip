@@ -77,7 +77,7 @@ impl Graph {
                 c.area = None;
                 c.bound = bind(&c.expr, &c.variable, &mut c.params);
             }
-            self.request_sample(ui.ctx(), self.range, true);
+            self.sample(self.range);
         }
     }
     pub(super) fn measurements(

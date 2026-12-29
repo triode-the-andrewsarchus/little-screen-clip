@@ -578,3 +578,42 @@ fn bare_function_arg_accepts_unary_plus() {
     assert_eq!(compile_ok(r"\sin +x").source(), "sin(x)");
     assert_eq!(compile_ok(r"\cos +-x").source(), "cos((-x))");
 }
+
+#[test]
+fn free_symbols_survive_expansion_and_drive_command_inference() {
+    let nested = compile_ok(r"\sum_{i\in\{j\}}\sum_{j=1}^{2} i");
+    assert_eq!(nested.variable(), "j");
+    assert_eq!(check::value(&nested, "j", 5.), Some(10.));
+    assert_eq!(eval_num(r"\sum_{j\in\{1,1\}}j"), 1.);
+    assert_eq!(eval_num(r"\sum_{e=1}^3 e"), 6.);
+    for input in [r"plot \sum_{k=1}^3 k t", r"solve \sum_{k=1}^3 k t = 6"] {
+        assert_eq!(compile_ok(input).variable(), "t");
+    }
+    let assignment = compile(r"x=\sum_{x=1}^3 x", &Scope::default()).unwrap();
+    assert_eq!(assignment.binding.as_deref(), Some("x"));
+}
+
+#[test]
+fn real_radicals_and_differentials_work_in_guide_examples() {
+    assert_eq!(compile_ok(r"\sqrt[2]{-1}"), compile_ok(r"\sqrt{-1}"));
+    assert_eq!(eval_num(r"\sqrt[3]{-8}"), -2.);
+    let mut scope = Scope::default();
+    scope.refs.insert(1, compile_ok(r"\sqrt[3]{-8}").source());
+    let reused = scope.compile("#1+1").unwrap().expr;
+    assert_eq!(check::value(&reused, "", 0.), Some(-1.));
+    assert_eq!(
+        check::value(&compile_ok(r"\sqrt[3]{x}"), "x", -8.),
+        Some(-2.)
+    );
+    assert_eq!(check::value(&compile_ok(r"\sqrt[4]{-8}"), "", 0.), None);
+    assert_eq!(
+        compile_ok(r"\int_0^\pi \sin x\,dx").source(),
+        "integrate(sin(x),x,0,pi)"
+    );
+    for example in [
+        r"\lim_{x\to 0^+} \frac{|x|}{x}",
+        r"\iint_{[0,1]\times[0,1]} x\,y\,dx\,dy",
+    ] {
+        compile_ok(example);
+    }
+}
