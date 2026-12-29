@@ -10,9 +10,11 @@ pub(super) enum TokenKind {
     Plus,
     Minus,
     Star,
+    DoubleStar,
     Slash,
     Caret,
     Underscore,
+    Prime(usize),
     Bang,
     Pipe,
     DoublePipe,
@@ -246,7 +248,7 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                     span: start..i,
                 });
             }
-            '×' => {
+            '·' | '⋅' | '×' => {
                 i += ch_len;
                 tokens.push(Token {
                     kind: TokenKind::Star,
@@ -254,11 +256,19 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                 });
             }
             '*' => {
-                i += 1;
-                tokens.push(Token {
-                    kind: TokenKind::Star,
-                    span: start..i,
-                });
+                if i + 1 < input.len() && bytes[i + 1] == b'*' {
+                    i += 2;
+                    tokens.push(Token {
+                        kind: TokenKind::DoubleStar,
+                        span: start..i,
+                    });
+                } else {
+                    i += 1;
+                    tokens.push(Token {
+                        kind: TokenKind::Star,
+                        span: start..i,
+                    });
+                }
             }
             '/' | '÷' => {
                 i += ch_len;
@@ -278,6 +288,18 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                 i += 1;
                 tokens.push(Token {
                     kind: TokenKind::Underscore,
+                    span: start..i,
+                });
+            }
+            '\'' | '′' | '″' | '‴' => {
+                i += ch_len;
+                let order = match ch {
+                    '″' => 2,
+                    '‴' => 3,
+                    _ => 1,
+                };
+                tokens.push(Token {
+                    kind: TokenKind::Prime(order),
                     span: start..i,
                 });
             }

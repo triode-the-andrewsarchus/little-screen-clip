@@ -34,14 +34,14 @@ Support defining and calling 1+ argument mathematical functions across both plai
 
 Make everyday symbolic typing faster without compromising parsing safety or ambiguity diagnostics.
 
-- [ ] Support `**` exponentiation consistently in both plain mode (`expression.rs`, `math.pest`, `vendor/casette-compiler` normalization/pass-through) and LaTeX mode (`latex/lexer.rs`, `latex/parser.rs`) with right-associative precedence matching `^`.
-- [ ] Support prime derivative shorthand (`'`, `''`, `'''`, and LaTeX `^{(n)}`) in both plain and LaTeX modes:
+- [x] Support `**` exponentiation consistently in both plain mode (`expression.rs`, `math.pest`, `vendor/casette-compiler` normalization/pass-through) and LaTeX mode (`latex/lexer.rs`, `latex/parser.rs`) with right-associative precedence matching `^`.
+- [x] Support prime derivative shorthand (`'`, `''`, `'''`, and LaTeX `^{(n)}`) in both plain and LaTeX modes:
   - Lower `f'(x)` / `f''(x)` on a defined function or single-variable call into `diff(f(x), x, order)`; evaluate `f'(2)` by substituting `x = 2` into the derivative.
   - Lower `(expr)'` / `(expr)''` when `expr` has a single free variable; emit an ambiguity diagnostic if multiple free variables exist.
   - Keep differential-equation occurrences (`y'`, `y''`) representable for Task 6 (`dsolve`).
-- [ ] Tighten implicit multiplication across plain and LaTeX inputs (`196x^2`, `3x+2=0`, `2(x+1)`, `3e^{5t}`, `(x+1)(x-1)`) without breaking multi-char function calls (`sin(x)`, `f(x)`) or prefixed unit identifiers (`10*J`, `4*kW/s`, `25/7 ms`).
-- [ ] Support unambiguous shorthands (`oo`/`∞`, Unicode `·`/`×`/`÷`/`−`, inverse trig `sin^-1` / `cos**-1` when enabled, postfix factorial `!`) with clear expansion shown in the live preview strip.
-- [ ] Add unit tests across `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering right-associative `a**b**c`, prime derivatives `f'(x)` / `f''(2)`, implicit multiplication in `196x^2` and `3x+2=0`, and disambiguation diagnostics.
+- [x] Tighten implicit multiplication across plain and LaTeX inputs (`196x^2`, `3x+2=0`, `2(x+1)`, `3e^{5t}`, `(x+1)(x-1)`) without breaking multi-char function calls (`sin(x)`, `f(x)`) or prefixed unit identifiers (`10*J`, `4*kW/s`, `25/7 ms`).
+- [x] Support unambiguous shorthands (`oo`/`∞`, Unicode `·`/`×`/`÷`/`−`, inverse trig `sin^-1` / `cos**-1` when enabled, postfix factorial `!`) with clear expansion shown in the live preview strip.
+- [x] Add unit tests across `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering right-associative `a**b**c`, prime derivatives `f'(x)` / `f''(2)`, implicit multiplication in `196x^2` and `3x+2=0`, and disambiguation diagnostics.
 
 ---
 

@@ -654,3 +654,83 @@ fn latex_user_defined_functions_define_call_and_validate() {
         );
     }
 }
+
+#[test]
+fn latex_shorthand_powers_primes_and_implicit_multiplication() {
+    let mut scope = Scope::default();
+
+    let pow = compile("2**3**2", &scope).unwrap();
+    assert_eq!(pow.expr.source(), "(2^(3^2))");
+    assert_eq!(check::value(&pow.expr, "", 0.0), Some(512.0));
+
+    assert_eq!(
+        compile("196x^2", &scope).unwrap().expr.source(),
+        "(196*(x^2))"
+    );
+    assert_eq!(
+        compile("3x+2=0", &scope).unwrap().expr.source(),
+        "(((3*x)+2)==0)"
+    );
+    assert_eq!(
+        compile(r"3e^{5t}", &scope).unwrap().expr.source(),
+        "(3*(e^(5*t)))"
+    );
+    assert_eq!(compile(r"2\cdot x", &scope).unwrap().expr.source(), "(2*x)");
+    assert_eq!(compile("oo", &scope).unwrap().expr.source(), "oo");
+    assert_eq!(compile("∞", &scope).unwrap().expr.source(), "oo");
+
+    let def_f = compile("f(x) = x^3 + 2x", &scope).unwrap();
+    let (fname, fdef) = def_f.func_binding.unwrap();
+    scope.funcs.insert(fname, fdef);
+
+    assert_eq!(
+        compile("f'(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x)"
+    );
+    assert_eq!(
+        compile("f''(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,2)"
+    );
+    assert_eq!(
+        compile("f^{(3)}(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,3)"
+    );
+    assert_eq!(
+        compile(r"f^{\prime\prime}(2)", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "subst(diff(((x^3)+(2*x)),x,2),x,2)"
+    );
+    assert_eq!(
+        compile("(x^3)'", &scope).unwrap().expr.source(),
+        "diff((x^3),x)"
+    );
+    assert_eq!(
+        compile("(x^3)^{(2)}", &scope).unwrap().expr.source(),
+        "diff((x^3),x,2)"
+    );
+    assert_eq!(
+        compile("y'' + 3y' = 0", &scope).unwrap().expr.source(),
+        "((prime(y,2)+(3*prime(y,1)))==0)"
+    );
+
+    let ambig = analyze(r"(x\cdot y)'", &scope);
+    assert!(
+        ambig
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous),
+        "expected ambiguity diagnostic: {:?}",
+        ambig.diagnostics
+    );
+
+    // LaTeX \sin^{-1}(x) ambiguity diagnostic remains active.
+    let inv_ambig = analyze(r"\sin^{-1}(x)", &scope);
+    assert!(
+        inv_ambig
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous)
+    );
+}

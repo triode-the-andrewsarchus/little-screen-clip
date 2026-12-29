@@ -48,6 +48,15 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -
                 acc
             }
         }
+        "subst" if e.1.len() == 3 && e.1[1].1.is_empty() => {
+            let sub_val = value_with(&e.1[2], env, budget)?;
+            let var_name = e.1[1].0.as_str();
+            return value_with(
+                &e.1[0],
+                &|s| if s == var_name { Some(sub_val) } else { env(s) },
+                budget,
+            );
+        }
         "sum" | "product" if e.1.len() == 4 => {
             let body = &e.1[0];
             let loop_var = &e.1[1];

@@ -1,6 +1,6 @@
 //! Recursive-descent parser lowering spanned LaTeX tokens into `expression::Expr`
 //! while collecting ambiguity, completeness, and unsupported-syntax diagnostics.
-use super::super::expression::{Expr, FunctionDef, is_variable};
+use super::super::expression::{Expr, FunctionDef, Scope, is_variable};
 use super::lexer::Token;
 use super::lexer::TokenKind;
 use super::symbols::{
@@ -458,6 +458,17 @@ impl<'a, 'b> Parser<'a, 'b> {
         let res = (|| {
             let mut base = self.parse_postfix()?;
             if let Some(tok) = self.peek()
+                && tok.kind == TokenKind::DoubleStar
+            {
+                self.next();
+                let is_matrix = self.is_matrix_like(&base);
+                let exp = self.parse_unary()?;
+                if is_matrix && is_minus_one(&exp) {
+                    return Some(self.node("inverse", vec![base]));
+                }
+                return Some(self.node("^", vec![base, exp]));
+            }
+            if let Some(tok) = self.peek()
                 && tok.kind == TokenKind::Caret
             {
                 self.next();
@@ -492,23 +503,243 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn parse_postfix(&mut self) -> Option<Expr> {
         let mut expr = self.parse_primary()?;
-        while let Some(tok) = self.peek()
-            && matches!(tok.kind, TokenKind::Bang | TokenKind::Degree)
-        {
-            let kind = tok.kind.clone();
-            self.next();
-            expr = match kind {
-                TokenKind::Bang => self.node("factorial", vec![expr]),
-                TokenKind::Degree => {
-                    let pi = self.atom("pi");
-                    let num = self.node("*", vec![expr, pi]);
-                    let deg = self.atom("180");
-                    self.node("/", vec![num, deg])
-                }
-                _ => unreachable!(),
-            };
+        loop {
+            if let Some(tok) = self.peek()
+                && matches!(tok.kind, TokenKind::Bang | TokenKind::Degree)
+            {
+                let kind = tok.kind.clone();
+                self.next();
+                expr = match kind {
+                    TokenKind::Bang => self.node("factorial", vec![expr]),
+                    TokenKind::Degree => {
+                        let pi = self.atom("pi");
+                        let num = self.node("*", vec![expr, pi]);
+                        let deg = self.atom("180");
+                        self.node("/", vec![num, deg])
+                    }
+                    _ => unreachable!(),
+                };
+                continue;
+            }
+            let allow_paren_order = !(expr.1.is_empty() && expr.0.parse::<f64>().is_ok());
+            if let Some((order, span)) = self.consume_prime_order(allow_paren_order) {
+                expr = self.apply_prime_to_expr(expr, order, span);
+                continue;
+            }
+            break;
         }
         Some(expr)
+    }
+
+    fn consume_prime_order(&mut self, allow_paren_order: bool) -> Option<(usize, Range<usize>)> {
+        if let Some(tok) = self.peek()
+            && matches!(tok.kind, TokenKind::Prime(_))
+        {
+            let start = tok.span.start;
+            let mut end = tok.span.end;
+            let mut order = 0usize;
+            while let Some(t) = self.peek()
+                && let TokenKind::Prime(k) = t.kind
+            {
+                order = order.saturating_add(k);
+                end = t.span.end;
+                self.next();
+            }
+            if order > 8 {
+                self.diag(
+                    DiagnosticKind::Unsupported,
+                    start..end,
+                    "Derivative order is limited to 8",
+                    None,
+                );
+                order = 8;
+            }
+            return Some((order, start..end));
+        }
+
+        if !self.peek().is_some_and(|t| t.kind == TokenKind::Caret) {
+            return None;
+        }
+        let start = self.peek()?.span.start;
+        match self.peek_at(1).map(|t| &t.kind) {
+            Some(TokenKind::Command(c)) if c == "prime" => {
+                let end = self.peek_at(1)?.span.end;
+                self.next();
+                self.next();
+                Some((1, start..end))
+            }
+            Some(TokenKind::LBrace) => {
+                // `^{\prime\prime}` or `^{(n)}`
+                let mut idx = self.pos + 2;
+                let mut prime_count = 0usize;
+                let mut only_primes = true;
+                while let Some(t) = self.tokens.get(idx) {
+                    if t.kind == TokenKind::RBrace {
+                        break;
+                    }
+                    match &t.kind {
+                        TokenKind::Prime(k) => prime_count = prime_count.saturating_add(*k),
+                        TokenKind::Command(c) if c == "prime" => {
+                            prime_count = prime_count.saturating_add(1);
+                        }
+                        _ => {
+                            only_primes = false;
+                            break;
+                        }
+                    }
+                    idx += 1;
+                }
+                if only_primes
+                    && prime_count > 0
+                    && self
+                        .tokens
+                        .get(idx)
+                        .is_some_and(|t| t.kind == TokenKind::RBrace)
+                {
+                    let end = self.tokens[idx].span.end;
+                    self.pos = idx + 1;
+                    if prime_count > 8 {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            start..end,
+                            "Derivative order is limited to 8",
+                            None,
+                        );
+                        prime_count = 8;
+                    }
+                    return Some((prime_count, start..end));
+                }
+
+                if allow_paren_order
+                    && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::LParen))
+                    && let Some(TokenKind::Number(num)) = self.peek_at(3).map(|t| &t.kind)
+                    && num.bytes().all(|b| b.is_ascii_digit())
+                    && matches!(self.peek_at(4).map(|t| &t.kind), Some(TokenKind::RParen))
+                    && matches!(self.peek_at(5).map(|t| &t.kind), Some(TokenKind::RBrace))
+                {
+                    let order = num.parse::<usize>().ok()?;
+                    let end = self.peek_at(5)?.span.end;
+                    self.pos += 6;
+                    if !(1..=8).contains(&order) {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            start..end,
+                            "Derivative order in '^{(n)}' must be between 1 and 8",
+                            None,
+                        );
+                    }
+                    return Some((order.clamp(1, 8), start..end));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn collect_resolved_free_vars(&self, expr: &Expr) -> Vec<String> {
+        let scope = Scope {
+            vars: self.known_vars.clone(),
+            funcs: self.known_funcs.clone(),
+            ..Scope::default()
+        };
+        let resolved = scope
+            .resolve(expr.clone(), &mut 256, 0)
+            .unwrap_or_else(|_| expr.clone());
+        let mut out = Vec::new();
+        super::super::expression::collect_distinct_free_variables(&resolved, &mut out);
+        out
+    }
+
+    fn apply_prime_to_expr(&mut self, expr: Expr, order: usize, span: Range<usize>) -> Expr {
+        if expr.1.is_empty() && is_variable(&expr.0) && !self.known_funcs.contains_key(&expr.0) {
+            let ord = self.atom(order.to_string());
+            return self.node("prime", vec![expr, ord]);
+        }
+        let vars = self.collect_resolved_free_vars(&expr);
+        let diff_var = match vars.len() {
+            0 => "x".to_owned(),
+            1 => vars[0].clone(),
+            _ => {
+                self.diag(
+                    DiagnosticKind::Ambiguous,
+                    span,
+                    format!(
+                        "Ambiguous prime derivative: multiple variables ({})",
+                        vars.join(", ")
+                    ),
+                    Some("Specify differentiation variable with \\frac{d}{dx}".into()),
+                );
+                vars[0].clone()
+            }
+        };
+        let var_expr = self.atom(diff_var);
+        if order <= 1 {
+            self.node("diff", vec![expr, var_expr])
+        } else {
+            let ord = self.atom(order.to_string());
+            self.node("diff", vec![expr, var_expr, ord])
+        }
+    }
+
+    fn build_primed_function_call(
+        &mut self,
+        fn_name: String,
+        def: FunctionDef,
+        order: usize,
+        call_span: Range<usize>,
+        arg_opt: Option<Expr>,
+    ) -> Option<Expr> {
+        if def.params.len() != 1 {
+            self.diag(
+                DiagnosticKind::Unsupported,
+                call_span,
+                format!(
+                    "Prime notation requires a single-variable function, but '{}' takes {}",
+                    fn_name,
+                    def.params.len()
+                ),
+                None,
+            );
+            return Some(self.atom(fn_name));
+        }
+        let Some(arg) = arg_opt else {
+            let p = def.params[0].clone();
+            let p_arg = self.atom(p.clone());
+            let call = self.node(fn_name, vec![p_arg]);
+            let p_expr = self.atom(p);
+            return Some(if order <= 1 {
+                self.node("diff", vec![call, p_expr])
+            } else {
+                let ord = self.atom(order.to_string());
+                self.node("diff", vec![call, p_expr, ord])
+            });
+        };
+        if arg.1.is_empty() && is_variable(&arg.0) && !self.known_vars.contains_key(&arg.0) {
+            let v = arg.0.clone();
+            let call = self.node(fn_name, vec![arg]);
+            let v_expr = self.atom(v);
+            return Some(if order <= 1 {
+                self.node("diff", vec![call, v_expr])
+            } else {
+                let ord = self.atom(order.to_string());
+                self.node("diff", vec![call, v_expr, ord])
+            });
+        }
+        let mut p = def.params[0].clone();
+        if arg.contains_atom(&p) || self.known_vars.contains_key(&p) {
+            p = super::super::expression::pick_fresh_diff_var(&arg, self.known_vars);
+        }
+        let p_arg = self.atom(p.clone());
+        let call = self.node(fn_name, vec![p_arg]);
+        let p_expr = self.atom(p.clone());
+        let diff_node = if order <= 1 {
+            self.node("diff", vec![call, p_expr])
+        } else {
+            let ord = self.atom(order.to_string());
+            self.node("diff", vec![call, p_expr, ord])
+        };
+        let subst_var = self.atom(p);
+        Some(self.node("subst", vec![diff_node, subst_var, arg]))
     }
 
     fn is_degree_script(&self) -> bool {
@@ -812,6 +1043,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     return Some(self.atom(ident));
                 }
+                if ident == "oo" {
+                    return Some(self.atom("oo"));
+                }
                 if ident.eq_ignore_ascii_case("ans") {
                     return Some(self.atom("ans"));
                 }
@@ -827,6 +1061,52 @@ impl<'a, 'b> Parser<'a, 'b> {
                     || starts_subscript_known_func
                 {
                     let var = self.maybe_subscripted_var(ident, span.clone())?;
+                    if let Some((order, p_span)) = self.consume_prime_order(true) {
+                        let starts_call = self.peek().is_some_and(|t| {
+                            matches!(t.kind, TokenKind::LParen)
+                                || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
+                        });
+                        if let Some(def) = self.known_funcs.get(&var.0).cloned() {
+                            let arg = if starts_call {
+                                let args = self.parse_parenthesized_args()?;
+                                let call_end = self
+                                    .tokens
+                                    .get(self.pos.saturating_sub(1))
+                                    .map_or(p_span.end, |t| t.span.end);
+                                if args.len() != 1 {
+                                    self.diag(
+                                        DiagnosticKind::Incomplete,
+                                        span.start..call_end,
+                                        format!(
+                                            "Function '{}' expects 1 argument, got {}",
+                                            var.0,
+                                            args.len()
+                                        ),
+                                        None,
+                                    );
+                                    return Some(var);
+                                }
+                                Some(args.into_iter().next().unwrap())
+                            } else {
+                                None
+                            };
+                            return self.build_primed_function_call(
+                                var.0,
+                                def,
+                                order,
+                                span.start..p_span.end,
+                                arg,
+                            );
+                        }
+                        if starts_call {
+                            let args = self.parse_parenthesized_args()?;
+                            let call = self.node(var.0, args);
+                            let ord = self.atom(order.to_string());
+                            return Some(self.node("prime", vec![call, ord]));
+                        }
+                        let ord = self.atom(order.to_string());
+                        return Some(self.node("prime", vec![var, ord]));
+                    }
                     let starts_call = self.peek().is_some_and(|t| {
                         matches!(t.kind, TokenKind::LParen)
                             || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
@@ -1155,7 +1435,12 @@ impl<'a, 'b> Parser<'a, 'b> {
             return Some(self.node("set", Vec::new()));
         }
         if let Some(g) = greek_variable(&cmd) {
-            return self.maybe_subscripted_var(g.to_owned(), span);
+            let var = self.maybe_subscripted_var(g.to_owned(), span)?;
+            if let Some((order, _)) = self.consume_prime_order(true) {
+                let ord = self.atom(order.to_string());
+                return Some(self.node("prime", vec![var, ord]));
+            }
+            return Some(var);
         }
         if cmd == "Gamma" {
             let has_call_arg = self.peek().is_some_and(|t| {

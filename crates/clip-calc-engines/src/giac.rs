@@ -131,6 +131,12 @@ fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<Stri
         }
         ("tensor_product", _) => fold_left("kron", args)?,
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
+        ("subst", [f, x, v]) if children[1].1.is_empty() => {
+            if !variable(&children[1].0) {
+                return Err("Expected a symbolic variable".into());
+            }
+            format!("subst({f},{x},({v}))")
+        }
         _ => format!("{}({body})", operation(op)?),
     })
 }

@@ -100,7 +100,8 @@ pub fn subst_expr(expr: &Expr, var: &str, replacement: &str) -> Expr {
             | "diff"
             | "derivative"
             | "solve"
-            | "taylor",
+            | "taylor"
+            | "subst",
             [body, v, rest @ ..],
         ) if v.1.is_empty() && v.0 == var => {
             let mut out = vec![body.clone(), v.clone()];

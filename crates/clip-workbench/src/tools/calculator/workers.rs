@@ -447,4 +447,44 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_three_engines_evaluate_subst_diff_and_power_shorthand() {
+        let mut scope = super::super::expression::Scope::default();
+        let def = scope.compile("f(x) = x^3 + 2x").unwrap();
+        let (name, fdef) = def.func_binding.unwrap();
+        scope.funcs.insert(name, fdef);
+
+        let prime_at_two = scope.compile("f'(2)").unwrap().expr;
+        let power_tower = scope.compile("2**3**2").unwrap().expr;
+
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        for (expr, expected_val) in [(&prime_at_two, 14.0), (&power_tower, 512.0)] {
+            let answers: Vec<(Engine, Answer)> = workers
+                .iter()
+                .map(|(engine, worker)| {
+                    let ans = eval_with_worker(worker, expr).unwrap_or_else(|err| {
+                        panic!("{} failed on {}: {err}", engine.name(), expr.source())
+                    });
+                    assert_eq!(
+                        ans.value,
+                        Some(expected_val),
+                        "{} produced {:?} (plain={}) for {}",
+                        engine.name(),
+                        ans.value,
+                        ans.plain,
+                        expr.source()
+                    );
+                    (*engine, ans)
+                })
+                .collect();
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
+                }
+            }
+        }
+    }
 }

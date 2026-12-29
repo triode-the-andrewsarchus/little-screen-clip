@@ -43,9 +43,241 @@ fn normalize(input: &str) -> String {
     input
         .trim()
         .replace('π', "pi")
-        .replace('×', "*")
+        .replace(['×', '·', '⋅'], "*")
         .replace('÷', "/")
         .replace('−', "-")
+        .replace('∞', "oo")
+        .replace('′', "'")
+        .replace('″', "''")
+        .replace('‴', "'''")
+        .replace("**", "^")
+}
+
+fn rewrite_plain_inverse_trig(input: &str) -> String {
+    const FNS: &[(&str, &str)] = &[
+        ("sinh", "asinh"),
+        ("cosh", "acosh"),
+        ("tanh", "atanh"),
+        ("sin", "asin"),
+        ("cos", "acos"),
+        ("tan", "atan"),
+    ];
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphabetic() && bytes[i - 1] != b'_');
+        let mut matched = None;
+        if prev_ok {
+            for &(name, inv) in FNS {
+                if bytes[i..].starts_with(name.as_bytes()) {
+                    let mut j = i + name.len();
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if bytes.get(j) == Some(&b'^') {
+                        j += 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        let after_exp = if bytes[j..].starts_with(b"(-1)") {
+                            Some(j + 4)
+                        } else if bytes[j..].starts_with(b"-1") {
+                            Some(j + 2)
+                        } else {
+                            None
+                        };
+                        if let Some(mut k) = after_exp {
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if bytes.get(k) == Some(&b'(') {
+                                matched = Some((inv, k));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((inv, open_paren)) = matched {
+            out.push_str(inv);
+            i = open_paren;
+        } else {
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImplicitTok {
+    Number,
+    Ident,
+    LParen,
+    RParen,
+    Bang,
+    HashRef,
+    Prime,
+    DotDot,
+    Whitespace,
+    Other,
+}
+
+fn is_plain_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "solve"
+            | "plot"
+            | "onplot"
+            | "diff"
+            | "derivative"
+            | "integral"
+            | "integrate"
+            | "limit"
+            | "sum"
+            | "product"
+            | "factor"
+            | "expand"
+            | "simplify"
+            | "taylor"
+            | "for"
+            | "wrt"
+            | "to"
+            | "in"
+            | "as"
+            | "from"
+            | "where"
+            | "and"
+            | "or"
+            | "not"
+            | "mod"
+            | "if"
+            | "else"
+            | "otherwise"
+    )
+}
+
+fn insert_implicit_multiplication(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut tokens: Vec<(ImplicitTok, usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let start = i;
+        let ch = input[i..].chars().next().unwrap();
+        let kind = if ch.is_ascii_whitespace() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            ImplicitTok::Whitespace
+        } else if bytes[i..].starts_with(b"..") {
+            i += 2;
+            ImplicitTok::DotDot
+        } else if bytes[i].is_ascii_digit()
+            || (bytes[i] == b'.' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
+        {
+            if bytes[i] == b'.' {
+                i += 1;
+            } else {
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < bytes.len()
+                    && bytes[i] == b'.'
+                    && !(i + 1 < bytes.len() && bytes[i + 1] == b'.')
+                {
+                    i += 1;
+                }
+            }
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+                let mut exp_i = i + 1;
+                if exp_i < bytes.len() && matches!(bytes[exp_i], b'+' | b'-') {
+                    exp_i += 1;
+                }
+                if exp_i < bytes.len() && bytes[exp_i].is_ascii_digit() {
+                    while exp_i < bytes.len() && bytes[exp_i].is_ascii_digit() {
+                        exp_i += 1;
+                    }
+                    i = exp_i;
+                }
+            }
+            ImplicitTok::Number
+        } else if bytes[i] == b'#' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            ImplicitTok::HashRef
+        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            ImplicitTok::Ident
+        } else if bytes[i] == b'(' {
+            i += 1;
+            ImplicitTok::LParen
+        } else if bytes[i] == b')' {
+            i += 1;
+            ImplicitTok::RParen
+        } else if bytes[i] == b'!' && bytes.get(i + 1) != Some(&b'=') {
+            i += 1;
+            ImplicitTok::Bang
+        } else if bytes[i] == b'\'' {
+            while i < bytes.len() && bytes[i] == b'\'' {
+                i += 1;
+            }
+            ImplicitTok::Prime
+        } else {
+            i += ch.len_utf8();
+            ImplicitTok::Other
+        };
+        tokens.push((kind, start, i));
+    }
+
+    let mut out = String::with_capacity(input.len() + 8);
+    let mut prev: Option<(ImplicitTok, usize, usize)> = None;
+    for (kind, start, end) in tokens {
+        if let Some((pk, _, pend)) = prev
+            && pend == start
+        {
+            let cur_kw = kind == ImplicitTok::Ident && is_plain_keyword(&input[start..end]);
+            let need_mul = matches!(
+                (pk, kind),
+                (
+                    ImplicitTok::Number,
+                    ImplicitTok::Ident | ImplicitTok::LParen | ImplicitTok::HashRef
+                ) | (
+                    ImplicitTok::RParen | ImplicitTok::Bang | ImplicitTok::HashRef,
+                    ImplicitTok::LParen
+                        | ImplicitTok::Number
+                        | ImplicitTok::HashRef
+                        | ImplicitTok::Ident
+                )
+            ) && !cur_kw;
+            if need_mul {
+                out.push('*');
+            }
+        }
+        out.push_str(&input[start..end]);
+        prev = if kind == ImplicitTok::Whitespace {
+            None
+        } else {
+            Some((kind, start, end))
+        };
+    }
+    out
+}
+
+fn prepare_plain_syntax(input: &str) -> String {
+    degrees(&insert_implicit_multiplication(
+        &rewrite_plain_inverse_trig(&normalize(input)),
+    ))
 }
 
 const GREEK_VARIABLES: &[&str] = &[
@@ -139,6 +371,8 @@ pub(crate) fn is_reserved_function_name(name: &str) -> bool {
             | "sum"
             | "product"
             | "taylor"
+            | "subst"
+            | "prime"
             | "plot"
             | "onplot"
             | "matrix"
@@ -215,14 +449,14 @@ impl Scope {
         if input.len() > 192 || input.trim().is_empty() {
             return None;
         }
-        let expr = self
-            .resolve(parse(&degrees(&normalize(input))).ok()?, &mut 128, 0)
-            .ok()?;
+        let prepared = prepare_plain_syntax(input);
+        let prepared = lower_primes(&prepared, self).ok()?;
+        let expr = self.resolve(parse(&prepared).ok()?, &mut 128, 0).ok()?;
         super::check::value(&expr, "", 0.)
     }
 
     pub fn compile(&self, input: &str) -> Result<Input> {
-        let input = normalize(input);
+        let input = prepare_plain_syntax(input);
         if input.is_empty() || input.len() > 1024 {
             return Err("Enter a calculation up to 1024 bytes.".into());
         }
@@ -231,9 +465,9 @@ impl Scope {
         {
             return Err("Expression is too complex.".into());
         }
-        let input = degrees(&input);
         if let Some((name, params, rhs)) = self.split_function_definition(&input) {
-            let mut body_expr = self.compile_plain_expr(rhs)?;
+            let lowered_rhs = lower_primes(rhs, self)?;
+            let mut body_expr = self.compile_plain_expr(&lowered_rhs)?;
             let mut remaining = 512;
             body_expr = self.resolve_with_bound(body_expr, &params, &mut remaining, 0)?;
             if body_expr.0 == "__casette_convert"
@@ -256,6 +490,7 @@ impl Scope {
                 lowered,
             });
         }
+        let input = lower_primes(&input, self)?;
         let input = default_plot_range(input);
         if let Some(body) = input.strip_prefix("plot ")
             && !body.contains("..")
@@ -586,6 +821,12 @@ impl Scope {
                 let inner = with_bound(&var.0);
                 self.resolve_slot(pt, bound, budget, depth + 1)?;
                 self.resolve_slot(order, bound, budget, depth + 1)?;
+                self.resolve_slot(body, &inner, budget, depth + 1)?;
+                return Ok(Expr(op, args));
+            }
+            ("subst", [body, var, val]) if var.1.is_empty() => {
+                let inner = with_bound(&var.0);
+                self.resolve_slot(val, bound, budget, depth + 1)?;
                 self.resolve_slot(body, &inner, budget, depth + 1)?;
                 return Ok(Expr(op, args));
             }
@@ -977,7 +1218,8 @@ impl Expr {
                 | "diff"
                 | "derivative"
                 | "solve"
-                | "taylor",
+                | "taylor"
+                | "subst",
                 [_, v, ..],
             ) => v,
             _ => return None,
@@ -988,6 +1230,214 @@ impl Expr {
 
 fn first_free_variable<'a>(expr: &'a Expr, bound: &mut Vec<&'a str>) -> Option<&'a str> {
     visit_free_variables(expr, bound, &mut |v| is_variable(v).then_some(v))
+}
+
+pub(crate) fn collect_distinct_free_variables(expr: &Expr, out: &mut Vec<String>) {
+    visit_free_variables::<()>(expr, &mut Vec::new(), &mut |v| {
+        if is_variable(v) && !out.iter().any(|existing| existing == v) {
+            out.push(v.to_owned());
+        }
+        None
+    });
+}
+
+pub(crate) fn pick_fresh_diff_var(
+    avoid_expr: &Expr,
+    known_vars: &HashMap<String, String>,
+) -> String {
+    for cand in ["t", "u", "v", "w", "x", "y", "z", "p", "q", "r"] {
+        if !avoid_expr.contains_atom(cand) && !known_vars.contains_key(cand) {
+            return cand.to_owned();
+        }
+    }
+    for n in 1.. {
+        let cand = format!("v{n}");
+        if !avoid_expr.contains_atom(&cand) && !known_vars.contains_key(&cand) {
+            return cand;
+        }
+    }
+    unreachable!("unbounded integer candidates always produce a fresh variable name")
+}
+
+fn find_matching_paren(input: &str, open_idx: usize) -> Result<usize> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    for (idx, &b) in bytes.iter().enumerate().skip(open_idx) {
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Ok(idx);
+            }
+        }
+    }
+    Err("Unclosed '(' in expression.".into())
+}
+
+fn count_primes(bytes: &[u8], start: usize) -> Result<(usize, usize)> {
+    let mut end = start;
+    while end < bytes.len() && bytes[end] == b'\'' {
+        end += 1;
+    }
+    let order = end - start;
+    if order > 8 {
+        return Err("Derivative order with primes is limited to 8.".into());
+    }
+    Ok((order, end))
+}
+
+fn has_top_level_comma(text: &str) -> bool {
+    let mut depth = 0usize;
+    for b in text.bytes() {
+        match b {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn emit_diff_call(inner: &str, var: &str, order: usize) -> String {
+    if order <= 1 {
+        format!("diff({inner}, {var})")
+    } else {
+        format!("diff({inner}, {var}, {order})")
+    }
+}
+
+fn lower_prime_expr_target(inner: &str, order: usize, scope: &Scope) -> Result<String> {
+    let lowered_inner = lower_primes(inner, scope)?;
+    let parsed = scope.compile_plain_expr(&lowered_inner)?;
+    let mut remaining = 256;
+    let resolved = scope.resolve(parsed, &mut remaining, 0)?;
+    let mut free = Vec::new();
+    collect_distinct_free_variables(&resolved, &mut free);
+    let diff_var = match free.len() {
+        0 => "x".to_owned(),
+        1 => free.remove(0),
+        _ => {
+            return Err(format!(
+                "Ambiguous prime derivative: multiple variables ({}). Use diff(..., var).",
+                free.join(", ")
+            ));
+        }
+    };
+    Ok(emit_diff_call(
+        &format!("({lowered_inner})"),
+        &diff_var,
+        order,
+    ))
+}
+
+fn lower_primes(input: &str, scope: &Scope) -> Result<String> {
+    if !input.contains('\'') {
+        return Ok(input.to_owned());
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let ident_start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &input[ident_start..i];
+            if bytes.get(i) == Some(&b'\'') {
+                let (order, after_primes) = count_primes(bytes, i)?;
+                if bytes.get(after_primes) == Some(&b'(') {
+                    let close_idx = find_matching_paren(input, after_primes)?;
+                    let arg_raw = &input[after_primes + 1..close_idx];
+                    let lowered_arg = lower_primes(arg_raw, scope)?;
+                    if let Some(def) = scope.funcs.get(ident) {
+                        if def.params.len() != 1 {
+                            return Err(format!(
+                                "Prime notation requires a single-variable function, but '{ident}' takes {} parameters.",
+                                def.params.len()
+                            ));
+                        }
+                        if has_top_level_comma(&lowered_arg) {
+                            return Err(format!("Function '{ident}' expects 1 argument."));
+                        }
+                        let arg_trimmed = lowered_arg.trim();
+                        if is_variable(arg_trimmed) && !scope.vars.contains_key(arg_trimmed) {
+                            out.push_str(&emit_diff_call(
+                                &format!("{ident}({arg_trimmed})"),
+                                arg_trimmed,
+                                order,
+                            ));
+                        } else {
+                            let mut p = def.params[0].clone();
+                            let arg_expr = scope.compile_plain_expr(arg_trimmed)?;
+                            if arg_expr.contains_atom(&p) || scope.vars.contains_key(&p) {
+                                p = pick_fresh_diff_var(&arg_expr, &scope.vars);
+                            }
+                            let d = emit_diff_call(&format!("{ident}({p})"), &p, order);
+                            out.push_str(&format!("subst({d}, {p}, ({lowered_arg}))"));
+                        }
+                    } else {
+                        out.push_str(&format!("prime({ident}({lowered_arg}), {order})"));
+                    }
+                    i = close_idx + 1;
+                } else if let Some(def) = scope.funcs.get(ident) {
+                    if def.params.len() != 1 {
+                        return Err(format!(
+                            "Prime notation requires a single-variable function, but '{ident}' takes {} parameters.",
+                            def.params.len()
+                        ));
+                    }
+                    let p = &def.params[0];
+                    out.push_str(&emit_diff_call(&format!("{ident}({p})"), p, order));
+                    i = after_primes;
+                } else if is_variable(ident) {
+                    out.push_str(&format!("prime({ident}, {order})"));
+                    i = after_primes;
+                } else {
+                    return Err(format!(
+                        "Cannot apply prime derivative notation to '{ident}'."
+                    ));
+                }
+            } else if bytes.get(i) == Some(&b'(') {
+                let close_idx = find_matching_paren(input, i)?;
+                if bytes.get(close_idx + 1) == Some(&b'\'') {
+                    let (order, after_primes) = count_primes(bytes, close_idx + 1)?;
+                    let inner_raw = &input[i + 1..close_idx];
+                    let lowered_inner = lower_primes(inner_raw, scope)?;
+                    let target = format!("{ident}({lowered_inner})");
+                    out.push_str(&lower_prime_expr_target(&target, order, scope)?);
+                    i = after_primes;
+                } else {
+                    out.push_str(ident);
+                    out.push('(');
+                    i += 1;
+                }
+            } else {
+                out.push_str(ident);
+            }
+        } else if bytes[i] == b'(' {
+            let close_idx = find_matching_paren(input, i)?;
+            if bytes.get(close_idx + 1) == Some(&b'\'') {
+                let (order, after_primes) = count_primes(bytes, close_idx + 1)?;
+                let inner_raw = &input[i + 1..close_idx];
+                out.push_str(&lower_prime_expr_target(inner_raw, order, scope)?);
+                i = after_primes;
+            } else {
+                out.push('(');
+                i += 1;
+            }
+        } else if bytes[i] == b'\'' {
+            return Err("Unexpected prime '\'' operator.".into());
+        } else {
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    Ok(out)
 }
 
 fn visit_free_variables<'a, R>(
@@ -1385,4 +1835,92 @@ fn user_defined_functions_support_params_shadowing_capture_avoidance_and_calculu
     assert!(scope.compile("sin(x) := x + 1").is_err());
     assert!(scope.compile("bad(x, x) = x + 1").is_err());
     assert!(scope.compile("rec(x) = rec(x) + 1").is_err());
+}
+
+#[test]
+fn shorthand_operators_primes_implicit_mul_and_unicode() {
+    let mut scope = Scope::default();
+
+    // Right-associative ** and Unicode operators / infinity
+    let pow = scope.compile("2**3**2").unwrap();
+    assert_eq!(pow.expr.source(), "(2^(3^2))");
+    assert_eq!(super::check::value(&pow.expr, "", 0.0), Some(512.0));
+    assert_eq!(scope.preview("2**3**2"), Some(512.0));
+
+    let uni = scope.compile("2·3 × 4 ÷ 2 − 1").unwrap();
+    assert_eq!(super::check::value(&uni.expr, "", 0.0), Some(11.0));
+    assert_eq!(scope.compile("oo").unwrap().expr.source(), "oo");
+    assert_eq!(scope.compile("∞").unwrap().expr.source(), "oo");
+
+    // Plain inverse trig shorthands without disturbing (sin(x))^-1
+    let inv_sin = scope.compile("2sin^-1(1/2)").unwrap();
+    assert_eq!(inv_sin.expr.source(), "(2*asin((1/2)))");
+    let inv_cos = scope.compile("cos**-1(0)").unwrap();
+    assert_eq!(inv_cos.expr.source(), "acos(0)");
+    let recip = scope.compile("(sin(x))^-1").unwrap();
+    assert_eq!(recip.expr.source(), "(sin(x)^(-1))");
+
+    // Implicit multiplication while preserving scientific notation and spaced units
+    assert_eq!(
+        scope.compile("196x^2").unwrap().expr.source(),
+        "(196*(x^2))"
+    );
+    assert_eq!(
+        scope.compile("3x+2=0").unwrap().expr.source(),
+        "(((3*x)+2)==0)"
+    );
+    assert_eq!(scope.compile("2(x+1)").unwrap().expr.source(), "(2*(x+1))");
+    assert_eq!(
+        scope.compile("(x+1)(x-1)").unwrap().expr.source(),
+        "((x+1)*(x-1))"
+    );
+    assert_eq!(
+        scope.compile("3e^(5t)").unwrap().expr.source(),
+        "(3*(e^(5*t)))"
+    );
+    assert_eq!(scope.compile("1e-3").unwrap().expr.source(), "1e-3");
+    assert_eq!(scope.compile("1e-3x").unwrap().expr.source(), "(1e-3*x)");
+    assert_eq!(
+        scope.compile("32 mi").unwrap().expr.source(),
+        "__casette_convert((32*mi))"
+    );
+
+    // Prime derivatives on defined functions, expressions, and ODE symbols
+    let def_f = scope.compile("f(x) = x^3 + 2x").unwrap();
+    let (fname, fdef) = def_f.func_binding.unwrap();
+    scope.funcs.insert(fname, fdef);
+
+    assert_eq!(
+        scope.compile("f'(x)").unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x)"
+    );
+    assert_eq!(
+        scope.compile("f''(x)").unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,2)"
+    );
+    assert_eq!(
+        scope.compile("f'''(x)").unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,3)"
+    );
+    assert_eq!(
+        scope.compile("f'(2)").unwrap().expr.source(),
+        "subst(diff(((x^3)+(2*x)),x),x,2)"
+    );
+    assert_eq!(
+        scope.compile("(x^3)'").unwrap().expr.source(),
+        "diff((x^3),x)"
+    );
+    assert_eq!(
+        scope.compile("(sin(x))''").unwrap().expr.source(),
+        "diff(sin(x),x,2)"
+    );
+    assert_eq!(
+        scope.compile("y'' - 4y' = 0").unwrap().expr.source(),
+        "((prime(y,2)-(4*prime(y,1)))==0)"
+    );
+    let ambig_err = scope.compile("(x*y)'").err().unwrap();
+    assert!(
+        ambig_err.contains("multiple variables"),
+        "unexpected error: {ambig_err}"
+    );
 }

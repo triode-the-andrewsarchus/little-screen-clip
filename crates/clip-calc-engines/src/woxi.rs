@@ -157,6 +157,12 @@ impl Wolfram for Expr {
             }
             ("sum", [x]) => format!("Total[{x}]"),
             ("derivative" | "diff", [f, x, n]) => format!("D[{f},{{{x},{n}}}]"),
+            ("subst", [f, x, v]) if children[1].1.is_empty() => {
+                if !clip_calc_engines::is_variable(&children[1].0) {
+                    return Err("Expected a symbolic variable".into());
+                }
+                format!("(({f}) /. ({x} -> ({v})))")
+            }
             ("integrate" | "integral" | "nintegrate", [f, x, a, b]) => {
                 format!("{}[{f},{{{x},{a},{b}}}]", function(op)?)
             }

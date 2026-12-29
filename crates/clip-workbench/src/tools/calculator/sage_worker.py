@@ -111,8 +111,8 @@ def subst_ast(tree, var_name, value_tree):
         return [op, [children[0], ["==", [eq[0], subst_ast(eq[1], var_name, value_tree)]], *[subst_ast(c, var_name, value_tree) for c in children[2:]]]]
     if op == "solve" and len(children) == 2 and children[1] == [var_name, []]:
         return tree
-    if op == "taylor" and len(children) == 4 and children[1] == [var_name, []]:
-        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+    if op in ("taylor", "subst") and len(children) >= 3 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], *(subst_ast(c, var_name, value_tree) for c in children[2:])]]
     return [op, [subst_ast(child, var_name, value_tree) for child in children]]
 
 
@@ -382,7 +382,14 @@ def evaluate(tree, quantity=False):
         if safe_var != var_tree[0]:
             body_tree = subst_ast(body_tree, var_tree[0], [safe_var, []])
         children = [body_tree, [safe_var, []], lo_tree, hi_tree]
-    if op == "limit":
+    if op == "subst" and len(children) == 3:
+        target_tree, var_tree, val_tree = children
+        if var_tree[1] or not is_variable(var_tree[0]):
+            raise ValueError("Expected a symbolic variable")
+        target_val = evaluate(target_tree, quantity)
+        val_eval = evaluate(val_tree, quantity)
+        var_sym = sa.SR.var(var_tree[0])
+        return target_val.subs({var_sym: val_eval}) if hasattr(target_val, "subs") else target_val
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")
         if children[1][0] != "==" or len(children[1][1]) != 2:
