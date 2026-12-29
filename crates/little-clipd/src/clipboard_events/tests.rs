@@ -622,10 +622,10 @@ async fn a_lost_selection_connection_rejects_new_routes() {
     assert!(matches!(response, IpcResponse::Error { .. }));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
     use little_clip_core::{HandSide, SlotManager, ipc::ClipboardRouteStatus};
-    use tokio::time::{Instant, timeout};
+    use tokio::time::Instant;
     let (commands, _) = mpsc::sync_channel(1);
     let serial = Arc::new(AtomicU64::new(1));
     let mut ctx = super::super::tests::test_context(SlotManager::default());
@@ -635,10 +635,8 @@ async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
         serial: Arc::clone(&serial),
     });
     let (selection, incoming) = watch::channel(None);
-    let watcher_ctx = Arc::clone(&ctx);
-    let watcher = tokio::spawn(async move {
-        super::super::capture_native_clipboard_events(&watcher_ctx, incoming).await;
-    });
+    let watcher = super::super::capture_native_clipboard_events(&ctx, incoming);
+    tokio::pin!(watcher);
     let publish = |serial| {
         let ctx = &ctx;
         let selection = &selection;
@@ -663,13 +661,9 @@ async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
         }
     };
     let (first_id, first, first_offer) = publish(1).await;
-    timeout(Duration::from_secs(2), async {
-        while first_offer.reader.lock().unwrap().is_some() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    // Drive the watcher until it blocks on the unresolved X11 transfer.
+    assert!(futures_util::poll!(&mut watcher).is_pending());
+    assert!(first_offer.reader.lock().unwrap().is_none());
     assert_eq!(
         ctx.route_next_clipboard
             .write()
@@ -680,27 +674,21 @@ async fn routes_are_claimed_while_a_native_transfer_is_still_waiting() {
 
     serial.store(2, Ordering::Release);
     let (second_id, second, _) = publish(2).await;
-    timeout(Duration::from_secs(2), async {
-        while ctx
-            .route_next_clipboard
+    assert!(futures_util::poll!(&mut watcher).is_pending());
+    assert_eq!(
+        ctx.route_next_clipboard
             .read()
             .await
-            .status(second_id, Instant::now())
-            != ClipboardRouteStatus::Claimed
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+            .status(second_id, Instant::now()),
+        ClipboardRouteStatus::Claimed
+    );
     assert!(ctx.manager.read().await.right_hand().is_none());
     first.send(Ok(b"superseded clipboard".to_vec())).unwrap();
     second.send(Ok(b"current clipboard".to_vec())).unwrap();
     drop(selection);
-    timeout(Duration::from_secs(2), watcher)
-        .await
-        .unwrap()
-        .unwrap();
+    // Both senders have completed and the selection channel is closed.
+    // Rendering the captured item is independent of the claim deadline.
+    watcher.await;
     let manager = ctx.manager.read().await;
     assert!(manager.left_hand().is_none());
     assert_eq!(
