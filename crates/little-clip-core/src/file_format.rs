@@ -93,13 +93,14 @@ impl Format {
             "ics" => Some(Self::Calendar),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
-            | "html" | "htm" | "xhtml" => Some(Self::Reference),
+            | "asx" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html" | "htm"
+            | "xhtml" => Some(Self::Reference),
             "canvas" => Some(Self::JsonCanvas),
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),
             "sqlite" | "sqlite3" | "db" | "db3" => Some(Self::Database),
             "gpx" | "geojson" | "kml" | "kmz" | "tcx" | "rctrk" | "poi" => Some(Self::Geography),
-            "gcode" => Some(Self::Toolpath),
+            "gcode" | "gco" => Some(Self::Toolpath),
             "wfm" => Some(Self::Oscilloscope),
             "clip-analysis" => Some(Self::AnalysisSession),
             "jls" => Some(Self::PowerRecording),
@@ -447,6 +448,7 @@ mod tests {
             ("a.RCTRK", Format::Geography),
             ("a.POI", Format::Geography),
             ("a.GCODE", Format::Toolpath),
+            ("a.GCO", Format::Toolpath),
             ("a.PES", Format::Embroidery),
             ("a.VIP", Format::Embroidery),
             ("a.SF2", Format::Multisample),

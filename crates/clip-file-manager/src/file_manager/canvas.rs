@@ -668,6 +668,18 @@ mod tests {
                 include_bytes!("../../../little-clip-core/tests/fixtures/gcode/frame.gcode"),
             ),
             (
+                "job.GCO",
+                include_bytes!("../../../little-clip-core/tests/fixtures/gcode/frame.gcode"),
+            ),
+            (
+                "schedule.gsheet",
+                br#"{"url":"https://docs.google.com/spreadsheets/d/example"}"#,
+            ),
+            (
+                "local.asx",
+                br#"<ASX><ENTRY><REF HREF="local.wav"/></ENTRY></ASX>"#,
+            ),
+            (
                 "cells.ipynb",
                 include_bytes!("../../tests/fixtures/notebooks/sample.ipynb"),
             ),

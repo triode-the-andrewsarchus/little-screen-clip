@@ -100,6 +100,15 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
     match ext.as_str() {
         "musicxml" | "abc" | "ly" | "ily" => score::read(&ext, text),
         "vcf" | "vcard" => contact(text),
+        "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" => {
+            #[derive(serde::Deserialize)]
+            struct DriveShortcut {
+                url: String,
+            }
+            let link: DriveShortcut = serde_json::from_str(text)
+                .map_err(|_| "Expected a Drive shortcut with a document URL")?;
+            shortcut(Some(&link.url))
+        }
         "url" => shortcut(
             text.lines()
                 .filter_map(|s| s.split_once('='))
@@ -107,7 +116,7 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
                 .map(|(_, s)| s),
         ),
         "htm" | "html" | "xhtml" => html(text),
-        "m3u" | "m3u8" | "pls" | "xspf" => playlist(&ext, text),
+        "m3u" | "m3u8" | "pls" | "xspf" | "asx" => playlist(&ext, text),
         _ => Err("Unknown preview format".into()),
     }
 }
@@ -231,6 +240,7 @@ fn html(text: &str) -> Result<Preview, String> {
 fn playlist(ext: &str, text: &str) -> Result<Preview, String> {
     let tracks = match ext {
         "xspf" => xspf(text)?,
+        "asx" => asx(text)?,
         "pls" => pls(text),
         _ => m3u(text),
     };
@@ -292,15 +302,49 @@ fn pls(text: &str) -> Vec<Track> {
         .map(|(s, t)| track(s, t))
         .collect()
 }
-fn xspf(text: &str) -> Result<Vec<Track>, String> {
-    let doc = roxmltree::Document::parse_with_options(
+fn playlist_xml(text: &str) -> Result<roxmltree::Document<'_>, String> {
+    little_clip_core::xml_content::validate(text.as_bytes(), 100_000, 128)?;
+    roxmltree::Document::parse_with_options(
         text,
         roxmltree::ParsingOptions {
             nodes_limit: 50000,
             ..Default::default()
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+}
+
+// ASX uses several REF elements for alternate encodings of the same entry.
+// Do not follow nested playlists or interpret paths relative to a remote base.
+fn asx(text: &str) -> Result<Vec<Track>, String> {
+    let doc = playlist_xml(text)?;
+    let root = doc.root_element();
+    let named = |node: roxmltree::Node, key: &str| node.tag_name().name().eq_ignore_ascii_case(key);
+    if !named(root, "asx") || root.descendants().any(|n| named(n, "base")) {
+        return Err("Expected an ASX playlist without a base redirect".into());
+    }
+    Ok(root
+        .descendants()
+        .filter(|&n| named(n, "entry"))
+        .filter_map(|node| {
+            let child = |key| node.children().find(|&n| named(n, key));
+            let src = child("ref")?
+                .attributes()
+                .find(|a| a.name().eq_ignore_ascii_case("href"))?
+                .value()
+                .trim();
+            let path = percent_encoding::percent_decode_str(src)
+                .decode_utf8()
+                .ok()?;
+            let title = child("title").and_then(|n| n.text());
+            (!path.is_empty()).then(|| track(&path, title))
+        })
+        .take(512)
+        .collect())
+}
+
+fn xspf(text: &str) -> Result<Vec<Track>, String> {
+    let doc = playlist_xml(text)?;
     Ok(doc
         .descendants()
         .filter(|n| n.tag_name().name() == "track")
@@ -321,6 +365,29 @@ fn xspf(text: &str) -> Result<Vec<Track>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn asx_entries_use_first_reference_and_never_expand_redirects() {
+        let xml = r#"<ASX version="3.0"><ENTRY><Title>A &amp; B</Title><REF HREF="audio/a%20b.wav"/><ref href="alternate.wav"/></ENTRY><entryref href="more.asx"/></ASX>"#;
+        let tracks = asx(xml).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].source, "audio/a b.wav");
+        assert_eq!(tracks[0].label, "A & B");
+        assert!(asx(r#"<asx><base href="https://example.org/"/></asx>"#).is_err());
+        assert!(asx("<playlist/>").is_err());
+    }
+
+    #[test]
+    fn drive_pointers_use_only_explicit_safe_web_addresses() {
+        for extension in ["gdoc", "gsheet", "gslides", "gdraw", "gform"] {
+            let path = format!("Cloud.{extension}");
+            let preview = parse(Path::new(&path), br#"{"url":"https://docs.google.com/document/d/example/edit","email":"private@example.org"}"#).unwrap();
+            assert_eq!(preview.title, "docs.google.com");
+            assert!(matches!(preview.content,Content::Link(link) if !link.contains("private")));
+            assert!(parse(Path::new(&path), br#"{"url":"file:///tmp/example"}"#).is_err());
+            assert!(parse(Path::new(&path), br#"{"doc_id":"no-link"}"#).is_err());
+        }
+    }
+
     #[test]
     fn references_are_inert() {
         let page = html("<h1>Test</h1><script>unsafe()</script><p>Page</p>").unwrap();
