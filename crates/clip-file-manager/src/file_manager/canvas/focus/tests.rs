@@ -387,6 +387,10 @@ fn visual_records_reach_the_file_and_canvas_readers() {
     check_fixtures(&[
         "survey.ktx",
         "harbor.wad",
+        "reef.ctb",
+        "reef.photon",
+        "reef.pws",
+        "reef.pwma",
         "tide.wt",
         "harbor.maxpat",
         "harbor.blocks",

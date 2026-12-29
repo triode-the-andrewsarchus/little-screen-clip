@@ -7,6 +7,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 
 #[derive(Default)]
 pub(super) struct Reader {
     requested: Location,
+    layer_target: Option<usize>,
     current: Option<Box<Report>>,
     task: Option<Task<Result<Report, String>>>,
     error: Option<String>,
@@ -28,6 +29,14 @@ impl Reader {
         ui.ctx().request_repaint_after(Duration::from_millis(32));
         if let Some(result) = task.poll() {
             self.task = None;
+            if self
+                .layer_target
+                .is_some_and(|page| page != self.requested.page)
+            {
+                // Drag moved again. Retain the last displayed mask while the
+                // next frame requests the newest position.
+                return;
+            }
             match result.map_err(|e| e.to_string()).and_then(|r| r) {
                 Err(e) => self.error = Some(e),
                 Ok(report) => {
@@ -51,6 +60,11 @@ impl Reader {
         let current = self.current.take();
         let report = current.as_deref().unwrap_or(original);
         let nav = report.navigation.as_ref().expect("paged report");
+        if nav.is_resin() {
+            self.resin(ui, report, nav, c);
+            self.current = current;
+            return;
+        }
         let mut at = nav.at;
         let is_table = matches!(report.visual, Visual::Table(_));
         ui.add_enabled_ui(self.task.is_none(), |ui| {
@@ -88,6 +102,55 @@ impl Reader {
             self.request(nav, self.requested);
         }
         self.current = current;
+    }
+    fn resin(&mut self, ui: &mut Ui, report: &Report, nav: &Navigation, c: WorkbenchColors) {
+        let Visual::Frames(frame) = &report.visual else {
+            return;
+        };
+        let count = frame.pages - 1;
+        let mut next = self.layer_target.unwrap_or(nav.at.page);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut next, 0, "Overview");
+            if ui.add_enabled(next > 1, egui::Button::new("◀")).clicked() {
+                next -= 1;
+            }
+            let mut layer = next.max(1);
+            let slider = ui.add(egui::Slider::new(&mut layer, 1..=count).text("Layer"));
+            if slider.clicked() || slider.changed() {
+                next = layer;
+            }
+            if ui
+                .add_enabled(next < count, egui::Button::new("▶"))
+                .clicked()
+            {
+                next += 1;
+            }
+            ui.menu_button("Print settings", |ui| {
+                for row in &report.rows {
+                    ui.label(format!("{}   {}", row.name, row.value));
+                }
+            });
+        });
+        if self.layer_target != Some(next) {
+            self.error = None;
+            self.layer_target = Some(next);
+        }
+        // Let the pending read finish and skip intermediate drag positions.
+        if self.task.is_none() && next != nav.at.page && self.error.is_none() {
+            self.request(
+                nav,
+                Location {
+                    page: next,
+                    ..nav.at
+                },
+            );
+        }
+        self.progress(ui, c);
+        if self.error.is_some() && ui.button("Retry").clicked() {
+            self.request(nav, self.requested);
+        }
+        ui.label(&report.summary);
+        self.frames(ui, frame);
     }
     fn progress(&mut self, ui: &mut Ui, c: WorkbenchColors) {
         if self.task.is_some() {
@@ -254,4 +317,53 @@ fn navigation(ui: &mut Ui, nav: &Navigation, at: &mut Location, report: &Report)
         }
         ui.weak(&report.summary);
     });
+}
+
+#[cfg(test)]
+#[test]
+fn resin_layer_scrubbing_coalesces_drag_targets_and_restores_the_overview() {
+    let ctx = egui::Context::default();
+    let mut reader = Reader::default();
+    let mut inspector = Inspector::default();
+    let colors = WorkbenchColors::from_palette(&AppPalette::default());
+    let document = super::fixture("reef.pwma");
+    let mut render = |reader: &mut Reader| {
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            reader.show(&mut inspector, ui, &document, colors);
+        });
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(t) if t.galley.text()=="Print settings"
+        )));
+        output.drop_without_applying_deltas();
+    };
+    render(&mut reader);
+    assert!(reader.task.is_none());
+    reader.layer_target = Some(1);
+    render(&mut reader);
+    assert!(reader.task.is_some());
+    for target in [14, 0] {
+        reader.layer_target = Some(target);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            render(&mut reader);
+            assert!(reader.error.is_none(), "{:?}", reader.error);
+            if reader.task.is_none() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            reader
+                .current
+                .as_ref()
+                .unwrap()
+                .navigation
+                .as_ref()
+                .unwrap()
+                .at
+                .page,
+            target
+        );
+    }
 }

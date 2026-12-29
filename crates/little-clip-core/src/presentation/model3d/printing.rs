@@ -352,50 +352,126 @@ fn object_mesh(
     Ok(geometry)
 }
 
-fn slicer(archive: &mut Archive<'_>, details: &mut Details) {
+pub(super) fn slicer(archive: &mut Archive<'_>, details: &mut Details) {
     for entry in [
-        "Metadata/model_settings.config",
         "Metadata/slice_info.config",
+        "Metadata/model_settings.config",
     ] {
         if let Ok(data) = zip_content::entry(archive, entry, 2 << 20)
             && let Ok(doc) = xml(&data)
         {
-            for row in doc.descendants().filter(Node::is_element) {
-                if row.has_tag_name("filament") {
-                    for attr in row
-                        .attributes()
-                        .filter(|a| matches!(a.name(), "type" | "color" | "used_m" | "used_g"))
-                    {
-                        details.add(&format!("Filament {}", attr.name()), attr.value());
-                    }
-                } else if let (Some(key), Some(value)) =
-                    (row.attribute("key"), row.attribute("value"))
-                    && matches!(
-                        key,
-                        "plate_name" | "prediction" | "weight" | "printer_model" | "filament_type"
-                    )
-                {
-                    details.add(key, value);
-                }
-            }
+            plate_settings(&doc, details);
         }
     }
     if let Ok(data) = zip_content::entry(archive, "Metadata/project_settings.config", 2 << 20)
         && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&data)
     {
-        for key in [
-            "printer_model",
-            "filament_type",
-            "filament_colour",
-            "layer_height",
-            "print_settings_id",
-        ] {
-            if let Some(value) = json.get(key) {
-                details.add(key, value.to_string());
+        for (key, name) in SETTINGS {
+            if let Some(value) = json.get(*key) {
+                if let Some(values) = value.as_array() {
+                    let items = values
+                        .iter()
+                        .take(16)
+                        .filter_map(setting)
+                        .collect::<Vec<_>>();
+                    details.add(name, items.join(", "));
+                } else if let Some(value) = setting(value) {
+                    details.add(name, value);
+                }
+            }
+        }
+    }
+    if let Ok(data) = zip_content::entry(archive, "Metadata/Slic3r_PE.config", 2 << 20)
+        && let Ok(text) = std::str::from_utf8(&data)
+    {
+        for line in text.lines().take(16_384) {
+            let line = line.trim_start_matches([' ', ';']);
+            if let Some((key, value)) = line.split_once('=')
+                && let Some((_, name)) = SETTINGS.iter().find(|(k, _)| *k == key.trim())
+            {
+                details.add(name, value);
             }
         }
     }
     plate_previews(archive, details);
+}
+
+// Only surface explicitly recognised properties. Slicer profiles can also
+// contain start/end machine programs, private paths and network credentials.
+const SETTINGS: &[(&str, &str)] = &[
+    ("printer_model", "Printer"),
+    ("printer_settings_id", "Printer profile"),
+    ("print_settings_id", "Print profile"),
+    ("filament_type", "Filament"),
+    ("filament_colour", "Filament color"),
+    ("filament_settings_id", "Filament profile"),
+    ("layer_height", "Layer height (mm)"),
+    ("first_layer_height", "First layer height"),
+    ("initial_layer_print_height", "Initial layer height (mm)"),
+    ("nozzle_diameter", "Nozzle (mm)"),
+    ("filament_diameter", "Filament diameter (mm)"),
+    ("nozzle_temperature", "Nozzle (°C)"),
+    ("temperature", "Nozzle (°C)"),
+    ("bed_temperature", "Bed (°C)"),
+    ("hot_plate_temp", "Hot plate (°C)"),
+    ("cool_plate_temp", "Cool plate (°C)"),
+    ("textured_plate_temp", "Textured plate (°C)"),
+    ("wall_loops", "Walls"),
+    ("perimeters", "Perimeters"),
+    ("sparse_infill_density", "Infill"),
+    ("fill_density", "Infill"),
+    ("sparse_infill_pattern", "Infill pattern"),
+    ("fill_pattern", "Infill pattern"),
+    ("support_material", "Supports"),
+    ("enable_support", "Supports"),
+    ("support_type", "Support type"),
+    ("top_shell_layers", "Top layers"),
+    ("bottom_shell_layers", "Bottom layers"),
+    ("ironing_type", "Ironing"),
+];
+fn setting(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.chars().take(160).collect()),
+        serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(v.to_string()),
+        _ => None,
+    }
+}
+
+fn plate_settings(doc: &Document<'_>, details: &mut Details) {
+    for row in doc.descendants().filter(Node::is_element) {
+        if row.has_tag_name("filament") {
+            for (key, name) in [
+                ("type", "Filament type"),
+                ("color", "Filament color"),
+                ("used_m", "Length (m)"),
+                ("used_g", "Mass (g)"),
+                ("tray_info_idx", "Filament profile"),
+            ] {
+                if let Some(value) = row.attribute(key) {
+                    details.add(name, value);
+                }
+            }
+        } else if let (Some(key), Some(value)) = (row.attribute("key"), row.attribute("value")) {
+            let name = match key {
+                "index" | "plater_id"
+                    if row
+                        .parent_element()
+                        .is_some_and(|n| n.has_tag_name("plate")) =>
+                {
+                    "Plate"
+                }
+                "plate_name" => "Plate name",
+                "prediction" => "Saved estimate (s)",
+                "weight" => "Material (g)",
+                "printer_model" | "printer_model_id" => "Printer model",
+                "filament_type" => "Filament type",
+                "nozzle_diameters" => "Nozzle (mm)",
+                "layer_count" => "Layers",
+                _ => continue,
+            };
+            details.add(name, value);
+        }
+    }
 }
 
 fn plate_previews(archive: &mut Archive<'_>, details: &mut Details) {

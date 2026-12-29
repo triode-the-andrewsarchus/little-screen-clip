@@ -19,6 +19,7 @@ mod models;
 mod packages;
 pub mod paging;
 mod projects;
+mod resin;
 mod sandbox;
 mod tables;
 
@@ -306,6 +307,7 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         | "pcf.gz" | "bdf" | "pcf" | "sysx" | "wt" | "vstpreset" | "vcvs" | "vcvm" => {
             visual::read(file, ext, cancel)
         }
+        "ctb" | "photon" | "pws" | "pwma" => resin::read(file, ext, cancel),
         "djv" | "djvu" | "xps" | "oxps" | "lottie" => paging::read(file, ext, cancel),
         _ => decode_report(file, ext, cancel),
     }

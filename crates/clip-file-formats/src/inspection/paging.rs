@@ -36,6 +36,9 @@ impl Navigation {
             columns,
         })
     }
+    pub fn is_resin(&self) -> bool {
+        matches!(self.ext.as_str(), "ctb" | "photon" | "pws" | "pwma")
+    }
     pub fn request(&self, at: Location, cancel: &AtomicBool) -> Result<Report, String> {
         if at.page > 100_000_000
             || at.column >= self.columns.div_ceil(32).max(1)
@@ -48,6 +51,7 @@ impl Navigation {
             "djv" | "djvu" | "xps" | "oxps" | "lottie" => {
                 render(&self.file, &self.ext, at, true, cancel)?
             }
+            _ if self.is_resin() => resin::page(&self.file, &self.ext, at.page, cancel)?,
             _ => tables::page(&self.file, &self.ext, at, cancel)?,
         };
         self.source.check_file(&self.file)?;

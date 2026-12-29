@@ -404,6 +404,9 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Blocks(data) => return blocks::strip(ui, with_summary(ui, rect, doc, c), data, c),
         Visual::Levels(levels) => return levels::strip(ui, rect, levels, c),
         Visual::Graph(g) => return graph::strip(ui, rect, doc, g, c),
+        Visual::Frames(_) if doc.navigation.as_ref().is_some_and(|nav| nav.is_resin()) => {
+            return facts(ui, rect, &doc.summary, doc.rows.iter(), c);
+        }
         Visual::Frames(frames) => {
             let mut details = rect;
             if frames.fps > 0. {

@@ -38,6 +38,37 @@ fn manufacturing_package_resolves_component_part_units_and_plate_metadata() {
     assert_eq!(m.triangles[0].color, Some([1., 0., 0., 1.]));
     assert_eq!(m.details.plates.len(), 1);
     assert!(m.details.properties.iter().any(|(_, v)| v == "9.2"));
+    for (label, value) in [
+        ("Saved estimate (s)", "532"),
+        ("Layer height (mm)", "0.2"),
+        ("Nozzle (°C)", "210, 215"),
+        ("Infill", "15%"),
+    ] {
+        assert!(
+            m.details
+                .properties
+                .iter()
+                .any(|(k, v)| k == label && v == value)
+        );
+    }
+}
+
+#[test]
+fn prusa_profile_is_limited_to_known_print_settings() {
+    let bytes=package(&[
+        ("3D/3dmodel.model",b"<model/>"),
+        ("Metadata/Slic3r_PE.config",b"; printer_model = MK4\n; temperature = 215\n; printer_password = private\n; start_gcode = G28"),
+    ]);
+    let mut archive = crate::zip_content::archive(&bytes).unwrap();
+    let mut details = super::Details::default();
+    super::printing::slicer(&mut archive, &mut details);
+    assert_eq!(
+        details.properties,
+        [
+            ("Printer".into(), "MK4".into()),
+            ("Nozzle (°C)".into(), "215".into())
+        ]
+    );
 }
 
 #[test]
