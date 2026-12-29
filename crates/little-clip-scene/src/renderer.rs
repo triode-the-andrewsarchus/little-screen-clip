@@ -1,3 +1,4 @@
+mod thumbnail;
 use image::RgbaImage;
 use std::sync::{
     Arc, Mutex,

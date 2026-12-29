@@ -24,11 +24,17 @@ In this example, the saved text adds a restriction on use. **Closest template** 
 
 Drag to pan, scroll over a node to zoom and double-click it to focus. Select **All nodes** to search the board again. Click a connection in the inspector to jump to the other end. **Fit** restores the whole board.
 
-The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, groups and file references in board order. The layout opens first. The preview count shows how many supported attachments have loaded. The viewer prioritizes the selected node and visible tiles. GIFs and videos show a still frame.
+The [JSON Canvas](https://jsoncanvas.org/spec/1.0/) viewer keeps text, links, groups and file references in board order. The layout opens first. The preview count shows how many supported attachments have loaded. Files prioritizes the selected node and visible tiles.
+
+Select a video or audio tile and choose **Play** on the tile or in the inspector. The inspector has pause and resume controls, plus a seek bar for video. Selecting another file stops playback. Up to two visible GIF, animated WebP or animated PNG files play automatically. Select one to give it priority, or choose **Show still** in the inspector.
+
+Select an HTTP or HTTPS link and choose **Load web page** to connect to the site. This needs Chromium or Google Chrome. Click links and scroll inside the tile. Scroll outside the tile to zoom the board. **Close page** or select another node to discard the temporary browser profile. Page audio, typing and downloads are unavailable.
+
+Document tiles show the first PDF page, the first sheet of a spreadsheet, highlighted code excerpts or a one-level overview of a nested board. The overview skips linked attachments, so boards can safely reference one another. Other tiles show SVG artwork, mesh and Gaussian splat views, geographic features, MIDI notes, multisample key and velocity ranges, circuit and board artwork, embroidery stitches and brush samples.
 
 Zoom in to see filenames above larger images. Pause briefly for sharper detail. When memory allows, Files keeps recently viewed images ready for a return visit. Toggle **Inspector** to give the board more room.
 
-Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Remote URLs, files outside that scope and attachments over the preview budget stay as references.
+Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Files outside that scope and attachments over the preview budget stay as references. Previews use each attachment on its own, so models or designs that need separate resources may be incomplete.
 
 ![JSON Canvas in Files](screen:viewer-canvas)
 

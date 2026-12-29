@@ -2,6 +2,8 @@
 //! session's tasks can publish to it. Dropping the viewer cancels pending work.
 mod budget;
 mod detail;
+mod motion;
+mod playback;
 use super::*;
 #[cfg(test)]
 pub(super) use budget::Capacity;
@@ -33,6 +35,8 @@ const SAMPLER: egui::TextureOptions =
     egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 static RASTERS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(Pool::Render, 3, IN_FLIGHT));
+// Keep potentially slow model imports separate from playback and posters.
+static DOCUMENTS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, IN_FLIGHT));
 static VIDEOS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(Pool::External, 1, IN_FLIGHT));
 
@@ -40,6 +44,7 @@ static VIDEOS: LazyLock<BackgroundJobs> =
 enum Kind {
     Image,
     Video,
+    Card,
     Note,
 }
 
@@ -53,10 +58,17 @@ impl Kind {
         }) {
             return None;
         }
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "jpg" | "jpeg" | "png" | "gif" | "webp" => Some(Self::Image),
-            "mp4" | "m4v" | "webm" | "mov" => Some(Self::Video),
+        match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "jpg" | "jpeg" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
+            _ if little_clip_core::animation::is_video_path(path) => Some(Self::Video),
             "md" | "txt" => Some(Self::Note),
+            _ if cards::accepts(path) => Some(Self::Card),
             _ => None,
         }
     }
@@ -72,16 +84,27 @@ struct Sources {
 enum Preview {
     Image(ColorImage, Option<FileSource>),
     Note(String),
+    Animated(ColorImage, motion::Animation),
+    Card(cards::Card),
 }
 
 impl Sources {
     fn admit(&self, name: &str, kind: Kind) -> Option<File> {
         let file = self.root.open_reference(name).ok()?;
         let size = file.metadata().ok()?.len();
-        let (budget, limit) = if kind == Kind::Note {
-            (&self.remaining_notes, 64 * 1024)
-        } else {
-            (&self.remaining, 64 * 1024 * 1024)
+        // A movie poster is sampled through a size- and time-limited child,
+        // without buffering the source. Charge a bounded probe per movie.
+        let size = match kind {
+            Kind::Video => size.min(8 * 1024 * 1024),
+            // A compressed or tiny document can still retain sizeable geometry
+            // or syntax runs. Bound their total count independently of input size.
+            Kind::Card => size.max(512 * 1024),
+            _ => size,
+        };
+        let (budget, limit) = match kind {
+            Kind::Note => (&self.remaining_notes, 64 * 1024),
+            Kind::Card => (&self.remaining, 256 * 1024 * 1024),
+            Kind::Image | Kind::Video => (&self.remaining, 64 * 1024 * 1024),
         };
         if size > limit {
             return None;
@@ -98,29 +121,60 @@ impl Sources {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let file = self.admit(name, kind)?;
-        let (pixels, source) = match kind {
+        let mut file = self.admit(name, kind)?;
+        // Transport streams and TypeScript share .ts. Probe the held input,
+        // never the path supplied by the canvas.
+        let kind = if kind == Kind::Video
+            && little_clip_core::text_format::typescript_suffix(Path::new(name))
+        {
+            let mut head = [0; little_clip_core::text_format::TYPESCRIPT_PROBE_BYTES];
+            let n = file.read_at(&mut head, 0).ok()?;
+            if little_clip_core::text_format::typescript_bytes(&head[..n]) {
+                Kind::Card
+            } else {
+                kind
+            }
+        } else {
+            kind
+        };
+        match kind {
+            Kind::Card => match cards::load(&mut file, name, self.edge, cancel)? {
+                cards::Output::Card(card) => Some(Preview::Card(card)),
+                cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
+            },
             Kind::Note => {
                 let held = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
                 let data = crate::file_source::read_file_snapshot(&held, 64 * 1024).ok()?;
-                return String::from_utf8(data).ok().map(Preview::Note);
+                String::from_utf8(data).ok().map(Preview::Note)
             }
-            Kind::Video => (poster(file, self.edge.min(384), cancel)?, None),
-            Kind::Image => {
-                let source = FileSource::capture_file(&file).ok()?;
-                let mut head = [0; 32];
-                let n = file.read_at(&mut head, 0).ok()?;
-                use image::ImageFormat::{Gif, Jpeg, Png, WebP};
-                if !matches!(image::guess_format(&head[..n]), Ok(Png | Jpeg | Gif | WebP)) {
-                    return None;
-                }
-                let pixels = raster(&file, &source, self.edge, cancel)?;
-                // The gallery never upscales. An undersized result already
-                // contains all available pixels.
-                let can_refine = pixels.width.max(pixels.height) == self.edge;
-                (pixels, can_refine.then_some(source))
+            Kind::Video => {
+                let pixels = poster(file, self.edge.min(384), cancel)?;
+                Some(Preview::Image(color_image(pixels, self.edge)?, None))
             }
-        };
+            Kind::Image => self.image(file, cancel),
+        }
+    }
+
+    fn image(&self, file: File, cancel: &AtomicBool) -> Option<Preview> {
+        let source = FileSource::capture_file(&file).ok()?;
+        let mut head = [0; 32];
+        let n = file.read_at(&mut head, 0).ok()?;
+        use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+        let format = image::guess_format(&head[..n]).ok()?;
+        if !matches!(format, Png | Jpeg | Gif | WebP) {
+            return None;
+        }
+        let pixels = raster(&file, &source, self.edge, cancel)?;
+        if motion::animated(&file, format) {
+            return Some(Preview::Animated(
+                color_image(pixels, self.edge)?,
+                motion::Animation { source, format },
+            ));
+        }
+        // The gallery never upscales. An undersized result already
+        // contains all available pixels.
+        let can_refine = pixels.width.max(pixels.height) == self.edge;
+        let source = can_refine.then_some(source);
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
@@ -140,7 +194,7 @@ fn raster(
     thumbnail::load_checked(&held, edge, 1, Some(source), &ReadCheck::default(), cancel)
 }
 
-fn color_image(pixels: ImageThumbnail, edge: u32) -> Option<ColorImage> {
+pub(super) fn color_image(pixels: ImageThumbnail, edge: u32) -> Option<ColorImage> {
     if pixels.width.max(pixels.height) > edge {
         return None;
     }
@@ -206,8 +260,11 @@ struct Request {
 #[derive(Default)]
 pub(super) struct Assets {
     pub(super) textures: HashMap<String, TextureHandle>,
+    pub(super) cards: HashMap<String, cards::Card>,
     pub(super) notes: HashMap<String, String>,
     sources: Option<Arc<Sources>>,
+    player: Option<playback::Playback>,
+    motion: motion::Motion,
     originals: HashMap<String, FileSource>,
     budget: budget::Budget,
     detail: detail::Layer,
@@ -263,16 +320,43 @@ impl Assets {
         }
     }
 
+    pub(super) fn animation_controls(&mut self, ui: &mut Ui, name: &str) {
+        if self.motion.animations.contains_key(name) {
+            let paused = self.motion.paused.contains(name);
+            if ui
+                .button(if paused {
+                    "Play animation"
+                } else {
+                    "Show still"
+                })
+                .clicked()
+            {
+                if paused {
+                    self.motion.paused.remove(name);
+                } else {
+                    self.motion.paused.insert(name.to_owned());
+                }
+            }
+        }
+    }
+
     pub(super) fn is_pending(&self, name: &str) -> bool {
         self.pending.iter().any(|r| r.name == name)
             || self.active.iter().any(|(r, _)| r.name == name)
     }
 
     pub(super) fn texture(&self, name: &str) -> Option<&TextureHandle> {
-        self.detail
-            .textures
-            .get(name)
-            .map(|item| &item.texture)
+        if let Some(texture) = self
+            .player
+            .as_ref()
+            .filter(|p| p.name == name)
+            .and_then(|p| p.texture())
+        {
+            return Some(texture);
+        }
+        self.motion
+            .texture(name)
+            .or_else(|| self.detail.textures.get(name).map(|item| &item.texture))
             .or_else(|| self.textures.get(name))
     }
 
@@ -302,7 +386,7 @@ impl Assets {
         }
         let mut status = format!(
             " · {}/{} previews",
-            self.textures.len() + self.notes.len(),
+            self.textures.len() + self.notes.len() + self.cards.len(),
             self.total
         );
         if self.failed > 0 {
@@ -326,6 +410,18 @@ impl Assets {
                     let texture = ctx.load_texture("canvas-image", image, SAMPLER);
                     self.textures.insert(request.name, texture);
                 }
+                Ok(Some(Preview::Animated(image, animation))) => {
+                    self.motion
+                        .animations
+                        .insert(request.name.clone(), animation);
+                    self.textures.insert(
+                        request.name,
+                        ctx.load_texture("canvas-poster", image, SAMPLER),
+                    );
+                }
+                Ok(Some(Preview::Card(card))) => {
+                    self.cards.insert(request.name, card);
+                }
                 Ok(Some(Preview::Note(text))) => {
                     self.notes.insert(request.name, text);
                     notes_changed = true;
@@ -348,8 +444,14 @@ impl Assets {
         selected: Option<usize>,
     ) {
         let Some(sources) = &self.sources else { return };
-        if self.loading() || !self.originals.is_empty() {
+        if self.loading() || !self.originals.is_empty() || !self.motion.animations.is_empty() {
             self.budget.refresh(ctx);
+        }
+        if self.budget.capacity == budget::Capacity::Pressured && selected.is_none() {
+            self.motion.suspend();
+        } else {
+            self.motion
+                .update(ctx, sources, scene, view, rect, selected);
         }
         if !self.loading() {
             self.detail.resize(self.budget.capacity);
@@ -369,17 +471,18 @@ impl Assets {
                 })
                 .unwrap_or(0);
             let request = self.pending.swap_remove(next);
-            let pool = if request.kind == Kind::Video {
-                &VIDEOS
-            } else {
-                &RASTERS
+            let pool = match request.kind {
+                Kind::Card => &DOCUMENTS,
+                Kind::Video => &VIDEOS,
+                _ => &RASTERS,
             };
             let source = Arc::clone(sources);
             let name = request.name.clone();
             let kind = request.kind;
             let task = Task::start(pool, Duration::from_secs(30), move |cancel| {
                 source.load(&name, kind, cancel)
-            });
+            })
+            .with_response_deadline(Duration::from_secs(60));
             self.active.push((request, task));
         }
         ctx.request_repaint_after(Duration::from_millis(16));

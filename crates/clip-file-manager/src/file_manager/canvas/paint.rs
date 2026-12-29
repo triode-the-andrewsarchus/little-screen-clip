@@ -2,6 +2,13 @@ use super::*;
 use clip_file_formats::canvas::{Background, Side};
 use egui::{Align2, Color32, FontId, Painter, Shape, Stroke, StrokeKind, epaint::CubicBezierShape};
 
+pub(super) struct Layer<'a> {
+    pub web: Option<&'a web::Page>,
+    pub assets: &'a Assets,
+    pub palette: &'a AppPalette,
+    pub maps: &'a mut crate::file_manager::geography::Strips,
+}
+
 pub(super) struct Tile {
     pub rect: Rect,
     pub kind: &'static str,
@@ -185,7 +192,7 @@ impl Scene {
         view: CanvasTransform,
         c: WorkbenchColors,
         hit: Option<usize>,
-        assets: Option<&Assets>,
+        mut layer: Option<Layer<'_>>,
     ) {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 4., c.recessed);
@@ -220,7 +227,16 @@ impl Scene {
                     c.text_secondary,
                 );
             }
-            tile.paint(&p, area, hit == Some(i), c, assets);
+            let active = hit == Some(i);
+            if let Some(current) = &mut layer
+                && current.paint_content(ui, area, tile, i)
+            {
+                if active || tile.tint.is_some() {
+                    p.rect_stroke(area, 3., tile.stroke(active, c), StrokeKind::Inside);
+                }
+            } else {
+                tile.paint(&p, area, active, c, layer.as_ref().map(|l| l.assets));
+            }
         }
         for edge in &self.lines {
             edge.paint(
@@ -300,7 +316,44 @@ impl Line {
     }
 }
 
+impl Layer<'_> {
+    fn paint_content(&mut self, ui: &Ui, area: Rect, tile: &Tile, index: usize) -> bool {
+        if let Some(tex) = self
+            .web
+            .filter(|page| page.index == index)
+            .and_then(|page| page.texture.as_ref())
+        {
+            ui.painter().image(
+                tex.id(),
+                area,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            return true;
+        }
+        if !tile.group
+            && let Some(card) = tile
+                .resource
+                .as_deref()
+                .and_then(|key| self.assets.cards.get(key))
+        {
+            card.paint(ui, area, self.palette, self.maps);
+            return true;
+        }
+        false
+    }
+}
+
 impl Tile {
+    fn stroke(&self, active: bool, c: WorkbenchColors) -> Stroke {
+        let border = if active {
+            c.accent
+        } else {
+            self.tint.unwrap_or(c.border)
+        };
+        Stroke::new(if active { 3. } else { 1.5 }, border)
+    }
+
     fn paint(
         &self,
         p: &Painter,
@@ -309,12 +362,7 @@ impl Tile {
         c: WorkbenchColors,
         assets: Option<&Assets>,
     ) {
-        let border = if active {
-            c.accent
-        } else {
-            self.tint.unwrap_or(c.border)
-        };
-        let stroke = Stroke::new(if active { 3. } else { 1.5 }, border);
+        let stroke = self.stroke(active, c);
         let attachment = self.resource.as_deref().zip(assets);
         let texture = attachment.and_then(|(name, assets)| assets.texture(name));
         if !self.group

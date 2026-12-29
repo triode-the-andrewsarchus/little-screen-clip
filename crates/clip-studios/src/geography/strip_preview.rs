@@ -112,6 +112,19 @@ fn paint_strip_map(
     Some(hit)
 }
 
+impl Preview {
+    /// Project the map and its overlay into a single tile without a row legend.
+    pub fn paint_map(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        maps: &mut Strips,
+        colors: WorkbenchColors,
+    ) {
+        paint_strip_map(ui, rect, self, maps, colors);
+    }
+}
+
 pub fn show_list(
     ui: &egui::Ui,
     rect: egui::Rect,

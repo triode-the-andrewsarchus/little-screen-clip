@@ -1716,7 +1716,10 @@ fn session(
         }
         Loaded::Database(viewer) => ViewerSession::Database(viewer),
         Loaded::Calendar(viewer) => ViewerSession::Calendar(viewer),
-        Loaded::Canvas(viewer) => ViewerSession::Canvas(viewer),
+        Loaded::Canvas(mut viewer) => {
+            viewer.maps.configure(config.geo_assets_dir());
+            ViewerSession::Canvas(viewer)
+        }
         Loaded::Base(viewer) => ViewerSession::Base(viewer),
         Loaded::Cartridge(viewer) => ViewerSession::Cartridge(viewer),
         Loaded::Mail(viewer) => ViewerSession::Mail(viewer),

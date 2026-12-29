@@ -1,0 +1,239 @@
+//! Canvas owns one explicitly requested player. Closing it or changing the
+//! selection drops the loader, the audio output or the GStreamer session.
+use super::*;
+use crate::{
+    audio_preview,
+    file_manager::{
+        media,
+        video_playback::{AudioMode, Session, Span},
+    },
+};
+use rodio::Source;
+
+enum Input {
+    Audio(Box<audio_preview::AudioDecoder>),
+    Video(Box<media::VideoMetadata>),
+}
+
+enum State {
+    Opening(Task<Result<Input, String>>),
+    Audio(rodio::Player, Option<Duration>),
+    Video(Box<Session>),
+    Error(String),
+}
+
+pub(super) struct Playback {
+    pub name: String,
+    state: State,
+}
+
+fn open(sources: &Sources, name: &str, token: &AtomicBool) -> Result<Input, String> {
+    let file = sources
+        .root
+        .open_reference(name)
+        .map_err(|e| e.to_string())?;
+    if little_clip_core::audio::is_audio_path(Path::new(name)) {
+        let input = little_clip_core::audio::audio_input_from_file(file, token)?;
+        let decoder =
+            audio_preview::decode_audio_source(input.stream).map_err(|e| e.to_string())?;
+        return Ok(Input::Audio(Box::new(decoder)));
+    }
+    let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    let metadata = media::inspect_video_header(&path, token)?;
+    media::validate_video_dimensions(metadata.dimensions)?;
+    metadata.source.check_file(&file)?;
+    Ok(Input::Video(Box::new(metadata)))
+}
+
+impl Input {
+    fn play(self, ctx: &egui::Context) -> State {
+        match self {
+            Self::Audio(decoder) => {
+                let Some(player) = crate::ui_ext::new_shared_audio_player() else {
+                    return State::Error("No audio output device available".into());
+                };
+                let duration = decoder.total_duration();
+                player.append(*decoder);
+                State::Audio(player, duration)
+            }
+            Self::Video(meta) => State::Video(Box::new(Session::new(
+                &meta,
+                Span::From(0),
+                AudioMode::Audible,
+                1280,
+                ctx.clone(),
+                Default::default(),
+                Default::default(),
+            ))),
+        }
+    }
+}
+
+impl Playback {
+    pub fn start(name: &str, sources: Arc<Sources>) -> Self {
+        let key = name.to_owned();
+        let task = Task::start(&VIDEOS, Duration::from_secs(15), move |token| {
+            open(&sources, &key, token)
+        });
+        Self {
+            name: name.to_owned(),
+            state: State::Opening(task),
+        }
+    }
+    pub fn texture(&self) -> Option<&TextureHandle> {
+        if let State::Video(session) = &self.state {
+            session.texture.as_ref()
+        } else {
+            None
+        }
+    }
+    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        match &mut self.state {
+            State::Opening(task) => {
+                if let Some(result) = task.poll() {
+                    self.state = match result {
+                        Ok(Ok(input)) => input.play(ctx),
+                        Ok(Err(error)) => State::Error(error),
+                        Err(error) => State::Error(error.to_string()),
+                    };
+                }
+                ctx.request_repaint_after(Duration::from_millis(16));
+            }
+            State::Video(video) => {
+                video.poll(ctx);
+                if let Some(error) = video.error.take() {
+                    self.state = State::Error(error);
+                } else if video.ended {
+                    return false;
+                }
+            }
+            State::Audio(player, _) => {
+                if player.empty() {
+                    return false;
+                }
+                if !player.is_paused() {
+                    ctx.request_repaint_after(Duration::from_millis(80));
+                }
+            }
+            State::Error(_) => {}
+        }
+        true
+    }
+    pub fn controls(&mut self, ui: &mut Ui) {
+        match &mut self.state {
+            State::Opening(_) => {
+                ui.spinner();
+            }
+            State::Audio(player, duration) => {
+                let paused = player.is_paused();
+                if ui.button(if paused { "Resume" } else { "Pause" }).clicked() {
+                    if paused {
+                        player.play();
+                    } else {
+                        player.pause();
+                    }
+                }
+                if let Some(length) = duration {
+                    ui.add(egui::ProgressBar::new(
+                        player.get_pos().as_secs_f32() / length.as_secs_f32().max(0.001),
+                    ));
+                }
+            }
+            State::Video(video) => {
+                if ui
+                    .button(if video.playing() { "Pause" } else { "Resume" })
+                    .clicked()
+                {
+                    video.set_playing(!video.playing());
+                }
+                let mut position = video.position_ms;
+                if ui
+                    .add(egui::Slider::new(&mut position, 0..=video.duration_ms).show_value(false))
+                    .changed()
+                {
+                    video.seek(position);
+                }
+            }
+            State::Error(error) => {
+                ui.weak(error.as_str());
+            }
+        }
+    }
+}
+
+impl Assets {
+    pub(in crate::file_manager::canvas) fn tick_player(
+        &mut self,
+        ctx: &egui::Context,
+        selected: Option<&str>,
+    ) {
+        if let Some(player) = &mut self.player
+            && (selected != Some(&player.name) || !player.poll(ctx))
+        {
+            self.player = None;
+        }
+    }
+
+    pub(in crate::file_manager::canvas) fn play_button(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        overlay: Option<Rect>,
+    ) {
+        let Some(sources) = self.sources.as_ref() else {
+            return;
+        };
+        match Kind::of(name) {
+            Some(Kind::Video) if !self.cards.contains_key(name) => {}
+            Some(Kind::Card) if little_clip_core::audio::is_audio_path(Path::new(name)) => {}
+            _ => return,
+        }
+        let active = self.player.as_ref().is_some_and(|p| p.name == name);
+        let text = if active { "Stop" } else { "Play" };
+        let button = match overlay {
+            Some(rect) => ui.put(rect, egui::Button::new(text)),
+            None => ui.button(text),
+        };
+        if button.clicked() {
+            self.player = (!active).then(|| Playback::start(name, sources.clone()));
+        }
+        if overlay.is_none()
+            && let Some(player) = self.player.as_mut().filter(|p| p.name == name)
+        {
+            player.controls(ui);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_playback_opens_confined_video_and_decodes_audio() {
+        let (dir, _) = little_clip_core::audio::test_support::generate_fixture_wav("sound", 0.25);
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/video/playback-colors.mp4"),
+            dir.path().join("movie.mp4"),
+        )
+        .unwrap();
+        let sources = Sources {
+            root: DocumentResources::in_directory(dir.path()).unwrap(),
+            remaining: AtomicU64::new(INPUT_BYTES),
+            remaining_notes: AtomicU64::new(NOTE_BYTES),
+            edge: 256,
+        };
+        let token = AtomicBool::new(false);
+        let Input::Video(video) = open(&sources, "movie.mp4", &token).unwrap() else {
+            panic!("wrong media type")
+        };
+        assert!(video.duration_ms > 0);
+        let Input::Audio(mut decoder) = open(&sources, "sound.wav", &token).unwrap() else {
+            panic!("wrong media type")
+        };
+        assert!(decoder.next().is_some());
+        assert!(open(&sources, "../sound.wav", &token).is_err());
+        assert!(open(&sources, "movie.mp4", &AtomicBool::new(true)).is_err());
+    }
+}

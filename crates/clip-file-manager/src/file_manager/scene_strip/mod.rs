@@ -1,5 +1,6 @@
 //! Four progressive orbit views and one coalesced live hover renderer.
 mod backend;
+pub(super) use backend::thumbnail;
 mod hover;
 mod ui;
 use super::{filesystem::Entry, preview_job::Task};

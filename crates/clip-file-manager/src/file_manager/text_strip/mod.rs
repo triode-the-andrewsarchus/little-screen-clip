@@ -94,12 +94,58 @@ struct Bin {
     cells: Vec<[u32; COLORS.len()]>,
     excerpt: Vec<ExcerptLine>,
 }
-struct ExcerptLine {
+#[derive(Clone)]
+pub(super) struct ExcerptLine {
     number: u64,
     runs: Vec<(String, usize)>,
 }
 
+impl ExcerptLine {
+    pub(super) fn layout(
+        &self,
+        font_id: &egui::FontId,
+        weak: egui::Color32,
+        palette: &little_clip_core::palette::AppPalette,
+    ) -> egui::text::LayoutJob {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &format!("{:>6}  ", self.number),
+            0.0,
+            egui::TextFormat {
+                font_id: font_id.clone(),
+                color: weak,
+                ..Default::default()
+            },
+        );
+        for (text, category) in &self.runs {
+            job.append(
+                text,
+                0.0,
+                egui::TextFormat {
+                    font_id: font_id.clone(),
+                    color: crate::text_preview::map_syntect_color_to_theme(
+                        COLORS[*category],
+                        palette,
+                    ),
+                    ..Default::default()
+                },
+            );
+        }
+
+        job
+    }
+}
+
 impl Document {
+    pub(super) fn excerpt(&self, count: usize) -> Vec<ExcerptLine> {
+        self.bins
+            .iter()
+            .flat_map(|bin| &bin.excerpt)
+            .take(count)
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn retained_bytes(&self) -> usize {
         let mut bytes = size_of::<Self>()
             + self.language.capacity()
@@ -188,30 +234,7 @@ impl Document {
                 break;
             }
             remaining -= 1;
-            let mut job = egui::text::LayoutJob::default();
-            job.append(
-                &format!("{:>6}  ", line.number),
-                0.0,
-                egui::TextFormat {
-                    font_id: font_id.clone(),
-                    color: ui.visuals().weak_text_color(),
-                    ..Default::default()
-                },
-            );
-            for (text, category) in &line.runs {
-                job.append(
-                    text,
-                    0.0,
-                    egui::TextFormat {
-                        font_id: font_id.clone(),
-                        color: crate::text_preview::map_syntect_color_to_theme(
-                            COLORS[*category],
-                            palette,
-                        ),
-                        ..Default::default()
-                    },
-                );
-            }
+            let mut job = line.layout(&font_id, ui.visuals().weak_text_color(), palette);
             job.wrap.max_width = width;
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;

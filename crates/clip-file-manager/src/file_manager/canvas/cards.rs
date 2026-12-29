@@ -1,0 +1,224 @@
+//! Read-only card projections. Keep only the part displayed on the board, never
+//! the full studio document, sample buffers, GPU renderer or source workspace.
+mod draw;
+use super::*;
+use crate::file_manager::{self as files, text_strip};
+use little_clip_core::{
+    ImageThumbnail, brushes, embroidery,
+    file_format::{self, Format},
+    file_source::FileSource,
+    presentation::model3d,
+    spreadsheet, text_format,
+};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    os::fd::AsRawFd,
+};
+
+pub(super) enum Card {
+    Board(Arc<Summary>),
+    Base(Arc<files::bases::Summary>),
+    Sheet(Box<spreadsheet::SpreadsheetSheet>),
+    Map(Box<files::geography::Preview>),
+    Samples(Vec<little_clip_core::multisample::Region>),
+    Code(Vec<text_strip::ExcerptLine>),
+    Wave(Vec<f32>, Vec<[u8; 3]>),
+    Label(String),
+}
+
+pub(super) enum Output {
+    Card(Card),
+    Pixels(ColorImage),
+}
+
+pub(super) fn accepts(path: &Path) -> bool {
+    Format::for_path(path).is_some_and(|fmt| {
+        matches!(
+            fmt,
+            Format::JsonCanvas
+                | Format::ObsidianBase
+                | Format::Geography
+                | Format::Multisample
+                | Format::Eda
+                | Format::Spreadsheet
+                | Format::Embroidery
+        )
+    }) || file_format::is_splat_file(path)
+        || model3d::is_3d_model_file(path)
+        || brushes::is_brush_file(path)
+        || file_format::is_midi(path)
+        || little_clip_core::audio::is_audio_path(path)
+        || text_format::known_text(path)
+        || path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("pdf")
+                || ext.eq_ignore_ascii_case("svg")
+                || ext.eq_ignore_ascii_case("asc")
+                || ext.eq_ignore_ascii_case("raw")
+        })
+}
+
+pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let source = FileSource::capture_file(file).ok()?;
+    let path = Path::new(name);
+    let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    let result = match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "pdf" => pixels(
+            files::pdf_strip::load_page(&held, 1, edge, token).image?,
+            edge,
+        )?,
+        "svg" => {
+            let bytes = crate::file_source::read_file_snapshot(&held, 8 * 1024 * 1024).ok()?;
+            pixels(ImageThumbnail::generate_from_svg(&bytes, edge, edge)?, edge)?
+        }
+        "canvas" => {
+            // Summary scenes do not resolve attachments. Even A -> B -> A costs one parse.
+            let data = super::load(&held, token);
+            Output::Card(Card::Board(data.canvas()?.clone()))
+        }
+        _ if little_clip_core::audio::is_audio_path(path) => {
+            let data = files::music::preview::load(&held, false, token);
+            (!data.waveform.is_empty()).then_some(Output::Card(Card::Wave(
+                data.waveform,
+                data.waveform_colors,
+            )))?
+        }
+        _ => isolated(file, path, edge, token)?,
+    };
+    source.check_file(file).ok()?;
+    Some(result)
+}
+
+// These existing readers dispatch by filename. Give them the confined bytes in
+// a private directory, so neither a path swap nor implicit sidecar resolution
+// can turn a board tile into access to a different file.
+fn isolated(file: &mut File, path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join(path.file_name()?);
+    let mut copy = File::create_new(&path).ok()?;
+    let length = file.metadata().ok()?.len();
+    if length > 256 * 1024 * 1024 {
+        return None;
+    }
+    let mut reader = file.take(length);
+    let mut buf = vec![0; 128 * 1024];
+    while reader.limit() != 0 {
+        if token.load(Ordering::Relaxed) {
+            return None;
+        }
+        let read = reader.read(&mut buf).ok()?;
+        if read == 0 {
+            return None;
+        }
+        copy.write_all(&buf[..read]).ok()?;
+    }
+    drop(copy);
+    project(&path, edge, token)
+}
+
+fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
+    super::assets::color_image(image, edge).map(Output::Pixels)
+}
+
+fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
+        return Some(Output::Pixels(
+            files::scene_strip::thumbnail(path, edge, token).ok()?,
+        ));
+    }
+    if brushes::is_brush_file(path) && !files::eda::is_gerber_gbr_file(path) {
+        let library = brushes::load_brush_library(path, 1, token).ok()?;
+        let image = brushes::render::render_brush_preview(
+            library.brushes.first()?,
+            edge,
+            edge / 2,
+            [150, 175, 215],
+            true,
+        );
+        return pixels(image, edge);
+    }
+    if file_format::is_midi(path) {
+        return midi(path, edge, token);
+    }
+    if Format::for_path(path) == Some(Format::Eda)
+        || files::eda::is_gerber_gbr_file(path)
+        || files::eda::is_spice_raw_file(path)
+        || little_clip_core::eda::ltspice::is_schematic_path(path)
+    {
+        let doc =
+            little_clip_core::eda::read_document_scoped(path, CompanionScope::SourceOnly, token)
+                .ok()?;
+        if let Ok(image) = doc.render_thumbnail([edge; 2], token) {
+            return pixels(image, edge.max(128));
+        }
+        let summary = doc.strip_summary();
+        return Some(Output::Card(Card::Label(format!(
+            "{}\n{}",
+            summary.headline, summary.specs
+        ))));
+    }
+    document(path, edge, token)
+}
+
+fn midi(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let document = files::midi_strip::load(path, token).ok()?;
+    let palette = AppPalette::default();
+    let colors = document
+        .groups
+        .iter()
+        .map(|&(track, channel)| {
+            let c = crate::midi_view::get_track_color(
+                track,
+                channel,
+                document.data.track_count,
+                &palette,
+            );
+            [c.r(), c.g(), c.b()]
+        })
+        .collect::<Vec<_>>();
+    pixels(
+        files::midi_strip::render(&document, edge, edge / 2, &colors, token)?,
+        edge,
+    )
+}
+
+fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let card = match Format::for_path(path) {
+        Some(Format::Embroidery) => {
+            let design = embroidery::Design::read(path, token).ok()?;
+            return pixels(design.thumbnail([edge; 2], token).ok()?, edge);
+        }
+        Some(Format::Spreadsheet) => {
+            let sheet = spreadsheet::load_spreadsheet_preview(path, 16, 16, token)
+                .ok()?
+                .sheets
+                .into_iter()
+                .next()?;
+            Card::Sheet(Box::new(sheet))
+        }
+        Some(Format::Geography) => {
+            Card::Map(Box::new(clip_studios::geography::load(path, token).ok()?.1))
+        }
+        Some(Format::Multisample) => {
+            let data = files::multisample::load(path, token);
+            let instrument = data
+                .multisample()?
+                .instruments
+                .iter()
+                .find(|i| !i.regions.is_empty())?;
+            Card::Samples(instrument.regions.clone())
+        }
+        Some(Format::ObsidianBase) => {
+            let data = files::bases::load(path, token, CompanionScope::SourceOnly);
+            Card::Base(data.obsidian_base()?.clone())
+        }
+        _ => Card::Code(text_strip::load(path, token).ok()?.excerpt(32)),
+    };
+    Some(Output::Card(card))
+}

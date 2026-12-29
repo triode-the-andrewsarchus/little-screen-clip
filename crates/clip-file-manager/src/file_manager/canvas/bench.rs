@@ -216,6 +216,16 @@ fn profile_local_canvas() {
     run.viewer.center = None;
     let drawn = run.settle("overview");
     let assets = &run.viewer.assets;
+    println!("cards={} {}", assets.cards.len(), assets.status());
+    for tile in &run.viewer.scene.tiles {
+        if let Some(name) = &tile.resource
+            && assets.texture(name).is_none()
+            && !assets.notes.contains_key(name)
+            && !assets.cards.contains_key(name)
+        {
+            println!("missing tile type {:?}", Path::new(name).extension());
+        }
+    }
     let previews = assets.textures.len();
     let bytes: usize = assets.textures.values().map(TextureHandle::byte_size).sum();
     println!(

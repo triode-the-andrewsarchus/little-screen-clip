@@ -1,6 +1,8 @@
 //! Shared spatial overview and read-only JSON Canvas viewer.
 mod assets;
+mod cards;
 mod paint;
+mod web;
 use super::{
     media::{PreviewData, PreviewPayload},
     navigation::{CanvasTransform, Wheel, hover_wheel},
@@ -139,6 +141,8 @@ pub(super) struct Viewer {
     doc: Document,
     scene: paint::Scene,
     assets: Assets,
+    pub(super) maps: super::geography::Strips,
+    web: Option<web::Page>,
     selected: Option<usize>,
     center: Option<Pos2>,
     scale: Option<f32>,
@@ -161,6 +165,8 @@ impl Viewer {
             scene,
             doc,
             assets,
+            maps: Default::default(),
+            web: None,
             selected: None,
             center: None,
             scale: None,
@@ -181,7 +187,6 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
-        let colors = WorkbenchColors::from_palette(palette);
         self.assets.poll(ui.ctx(), &mut self.scene);
         let mut zoom = 1.;
         StudioShell::new("JSON Canvas", Icon::Text, palette, close)
@@ -213,66 +218,137 @@ impl Viewer {
                     vec2((width - side - 8.).max(1.), ui.available_height().max(1.)),
                     egui::Sense::click_and_drag(),
                 );
-                let mut view = self.scene.fit(rect.shrink(24.));
-                view.scale = self.scale.unwrap_or(view.scale);
-                view.world = self.center.unwrap_or(view.world);
-                if response.dragged() {
-                    view.world = view.pan_world(response.drag_delta());
-                    self.center = Some(view.world);
-                }
-                let (anchor, scroll) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
-                    .unwrap_or((rect.center(), Vec2::ZERO));
-                if scroll.y != 0. || zoom != 1. {
-                    let scale = (view.scale * zoom * (scroll.y * 0.006).exp()).clamp(0.000001, 8.);
-                    view.world = view.zoom_world(anchor, scale);
-                    view.scale = scale;
-                    self.scale = Some(scale);
-                    self.center = Some(view.world);
-                }
-                let hover = response.hover_pos().and_then(|p| self.scene.at(view, p));
-                if response.clicked() {
-                    self.selected = hover;
-                }
-                if response.double_clicked()
-                    && let Some(i) = hover
-                {
-                    self.select(i);
-                }
-                if hover.is_some() {
-                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                }
-                self.assets
-                    .schedule(ui.ctx(), &self.scene, view, rect, self.selected);
-                self.scene.paint(
-                    ui,
-                    rect,
-                    view,
-                    colors,
-                    hover.or(self.selected),
-                    Some(&self.assets),
-                );
+                let (view, hover) = self.navigate(ui, rect, response, zoom);
+                self.board(ui, rect, view, hover, palette);
                 if self.inspect {
                     ui.allocate_ui_with_layout(
                         vec2(side, rect.height()),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(side);
-                            self.inspector(ui);
+                            self.inspector(ui, palette);
                         },
                     );
                 }
             },
         );
     }
-    fn attachment(&self, ui: &mut Ui, body: &Body) {
+
+    fn navigate(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        response: egui::Response,
+        zoom: f32,
+    ) -> (CanvasTransform, Option<usize>) {
+        let mut view = self.scene.fit(rect.shrink(24.));
+        view.scale = self.scale.unwrap_or(view.scale);
+        view.world = self.center.unwrap_or(view.world);
+        if response.dragged() {
+            view.world = view.pan_world(response.drag_delta());
+            self.center = Some(view.world);
+        }
+        let (anchor, mut scroll) = hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
+            .unwrap_or((rect.center(), Vec2::ZERO));
+        let page_input = response.hovered()
+            && self.web.as_ref().is_some_and(|page| {
+                page.interact(&self.scene, view, anchor, scroll.y, response.clicked())
+            });
+        if page_input {
+            scroll.y = 0.;
+        }
+        if scroll.y != 0. || zoom != 1. {
+            let scale = (view.scale * zoom * (scroll.y * 0.006).exp()).clamp(0.000001, 8.);
+            view.world = view.zoom_world(anchor, scale);
+            view.scale = scale;
+            self.scale = Some(scale);
+            self.center = Some(view.world);
+        }
+        let hover = response.hover_pos().and_then(|p| self.scene.at(view, p));
+        if response.clicked() {
+            self.selected = hover;
+        }
+        if !page_input
+            && response.double_clicked()
+            && let Some(i) = hover
+        {
+            self.select(i);
+        }
+        if hover.is_some() {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        (view, hover)
+    }
+
+    fn board(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        view: CanvasTransform,
+        hover: Option<usize>,
+        palette: &AppPalette,
+    ) {
+        let colors = WorkbenchColors::from_palette(palette);
+        if let Some(page) = &mut self.web {
+            if Some(page.index) != self.selected {
+                self.web = None;
+            } else {
+                page.poll(ui.ctx());
+            }
+        }
+        let selection = self.selected.and_then(|i| self.scene.tiles.get(i));
+        self.assets
+            .tick_player(ui.ctx(), selection.and_then(|t| t.resource.as_deref()));
+        self.assets
+            .schedule(ui.ctx(), &self.scene, view, rect, self.selected);
+        self.maps.poll(ui.ctx());
+        let mut board = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        board.set_clip_rect(ui.clip_rect().intersect(rect));
+        self.scene.paint(
+            &board,
+            rect,
+            view,
+            colors,
+            hover.or(self.selected),
+            Some(paint::Layer {
+                assets: &self.assets,
+                palette,
+                maps: &mut self.maps,
+                web: self.web.as_ref(),
+            }),
+        );
+        if let Some(tile) = selection
+            && let Some(name) = tile.resource.as_deref()
+        {
+            let area = Rect::from_min_max(view.point(tile.rect.min), view.point(tile.rect.max))
+                .intersect(rect);
+            if area.width() >= 70. && area.height() >= 36. {
+                let button =
+                    Rect::from_center_size(area.center_bottom() - vec2(0., 18.), vec2(60., 26.));
+                self.assets.play_button(&mut board, name, Some(button));
+            }
+        }
+    }
+    fn attachment(&mut self, ui: &mut Ui, index: usize, palette: &AppPalette) {
+        let body = &self.doc.nodes[index].body;
+        if let Body::Link { url } = body {
+            web::controls(ui, &mut self.web, index, url, self.scene.tiles[index].rect);
+        }
         if let Body::File { subpath, .. } = body
             && !subpath.is_empty()
         {
             ui.weak(subpath);
         }
         if let Some(name) = body.resource() {
+            self.assets.play_button(ui, name, None);
+            self.assets.animation_controls(ui, name);
             if let Some(tex) = self.assets.texture(name) {
                 ui.add(egui::Image::new(tex).max_width(ui.available_width()));
+            } else if let Some(card) = self.assets.cards.get(name) {
+                let width = ui.available_width();
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(width, width * 0.75), egui::Sense::hover());
+                card.paint(ui, rect, palette, &mut self.maps);
             } else if let Some(text) = self.assets.notes.get(name) {
                 ui.separator();
                 ui.add(egui::Label::new(text).wrap());
@@ -284,10 +360,9 @@ impl Viewer {
         }
     }
 
-    fn inspector(&mut self, ui: &mut Ui) {
+    fn inspector(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let mut target = None;
         if let Some(i) = self.selected {
-            let node = &self.doc.nodes[i];
             ui.horizontal(|ui| {
                 if ui.button("All nodes").clicked() {
                     self.selected = None;
@@ -296,16 +371,16 @@ impl Viewer {
                     target = Some(i);
                 }
             });
-            ui.strong(node.body.kind());
+            ui.strong(self.doc.nodes[i].body.kind());
             egui::ScrollArea::vertical()
                 .id_salt(("canvas-node", i))
                 .show(ui, |ui| {
                     ui.add(
-                        egui::Label::new(node.body.content())
+                        egui::Label::new(self.doc.nodes[i].body.content())
                             .wrap()
                             .selectable(true),
                     );
-                    self.attachment(ui, &node.body);
+                    self.attachment(ui, i, palette);
                     ui.separator();
                     ui.strong("Connections");
                     for edge in &self.doc.edges {
@@ -402,6 +477,48 @@ mod tests {
         let path = dir.join("test.canvas");
         std::fs::write(&path, serde_json::json!({"nodes":nodes}).to_string()).unwrap();
         path
+    }
+
+    #[test]
+    fn rich_tiles_stay_local_and_nested_boards_cannot_recurse() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        let files = [
+            ("test.rs", "fn test() { let _x = 5; }"),
+            ("test.ts", "const sample: number = 3;"),
+            ("sheet.csv", "one,two\n3,4\n"),
+            (
+                "icon.svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="blue"/></svg>"#,
+            ),
+            (
+                "route.geojson",
+                r#"{"type":"LineString","coordinates":[[3,4],[5,6]]}"#,
+            ),
+            ("bank.sfz", "<region> sample=unavailable.wav key=60"),
+        ];
+        let mut names = vec!["test.canvas".to_string(), "../hidden.rs".to_string()];
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+            names.push(name.into());
+        }
+        let path = board(dir, &names);
+        let token = AtomicBool::new(false);
+        let mut v = Viewer::load(&path, &token, CompanionScope::Local).unwrap();
+        settle(&mut v);
+        let cards = &v.assets.cards;
+        assert!(matches!(&cards["test.ts"],cards::Card::Code(lines) if !lines.is_empty()));
+        assert!(
+            matches!(&cards["test.canvas"],cards::Card::Board(b) if b.scene.tiles.iter().all(|t|t.resource.is_none()))
+        );
+        assert!(matches!(&cards["test.rs"],cards::Card::Code(lines) if !lines.is_empty()));
+        assert!(matches!(&cards["sheet.csv"],cards::Card::Sheet(sheet) if sheet.cell(1,1)=="4"));
+        assert!(matches!(&cards["route.geojson"], cards::Card::Map(_)));
+        assert!(matches!(&cards["bank.sfz"],cards::Card::Samples(regions) if regions.len()==1));
+        assert!(v.assets.texture("icon.svg").is_some());
+        assert!(!cards.contains_key("../hidden.rs"));
+        let restricted = Viewer::load(&path, &token, CompanionScope::SourceOnly).unwrap();
+        assert!(!restricted.assets.loading());
     }
 
     #[test]

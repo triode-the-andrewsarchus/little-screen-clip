@@ -246,7 +246,7 @@ pub(in crate::file_manager) struct AnimatedFrame {
 }
 
 impl AnimatedFrame {
-    fn from_gif_frame(frame: image::Frame, edge: u32) -> Self {
+    pub(super) fn from_animation_frame(frame: image::Frame, edge: u32) -> Self {
         let (numer, denom) = frame.delay().numer_denom_ms();
         let raw_delay = numer.checked_div(denom).unwrap_or(100);
         // Browsers normalize < 20ms GIF frame delays to 100ms to avoid runaway CPU usage.
@@ -360,7 +360,7 @@ pub(in crate::file_manager) fn decode_animated_gif(
         let Ok(frame) = frame_result else {
             break;
         };
-        let frame = AnimatedFrame::from_gif_frame(frame, edge);
+        let frame = AnimatedFrame::from_animation_frame(frame, edge);
         total_bytes = total_bytes.saturating_add(frame.image.premultiplied_rgba.len());
         total_duration += frame.delay;
         frames.push(frame);
@@ -524,7 +524,7 @@ fn stream_metadata(value: &serde_json::Value) -> Result<(usize, u32, u32, u64), 
     Ok((index, width as u32, height as u32, duration_ms))
 }
 
-fn validate_video_dimensions((width, height): (u32, u32)) -> Result<(), String> {
+pub(super) fn validate_video_dimensions((width, height): (u32, u32)) -> Result<(), String> {
     if width == 0
         || height == 0
         || width > 4096

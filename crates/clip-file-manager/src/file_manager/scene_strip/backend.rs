@@ -70,32 +70,59 @@ pub(super) fn load(
     })
 }
 
+/// A single framed view for an already isolated attachment.
+pub(in crate::file_manager) fn thumbnail(
+    path: &Path,
+    edge: u32,
+    token: &AtomicBool,
+) -> Result<egui::ColorImage, String> {
+    let source = FileSource::capture(path)?;
+    let camera = camera(0, 0.);
+    let image = if let Some(scene) = splat(path)? {
+        scene
+            .thumbnail(camera, edge, token)
+            .map_err(|error| error.to_string())?
+    } else {
+        let (mut renderer, _) = load_mesh(path, &source, &AppPalette::default(), token)?;
+        render(&mut renderer, camera, [edge, edge], token)?.image
+    };
+    source.check()?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as _, image.height() as _],
+        image.as_raw(),
+    ))
+}
+
 fn load_renderer(
     path: &Path,
     source: &FileSource,
     palette: &AppPalette,
     token: &AtomicBool,
 ) -> Result<(Renderer, Metadata), String> {
-    if little_clip_scene::is_splat_file(path) {
-        match SplatScene::load(path) {
-            Ok(scene) => {
-                cancelled(token)?;
-                let (center, radius) = scene.framing();
-                let metadata = Metadata::Gaussian {
-                    points: scene.len(),
-                    center,
-                    radius,
-                    linear: scene.has_linear_color(),
-                };
-                let renderer =
-                    SplatRenderer::new(Arc::new(scene)).map_err(|error| error.to_string())?;
-                return Ok((Renderer::Gaussian(Box::new(renderer)), metadata));
-            }
-            Err(little_clip_scene::SceneError::MeshGlb) => {}
-            Err(error) => return Err(error.to_string()),
-        }
+    if let Some(scene) = splat(path)? {
+        cancelled(token)?;
+        let (center, radius) = scene.framing();
+        let metadata = Metadata::Gaussian {
+            points: scene.len(),
+            center,
+            radius,
+            linear: scene.has_linear_color(),
+        };
+        let renderer = SplatRenderer::new(Arc::new(scene)).map_err(|error| error.to_string())?;
+        return Ok((Renderer::Gaussian(Box::new(renderer)), metadata));
     }
     load_mesh(path, source, palette, token)
+}
+
+fn splat(path: &Path) -> Result<Option<SplatScene>, String> {
+    if !little_clip_scene::is_splat_file(path) {
+        return Ok(None);
+    }
+    match SplatScene::load(path) {
+        Ok(scene) => Ok(Some(scene)),
+        Err(little_clip_scene::SceneError::MeshGlb) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn load_mesh(
