@@ -1377,7 +1377,7 @@ fn load_pinned_map(
     }
     let identity = FileSource::capture_file(&file)?;
     let viewer = if Format::for_path(name) == Some(Format::Geography) {
-        let document = Document::from_open_file(name, &mut file)?;
+        let document = Document::from_desktop_handoff(name, &mut file, cancelled)?;
         super::geography::Viewer::from_named_document(name, document)
     } else {
         let trajectory = Trajectory::read_open_file(name, &mut file, cancelled)?

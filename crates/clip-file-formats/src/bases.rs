@@ -142,6 +142,11 @@ impl Base {
 
     /// A short, human-readable description shared by passive and full views.
     pub fn criteria(&self, view: &View) -> String {
+        self.criteria_with_sort(view, None)
+    }
+
+    /// Keep saved filters and limits while describing the visible row order.
+    pub fn criteria_with_sort(&self, view: &View, active: Option<(&str, bool)>) -> String {
         let mut items = Vec::new();
         for value in [&self.filters, &view.filters] {
             if value.is_null() {
@@ -165,7 +170,10 @@ impl Base {
         if let Some(group) = &view.group {
             items.push(format!("Group by {}", self.label(&group.property)))
         }
-        if let Some(sort) = view.sort.first() {
+        if let Some((label, descending)) = active {
+            let direction = if descending { "DESC" } else { "ASC" };
+            items.push(format!("Sort by {label} {direction}"));
+        } else if let Some(sort) = view.sort.first() {
             items.push(format!(
                 "Sort by {} {}",
                 self.label(&sort.property),

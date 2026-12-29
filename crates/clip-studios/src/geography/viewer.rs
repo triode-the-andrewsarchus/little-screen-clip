@@ -810,6 +810,12 @@ impl Viewer {
             }
             finder::Target::Feature(index) => {
                 self.return_to_map();
+                if self
+                    .layer_indices()
+                    .is_some_and(|indices| !indices.contains(&index))
+                {
+                    self.select_layer(None);
+                }
                 self.select(index);
                 if let Some(point) = self
                     .current

@@ -447,9 +447,11 @@ impl Viewer {
             .show_rows(ui, height, count, |ui, rows| {
                 for row in rows {
                     let index = indices.map_or(row, |v| v[row]);
+                    let feature = &self.document.features[index];
+                    let label = format!("{} · {}", index + 1, feature.name);
                     if crate::ui_ext::selectable_text_row(
                         ui,
-                        &self.document.features[index].name,
+                        &label,
                         index == self.selected,
                         height,
                     )

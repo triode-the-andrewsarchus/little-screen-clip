@@ -180,6 +180,27 @@ impl Document {
         Self::from_map_source(path, file, &AtomicBool::new(false), |_| None)
     }
 
+    /// Imports a desktop map handoff, allowing shapefile companions only when
+    /// the named member in the pinned directory still matches the handed-off file.
+    ///
+    /// # Errors
+    /// Rejects a changed shapefile member or an invalid or cancelled map.
+    pub fn from_desktop_handoff(
+        path: &std::path::Path,
+        file: &mut std::fs::File,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
+        if !gis::shape_path(path) {
+            return Self::from_map_source(path, file, cancelled, |_| None);
+        }
+        let root =
+            crate::kernel_interface::DocumentResources::new(path).map_err(|e| e.to_string())?;
+        let name = std::path::Path::new(path.file_name().ok_or("Missing shape filename")?);
+        let named = root.open(name).map_err(|e| e.to_string())?;
+        crate::file_source::FileSource::capture_file(file)?.check_file(&named)?;
+        Self::from_map_source(name, file, cancelled, |relative| root.open(relative).ok())
+    }
+
     /// Loads a retained map. The caller confines and admits each requested sibling.
     ///
     /// # Errors

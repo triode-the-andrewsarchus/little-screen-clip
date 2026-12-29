@@ -36,6 +36,8 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
         format,
         Some(
             Format::Spreadsheet
+                | Format::Subtitle
+                | Format::Toolpath
                 | Format::Book
                 | Format::VcvPatch
                 | Format::Embroidery
@@ -64,6 +66,27 @@ pub(super) fn open_named(
         return Ok(View::Eda(Box::new(eda), dir));
     }
     match format {
+        Some(Format::Toolpath) => Ok(View::Toolpath(Box::new(files::gcode::Viewer::load(
+            path, token,
+        )?))),
+        Some(Format::Subtitle) => {
+            use clip_studios::text_preview::{TextPreviewData, TextPreviewState};
+            let bytes = crate::file_source::read_file_snapshot(
+                path,
+                little_clip_core::subtitles::MAX_BYTES,
+            )?;
+            let source =
+                String::from_utf8(bytes).map_err(|_| "Subtitle preview requires UTF-8 text")?;
+            let data = TextPreviewData::from_source(
+                Arc::new(source),
+                path.extension().and_then(|ext| ext.to_str()),
+            );
+            Ok(View::Subtitles(Box::new(TextPreviewState::from_data(
+                data,
+                Some("Subtitles".into()),
+                &Default::default(),
+            ))))
+        }
         Some(Format::Book) => Ok(View::Book(
             Box::new(files::ebook::Viewer::load(path, token)?),
             dir,

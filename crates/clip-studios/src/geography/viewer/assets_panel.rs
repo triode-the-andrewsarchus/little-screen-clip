@@ -264,103 +264,90 @@ impl Viewer {
         {
             return;
         }
-        let host_rect = ui.available_rect_before_wrap();
-        egui::Area::new(ui.scope_id().with("geo-download-banner"))
-            .order(egui::Order::Foreground)
-            .fade_in(false)
-            .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(egui::pos2(
-                host_rect.center().x,
-                (host_rect.bottom() - super::super::timeline::HEIGHT - 8.0)
-                    .max(host_rect.top() + 44.0),
-            ))
-            .show(ui.ctx(), |ui| {
-                ui.set_max_width((host_rect.width() - 24.0).max(160.0));
-                egui::Frame::NONE
-                    .fill(colors.panel)
-                    .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
-                    .corner_radius(egui::CornerRadius::from(CONTROL_CORNER_RADIUS))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if show_loading {
-                                ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
-                                ui.label(
-                                    egui::RichText::new("Loading offline map assets…")
-                                        .small()
-                                        .color(colors.text_muted),
-                                );
-                                return;
-                            }
-                            if let Some(pack) = self.downloader.active {
-                                let progress = self.downloader.progress_snapshot();
-                                ui.strong(pack.label());
-                                ui.add(
-                                    egui::ProgressBar::new(progress.fraction)
-                                        .desired_width(180.0)
-                                        .text(format!("{:.1}%", 100.0 * progress.fraction)),
-                                );
-                                ui.label(
-                                    egui::RichText::new(progress.message)
-                                        .small()
-                                        .color(colors.text_muted),
-                                );
-                                if ui
-                                    .add(Secondary.button("Details…", palette).compact())
-                                    .clicked()
-                                {
-                                    self.show_assets_panel = true;
-                                }
-                                if ui
-                                    .add(Secondary.button("Cancel", palette).compact())
-                                    .clicked()
-                                {
-                                    self.downloader.cancel();
-                                }
-                                return;
-                            }
-                            if needs_prompt {
-                                ui.strong("Download offline globe & map basemap?");
-                                if ui
-                                    .add(
-                                        Primary
-                                            .button("Quick Start (NE2 + Cities)", palette)
-                                            .compact(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.downloader
-                                        .start(DownloadPack::QuickStart, &self.config);
-                                }
-                                if ui
-                                    .add(Secondary.button("Manage Assets…", palette).compact())
-                                    .on_hover_text(format!(
-                                        "Assets folder: {} (configurable in config.toml [geography])",
-                                        self.downloader.assets_dir.display()
-                                    ))
-                                    .clicked()
-                                {
-                                    self.show_assets_panel = true;
-                                }
-                                if ui
-                                    .add(Secondary.button("Not now", palette).compact())
-                                    .clicked()
-                                {
-                                    self.prompt_dismissed = true;
-                                }
-                            }
-                            if let Some(err) = &self.downloader.last_error {
-                                Icon::Alert.ui(ui, CONTROL_ICON_SIZE, colors.warning);
-                                ui.colored_label(colors.warning, err);
-                                if ui
-                                    .add(Secondary.button("Dismiss", palette).compact())
-                                    .clicked()
-                                {
-                                    self.downloader.last_error = None;
-                                }
-                            }
-                        });
-                    });
+        egui::Frame::NONE
+            .fill(colors.panel)
+            .stroke(egui::Stroke::new(1.0_f32, colors.border_subtle))
+            .corner_radius(egui::CornerRadius::from(CONTROL_CORNER_RADIUS))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if show_loading {
+                        ui.add(egui::Spinner::new().size(CONTROL_ICON_SIZE));
+                        ui.label(
+                            egui::RichText::new("Loading offline map assets…")
+                                .small()
+                                .color(colors.text_muted),
+                        );
+                        return;
+                    }
+                    if let Some(pack) = self.downloader.active {
+                        let progress = self.downloader.progress_snapshot();
+                        ui.strong(pack.label());
+                        ui.add(
+                            egui::ProgressBar::new(progress.fraction)
+                                .desired_width(180.0)
+                                .text(format!("{:.1}%", 100.0 * progress.fraction)),
+                        );
+                        ui.label(
+                            egui::RichText::new(progress.message)
+                                .small()
+                                .color(colors.text_muted),
+                        );
+                        if ui
+                            .add(Secondary.button("Details…", palette).compact())
+                            .clicked()
+                        {
+                            self.show_assets_panel = true;
+                        }
+                        if ui
+                            .add(Secondary.button("Cancel", palette).compact())
+                            .clicked()
+                        {
+                            self.downloader.cancel();
+                        }
+                        return;
+                    }
+                    if needs_prompt {
+                        ui.strong("Download offline globe & map basemap?");
+                        if ui
+                            .add(
+                                Primary
+                                    .button("Quick Start (NE2 + Cities)", palette)
+                                    .compact(),
+                            )
+                            .clicked()
+                        {
+                            self.downloader
+                                .start(DownloadPack::QuickStart, &self.config);
+                        }
+                        if ui
+                            .add(Secondary.button("Manage Assets…", palette).compact())
+                            .on_hover_text(format!(
+                                "Assets folder: {} (configurable in config.toml [geography])",
+                                self.downloader.assets_dir.display()
+                            ))
+                            .clicked()
+                        {
+                            self.show_assets_panel = true;
+                        }
+                        if ui
+                            .add(Secondary.button("Not now", palette).compact())
+                            .clicked()
+                        {
+                            self.prompt_dismissed = true;
+                        }
+                    }
+                    if let Some(err) = &self.downloader.last_error {
+                        Icon::Alert.ui(ui, CONTROL_ICON_SIZE, colors.warning);
+                        ui.colored_label(colors.warning, err);
+                        if ui
+                            .add(Secondary.button("Dismiss", palette).compact())
+                            .clicked()
+                        {
+                            self.downloader.last_error = None;
+                        }
+                    }
+                });
             });
     }
 

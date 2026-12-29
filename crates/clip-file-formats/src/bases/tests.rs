@@ -33,6 +33,17 @@ views:
 "#;
 
 #[test]
+fn manual_order_replaces_only_the_saved_sort_caption() {
+    let base = Base::parse(FIXTURE).unwrap();
+    let view = &base.views[0];
+    let saved = base.criteria(view);
+    let active = base.criteria_with_sort(view, Some(("rating", false)));
+    assert!(saved.contains("Sort by rating DESC"));
+    assert_eq!(active, saved.replace("rating DESC", "rating ASC"));
+    assert_eq!(base.criteria(view), saved);
+}
+
+#[test]
 fn local_metadata_filters_sorts_groups_aggregates_and_uses_numeric_formulas() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("Reading.base");

@@ -71,7 +71,13 @@ fn opens_any_shapefile_member_and_preserves_row_alignment() {
     std::fs::write(path.with_extension("dbf"), dbf).unwrap();
     std::fs::write(path.with_extension("prj"), b"GEOGCS[\"GCS_WGS_1984\"]").unwrap();
     for ext in ["shp", "shx", "dbf", "prj"] {
-        let doc = Document::from_path(&path.with_extension(ext)).unwrap();
+        let member = path.with_extension(ext);
+        let mut file = crate::kernel_interface::open_content(&member, true).unwrap();
+        let doc =
+            Document::from_desktop_handoff(&member, &mut file, &AtomicBool::new(false)).unwrap();
+        assert_eq!(doc.features[0].name, "Landing");
+        assert_eq!(doc.features[0].paths[0][0].point.lon, 4.);
+        let doc = Document::from_path(&member).unwrap();
         assert_eq!(doc.features[0].name, "Landing");
         assert!(
             doc.features[0]
@@ -81,6 +87,10 @@ fn opens_any_shapefile_member_and_preserves_row_alignment() {
         );
         assert_eq!(doc.features[0].paths[0][0].point.lon, 4.);
     }
+    let mut file = crate::kernel_interface::open_content(&path, true).unwrap();
+    std::fs::rename(&path, dir.path().join("old.shp")).unwrap();
+    std::fs::write(&path, point_shape()).unwrap();
+    assert!(Document::from_desktop_handoff(&path, &mut file, &AtomicBool::new(false)).is_err());
 }
 
 #[test]

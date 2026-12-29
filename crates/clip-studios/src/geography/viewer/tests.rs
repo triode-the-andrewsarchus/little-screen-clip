@@ -10,8 +10,26 @@ fn layered_maps_keep_feature_ids_when_filtering() {
     viewer.select_layer(Some(0));
     assert_eq!(viewer.layer_indices(), Some(&[1][..]));
     assert_eq!(viewer.selected, 1);
-    viewer.select_layer(None);
+    let features: Vec<Arc<str>> = viewer
+        .document
+        .features
+        .iter()
+        .map(|f| f.name.as_str().into())
+        .collect();
+    let hit = finder::search(
+        "shore road",
+        None,
+        None,
+        None,
+        &features,
+        &AtomicBool::new(false),
+    )
+    .into_iter()
+    .find(|hit| matches!(hit.target, finder::Target::Feature(_)))
+    .unwrap();
+    viewer.apply_found(hit, &egui::Context::default());
     assert!(viewer.layer_indices().is_none());
+    assert_eq!(viewer.document.features[viewer.selected].name, "Shore Road");
 }
 
 #[test]

@@ -120,6 +120,34 @@ fn focused_svg_and_map_load_against_held_resources() {
 }
 
 #[test]
+fn focused_attachments_use_cues_toolpaths_and_orbital_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (source, name) in [
+        (
+            "../../docs/examples/solar-system/Example-orbit.csv",
+            "orbit.csv",
+        ),
+        (
+            "../little-clip-core/tests/fixtures/gcode/frame.gcode",
+            "frame.gcode",
+        ),
+    ] {
+        std::fs::copy(fixtures.join(source), dir.path().join(name)).unwrap();
+    }
+    std::fs::write(dir.path().join("gate.ttml"), r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0.2s" end="1.8s">Open</p></div></body></tt>"#).unwrap();
+    std::fs::write(dir.path().join("table.csv"), "a,b\n1,2").unwrap();
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false)).unwrap();
+    assert!(matches!(load("orbit.csv"), View::Map(_)));
+    assert!(
+        matches!(load("table.csv"), View::Session(session, _) if matches!(*session, StudioSession::Sheet(_)))
+    );
+    assert!(matches!(load("frame.gcode"), View::Toolpath(_)));
+    assert!(matches!(load("gate.ttml"), View::Subtitles(_)));
+}
+
+#[test]
 fn geographic_imports_render_as_strips_cards_and_focused_maps() {
     let dir =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/geography");
