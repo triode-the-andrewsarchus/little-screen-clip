@@ -522,7 +522,13 @@ def approximate(result, expr):
 
 
 def answer(request):
-    result = evaluate(request["expr"])
+    tree = request["expr"]
+    result = evaluate(tree)
+    if tree[0] == "==" and len(tree[1]) == 2:
+        free_vars = set()
+        collect_vars(tree, free_vars)
+        if not free_vars:
+            result = bool(result)
     plain = str(result)
     if len(plain) > 16384:
         raise ValueError("Result is too large")

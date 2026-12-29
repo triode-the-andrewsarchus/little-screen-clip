@@ -491,6 +491,7 @@ impl Scope {
             });
         }
         let input = lower_primes(&input, self)?;
+        let input = strip_plot_dependent_lhs(input);
         let input = default_plot_range(input);
         if let Some(body) = input.strip_prefix("plot ")
             && !body.contains("..")
@@ -524,18 +525,53 @@ impl Scope {
                 ));
             }
         };
-        let (binding, body) = assignment(&lowered);
-        let expr = parse(body)?;
-        let lowered = if binding.is_none() {
+        let (mut binding, body) = assignment(&lowered);
+        let parsed = parse(body)?;
+        let mut lowered = if binding.is_none() {
             body.to_owned()
         } else {
             lowered
         };
         let mut remaining = 512;
-        let mut expr = self.resolve(expr, &mut remaining, 0)?;
+        let mut expr = if let Some(ref name) = binding
+            && parsed.has_free(name)
+        {
+            let bound_name = name.clone();
+            binding = None;
+            let eq = Expr("==".into(), vec![Expr(bound_name.clone(), vec![]), parsed]);
+            lowered = eq.source();
+            self.resolve_with_bound(eq, &[bound_name], &mut remaining, 0)?
+        } else if binding.is_none()
+            && parsed.0 == "=="
+            && parsed.1.len() == 2
+            && parsed.1[0].1.is_empty()
+            && is_variable(&parsed.1[0].0)
+            && parsed.1[1].has_free(&parsed.1[0].0)
+        {
+            let bound_name = parsed.1[0].0.clone();
+            self.resolve_with_bound(parsed, &[bound_name], &mut remaining, 0)?
+        } else {
+            self.resolve(parsed, &mut remaining, 0)?
+        };
         // Casette can infer an electrical unit from a bound variable like A.
         if expr.0 == "__casette_convert" && expr.1.len() == 1 && expr.1[0].constant_math() {
             expr = expr.1.remove(0);
+        }
+        if binding.is_none() {
+            match classify_top_level_equation(expr) {
+                EquationDecision::Keep(e) => expr = e,
+                EquationDecision::InferredSolve { expr: solved, var } => {
+                    lowered = format!("solve({}, {var})", solved.1[0].source());
+                    expr = solved;
+                }
+                EquationDecision::Ambiguous(vars) => {
+                    return Err(format!(
+                        "Multiple unknowns ({}): specify \"solve ... for {}\"",
+                        vars.join(", "),
+                        vars[0]
+                    ));
+                }
+            }
         }
         Ok(Input {
             target: PlotTarget::New,
@@ -962,6 +998,79 @@ fn subst_params(
         .map(|child| subst_params(child, mapping, budget, depth + 1))
         .collect::<Result<Vec<_>>>()?;
     Ok(Expr(expr.0.clone(), children))
+}
+
+pub(crate) enum EquationDecision {
+    Keep(Expr),
+    InferredSolve { expr: Expr, var: String },
+    Ambiguous(Vec<String>),
+}
+
+fn expr_has_op(expr: &Expr, op: &str) -> bool {
+    expr.0 == op || expr.1.iter().any(|c| expr_has_op(c, op))
+}
+
+pub(crate) fn classify_top_level_equation(expr: Expr) -> EquationDecision {
+    if expr.0 != "==" || expr.1.len() != 2 || expr_has_op(&expr, "prime") {
+        return EquationDecision::Keep(expr);
+    }
+    let mut vars = Vec::new();
+    collect_distinct_free_variables(&expr, &mut vars);
+    match vars.len() {
+        0 => EquationDecision::Keep(expr),
+        1 => {
+            let var = vars.remove(0);
+            EquationDecision::InferredSolve {
+                expr: Expr("solve".into(), vec![expr, Expr(var.clone(), vec![])]),
+                var,
+            }
+        }
+        _ => EquationDecision::Ambiguous(vars),
+    }
+}
+
+fn strip_plot_dependent_lhs(input: String) -> String {
+    let trimmed = input.trim_start();
+    let Some(rest) = trimmed
+        .strip_prefix("plot ")
+        .or_else(|| trimmed.strip_prefix("PLOT "))
+    else {
+        return input;
+    };
+    let mut depth = 0usize;
+    let mut comma_idx = None;
+    for (i, b) in rest.bytes().enumerate() {
+        match b {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                comma_idx = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let (formula, suffix) = match comma_idx {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if formula.contains("..") {
+        return input;
+    }
+    if let Ok(Expr(op, mut args)) = parse(formula)
+        && op == "=="
+        && args.len() == 2
+    {
+        let rhs = args.pop().unwrap();
+        let lhs = args.pop().unwrap();
+        let valid_dep = lhs.1.is_empty()
+            && (is_variable(&lhs.0)
+                || (lhs.0.len() == 1 && lhs.0.as_bytes()[0].is_ascii_alphabetic()));
+        if valid_dep && !rhs.has_free(&lhs.0) {
+            return format!("plot {}{suffix}", rhs.source());
+        }
+    }
+    input
 }
 
 fn default_plot_range(input: String) -> String {
@@ -1811,7 +1920,7 @@ fn user_defined_functions_support_params_shadowing_capture_avoidance_and_calculu
     );
     assert_eq!(
         scope.compile("f(t) = 0").unwrap().expr.source(),
-        "(((t^2)+10)==0)"
+        "solve((((t^2)+10)==0),t)"
     );
     assert_eq!(
         scope.compile("f(x) = 0").unwrap().expr.source(),
@@ -1867,7 +1976,7 @@ fn shorthand_operators_primes_implicit_mul_and_unicode() {
     );
     assert_eq!(
         scope.compile("3x+2=0").unwrap().expr.source(),
-        "(((3*x)+2)==0)"
+        "solve((((3*x)+2)==0),x)"
     );
     assert_eq!(scope.compile("2(x+1)").unwrap().expr.source(), "(2*(x+1))");
     assert_eq!(
@@ -1923,4 +2032,43 @@ fn shorthand_operators_primes_implicit_mul_and_unicode() {
         ambig_err.contains("multiple variables"),
         "unexpected error: {ambig_err}"
     );
+}
+
+#[test]
+fn implicit_solve_infers_single_unknown_preserves_bindings_and_rejects_multi_unknowns() {
+    let mut scope = Scope::default();
+
+    let linear = scope.compile("3*x+2=0").unwrap();
+    assert_eq!(linear.expr.source(), "solve((((3*x)+2)==0),x)");
+    assert!(linear.binding.is_none());
+
+    let quad = scope.compile("x^2 - 5x + 6 = 0").unwrap();
+    assert_eq!(quad.expr.source(), "solve(((((x^2)-(5*x))+6)==0),x)");
+
+    // Self-referential equation must solve for x instead of binding, even if x was bound before.
+    scope.vars.insert("x".into(), "99".into());
+    let self_eq = scope.compile("x = 2*x - 3").unwrap();
+    assert!(self_eq.binding.is_none());
+    assert_eq!(self_eq.expr.source(), "solve((x==((2*x)-3)),x)");
+
+    // Simple variable assignment remains a binding when RHS does not mention LHS.
+    let assign_a = scope.compile("a = 5").unwrap();
+    assert_eq!(assign_a.binding.as_deref(), Some("a"));
+    scope.vars.insert("a".into(), "5".into());
+
+    // Substituting known `a = 5` leaves single unknown `t`, which infers solve for `t`.
+    let param_eq = scope.compile("a*t - 10 = 0").unwrap();
+    assert_eq!(param_eq.expr.source(), "solve((((5*t)-10)==0),t)");
+
+    // Constant equality remains an equality check rather than solve.
+    let const_eq = scope.compile("2 + 2 = 4").unwrap();
+    assert_eq!(const_eq.expr.source(), "((2+2)==4)");
+
+    // Plot `y = f(x)` still plots cleanly.
+    let plot_y = scope.compile("plot y = x^2").unwrap();
+    assert_eq!(plot_y.expr.source(), "plot((x^2),[x,(-pi),pi])");
+
+    // Multiple unknowns surface a helpful prompt instead of guessing.
+    let multi_err = scope.compile("b*x + c = 0").err().unwrap();
+    assert!(multi_err.contains("Multiple unknowns"), "{multi_err}");
 }

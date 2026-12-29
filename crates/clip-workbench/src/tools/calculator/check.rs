@@ -223,6 +223,14 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     if a.plain == b.plain {
         return Some(true);
     }
+    let parse_bool = |s: &str| match s.trim() {
+        "True" | "true" => Some(true),
+        "False" | "false" => Some(false),
+        _ => None,
+    };
+    if let (Some(ba), Some(bb)) = (parse_bool(&a.plain), parse_bool(&b.plain)) {
+        return Some(ba == bb);
+    }
     if let (Some(x), Some(y)) = (a.value, b.value) {
         let integer = |s: &str| {
             s.trim_start_matches('-')

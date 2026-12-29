@@ -49,7 +49,7 @@ Make everyday symbolic typing faster without compromising parsing safety or ambi
 
 Infer `solve` automatically for equations like `3*x+2=0` or `10*J/(196x^2)=4*kW/s` so users do not have to prefix `solve ... for x` on obvious equations.
 
-- [ ] Unify top-level `=` classification across plain mode (`expression.rs` / `casette-compiler` boundary) and LaTeX mode (`latex/mod.rs`) with explicit precedence:
+- [x] Unify top-level `=` classification across plain mode (`expression.rs` / `casette-compiler` boundary) and LaTeX mode (`latex/mod.rs`) with explicit precedence:
   1. Explicit commands (`solve ...`, `plot ...`, `onplot ...`, `limit ...`) preserve current behavior.
   2. Function definition (`name(p1, ...) = body`): defines `name` when undefined or when explicitly using `:=` (or redefinition rules); if `name` is already defined and LHS is called in a constraint equation (e.g. `f(x) = 0`), treat it as an equation to solve. Surface the chosen interpretation explicitly in the live preview (`define f(x)` vs `solve for x`).
   3. Variable binding (`a = expr` where LHS is a bare variable name and RHS does not reference `a`).
@@ -58,9 +58,9 @@ Infer `solve` automatically for equations like `3*x+2=0` or `10*J/(196x^2)=4*kW/
      - **1 free variable:** automatically lower `LHS = RHS` into `Expr("solve", [LHS == RHS, Expr(var, [])])` (e.g., `3*x+2=0` -> `solve(3*x+2 == 0, x)`).
      - **0 free variables:** evaluate as an exact equality/identity check rather than `solve`.
      - **>1 free variables:** show a clear ambiguity prompt in the live preview / error (`Multiple unknowns (a, b): specify "for <var>"` or `"solve ... for x"`) instead of silently picking arbitrarily.
-- [ ] Ensure inferred solves populate `vote`, `prepare_roots(var)`, `check::test` root verification, and `Row::card` display cleanly.
-- [ ] Preserve `plot y = x^2` / explicit bindings so visualization workflows do not break.
-- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, `check.rs`, and `calculator.rs` for `3*x+2=0`, `x^2 - 5x + 6 = 0`, `x = 2*x - 3`, multi-unknown ambiguity prompts, and constant equalities `2 + 2 = 4`.
+- [x] Ensure inferred solves populate `vote`, `prepare_roots(var)`, `check::test` root verification, and `Row::card` display cleanly.
+- [x] Preserve `plot y = x^2` / explicit bindings so visualization workflows do not break.
+- [x] Add unit tests in `expression.rs`, `latex/tests.rs`, `check.rs`, and `calculator.rs` for `3*x+2=0`, `x^2 - 5x + 6 = 0`, `x = 2*x - 3`, multi-unknown ambiguity prompts, and constant equalities `2 + 2 = 4`.
 
 ---
 

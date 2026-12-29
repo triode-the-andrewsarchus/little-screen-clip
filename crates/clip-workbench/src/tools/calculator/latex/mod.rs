@@ -9,8 +9,8 @@ mod symbols;
 mod tests;
 
 use super::expression::{
-    Expr, FunctionDef, Input, PlotTarget, Scope, is_reserved_function_name, is_variable,
-    validate_function_def,
+    EquationDecision, Expr, FunctionDef, Input, PlotTarget, Scope, classify_top_level_equation,
+    is_reserved_function_name, is_variable, validate_function_def,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -129,7 +129,25 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     if let Some(plot_spec) = split_plot_command(unwrapped) {
         let raw_tex = plot_spec.body.to_owned();
-        let expr_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
+        let mut expr_opt =
+            parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
+        if let Some(Expr(op, args)) = expr_opt.take() {
+            if op == "==" && args.len() == 2 {
+                let mut iter = args.into_iter();
+                let lhs = iter.next().unwrap();
+                let rhs = iter.next().unwrap();
+                let valid_dep = lhs.1.is_empty()
+                    && (is_variable(&lhs.0)
+                        || (lhs.0.len() == 1 && lhs.0.as_bytes()[0].is_ascii_alphabetic()));
+                if valid_dep && !rhs.has_free(&lhs.0) {
+                    expr_opt = Some(rhs);
+                } else {
+                    expr_opt = Some(Expr(op, vec![lhs, rhs]));
+                }
+            } else {
+                expr_opt = Some(Expr(op, args));
+            }
+        }
         let bounds = match plot_spec.bounds {
             Some((var_src, lo_src, hi_src)) => {
                 let mut b_diags = Vec::new();
@@ -225,7 +243,7 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     let raw_tex = unwrapped.to_owned();
     let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
-    let compiled = if diagnostics.is_empty()
+    let mut compiled = if diagnostics.is_empty()
         && let Some(ast) = ast_opt
     {
         let (bind, body) = extract_binding(ast);
@@ -240,6 +258,29 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
     } else {
         None
     };
+
+    if diagnostics.is_empty()
+        && let Some(ref mut input) = compiled
+        && input.binding.is_none()
+    {
+        let expr = std::mem::replace(&mut input.expr, Expr(String::new(), Vec::new()));
+        match classify_top_level_equation(expr) {
+            EquationDecision::Keep(e) => input.expr = e,
+            EquationDecision::InferredSolve { expr: solved, var } => {
+                input.lowered = format!("solve({}, {var})", solved.1[0].source());
+                input.expr = solved;
+            }
+            EquationDecision::Ambiguous(vars) => {
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Ambiguous,
+                    span: 0..raw_tex.len(),
+                    message: format!("Multiple unknowns ({}) in equation", vars.join(", ")),
+                    hint: Some(format!("Specify \"solve ... for {}\"", vars[0])),
+                });
+                compiled = None;
+            }
+        }
+    }
 
     let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
     Analysis {
@@ -638,7 +679,19 @@ fn resolve_input(
     diagnostics: &mut Vec<Diagnostic>,
     raw_len: usize,
 ) -> Option<Input> {
-    match scope.resolve(body, &mut 512, 0) {
+    let resolved = if binding.is_none()
+        && body.0 == "=="
+        && body.1.len() == 2
+        && body.1[0].1.is_empty()
+        && is_variable(&body.1[0].0)
+        && body.1[1].has_free(&body.1[0].0)
+    {
+        let bound_name = body.1[0].0.clone();
+        scope.resolve_with_bound(body, &[bound_name], &mut 512, 0)
+    } else {
+        scope.resolve(body, &mut 512, 0)
+    };
+    match resolved {
         Ok(resolved) => {
             let lowered = resolved.source();
             Some(Input {

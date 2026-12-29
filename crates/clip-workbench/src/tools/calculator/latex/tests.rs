@@ -669,7 +669,7 @@ fn latex_shorthand_powers_primes_and_implicit_multiplication() {
     );
     assert_eq!(
         compile("3x+2=0", &scope).unwrap().expr.source(),
-        "(((3*x)+2)==0)"
+        "solve((((3*x)+2)==0),x)"
     );
     assert_eq!(
         compile(r"3e^{5t}", &scope).unwrap().expr.source(),
@@ -732,5 +732,35 @@ fn latex_shorthand_powers_primes_and_implicit_multiplication() {
             .diagnostics
             .iter()
             .any(|d| d.kind == DiagnosticKind::Ambiguous)
+    );
+}
+
+#[test]
+fn latex_implicit_solve_handles_single_unknown_constants_plots_and_ambiguity() {
+    let mut scope = Scope::default();
+
+    let quad = compile(r"x^2 - 5x + 6 = 0", &scope).unwrap();
+    assert_eq!(quad.expr.source(), "solve(((((x^2)-(5*x))+6)==0),x)");
+
+    scope.vars.insert("x".into(), "99".into());
+    let self_eq = compile(r"x = 2x - 3", &scope).unwrap();
+    assert!(self_eq.binding.is_none());
+    assert_eq!(self_eq.expr.source(), "solve((x==((2*x)-3)),x)");
+
+    let const_eq = compile(r"\sin(\frac{\pi}{6}) = \frac{1}{2}", &scope).unwrap();
+    assert_eq!(const_eq.expr.0, "==");
+
+    let plot_y = compile(r"plot y = x^2", &scope).unwrap();
+    assert_eq!(plot_y.expr.source(), "plot((x^2),[x,(-pi),pi])");
+
+    let multi = analyze(r"a x + b = 0", &scope);
+    assert!(multi.compiled.is_none());
+    assert!(
+        multi
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous && d.message.contains("Multiple unknowns")),
+        "{:?}",
+        multi.diagnostics
     );
 }

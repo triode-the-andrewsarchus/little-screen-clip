@@ -140,9 +140,22 @@ fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<Stri
         _ => format!("{}({body})", operation(op)?),
     })
 }
+fn expr_has_variable(expr: &Expr) -> bool {
+    if expr.1.is_empty() {
+        return variable(&expr.0);
+    }
+    expr.1.iter().any(expr_has_variable)
+}
+
 fn evaluate(req: Request) -> Result<Value> {
     let ctx = Context::new();
-    let code = render(&ctx, &req.expr)?;
+    let code = if req.expr.0 == "==" && req.expr.1.len() == 2 && !expr_has_variable(&req.expr) {
+        let lhs = render(&ctx, &req.expr.1[0])?;
+        let rhs = render(&ctx, &req.expr.1[1])?;
+        format!("evalb(({lhs})=({rhs}))")
+    } else {
+        render(&ctx, &req.expr)?
+    };
     let plain = ctx
         .eval(&format!("calcvalue:={code}"))
         .map_err(|e| format!("{e:?}"))?

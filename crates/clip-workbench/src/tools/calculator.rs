@@ -1564,4 +1564,21 @@ mod tests {
         assert!(calc.scope.funcs.is_empty());
         assert_eq!(calc.scope.preview("f(4)"), None);
     }
+
+    #[test]
+    fn implicit_solve_tape_submission_populates_vote_and_preserves_plots() {
+        let mut calc = Calculator {
+            prompt: "x^2 - 5x + 6 = 0".into(),
+            ..Default::default()
+        };
+        calc.submit().unwrap();
+        assert_eq!(calc.tape.len(), 1);
+        assert_eq!(calc.tape[0].input.expr.0, "solve");
+        assert!(calc.tape[0].input.binding.is_none());
+
+        calc.prompt = "plot y = x^2".into();
+        calc.submit().unwrap();
+        assert_eq!(calc.tape.len(), 2);
+        assert!(calc.tape[1].graph.is_some());
+    }
 }

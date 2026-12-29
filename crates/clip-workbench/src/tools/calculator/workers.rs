@@ -487,4 +487,65 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_three_engines_evaluate_implicit_solve_and_constant_equalities() {
+        let scope = super::super::expression::Scope::default();
+        let linear = scope.compile("3*x+2=0").unwrap().expr;
+        let quad = scope.compile("x^2 - 5x + 6 = 0").unwrap().expr;
+        let const_true = scope.compile("2 + 2 = 4").unwrap().expr;
+        let const_false = scope.compile("2 + 2 = 5").unwrap().expr;
+
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        for (expr, expected_roots) in [(&linear, vec![-2.0 / 3.0]), (&quad, vec![2.0, 3.0])] {
+            let answers: Vec<(Engine, Answer)> = workers
+                .iter()
+                .map(|(engine, worker)| {
+                    let ans = eval_with_worker(worker, expr).unwrap_or_else(|err| {
+                        panic!("{} failed on {}: {err}", engine.name(), expr.source())
+                    });
+                    assert_eq!(
+                        ans.check,
+                        check::Check::Passed,
+                        "{} failed root check on {} (plain={}, approx={:?})",
+                        engine.name(),
+                        expr.source(),
+                        ans.plain,
+                        ans.approximation
+                    );
+                    let roots = ans.roots.as_ref().expect("expected numeric roots");
+                    assert_eq!(roots.len(), expected_roots.len());
+                    for (got, want) in roots.iter().zip(&expected_roots) {
+                        assert!((got - want).abs() < 1e-9, "got {got}, expected {want}");
+                    }
+                    (*engine, ans)
+                })
+                .collect();
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
+                }
+            }
+        }
+
+        for (expr, expected_bool) in [(&const_true, "true"), (&const_false, "false")] {
+            let answers: Vec<(Engine, Answer)> = workers
+                .iter()
+                .map(|(engine, worker)| {
+                    let ans = eval_with_worker(worker, expr).unwrap_or_else(|err| {
+                        panic!("{} failed on {}: {err}", engine.name(), expr.source())
+                    });
+                    assert_eq!(ans.plain.to_ascii_lowercase(), expected_bool);
+                    (*engine, ans)
+                })
+                .collect();
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
+                }
+            }
+        }
+    }
 }
