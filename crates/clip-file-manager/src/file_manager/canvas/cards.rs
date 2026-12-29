@@ -42,31 +42,33 @@ pub(super) enum Output {
 }
 
 pub(super) fn accepts(path: &Path) -> bool {
+    // Only cheap filename hints here. Content probes and companion discovery
+    // run later on the document worker, after admission.
+    const HINTS: &[fn(&Path) -> bool] = &[
+        file_format::ambiguous_engineering_path,
+        file_format::is_splat_file,
+        file_format::is_midi,
+        little_clip_core::minecraft::is_map_file,
+        little_clip_core::geography::trajectory::Trajectory::is_candidate,
+        files::container_preview::inventory::archive,
+        files::binary_strip::known,
+        photo,
+        model3d::materials::is_material_file,
+        |path| model3d::is_3d_model_file(path),
+        brushes::is_brush_file,
+        little_clip_core::audio::is_audio_path,
+        little_clip_core::pdf::is_pdf_path,
+        little_clip_core::document::is_office_document,
+        little_clip_core::notebook::is_candidate_path,
+        text_format::known_text,
+    ];
     Format::for_path(path).is_some()
-        || file_format::ambiguous_engineering_path(path)
-        || little_clip_core::minecraft::is_map_file(path)
-        || little_clip_core::geography::trajectory::Trajectory::is_candidate(path)
         || files::optical_view::media(path).is_some()
-        || files::container_preview::inventory::archive(path)
-        || files::binary_strip::known(path)
-        || photo(path)
-        || file_format::is_splat_file(path)
-        || model3d::materials::is_material_file(path)
-        || model3d::is_3d_model_file(path)
-        || brushes::is_brush_file(path)
-        || file_format::is_midi(path)
-        || little_clip_core::audio::is_audio_path(path)
-        || little_clip_core::document::is_office_document(path)
-        || little_clip_core::notebook::is_candidate_path(path)
         || little_clip_core::diagram::Format::from_path(path).is_some()
-        || text_format::known_text(path)
-        || path.extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("blend")
-                || ext.eq_ignore_ascii_case("pdf")
-                || ext.eq_ignore_ascii_case("svg")
-                || ext.eq_ignore_ascii_case("asc")
-                || ext.eq_ignore_ascii_case("raw")
-        })
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
+        || HINTS.iter().any(|hint| hint(path))
 }
 
 fn photo(path: &Path) -> bool {
@@ -84,72 +86,83 @@ pub(super) fn load(
     let source = FileSource::capture_file(file).ok()?;
     let path = Path::new(name);
     let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let result = match path
+    let result = if little_clip_core::minecraft::is_map_file(path) {
+        let world = little_clip_core::minecraft::World::open_pinned(
+            source.path(),
+            file.try_clone().ok()?,
+            token,
+        )
+        .ok()?;
+        pixels(world.thumbnail(token).ok()?, edge)?
+    } else if let Some(kind) = files::optical_view::media(path) {
+        let viewer = files::optical_view::Viewer::load(&held, kind, token).ok()?;
+        optical(viewer, edge)?
+    } else {
+        load_named(file, path, &held, edge, token, companion)?
+    };
+    source.check_file(file).ok()?;
+    Some(result)
+}
+
+fn optical(viewer: files::optical_view::Viewer, edge: u32) -> Option<Output> {
+    let (description, image) = viewer.into_preview();
+    let Some(image) = image else {
+        return Some(Output::Card(Card::Label(description)));
+    };
+    if image.width().max(image.height()) <= edge as usize {
+        return Some(Output::Pixels(image));
+    }
+    pixels(
+        ImageThumbnail {
+            width: image.width() as u32,
+            height: image.height() as u32,
+            premultiplied_rgba: image.pixels().iter().flat_map(|p| p.to_array()).collect(),
+        },
+        edge,
+    )
+}
+
+fn load_named(
+    file: &mut File,
+    path: &Path,
+    held: &Path,
+    edge: u32,
+    token: &AtomicBool,
+    companion: Option<(std::path::PathBuf, File)>,
+) -> Option<Output> {
+    match path
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase()
         .as_str()
     {
-        _ if little_clip_core::minecraft::is_map_file(path) => {
-            let world = little_clip_core::minecraft::World::open_pinned(
-                source.path(),
-                file.try_clone().ok()?,
-                token,
-            )
-            .ok()?;
-            pixels(world.thumbnail(token).ok()?, edge)?
-        }
-        _ if files::optical_view::media(path).is_some() => {
-            let kind = files::optical_view::media(path)?;
-            let (description, image) = files::optical_view::Viewer::load(&held, kind, token)
-                .ok()?
-                .into_preview();
-            if let Some(image) = image {
-                pixels(
-                    ImageThumbnail {
-                        width: image.width() as u32,
-                        height: image.height() as u32,
-                        premultiplied_rgba: image
-                            .pixels()
-                            .iter()
-                            .flat_map(|p| p.to_array())
-                            .collect(),
-                    },
-                    edge,
-                )?
-            } else {
-                Output::Card(Card::Label(description))
-            }
-        }
         "blend" => pixels(
-            little_clip_core::blend_image::thumbnail(&held, token).ok()?,
+            little_clip_core::blend_image::thumbnail(held, token).ok()?,
             edge,
-        )?,
+        ),
         "pdf" => pixels(
-            files::pdf_strip::load_page(&held, 1, edge, token).image?,
+            files::pdf_strip::load_page(held, 1, edge, token).image?,
             edge,
-        )?,
+        ),
         "svg" => {
-            let bytes = crate::file_source::read_file_snapshot(&held, 8 * 1024 * 1024).ok()?;
-            pixels(ImageThumbnail::generate_from_svg(&bytes, edge, edge)?, edge)?
+            let bytes = crate::file_source::read_file_snapshot(held, 8 * 1024 * 1024).ok()?;
+            pixels(ImageThumbnail::generate_from_svg(&bytes, edge, edge)?, edge)
         }
         "canvas" => {
             // Summary scenes do not resolve attachments. Even A -> B -> A costs one parse.
-            let data = super::load(&held, token);
-            Output::Card(Card::Board(data.canvas()?.clone()))
+            let data = super::load(held, token);
+            Some(Output::Card(Card::Board(data.canvas()?.clone())))
         }
         _ if little_clip_core::audio::is_audio_path(path) => {
-            let data = files::music::preview::load(&held, false, token);
+            let data = files::music::preview::load(held, false, token);
             (!data.waveform.is_empty()).then_some(Output::Card(Card::Wave(
                 data.waveform,
                 data.waveform_colors,
-            )))?
+            )))
         }
-        _ => isolated(file, path, edge, token, companion)?,
-    };
-    source.check_file(file).ok()?;
-    Some(result)
+        _ => isolated(file, path, edge, token, companion),
+    }
 }
 
 // These existing readers dispatch by filename. Give them the confined bytes in
@@ -244,15 +257,23 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     if little_clip_core::notebook::is_candidate_path(path)
         || little_clip_core::document::is_office_document(path)
     {
-        if let Some(image) = files::pdf_strip::load_page(path, 1, edge, token).image {
-            return pixels(image, edge);
-        }
-        if !little_clip_core::document::is_office_document(path) || token.load(Ordering::Relaxed) {
-            return None;
-        }
-        let text = little_clip_core::document::render_to_markdown(path).ok()?;
-        return Some(Output::Card(Card::Label(text.chars().take(1200).collect())));
+        return first_page(path, edge, token);
     }
+    artwork(path, edge, token)
+}
+
+fn first_page(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if let Some(image) = files::pdf_strip::load_page(path, 1, edge, token).image {
+        return pixels(image, edge);
+    }
+    if !little_clip_core::document::is_office_document(path) || token.load(Ordering::Relaxed) {
+        return None;
+    }
+    let text = little_clip_core::document::render_to_markdown(path).ok()?;
+    Some(Output::Card(Card::Label(text.chars().take(1200).collect())))
+}
+
+fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
         return Some(Output::Pixels(
             files::scene_strip::thumbnail(path, edge, token).ok()?,
@@ -277,17 +298,7 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
         || files::eda::is_spice_raw_file(path)
         || little_clip_core::eda::ltspice::is_schematic_path(path)
     {
-        let doc =
-            little_clip_core::eda::read_document_scoped(path, CompanionScope::SourceOnly, token)
-                .ok()?;
-        if let Ok(image) = doc.render_thumbnail([edge; 2], token) {
-            return pixels(image, edge.max(128));
-        }
-        let summary = doc.strip_summary();
-        return Some(Output::Card(Card::Label(format!(
-            "{}\n{}",
-            summary.headline, summary.specs
-        ))));
+        return electronics(path, edge, token);
     }
     if photo(path) {
         use little_clip_core::gallery_image::{metadata, thumbnail};
@@ -295,6 +306,19 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
         return pixels(thumbnail::load(path, edge, orientation, token)?, edge);
     }
     document(path, edge, token)
+}
+
+fn electronics(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let doc = little_clip_core::eda::read_document_scoped(path, CompanionScope::SourceOnly, token)
+        .ok()?;
+    if let Ok(image) = doc.render_thumbnail([edge; 2], token) {
+        return pixels(image, edge.max(128));
+    }
+    let summary = doc.strip_summary();
+    Some(Output::Card(Card::Label(format!(
+        "{}\n{}",
+        summary.headline, summary.specs
+    ))))
 }
 
 fn midi(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
@@ -372,20 +396,22 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
             let data = files::bases::load(path, token, CompanionScope::SourceOnly);
             Card::Base(data.obsidian_base()?.clone())
         }
-        _ => {
-            let text = text_strip::load(path, token).ok()?;
-            if let Some(matched) = text.license {
-                return Some(Output::Card(Card::License(matched)));
-            }
-            if let Some(diagram) = &text.diagram {
-                let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
-                diagram.render(&mut data, token);
-                if let Some(image) = data.image {
-                    return pixels(image, edge);
-                }
-            }
-            Card::Code(text.excerpt(32))
-        }
+        _ => return source_excerpt(path, edge, token),
     };
     Some(Output::Card(card))
+}
+
+fn source_excerpt(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let text = text_strip::load(path, token).ok()?;
+    if let Some(matched) = text.license {
+        return Some(Output::Card(Card::License(matched)));
+    }
+    if let Some(diagram) = &text.diagram {
+        let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
+        diagram.render(&mut data, token);
+        if let Some(image) = data.image {
+            return pixels(image, edge);
+        }
+    }
+    Some(Output::Card(Card::Code(text.excerpt(32))))
 }

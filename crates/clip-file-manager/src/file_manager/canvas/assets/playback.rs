@@ -222,6 +222,7 @@ mod tests {
             root: DocumentResources::in_directory(dir.path()).unwrap(),
             remaining: AtomicU64::new(INPUT_BYTES),
             remaining_notes: AtomicU64::new(NOTE_BYTES),
+            note_images: Default::default(),
             edge: 256,
         };
         let token = AtomicBool::new(false);

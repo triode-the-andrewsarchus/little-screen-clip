@@ -97,29 +97,12 @@ impl Markdown {
         let source = FileSource::capture_file(file).ok()?;
         let path = source.path().to_owned();
         let dir = path.parent()?.to_owned();
-        let relative = Path::new(name).parent()?.to_owned();
-        // Markdown normally also searches Hugo ancestors. A board may only
-        // load ordinary images beside its note, via the original pinned root.
-        let scope = MarkdownAssetScope::for_source(source).with_authorization(
-            ReadCheck::default(),
-            move |asset| {
-                let tail = asset.strip_prefix(&dir).map_err(|e| e.to_string())?;
-                let reference = relative.join(tail);
-                let name = reference.to_str().ok_or("Invalid image path")?;
-                if Kind::of(name).is_none() || !little_clip_core::item::is_image_path(asset) {
-                    return Err("Unsupported note image".into());
-                }
-                let file = sources
-                    .root
-                    .open_reference(name)
-                    .map_err(|e| e.to_string())?;
-                let held = FileSource::capture_file(&file)?;
-                if held.path() != asset || held.observed_size() > 16 * 1024 * 1024 {
-                    return Err("Note image unavailable".into());
-                }
-                Ok(ReadCheck::new(move |_| held.check()))
-            },
-        );
+        let note = PathBuf::from(name);
+        // Do not grant the Markdown renderer its usual Hugo ancestor search.
+        let scope = MarkdownAssetScope::for_source(source)
+            .with_authorization(ReadCheck::default(), move |asset| {
+                sources.note_image(&note, &dir, asset)
+            });
         let view = MarkdownExcerptView::new(data).with_asset_scope(&path, scope);
         Some(Self(std::cell::RefCell::new(view)))
     }
@@ -134,6 +117,7 @@ struct Sources {
     root: DocumentResources,
     remaining: AtomicU64,
     remaining_notes: AtomicU64,
+    note_images: std::sync::Mutex<HashSet<(PathBuf, PathBuf)>>,
     edge: u32,
 }
 
@@ -146,6 +130,32 @@ enum Preview {
 }
 
 impl Sources {
+    fn note_image(&self, note: &Path, dir: &Path, asset: &Path) -> Result<ReadCheck, String> {
+        let tail = asset.strip_prefix(dir).map_err(|e| e.to_string())?;
+        let reference = note.parent().ok_or("Missing note folder")?.join(tail);
+        let name = reference.to_str().ok_or("Invalid image path")?;
+        if Kind::of(name).is_none() || !little_clip_core::item::is_image_path(asset) {
+            return Err("Unsupported note image".into());
+        }
+        let file = self.root.open_reference(name).map_err(|e| e.to_string())?;
+        let held = FileSource::capture_file(&file)?;
+        if held.path() != asset || held.observed_size() > 16 * 1024 * 1024 {
+            return Err("Note image unavailable".into());
+        }
+        // Each excerpt has its own 1280px texture cache. Limit the board
+        // total, without charging again when a cached image is revalidated.
+        let key = (note.to_owned(), reference);
+        let mut images = self
+            .note_images
+            .lock()
+            .map_err(|_| "Image cache unavailable")?;
+        if images.len() >= 12 && !images.contains(&key) {
+            return Err("Canvas note image budget exhausted".into());
+        }
+        images.insert(key);
+        Ok(ReadCheck::new(move |_| held.check()))
+    }
+
     fn admit(&self, name: &str, kind: Kind) -> Option<File> {
         let file = self.root.open_reference(name).ok()?;
         let size = file.metadata().ok()?.len();
@@ -156,7 +166,8 @@ impl Sources {
             // A compressed or tiny document can still retain sizeable geometry
             // or syntax runs. Bound their total count independently of input size.
             Kind::Card => size.max(512 * 1024),
-            _ => size,
+            Kind::Note => size.max(4096),
+            Kind::Image => size,
         };
         let (budget, limit) = match kind {
             Kind::Note => (&self.remaining_notes, 64 * 1024),
@@ -181,7 +192,7 @@ impl Sources {
         // A world-folder link resolves only its ordinary save marker. Never
         // enumerate arbitrary directories to discover a preview.
         let marker;
-        let (mut file, name) = match self.admit(name, kind) {
+        let (file, name) = match self.admit(name, kind) {
             Some(file) => (file, name),
             None if kind == Kind::Card && Path::new(name).extension().is_none() => {
                 marker = format!("{name}/level.dat");
@@ -204,6 +215,18 @@ impl Sources {
         } else {
             kind
         };
+        match kind {
+            Kind::Card => self.card(file, name, cancel),
+            Kind::Note => self.note(&file, name, cancel),
+            Kind::Video => {
+                let pixels = poster(file, self.edge.min(384), cancel)?;
+                Some(Preview::Image(color_image(pixels, self.edge)?, None))
+            }
+            Kind::Image => self.image(file, cancel),
+        }
+    }
+
+    fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
         if little_clip_core::model3d::materials::is_material_file(Path::new(name)) {
             let image = cards::specimens(&mut file, Path::new(name), self.edge, cancel, |name| {
                 Kind::of(name)?;
@@ -222,29 +245,21 @@ impl Sources {
         } else {
             None
         };
-        match kind {
-            Kind::Card => match cards::load(&mut file, name, self.edge, cancel, companion)? {
-                cards::Output::Card(card) => Some(Preview::Card(card)),
-                cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
-            },
-            Kind::Note => {
-                let held = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-                let data = crate::file_source::read_file_snapshot(&held, 64 * 1024).ok()?;
-                let text = String::from_utf8(data).ok()?;
-                if let Some(matched) = clip_file_formats::license::recognize(Path::new(name), &text)
-                {
-                    return Some(Preview::Card(cards::Card::License(matched)));
-                }
-                let markdown =
-                    Markdown::prepare(self.clone(), name, &file, &text, cancel).map(Box::new);
-                Some(Preview::Note(text, markdown))
-            }
-            Kind::Video => {
-                let pixels = poster(file, self.edge.min(384), cancel)?;
-                Some(Preview::Image(color_image(pixels, self.edge)?, None))
-            }
-            Kind::Image => self.image(file, cancel),
+        match cards::load(&mut file, name, self.edge, cancel, companion)? {
+            cards::Output::Card(card) => Some(Preview::Card(card)),
+            cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
         }
+    }
+
+    fn note(self: &Arc<Self>, file: &File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
+        let held = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        let data = crate::file_source::read_file_snapshot(&held, 64 * 1024).ok()?;
+        let text = String::from_utf8(data).ok()?;
+        if let Some(matched) = clip_file_formats::license::recognize(Path::new(name), &text) {
+            return Some(Preview::Card(cards::Card::License(matched)));
+        }
+        let markdown = Markdown::prepare(self.clone(), name, file, &text, cancel).map(Box::new);
+        Some(Preview::Note(text, markdown))
     }
 
     fn image(&self, mut file: File, cancel: &AtomicBool) -> Option<Preview> {
@@ -412,6 +427,7 @@ impl Assets {
             root,
             remaining: AtomicU64::new(INPUT_BYTES),
             remaining_notes: AtomicU64::new(NOTE_BYTES),
+            note_images: Default::default(),
             edge: budget.capacity.edge(count),
         };
         Self {

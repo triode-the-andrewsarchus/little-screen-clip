@@ -17,9 +17,11 @@ pub(in crate::file_manager::canvas) fn specimens(
     copy_source(file, &path, cancel)?;
     let data = Request::Library(path).load(cancel);
     let materials = data.materials()?;
-    let mut samples = Vec::new();
-    for material in materials.iter().take(4) {
-        if samples.len() == 4 || cancel.load(Ordering::Relaxed) {
+    const LIMIT: usize = 4;
+    let base = name.parent()?;
+    let mut samples = Vec::with_capacity(LIMIT);
+    for material in materials.iter() {
+        if samples.len() == LIMIT || cancel.load(Ordering::Relaxed) {
             break;
         }
         let sphere = Request::Sphere {
@@ -29,18 +31,26 @@ pub(in crate::file_manager::canvas) fn specimens(
         .load(cancel)
         .image?;
         samples.push(sphere);
-        for texture in &material.textures {
-            if samples.len() == 4 || cancel.load(Ordering::Relaxed) {
-                break;
-            }
-            if let Some(path) = texture.relative_path()
-                && let Some(image) = texture_image(&name.parent()?.join(path), edge, &mut open)
-            {
-                samples.push(image);
-            }
-        }
+        let textures = material
+            .textures
+            .iter()
+            .take_while(|_| !cancel.load(Ordering::Relaxed))
+            .filter_map(|texture| texture.relative_path())
+            .filter_map(|path| texture_image(&base.join(path), edge, &mut open))
+            .take(LIMIT - samples.len());
+        samples.extend(textures);
     }
-    let columns = samples.len().clamp(1, 2) as u32;
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    contact_sheet(samples, edge)
+}
+
+fn contact_sheet(samples: Vec<ImageThumbnail>, edge: u32) -> Option<ColorImage> {
+    if samples.is_empty() {
+        return None;
+    }
+    let columns = samples.len().min(2) as u32;
     let rows = (samples.len() as u32).div_ceil(columns);
     let size = edge / columns;
     let mut sheet = image::RgbaImage::new(columns * size, rows * size);
@@ -54,12 +64,10 @@ pub(in crate::file_manager::canvas) fn specimens(
         let y = (i as u32 / columns) * size + (size - art.height()) / 2;
         image::imageops::replace(&mut sheet, &art, i64::from(x), i64::from(y));
     }
-    (rows != 0 && !cancel.load(Ordering::Relaxed)).then(|| {
-        ColorImage::from_rgba_premultiplied(
-            [sheet.width() as usize, sheet.height() as usize],
-            &sheet,
-        )
-    })
+    Some(ColorImage::from_rgba_premultiplied(
+        [sheet.width() as usize, sheet.height() as usize],
+        &sheet,
+    ))
 }
 
 fn texture_image(
