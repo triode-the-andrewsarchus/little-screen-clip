@@ -915,7 +915,12 @@ fn rendered_full_score_copy_shortcut_exports_parseable_midi_to_left_hand() {
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        state.render_ui_with_copy_dispatch(ui, &palette, &mut close, &mut dispatch);
+                        state.render_ui_with_copy_dispatch(
+                            ui,
+                            &palette,
+                            &mut close,
+                            Some(&mut dispatch),
+                        );
                     })
                 });
             },

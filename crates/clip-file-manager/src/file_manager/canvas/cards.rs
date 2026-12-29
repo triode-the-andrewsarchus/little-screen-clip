@@ -52,6 +52,10 @@ pub(super) fn accepts(path: &Path) -> bool {
         file_format::ambiguous_engineering_path,
         file_format::is_splat_file,
         file_format::is_midi,
+        |p| {
+            p.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exs") || s.eq_ignore_ascii_case("xml"))
+        },
         little_clip_core::minecraft::is_map_file,
         little_clip_core::geography::trajectory::Trajectory::is_candidate,
         files::container_preview::inventory::archive,
@@ -230,7 +234,19 @@ fn bounded(image: ImageThumbnail, edge: u32) -> Option<ColorImage> {
     super::assets::color_image(image, edge)
 }
 
+fn samples(data: PreviewData) -> Option<Output> {
+    let instrument = data
+        .multisample()?
+        .instruments
+        .iter()
+        .find(|i| !i.regions.is_empty())?;
+    Some(Output::Card(Card::Samples(instrument.regions.clone())))
+}
+
 fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if let Some(document) = files::multisample::read_if_identified(path, token) {
+        return samples(files::multisample::preview(document));
+    }
     if let Some(trajectory) =
         little_clip_core::geography::trajectory::Trajectory::read_if_identified(path, token)
             .ok()
@@ -388,15 +404,7 @@ fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
         Some(Format::Geography) => {
             Card::Map(Box::new(clip_studios::geography::load(path, token).ok()?.1))
         }
-        Some(Format::Multisample) => {
-            let data = files::multisample::load(path, token);
-            let instrument = data
-                .multisample()?
-                .instruments
-                .iter()
-                .find(|i| !i.regions.is_empty())?;
-            Card::Samples(instrument.regions.clone())
-        }
+        Some(Format::Multisample) => return samples(files::multisample::load(path, token)),
         Some(Format::ObsidianBase) => {
             let data = files::bases::load(path, token, CompanionScope::SourceOnly);
             Card::Base(data.obsidian_base()?.clone())
@@ -422,4 +430,32 @@ fn source_excerpt(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> 
         }
     }
     Some(Output::Card(Card::Code(text.excerpt(32))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identify_instruments_before_showing_xml_or_elixir_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mapping.xml");
+        let token = AtomicBool::new(false);
+        assert!(accepts(Path::new("Bank.EXS")));
+        std::fs::write(
+            &path,
+            include_bytes!(
+                "../../../../little-clip-core/tests/fixtures/multisample/harbor.dspreset"
+            ),
+        )
+        .unwrap();
+        assert!(
+            matches!(project(&path, 128, &token), Some(Output::Card(Card::Samples(regions))) if regions.len() == 3)
+        );
+        std::fs::write(&path, "<notes/>").unwrap();
+        assert!(matches!(
+            project(&path, 128, &token),
+            Some(Output::Card(Card::Code(_)))
+        ));
+    }
 }

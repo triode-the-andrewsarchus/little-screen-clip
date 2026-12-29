@@ -16,6 +16,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 
 enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, TempDir),
+    Midi(Box<crate::midi_view::MidiViewerState>),
     Map(Box<files::geography::Viewer>),
     Board(Box<Viewer>),
     Paper(paper::Paper),
@@ -136,6 +137,10 @@ impl Interaction {
                 View::Session(session, _workspace) => {
                     session.tick(ui.ctx());
                     session.render(ui, palette, &mut back);
+                }
+                View::Midi(score) => {
+                    score.tick(ui.ctx());
+                    score.render_playback(ui, palette, &mut back);
                 }
                 View::Map(map) => {
                     map.poll_background(ui.ctx());
@@ -306,6 +311,14 @@ fn open(
             fragment(&file, sub, token)?
         }
         b"svg" | b"svgz" => drawing(&file)?,
+        _ if file_format::is_midi(path) => {
+            let score = little_clip_core::presentation::midi::MidiData::parse_file(&held(&file))?;
+            View::Midi(Box::new(crate::midi_view::MidiViewerState::from_shared(
+                Arc::new(score),
+                None,
+                name.to_owned(),
+            )))
+        }
         _ if little_clip_core::audio::is_audio_path(path) => {
             View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
         }

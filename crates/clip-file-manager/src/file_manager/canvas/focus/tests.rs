@@ -111,3 +111,18 @@ fn focused_svg_and_map_load_against_held_resources() {
     assert!(matches!(load("figure.svg"), View::Vector(_)));
     assert!(matches!(load("route.geojson"), View::Map(_)));
 }
+
+#[test]
+fn midi_attachment_opens_the_playable_score() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("note.mid"),
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x60\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    assert!(matches!(
+        open(root, "note.mid", "", vec![], &AtomicBool::new(false)),
+        Ok(View::Midi(_))
+    ));
+}
