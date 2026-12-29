@@ -80,6 +80,8 @@ pub fn is_video_path(path: &Path) -> bool {
                 | "ts"
                 | "mpeg"
                 | "mpg"
+                | "m1v"
+                | "m2v"
                 | "3gp"
                 | "qt"
                 | "m2ts"
@@ -466,6 +468,8 @@ mod tests {
         assert!(is_video_path(Path::new("web.webm")));
         assert!(is_video_path(Path::new("movie.mpeg")));
         assert!(is_video_path(Path::new("movie.MPG")));
+        assert!(is_video_path(Path::new("movie.M1V")));
+        assert!(is_video_path(Path::new("movie.m2v")));
         assert!(is_video_path(Path::new("phone.3GP")));
         assert!(is_video_path(Path::new("broadcast.MXF")));
         assert!(!is_video_path(Path::new("song.mp3")));
@@ -477,6 +481,20 @@ mod tests {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/with-cover.mp4");
         assert_eq!(read_video_metadata(&path), Some((160, 90, 200)));
+    }
+
+    #[test]
+    fn elementary_mpeg_streams_have_previews_and_packet_duration() {
+        // FFmpeg testsrc2, twenty original synthetic frames at 25 fps.
+        for extension in ["m1v", "m2v"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/video/synthetic.{extension}"));
+            let (width, height, duration_ms) = read_video_metadata(&path).unwrap();
+            assert_eq!((width, height), (96, 64));
+            assert!((790..810).contains(&duration_ms));
+            let preview = extract_video_preview_frames(&path, 96, 64, 3, 0.8, false).unwrap();
+            assert!(!preview.frames_jpeg.is_empty());
+        }
     }
 
     #[test]

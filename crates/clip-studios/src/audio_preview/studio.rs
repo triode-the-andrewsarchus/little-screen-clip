@@ -119,6 +119,9 @@ impl AudioPreviewState {
         ) {
             layout::AudioWorkspace::show(ui, palette, |ui| {
                 self.render_audio_header(ui, ctx, palette, close_requested);
+                if let Some(tracker) = &self.tracker_preview {
+                    super::show_tracker_preview(ui, tracker);
+                }
                 ui.add_space(crate::ui_ext::SPACE_XS);
                 self.render_audio_tool_bar(ui, palette);
                 if mode_before_frame == AudioToolMode::StemSeparation

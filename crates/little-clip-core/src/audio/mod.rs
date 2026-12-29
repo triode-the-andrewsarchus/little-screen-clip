@@ -21,6 +21,11 @@ pub use source::{
     AudioInput, SeekableAudio, ToolAudioInput, from_file as audio_input_from_file,
     needs_audio_preparation, open_audio_input, open_tool_audio_input,
 };
+mod tracker;
+pub use tracker::{
+    TrackerCell, TrackerMetadata, TrackerPattern, TrackerPreview, TrackerVoice, is_tracker_path,
+    read_tracker_metadata, read_tracker_preview,
+};
 pub mod types;
 pub mod waveform;
 

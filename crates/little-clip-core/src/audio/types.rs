@@ -87,6 +87,8 @@ pub struct FullAudioAnalysis {
 /// Incremental progress stages emitted during progressive background audio decoding.
 #[derive(Debug, Clone)]
 pub enum AudioAnalysisProgress {
+    /// An optional passive tracker arrangement and instrument excerpt.
+    TrackerReady(super::TrackerPreview),
     /// Stage 1: Waveform ready! PCM samples, peak pyramids, overview peaks, duration, metadata.
     WaveformReady(Box<FullAudioAnalysis>),
     /// Stage 2: Transients ready!

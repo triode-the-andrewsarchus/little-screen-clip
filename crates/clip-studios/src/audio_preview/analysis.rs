@@ -20,6 +20,7 @@ impl AudioPreviewState {
     pub(super) fn restart_session_analysis_on(&mut self, jobs: &BackgroundJobs) {
         self.cancel_session_analysis();
         self.cancel_edit_analysis();
+        self.tracker_preview = None;
         let retain_display =
             self.active_mode == AudioToolMode::ChannelTools && self.analysis.is_some();
         if !retain_display {
@@ -98,6 +99,9 @@ impl AudioPreviewState {
                     }
                 };
                 match progress {
+                    AudioAnalysisProgress::TrackerReady(tracker) => {
+                        self.tracker_preview = Some(tracker);
+                    }
                     AudioAnalysisProgress::WaveformReady(box_analysis) => {
                         let analysis = *box_analysis;
                         self.metadata.get_or_insert_with(|| AudioMetadata {

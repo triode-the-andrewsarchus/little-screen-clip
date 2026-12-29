@@ -1,6 +1,6 @@
 //! Guarded seekable sources, with bounded PCM preparation for bridged formats.
 mod ncw;
-use super::AudioMetadata;
+use super::{AudioMetadata, tracker};
 use std::{
     collections::VecDeque,
     fs::File,
@@ -46,7 +46,7 @@ fn container_format(header: &[u8]) -> Option<&'static str> {
 }
 
 fn read_container(file: &File) -> Result<Option<&'static str>, String> {
-    let mut header = [0u8; 16];
+    let mut header = [0u8; tracker::HEADER_BYTES];
     let count = file.read_at(&mut header, 0).map_err(|e| e.to_string())?;
     // TTA and raw AC-3 may have a leading ID3v2 tag. Seek past it without
     // allocating for tag contents or letting the tag select a demuxer.
@@ -63,18 +63,20 @@ fn read_container(file: &File) -> Result<Option<&'static str>, String> {
             container_format(&header[..count]).filter(|format| matches!(*format, "tta" | "ac3"))
         );
     }
-    Ok(container_format(&header[..count]))
+    let header = &header[..count];
+    Ok(container_format(header).or_else(|| tracker::format(header)))
 }
 /// Identifies formats whose metadata/PCM preparation belongs on a worker.
 /// This filename hint does not replace content identification on the pinned input.
 pub fn needs_audio_preparation(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        [
-            "wma", "xwma", "xwm", "ncw", "ac3", "ape", "mpc", "tta", "wv", "au", "dsf", "dff",
-        ]
-        .iter()
-        .any(|hint| extension.eq_ignore_ascii_case(hint))
-    })
+    tracker::is_tracker_path(path)
+        || path.extension().is_some_and(|extension| {
+            [
+                "wma", "xwma", "xwm", "ncw", "ac3", "ape", "mpc", "tta", "wv", "au", "dsf", "dff",
+            ]
+            .iter()
+            .any(|hint| extension.eq_ignore_ascii_case(hint))
+        })
 }
 /// Seekable encoded or prepared audio, suitable for Symphonia and Rodio.
 pub type SeekableAudio = Box<dyn MediaSource>;
@@ -290,9 +292,18 @@ struct Probe {
     rate: u32,
     channels: u16,
     duration: Option<f64>,
+    demuxer: &'static str,
 }
-fn probe(file: &File, container: &str, cancelled: &AtomicBool) -> Result<Probe, String> {
-    let output = crate::media_backend::probe_request(container)
+fn probe(file: &File, container: &'static str, cancelled: &AtomicBool) -> Result<Probe, String> {
+    let demuxer = if tracker::extension(container) {
+        if file.metadata().map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
+            return Err("Tracker module exceeds the 32 MiB input budget".into());
+        }
+        "libopenmpt"
+    } else {
+        container
+    };
+    let output = crate::media_backend::probe_request(demuxer)
         .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(3))
@@ -329,6 +340,7 @@ fn probe(file: &File, container: &str, cancelled: &AtomicBool) -> Result<Probe, 
         rate,
         channels,
         duration,
+        demuxer,
     })
 }
 /// Reads metadata for bridged formats, preparing PCM when duration is unavailable.
@@ -372,9 +384,13 @@ pub(super) fn read_prepared_audio_metadata(
         format,
     })
 }
-fn prepare(file: &File, container: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
+fn prepare(
+    file: &File,
+    container: &'static str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     let info = probe(file, container, cancelled)?;
-    let output = crate::media_backend::decode_audio_request(container)
+    let output = crate::media_backend::decode_audio_request(info.demuxer)
         .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(30))
@@ -671,5 +687,35 @@ mod tests {
         std::fs::write(&fake, b"#EXTM3U\nhttp://example.invalid/audio\n").unwrap();
         assert!(read_prepared_audio_metadata(&fake, &cancelled).is_err());
         assert!(open_tool_audio_input(&fake, &cancelled).is_err());
+    }
+
+    #[test]
+    fn tracker_modules_render_original_synthetic_samples_in_the_media_worker() {
+        let _cache = TEST_CACHE.lock().unwrap();
+        let cancelled = AtomicBool::new(false);
+        // Each fixture contains an original one-note pattern and a synthesized sine sample.
+        for extension in ["mod", "xm", "s3m", "it"] {
+            let path = path(&format!("synthetic.{extension}"));
+            assert!(super::super::is_audio_path(&path));
+            let tracker = super::super::read_tracker_metadata(&path).unwrap();
+            assert_eq!(tracker.patterns, 1);
+            assert_eq!(tracker.instruments + tracker.samples.unwrap_or(0), 1);
+            let metadata = read_prepared_audio_metadata(&path, &cancelled).unwrap();
+            assert_eq!(metadata.format, extension.to_ascii_uppercase());
+            assert_eq!((metadata.sample_rate, metadata.channels), (48_000, 2));
+            assert!((7600..7800).contains(&metadata.duration_ms));
+            let file = crate::kernel_interface::open_content(&path, true).unwrap();
+            let (peaks, _) = super::super::compute_preview_waveform(
+                file,
+                &path,
+                metadata.duration_ms as f32 / 1000.0,
+                128,
+                None,
+                &cancelled,
+            )
+            .unwrap();
+            assert!(peaks.iter().any(|peak| *peak > 0.1), "{extension}");
+        }
+        assert!(!super::super::is_audio_path(Path::new("go.mod")));
     }
 }

@@ -80,6 +80,8 @@ mod prepared_slice;
 mod selection;
 mod session_edit;
 mod studio;
+mod tracker_view;
+pub use tracker_view::show_tracker_preview;
 
 pub use export::{audio_slice_copy_plan, copy_audio_slice_with, extract_audio_slice_file};
 pub use export::{copy_file_audio_segment, run_audio_command_cancellable};
@@ -658,6 +660,7 @@ pub struct AudioPreviewState {
     _source_file_guard: Option<tempfile::TempPath>,
     pub active_mode: AudioToolMode,
     pub metadata: Option<AudioMetadata>,
+    tracker_preview: Option<little_clip_core::audio::TrackerPreview>,
     /// Progressive analysis stays session-owned until all stages have completed.
     analysis: Option<Arc<FullAudioAnalysis>>,
     /// Immutable source snapshot published only after the progressive job completes.
@@ -875,6 +878,13 @@ fn submit_session_analysis(
     let (progress_tx, progress_rx) = channel();
     let (ticket, job_rx) = jobs.submit(Duration::MAX, move || {
         checked_analysis(&check, &job_cancelled, &progress_tx, |send| {
+            if little_clip_core::audio::is_tracker_path(&path)
+                && let Ok((file, _)) = check.open(&path, None, &job_cancelled)
+                && let Some(tracker) =
+                    little_clip_core::audio::read_tracker_preview(&file, &job_cancelled)
+            {
+                send(AudioAnalysisProgress::TrackerReady(tracker));
+            }
             compute_audio_analysis_progressive_cancellable(&path, 1200, &job_cancelled, send);
         });
     });
@@ -1037,6 +1047,7 @@ impl AudioPreviewState {
             _source_file_guard: None,
             active_mode: AudioToolMode::Inspect,
             metadata,
+            tracker_preview: None,
             analysis: source_analysis.clone(),
             completed_source_analysis: source_analysis,
             edited_waveform: None,

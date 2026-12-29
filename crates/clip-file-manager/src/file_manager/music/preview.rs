@@ -75,13 +75,14 @@ fn load_visualization(
                 .map(|details| (details, result))
                 .map_err(|_| "Music details worker failed".to_owned())
         })?;
+        let detail = technical_details(path, &metadata, cancelled);
         source.check()?;
         if crate::file_source::FileSource::capture(path)? != source {
             return Err("Music path changed while preparing its preview".into());
         }
         metadata.source = Some(source);
         data.title = metadata.title.clone();
-        data.detail = technical_details(path, &metadata);
+        data.detail = detail;
         data.image = image;
         data.music = Some(metadata);
         let (waveform, colors, spectrum) = result?;
@@ -207,7 +208,7 @@ fn json_text(object: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn technical_details(path: &Path, metadata: &Metadata) -> String {
+fn audio_heading(path: &Path, metadata: &Metadata) -> String {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -234,37 +235,26 @@ fn technical_details(path: &Path, metadata: &Metadata) -> String {
         _ => extension.as_str(),
     }
     .to_ascii_uppercase();
-    let heading = match (extension.as_str(), codec.as_str()) {
+    match (extension.as_str(), codec.as_str()) {
         ("mp3", _) | ("flac", _) | ("aac", _) | ("opus", _) | ("alac", _) => codec,
         (_, codec) if codec == file_type => codec.to_owned(),
         _ => format!("{file_type} · {codec}"),
-    };
-    let mut lines = vec![heading];
-    if let Some(profile) = metadata
-        .profile
-        .as_deref()
-        .filter(|profile| *profile != "unknown")
-    {
-        lines.push(format!("Profile: {profile}"));
     }
-    if let Some(bits) = metadata.bit_depth {
-        lines.push(format!("{bits}-bit"));
-    }
-    if let Some(bit_rate) = metadata.bit_rate {
+}
+
+fn technical_details(path: &Path, metadata: &Metadata, cancelled: &AtomicBool) -> String {
+    let bitrate = metadata.bit_rate.map(|bit_rate| {
         let rate = if bit_rate >= 1_000_000 {
             format!("{:.2} Mb/s", bit_rate as f64 / 1_000_000.0)
         } else {
             format!("{} kb/s", (bit_rate + 500) / 1000)
         };
-        lines.push(match metadata.bitrate_mode.as_deref() {
+        match metadata.bitrate_mode.as_deref() {
             Some(mode) => format!("Bit rate: {rate} ({mode})"),
             None => format!("Bit rate: {rate}"),
-        });
-    }
-    if let Some(sample_rate) = metadata.sample_rate {
-        lines.push(format_sample_rate(sample_rate));
-    }
-    if let Some(channels) = metadata.channels {
+        }
+    });
+    let layout = metadata.channels.map(|channels| {
         let channel_description = metadata.channel_layout.as_deref().map_or_else(
             || match channels {
                 1 => "mono".to_owned(),
@@ -273,19 +263,83 @@ fn technical_details(path: &Path, metadata: &Metadata) -> String {
             },
             str::to_owned,
         );
-        lines.push(format!("{channel_description} ({channels} channels)"));
-    }
-    if metadata.duration > 0.0 {
+        format!("{channel_description} ({channels} channels)")
+    });
+    let duration = (metadata.duration > 0.0).then(|| {
         let seconds = metadata.duration.round() as u64;
-        lines.push(format!("Duration: {}:{:02}", seconds / 60, seconds % 60));
+        format!("Duration: {}:{:02}", seconds / 60, seconds % 60)
+    });
+    [
+        Some(audio_heading(path, metadata)),
+        metadata
+            .profile
+            .as_deref()
+            .filter(|profile| *profile != "unknown")
+            .map(|profile| format!("Profile: {profile}")),
+        metadata.bit_depth.map(|bits| format!("{bits}-bit")),
+        bitrate,
+        metadata.sample_rate.map(format_sample_rate),
+        layout,
+        duration,
+        metadata
+            .sample_format
+            .as_ref()
+            .map(|format| format!("Sample format: {format}")),
+        metadata
+            .encoder_settings
+            .as_ref()
+            .map(|encoder| format!("Encoder: {encoder}")),
+        tracker_details(path, cancelled),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn tracker_details(path: &Path, cancelled: &AtomicBool) -> Option<String> {
+    use std::fmt::Write;
+    let module = little_clip_core::audio::read_tracker_metadata(path)?;
+    let mut detail = format!(
+        "{} patterns · {} instruments",
+        module.patterns, module.instruments
+    );
+    if let Some(samples) = module.samples {
+        let _ = write!(detail, " · {samples} samples");
     }
-    if let Some(sample_format) = metadata.sample_format.as_deref() {
-        lines.push(format!("Sample format: {sample_format}"));
+    let file = little_clip_core::kernel_interface::open_content(path, true).ok();
+    let preview = file
+        .as_ref()
+        .and_then(|file| little_clip_core::audio::read_tracker_preview(file, cancelled));
+    if let Some(preview) = preview {
+        let first_pattern = preview.orders.first().and_then(|order| {
+            preview
+                .patterns
+                .iter()
+                .find(|pattern| pattern.index == *order)
+        });
+        if let Some(pattern) = first_pattern.or_else(|| preview.patterns.first()) {
+            let _ = write!(
+                detail,
+                "\nPattern {} · first rows\n{}",
+                pattern.index,
+                pattern.grid(4, 4)
+            );
+        }
+        for voice in preview
+            .voices
+            .iter()
+            .filter(|voice| !voice.name.is_empty())
+            .take(6)
+        {
+            let _ = write!(
+                detail,
+                "\n{} {:02X} · {}",
+                voice.kind, voice.number, voice.name
+            );
+        }
     }
-    if let Some(encoder) = metadata.encoder_settings.as_deref() {
-        lines.push(format!("Encoder: {encoder}"));
-    }
-    lines.join("\n")
+    Some(detail)
 }
 
 fn format_sample_rate(sample_rate: u32) -> String {
@@ -439,6 +493,16 @@ mod tests {
         assert_eq!((music.sample_rate, music.channels), (Some(48000), Some(2)));
         assert_eq!(data.waveform.len(), 512);
         assert!(data.waveform.iter().any(|peak| *peak > 0.1));
+    }
+
+    #[test]
+    fn tracker_music_details_include_a_pattern_excerpt_and_named_instrument() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/audio/synthetic.xm");
+        let details = tracker_details(&path, &AtomicBool::new(false)).unwrap();
+        assert!(details.contains("Pattern 0 · first rows"));
+        assert!(details.contains("C-4 01"));
+        assert!(details.contains("Instrument 01 · Sine wave"));
     }
 
     #[test]

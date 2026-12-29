@@ -10,20 +10,55 @@ use std::{
 
 pub(super) fn probe(file: File, formats: &str) -> Result<serde_json::Value, String> {
     let metadata = file.metadata().map_err(|error| error.to_string())?;
-    let input = open_input(file, formats)?;
-    let streams: Vec<_> = input.streams().map(stream_metadata).collect();
+    let mut input = open_input(file, formats)?;
+    let mut streams: Vec<_> = input.streams().map(stream_metadata).collect();
+    let mut bit_rate = input.bit_rate();
+    let duration = if input.format().name() == "mpegvideo" {
+        // Raw MPEG has no container index. Bit rate may be unspecified or a
+        // nominal upper bound, so FFmpeg's size-based estimate can be wrong.
+        let duration = (metadata.len() <= 32 * 1024 * 1024)
+            .then(|| raw_mpeg_duration(&mut input))
+            .flatten();
+        bit_rate = duration.map_or(0, |seconds| (metadata.len() as f64 * 8.0 / seconds) as i64);
+        for stream in &mut streams {
+            stream["duration"] = serde_json::json!(duration.map(|seconds| seconds.to_string()));
+            stream["bit_rate"] = serde_json::json!((bit_rate > 0).then(|| bit_rate.to_string()));
+        }
+        duration
+    } else {
+        (input.duration() != ffmpeg::ffi::AV_NOPTS_VALUE)
+            .then(|| input.duration() as f64 / 1_000_000.0)
+    };
     // SAFETY: input owns this live format context for the duration of the read.
     let start_time = unsafe { (*input.as_ptr()).start_time };
     Ok(serde_json::json!({
         "streams": streams,
         "format": {
             "start_time": (start_time != ffmpeg::ffi::AV_NOPTS_VALUE).then(|| (start_time as f64 / 1_000_000.0).to_string()),
-            "duration": (input.duration() != ffmpeg::ffi::AV_NOPTS_VALUE).then(|| (input.duration() as f64 / 1_000_000.0).to_string()),
-            "bit_rate": input.bit_rate().to_string(),
+            "duration": duration.map(|seconds| seconds.to_string()),
+            "bit_rate": bit_rate.to_string(),
             "size": metadata.len().to_string(),
             "tags": tags(input.metadata()),
         },
     }))
+}
+
+fn raw_mpeg_duration(input: &mut ffmpeg::format::context::Input) -> Option<f64> {
+    let time_base = f64::from(input.stream(0)?.time_base());
+    let deadline = Instant::now() + Duration::from_millis(350);
+    let mut ticks = 0_i64;
+    while Instant::now() < deadline {
+        let mut packet = ffmpeg::Packet::empty();
+        match packet.read(input) {
+            Ok(()) if packet.duration() > 0 => ticks = ticks.checked_add(packet.duration())?,
+            Err(ffmpeg::Error::Eof) if ticks > 0 => {
+                let duration = ticks as f64 * time_base;
+                return (duration.is_finite() && duration > 0.0).then_some(duration);
+            }
+            _ => break,
+        }
+    }
+    None
 }
 
 pub(super) fn open_input(

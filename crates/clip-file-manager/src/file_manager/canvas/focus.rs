@@ -31,7 +31,10 @@ enum View {
     Board(Box<Viewer>),
     Paper(paper::Paper),
     Vector(Arc<clip_ui::vectors::svg::Scene>),
-    Audio(Option<little_clip_core::ImageThumbnail>),
+    Audio(
+        Option<little_clip_core::ImageThumbnail>,
+        Option<little_clip_core::audio::TrackerPreview>,
+    ),
     Fragment(clip_studios::text_preview::MarkdownExcerptView),
     Preview,
     Error(String),
@@ -179,7 +182,7 @@ impl Interaction {
                     md.tick(ui.ctx());
                     md.show(ui, ui.available_height(), palette);
                 }
-                View::Audio(image) => {
+                View::Audio(image, tracker) => {
                     if let Some(pixels) = image.take() {
                         self.spectrum = Some(files::shelf::preview::upload_texture(
                             ui.ctx(),
@@ -187,6 +190,9 @@ impl Interaction {
                             &pixels,
                             egui::TextureOptions::LINEAR,
                         ));
+                    }
+                    if let Some(tracker) = tracker {
+                        crate::audio_preview::show_tracker_preview(ui, tracker);
                     }
                     self.audio(parent, ui, palette);
                 }
@@ -338,8 +344,12 @@ fn media(file: &mut File, name: &str, sub: &str, token: &AtomicBool) -> Result<V
         )));
     }
     if little_clip_core::audio::is_audio_path(path) {
+        let tracker = little_clip_core::audio::is_tracker_path(path)
+            .then(|| little_clip_core::audio::read_tracker_preview(file, token))
+            .flatten();
         return Ok(View::Audio(
             files::music::preview::load(&held(file), true, token).spectrum,
+            tracker,
         ));
     }
     studio(file, path, sub, token)
