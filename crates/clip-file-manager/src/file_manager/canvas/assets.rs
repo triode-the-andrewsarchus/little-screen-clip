@@ -69,7 +69,7 @@ impl Kind {
         {
             "jpg" | "jpeg" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
             _ if little_clip_core::animation::is_video_path(path) => Some(Self::Video),
-            "md" | "markdown" | "mdown" | "txt" => Some(Self::Note),
+            "md" | "markdown" | "mdown" => Some(Self::Note),
             "" if matches!(
                 path.file_name()?.to_str()?.to_ascii_lowercase().as_str(),
                 "copying" | "license" | "licence"
@@ -77,7 +77,7 @@ impl Kind {
             {
                 Some(Self::Note)
             }
-            _ if cards::accepts(path) => Some(Self::Card),
+            _ if cards::accepts(path) || path.extension().is_none() => Some(Self::Card),
             _ => None,
         }
     }
@@ -178,7 +178,17 @@ impl Sources {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let mut file = self.admit(name, kind)?;
+        // A world-folder link resolves only its ordinary save marker. Never
+        // enumerate arbitrary directories to discover a preview.
+        let marker;
+        let (mut file, name) = match self.admit(name, kind) {
+            Some(file) => (file, name),
+            None if kind == Kind::Card && Path::new(name).extension().is_none() => {
+                marker = format!("{name}/level.dat");
+                (self.admit(&marker, kind)?, marker.as_str())
+            }
+            None => return None,
+        };
         // Transport streams and TypeScript share .ts. Probe the held input,
         // never the path supplied by the canvas.
         let kind = if kind == Kind::Video
@@ -218,11 +228,8 @@ impl Sources {
                 {
                     return Some(Preview::Card(cards::Card::License(matched)));
                 }
-                let markdown = if name.to_lowercase().ends_with(".txt") {
-                    None
-                } else {
-                    Markdown::prepare(self.clone(), name, &file, &text, cancel).map(Box::new)
-                };
+                let markdown =
+                    Markdown::prepare(self.clone(), name, &file, &text, cancel).map(Box::new);
                 Some(Preview::Note(text, markdown))
             }
             Kind::Video => {

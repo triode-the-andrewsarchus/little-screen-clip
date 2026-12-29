@@ -42,6 +42,9 @@ pub(super) enum Output {
 pub(super) fn accepts(path: &Path) -> bool {
     Format::for_path(path).is_some()
         || file_format::ambiguous_engineering_path(path)
+        || little_clip_core::minecraft::is_map_file(path)
+        || little_clip_core::geography::trajectory::Trajectory::is_candidate(path)
+        || files::optical_view::media(path).is_some()
         || photo(path)
         || file_format::is_splat_file(path)
         || model3d::is_3d_model_file(path)
@@ -83,6 +86,37 @@ pub(super) fn load(
         .to_ascii_lowercase()
         .as_str()
     {
+        _ if little_clip_core::minecraft::is_map_file(path) => {
+            let world = little_clip_core::minecraft::World::open_pinned(
+                source.path(),
+                file.try_clone().ok()?,
+                token,
+            )
+            .ok()?;
+            pixels(world.thumbnail(token).ok()?, edge)?
+        }
+        _ if files::optical_view::media(path).is_some() => {
+            let kind = files::optical_view::media(path)?;
+            let (description, image) = files::optical_view::Viewer::load(&held, kind, token)
+                .ok()?
+                .into_preview();
+            if let Some(image) = image {
+                pixels(
+                    ImageThumbnail {
+                        width: image.width() as u32,
+                        height: image.height() as u32,
+                        premultiplied_rgba: image
+                            .pixels()
+                            .iter()
+                            .flat_map(|p| p.to_array())
+                            .collect(),
+                    },
+                    edge,
+                )?
+            } else {
+                Output::Card(Card::Label(description))
+            }
+        }
         "blend" => pixels(
             little_clip_core::blend_image::thumbnail(&held, token).ok()?,
             edge,
@@ -175,6 +209,16 @@ fn bounded(image: ImageThumbnail, edge: u32) -> Option<ColorImage> {
 }
 
 fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if let Some(trajectory) =
+        little_clip_core::geography::trajectory::Trajectory::read_if_identified(path, token)
+            .ok()
+            .flatten()
+    {
+        return pixels(
+            little_clip_render::render_trajectory_thumbnail(&trajectory)?,
+            edge,
+        );
+    }
     // Identify ambiguous CSV, CAN, tag, radio and binary captures before
     // generic sheets, source listings and LTspice files claim their suffixes.
     if let Some(format) = file_format::recognize_engineering(path, token)

@@ -48,7 +48,7 @@ fn sampling(frame: &Exposure, offset: u64, count: usize) -> SampleGrid {
 
 pub(super) struct Contact {
     manifest: Manifest,
-    frames: Vec<Option<Thumb>>,
+    pub(super) frames: Vec<Option<Thumb>>,
     selected: usize,
 }
 

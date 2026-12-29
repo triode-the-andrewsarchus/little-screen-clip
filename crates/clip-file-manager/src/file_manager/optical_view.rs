@@ -107,6 +107,18 @@ fn copy_native(kind: Media, bytes: &[u8], cancel: &AtomicBool) -> Result<String,
 }
 
 impl Viewer {
+    /// Keep only the first display plane or exposure for document previews.
+    pub(super) fn into_preview(self) -> (String, Option<egui::ColorImage>) {
+        let image = match self.preview {
+            Preview::Field(raster) => raster.pages.into_iter().next().map(|p| p.image),
+            Preview::Capture(capture) => {
+                capture.frames.into_iter().flatten().next().map(|t| t.image)
+            }
+            Preview::Input(thumb) => Some(thumb.image),
+            Preview::Description => None,
+        };
+        (self.description, image)
+    }
     pub fn load(path: &Path, kind: Media, cancel: &AtomicBool) -> Result<Self, String> {
         let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
         let length = file.metadata().map_err(|e| e.to_string())?.len();
