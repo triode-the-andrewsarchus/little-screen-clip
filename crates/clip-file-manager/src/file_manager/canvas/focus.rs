@@ -281,19 +281,14 @@ fn open(
     let source = FileSource::capture_file(&file)?;
     let result = match ext.as_encoded_bytes() {
         b"canvas" => nested(&file, root, source.path(), ancestors, token)?,
-        b"pdf" => View::Paper(paper::Paper::new(
-            file.try_clone().map_err(|e| e.to_string())?,
-            sub,
-            token,
-        )?),
+        b"pdf" => View::Paper(paper::Paper::new(&file, sub, token)?),
         _ if !sub.is_empty() && assets::Kind::of(name) == Some(assets::Kind::Note) => {
             fragment(&file, sub, token)?
         }
         b"svg" => {
             let bytes = crate::file_source::read_file_snapshot(&held(&file), 8 << 20)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| "Unsupported SVG encoding")?;
-            let svg = clip_studios::retained::prepare_preview(text)?;
-            View::Vector(clip_ui::vectors::svg::Scene::new(svg.tree, svg.images)?)
+            View::Vector(files::diagram_strip::vector_scene(text)?)
         }
         _ if little_clip_core::audio::is_audio_path(path) => {
             View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
@@ -380,25 +375,39 @@ fn fragment(file: &File, sub: &str, token: &AtomicBool) -> Result<View, String> 
         clip_studios::text_preview::MarkdownExcerptView::new(data),
     ))
 }
+fn paragraph(text: &str, block: &str) -> Option<String> {
+    let suffix = format!("^{block}");
+    let mut lines = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            lines.clear();
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(body) = line.trim_end().strip_suffix(&suffix)
+            && (body.is_empty() || body.ends_with(char::is_whitespace))
+        {
+            lines.push(body);
+            return Some(lines.join("\n"));
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            lines.clear();
+        } else {
+            lines.push(line);
+        }
+    }
+    None
+}
+
 fn section(text: &str, sub: &str) -> Option<String> {
     let target = sub.trim_start_matches('#').trim();
     if let Some(block) = target.strip_prefix('^') {
-        let suffix = format!("^{block}");
-        let mut lines = Vec::new();
-        for line in text.lines() {
-            if let Some(body) = line.trim_end().strip_suffix(&suffix)
-                && (body.is_empty() || body.ends_with(char::is_whitespace))
-            {
-                lines.push(body);
-                return Some(lines.join("\n"));
-            }
-            if line.trim().is_empty() {
-                lines.clear()
-            } else {
-                lines.push(line)
-            }
-        }
-        return None;
+        return paragraph(text, block);
     }
     let mut depth = None;
     let mut out = Vec::new();

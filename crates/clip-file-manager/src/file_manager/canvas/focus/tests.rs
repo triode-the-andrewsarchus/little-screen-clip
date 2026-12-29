@@ -7,7 +7,11 @@ fn note_anchors_stop_at_sibling_headings_and_keep_child_sections() {
         section(note, "#waves").as_deref(),
         Some("## Waves\nwind\n### Notes\nboats ^blue")
     );
-    assert!(section(note, "#^blue").unwrap().ends_with("boats "));
+    assert_eq!(section(note, "#^blue").as_deref(), Some("boats "));
+    assert_eq!(
+        section("~~~\nfake ^blue\n~~~\nreal ^blue", "#^blue").as_deref(),
+        Some("real ")
+    );
     assert!(section(note, "#nothing").is_none());
     assert!(section("x^blue", "#^blue").is_none());
 }

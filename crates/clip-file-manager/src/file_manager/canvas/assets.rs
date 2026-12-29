@@ -280,6 +280,13 @@ impl Sources {
             return None;
         }
         let pixels = raster(&file, &source, self.edge, cancel)?;
+        // The gallery never upscales. An undersized result already
+        // contains all available pixels.
+        let can_refine = pixels.width.max(pixels.height) == self.edge;
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let pixels = color_image(pixels, self.edge)?;
         if matches!(format, Png | WebP) {
             let embedded = clip_file_formats::character_card::ImageMetadata::read(
                 &mut std::io::BufReader::new(&file),
@@ -287,30 +294,20 @@ impl Sources {
             );
             source.check_file(&file).ok()?;
             if let Some(card) = embedded.card {
-                return Some(Preview::Character(
-                    color_image(pixels, self.edge)?,
-                    Box::new(card),
-                ));
+                return Some(Preview::Character(pixels, Box::new(card)));
             }
             if let Some(graph) = embedded.workflow {
-                return Some(Preview::Workflow(color_image(pixels, self.edge)?, graph));
+                return Some(Preview::Workflow(pixels, graph));
             }
         }
         file.rewind().ok()?;
         if motion::animated(&file, format) {
             return Some(Preview::Animated(
-                color_image(pixels, self.edge)?,
+                pixels,
                 motion::Animation { source, format },
             ));
         }
-        // The gallery never upscales. An undersized result already
-        // contains all available pixels.
-        let can_refine = pixels.width.max(pixels.height) == self.edge;
-        let source = can_refine.then_some(source);
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        Some(Preview::Image(color_image(pixels, self.edge)?, source))
+        Some(Preview::Image(pixels, can_refine.then_some(source)))
     }
 }
 

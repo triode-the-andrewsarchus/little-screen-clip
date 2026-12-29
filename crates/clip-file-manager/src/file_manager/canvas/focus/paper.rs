@@ -12,9 +12,9 @@ pub(super) struct Paper {
     failure: bool,
 }
 impl Paper {
-    pub fn new(file: File, sub: &str, token: &AtomicBool) -> Result<Self, String> {
-        let source = FileSource::capture_file(&file)?;
-        let count = little_clip_core::pdf::get_pdf_info_cancellable(&held(&file), token)?
+    pub fn new(file: &File, sub: &str, token: &AtomicBool) -> Result<Self, String> {
+        let source = FileSource::capture_file(file)?;
+        let count = little_clip_core::pdf::get_pdf_info_cancellable(&held(file), token)?
             .page_count
             .max(1);
         let page = sub
@@ -24,7 +24,7 @@ impl Paper {
             .unwrap_or(1)
             .clamp(1, count);
         Ok(Self {
-            file: Arc::new(file),
+            file: Arc::new(file.try_clone().map_err(|e| e.to_string())?),
             source,
             count,
             page,

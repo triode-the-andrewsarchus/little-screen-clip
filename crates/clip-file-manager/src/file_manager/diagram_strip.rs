@@ -11,6 +11,11 @@ use std::{
     },
 };
 
+pub(super) fn vector_scene(text: &str) -> Result<Arc<clip_ui::vectors::svg::Scene>, String> {
+    let svg = clip_studios::retained::prepare_preview(text)?;
+    clip_ui::vectors::svg::Scene::new(svg.tree, svg.images)
+}
+
 pub(super) struct Document {
     pub format: Format,
     source: Arc<str>,
@@ -131,9 +136,7 @@ impl Document {
                 )
                 .ok_or("Diagram preview pixels unavailable")?;
                 let mut warnings = rendered.warnings;
-                let vector = match clip_studios::retained::prepare_preview(&rendered.svg)
-                    .and_then(|svg| clip_ui::vectors::svg::Scene::new(svg.tree, svg.images))
-                {
+                let vector = match vector_scene(&rendered.svg) {
                     Ok(scene) => Some(scene),
                     Err(error) => {
                         warnings.push(error);
