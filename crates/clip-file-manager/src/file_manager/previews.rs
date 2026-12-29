@@ -616,10 +616,21 @@ impl EntryPreviews {
         columns: super::ui::ListColumns,
         colors: crate::ui_appearance::WorkbenchColors,
     ) -> Option<Option<super::DocumentPosition>> {
+        entry.document_format()?;
+        Self::paint_record(ui, row, entry, columns, colors, self.listing(entry))
+    }
+
+    pub(super) fn paint_record(
+        ui: &mut egui::Ui,
+        row: egui::Rect,
+        entry: &Entry,
+        columns: super::ui::ListColumns,
+        colors: crate::ui_appearance::WorkbenchColors,
+        ready: Option<&super::shelf::preview::Ready>,
+    ) -> Option<Option<super::DocumentPosition>> {
         use super::{DocumentPosition, document_format::Format};
         let position = match entry.document_format()? {
             format @ (Format::JsonCanvas | Format::ObsidianBase | Format::Cartridge) => {
-                let ready = self.listing(entry);
                 let detail = ready.map_or("Loading preview…", |r| r.data.detail.as_str());
                 let strip =
                     super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
@@ -636,26 +647,16 @@ impl EntryPreviews {
                         .map(DocumentPosition::CanvasNode)
                 }
             }
-            Format::Database => {
-                super::database::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                    .map(DocumentPosition::DatabaseTable)
-            }
-            Format::Calendar => {
-                super::calendar::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                    .map(DocumentPosition::CalendarEvent)
-            }
-            Format::Mail => {
-                super::mail::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                    .map(DocumentPosition::MailAttachment)
-            }
-            Format::Book => {
-                super::ebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                    .map(DocumentPosition::BookChapter)
-            }
-            Format::Notebook => {
-                super::notebook::show_list(ui, row, entry, columns, self.listing(entry), colors)
-                    .map(DocumentPosition::NotebookCell)
-            }
+            Format::Database => super::database::show_list(ui, row, entry, columns, ready, colors)
+                .map(DocumentPosition::DatabaseTable),
+            Format::Calendar => super::calendar::show_list(ui, row, entry, columns, ready, colors)
+                .map(DocumentPosition::CalendarEvent),
+            Format::Mail => super::mail::show_list(ui, row, entry, columns, ready, colors)
+                .map(DocumentPosition::MailAttachment),
+            Format::Book => super::ebook::show_list(ui, row, entry, columns, ready, colors)
+                .map(DocumentPosition::BookChapter),
+            Format::Notebook => super::notebook::show_list(ui, row, entry, columns, ready, colors)
+                .map(DocumentPosition::NotebookCell),
             _ => return None,
         };
         Some(position)

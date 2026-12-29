@@ -1,6 +1,7 @@
 //! Read-only card projections. Keep only the part displayed on the board, never
 //! the full studio document, sample buffers, GPU renderer or source workspace.
 mod draw;
+mod records;
 use super::*;
 use crate::file_manager::{self as files, text_strip};
 use little_clip_core::{
@@ -21,6 +22,7 @@ pub(super) enum Card {
         Box<clip_file_formats::character_card::Summary>,
         TextureHandle,
     ),
+    Record(Box<records::Record>),
     Board(Arc<Summary>),
     Base(Arc<files::bases::Summary>),
     Sheet(Box<spreadsheet::SpreadsheetSheet>),
@@ -41,7 +43,16 @@ pub(super) fn accepts(path: &Path) -> bool {
     Format::for_path(path).is_some_and(|fmt| {
         matches!(
             fmt,
-            Format::Font
+            Format::Notebook
+                | Format::Book
+                | Format::Cartridge
+                | Format::Calendar
+                | Format::Mail
+                | Format::Database
+                | Format::Subtitle
+                | Format::Toolpath
+                | Format::VcvPatch
+                | Format::Font
                 | Format::JsonCanvas
                 | Format::ObsidianBase
                 | Format::Geography
@@ -143,6 +154,10 @@ fn isolated(file: &mut File, path: &Path, edge: u32, token: &AtomicBool) -> Opti
 }
 
 fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
+    bounded(image, edge).map(Output::Pixels)
+}
+
+fn bounded(image: ImageThumbnail, edge: u32) -> Option<ColorImage> {
     // Some strip readers supply a fixed-size image. Scale premultiplied pixels
     // directly so alpha edges stay clean and the overview stays within budget.
     if image.width.max(image.height) > edge {
@@ -150,12 +165,12 @@ fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
         let scaled = image::DynamicImage::ImageRgba8(rgba)
             .thumbnail(edge, edge)
             .into_rgba8();
-        return Some(Output::Pixels(ColorImage::from_rgba_premultiplied(
+        return Some(ColorImage::from_rgba_premultiplied(
             [scaled.width() as usize, scaled.height() as usize],
             &scaled,
-        )));
+        ));
     }
-    super::assets::color_image(image, edge).map(Output::Pixels)
+    super::assets::color_image(image, edge)
 }
 
 fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
@@ -235,6 +250,21 @@ fn midi(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 
 fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     let card = match Format::for_path(path) {
+        Some(Format::VcvPatch) => {
+            return pixels(files::vcv_strip::load(path, token).image?, edge);
+        }
+        Some(
+            Format::Notebook
+            | Format::Book
+            | Format::Cartridge
+            | Format::Calendar
+            | Format::Mail
+            | Format::Database
+            | Format::Subtitle
+            | Format::Toolpath,
+        ) => {
+            return records::load(path, edge, token);
+        }
         Some(Format::Font) => {
             let data = files::font_strip::load(path, token);
             return pixels(

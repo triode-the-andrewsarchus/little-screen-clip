@@ -1554,6 +1554,7 @@ pub(super) fn strip_cells(
 /// Absolute table positions shared by the header and every mixed List row.
 #[derive(Clone, Copy)]
 pub(super) struct ListColumns {
+    canvas: bool,
     left: f32,
     size: f32,
     modified: f32,
@@ -1567,6 +1568,7 @@ impl ListColumns {
     pub(super) fn new(header: Rect) -> Self {
         let name_width = (header.width() - 275.0).max(header.width() * 0.4);
         Self {
+            canvas: false,
             left: header.left(),
             size: header.left() + name_width,
             modified: header.left() + name_width + 120.0,
@@ -1574,6 +1576,12 @@ impl ListColumns {
             extra: None,
             extra_count: 0,
             metadata: None,
+        }
+    }
+    pub(super) fn canvas(rect: Rect) -> Self {
+        Self {
+            canvas: true,
+            ..Self::new(rect)
         }
     }
     pub(super) fn with_extra(mut self) -> Self {
@@ -2609,6 +2617,21 @@ pub(super) fn information_strip(
     columns: Option<ListColumns>,
     colors: WorkbenchColors,
 ) -> Rect {
+    // Board tiles already have a filename caption. Keep the domain detail
+    // and give the remaining space to the same renderer used by list rows.
+    if columns.is_some_and(|layout| layout.canvas) {
+        if row.height() < 84. {
+            return row;
+        }
+        ui.painter_at(row).text(
+            row.min,
+            egui::Align2::LEFT_TOP,
+            detail,
+            egui::FontId::proportional(13.),
+            colors.text_secondary,
+        );
+        return Rect::from_min_max(row.min + vec2(0., 22.), row.max);
+    }
     media_header(
         ui,
         Rect::from_min_size(row.min + vec2(6.0, 0.0), vec2(row.width() - 12.0, 24.0)),

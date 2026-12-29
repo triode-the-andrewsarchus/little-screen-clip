@@ -512,6 +512,55 @@ mod tests {
     }
 
     #[test]
+    fn file_strip_records_load_without_retaining_the_source_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut names = Vec::new();
+        for (name, source) in [
+            (
+                "mail.eml",
+                include_bytes!("../../../little-clip-core/tests/fixtures/email/harbor.eml")
+                    .as_slice(),
+            ),
+            (
+                "events.ics",
+                include_bytes!("../../../little-clip-core/tests/fixtures/calendar/harbor.ics"),
+            ),
+            (
+                "subs.vtt",
+                include_bytes!("../../../little-clip-core/tests/fixtures/subtitles/sample.vtt"),
+            ),
+            (
+                "job.gcode",
+                include_bytes!("../../../little-clip-core/tests/fixtures/gcode/frame.gcode"),
+            ),
+            (
+                "cells.ipynb",
+                include_bytes!("../../tests/fixtures/notebooks/sample.ipynb"),
+            ),
+            (
+                "schema.sqlite",
+                include_bytes!("../../tests/fixtures/database/harbor.sqlite"),
+            ),
+        ] {
+            names.push(name.to_owned());
+            std::fs::write(dir.path().join(name), source).unwrap();
+        }
+        let mut viewer = Viewer::load(
+            &board(dir.path(), &names),
+            &AtomicBool::new(false),
+            CompanionScope::Local,
+        )
+        .unwrap();
+        settle(&mut viewer);
+        for name in names {
+            assert!(
+                matches!(viewer.assets.cards.get(&name), Some(cards::Card::Record(_))),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn rich_tiles_stay_local_and_nested_boards_cannot_recurse() {
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path();
@@ -550,7 +599,9 @@ mod tests {
         assert!(matches!(&cards["route.geojson"], cards::Card::Map(_)));
         assert!(matches!(&cards["bank.sfz"],cards::Card::Samples(regions) if regions.len()==1));
         assert!(v.assets.texture("icon.svg").is_some());
-        assert!(v.assets.texture("graph.gv").is_some());
+        // Diagram workers re-exec the Files binary. The unit-test harness
+        // has no worker dispatch, so its expected result is highlighted source.
+        assert!(matches!(&cards["graph.gv"], cards::Card::Code(lines) if !lines.is_empty()));
         assert!(v.assets.markdown.contains_key("readme.md"));
         assert!(!cards.contains_key("../hidden.rs"));
         let restricted = Viewer::load(&path, &token, CompanionScope::SourceOnly).unwrap();

@@ -270,7 +270,11 @@ impl Source {
         self.load_scoped(CompanionScope::Local, token)
     }
 
-    fn load_scoped(self, scope: CompanionScope, token: &AtomicBool) -> Data {
+    pub(in crate::file_manager) fn load_scoped(
+        self,
+        scope: CompanionScope,
+        token: &AtomicBool,
+    ) -> Data {
         match self {
             Self::Checked {
                 source,

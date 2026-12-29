@@ -41,6 +41,51 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     }
     data
 }
+/// A passive notebook excerpt. Only saved results are read. No kernel is started.
+pub(super) fn canvas_excerpt(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
+    use prepare::PreparedOutput;
+    let document = model::load(path, token).ok()?;
+    let mut data = PreviewData::new(
+        String::new(),
+        format!("{} · {} cells", document.language, document.cells.len()),
+        Icon::Text,
+    );
+    // Prefer a saved result even when explanatory cells precede the first output.
+    let result = document
+        .cells
+        .iter()
+        .position(|cell| !cell.outputs.is_empty());
+    for (i, cell) in document
+        .cells
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i < 3 || Some(*i) == result)
+    {
+        data.text
+            .push_str(&format!("{} {}\n", cell.kind.label(), i + 1));
+        data.text.extend(cell.source.chars().take(320));
+        data.text.push_str("\n\n");
+        if Some(i) == result {
+            let prepared = prepare::prepare(cell, &document.language, token).ok()?;
+            for output in prepared.outputs.into_iter().take(4) {
+                match output {
+                    PreparedOutput::Text { label, text, .. } => {
+                        data.text.push_str(&format!("{label}  "));
+                        data.text.extend(text.chars().take(256));
+                    }
+                    PreparedOutput::Image(image) => {
+                        data.image = Some(image);
+                        break;
+                    }
+                    PreparedOutput::Message(message) => data.text.extend(message.chars().take(128)),
+                }
+                data.text.push('\n');
+            }
+            break;
+        }
+    }
+    Some(data)
+}
 fn summarize(document: &Document) -> Summary {
     let cells = document.cells.len();
     let code = document

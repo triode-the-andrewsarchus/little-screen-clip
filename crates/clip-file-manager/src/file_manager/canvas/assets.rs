@@ -502,7 +502,10 @@ impl Assets {
                         ctx.load_texture("canvas-poster", image, SAMPLER),
                     );
                 }
-                Ok(Some(Preview::Card(card))) => {
+                Ok(Some(Preview::Card(mut card))) => {
+                    if let cards::Card::Record(record) = &mut card {
+                        record.upload(ctx);
+                    }
                     self.cards.insert(request.name, card);
                 }
                 Ok(Some(Preview::Note(text, markdown))) => {

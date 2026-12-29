@@ -20,6 +20,7 @@ impl Card {
             Self::Character(card, portrait) => {
                 files::character_card::strip(ui, rect, Some(portrait), card, c);
             }
+            Self::Record(record) => record.paint(ui, rect, c),
             Self::License(matched) => {
                 painter.text(
                     rect.min,

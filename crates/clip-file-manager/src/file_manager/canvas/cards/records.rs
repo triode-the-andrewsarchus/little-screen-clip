@@ -1,0 +1,127 @@
+//! Reuse the passive part of a Files strip. Decoding and image preparation
+//! finish before the temporary source goes away. No row can initiate a read.
+use super::*;
+use files::{
+    filesystem::Entry,
+    shelf::preview::{Ready, Source},
+    ui::ListColumns,
+};
+
+pub(in crate::file_manager::canvas) struct Record {
+    entry: Entry,
+    ready: Ready,
+    image: Option<ColorImage>,
+}
+
+pub(super) fn load(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let child = std::fs::read_dir(path.parent()?)
+        .ok()?
+        .flatten()
+        .find(|child| child.path() == path)?;
+    let entry = files::filesystem::read_entry(child, true);
+    let format = entry.document_format()?;
+    let mut data = if format == Format::Notebook {
+        files::notebook::canvas_excerpt(path, token)?
+    } else {
+        let source = Source::for_document(format, path.into(), entry.revision);
+        let data = source.load_scoped(CompanionScope::SourceOnly, token);
+        if matches!(data.payload, PreviewPayload::Empty) {
+            return None;
+        }
+        data
+    };
+    if format == Format::Book
+        && let Some(image) = data.image.take()
+    {
+        return pixels(image, edge);
+    }
+    let image = data.image.take().and_then(|image| bounded(image, edge));
+    let ready = Ready::new(data);
+    Some(Output::Card(Card::Record(Box::new(Record {
+        entry,
+        ready,
+        image,
+    }))))
+}
+
+impl Record {
+    pub(in crate::file_manager::canvas) fn upload(&mut self, ctx: &egui::Context) {
+        if let Some(image) = self.image.take() {
+            self.ready.texture =
+                Some(ctx.load_texture("canvas-record", image, egui::TextureOptions::LINEAR));
+        }
+    }
+
+    fn excerpt(&self, ui: &Ui, rect: Rect, colors: WorkbenchColors) {
+        let mut body = rect;
+        let painter = ui.painter_at(rect);
+        if let Some(texture) = &self.ready.texture {
+            let size = texture.resolution_vec2();
+            let fit = (rect.size() * vec2(1., 0.54) / size).min_elem();
+            let art = Rect::from_center_size(
+                rect.center_bottom() - vec2(0., size.y * fit / 2.),
+                size * fit,
+            );
+            painter.image(
+                texture.id(),
+                art,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+            body.max.y = art.top() - 3.;
+        }
+        let p = ui.painter_at(body);
+        p.text(
+            body.min,
+            egui::Align2::LEFT_TOP,
+            &self.ready.data.detail,
+            egui::FontId::proportional(13.),
+            colors.link,
+        );
+        p.galley(
+            body.min + vec2(0., 20.),
+            p.layout(
+                self.ready.data.text.clone(),
+                egui::FontId::monospace(12.),
+                colors.text_primary,
+                body.width(),
+            ),
+            colors.text_primary,
+        );
+    }
+
+    pub(super) fn paint(&self, parent: &mut Ui, rect: Rect, colors: WorkbenchColors) {
+        if rect.width() < 105. || rect.height() < 48. {
+            parent.painter_at(rect).text(
+                rect.min,
+                egui::Align2::LEFT_TOP,
+                &self.ready.data.detail,
+                egui::FontId::proportional(11.),
+                colors.text_secondary,
+            );
+            return;
+        }
+        let mut child = parent.new_child(egui::UiBuilder::new().max_rect(rect));
+        child.set_clip_rect(rect.intersect(parent.clip_rect()));
+        // Selection and dragging belong to the board. No strip copy actions.
+        child.disable();
+        child.set_opacity(1.);
+        let columns = ListColumns::canvas(rect);
+        let entry = &self.entry;
+        let ready = Some(&self.ready);
+        match entry.document_format() {
+            Some(Format::Notebook) => self.excerpt(&child, rect, colors),
+            Some(Format::Toolpath) => {
+                files::gcode::show_list(&mut child, rect, entry, columns, ready, colors);
+            }
+            Some(Format::Subtitle) => {
+                files::subtitle_strip::show_list(&mut child, rect, entry, columns, ready, colors);
+            }
+            _ => {
+                files::previews::EntryPreviews::paint_record(
+                    &mut child, rect, entry, columns, colors, ready,
+                );
+            }
+        }
+    }
+}
