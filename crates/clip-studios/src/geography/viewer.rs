@@ -1,5 +1,6 @@
 //! Viewer state and coordination of geography, terrain, and astronomy.
 
+pub(super) mod activity;
 mod assets_panel;
 mod astronomy;
 mod coverage;
@@ -176,6 +177,7 @@ impl Viewer {
             title: String::new(),
             capture_time: None,
             features: Vec::new(),
+            activity_plots: Vec::new(),
             bounds: [0.0, 0.0, 1.0, 1.0],
             geographic_bounds: None,
             notes: Vec::new(),
@@ -546,22 +548,19 @@ impl Viewer {
         self.timeline.show(ui, rect, body, Utc::now(), source);
     }
 
-    fn paint_map(
-        &mut self,
+    fn map_footer(
+        &self,
         ui: &mut egui::Ui,
         colors: WorkbenchColors,
-        mut photos: Option<&mut (dyn PhotoLayer + '_)>,
-    ) {
+        available: egui::Rect,
+    ) -> (f32, Option<egui::Rect>) {
         let feature = self.document.features.get(self.selected);
+        let activity = !self.document.activity_plots.is_empty();
         let profile_visible = self.moon_camera.is_none()
-            && feature.is_some_and(|feature| {
-                feature.kind != Kind::Point && feature.elevation.is_some() && feature.points > 1
-            });
-        let mut available = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-        available.max.y -= ui.spacing().item_spacing.y;
-        if !available.is_positive() {
-            return;
-        }
+            && (activity
+                || feature.is_some_and(|feature| {
+                    feature.kind != Kind::Point && feature.elevation.is_some() && feature.points > 1
+                }));
         // Measure the bottom rows in their actual layout so wrapped labels,
         // legends and errors never compete with the map for the same space.
         let mut footer = ui.new_child(
@@ -578,6 +577,20 @@ impl Viewer {
                 )
                 .0
         });
+        let profile = if let Some(rect) = profile
+            && activity
+        {
+            activity::paint(
+                ui,
+                rect,
+                &self.document.activity_plots,
+                colors,
+                Some(self.config.geography.units),
+            );
+            None
+        } else {
+            profile
+        };
         self.map_status(&mut footer);
         if let Some(error) = &self.render_error {
             footer.colored_label(colors.warning, error);
@@ -591,7 +604,34 @@ impl Viewer {
         {
             scale.legend(&mut footer);
         }
-        let map_height = footer.available_height();
+        (footer.available_height(), profile)
+    }
+
+    fn paint_map(
+        &mut self,
+        ui: &mut egui::Ui,
+        colors: WorkbenchColors,
+        mut photos: Option<&mut (dyn PhotoLayer + '_)>,
+    ) {
+        let mut available = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        available.max.y -= ui.spacing().item_spacing.y;
+        if !available.is_positive() {
+            return;
+        }
+        if self.moon_camera.is_none()
+            && self.document.points == 0
+            && !self.document.activity_plots.is_empty()
+        {
+            activity::paint(
+                ui,
+                available,
+                &self.document.activity_plots,
+                colors,
+                Some(self.config.geography.units),
+            );
+            return;
+        }
+        let (map_height, profile) = self.map_footer(ui, colors, available);
         if map_height < 1.0 {
             return;
         }

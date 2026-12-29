@@ -1,5 +1,7 @@
 //! Bounded WGS84 geometry and offline map/profile preparation.
 pub mod basemap;
+mod fit;
+pub use fit::{ActivityMetric, ActivityPlot};
 mod geojson;
 mod kml;
 pub mod places;
@@ -11,6 +13,7 @@ pub mod trajectory;
 pub mod units;
 use chrono::{DateTime, Utc};
 use roxmltree::{Document as Xml, Node};
+use std::sync::atomic::AtomicBool;
 
 /// Maximum encoded geographic document size.
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -109,6 +112,8 @@ pub struct Document {
     pub capture_time: Option<DateTime<Utc>>,
     /// Features in source order.
     pub features: Vec<Feature>,
+    /// Sensor plots in recording order, including readings without a GPS fix.
+    pub activity_plots: Vec<ActivityPlot>,
     /// Projected bounds [minimum x, minimum y, maximum x, maximum y].
     pub bounds: [f64; 4],
     /// Unwrapped WGS84 [west, south, east, north], using the same compact
@@ -140,8 +145,19 @@ impl Document {
 
     /// Loads a supported geographic file through a bounded, revision-checked snapshot.
     pub fn from_path(path: &std::path::Path) -> Result<Self, String> {
+        Self::from_path_cancellable(path, &AtomicBool::new(false))
+    }
+
+    /// Opens a bounded snapshot and checks for cancellation during FIT decoding.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable, invalid or cancelled imports.
+    pub fn from_path_cancellable(
+        path: &std::path::Path,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
         let bytes = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
-        Self::parse_named(path, &bytes)
+        Self::parse_named(path, &bytes, cancelled)
     }
 
     /// Loads a geographic document from a retained file and its original format hint.
@@ -151,10 +167,14 @@ impl Document {
     ) -> Result<Self, String> {
         let (bytes, _) = crate::file_source::read_held_snapshot(file, MAX_BYTES)
             .map_err(|error| error.to_string())?;
-        Self::parse_named(path, &bytes)
+        Self::parse_named(path, &bytes, &AtomicBool::new(false))
     }
 
-    fn parse_named(path: &std::path::Path, bytes: &[u8]) -> Result<Self, String> {
+    fn parse_named(
+        path: &std::path::Path,
+        bytes: &[u8],
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
         match path
             .extension()
             .unwrap_or_default()
@@ -167,6 +187,7 @@ impl Document {
             Some("kml") => kml::parse(bytes),
             Some("kmz") => kml::archive(bytes),
             Some("tcx") => tcx::parse(bytes),
+            Some("fit") => fit::parse(bytes, cancelled),
             Some("poi") => poi::parse(
                 path.file_stem()
                     .unwrap_or_default()
@@ -456,6 +477,7 @@ fn prepare(
         notes.push("No supplied positions; source attributes remain available.".into());
         return Ok(Document {
             title,
+            activity_plots: Vec::new(),
             capture_time: None,
             features: raw
                 .into_iter()
@@ -508,6 +530,7 @@ fn prepare(
     }
     Ok(Document {
         title,
+        activity_plots: Vec::new(),
         capture_time: None,
         features,
         bounds,

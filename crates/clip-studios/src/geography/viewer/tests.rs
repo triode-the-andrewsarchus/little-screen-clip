@@ -416,3 +416,39 @@ fn eagle_inspector_and_lunar_map_link_to_each_other() {
     frame(&mut viewer, click(rect.center()));
     assert!(viewer.solar_system.is_some() && viewer.moon_camera.is_none());
 }
+
+#[test]
+fn fit_preview_and_full_view_draw_all_four_sensor_channels() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../little-clip-core/tests/fixtures/geography/harbor.fit");
+    let token = AtomicBool::new(false);
+    let (detail, preview) = load(&path, &token).unwrap();
+    assert_eq!(detail, "FIT · 46 positions · 4 plots");
+    let viewer = Viewer::load(&path, &token).unwrap();
+    let ctx = egui::Context::default();
+    let colors = WorkbenchColors::from_palette(&AppPalette::default());
+    for (doc, units, height) in [
+        (&preview.document, None, 56.0),
+        (
+            &viewer.document,
+            Some(little_clip_core::geography::units::Units::Metric),
+            160.0,
+        ),
+    ] {
+        let output = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(840.0, height));
+                activity::paint(ui, rect, &doc.activity_plots, colors, units);
+            });
+        });
+        for (label, color) in [
+            ("Elevation", colors.success),
+            ("Heart rate", colors.danger),
+            ("Cadence", colors.link),
+            ("Speed", colors.accent),
+        ] {
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with(label))), "{label}");
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::LineSegment{stroke, ..} if stroke.color == color)), "{label}");
+        }
+    }
+}

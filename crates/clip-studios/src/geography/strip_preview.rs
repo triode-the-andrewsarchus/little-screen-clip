@@ -16,7 +16,7 @@ pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> 
     if token.load(Ordering::Relaxed) {
         return Err("Geography opening cancelled".into());
     }
-    let result = Document::from_path(path);
+    let result = Document::from_path_cancellable(path, token);
     if token.load(Ordering::Relaxed) {
         return Err("Geography opening cancelled".into());
     }
@@ -31,11 +31,19 @@ pub struct Preview {
 
 pub fn load(path: &Path, token: &AtomicBool) -> Result<(String, Preview), String> {
     let mut document = read(path, token)?;
-    let detail = format!(
-        "{} shapes · {} positions",
-        document.shape_count(),
-        document.points
-    );
+    let detail = if document.activity_plots.is_empty() {
+        format!(
+            "{} shapes · {} positions",
+            document.shape_count(),
+            document.points
+        )
+    } else {
+        format!(
+            "FIT · {} positions · {} plots",
+            document.points,
+            document.activity_plots.len()
+        )
+    };
     document.features.truncate(32);
     let mut remaining = 512;
     for feature in &mut document.features {
@@ -113,6 +121,26 @@ fn paint_strip_map(
 }
 
 impl Preview {
+    fn activity_strip(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        maps: &mut Strips,
+        colors: WorkbenchColors,
+    ) {
+        let mut charts = rect;
+        if self.context.is_some() {
+            let mut map = rect;
+            map.set_width((rect.width() * 0.36).min(240.0));
+            if rect.width() < 160.0 {
+                map = rect;
+            }
+            paint_strip_map(ui, map, self, maps, colors);
+            charts.min.x = map.right() + 2.0;
+        }
+        super::viewer::activity::paint(ui, charts, &self.document.activity_plots, colors, None);
+    }
+
     /// Project the map and its overlay into a single tile without a row legend.
     pub fn paint_map(
         &self,
@@ -121,7 +149,11 @@ impl Preview {
         maps: &mut Strips,
         colors: WorkbenchColors,
     ) {
-        paint_strip_map(ui, rect, self, maps, colors);
+        if self.document.activity_plots.is_empty() {
+            paint_strip_map(ui, rect, self, maps, colors);
+        } else {
+            self.activity_strip(ui, rect, maps, colors);
+        }
     }
 }
 
@@ -132,6 +164,10 @@ pub fn show_list(
     maps: &mut Strips,
     colors: WorkbenchColors,
 ) -> Option<usize> {
+    if !preview.document.activity_plots.is_empty() {
+        preview.activity_strip(ui, rect, maps, colors);
+        return super::preview_hovered(ui, rect).then_some(0);
+    }
     let map = egui::Rect::from_min_max(
         rect.min,
         egui::pos2(rect.left() + rect.width().min(240.0), rect.bottom()),
