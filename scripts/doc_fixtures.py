@@ -1,6 +1,8 @@
 """Small owned inputs for Files. No samples are taken from the user's desktop."""
 import base64
+import gzip
 import json
+import lzma
 import math
 from pathlib import Path
 import shutil
@@ -15,12 +17,15 @@ import ui_acceptance_fixtures as fixtures
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / 'crates/little-clip-core/tests/fixtures'
 FILES = ROOT / 'crates/clip-file-manager/tests/fixtures'
+FORMATS = ROOT / 'crates/clip-file-formats/tests/fixtures'
 SCENES = ROOT / 'crates/little-clip-scene/tests/fixtures'
 DIAGRAMS = ROOT / 'docs/examples/diagrams'
 
 SAMPLES = {
     'subtitles': CORE / 'subtitles/sample.vtt',
     'video': CORE / 'video/playback-colors.mp4',
+    'mpeg-video': CORE / 'video/synthetic.m2v',
+    'tracker': CORE / 'audio/synthetic.xm',
     'instruments': CORE / 'multisample/harbor.sf2',
     'codecs': CORE / 'panels.jxl',
     'layers': CORE / 'layered.kra',
@@ -30,6 +35,8 @@ SAMPLES = {
     'handwriting': CORE / 'notebooks/xournal/load/pages.xopp',
     'notebook': FILES / 'notebooks/sample.ipynb',
     'books': CORE / 'ebooks/journey.epub',
+    'comics': FILES / 'comic.cbt',
+    'columnar': FORMATS / 'channels.parquet',
     'email': CORE / 'email/harbor.eml',
     'calendar': CORE / 'calendar/harbor.ics',
     'database': FILES / 'database/harbor.sqlite',
@@ -193,6 +200,128 @@ def reference_examples(sample, audio):
     sample('notation', 'exercise.abc').write_text('X:1\nT:Scale exercise\nL:1/4\nK:C\nCDEF|GABc|cBAG|FEDC|\n')
 
 
+def activity_recording():
+    """Encode a small FIT activity with signed semicircle coordinates and sensors."""
+    def definition(local, message, fields):
+        return struct.pack('<BBBH B', 0x40 | local, 0, 0, message, len(fields)) + bytes(
+            byte for field in fields for byte in field)
+
+    def checksum(data):
+        crc = 0
+        for byte in data:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        return struct.pack('<H', crc)
+
+    body = definition(1, 0, [(0, 1, 0)]) + bytes([1, 4])
+    body += definition(0, 20, [(253, 4, 0x86), (0, 4, 0x85), (1, 4, 0x85),
+                               (2, 2, 0x84), (3, 1, 2), (5, 4, 0x86)])
+    for index in range(12):
+        latitude = round((44.02 + index * .0004) * (2**31 / 180))
+        longitude = round((-68.21 + index * .0003) * (2**31 / 180))
+        body += struct.pack('<BIiiHBI', 0, 1110000000 + index * 8, latitude, longitude,
+                            2640 + index * 5, 85 + index * 2, index * 5200)
+    header = struct.pack('<BBHI4s', 14, 0x10, 2100, len(body), b'.FIT')
+    data = header + checksum(header) + body
+    return data + checksum(data)
+
+
+def scientific_examples(sample):
+    cards = [('SIMPLE', 'T'), ('BITPIX', '8'), ('NAXIS', '2'), ('NAXIS1', '64'),
+             ('NAXIS2', '48'), ('OBJECT', "'Synthetic sky'"), ('EXPTIME', '3.0')]
+    header = (''.join(f'{name:<8}= {value:>20}{"":50}' for name, value in cards)
+              + 'END').encode().ljust(2880, b' ')
+    pixels = bytes(min(255, round(20 + 230 * math.exp(-((x-38)**2+(y-28)**2)/75)
+                                 + 115 * math.exp(-((x-15)**2+(y-12)**2)/12)))
+                   for y in range(48) for x in range(64))
+    sample('astronomy', 'survey.fits').write_bytes(header + pixels.ljust(5760, b'\0'))
+    header = json.dumps({'__metadata__': {'name': 'Synthetic sensor weights'},
+                         'sensor.weights': {'dtype': 'F32', 'shape': [2, 3], 'data_offsets': [0, 24]},
+                         'sensor.bias': {'dtype': 'F32', 'shape': [2], 'data_offsets': [24, 32]}}).encode()
+    header += b' ' * (-len(header) % 8)
+    sample('tensor-models', 'sensor.safetensors').write_bytes(
+        struct.pack('<Q', len(header)) + header + struct.pack('<8f', 1, 2, 3, 0, .5, 1, 0, .25))
+
+
+def inspection_examples(sample):
+    sample('can-database', 'console.dbc').write_text('VERSION "Synthetic console"\n\n'
+        'NS_ :\n\nBS_:\n\nBU_: Console\n\nBO_ 291 ConsoleReading: 8 Console\n'
+        ' SG_ Temperature : 0|12@1+ (0.1,-40) [-40|180] "C" Console\n'
+        ' SG_ Signal : 16|8@1+ (1,0) [0|255] "dB" Console\n')
+    sample('http-archive', 'requests.har').write_text(json.dumps({'log': {'version': '1.2', 'entries': [
+        {'startedDateTime': f'2026-04-02T09:00:00.{start:03d}Z', 'time': duration,
+         'request': {'method': 'GET', 'url': f'https://example.org/{name}'},
+         'response': {'status': status, 'bodySize': size},
+         'timings': {'dns': 5, 'connect': 12, 'wait': duration - 30, 'receive': 13}}
+        for start, duration, name, status, size in [(0, 115, 'index.html', 200, 2200),
+            (85, 45, 'layout.css', 200, 790), (140, 190, 'overview.png', 200, 16240),
+            (152, 70, 'archive.js', 404, 120)] ]}}))
+    sample('chess', 'opening.pgn').write_text('[Event "Fixture review"]\n[White "Avery"]\n'
+        '[Black "Robin"]\n[Result "*"]\n\n1. d4 d5 2. Nf3 Nf6 3. Bf4 e6 4. e3 c5 *\n')
+    sample('genealogy', 'family.ged').write_text('0 HEAD\n1 SOUR FIXTURE\n1 GEDC\n2 VERS 5.5.1\n'
+        '0 @I1@ INDI\n1 NAME Avery /Vale/\n1 FAMS @F1@\n0 @I2@ INDI\n1 NAME Robin /Vale/\n'
+        '1 FAMS @F1@\n0 @I3@ INDI\n1 NAME Jules /Vale/\n1 FAMC @F1@\n0 @F1@ FAM\n'
+        '1 HUSB @I1@\n1 WIFE @I2@\n1 CHIL @I3@\n0 TRLR\n')
+    sample('mailbox', 'dispatch.mbox').write_text('From office@example.org Tue Jan 06 09:00:00 2026\n'
+        'From: Harbor Desk <office@example.org>\nSubject: Pier inspection\n\nMeet at the east gate.\n\n'
+        'From surveys@example.org Tue Jan 06 09:15:00 2026\n'
+        'From: Surveys <surveys@example.org>\nSubject: Tide measurements\n\nThe first reading is ready.\n')
+    sample('web-archive', 'notice.mhtml').write_bytes(b'Subject: Notice archive\r\n'
+        b'Content-Type: text/html; charset=utf-8\r\n\r\n<h1>Harbor archive</h1><p>Pier 4 opens at dawn.</p>')
+    with ZipFile(sample('cad-package', 'bracket.FCStd'), 'w') as archive:
+        archive.writestr('Document.xml', '<Document><Objects><Object name="Bracket" type="PartDesign::Body"/>'
+            '<Object name="Pad" type="PartDesign::Pad"/></Objects><ObjectData><Object name="Bracket">'
+            '<Properties><Property name="Label"><String value="Mounting bracket"/></Property>'
+            '<Property name="Group"><LinkList><Link value="Pad"/></LinkList></Property></Properties>'
+            '</Object><Object name="Pad"><Properties><Property name="Length"><Float value="24"/>'
+            '</Property></Properties></Object></ObjectData></Document>')
+    with ZipFile(sample('score-package', 'exercise.mscz'), 'w') as archive:
+        archive.writestr('exercise.mscx', '<museScore version="4.0"><programVersion>4.0</programVersion><Score>'
+            '<metaTag name="workTitle">Rhythm exercise</metaTag><Part><trackName>Clap</trackName></Part>'
+            '<Staff><Measure><voice><Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note>'
+            '</Chord></voice></Measure></Staff></Score></museScore>')
+    with ZipFile(sample('music-project', 'field-recordings.dawproject'), 'w') as archive:
+        archive.writestr('metadata.xml', '<MetaData><Title>Field recordings</Title><Artist>Harbor Desk</Artist></MetaData>')
+        archive.writestr('project.xml', '''<Project version="1.0"><Application name="Fixture"/>
+<Transport><Tempo value="108"/><TimeSignature numerator="4" denominator="4"/></Transport>
+<Structure><Track id="a" name="Pier" color="#178777" contentType="audio"/>
+<Track id="b" name="Wind" color="#7B62A3" contentType="audio"/></Structure>
+<Arrangement><Lanes timeUnit="beats"><Lanes track="a"><Clips>
+<Clip name="First reading" time="0" duration="9"/><Clip name="Second reading" time="13" duration="5"/>
+</Clips></Lanes><Lanes track="b"><Clips><Clip name="Wind log" time="4" duration="16"/>
+</Clips><Points><Target parameter="gain"/><RealPoint time="4" value="0.2"/>
+<RealPoint time="9" value="0.8"/></Points></Lanes></Lanes></Arrangement></Project>''')
+    scientific_examples(sample)
+
+
+def new_media_examples(sample, audio):
+    captions = sample('ttml', 'gate.ttml')
+    captions.write_text('''<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+<p begin="0.2s" end="1.8s">The east gate is open.</p>
+<p begin="1.3s" end="3.2s">Watch for the incoming tide.</p>
+<p begin="3.8s" end="5.0s">Use the handrail.</p>
+</div></body></tt>''')
+    cue = sample('cue-sheet', 'frequency-sweep.cue')
+    cue.write_text('TITLE "Frequency sweep"\nFILE "sweep.wav" WAVE\n  TRACK 01 AUDIO\n'
+                   '    TITLE "Low range"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n'
+                   '    TITLE "High range"\n    INDEX 01 00:02:00\n')
+    shutil.copyfile(audio, cue.with_name('sweep.wav'))
+    sample('fitness', 'lookout.fit').write_bytes(activity_recording())
+    with ZipFile(sample('print-package', 'marker.3mf'), 'w') as archive:
+        archive.writestr('3D/3dmodel.model', '''<model unit="millimeter"><metadata name="Title">Pier marker</metadata>
+<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="24" y="0" z="0"/>
+<vertex x="0" y="18" z="0"/><vertex x="7" y="7" z="12"/></vertices><triangles>
+<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>
+</triangles></mesh></object></resources><build><item objectid="1"/></build></model>''')
+    sample('cad-drawing', 'marker.dxf').write_text('0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nOutline\n'
+        '70\n1\n10\n0\n20\n0\n10\n24\n20\n0\n10\n24\n20\n18\n10\n0\n20\n18\n'
+        '0\nCIRCLE\n8\nDrill\n10\n12\n20\n9\n40\n3\n0\nENDSEC\n0\nEOF\n')
+    shutil.copyfile(FILES / 'comic.cb7', sample('packed-archives', 'field-notes.7z'))
+    sample('compressed-stream', 'notices.txt.xz').write_bytes(lzma.compress(TEXT['text'][1].encode()))
+
+
 def samples(root):
     """Create a private directory per strip, including any paired sidecars."""
     paths = {}
@@ -224,6 +353,8 @@ def samples(root):
         stream.writeframes(b''.join(struct.pack('<h', int(26000 * math.sin(i * (.04 + i / 110000)) *
                                                           (0.15 + .85 * math.sin(i/5000)**2))) for i in range(64000)))
     reference_examples(sample, paths['audio'])
+    new_media_examples(sample, paths['audio'])
+    inspection_examples(sample)
     sample('rack', 'filter.vcv').write_text(rack())
     sample('binary', 'ramp.bin').write_bytes(bytes(range(256)) * 10)
     sample('system', 'null').write_bytes(b'')

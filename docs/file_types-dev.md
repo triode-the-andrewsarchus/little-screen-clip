@@ -169,7 +169,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.3g2` — 3GPP2 multimedia; playback and timeline strips via FFmpeg
     - [x] `.asf` — Advanced Systems Format; playback and timeline strips via FFmpeg
     - [x] `.f4v` — Flash MP4 video; playback and timeline strips via FFmpeg
-    - [ ] `.m1v`, `.m2v` — MPEG-1 / MPEG-2 elementary video stream
+    - [x] `.m1v`, `.m2v` — Elementary MPEG video, timeline and playback when stream information is available. Duration can be estimated.
     - [x] `.mxf` — Material eXchange Format; video playback, frame thumbnails, timeline strips and hover scrubbing through the shared bounded FFmpeg/Timelens paths (available codecs depend on installed helpers)
       - [ ] Material Package metadata, track timecodes, and descriptive metadata tracks
     - [x] `.qt` — QuickTime movie; playback and timeline strips via FFmpeg
@@ -185,7 +185,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.ass` — Advanced SubStation Alpha v4+; UTF-8 cue timeline/list strip, speaker and style metadata, cue/source navigation and guarded source editing; styles, override tags, comments and attachments remain passive and preserved in source
     - [x] `.ssa` — SubStation Alpha v4; UTF-8 cue timeline/list strip, event metadata and source editing; preserves legacy marks, styles, comments and override text without applying them
     - [x] `.vtt` — WebVTT; UTF-8 cue timeline and list strip, cue/source navigation and guarded text editing; preserves header, comments, styles, regions, identifiers and cue settings in source (styles/markup are passive; timeline uses local cue times, not external clock mappings)
-    - [ ] `.ttml` — Timed Text Markup Language
+    - [x] `.ttml` — TTML paragraphs with media-relative clock, offset, frame and tick timing. The source editor retains the XML.
+      - [ ] Sequential containers, wall-clock timing, timed span playback and rendered styles.
 - [ ] Audio
   - [x] `.aif`, `.aiff`, `.aifc` — AIFF/AIFC PCM and floating-point audio; Audio Studio, playback, waveform strips and region export
     - [ ] AIFF annotation (`ANNO`), comment (`COMT`), and embedded ID3 chunks
@@ -203,7 +204,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Broadcast Wave `iXML` production, track, and scene metadata
     - [ ] WAV cue/region metadata (`cue` points, `LIST/adtl` chunks: `labl`, `note`, `ltxt`)
     - [ ] WAV sampler metadata (`smpl` chunk loops, sample release/sustain points, and root notes)
-  - [ ] `.cue` — Optical disc cue sheet (track layout, start/index positions, pregap duration, CD-Text metadata [title, performer], and companion binary/audio file references)
+  - [x] `.cue` — Select a local album chapter to play from its INDEX 01 to the next chapter on that file.
+    - [ ] Pregap and CD-Text inspection, binary disc images.
   - [x] Files and Canvas use the media worker to prepare the following formats as seekable PCM. The encoded source limit is 512 MiB and the PCM limit is 256 MiB. Region export preserves the original file.
   - [x] `.ac3` — Dolby Digital
   - [x] `.ape` — Monkey’s Audio
@@ -297,15 +299,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.map` — JavaScript / CSS source map (May need disambiguation with game engine level / GIS map files)
     - [ ] `.mdx` — Markdown with embedded JSX components
       - [ ] Front matter parsing (YAML, TOML) and exported component / layout metadata
-    - [ ] `.parquet` — Apache Parquet columnar storage
+    - [x] `.parquet` — row and row-group counts, column schema, sample statistics and virtualized first-batch grid.
       - [ ] File metadata footer (schema, row group counts, creator string, key-value metadata dictionaries)
-    - [ ] `.arrow`, `.feather` — Apache Arrow IPC stream and Feather columnar tables (schema definitions, record batches, dictionary encodings, compression codecs, and metadata dictionaries)
+    - [x] `.arrow`, `.feather` — Arrow IPC file/stream and Feather v2 schemas and sampled rows.
+      - [ ] Full batch paging and encoding details.
     - [ ] `.raml` — RESTful API Modeling Language
     - [ ] OpenAPI / Swagger (`openapi.yaml`, `openapi.json`, `swagger.yaml`, `swagger.json`) — RESTful API specifications (API info, paths, HTTP operations, request/response schemas, parameters, and security definitions)
     - [x] `.sqlite`, `.sqlite3`, `.db`, `.db3` — read-only bounded SQLite snapshot browser with clickable schema strips, table selection, 200-row paging, shared virtualized grid, declared columns/foreign keys and guarded rename
       - [x] Database schema definitions, `PRAGMA user_version` and `PRAGMA application_id`
       - [ ] Live WAL/journal merging, complete table row counts, query console, evaluated views/virtual/generated columns and database editing (checkpointed main file only; 128 MiB input, 512 objects, first 32 ordinary columns per page)
-    - [ ] `.duckdb`, `.ddb` — DuckDB analytical database (table definitions, columnar schema types, view catalog, and row count statistics)
+    - [x] `.duckdb`, `.ddb` — base table names, estimated row counts and first-table column types and sample.
+      - [ ] Table selection, view catalogs and paging beyond the first batch.
     - [ ] `.styl`, `.stylus` — Stylus stylesheet
     - [ ] `.ttl`, `.n3`, `.nq`, `.nt` — RDF semantic data formats (Turtle, Notation3, N-Quads, N-Triples)
     - [ ] `.webmanifest`, `.webapp` — Web App Manifest
@@ -472,7 +476,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Remaining OPF metadata (identifiers, languages, dates, subjects and custom refinements)
   - [ ] `.azw3` — Kindle Format 8
   - [ ] `.mobi` — Mobipocket
-  - [ ] `.fb2` — FictionBook
+  - [x] `.fb2` — FictionBook chapters, metadata and embedded artwork in the offline book reader.
   - [ ] `.djvu`, `.djv` — scanned-document format
   - [x] `.ppt`, `.pptx`, `.odp`
     - [ ] Presentation properties, slide titles, and presentation notes
@@ -485,7 +489,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] File keywords (`#+TITLE:`, `#+AUTHOR:`, `#+TAGS:`) and property drawers (`:PROPERTIES:`)
   - [ ] `.xps`, `.oxps` — XML Paper Specification
   - [ ] `.chm` — Compiled HTML Help
-  - [ ] `.mht`, `.mhtml` — MIME HTML web archive
+  - [x] `.mht`, `.mhtml` — offline MIME text and HTML body with an attachment inventory.
+    - [ ] Reconstructing page layout with embedded resources.
   - [ ] `.ris` — Research Information Systems bibliography format
   - [ ] `.bib` — BibTeX bibliography database (entry types `@article`, `@book`, `@inproceedings`, `@techreport`; citation keys, authors, titles, journal/conference metadata, DOIs, and abstracts)
   - [ ] UI/UX design, publishing, and visual canvases
@@ -520,20 +525,22 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.gltf`
       - [ ] Asset metadata (`asset.copyright`, `asset.generator`, `asset.version`)
       - [ ] Khronos extension declarations (`extensionsUsed`, `extensionsRequired`)
-    - [ ] `.vrm` — VRM 3D humanoid avatar (glTF-based; humanoid bone mapping, blend shape / facial expression morphs, spring bone secondary animation physics, and avatar license metadata)
+    - [x] `.vrm` — VRM 0.x and 1.x embedded meshes in their saved bind pose, license, author, bone and expression summaries.
+      - [ ] Expression controls, skin animation and spring simulation.
     - [x] `.obj`
     - [x] `.stl`
       - [ ] Solid header title / 80-byte binary header text
-    - [ ] `.ply` — Polygon File Format / Stanford Triangle (3D polygonal mesh geometry, vertex colors/normals, and point clouds; distinct from Gaussian splat PLY)
+    - [x] `.ply` — ordinary ASCII and binary polygon meshes, RGB points and point clouds. Gaussian PLY uses the separate splat viewer.
     - [ ] `.wrl` — VRML model (Low Priority)
     - [ ] `.x3d` — X3D model (Low Priority)
     - [ ] `.3ds`
     - [ ] `.dae`
     - [x] `.fbx` — static FBX scenes using ufbx, with model strips and orbit views.
-    - [ ] `.iges`
-    - [ ] `.step`, `.stp` — CAD / DesignaKnit use of `.stp`
+    - [x] `.iges`, `.igs` — tessellated faces through Open CASCADE DRAW and bubblewrap.
+    - [x] `.step`, `.stp` — STEP model faces through the same isolated CAD converter.
       - [ ] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
-    - [ ] `.dxf` — CAD drawing interchange
+    - [x] `.dxf` — ASCII points, lines, arcs, circles, polyline chords and faces.
+      - [ ] Block inserts, dimensions, binary DXF and exact curved polyline segments.
     - [ ] `.dwg` — AutoCAD drawing
     - [ ] `.usd`, `.usdz`
     - [ ] `.usda` — Universal Scene Description ASCII
@@ -549,13 +556,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.ogex` — Open Game Engine Exchange
     - [ ] `.u3d` — Universal 3D (3D PDF embedding)
     - [ ] `.prc` — Product Representation Compact (3D PDF / CAD) (May need disambiguation with Palm OS applications and Mobipocket eBooks)
-    - [ ] `.igs` — Initial Graphics Exchange Specification (alternative to `.iges`)
     - [ ] `.p21`, `.210`, `.stpnc`, `.stpx`, `.stpz` — STEP CAD model variants (Part 21, XML, and compressed)
     - [ ] `.x3db`, `.x3dv` — X3D binary and VRML encodings
     - [ ] Parametric mechanical CAD and Open BIM
-      - [ ] `.FCStd` — FreeCAD document archive
-        - [ ] Feature tree and component list (`Document.xml`)
-        - [ ] Embedded preview render (`thumbnails/Thumbnail.png`)
+      - [x] `.FCStd` — saved FreeCAD preview, grouped component tree and properties.
+        - [x] Component names, types and saved property values from `Document.xml`.
+          - [ ] Parametric feature dependencies and recomputation.
+        - [x] Embedded preview render (`thumbnails/Thumbnail.png`)
       - [ ] `.scad` — OpenSCAD programmatic 3D CAD script
         - [ ] Module definitions, parameters, and customizer variable annotations
       - [ ] `.ifc` — Industry Foundation Classes (ISO 16739 open BIM)
@@ -605,10 +612,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] Tool count, hole count, coordinates format
     - [x] `.plt`, `.hpgl` — plotter / HPGL
 - [ ] 3D printing and fabrication
-  - [ ] `.3mf` — 3D Manufacturing Format (and slicer project packages: PrusaSlicer, OrcaSlicer, Bambu Studio)
-    - [ ] Core model metadata (designer, license, title)
-    - [ ] Slicer project settings (`Metadata/model_settings.config`, plate previews `Metadata/plate_*.png`, filament type/color, estimated print time, filament length/mass)
-  - [ ] `.amf` — Additive Manufacturing Format
+  - [x] `.3mf` — 3D Manufacturing Format build geometry, component instances, colors and plate previews.
+    - [x] Saved document and slicer metadata where present, including material and print information.
+    - [ ] Complete per-slicer settings and print statistics across vendors.
+  - [x] `.amf` — plain and ZIP-packaged models with material colors.
+    - [ ] AMF constellation transforms.
   - [x] `.gcode`, `.gco` — read-only program-coordinate toolpaths with XY/XZ/YZ projections, travel/extrusion colors, progress scrubbing, source-line selection, pan/zoom, bounded clickable folder previews and guarded rename
     - [ ] Machine simulation, macros, subprograms, rotary axes, cutter compensation, canned cycles and non-XY arcs. Literal G0/G1/G2/G3, G20/G21, G90/G91, G92 and M82/M83 are interpreted; unsupported instructions stop a clearly qualified partial preview. Initial origin is assumed zero; homing paths are omitted. Input: 16 MiB / 500,000 lines / 200,000 drawing intervals. No machine connection or command execution.
     - [ ] Slicer generator comments (slicer name/version, print time, filament used, layer height, nozzle/bed temperatures, layer count)
@@ -675,29 +683,31 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)
     - [x] `.abc`, `.ly`, `.ily` — ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.
     - [x] `.kar`, `.rmi` — karaoke Standard MIDI and RIFF MIDI notes, track selection and playback. Synchronized lyrics remain pending.
-    - [ ] `.mscz` — MuseScore compressed score
+    - [x] `.mscz` — saved MuseScore thumbnail, instrument list and selectable staff measures with pitch and duration excerpts.
+      - [ ] Full page engraving, notation editing and score playback.
     - [ ] `.orca` — ORCA live-coding music sequencer
     - [ ] `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx` — Guitar Pro tablature (May need disambiguation with Gnuplot scripts on `.gp`)
       - [ ] Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count
   - [ ] Digital Audio Workstation (DAW) projects
-    - [ ] `.als` — Ableton Live Set (GZIP-compressed XML)
-      - [ ] Ableton version, tempo (BPM), time signature, track count, audio clip references, plugin devices
+    - [x] `.als` — Ableton Live arrangement clips, tempo, track colors, devices and sample references.
+      - [ ] Full time-signature and session clip support.
     - [ ] `.amxd` — Ableton Max for Live device (embedded Max/MSP patcher JSON, UI control definitions, exposed parameter IDs, MIDI/audio/instrument category)
     - [ ] `.adv`, `.adg`, `.alp` — Ableton device presets, racks, and packs (single device preset XML/gzip, multi-device instrument/effect racks, and compressed Live pack project packages)
     - [ ] `.flp` — FL Studio Project (chunk-based binary)
       - [ ] Project title, tempo (BPM), pattern count, channel rack plugins, sample references
-    - [ ] `.rpp` — Cockos REAPER Project (plain text S-expression)
-      - [ ] Project sample rate, tempo/BPM, time signature, track count, marker/region count, FX chains
+    - [x] `.rpp` — REAPER tracks, media items, FX, tempo and arrangement timeline.
+      - [ ] Full project settings, markers and regions.
     - [ ] `.logicx` — Apple Logic Pro project package
       - [ ] Project bundle settings, track count, tempo, markers
-    - [ ] `.bwproject` — Bitwig Studio project package
-      - [ ] Metadata JSON, tempo, track count, sample references
-    - [ ] `.dawproject` — DAWproject open DAW project exchange format (project tracks, timeline clips, automation curves, mixer channels, and embedded/referenced audio)
-  - [ ] Tracker modules
-    - [ ] `.mod` — Amiga ProTracker / Ultimate Soundtracker module (4/8-channel layout, instrument sample headers, pattern rows, and song arrangement)
-    - [ ] `.it` — Impulse Tracker module (instrument sample envelopes, 64-channel matrix, panning/volume effects, and pattern data)
-    - [ ] `.s3m` — Scream Tracker 3 module
-    - [ ] `.xm` — FastTracker 2 extended module
+    - [x] `.bwproject` — Bitwig v3 container with serialization version 2. Reads typed header metadata, including application, build and project details when present.
+      - [ ] Native arrangement objects, track counts and clip sample references.
+    - [x] `.dawproject` — arrangement blocks, track colors, transport, device, automation and media reference details.
+      - [ ] Mixer editing and playback. Native Bitwig arrangement decoding remains separate.
+  - [x] Tracker modules — waveform and playback through FFmpeg with libopenmpt. Pattern excerpts, order lists and instrument names are read separately for standard MOD layouts, XM 1.04, IT and S3M.
+    - [x] `.mod` — recognized ProTracker and compatible channel markers. Excludes `go.mod`.
+    - [x] `.it` — Impulse Tracker
+    - [x] `.s3m` — Scream Tracker 3
+    - [x] `.xm` — FastTracker 2
   - [ ] Chiptune and video game sound formats
     - [ ] `.nsf`, `.nsfe` — NES Sound Format (6502 audio driver code, 2A03 sound channels, expansion audio chips [VRC6, VRC7, FDS, MMC5, Sunsoft 5B], track count, and track titles)
     - [ ] `.spc` — SNES sound file (Sony SPC700 DSP memory snapshot, 8-channel ADPCM registers, and ID666 tag metadata)
@@ -771,7 +781,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.ibtn` — Flipper Zero iButton saved data with ROM CRC checks where applicable.
   - [ ] CAN bus logs (SavvyCAN-compatible families; CSV deliberately omitted because it is already listed under spreadsheets)
     - [x] `.dbc` — Attach a database in the CAN viewer to decode frames and plot signals.
-    - [ ] Standalone `.dbc` preview and database viewer (CAN message definitions, signal start bit/length, endianness, multiplexing, scaling factors, offsets, min/max bounds, and physical engineering units)
+    - [x] Standalone `.dbc` database browser with message IDs, selectable signal bit layouts, scaling, offsets and units.
+      - [ ] Standalone multiplexing conditions, engineering ranges and database editing.
     - [x] Identified `.asc` — Vector CANalyzer ASCII.
     - [ ] `.avc`, `.evc`, `.qcc` — CAN-DO logs
     - [x] Identified `.blf` — Vector CANalyzer Binary Logging Format.
@@ -806,9 +817,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.pst`, `.ost` — Microsoft Outlook Personal Storage Table and Offline Storage Table (folder trees [Inbox, Sent, Archive], message count, sender/subject indices, and unread flags)
   - [ ] `.oft` — Microsoft Outlook email template
   - [x] `.vcf`, `.vcard` — contact name, organization, phone, email, address and embedded portrait when present.
-  - [ ] `.mbox` — mbox email mailbox archive
+  - [x] `.mbox` — browse individual messages, text and attachment names in small mailbox archives.
+    - [ ] Large-file paging, additional box variants and attachment export.
     - [ ] `From ` separator lines and per-message header indices
-  - [ ] `.har` — HTTP Archive (HAR 1.2 JSON; network request/response waterfall, timing metrics, HTTP headers, cookies, query parameters, and payload inspection)
+  - [x] `.har` — request waterfall, response status, timing breakdown and body sizes. Query strings, credentials, headers and response bodies stay out of the display.
   - [ ] `.warc` — Web ARChive (ISO 28500; crawl archive records `warcinfo`/`request`/`response`, target URIs, timestamps, HTTP headers, and raw payload data)
 - [ ] Security, cryptography, and certificates
   - [ ] `.pem` — Privacy-Enhanced Mail (PEM) certificate or key
@@ -852,8 +864,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 - [ ] Geographic data and GPS tracks
   - [x] `.rctrk` — RadiaCode survey tracks. `.poi` — Mapsforge points and folder overlays.
   - [x] Identified trajectory tables (`.txt`, `.csv`, `.dat`, `.eph`, `.horizons`, `.oem`, `.kvn`), including Horizons ephemerides — orbit previews and geographic views.
-  - [ ] `.fit` — activity / GPS recording
-    - [ ] File ID and device metadata (manufacturer, serial, device type, timestamp)
+  - [x] `.fit` — CRC-checked GPS activity maps, elevation, heart rate, cadence and speed profiles in record order, including sensor-only activities.
+    - [x] File ID and device metadata (manufacturer, serial, device type, timestamp)
   - [x] `.geojson` — offline WGS84 points, lines and polygon ring outlines, selectable multipart shapes and properties, linked supplied-elevation profiles, bounded clickable folder maps and guarded rename
     - [ ] Polygon fills, reprojection and external basemaps. Input is limited to 16 MiB / 200,000 positions / 4,096 shapes or paths; other declared coordinate systems require conversion. Null geometry retains attributes; nested attributes show counts, long text is clipped, and drawing reduction is disclosed.
   - [x] `.gpx` — GPX 1.0/1.1 offline WGS84 map, source-order waypoint/route/track selection, linked supplied-elevation profile, pan/zoom, spherical length excluding segment gaps, bounded clickable folder previews and guarded rename
@@ -870,10 +882,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.gpkg` — OGC GeoPackage (SQLite-based geospatial container; vector spatial feature tables, geometry column definitions, spatial reference systems, and raster tile pyramids)
   - [ ] `.shp`, `.shx`, `.dbf`, `.prj` — ESRI Shapefile geospatial vector dataset (feature geometries [points, lines, polygons], spatial shape index, dBase attribute table, and projection coordinate reference system)
 - [ ] Genealogy
-  - [ ] `.ged` — GEDCOM genealogy data
+  - [x] `.ged` — UTF-8 GEDCOM individuals, events, family links and a navigable local relationship diagram.
   - [ ] `.gdz` — genealogy database/archive
 - [ ] Chess
-  - [ ] `.pgn` — Portable Game Notation
+  - [x] `.pgn` — move-by-move main line of the first game, including custom starting positions.
+    - [ ] Exploring variations, annotations and game collections.
   - [ ] `.cbh`, `.2cbh` — ChessBase database
 - [ ] Papercraft
   - [ ] `.pdo` — Pepakura Designer
@@ -881,9 +894,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.fdx` — Final Draft
 - [ ] Astronomy and scientific imaging
   - [x] `.lscfield`, `.lscmask`, `.lscstokes`, `.lsclight`, `.lsccapture`, `.lscbench` — Files and Canvas previews for optical fields, masks, polarization, light fields, captures and bench snapshots.
-  - [ ] `.fits` — Flexible Image Transport System (astronomy and scientific multidimensional imaging)
-    - [ ] Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata)
-  - [ ] `.xisf` — Extensible Image Serialization Format
+  - [x] `.fits` — sampled first image plane and header cards with an adjustable shadow stretch.
+    - [x] Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata)
+  - [x] `.xisf` — monolithic first-plane image preview and metadata, including supported zlib, zstd and LZ4 blocks.
+    - [ ] External resources, multi-plane compositing and image editing.
 - [ ] Scientific data and multidimensional arrays
   - [ ] `.hdf` — Hierarchical Data Format (HDF4 / HDF5)
   - [ ] `.nc` — NetCDF scientific data (May need disambiguation with CNC numeric control / G-code toolpaths)
@@ -895,9 +909,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `zarr.json`, `.zarr` — Zarr N-dimensional array storage (chunked, compressed multidimensional array storage: JSON metadata, array shape, chunk sizes, compressor codec [blosc/zstd], and data types)
   - [ ] `.grib`, `.grb2` — GRIB / GRIB2 weather and meteorological grid data (WMO meteorological/oceanographic grid data: parameter tables, forecast time, vertical level, and lat/lon coordinate matrices)
 - [ ] Machine learning, neural networks, and AI models
-  - [ ] `.safetensors` — Hugging Face SafeTensors model weights (header JSON parsing: tensor names, shapes, data types, parameter counts, and embedded metadata; memory-mapped preview without full tensor loading)
-  - [ ] `.gguf` — GGUF (llama.cpp / Ollama) quantized language models (model architecture, context length, parameter scale, quantization type `Q4_K_M`/`Q8_0`/etc., tensor info, and tokenizer vocabulary)
-  - [ ] `.onnx` — Open Neural Network Exchange (computation graph topology, input/output tensors, operator nodes, and opset version)
+  - [x] `.safetensors` — named tensors, dimensions, types, parameter counts, metadata and byte range visualization. Reads a bounded header without loading weights.
+  - [x] `.gguf` — little-endian v2/v3 directory, architecture, context, tensor types and shapes, parameter totals and metadata array lengths.
+    - [ ] Full vocabulary inspection and quantization details for uncommon types.
+  - [x] `.onnx` — searchable main graph operators, input and output names and shapes, edge names and opsets. No model execution.
+    - [ ] Graph layout, nested subgraphs and initializer inspection.
   - [ ] `.tflite` — TensorFlow Lite model (flatbuffer schema, operator types, input/output tensors, and quantization parameters)
 - [ ] Medical imaging and data
   - [ ] `.dcm` — DICOM medical imaging (CT, MRI, ultrasound)
@@ -906,9 +922,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.bsmx` — BeerSmith
   - [ ] `.beerxml`, `.xml` — BeerXML recipe data (XML is also used by other types)
 - [ ] Comics and graphic novels
-  - [ ] `.cbr` — Comic Book RAR archive
-  - [ ] `.cb7` — Comic Book 7-Zip archive
-  - [ ] `.cbt` — Comic Book TAR archive
+  - [x] `.cbr` — RAR comics through the isolated libarchive reader.
+  - [x] `.cb7` — 7-Zip comics through the isolated libarchive reader.
+  - [x] `.cbt` — TAR comics with natural-order page navigation.
   - [x] `.cbz` — Comic Book ZIP archive; natural-order page reader with zoom/fit-width, clickable first/last-page thumbnail strips, guarded rename and original archive preservation
     - [x] Lazy reads from retained ordinary-file handles (up to 2 GiB archives, 8,192 entries and 32 MiB expanded image members); shared bounded raster decoders and source-change checks
     - [ ] ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export
@@ -1034,17 +1050,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.torrent` — BitTorrent metainfo file
     - [ ] Torrent metainfo dictionary (name, piece length, announce list, creation date, created by, comment)
 - [ ] Archives
-  - [ ] `.7z`
-  - [ ] `.bz2`
+  - [x] `.7z`, `.rar` — inventories, member previews and bounded private browsing snapshots through Python 3 and libarchive.
+    - [ ] Encrypted or linked members.
+  - [x] `.bz2`, `.gz`, `.xz`, `.zst` — standalone compressed-stream previews.
   - [ ] `.cab` — Windows Cabinet archive
-  - [ ] `.gz`
-  - [ ] `.rar`
-  - [x] `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tzst` — TAR archive inventories, including compressed TAR. Standalone compressed streams are tracked separately.
-  - [ ] `.xz`
+  - [x] `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tzst` — TAR member inventories and previews.
   - [x] `.zip` — archive members and previews
     - [ ] Central directory file comments and archive comment metadata
-    - [ ] Content-based recognition of ZIP-derived application formats by internal members (e.g. EPUB, CBZ, APK, JAR, OOXML, XMind, KRA, 3MF) rather than treating them solely as generic archives
-  - [ ] `.zst`
+    - [x] ZIP package hints from member names for EPUB, KRA, ORA, 3MF, Office, OpenDocument, APK, JAR, XMind and ComicInfo.
+      - [ ] Opening a renamed package directly in its native viewer.
 - [ ] Development, build, and package formats
   - [ ] Build systems, recipes, and automation
     - [ ] `Makefile`, `GNUmakefile`, `makefile` — Make build targets, variables, prerequisite graphs, and rule definitions

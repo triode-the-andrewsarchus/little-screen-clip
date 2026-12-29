@@ -18,11 +18,17 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | Format | File names | Preview |
 | --- | --- | --- |
 | [Subtitle cues](strip:subtitles) | .srt .vtt .ass .ssa | SubRip, WebVTT and SubStation Alpha cue coverage and overlaps. Hover over a bar to read its caption. Taller bars show simultaneous captions. |
+| [TTML captions](strip:ttml) | .ttml | Timed Text paragraphs on the cue timeline. Open a cue to inspect its text and source. |
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw .ac3 .ape .mpc .tta .wv .au .dsf .dff | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
+| [Tracker audio](strip:tracker) | .mod .xm .s3m .it | Rendered waveform. Hover to see a pattern excerpt and instrument names for supported module layouts. Open the Audio Studio or focus a Canvas attachment for more pattern rows and the saved order excerpt. Playback uses the media worker and an FFmpeg build with libopenmpt. |
 | [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Quick staff excerpt. Open the file and choose **Engrave full score** for paginated notation. |
 | [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf .asx | Ordered track names. XML ASX lists use the first reference for each entry. Open the list and select a relative local audio file to play it. |
+| [Cue sheets](strip:cue-sheet) | .cue | Track numbers, titles and start times. Open the sheet and select a chapter to play its bounded range in the referenced local audio file. |
 | [MIDI](strip:midi) | .mid .midi .kar .rmi | Piano roll with time and pitch. Select a passage to audition it. |
 | [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
+| [Elementary MPEG video](strip:mpeg-video) | .m1v .m2v | MPEG-1 or MPEG-2 video frame preview. Raw streams may need playback to establish their duration. |
+| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Supported native Bitwig headers show saved project metadata. |
+| [MuseScore packages](strip:score-package) | .mscz | Score metadata and counts for parts, measures and notes. |
 | [Multisample instruments](strip:instruments) | .sfz .sf2 .nki .dspreset .dslibrary .multisample .xrni .exs .xml | [Keyboard and velocity mapping](../multisample_readers-user.md). EXS and XML need a recognized instrument with mapped regions. |
 | [VCV Rack](strip:rack) | .vcv .vcvss | Patch or selection with modules and cables. |
 
@@ -80,13 +86,20 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Spreadsheets and delimited text](strip:sheet) | .csv .tsv .xlsx .xls .xlsb .ods .xlsm .xltx .xltm .xlam .ots | Worksheet cells. Measurements, radio channels and trajectories can take priority over a CSV grid. |
 | [Handwritten notebooks](strip:handwriting) | .note .xopp .xoj .rm .rmdoc .rmn | Supernote, Xournal and reMarkable pages, subject to header and version checks. |
 | [Jupyter](strip:notebook) | .ipynb | Notebook cells and saved content. |
-| [Books and comics](strip:books) | .epub .cbz | Book or comic preview, with navigation into the publication. |
+| [Books](strip:books) | .epub .fb2 | Chapter previews and navigation into the text, with saved cover art where present. |
+| [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Page previews and navigation through the contained images. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
+| [Mailboxes](strip:mailbox) | .mbox | Message subjects, envelopes and excerpts. Select a message to read its available details. |
+| [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Embedded resources are reported as metadata. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
 | [Web shortcuts](strip:shortcut) | .url .webloc .gdoc .gsheet .gslides .gform .gdraw | Check the address, then choose **Load web page** to browse inside Files or follow the link in your browser. |
 | [Local HTML](strip:offline-html) | .html .htm .xhtml | The strip shows headings and text. Open the file for an optional offline layout with inline styles. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
+| [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Column or table summaries and bounded samples when the corresponding reader is available. |
+| [Model tensors and graphs](strip:tensor-models) | .safetensors .gguf .onnx | Declared tensor shapes, model metadata or graph operators. Inspection does not run the model. |
+| [Chess games](strip:chess) | .pgn | Recorded moves and replayed board positions. |
+| [Family records](strip:genealogy) | .ged | People, families and links from GEDCOM records. |
 | [Markdown](strip:markdown) | .md .markdown | Text minimap with front matter when present. |
 | [Obsidian Bases](strip:base) | .base | Saved views, filters and properties. Open the [Base viewer](../Studios/data-user.md#obsidian-bases) to see matching notes. |
 | [License summaries](strip:license) | LICENSE COPYING .md .txt | Three columns summarize a matching template. **Closest template** flags different wording. Open the [License tab](../Studios/documents-user.md#licenses) to compare edits. |
@@ -106,12 +119,17 @@ Each row fits its subject into the available space. Use the dimensions and units
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx | Orbit views of the scene. GLB content determines the renderer. |
+| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .step .stp .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. STEP and IGES require the isolated CAD helper. |
 | [Gaussian scenes](strip:gaussian) | .ply .splat .sog .spz .glb | Orbit previews for supported splat data. |
+| [Print packages](strip:print-package) | .3mf .amf | Mesh previews with saved units and available print metadata. |
+| [CAD drawings](strip:cad-drawing) | .dxf | Geometry from supported ASCII DXF entities. |
+| [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
 | [Wavefront materials](strip:materials) | .mtl | Material library samples. |
 | [G-code](strip:toolpath) | .gcode .gco | Toolpath preview. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |
+| [Fitness activities](strip:fitness) | .fit | Activity track and recorded sensor values where available. |
+| [Astronomical images](strip:astronomy) | .fits .xisf | Image preview with saved header and capture information. |
 | [Solar system trajectories](strip:orbits) | .txt .csv .dat .eph .horizons .json .oem .kvn .xml | Recognized [JPL Horizons, CCSDS and CSV paths](../examples/solar-system/README-user.md). |
 | [Minecraft Java](strip:minecraft) | level.dat level.dat_old .mca | Map preview for a recognized world folder, level or region. |
 
@@ -142,7 +160,9 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [Touchstone](strip:touchstone) | .s1p … .s128p .ts | Network parameter sweeps for 1–128 ports. A .ts file must contain Touchstone data. |
 | [Logic analyzer](strip:logic) | .sr .sal .vcd .dsl .bin | Digital channel transitions, including identified DSView and binary captures. |
 | [Network packets](strip:packets) | .pcap .pcapng .cap .ntar snort.log snort.log.N | Packet activity. N is a numeric suffix. These names also accept .gz, .zst, .zstd and .lz4 compression. |
+| [HTTP archive](strip:http-archive) | .har | Request timings grouped into a waterfall. The recorded requests are displayed without being sent. |
 | [CAN bus](strip:can) | .asc .blf .log .candump .trc .trace | Recognized vehicle bus frames and timing. |
+| [CAN databases](strip:can-database) | .dbc | Message and signal definitions. Select a signal for its bit range, unit and scale. |
 | [Infrared and radio pulses](strip:infrared) | .ir .sub | Pulse trains, including Flipper radio data with a matching header. |
 | [NFC and RFID](strip:tags) | .ndef .nfc .rfid .mfd .eml .trace .pm3 | Messages, tag memory, Proxmark signals or traces. |
 | [1-Wire](strip:onewire) | .ibtn | Flipper iButton data. |
@@ -195,6 +215,8 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | --- | --- | --- |
 | [Directories](strip:folders) | Folder | Child cards for browsing a folder’s contents. |
 | [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. |
+| [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
+| [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |
 | [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 

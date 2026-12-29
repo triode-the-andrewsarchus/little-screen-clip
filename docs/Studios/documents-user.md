@@ -20,6 +20,16 @@ In this example, the saved text adds a restriction on use. **Closest template** 
 
 ![Comparing a modified license with the template](screen:viewer-edited-license)
 
+## Browsing records
+
+Open a file in Files or choose **Interact** on its Canvas attachment. Use **Filter records** to find a name or value. Select a row for details. The arrows step through the original file order. **Partial preview** means the reader reached a limit or omitted content.
+
+- In a PGN game, select a move to see the resulting position. Replay follows the main line of the first game. In a GEDCOM tree, select a person or family to follow their connections.
+- Select a CAN signal to highlight its bits, a request in a HAR waterfall to see its timing, or a staff measure in a MuseScore package to see its notes.
+- In a music project, select a clip and zoom in to compare its position with adjacent tracks. Open the project directly in Files to check up to 256 relative sample references within its directory. Bitwig files show saved header information only.
+- Use **Shadow stretch** on a FITS or XISF image to bring out faint detail without changing the file.
+- Table samples show up to 128 rows and 32 columns. Numeric ranges and null counts describe the sample. For DuckDB, the preview lists tables and samples the first one.
+
 ## JSON Canvas
 
 Drag to pan and scroll over a node to zoom. Double-click an attachment or choose **Interact** in the inspector to let it use the board area. **Escape** or **Back to board** returns to the same location and zoom. Select **All nodes** to search the board again. Click a connection in the inspector to jump to the other end. **Fit** restores the whole board.

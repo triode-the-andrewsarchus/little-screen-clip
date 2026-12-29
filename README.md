@@ -50,6 +50,23 @@ From a Wayland or X11 session, use `./launch.sh ui` for the workbench or
 `./launch.sh files` for the file manager. The workbench starts the daemon
 automatically. Without a USB display it runs in virtual mode.
 
+## Optional file readers
+
+Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
+install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
+(`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
+
+Parquet, Arrow IPC, Feather v2 and DuckDB samples use the system Python
+inside bubblewrap with user namespaces and `--ro-bind-fd` support. With
+`uv` installed, add the readers alongside the local Cargo build.
+
+```sh
+uv pip install --python /usr/bin/python3 --target target/table-packages 'duckdb>=2,<3' 'pyarrow>=16' numpy
+```
+
+For a separate installation, set `LITTLE_CLIP_TABLE_PACKAGES` to the
+absolute path of a trusted directory containing those Python packages.
+
 ## Preview the user guides
 
 Use the native setup above, rustup and Python with `venv` support.
