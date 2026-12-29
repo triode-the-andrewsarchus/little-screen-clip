@@ -1,4 +1,5 @@
-//! Bitwig v3 document metadata envelope. Object and resource payloads stay opaque.
+//! Bitwig v3 metadata envelope and bounded native arrangement inspection.
+mod arrangement;
 use super::{Report, check};
 use std::{
     fs::File,
@@ -74,16 +75,39 @@ pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Report, Strin
         return Err("Bitwig document is not a project".into());
     }
     let mut report = Report::new("Bitwig Studio project");
-    report.limited = true;
+
     report.summary = "Saved project metadata · Export as DAWproject for arrangement details".into();
     report.row("File format", format!("Version {version}"), format!("Serialization {serialization} · Document revision {revision}\nObject offset: {objects}\nResource offset: {resources}"));
     append_fields(&mut report, fields);
+    file.seek(SeekFrom::Start(objects))
+        .map_err(|e| e.to_string())?;
+    let end = if resources > objects {
+        resources
+    } else {
+        length
+    };
+    bytes.clear();
+    file.take((end - objects).min(super::PROJECT_BYTES))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    arrangement::append(&mut report, &bytes, cancel);
+    report.limited |= end - objects > super::PROJECT_BYTES;
+    check(cancel)?;
     Ok(report)
 }
 
 fn append_fields(report: &mut Report, fields: Vec<(&str, String)>) {
     for (key, value) in fields {
         if value.trim().is_empty() {
+            continue;
+        }
+        if key == "used_files" {
+            for path in value.lines().filter(|p| !p.is_empty()) {
+                report.media_reference(path);
+                if !report.row("Media reference", path, "Saved media path") {
+                    break;
+                }
+            }
             continue;
         }
         let label = match key {
@@ -96,7 +120,7 @@ fn append_fields(report: &mut Report, fields: Vec<(&str, String)>) {
             "year" => "Year",
             "comment" => "Comment",
             "genre" => "Genre",
-            "used_files" => "Media references",
+
             _ => continue,
         };
         if !report.row(

@@ -69,8 +69,10 @@ fn read_inspection(
         little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
     let companions = if matches!(focus, Some(CompanionScope::Local))
-        && matches!(ext, "rpp" | "als" | "dawproject")
-    {
+        && matches!(
+            ext,
+            "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject"
+        ) {
         path.parent()
             .and_then(|p| DocumentResources::in_directory(p).ok())
     } else {
