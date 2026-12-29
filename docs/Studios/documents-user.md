@@ -30,11 +30,17 @@ Select a video or audio tile and choose **Play** on the tile or in the inspector
 
 Select an HTTP or HTTPS link and choose **Load web page** to connect. With system Chromium or Chrome you can click and scroll. To type into a page, expand **Enable keyboard input with embedded Chromium** and install CEF. Once installed, **Load web page** uses CEF and **Use system Chromium** remains available. Embedded pages share a temporary browser profile until Files exits. Zoom outside the tile. Select another node or choose **Close page** to stop browsing.
 
-Document tiles show the first PDF page, the first sheet of a spreadsheet, highlighted code excerpts or a one-level overview of a nested board. The overview skips linked attachments, so boards can safely reference one another. Other tiles show SVG artwork, mesh and Gaussian splat views, geographic features, MIDI notes, multisample key and velocity ranges, circuit and board artwork, embroidery stitches and brush samples.
+### What appears on a tile
+
+- **Images and artwork** show the composite of a layered file, the embedded preview of a RAW photo or the saved thumbnail of a Blender project. Character cards show their portrait and profile. Material libraries show sample spheres and available texture maps.
+- **Documents** show the first page of a PDF, Office file or handwritten notebook, the first spreadsheet sheet, or a book cover or comic page strip. Markdown excerpts can include local images, tables and formatted code. Diagram files fall back to highlighted source if rendering fails. Jupyter tiles show cells and saved output without starting a kernel.
+- **Maps and design files** show geographic features, orbits, Minecraft terrain, a mesh or Gaussian splat view, circuit and board artwork, toolpaths, embroidery stitches, optical data or brush samples.
+- **Audio projects** show MIDI notes, multisample key and velocity ranges or a VCV Rack patch. Measurement tiles show waveforms, logic, power, RF traces, packet and CAN activity, radio channels, pulse signals, tags, flowgraphs and I/Q spectrograms. Analysis sessions summarize their recordings and equations.
+- **Other files** include email, calendars, subtitles, database schemas, cartridges, license matches, archive contents and binary sections. A nested canvas shows a one-level overview and leaves its own attachments unloaded, so boards can refer to each other safely.
 
 Zoom in to see filenames above larger images. Pause briefly for sharper detail. When memory allows, Files keeps recently viewed images ready for a return visit. Toggle **Inspector** to give the board more room.
 
-Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Files outside that scope and attachments over the preview budget stay as references. Previews use each attachment on its own, so models or designs that need separate resources may be incomplete.
+Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Files outside that scope and attachments over the preview budget stay as references. Keep SigMF metadata and data files together with matching names. A Minecraft world can be referenced by its save folder, `level.dat` or a region file. Previews of models or designs that need separate resources may be incomplete.
 
 ![JSON Canvas in Files](screen:viewer-canvas)
 
