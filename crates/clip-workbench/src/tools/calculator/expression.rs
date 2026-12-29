@@ -46,6 +46,7 @@ pub struct Input {
     pub binding: Option<String>,
     pub func_binding: Option<(String, FunctionDef)>,
     pub unit_output: Option<super::units::UnitOutput>,
+    pub post: super::modifiers::PostProcess,
     pub lowered: String,
 }
 
@@ -492,14 +493,26 @@ impl Scope {
                 ..Default::default()
             };
         }
-        let (lhs_raw, unit_target) = match super::units::split_trailing_unit_conversion(&normalized)
-        {
+        let (before_to, to_clause) = match super::modifiers::split_global_to(&normalized) {
             Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
             None => (normalized.clone(), None),
+        };
+        let modifier = to_clause
+            .as_deref()
+            .and_then(super::modifiers::parse_output_modifier);
+        let unit_target = if modifier.is_none() {
+            to_clause.clone()
+        } else {
+            None
+        };
+        let (lhs_raw, where_clause) = match super::modifiers::split_global_where(&before_to) {
+            Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
+            None => (before_to, None),
         };
         let input =
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
         if unit_target.is_none()
+            && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
         {
             if dsolve_args_raw.trim().is_empty() {
@@ -723,54 +736,75 @@ impl Scope {
         let mut semantic_error: Option<String> = None;
         let mut inferred_solve_var: Option<String> = None;
         let mut eval_expr = expr.clone();
-        match super::units::analyze_and_lower(&expr, unit_target.as_deref(), self) {
-            Ok(Some((unit_ast, _))) => {
-                unit_ctx = true;
-                if unit_ast.0 == "solve" {
-                    if binding.is_some() {
-                        binding = None;
+        let mut where_notes = Vec::new();
+        if let Some(ref w_raw) = where_clause {
+            match self.parse_where_clause(w_raw) {
+                Ok((bindings, constraints)) => {
+                    for (name, val) in bindings {
+                        where_notes.push(format!("{name} = {}", val.source()));
+                        eval_expr = substitute_var_in_expr(eval_expr, &name, &val);
                     }
-                    if unit_ast.1.len() >= 2 && unit_ast.1[1].1.is_empty() {
-                        inferred_solve_var = Some(unit_ast.1[1].0.clone());
-                    }
-                }
-                eval_expr = unit_ast;
-            }
-            Ok(None) => {
-                if binding.is_none() {
-                    match classify_top_level_equation(expr) {
-                        EquationDecision::Keep(e) => eval_expr = e,
-                        EquationDecision::InferredSolve { expr: solved, var } => {
-                            inferred_solve_var = Some(var);
-                            eval_expr = solved;
-                        }
-                        EquationDecision::Ambiguous(vars) => {
-                            semantic_error = Some(format!(
-                                "Multiple unknowns ({}): specify \"solve ... for {}\"",
-                                vars.join(", "),
-                                vars[0]
-                            ));
-                        }
+                    for c in constraints {
+                        where_notes.push(format!("where {}", c.format_display()));
                     }
                 }
+                Err(e) => semantic_error = Some(e),
             }
-            Err(e) => {
-                unit_ctx = true;
-                semantic_error = Some(e);
+        }
+        if semantic_error.is_none() {
+            match super::units::analyze_and_lower(&eval_expr, unit_target.as_deref(), self) {
+                Ok(Some((unit_ast, _))) => {
+                    unit_ctx = true;
+                    if unit_ast.0 == "solve" {
+                        if binding.is_some() {
+                            binding = None;
+                        }
+                        if unit_ast.1.len() >= 2 && unit_ast.1[1].1.is_empty() {
+                            inferred_solve_var = Some(unit_ast.1[1].0.clone());
+                        }
+                    }
+                    eval_expr = unit_ast;
+                }
+                Ok(None) => {
+                    if binding.is_none() {
+                        match classify_top_level_equation(eval_expr.clone()) {
+                            EquationDecision::Keep(e) => eval_expr = e,
+                            EquationDecision::InferredSolve { expr: solved, var } => {
+                                inferred_solve_var = Some(var);
+                                eval_expr = solved;
+                            }
+                            EquationDecision::Ambiguous(vars) => {
+                                semantic_error = Some(format!(
+                                    "Multiple unknowns ({}): specify \"solve ... for {}\"",
+                                    vars.join(", "),
+                                    vars[0]
+                                ));
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    unit_ctx = true;
+                    semantic_error = Some(e);
+                }
             }
         }
 
         let (mut expanded, mut notes) = super::units::format_expanded_expr(
             &parsed_for_display,
-            unit_target.as_deref(),
+            to_clause.as_deref(),
             self,
             unit_ctx,
         );
         if let Some(name) = binding {
             expanded = format!("{name} = {expanded}");
         }
+        notes.extend(where_notes);
         if let Some(var) = inferred_solve_var {
             notes.push(format!("Solve for {var}"));
+        }
+        if let Some(ref m) = modifier {
+            notes.push(format!("Format: {}", m.label()));
         }
         let approx = if semantic_error.is_none() {
             super::check::value(&eval_expr, "", 0.)
@@ -796,19 +830,37 @@ impl Scope {
         {
             return Err("Expression is too complex.".into());
         }
-        let (lhs_raw, unit_target) = match super::units::split_trailing_unit_conversion(&normalized)
-        {
+        let (before_to, to_clause) = match super::modifiers::split_global_to(&normalized) {
             Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
             None => (normalized, None),
+        };
+        let modifier = to_clause
+            .as_deref()
+            .and_then(super::modifiers::parse_output_modifier);
+        let unit_target = if modifier.is_none() {
+            to_clause.clone()
+        } else {
+            None
+        };
+        let (lhs_raw, where_clause) = match super::modifiers::split_global_where(&before_to) {
+            Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
+            None => (before_to, None),
+        };
+        let (local_bindings, constraints) = if let Some(ref w_raw) = where_clause {
+            self.parse_where_clause(w_raw)?
+        } else {
+            (Vec::new(), Vec::new())
         };
         let input =
             insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
         if unit_target.is_none()
+            && where_clause.is_none()
             && let Some(dsolve_args_raw) = split_dsolve_call(&input)
         {
             return self.compile_dsolve(dsolve_args_raw);
         }
         if unit_target.is_none()
+            && where_clause.is_none()
             && let Some((name, params, rhs)) = self.split_function_definition(&input)
         {
             let lowered_rhs = lower_primes(rhs, self)?;
@@ -833,6 +885,7 @@ impl Scope {
                 binding: None,
                 func_binding: Some((name, def)),
                 unit_output: None,
+                post: super::modifiers::PostProcess::default(),
                 lowered,
             });
         }
@@ -852,6 +905,7 @@ impl Scope {
                 binding: None,
                 func_binding: None,
                 unit_output: None,
+                post: super::modifiers::PostProcess::default(),
                 lowered: input,
             });
         }
@@ -883,6 +937,8 @@ impl Scope {
             lowered
         };
         let mut remaining = 512;
+        let local_bound_names: Vec<String> =
+            local_bindings.iter().map(|(n, _)| n.clone()).collect();
         let mut expr = if let Some(ref name) = binding
             && parsed.has_free(name)
         {
@@ -890,7 +946,9 @@ impl Scope {
             binding = None;
             let eq = Expr("==".into(), vec![Expr(bound_name.clone(), vec![]), parsed]);
             lowered = eq.source();
-            self.resolve_with_bound(eq, &[bound_name], &mut remaining, 0)?
+            let mut bound = vec![bound_name];
+            bound.extend(local_bound_names.iter().cloned());
+            self.resolve_with_bound(eq, &bound, &mut remaining, 0)?
         } else if binding.is_none()
             && parsed.0 == "=="
             && parsed.1.len() == 2
@@ -899,10 +957,20 @@ impl Scope {
             && parsed.1[1].has_free(&parsed.1[0].0)
         {
             let bound_name = parsed.1[0].0.clone();
-            self.resolve_with_bound(parsed, &[bound_name], &mut remaining, 0)?
+            let mut bound = vec![bound_name];
+            bound.extend(local_bound_names.iter().cloned());
+            self.resolve_with_bound(parsed, &bound, &mut remaining, 0)?
+        } else if !local_bound_names.is_empty() {
+            self.resolve_with_bound(parsed, &local_bound_names, &mut remaining, 0)?
         } else {
             self.resolve(parsed, &mut remaining, 0)?
         };
+        for (name, val) in local_bindings {
+            expr = substitute_var_in_expr(expr, &name, &val);
+        }
+        if !where_clause.is_none() {
+            lowered = expr.source();
+        }
         let mut unit_output = None;
         if let Some((unit_ast, out)) =
             super::units::analyze_and_lower(&expr, unit_target.as_deref(), self)?
@@ -929,12 +997,20 @@ impl Scope {
                 }
             }
         }
+        if modifier == Some(super::modifiers::OutputModifier::Factors) {
+            expr = Expr("factorint".into(), vec![expr]);
+            lowered = expr.source();
+        }
         Ok(Input {
             target: PlotTarget::New,
             expr,
             binding,
             func_binding: None,
             unit_output,
+            post: super::modifiers::PostProcess {
+                modifier,
+                constraints,
+            },
             lowered,
         })
     }
@@ -987,8 +1063,44 @@ impl Scope {
             binding: None,
             func_binding: None,
             unit_output: None,
+            post: super::modifiers::PostProcess::default(),
             lowered,
         })
+    }
+
+    fn parse_where_clause(
+        &self,
+        raw: &str,
+    ) -> Result<(Vec<(String, Expr)>, Vec<super::modifiers::DomainConstraint>)> {
+        let mut bindings: Vec<(String, Expr)> = Vec::new();
+        let mut constraints = Vec::new();
+        for clause in super::modifiers::split_where_clauses(raw) {
+            let desugared =
+                insert_implicit_multiplication(&super::units::desugar_spaced_units(clause, self));
+            let lowered = lower_primes(&desugared, self)?;
+            let normalized_eq = normalize_single_eq(&lowered);
+            let parsed = parse(&normalized_eq)
+                .map_err(|e| format!("Invalid where clause '{clause}': {e}"))?;
+            if parsed.0 == "=="
+                && parsed.1.len() == 2
+                && parsed.1[0].1.is_empty()
+                && is_variable(&parsed.1[0].0)
+            {
+                let name = parsed.1[0].0.clone();
+                let mut val = self.resolve(parsed.1[1].clone(), &mut 256, 0)?;
+                for (prev_name, prev_val) in &bindings {
+                    val = substitute_var_in_expr(val, prev_name, prev_val);
+                }
+                bindings.push((name, val));
+            } else if let Some(c) = super::modifiers::parse_constraint_expr(&parsed) {
+                constraints.push(c);
+            } else {
+                return Err(format!(
+                    "Unsupported where clause '{clause}'. Use var = value or var > value."
+                ));
+            }
+        }
+        Ok((bindings, constraints))
     }
 
     fn split_function_definition<'a>(
@@ -1758,6 +1870,45 @@ pub(crate) fn pick_fresh_diff_var(
         }
     }
     unreachable!("unbounded integer candidates always produce a fresh variable name")
+}
+
+pub(crate) fn substitute_var_in_expr(expr: Expr, var: &str, replacement: &Expr) -> Expr {
+    if expr.1.is_empty() {
+        return if expr.0 == var {
+            replacement.clone()
+        } else {
+            expr
+        };
+    }
+    let Expr(op, children) = expr;
+    let is_shadowed = match (op.as_str(), children.as_slice()) {
+        ("sum" | "product" | "diff" | "derivative" | "solve" | "taylor" | "subst", [_, v, ..])
+            if v.1.is_empty() && v.0 == var =>
+        {
+            true
+        }
+        ("integrate" | "integral" | "nintegrate", [_, v, ..]) if v.1.is_empty() && v.0 == var => {
+            true
+        }
+        _ => false,
+    };
+    if is_shadowed {
+        let mut out = vec![children[0].clone(), children[1].clone()];
+        out.extend(
+            children[2..]
+                .iter()
+                .cloned()
+                .map(|c| substitute_var_in_expr(c, var, replacement)),
+        );
+        return Expr(op, out);
+    }
+    Expr(
+        op,
+        children
+            .into_iter()
+            .map(|c| substitute_var_in_expr(c, var, replacement))
+            .collect(),
+    )
 }
 
 fn find_matching_paren(input: &str, open_idx: usize) -> Result<usize> {

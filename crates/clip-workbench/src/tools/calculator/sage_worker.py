@@ -475,6 +475,9 @@ def evaluate(tree, quantity=False):
         return target_val.subs({var_sym: val_eval}) if hasattr(target_val, "subs") else target_val
     if op == "dsolve":
         return eval_dsolve(children)
+    if op == "factorint" and len(children) == 1:
+        n = as_exact_int(evaluate(children[0], quantity))
+        return sa.factor(sa.Integer(n))
     if op == "limit":
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")

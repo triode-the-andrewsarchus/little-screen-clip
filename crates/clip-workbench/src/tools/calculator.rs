@@ -2,6 +2,7 @@
 mod check;
 pub(super) mod expression;
 mod latex;
+pub(super) mod modifiers;
 mod panel;
 mod plot;
 pub(super) mod units;
@@ -361,11 +362,9 @@ impl Calculator {
                     let workers = self
                         .workers
                         .get_or_insert_with(|| ENGINES.map(Worker::start));
-                    states.extend(
-                        workers
-                            .iter()
-                            .map(|w| w.submit(&input.expr, input.unit_output.clone())),
-                    );
+                    states.extend(workers.iter().map(|w| {
+                        w.submit(&input.expr, input.unit_output.clone(), input.post.clone())
+                    }));
                     None
                 }
             }

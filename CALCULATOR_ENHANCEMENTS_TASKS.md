@@ -128,13 +128,13 @@ Add bounded, cross-checked ODE solving so prime-notation ODEs work naturally in 
 
 Match Qalculate's global pipeline semantics where `where` / `/.` binds local substitutions or constraints before `to` / `->` transforms the entire expression output regardless of inner parentheses.
 
-- [ ] Support the global `where` (and `/.`) operator in both plain and LaTeX modes, applied before any trailing `to` / `->`:
+- [x] Support the global `where` (and `/.`) operator in both plain and LaTeX modes, applied before any trailing `to` / `->`:
   - **Local substitution without mutating `Scope.vars`:** e.g. `x^2 + y where x = 3 and y = 4` (or comma/semicolon-separated assignments).
   - **Domain constraints on solves:** filter returned roots and hint engines for inequalities like `x^2 = 4 where x > 0` or `10*J/(196x^2) = 4*kW/s where x > 0` → `x = 25/7 ms`.
-- [ ] Support the global `to` / `->` operator across the full preceding expression (ignoring inner parentheses boundaries, e.g. `(5 ft + 2 in) to cm`):
+- [x] Support the global `to` / `->` operator across the full preceding expression (ignoring inner parentheses boundaries, e.g. `(5 ft + 2 in) to cm`):
   - **Extended unit targets:** `to optimal`, `to base`, `to mixed` (`1.75 h to mixed` → `1 h 45 min`, `67 in to mixed` → `5 ft 7 in`), `to ?m` (auto-choose optimal SI prefix on target unit), and `to b` / `to d` (prefer binary vs decimal prefixes).
   - **Representation / base targets:** `to frac` / `to fraction`, `to factors` (prime factorization), `to polar` / `to rect` (complex numbers), `to dms` (`° ′ ″`), and `to hex` / `to bin` / `to oct` / `to roman`.
-- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, `units.rs`, and `calculator.rs` covering `where` local scoping/root filtering and `to mixed` / `to optimal` / `to ?m` / `to factors` / `to hex` / `to dms`.
+- [x] Add unit tests in `expression.rs`, `latex/tests.rs`, `units.rs`, and `calculator.rs` covering `where` local scoping/root filtering and `to mixed` / `to optimal` / `to ?m` / `to factors` / `to hex` / `to dms`.
 
 ---
 

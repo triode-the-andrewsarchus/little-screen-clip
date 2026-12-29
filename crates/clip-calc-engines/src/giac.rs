@@ -28,6 +28,7 @@ fn operation(op: &str) -> Result<&str> {
         "sgn" => "sign",
         "integral" => "integrate",
         "simplify_full" => "simplify",
+        "factorint" => "ifactor",
         "n" | "N" => "evalf",
         "arcsin" => "asin",
         "arccos" => "acos",

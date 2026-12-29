@@ -127,6 +127,7 @@ struct Job {
     expr: Expr,
     line: String,
     unit_output: Option<super::units::UnitOutput>,
+    post: super::modifiers::PostProcess,
     reply: oneshot::Sender<Result<Answer>>,
 }
 pub struct Worker {
@@ -149,7 +150,12 @@ impl Worker {
             });
         Self { tx, _stop: stop }
     }
-    pub fn submit(&self, e: &Expr, unit_output: Option<super::units::UnitOutput>) -> State {
+    pub fn submit(
+        &self,
+        e: &Expr,
+        unit_output: Option<super::units::UnitOutput>,
+        post: super::modifiers::PostProcess,
+    ) -> State {
         let line = serde_json::json!({"expr":e,"points":check::points(e),"variable":e.variable()})
             .to_string()
             + "\n";
@@ -158,6 +164,7 @@ impl Worker {
             line,
             reply,
             unit_output,
+            post,
             expr: e.clone(),
         }) {
             Ok(()) => State::Pending(rx),
@@ -336,10 +343,33 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
                 let mut result = run(&mut session, engine, &job.line).await;
                 if let Ok(answer) = &mut result {
                     answer.prepare_decimal();
-                    if job.expr.0=="solve" { answer.prepare_roots(job.expr.variable()); }
-                    answer.check = check::test(&job.expr,answer);
+                    if job.expr.0 == "solve" {
+                        answer.prepare_roots(job.expr.variable());
+                    }
+                    if job.expr.0 == "factorint" {
+                        super::modifiers::normalize_factorization(answer);
+                    }
+                    answer.check = check::test(&job.expr, answer);
+                    if !job.post.constraints.is_empty() && job.expr.0 == "solve" {
+                        super::modifiers::filter_roots_by_constraints(
+                            answer,
+                            job.expr.variable(),
+                            &job.post.constraints,
+                        );
+                    }
                     if let Some(unit_out) = &job.unit_output {
-                        super::units::format_unit_answer(answer, unit_out);
+                        super::units::format_unit_answer_with_modifier(
+                            answer,
+                            unit_out,
+                            job.post.modifier.as_ref(),
+                        );
+                    }
+                    if let Some(modifier) = &job.post.modifier {
+                        super::modifiers::apply_output_modifier(
+                            answer,
+                            modifier,
+                            job.unit_output.as_ref(),
+                        );
                     }
                 }
                 let _ = job.reply.send(result);
@@ -389,7 +419,12 @@ mod tests {
     }
 
     fn eval_with_worker(worker: &Worker, expr: &Expr) -> Result<Answer> {
-        eval_with_worker_units(worker, expr, None)
+        eval_with_worker_post(
+            worker,
+            expr,
+            None,
+            super::super::modifiers::PostProcess::default(),
+        )
     }
 
     fn eval_with_worker_units(
@@ -397,7 +432,21 @@ mod tests {
         expr: &Expr,
         unit_output: Option<super::super::units::UnitOutput>,
     ) -> Result<Answer> {
-        let mut state = worker.submit(expr, unit_output);
+        eval_with_worker_post(
+            worker,
+            expr,
+            unit_output,
+            super::super::modifiers::PostProcess::default(),
+        )
+    }
+
+    fn eval_with_worker_post(
+        worker: &Worker,
+        expr: &Expr,
+        unit_output: Option<super::super::units::UnitOutput>,
+        post: super::super::modifiers::PostProcess,
+    ) -> Result<Answer> {
+        let mut state = worker.submit(expr, unit_output, post);
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         loop {
             if state.poll() {
@@ -717,5 +766,81 @@ mod tests {
             "sage latex ode: {}",
             sl.plain
         );
+    }
+
+    #[test]
+    fn all_three_engines_handle_where_constraints_and_to_modifiers() {
+        let scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        // 1. Local substitution does not mutate Scope.vars.
+        let local = scope.compile("x^2 + y where x = 3 and y = 4").unwrap();
+        assert!(scope.vars.is_empty());
+        for (engine, w) in &workers {
+            let ans = eval_with_worker_post(
+                w,
+                &local.expr,
+                local.unit_output.clone(),
+                local.post.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                ans.value,
+                Some(13.0),
+                "{} failed local where: {}",
+                engine.name(),
+                ans.plain
+            );
+        }
+
+        // 2. Domain constraint on flagship unit solve filters negative root -> 25/7 ms only.
+        let pos_flagship = scope.compile("10*J/(196x^2) = 4*kW/s where x > 0").unwrap();
+        for (engine, w) in &workers {
+            let ans = eval_with_worker_post(
+                w,
+                &pos_flagship.expr,
+                pos_flagship.unit_output.clone(),
+                pos_flagship.post.clone(),
+            )
+            .unwrap();
+            assert!(
+                ans.plain.contains("25/7 ms") && !ans.plain.contains("-25/7"),
+                "{} got '{}' for positive flagship",
+                engine.name(),
+                ans.plain
+            );
+        }
+
+        // 3. Factors, mixed units, auto-prefix, binary/decimal prefixes, hex/bin/oct/roman/dms/frac.
+        for (src, expected_sub) in [
+            ("360 to factors", "2^3 * 3^2 * 5"),
+            ("1.75 h to mixed", "1 h 45 min"),
+            ("67 in to mixed", "5 ft 7 in"),
+            ("0.0025 m to ?m", "2.5 mm"),
+            ("1024 B to b", "1 KiB"),
+            ("1024 B to d", "1.024 kB"),
+            ("255 to hex", "0xFF"),
+            ("10 to bin", "0b1010"),
+            ("493 to oct", "0o755"),
+            ("2026 to roman", "MMXXVI"),
+            ("12.5 to dms", "12° 30′ 0″"),
+            ("0.375 to frac", "3/8"),
+        ] {
+            let inp = scope
+                .compile(src)
+                .unwrap_or_else(|e| panic!("compile failed for '{src}': {e}"));
+            for (engine, w) in &workers {
+                let ans =
+                    eval_with_worker_post(w, &inp.expr, inp.unit_output.clone(), inp.post.clone())
+                        .unwrap_or_else(|e| panic!("{} failed on {src}: {e}", engine.name()));
+                assert!(
+                    ans.plain.contains(expected_sub),
+                    "{} expected '{expected_sub}' in '{}' for '{src}'",
+                    engine.name(),
+                    ans.plain
+                );
+            }
+        }
     }
 }

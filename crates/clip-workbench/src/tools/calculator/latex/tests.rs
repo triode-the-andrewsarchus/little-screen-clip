@@ -764,3 +764,23 @@ fn latex_implicit_solve_handles_single_unknown_constants_plots_and_ambiguity() {
         multi.diagnostics
     );
 }
+
+#[test]
+fn latex_global_where_and_to_modifiers() {
+    let scope = Scope::default();
+
+    let local = compile(r"x^2 + y \text{where} x = 3, y = 4", &scope).unwrap();
+    assert!(scope.vars.is_empty());
+    assert_eq!(local.expr.source(), "((3^2)+4)");
+
+    let hex = compile(r"255 \to hex", &scope).unwrap();
+    assert_eq!(
+        hex.post.modifier,
+        Some(super::super::modifiers::OutputModifier::Base(16))
+    );
+
+    let constrained = compile(r"x^2 = 4 \text{where} x > 0", &scope).unwrap();
+    assert_eq!(constrained.expr.0, "solve");
+    assert_eq!(constrained.post.constraints.len(), 1);
+    assert_eq!(constrained.post.constraints[0].var, "x");
+}

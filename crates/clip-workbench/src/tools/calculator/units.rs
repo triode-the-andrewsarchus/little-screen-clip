@@ -2721,11 +2721,18 @@ fn match_unit_atom_at(slice: &str, scope: &Scope) -> Option<(usize, String)> {
         }
     }
     let token = &slice[..len];
+    let is_in_keyword = token == "in"
+        && slice[len..]
+            .trim_start()
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic());
     if scope.vars.contains_key(token)
         || scope.funcs.contains_key(token)
+        || is_in_keyword
         || matches!(
             token,
-            "to" | "in" | "for" | "wrt" | "where" | "and" | "or" | "not" | "pi" | "e" | "i" | "oo"
+            "to" | "for" | "wrt" | "where" | "and" | "or" | "not" | "pi" | "e" | "i" | "oo"
         )
     {
         return None;
@@ -3786,7 +3793,7 @@ fn format_unit_latex(sym: &str) -> String {
     format!(r"\text{{{escaped}}}")
 }
 
-fn format_rat(r: Rat) -> String {
+pub(super) fn format_rat(r: Rat) -> String {
     if r.den == 1 {
         r.num.to_string()
     } else {
@@ -3794,7 +3801,7 @@ fn format_rat(r: Rat) -> String {
     }
 }
 
-fn format_rat_latex(r: Rat) -> String {
+pub(super) fn format_rat_latex(r: Rat) -> String {
     if r.den == 1 {
         r.num.to_string()
     } else if r.num < 0 {
@@ -3806,7 +3813,7 @@ fn format_rat_latex(r: Rat) -> String {
 
 /// Extract exact rational tokens from a dimensionless engine solution output (`{{x -> -1/280}, {x -> 1/280}}`,
 /// `list[-1/280,1/280]`, `[\nx == (-1/280),\nx == (1/280)\n]`).
-fn extract_solve_rationals(plain: &str, var: &str) -> Option<Vec<Rat>> {
+pub(super) fn extract_solve_rationals(plain: &str, var: &str) -> Option<Vec<Rat>> {
     let inner = plain
         .trim()
         .strip_prefix("list[")
@@ -4045,6 +4052,184 @@ pub fn format_expanded_expr(
     }
     notes.extend(shadowed);
     (expanded, notes)
+}
+
+pub fn format_unit_answer_with_modifier(
+    answer: &mut Answer,
+    output: &UnitOutput,
+    modifier: Option<&super::modifiers::OutputModifier>,
+) {
+    use super::modifiers::OutputModifier;
+    match modifier {
+        Some(OutputModifier::UnitBase) => {
+            if output.quantity_dim.is_dimensionless() {
+                return;
+            }
+            let unit_sym = format_compound_dim_unit(output.quantity_dim);
+            let unit_tex = format_unit_latex(&unit_sym);
+            answer.plain = format!("{} {unit_sym}", answer.plain.trim());
+            if let Some(l) = &mut answer.latex {
+                *l = format!(r"{l}\,{unit_tex}");
+            }
+            if let Some(approx) = &mut answer.approximation {
+                *approx = format!("{approx} {unit_sym}");
+            }
+        }
+        Some(OutputModifier::UnitMixed) => {
+            let si_val = answer
+                .value
+                .or_else(|| Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64()));
+            if let Some(val) = si_val
+                && let Some(mixed) = format_mixed_units(output.quantity_dim, val)
+            {
+                answer.plain = mixed.clone();
+                answer.latex = Some(format!(r"\text{{{mixed}}}"));
+                answer.approximation = None;
+            } else {
+                format_unit_answer(answer, output);
+            }
+        }
+        Some(OutputModifier::UnitAutoPrefix(base_sym)) => {
+            let si_val = answer
+                .value
+                .or_else(|| Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64()));
+            if let Some(val) = si_val
+                && let Some(base_def) = lookup_unit(base_sym, true)
+                && base_def.dim == output.quantity_dim
+            {
+                let in_base = val / base_def.scale.to_f64();
+                let (prefix, factor) = if base_def.dim == DimExp::DATA {
+                    let abs = in_base.abs();
+                    if abs >= 1024.0 * 1024.0 * 1024.0 {
+                        ("Gi", 1024.0 * 1024.0 * 1024.0)
+                    } else if abs >= 1024.0 * 1024.0 {
+                        ("Mi", 1024.0 * 1024.0)
+                    } else if abs >= 1024.0 {
+                        ("Ki", 1024.0)
+                    } else {
+                        ("", 1.0)
+                    }
+                } else {
+                    let (p, p10) = select_si_prefix(in_base.abs());
+                    (p, 10f64.powi(p10))
+                };
+                let scaled = in_base / factor;
+                let sym = format!("{prefix}{}", base_def.symbol);
+                let unit_tex = format_unit_latex(&sym);
+                let num_s = format_clean_float(scaled);
+                answer.plain = format!("{num_s} {sym}");
+                answer.latex = Some(format!(r"{num_s}\,{unit_tex}"));
+                answer.value = Some(scaled);
+                answer.approximation = None;
+            } else {
+                format_unit_answer(answer, output);
+            }
+        }
+        Some(OutputModifier::UnitBinaryPrefix) => {
+            if output.quantity_dim == DimExp::DATA
+                && let Some(si_bits) = answer
+                    .value
+                    .or_else(|| Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64()))
+            {
+                let bytes = si_bits / 8.0;
+                let abs = bytes.abs();
+                let (prefix, factor) = if abs >= 1024.0_f64.powi(4) {
+                    ("Ti", 1024.0_f64.powi(4))
+                } else if abs >= 1024.0_f64.powi(3) {
+                    ("Gi", 1024.0_f64.powi(3))
+                } else if abs >= 1024.0_f64.powi(2) {
+                    ("Mi", 1024.0_f64.powi(2))
+                } else if abs >= 1024.0 {
+                    ("Ki", 1024.0)
+                } else {
+                    ("", 1.0)
+                };
+                let scaled = bytes / factor;
+                let sym = format!("{prefix}B");
+                let num_s = format_clean_float(scaled);
+                answer.plain = format!("{num_s} {sym}");
+                answer.latex = Some(format!(r"{num_s}\,\text{{{sym}}}"));
+                answer.value = Some(scaled);
+                answer.approximation = None;
+            } else {
+                format_unit_answer(answer, output);
+            }
+        }
+        Some(OutputModifier::UnitDecimalPrefix) => {
+            if output.quantity_dim == DimExp::DATA
+                && let Some(si_bits) = answer
+                    .value
+                    .or_else(|| Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64()))
+            {
+                let bytes = si_bits / 8.0;
+                let abs = bytes.abs();
+                let (prefix, factor) = if abs >= 1e12 {
+                    ("T", 1e12)
+                } else if abs >= 1e9 {
+                    ("G", 1e9)
+                } else if abs >= 1e6 {
+                    ("M", 1e6)
+                } else if abs >= 1e3 {
+                    ("k", 1e3)
+                } else {
+                    ("", 1.0)
+                };
+                let scaled = bytes / factor;
+                let sym = format!("{prefix}B");
+                let num_s = format_clean_float(scaled);
+                answer.plain = format!("{num_s} {sym}");
+                answer.latex = Some(format!(r"{num_s}\,\text{{{sym}}}"));
+                answer.value = Some(scaled);
+                answer.approximation = None;
+            } else {
+                format_unit_answer(answer, output);
+            }
+        }
+        Some(OutputModifier::UnitOptimal) | None => format_unit_answer(answer, output),
+        _ => {}
+    }
+}
+
+fn format_clean_float(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+        return format!("{}", v.round() as i64);
+    }
+    let s = format!("{v:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn format_mixed_units(dim: DimExp, si_val: f64) -> Option<String> {
+    if !si_val.is_finite() {
+        return None;
+    }
+    let sign = if si_val < 0.0 { "-" } else { "" };
+    let mut rem = si_val.abs();
+    let ladder: &[(&str, f64)] = if dim == DimExp::TIME {
+        &[("d", 86400.0), ("h", 3600.0), ("min", 60.0), ("s", 1.0)]
+    } else if dim == DimExp::LENGTH {
+        &[("mi", 1609.344), ("ft", 0.3048), ("in", 0.0254)]
+    } else if dim == DimExp::MASS {
+        &[("lb", 0.45359237), ("oz", 0.028349523125)]
+    } else {
+        return None;
+    };
+    let mut parts = Vec::new();
+    for (idx, &(sym, unit_si)) in ladder.iter().enumerate() {
+        let is_last = idx + 1 == ladder.len();
+        if is_last {
+            let v = rem / unit_si;
+            if v > 1e-9 || parts.is_empty() {
+                parts.push(format!("{} {sym}", format_clean_float(v)));
+            }
+        } else {
+            let count = (rem / unit_si + 1e-9).floor();
+            if count >= 1.0 {
+                parts.push(format!("{} {sym}", count as i64));
+                rem = (rem - count * unit_si).max(0.0);
+            }
+        }
+    }
+    Some(format!("{sign}{}", parts.join(" ")))
 }
 
 pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {

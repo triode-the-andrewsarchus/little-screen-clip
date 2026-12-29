@@ -284,7 +284,7 @@ fn normalize_complex_text(text: &str) -> String {
     out
 }
 
-fn parse_complex_approx(text: &str) -> Option<Complex64> {
+pub(super) fn parse_complex_approx(text: &str) -> Option<Complex64> {
     let normalized = normalize_complex_text(text);
     let expr = super::expression::parse(&normalized).ok()?;
     eval_complex(&expr, 0)

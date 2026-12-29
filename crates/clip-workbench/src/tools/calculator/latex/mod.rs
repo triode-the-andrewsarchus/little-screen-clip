@@ -222,6 +222,7 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
                         binding: None,
                         func_binding: None,
                         unit_output: None,
+                        post: super::modifiers::PostProcess::default(),
                         lowered,
                     })
                 }
@@ -298,15 +299,84 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
     }
 
     let raw_tex = unwrapped.to_owned();
-    let (parse_tex, unit_target) = match super::units::split_trailing_unit_conversion(unwrapped) {
-        Some((lhs, rhs)) => (lhs.to_owned(), Some(rhs.to_owned())),
-        None => (raw_tex.clone(), None),
+    let (before_to, to_clause) = match super::modifiers::split_global_to(unwrapped) {
+        Some((lhs, rhs)) => (lhs, Some(rhs.to_owned())),
+        None => (unwrapped, None),
     };
+    let modifier = to_clause
+        .as_deref()
+        .and_then(super::modifiers::parse_output_modifier);
+    let unit_target = if modifier.is_none() {
+        to_clause.clone()
+    } else {
+        None
+    };
+    let (parse_tex, where_clause) = match super::modifiers::split_global_where(before_to) {
+        Some((lhs, rhs)) => (lhs.to_owned(), Some(rhs.to_owned())),
+        None => (before_to.to_owned(), None),
+    };
+    let mut local_bindings: Vec<(String, Expr)> = Vec::new();
+    let mut constraints = Vec::new();
+    if let Some(ref w_raw) = where_clause {
+        for clause in super::modifiers::split_where_clauses(w_raw) {
+            if let Some((lhs_s, op_s, rhs_s)) = split_top_level_rel_tex(clause) {
+                let mut w_diags = Vec::new();
+                let l_ast = parse_tex_fragment(lhs_s, &scope.vars, &scope.funcs, &mut w_diags);
+                let r_ast = parse_tex_fragment(rhs_s, &scope.vars, &scope.funcs, &mut w_diags);
+                diagnostics.extend(w_diags);
+                if let (Some(l), Some(r)) = (l_ast, r_ast) {
+                    let rel = Expr(op_s.into(), vec![l, r]);
+                    if let Some(c) = super::modifiers::parse_constraint_expr(&rel) {
+                        constraints.push(c);
+                        continue;
+                    }
+                }
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Unsupported,
+                    span: 0..raw_tex.len(),
+                    message: format!("Unsupported where clause '{clause}'"),
+                    hint: Some("Use var = value or var > value".into()),
+                });
+                continue;
+            }
+            let mut w_diags = Vec::new();
+            let Some(c_ast) = parse_tex_fragment(clause, &scope.vars, &scope.funcs, &mut w_diags)
+            else {
+                diagnostics.extend(w_diags);
+                continue;
+            };
+            diagnostics.extend(w_diags);
+            if c_ast.0 == "=="
+                && c_ast.1.len() == 2
+                && c_ast.1[0].1.is_empty()
+                && is_variable(&c_ast.1[0].0)
+            {
+                let name = c_ast.1[0].0.clone();
+                let mut val = c_ast.1[1].clone();
+                for (prev_n, prev_v) in &local_bindings {
+                    val = super::expression::substitute_var_in_expr(val, prev_n, prev_v);
+                }
+                local_bindings.push((name, val));
+            } else if let Some(c) = super::modifiers::parse_constraint_expr(&c_ast) {
+                constraints.push(c);
+            } else {
+                diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Unsupported,
+                    span: 0..raw_tex.len(),
+                    message: format!("Unsupported where clause '{clause}'"),
+                    hint: Some("Use var = value or var > value".into()),
+                });
+            }
+        }
+    }
     let ast_opt = parse_tex_fragment(&parse_tex, &scope.vars, &scope.funcs, &mut diagnostics);
     let mut compiled = if diagnostics.is_empty()
         && let Some(ast) = ast_opt
     {
-        let (bind, body) = extract_binding(ast);
+        let (bind, mut body) = extract_binding(ast);
+        for (name, val) in &local_bindings {
+            body = super::expression::substitute_var_in_expr(body, name, val);
+        }
         resolve_input_with_units(
             scope,
             body,
@@ -322,25 +392,35 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
 
     if diagnostics.is_empty()
         && let Some(ref mut input) = compiled
-        && input.binding.is_none()
-        && input.unit_output.is_none()
     {
-        let expr = std::mem::replace(&mut input.expr, Expr(String::new(), Vec::new()));
-        match classify_top_level_equation(expr) {
-            EquationDecision::Keep(e) => input.expr = e,
-            EquationDecision::InferredSolve { expr: solved, var } => {
-                input.lowered = format!("solve({}, {var})", solved.1[0].source());
-                input.expr = solved;
+        if input.binding.is_none() && input.unit_output.is_none() {
+            let expr = std::mem::replace(&mut input.expr, Expr(String::new(), Vec::new()));
+            match classify_top_level_equation(expr) {
+                EquationDecision::Keep(e) => input.expr = e,
+                EquationDecision::InferredSolve { expr: solved, var } => {
+                    input.lowered = format!("solve({}, {var})", solved.1[0].source());
+                    input.expr = solved;
+                }
+                EquationDecision::Ambiguous(vars) => {
+                    diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Ambiguous,
+                        span: 0..raw_tex.len(),
+                        message: format!("Multiple unknowns ({}) in equation", vars.join(", ")),
+                        hint: Some(format!("Specify \"solve ... for {}\"", vars[0])),
+                    });
+                    compiled = None;
+                }
             }
-            EquationDecision::Ambiguous(vars) => {
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Ambiguous,
-                    span: 0..raw_tex.len(),
-                    message: format!("Multiple unknowns ({}) in equation", vars.join(", ")),
-                    hint: Some(format!("Specify \"solve ... for {}\"", vars[0])),
-                });
-                compiled = None;
+        }
+        if let Some(ref mut inp) = compiled {
+            if modifier == Some(super::modifiers::OutputModifier::Factors) {
+                inp.expr = Expr("factorint".into(), vec![inp.expr.clone()]);
+                inp.lowered = inp.expr.source();
             }
+            inp.post = super::modifiers::PostProcess {
+                modifier,
+                constraints,
+            };
         }
     }
 
@@ -643,6 +723,7 @@ fn try_parse_function_def(src: &str, scope: &Scope) -> Option<Analysis> {
                         binding: None,
                         func_binding: Some((name, def)),
                         unit_output: None,
+                        post: super::modifiers::PostProcess::default(),
                         lowered,
                     })
                 }
@@ -801,6 +882,7 @@ fn resolve_input_with_units(
                 binding,
                 func_binding: None,
                 unit_output,
+                post: super::modifiers::PostProcess::default(),
                 lowered,
             })
         }
@@ -919,6 +1001,51 @@ fn split_plot_command(s: &str) -> Option<PlotSpec<'_>> {
         body: rest,
         bounds: None,
     })
+}
+
+fn split_top_level_rel_tex(s: &str) -> Option<(&str, &'static str, &str)> {
+    let mut brace = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut i = 0usize;
+    let bytes = s.as_bytes();
+    while i < bytes.len() {
+        let ch = s[i..].chars().next()?;
+        match ch {
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            _ if brace == 0 && paren == 0 && bracket == 0 => {
+                for (tok, op) in [
+                    (r"\leq", "<="),
+                    (r"\le", "<="),
+                    (r"\geq", ">="),
+                    (r"\ge", ">="),
+                    (r"\neq", "!="),
+                    (r"\ne", "!="),
+                    ("<=", "<="),
+                    (">=", ">="),
+                    ("!=", "!="),
+                    ("<", "<"),
+                    (">", ">"),
+                ] {
+                    if s[i..].starts_with(tok) {
+                        let lhs = s[..i].trim();
+                        let rhs = s[i + tok.len()..].trim();
+                        if !lhs.is_empty() && !rhs.is_empty() {
+                            return Some((lhs, op, rhs));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += ch.len_utf8();
+    }
+    None
 }
 
 fn split_dsolve_command(s: &str) -> Option<&str> {

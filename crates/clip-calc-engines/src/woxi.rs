@@ -51,6 +51,7 @@ fn function(op: &str) -> Result<&'static str> {
         "mean" => "Mean",
         "variance" => "Variance",
         "factor" => "Factor",
+        "factorint" => "FactorInteger",
         "simplify" | "simplify_full" => "FullSimplify",
         "expand" => "Expand",
         "solve" => "Solve",
