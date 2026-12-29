@@ -1,9 +1,80 @@
 //! Ranked module lineup strip and VCV Rack rail coordinate layout.
 
 use super::analyze::{Band, PatchAnalysis};
+use super::archive::PortRef;
 use super::catalog::{ModuleFunction, Role, VcvCatalog};
 use super::panels::PanelAssets;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+
+/// Schematic port tabs on the panel edges. Artwork does not supply physical
+/// jack locations. Output and input ranks follow the saved port numbers.
+#[derive(Clone, Debug)]
+pub struct CableRoute {
+    pub from: PortRef,
+    pub to: PortRef,
+    pub points: [[f32; 2]; 3],
+    pub color: [u8; 3],
+}
+
+fn routes(analysis: &PatchAnalysis, panels: HashMap<i64, [f64; 4]>) -> Vec<CableRoute> {
+    let mut ports = HashMap::<_, BTreeSet<i32>>::new();
+    for cable in &analysis.document.cables {
+        ports
+            .entry((cable.from.module_id, true))
+            .or_default()
+            .insert(cable.from.port_id);
+        ports
+            .entry((cable.to.module_id, false))
+            .or_default()
+            .insert(cable.to.port_id);
+    }
+    let mut tabs = HashMap::new();
+    for ((id, output), numbers) in ports {
+        let Some(&[x, y, w, h]) = panels.get(&id) else {
+            continue;
+        };
+        let edge = x + w * if output { 0.8 } else { 0.2 };
+        let step = 0.62 * h / (numbers.len() + 1) as f64;
+        for (index, port_id) in numbers.into_iter().enumerate() {
+            let level = y + 0.12 * h + (index + 1) as f64 * step;
+            tabs.insert(
+                (
+                    PortRef {
+                        module_id: id,
+                        port_id,
+                    },
+                    output,
+                ),
+                [edge as f32, level as f32],
+            );
+        }
+    }
+    analysis
+        .document
+        .cables
+        .iter()
+        .filter_map(|c| {
+            let start = *tabs.get(&(c.from, true))?;
+            let end = *tabs.get(&(c.to, false))?;
+            let depth = panels[&c.from.module_id][3] as f32 * 0.44;
+            let middle = [(start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5 + depth];
+            let color = c
+                .color
+                .as_deref()
+                .and_then(|s| s.strip_prefix('#'))
+                .filter(|s| matches!(s.len(), 6 | 8))
+                .and_then(|s| u32::from_str_radix(s.get(..6)?, 16).ok())
+                .unwrap_or(0xff9950);
+            let [_, r, g, b] = color.to_be_bytes();
+            Some(CableRoute {
+                from: c.from,
+                to: c.to,
+                points: [start, middle, end],
+                color: [r, g, b],
+            })
+        })
+        .collect()
+}
 
 pub const RACK_HP_WIDTH: f64 = 15.0;
 pub const RACK_ROW_HEIGHT: f64 = 380.0;
@@ -27,12 +98,13 @@ pub struct RankedStripModule {
     pub height: f64,
 }
 
-/// Horizontal ranked module lineup strip (no boxes, no cables).
+/// Horizontal module lineup with schematic connections.
 #[derive(Clone, Debug)]
 pub struct StripLineup {
     pub width: f64,
     pub height: f64,
     pub modules: Vec<RankedStripModule>,
+    pub cables: Vec<CableRoute>,
 }
 
 /// One module placed at its real Eurorack coordinates on a rail.
@@ -64,6 +136,7 @@ pub struct RackRailLayout {
     pub max_hp: i32,
     pub rows: Vec<(i32, f64)>,
     pub modules: Vec<PlacedRackModule>,
+    pub cables: Vec<CableRoute>,
 }
 
 const STRIP_H: f64 = 128.0;
@@ -73,6 +146,7 @@ const STRIP_GAP: f64 = 4.0;
 const STRIP_MARGIN_X: f64 = 4.0;
 
 struct StripEntry {
+    ids: Vec<i64>,
     plugin: String,
     model: String,
     title: String,
@@ -82,7 +156,25 @@ struct StripEntry {
     cable_degree: usize,
     importance_tier: u8,
     first_pos: (i32, i32, i64),
-    hp_est: u32,
+    hp_est: i32,
+}
+
+// The rail view and strip both include modules omitted by the signal analysis.
+fn panel_details(
+    module: &super::PatchModule,
+    analyzed: Option<&super::AnalyzedModule>,
+    info: Option<&super::ModuleInfo>,
+) -> (Role, ModuleFunction, String, i32) {
+    let ports = info.map_or(4, |i| i.inputs.len() + i.outputs.len());
+    let hp = (ports.clamp(3, 22) + 2) as i32;
+    if let Some(am) = analyzed {
+        return (am.role, am.function, am.title.clone(), hp);
+    }
+    let (role, _) = VcvCatalog::embedded().resolve_role(&module.plugin, &module.model, info);
+    let tags = info.map_or(&[][..], |i| i.tags.as_slice());
+    let name = info.and_then(|i| i.name.as_deref());
+    let function = ModuleFunction::classify(role, tags, &module.model, name);
+    (role, function, name.unwrap_or(&module.model).to_owned(), hp)
 }
 
 fn collect_strip_entries(analysis: &PatchAnalysis) -> Vec<StripEntry> {
@@ -105,16 +197,7 @@ fn collect_strip_entries(analysis: &PatchAnalysis) -> Vec<StripEntry> {
             let outputs = has_outputs.get(&m.id).copied().unwrap_or(false);
 
             let info = catalog.module_info(&m.plugin, &m.model);
-            let (role, function, title) = if let Some(am) = analyzed {
-                (am.role, am.function, am.title.clone())
-            } else {
-                let (r, _) = catalog.resolve_role(&m.plugin, &m.model, info);
-                let tags = info.map(|i| i.tags.as_slice()).unwrap_or(&[]);
-                let name = info.and_then(|i| i.name.as_deref());
-                let f = ModuleFunction::classify(r, tags, &m.model, name);
-                (r, f, name.unwrap_or(&m.model).to_string())
-            };
-
+            let (role, function, title, hp_est) = panel_details(m, analyzed, info);
             let is_blank = info
                 .is_some_and(|i| i.tags.iter().any(|t| t.eq_ignore_ascii_case("Blank")))
                 || m.model.to_ascii_lowercase().contains("blank");
@@ -126,9 +209,8 @@ fn collect_strip_entries(analysis: &PatchAnalysis) -> Vec<StripEntry> {
                 importance_tier(role, function, outputs, analyzed.map(|a| a.band))
             };
 
-            let port_total = info.map_or(4, |i| i.inputs.len() + i.outputs.len());
-            let hp_est = ((port_total.max(3) + 2).min(24) as u32).max(4);
             StripEntry {
+                ids: vec![m.id],
                 plugin: m.plugin.clone(),
                 model: m.model.clone(),
                 title,
@@ -144,7 +226,12 @@ fn collect_strip_entries(analysis: &PatchAnalysis) -> Vec<StripEntry> {
         .collect()
 }
 
-fn pack_strip_lineup(entries: Vec<StripEntry>, assets: &PanelAssets) -> StripLineup {
+fn pack_strip_lineup(
+    analysis: &PatchAnalysis,
+    entries: Vec<StripEntry>,
+    assets: &PanelAssets,
+) -> StripLineup {
+    let mut panels = HashMap::new();
     let mut x = STRIP_MARGIN_X;
     let mut modules = Vec::with_capacity(entries.len());
     for item in entries {
@@ -155,6 +242,9 @@ fn pack_strip_lineup(entries: Vec<StripEntry>, assets: &PanelAssets) -> StripLin
         let hp = ((aspect * RACK_ROW_HEIGHT) / RACK_HP_WIDTH)
             .round()
             .clamp(2.0, 48.0) as u32;
+        for id in item.ids {
+            panels.insert(id, [x, STRIP_PANEL_Y, width, STRIP_PANEL_H]);
+        }
         modules.push(RankedStripModule {
             plugin: item.plugin,
             model: item.model,
@@ -179,6 +269,7 @@ fn pack_strip_lineup(entries: Vec<StripEntry>, assets: &PanelAssets) -> StripLin
         (x - STRIP_GAP + STRIP_MARGIN_X).max(64.0)
     };
     StripLineup {
+        cables: routes(analysis, panels),
         width: total_w,
         height: STRIP_H,
         modules,
@@ -200,7 +291,11 @@ pub fn build_full_single_row_strip(
     {
         return None;
     }
-    Some(pack_strip_lineup(collect_strip_entries(analysis), assets))
+    Some(pack_strip_lineup(
+        analysis,
+        collect_strip_entries(analysis),
+        assets,
+    ))
 }
 
 /// Builds the compact deduplicated strip ordered by musical importance.
@@ -209,6 +304,7 @@ pub fn build_ranked_strip(analysis: &PatchAnalysis, assets: &PanelAssets) -> Str
     for item in collect_strip_entries(analysis) {
         let key = (item.plugin.clone(), item.model.clone());
         if let Some(existing) = grouped.get_mut(&key) {
+            existing.ids.extend(item.ids);
             existing.count += item.count;
             existing.cable_degree += item.cable_degree;
             existing.importance_tier = existing.importance_tier.min(item.importance_tier);
@@ -228,7 +324,7 @@ pub fn build_ranked_strip(analysis: &PatchAnalysis, assets: &PanelAssets) -> Str
             item.first_pos,
         )
     });
-    pack_strip_lineup(list, assets)
+    pack_strip_lineup(analysis, list, assets)
 }
 
 fn importance_tier(
@@ -294,6 +390,7 @@ pub fn build_rack_rail_layout(analysis: &PatchAnalysis, assets: &PanelAssets) ->
             max_hp: 20,
             rows: vec![(0, MARGIN)],
             modules: Vec::new(),
+            cables: Vec::new(),
         };
     }
 
@@ -324,22 +421,11 @@ pub fn build_rack_rail_layout(analysis: &PatchAnalysis, assets: &PanelAssets) ->
         for m in mods {
             let analyzed = analysis.module(m.id);
             let info = catalog.module_info(&m.plugin, &m.model);
-            let (role, function, title) = if let Some(am) = analyzed {
-                (am.role, am.function, am.title.clone())
-            } else {
-                let (r, _) = catalog.resolve_role(&m.plugin, &m.model, info);
-                let tags = info.map(|i| i.tags.as_slice()).unwrap_or(&[]);
-                let name = info.and_then(|i| i.name.as_deref());
-                let f = ModuleFunction::classify(r, tags, &m.model, name);
-                (r, f, name.unwrap_or(&m.model).to_string())
-            };
-
-            let port_total = info.map_or(4, |i| i.inputs.len() + i.outputs.len());
-            let hp_fallback = ((port_total.max(3) + 2).min(24) as i32).max(4);
+            let (role, function, title, hp_est) = panel_details(m, analyzed, info);
             let hp = assets
                 .aspect(&m.plugin, &m.model)
                 .map(|aspect| ((aspect * RACK_ROW_HEIGHT) / RACK_HP_WIDTH).round() as i32)
-                .unwrap_or(hp_fallback)
+                .unwrap_or(hp_est)
                 .clamp(2, 64);
 
             let col = if cursor_hp == i32::MIN {
@@ -379,7 +465,7 @@ pub fn build_rack_rail_layout(analysis: &PatchAnalysis, assets: &PanelAssets) ->
         row_y_map.insert(row_idx, y);
     }
 
-    let modules = drafts
+    let modules: Vec<_> = drafts
         .into_iter()
         .map(|d| PlacedRackModule {
             id: d.id,
@@ -411,6 +497,13 @@ pub fn build_rack_rail_layout(analysis: &PatchAnalysis, assets: &PanelAssets) ->
         min_hp: origin_hp,
         max_hp: origin_hp + total_hp,
         rows,
+        cables: routes(
+            analysis,
+            modules
+                .iter()
+                .map(|m| (m.id, [m.x, m.y, m.width, m.height]))
+                .collect(),
+        ),
         modules,
     }
 }

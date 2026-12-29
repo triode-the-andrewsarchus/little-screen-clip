@@ -399,6 +399,35 @@ mod tests {
     }
 
     #[test]
+    fn saved_cables_follow_module_ids_in_both_layouts() {
+        let summary = inspect_bytes("Patch", &sample_patch_json()).unwrap();
+        for routes in [&summary.rack.cables, &summary.ranked_strip.cables] {
+            assert_eq!(routes.len(), summary.cable_count);
+            let output = |port| {
+                routes
+                    .iter()
+                    .find(|c| {
+                        c.from
+                            == PortRef {
+                                module_id: 1,
+                                port_id: port,
+                            }
+                    })
+                    .unwrap()
+            };
+            assert_ne!(output(0).points[0], output(1).points[0]);
+            assert_eq!(output(0).color, [255, 212, 82]);
+            assert_eq!(output(1).to.module_id, 4);
+        }
+        let ranked = render_ranked_strip_svg(&summary.ranked_strip, &summary.assets, true);
+        let rails = render_rack_rails_svg(&summary.rack, &summary.assets, true);
+        for svg in [ranked, rails] {
+            assert!(svg.contains("stroke=\"#ffd452\""));
+            assert!(svg.contains("stroke=\"#52beff\""));
+        }
+    }
+
+    #[test]
     fn renders_strip_and_hover_to_rgba_pixels() {
         let summary = inspect_bytes("Render Test", &sample_patch_json()).expect("analyze");
         let strip_img = render_strip_rgba(&summary, 1.0, true).expect("render strip");

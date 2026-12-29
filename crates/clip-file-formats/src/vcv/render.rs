@@ -133,7 +133,26 @@ pub fn render_layout_outlined_svg(
     outline_svg(&svg)
 }
 
-/// Renders the ranked module lineup strip (no boxes or cables) into RGBA pixels.
+fn append_cables(svg: &mut String, cables: &[super::rack::CableRoute], width: f32) {
+    let radius = width * 1.65;
+    for cable in cables {
+        let [[x, y], [cx, cy], [ex, ey]] = cable.points;
+        let [r, g, b] = cable.color;
+        let color = format!("#{r:02x}{g:02x}{b:02x}");
+        let _ = writeln!(
+            svg,
+            r##"<g stroke="#17181b" stroke-width="{width}" fill="none">
+<path d="M{x} {y} Q{cx} {cy} {ex} {ey}" stroke-width="{outline}"/>
+<path d="M{x} {y} Q{cx} {cy} {ex} {ey}" stroke="{color}"/>
+<circle cx="{x}" cy="{y}" r="{radius}" fill="{color}"/>
+<circle cx="{ex}" cy="{ey}" r="{radius}" stroke="{color}" fill="#17181b"/>
+</g>"##,
+            outline = 1.7 * width
+        );
+    }
+}
+
+/// Renders the ranked module lineup strip and saved connections into RGBA pixels.
 pub fn render_ranked_strip_rgba(
     lineup: &StripLineup,
     assets: &PanelAssets,
@@ -200,6 +219,7 @@ pub fn render_ranked_strip_svg(lineup: &StripLineup, assets: &PanelAssets, dark:
         }
     }
 
+    append_cables(&mut svg, &lineup.cables, 3.2);
     svg.push_str("</svg>");
     svg
 }
@@ -275,18 +295,23 @@ pub fn render_rack_rails_svg(rack: &RackRailLayout, assets: &PanelAssets, dark: 
         append_single_panel_svg(&mut svg, &spec, resolved, m.x, m.y, m.width, m.height);
     }
 
+    append_cables(&mut svg, &rack.cables, 6.);
     svg.push_str("</svg>");
     svg
 }
 
-fn outline_svg(svg: &str) -> Result<String, String> {
+fn parse_svg(svg: &str) -> Result<resvg::usvg::Tree, String> {
     let options = resvg::usvg::Options {
         font_family: "Arimo".into(),
         fontdb: Arc::clone(diagram_fonts()),
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_str(svg, &options)
-        .map_err(|e| format!("VCV diagram SVG parse failed: {e}"))?;
+    resvg::usvg::Tree::from_str(svg, &options)
+        .map_err(|e| format!("VCV diagram SVG parse failed: {e}"))
+}
+
+fn outline_svg(svg: &str) -> Result<String, String> {
+    let tree = parse_svg(svg)?;
     Ok(tree.to_string(&resvg::usvg::WriteOptions::default()))
 }
 
@@ -1227,13 +1252,7 @@ fn rasterize_svg_rgba(svg: &str, scale: f32) -> Result<RenderedDiagram, String> 
     if !scale.is_finite() || scale <= 0.0 {
         return Err("Invalid VCV render scale".into());
     }
-    let options = resvg::usvg::Options {
-        font_family: "Arimo".into(),
-        fontdb: Arc::clone(diagram_fonts()),
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_str(svg, &options)
-        .map_err(|e| format!("VCV diagram SVG parse failed: {e}"))?;
+    let tree = parse_svg(svg)?;
     let scale = scale.min(4.0);
     let fit_scale = scale
         .min(4096.0 / tree.size().width().max(1.0))
