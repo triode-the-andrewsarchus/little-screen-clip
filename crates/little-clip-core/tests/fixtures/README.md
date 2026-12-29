@@ -62,3 +62,12 @@ EGA files. These fixtures share the repository license.
 `raw/oriented-preview.dng` is a synthetic 32 × 20 Bayer frame with EXIF orientation 6 and two solid-color, uncompressed RGB previews. All pixels and camera metadata are generated for testing.
 
 `raw/camera-tagged.tiff` is a synthetic 6 × 4 rendered RGB TIFF with a Nikon camera make tag. It exercises the distinction between a RAW file and a standard TIFF carrying camera metadata.
+
+The synthetic `geography/harbor.kml`, `harbor.kmz` and `harbor.tcx` fixtures
+exercise offline placemarks, polygon rings, timestamps and gaps in GPS tracks.
+`office/preview.dotx` and `office/forecast.ots` contain sample text and cells
+for comparing a paginated template with a native spreadsheet preview.
+
+The AC-3, APE, AU, DFF, DSF, Musepack, TTA and WavPack `audio/tones.*` files
+contain synthetic tones. The decoder tests in `src/audio/source.rs` describe
+the encoders and the expected sample rates.

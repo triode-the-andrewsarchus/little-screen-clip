@@ -64,7 +64,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] ComfyUI — embedded workflow or prompt graph, saved connections and a zoomable viewer. Switch back to the original picture in Files.
       - [ ] Embedded ICC color profile (`iCCP`) and EXIF chunk (`eXIf`)
       - [ ] Animation control metadata chunks (`acTL`, `fcTL`)
-    - [x] `.pnm`, `.pbm`, `.pgm`, `.ppm`
+    - [x] `.pnm`, `.pbm`, `.pgm`, `.ppm`, `.pam`
     - [x] `.qoi`
     - [x] `.svg` — requires `rsvg-convert`
       - [ ] Embedded `<metadata>` (RDF / Dublin Core)
@@ -99,9 +99,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.kra` — Krita saved composites in shared photo/color previews and Image Studio, with raster edits/export and original archive preservation (no native layer editing, KRA writer or KRZ support)
       - [x] Document properties (`maindoc.xml`: canvas dimensions, color space/profile, selectable layer/group tree, visibility, opacity, blend identifiers and source offsets)
       - [x] Embedded thumbnail (`preview.png`) and full-resolution saved canvas (`mergedimage.png`); bounded ZIP/XML/PNG reading without following layer references
-    - [ ] `.ora` — OpenRaster layer-aware image document
-      - [ ] Stack composition (`stack.xml`: canvas dimensions, layer/group tree, visibility, opacity, blend modes, and composite offsets)
-      - [ ] Embedded full-resolution preview (`mergedimage.png`) and thumbnail (`Thumbnails/thumbnail.png`)
+    - [x] `.ora` — OpenRaster saved composite in Files and Canvas. Picture Studio can inspect the original stack, edit the raster and export a separate image.
+      - [x] `stack.xml` — canvas dimensions, layer/group tree, visibility, opacity, blend identifiers and signed layer offsets
+      - [x] Embedded full-resolution `mergedimage.png` and optional `Thumbnails/thumbnail.png`
+      - [ ] Rendering from individual layers without a saved composite, editable layers and OpenRaster export
     - [ ] `.afphoto`, `.afdesign`, `.afpub` — Serif Affinity suite (Photo, Designer, Publisher)
       - [ ] Compound document properties and embedded thumbnail preview
     - [ ] `.pxd`, `.pxm` — Pixelmator / Pixelmator Pro document
@@ -167,7 +168,6 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.vob` — DVD video objects; playback and timeline strips via FFmpeg
     - [x] `.3g2` — 3GPP2 multimedia; playback and timeline strips via FFmpeg
     - [x] `.asf` — Advanced Systems Format; playback and timeline strips via FFmpeg
-    - [ ] `.asx` — Advanced Stream Redirector playlist
     - [x] `.f4v` — Flash MP4 video; playback and timeline strips via FFmpeg
     - [ ] `.m1v`, `.m2v` — MPEG-1 / MPEG-2 elementary video stream
     - [x] `.mxf` — Material eXchange Format; video playback, frame thumbnails, timeline strips and hover scrubbing through the shared bounded FFmpeg/Timelens paths (available codecs depend on installed helpers)
@@ -190,6 +190,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.aif`, `.aiff`, `.aifc` — AIFF/AIFC PCM and floating-point audio; Audio Studio, playback, waveform strips and region export
     - [ ] AIFF annotation (`ANNO`), comment (`COMT`), and embedded ID3 chunks
   - [x] `.aac`, `.m4a`
+  - [x] `.alac` — Apple Lossless audio sources supported by the audio decoder
   - [x] `.flac`
     - [ ] Vorbis comments, embedded cover art (`METADATA_BLOCK_PICTURE`), and cue sheets
   - [x] `.mp3`
@@ -203,20 +204,24 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] WAV cue/region metadata (`cue` points, `LIST/adtl` chunks: `labl`, `note`, `ltxt`)
     - [ ] WAV sampler metadata (`smpl` chunk loops, sample release/sustain points, and root notes)
   - [ ] `.cue` — Optical disc cue sheet (track layout, start/index positions, pregap duration, CD-Text metadata [title, performer], and companion binary/audio file references)
-  - [ ] `.ac3`
-  - [ ] `.ape`
-  - [ ] `.mpc`
-  - [ ] `.tta`
-  - [ ] `.wv`
-  - [ ] `.dsf`, `.dff` — Direct Stream Digital audio (1-bit Delta-Sigma DSD64/128/256/512 stream, sampling rate, channel count, DSD chunk header, ID3v2 metadata chunk, album art, and DoP/PCM waveform rendering)
+  - [x] Files and Canvas use the media worker to prepare the following formats as seekable PCM. The encoded source limit is 512 MiB and the PCM limit is 256 MiB. Region export preserves the original file.
+  - [x] `.ac3` — Dolby Digital
+  - [x] `.ape` — Monkey’s Audio
+  - [x] `.au` — Sun/NeXT audio
+  - [x] `.mpc` — Musepack SV7 and SV8, with an SV8 fixture
+  - [x] `.tta` — True Audio
+  - [x] `.wv` — WavPack
+  - [x] `.dsf`, `.dff` — DSD64 converted to PCM for the waveform, playback and region export
+    - [ ] Higher DSD rates, DoP output and detailed DSD/ID3 metadata
   - [x] `.xwma`, `.xwm` — RIFF xWMA Windows Media audio; guarded format-specific float-PCM preparation, mono/stereo waveform and spectral analysis, seeking, Music/Audio Studio playback, guarded rename and export to standard audio formats. Encoding back to xWMA is unavailable; input and PCM budgets match WMA.
   - [x] `.wma` — guarded FFmpeg float-PCM preparation shared by waveform previews, spectral analysis, seeking, Music playback and Audio Studio; source metadata/renaming and existing audio exports retain the original file
     - [ ] Encrypted/DRM streams and sources larger than 512 MiB encoded / 256 MiB decoded PCM (bounded worker decode, no silent truncation)
   - [x] `.adts` — Audio Data Transport Stream (AAC-LC); Audio Studio, playback, waveform strips and region export
-  - [ ] `.au`, `.snd` — Sun/NeXT audio (May need disambiguation with Akai MPC sound samples on `.snd`)
+  - [ ] `.snd` — distinguish Sun/NeXT files from Akai MPC samples
   - [x] `.caf` — Apple Core Audio Format; PCM and Apple Lossless in Audio Studio, playback, waveform strips and region export
   - [ ] `.dts`, `.dtshd` — DTS / DTS-HD audio (May need disambiguation with Device Tree Source files on `.dts`)
   - [x] `.m3u`, `.m3u8`, `.pls`, `.xspf` — playlist entries and user-selected playback of relative local audio. HLS streams are outside this reader.
+  - [x] `.asx` — XML playlists with titles and first media references. Local audio can be played on request. Nested playlists and base redirects are excluded.
   - [x] `.m4b` — MPEG-4 audiobook; Audio Studio, playback, waveform strips, and region export
     - [ ] Chapter markers, bookmark metadata, and audiobook tags
   - [x] `.mka` — Matroska audio; Audio Studio, playback, waveform strips and region export for FLAC, PCM, AAC-LC, Vorbis, MP3 and mono/stereo Opus tracks
@@ -312,7 +317,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.c`, `.h` — C
       - [x] `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hxx`, `.c++` — C++
       - [x] `.rs` — Rust
-      - [x] `.py`, `.pyw` — Python (also used by MicroPython and CircuitPython)
+      - [x] `.py`, `.pyw`, `.python` — Python (also used by MicroPython and CircuitPython)
         - [ ] Shebang line (`#!`) and file encoding declarations (`# -*- coding: ... -*-`)
         - [ ] Module docstrings (`"""..."""`)
       - [x] `.asm`, `.s` — Assembly (processor/toolchain dialects)
@@ -320,8 +325,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.nim` — Nim
       - [x] `.ll` — LLVM IR
     - [x] Mid-level languages
-      - [x] `.red` — Red
-      - [x] `.d` — D
+      - [x] `.red`, `.reds` — Red
+      - [x] `.d`, `.di` — D
+      - [x] `.cy`, `.noul`, `.matlab` — Cyber, Noulith and MATLAB source views
+      - [x] `.diff`, `.patch` — text diffs and patch files
       - [x] `.odin` — Odin
     - [x] High-level and general-purpose languages
       - [x] `.java` — Java
@@ -329,9 +336,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.js`, `.mjs`, `.cjs`, `.jsx` — JavaScript
       - [x] `.coffee` — CoffeeScript
       - [ ] `.litcoffee` — Literate CoffeeScript
-      - [x] `.ts`, `.tsx` — TypeScript
+      - [x] `.ts`, `.tsx`, `.cts`, `.mts` — TypeScript
       - [x] `.php` — PHP (Hack also commonly uses `.php`)
-      - [x] `.rb` — Ruby
+      - [x] `.rb`, `.ruby` — Ruby
       - [x] `.raku`, `.rakumod` — Raku
       - [x] `.go` — Go
       - [x] `.hx` — Haxe
@@ -344,15 +351,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.re`, `.rei` — ReScript
       - [x] `.purs` — PureScript
       - [x] `.swift` — Swift
-      - [x] `.cs` — C#
+      - [x] `.cs`, `.csx` — C#
       - [x] `.dart` — Dart
       - [x] `.hack` — Hack (often shares `.php` with PHP)
-      - [x] `.scala`, `.sc` — Scala
+      - [x] `.scala`, `.sc`, `.sbt` — Scala
     - [x] Older and historical languages
       - [x] `.fth`, `.4th` — Forth
       - [x] `.cob`, `.cbl` — COBOL
       - [x] `.f`, `.for`, `.f90`, `.f95` — Fortran
-      - [x] `.pas`, `.pp` — Pascal
+      - [x] `.pas`, `.pp`, `.p`, `.dpr` — Pascal
       - [x] `.bas`, `.bi` — BASIC
       - [x] `.m`, `.mm` — Objective-C; `.m` is also used by MATLAB / Octave
       - [x] `.vb`, `.vbs` — Visual Basic
@@ -364,10 +371,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] Cyber source (extension varies)
       - [x] `.wren` — Wren
       - [x] `.tcl` — Tcl
-      - [x] `.pl`, `.pm` — Perl; `.pl` is also used by Prolog
-      - [x] `.r` — R
+      - [x] `.pl`, `.pm`, `.t` — Perl. Prolog also uses `.pl`.
+      - [x] `.r`, `.rprofile` — R
       - [x] `.jl` — Julia
-      - [x] `.groovy`, `.gradle` — Groovy / Gradle scripts
+      - [x] `.groovy`, `.gradle`, `.gvy` — Groovy / Gradle scripts
     - [x] Shell languages
       - [x] `.sh`, `.bash`, `.zsh`, `.ksh` — POSIX-style shell / Bash / Zsh / KornShell
         - [ ] Shebang line interpretation (`#!/usr/bin/env ...`)
@@ -409,18 +416,18 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.proto` — Protocol Buffers
       - [x] `.thrift` — Apache Thrift IDL
       - [x] `.graphql`, `.gql` — GraphQL
-      - [x] `.tf`, `.hcl` — Terraform / HCL
+      - [x] `.tf`, `.hcl`, `.tfvars` — Terraform / HCL
       - [x] `.nix` — Nix
       - [x] `.bzl`, `.bazel` — Bazel
       - [x] `.cmake` — CMake
-      - [x] `.vim` — Vim script
+      - [x] `.vim`, `.vimrc` — Vim script
       - [x] `.awk` — AWK
       - [x] `.dot`, `.gv`, `.graphviz` — [Graphviz editor](diagrams/graphviz-editor-user.md) with node, port and link editing. A graph header distinguishes `.dot` from a Word template.
       - [ ] `.spdx` — Software Package Data Exchange (SBOM)
       - [ ] `.yang` — YANG data modeling language
     - [x] Graphics and shader languages
-      - [x] `.glsl`, `.vert`, `.frag` — GLSL
-      - [x] `.hlsl` — HLSL
+      - [x] `.glsl`, `.vert`, `.frag`, `.geom`, `.comp` — GLSL
+      - [x] `.hlsl`, `.fx`, `.fxh` — HLSL
       - [x] `.metal` — Metal Shading Language
       - [ ] `.wgsl` — WebGPU Shading Language
       - [ ] `.fs`, `.vs` (ISF) — Interactive Shader Format for real-time video synthesis and VJ effects (GLSL shader with embedded JSON header: inputs, parameter sliders, color uniforms, audio FFT textures, and multi-pass rendering)
@@ -435,7 +442,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Node-RED flow export (JSON; `.json` text preview is already supported)
       - [ ] n8n workflow export (JSON; `.json` text preview is already supported)
     - [ ] Other programming formats and environments
-      - [x] `.tex` — TeX / LaTeX
+      - [x] `.tex`, `.ltx`, `.sty`, `.cls`, `.bib` — TeX / LaTeX
         - [ ] Document preamble parsing (`\title`, `\author`, `\date`, `\documentclass`, package imports)
       - [ ] `.typ` — Typst document source (markup syntax, function calls, style definitions, heading hierarchy outline, and math formula rendering)
       - [ ] Tasker task/profile export (format varies)
@@ -447,13 +454,16 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.doc`
   - [x] `.docx`
     - [ ] OPC core, extended, and custom document properties (`docProps/core.xml`, `docProps/app.xml`: title, author, edit duration, revision)
-  - [ ] `.docm`, `.dotx`, `.dotm` — Microsoft Word macro-enabled documents and templates (OPC package inspection, VBA macro project presence, and template layout)
+  - [x] `.docm`, `.dotx`, `.dotm` — paginated previews of Word macro-enabled documents and templates. The native Word fallback can render a simplified document.
+    - [ ] Word VBA project inventory
   - [x] `.odt`
     - [ ] OpenDocument meta properties (`meta.xml`: title, creator, creation date, statistics)
-  - [ ] `.ott`, `.odm` — OpenDocument text template and master document
-  - [ ] `.odg`, `.otg` — OpenDocument drawing and drawing template (LibreOffice / OpenOffice Draw vector illustrations, flowcharts, and diagrams)
+  - [x] `.ott` — OpenDocument text templates
+  - [ ] `.odm` — OpenDocument master documents and linked chapters
+  - [x] `.odg`, `.otg` — OpenDocument drawings and drawing templates through LibreOffice
   - [ ] `.wpd` — Corel WordPerfect document (file format version, document body text, formatting codes, and metadata headers)
-  - [ ] `.gdoc`, `.gsheet`, `.gslides`, `.gform`, `.gdraw` — Google Drive desktop synchronized document shortcuts (JSON pointer metadata: cloud document URL, doc ID, resource key, and owning user email)
+  - [x] `.gdoc`, `.gsheet`, `.gslides`, `.gform`, `.gdraw` — JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.
+    - [ ] ID-only Drive pointers and separate owner or resource key metadata
   - [x] `.rtf`
   - [x] `.epub` — bounded EPUB 2/3 reflowed reader with chapter selection, local raster illustrations, adjustable text size, clickable list chapter strips and guarded container renaming; original publication stays unchanged
     - [x] OPF package title, creators, cover resource and explicit spine order; local cover preview
@@ -466,7 +476,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.djvu`, `.djv` — scanned-document format
   - [x] `.ppt`, `.pptx`, `.odp`
     - [ ] Presentation properties, slide titles, and presentation notes
-  - [ ] `.pptm`, `.potx`, `.potm`, `.ppsx`, `.pps`, `.otp` — Microsoft PowerPoint macro presentations, slide templates, slide show executables, and OpenDocument presentation templates
+  - [x] `.pptm`, `.potx`, `.potm`, `.ppsx`, `.ppsm`, `.pps`, `.otp` — paginated presentations, templates and slide shows using headless LibreOffice with macros disabled. The viewer works on the converted PDF.
   - [ ] `.mpp` — Microsoft Project plan (task hierarchy outline, Gantt chart milestones, start/finish dates, dependencies, percent complete, and resource allocations)
   - [ ] `.pages` — Apple Pages document
   - [ ] `.key` — Apple Keynote presentation (May need disambiguation with cryptographic private keys)
@@ -497,8 +507,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.tsv`
   - [x] `.xls`, `.xlsx`, `.xlsb`
     - [ ] Workbook metadata, sheet names, and author properties
-  - [ ] `.xlsm`, `.xltx`, `.xltm`, `.xlam` — Microsoft Excel macro-enabled workbooks, templates, and add-ins (VBA project stream presence, sheet/table previews without executing macro code)
-  - [ ] `.ots` — OpenDocument spreadsheet template
+  - [x] `.xlsm`, `.xltx`, `.xltm`, `.xlam` — cell and sheet previews from OOXML workbooks, templates and add-ins with worksheets. No VBA execution or source writeback.
+    - [ ] Workbook VBA project inventory
+  - [x] `.ots` — OpenDocument spreadsheet templates in the sheet reader
   - [ ] `.ofx`, `.qfx`, `.qbo` — Open Financial Exchange / Quicken / QuickBooks financial data (bank and credit card transaction statements, account balances, and date ranges)
   - [ ] `.iif` — Intuit Interchange Format (QuickBooks plain-text tab-delimited transaction, chart of accounts, and invoice import/export)
   - [ ] `.accdb`, `.mdb` — Microsoft Access database (Jet / ACE database engine header, table catalogs, column data types, row counts, and relationship definitions)
@@ -663,7 +674,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.musicxml`, `.mxl` — MusicXML score excerpts and optional paginated engraving
       - [ ] Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)
     - [x] `.abc`, `.ly`, `.ily` — ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.
-    - [ ] `.kar`, `.rmi` — Karaoke MIDI / RIFF MIDI
+    - [x] `.kar`, `.rmi` — karaoke Standard MIDI and RIFF MIDI notes, track selection and playback. Synchronized lyrics remain pending.
     - [ ] `.mscz` — MuseScore compressed score
     - [ ] `.orca` — ORCA live-coding music sequencer
     - [ ] `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx` — Guitar Pro tablature (May need disambiguation with Gnuplot scripts on `.gp`)
@@ -759,7 +770,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.ir` — Flipper Zero infrared libraries, protocol fields and raw pulse timing.
     - [x] `.ibtn` — Flipper Zero iButton saved data with ROM CRC checks where applicable.
   - [ ] CAN bus logs (SavvyCAN-compatible families; CSV deliberately omitted because it is already listed under spreadsheets)
-    - [ ] `.dbc` — CAN database file (CAN message definitions, signal start bit/length, endianness, multiplexing, scaling factors, offsets, min/max bounds, and physical engineering units)
+    - [x] `.dbc` — Attach a database in the CAN viewer to decode frames and plot signals.
+    - [ ] Standalone `.dbc` preview and database viewer (CAN message definitions, signal start bit/length, endianness, multiplexing, scaling factors, offsets, min/max bounds, and physical engineering units)
     - [x] Identified `.asc` — Vector CANalyzer ASCII.
     - [ ] `.avc`, `.evc`, `.qcc` — CAN-DO logs
     - [x] Identified `.blf` — Vector CANalyzer Binary Logging Format.
@@ -839,7 +851,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.studio`, `.studio3` — Silhouette Studio
 - [ ] Geographic data and GPS tracks
   - [x] `.rctrk` — RadiaCode survey tracks. `.poi` — Mapsforge points and folder overlays.
-  - [x] Identified trajectory tables, including Horizons ephemerides — orbit previews and geographic views.
+  - [x] Identified trajectory tables (`.txt`, `.csv`, `.dat`, `.eph`, `.horizons`, `.oem`, `.kvn`), including Horizons ephemerides — orbit previews and geographic views.
   - [ ] `.fit` — activity / GPS recording
     - [ ] File ID and device metadata (manufacturer, serial, device type, timestamp)
   - [x] `.geojson` — offline WGS84 points, lines and polygon ring outlines, selectable multipart shapes and properties, linked supplied-elevation profiles, bounded clickable folder maps and guarded rename
@@ -847,9 +859,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.gpx` — GPX 1.0/1.1 offline WGS84 map, source-order waypoint/route/track selection, linked supplied-elevation profile, pan/zoom, spherical length excluding segment gaps, bounded clickable folder previews and guarded rename
     - [ ] Terrain/basemap layers, extension telemetry and full-resolution drawing at arbitrary zoom (16 MiB / 200,000 positions / 4,096 segments; drawing reduction is disclosed). Guitar Pro binary GPX is a separate unsupported format.
     - [ ] `<metadata>` header (name, description, author, copyright, bounds, time)
-  - [ ] `.kml`, `.kmz`
-    - [ ] Document / folder name, description, author, and schema metadata
-  - [ ] `.tcx`
+  - [x] `.kml`, `.kmz` — offline placemarks, MultiGeometry, points, lines and polygon ring outlines. Select features in Files or Canvas. A KMZ needs a single KML document or a root `doc.kml`.
+    - [ ] Styles, overlays, author and schema metadata, and network links
+  - [x] `.tcx` — Training Center v2 activities, courses, course points, elevations and timestamps. Gaps in GPS data break the track.
+    - [ ] Fitness sensor readings and device lap statistics
   - [ ] `.osm` — OpenStreetMap XML vector data
     - [ ] Node/way/relation metadata (OSM tags, user, changeset, timestamp, version)
   - [ ] `.mvt` — Mapbox Vector Tile
@@ -867,6 +880,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 - [ ] Screenwriting
   - [ ] `.fdx` — Final Draft
 - [ ] Astronomy and scientific imaging
+  - [x] `.lscfield`, `.lscmask`, `.lscstokes`, `.lsclight`, `.lsccapture`, `.lscbench` — Files and Canvas previews for optical fields, masks, polarization, light fields, captures and bench snapshots.
   - [ ] `.fits` — Flexible Image Transport System (astronomy and scientific multidimensional imaging)
     - [ ] Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata)
   - [ ] `.xisf` — Extensible Image Serialization Format
@@ -1097,6 +1111,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.npmrc`, `.yarnrc`, `.pypirc` — Package manager configuration files (registry endpoints, scope auth tokens, index URLs)
     - [ ] `Caddyfile` — Caddy HTTP server configuration (site addresses, directives, reverse proxies, TLS policies)
 - [ ] System configuration and named system records
+  - [x] Files shows metadata and selected attributes for supported Linux devices and kernel interfaces under `/dev`, `/sys`, `/proc` and cgroup mounts. These are excluded from ordinary Canvas attachments.
   - [ ] Filesystem and encrypted volume tables
     - [ ] `fstab`, `mtab` — Filesystem mount configurations and currently mounted filesystems (device, mountpoint, fstype, options, dump/pass)
     - [ ] `crypttab` — Encrypted block device mapping table (target name, source device, keyfile, cryptsetup options)
