@@ -1316,6 +1316,7 @@ mod bounded_job_tests {
 
     #[test]
     fn native_background_removal_runs_if_model_present() {
+        let _guard = crate::image_preview::tools::native_model_test_guard();
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         let model_path = std::path::PathBuf::from(home)
             .join(".cache/little-screen-clip/models/feynobg-fp16.onnx");
@@ -1339,6 +1340,7 @@ mod bounded_job_tests {
 
     #[test]
     fn native_depth_map_runs_if_model_present() {
+        let _guard = crate::image_preview::tools::native_model_test_guard();
         let model_path = crate::onnx_runtime::models_cache_dir()
             .join(crate::onnx_runtime::DEPTH_ANYTHING_V3_MODEL_NAME);
         if !model_path.exists() {

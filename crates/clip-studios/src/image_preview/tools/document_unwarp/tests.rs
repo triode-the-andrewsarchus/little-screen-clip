@@ -25,6 +25,7 @@ fn preview(state: &ImagePreviewState) -> Preview {
 
 #[test]
 fn both_bundled_models_match_pytorch_reference_pixels() {
+    let _guard = crate::image_preview::tools::native_model_test_guard();
     let fixtures: [(DeskewMethod, bool, &[u8], &[u8]); 6] = [
         (
             DeskewMethod::UvDoc,
@@ -362,6 +363,7 @@ fn document_controls_expose_all_methods_and_only_syntheticdoc_illumination() {
 #[test]
 #[ignore = "requires a CUDA GPU; verifies actual execution-provider kernel events"]
 fn bundled_document_models_execute_on_cuda() {
+    let _guard = crate::image_preview::tools::native_model_test_guard();
     for (method, bytes) in [
         (DeskewMethod::UvDoc, inference::UVDOC),
         (DeskewMethod::SyntheticDoc, inference::SYNTHETICDOC),

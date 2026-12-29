@@ -217,6 +217,7 @@ fn selected_redaction_size_badge_stays_inside_compact_and_wide_viewports() {
 
 #[test]
 fn test_native_lama_inpaint_execution() {
+    let _guard = crate::image_preview::tools::native_model_test_guard();
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let model_path =
         std::path::PathBuf::from(home).join(".cache/little-screen-clip/models/big-lama.onnx");
