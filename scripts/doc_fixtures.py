@@ -22,6 +22,34 @@ SCENES = ROOT / 'crates/little-clip-scene/tests/fixtures'
 DIAGRAMS = ROOT / 'docs/examples/diagrams'
 
 SAMPLES = {
+    'maxpatch': FORMATS / 'harbor.maxpat',
+    'illustration': FORMATS / 'harbor.clip',
+    'sketch': FORMATS / 'harbor.sketch',
+    'indesign': FORMATS / 'harbor.idml',
+    'hdf': FORMATS / 'tide.h5',
+    'netcdf': FORMATS / 'tide.nc',
+    'matlab': FORMATS / 'tide.mat',
+    'zarr': FORMATS / 'tide.zarr',
+    'weather': FORMATS / 'breeze.grib2',
+    'valvemap': FORMATS / 'valve/atrium.bsp',
+    'hammer': FORMATS / 'valve/atrium.vmf',
+    'valvematerials': FORMATS / 'harbor.vmt',
+    'valvepackages': FORMATS / 'harbor_dir.vpk',
+    'voxel': FORMATS / 'voxel/arch.litematic',
+    'nbt': FORMATS / 'voxel/arch.nbt',
+    'mc-region': FORMATS / 'voxel/r.0.0.mcr',
+    'bedrock': FORMATS / 'voxel/arch.mcworld',
+    'bedrockpacks': FORMATS / 'voxel/arch.mcpack',
+    'scratch': FORMATS / 'harbor.sb3',
+    'blockly': FORMATS / 'harbor.blocks',
+    'node-red': FORMATS / 'harbor-node-red.json',
+    'n8n': FORMATS / 'harbor-n8n.json',
+    'android': FORMATS / 'harbor.apk',
+    'java-archive': FORMATS / 'harbor.jar',
+    'chrome-extension': FORMATS / 'harbor.crx',
+    'firefox-extension': FORMATS / 'harbor.xpi',
+    'iso': FORMATS / 'harbor.iso',
+    'squashfs': FORMATS / 'harbor.squashfs',
     'motion': CORE / 'models/walk.bvh',
     'lidar': CORE / 'models/survey.las',
     'robot': CORE / 'models/arm.urdf',
@@ -383,6 +411,7 @@ def samples(root):
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
     shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
+    shutil.copyfile(FORMATS / 'harbor.vtf', paths['valvematerials'].with_suffix('.vtf'))
     asset_examples(sample)
     reading_room(sample)
     cartridge_examples(sample)

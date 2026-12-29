@@ -93,9 +93,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.emf`, `.wmf` — Enhanced / Windows Metafile
     - [x] `.brush`, `.brushset` — Procreate brush and brush set previews
     - [x] `.abr`, `.kpp`, `.bundle`, `.sut`, `.gbr`, `.gih`, `.vbr`, `.myb`, `.mpyb`, `.afbrushes` — brush tips and approximate strokes. Browse up to 256 presets in Files and Canvas and adjust ink color and overlap. Gerber data takes precedence for identified `.gbr` artwork.
-    - [ ] `.clip` — Clip Studio Paint / Manga Studio illustration
-      - [ ] SQLite 3 database header, canvas dimensions, resolution (DPI), and layer names
-      - [ ] Embedded canvas preview thumbnail (`CanvasPreview` record)
+    - [x] `.clip` — Clip Studio Paint / Manga Studio illustration
+      - [x] SQLite 3 database header, canvas dimensions, resolution (DPI), and layer names
+      - [x] Embedded canvas preview thumbnail (`CanvasPreview` record)
     - [x] `.kra` — Krita saved composites in shared photo/color previews and Image Studio, with raster edits/export and original archive preservation (no native layer editing, KRA writer or KRZ support)
       - [x] Document properties (`maindoc.xml`: canvas dimensions, color space/profile, selectable layer/group tree, visibility, opacity, blend identifiers and source offsets)
       - [x] Embedded thumbnail (`preview.png`) and full-resolution saved canvas (`mergedimage.png`); bounded ZIP/XML/PNG reading without following layer references
@@ -439,13 +439,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Visual and node-based programming
       - [x] ComfyUI `.json` — graph strip, pan and zoom in Files and Canvas, and access to the original JSON. Graphs are displayed without running nodes.
       - [x] `.pd` — Pure Data patch layout, connections and subpatches.
-      - [ ] `.maxpat` — Max/MSP patch
+      - [x] `.maxpat` — Max/MSP patch layout, inlet and outlet wiring, and embedded subpatches. Patches are never run.
       - [ ] vvvv project / patch (format varies by generation)
       - [ ] `.toe`, `.tox` — TouchDesigner project/component
-      - [ ] `.sb3` — Scratch project archive
-      - [ ] `.blocks` — Blockly source (tool-specific)
-      - [ ] Node-RED flow export (JSON; `.json` text preview is already supported)
-      - [ ] n8n workflow export (JSON; `.json` text preview is already supported)
+      - [x] `.sb3` — Scratch saved stage, sprite and costume browsing, script stacks, sound metadata and PCM WAV waveforms. No execution or playback.
+      - [x] `.blocks` — Blockly XML and JSON workspaces with nested inputs, statements and field values.
+      - [x] Node-RED flow export (`.json`) — tabs, subflows, node positions and output wiring. Parameters and credential fields are omitted.
+      - [x] n8n workflow export (`.json`) — saved node positions and connections, including multi-workflow exports. Parameters and credential fields are omitted.
     - [ ] Other programming formats and environments
       - [x] `.tex`, `.ltx`, `.sty`, `.cls`, `.bib` — TeX / LaTeX
         - [ ] Document preamble parsing (`\title`, `\author`, `\date`, `\documentclass`, package imports)
@@ -497,11 +497,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] UI/UX design, publishing, and visual canvases
     - [ ] `.fig` — Figma offline design file
       - [ ] Canvas node hierarchy, frame count, component definitions, and style catalog
-    - [ ] `.sketch` — Sketch vector design document
-      - [ ] Document metadata (`meta.json`, `document.json`: artboard count, page names, fonts)
-      - [ ] Embedded artboard preview renders
-    - [ ] `.idml` — Adobe InDesign Markup Language
-      - [ ] Package contents (stories, spreads, master spreads, fonts, swatches, page count)
+    - [x] `.sketch` — Sketch vector design document
+      - [x] Document metadata (`meta.json`, `document.json`: artboard count, page names, fonts)
+      - [x] Embedded document and artboard PNGs when present, nested layer bounds and solid fills, text, styles and selectable color swatches
+    - [x] `.idml` — Adobe InDesign Markup Language
+      - [x] Select spread and master page geometry, inspect text frames and stories, linked assets, fonts, swatches and the saved XMP thumbnail when present
     - [ ] `.indd` — Adobe InDesign document
       - [ ] Embedded XMP packet (title, page count, document geometry, fonts, swatches)
     - [x] `.canvas` — JSON Canvas board with pan, zoom, groups, edges, text, file attachments and opt-in web embeds. Nested boards have a four-level limit and cycle checks.
@@ -905,15 +905,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.xisf` — monolithic first-plane image preview and metadata, including supported zlib, zstd and LZ4 blocks.
     - [ ] External resources, multi-plane compositing and image editing.
 - [ ] Scientific data and multidimensional arrays
-  - [ ] `.hdf` — Hierarchical Data Format (HDF4 / HDF5)
-  - [ ] `.nc` — NetCDF scientific data (May need disambiguation with CNC numeric control / G-code toolpaths)
-    - [ ] Global root attributes, variable attributes (units, long_name, standard_name), and dimension definitions
-  - [ ] `.mat` — MATLAB / GNU Octave data workspace (Level 5 binary or Level 7.3 HDF5) (May need disambiguation with Unity Material YAML on `.mat`)
-    - [ ] MATLAB version string, endianness, workspace variable names, variable dimensions, array data types
+  - [x] Files and Canvas preview the first numeric plane. The reader searches up to 512 fields, selects slices along the leading axes and displays up to 192 × 192 samples as a heatmap, row profile or histogram. See the optional Python readers in the [README](../README.md).
+  - [x] `.hdf`, `.h4`, `.hdf4`, `.h5`, `.hdf5` — HDF4 scientific datasets and HDF5 dataset trees, types, dimensions and attributes. External and virtual HDF5 datasets show metadata only.
+  - [x] `.nc`, `.nc4` — NetCDF classic and NetCDF-4 variables, dimensions, global and variable attributes. Binary signatures distinguish `.nc` from G-code.
+  - [x] `.mat` — MATLAB Level 5 and 7.3 workspaces with version, byte order, variable names, shapes and types. Text materials keep their usual route. Level 5 variables above 16,777,216 elements show metadata only.
   - [ ] `.nb` — Wolfram Mathematica Notebook
     - [ ] Cell count, evaluation state, front-end version
-  - [ ] `zarr.json`, `.zarr` — Zarr N-dimensional array storage (chunked, compressed multidimensional array storage: JSON metadata, array shape, chunk sizes, compressor codec [blosc/zstd], and data types)
-  - [ ] `.grib`, `.grb2` — GRIB / GRIB2 weather and meteorological grid data (WMO meteorological/oceanographic grid data: parameter tables, forecast time, vertical level, and lat/lon coordinate matrices)
+  - [x] `zarr.json`, `.zarray`, `.zgroup`, `.zarr` — Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.
+  - [x] `.grib`, `.grib2`, `.grb`, `.grb2` — GRIB 1 and 2 weather fields, parameter tables, variable, valid time and level selectors. Rectangular grids up to four million points show a sampled map with latitude and longitude at the pointer. Regular latitude–longitude grids also have an offline World Atlas overlay.
+    - [ ] Maps for reduced and unstructured grids, which currently show field metadata.
 - [ ] Machine learning, neural networks, and AI models
   - [x] `.safetensors` — named tensors, dimensions, types, parameter counts, metadata and byte range visualization. Reads a bounded header without loading weights.
   - [x] `.gguf` — little-endian v2/v3 directory, architecture, context, tensor types and shapes, parameter totals and metadata array lengths.
@@ -936,29 +936,23 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export
   - [ ] `.cbx` — comic-book archive (format varies by application)
 - [ ] Game engines, interactive fiction, and game assets
-  - [ ] Minecraft worlds, regions, structures, and resource packs
-    - [x] Java save folders, `level.dat`, `level.dat_old` and Anvil `.mca` — terrain previews in Files and Canvas. Generic NBT inspection remains a separate target.
-    - [ ] `.nbt` — Named Binary Tag (GZIP/ZLIB compressed tree)
-      - [ ] Level metadata (`level.dat`: world name, game mode, seed, spawn coordinates, generator version, player data)
-    - [ ] `.mcr` — legacy Minecraft Region chunk storage
-      - [ ] Region coordinates (X, Z), chunk modification timestamps, present chunk count
-    - [ ] `.schematic`, `.schem`, `.litematic` — WorldEdit / Sponge / Litematica schematic structures
-      - [ ] Bounding dimensions (X × Y × Z), block volume, palette count, tile entity count
-    - [ ] `.mcworld`, `.mctemplate` — Minecraft Bedrock world archive / template (ZIP container)
-      - [ ] World name (`levelname.txt`), game mode, embedded `world_icon.jpeg` preview
-    - [ ] `.mcpack`, `.mcaddon` — Minecraft Bedrock resource/behavior pack and add-on (ZIP container)
-      - [ ] Manifest metadata (`manifest.json`: pack UUID, name, description, min_engine_version), embedded `pack_icon.png`
+  - [x] Minecraft worlds, regions, structures, and resource packs
+    - [x] Java save folders, `level.dat`, `level.dat_old` and Anvil `.mca` — terrain previews in Files and Canvas. The map viewer also opens level metadata when available.
+    - [x] `.nbt` — searchable, collapsible tag tree for raw, gzip and zlib data. Java and Bedrock byte orders, bounded array samples and level settings including player, spawn, version and seed.
+    - [x] `.mcr` — McRegion occupancy map, allocated chunk count, modification times and offsets. Coordinates use the first readable sampled chunk or local slots if unavailable.
+    - [x] `.schematic`, `.schem`, `.litematic` — legacy IDs, Sponge palettes and packed Litematica regions. View dimensions, volume, block counts and block entities. Orbit, zoom, slice and pick color-coded blocks. Large previews group nearby cells.
+    - [x] `.mcworld`, `.mctemplate` — Bedrock archive inventory, world name, level settings and embedded world icon.
+    - [x] `.mcpack`, `.mcaddon` — inventory, embedded pack icon, manifest name, description, UUID, versions and modules, including one nested pack layer.
+    - [ ] Exact block textures and shapes, Bedrock LevelDB terrain and editing or exporting worlds.
   - [ ] Valve Source and GoldSrc engine
-    - [ ] `.bsp` — Valve Source / GoldSrc compiled map
-      - [ ] Header metadata (bsp version, game title, lump directory, entity string)
+    - [x] `.bsp` — Source v17–21 and GoldSrc v30 header, lump directory, entities, map title when present and XY edge plan. Compressed lumps show directory metadata. Standard id Tech 3 mesh BSPs also have plan previews.
     - [x] `.vtf` — Valve 7.0–7.5 2D textures, mip levels, frames, cubemaps and channels. Common byte formats and DXT blocks have pixel previews. Unsupported encodings show metadata.
       - [ ] VTF header (width, height, format, flags, frame count, low-res preview image)
-    - [ ] `.vpk` — Valve Pak package archive
-      - [ ] VPK v1/v2 header, directory tree item count, embedded archive checksums
-    - [ ] `.vmt` — Valve Material Type
-      - [ ] Shader name, `$basetexture`, `$bumpmap`, `$surfaceprop`
-    - [ ] `.vmf` — Valve Map Format (Hammer editor uncompiled map)
-      - [ ] Entity count, world brush count, visgroup count, Hammer version
+    - [x] `.vpk` — Valve Pak package archive
+      - [x] VPK v1/v2 header, directory tree item count, stored CRC32 and chunk checksums (no verification), archive offsets, preload sizes and split volume references
+    - [x] `.vmt` — Valve Material Type
+      - [x] Shader name, `$basetexture`, `$bumpmap`, `$surfaceprop` and other saved properties. Resolve a local VTF beneath the material folder. Includes and shader proxies stay inert.
+    - [x] `.vmf` — Hammer version, entity properties, world brush and visgroup counts, material names and XY plans reconstructed from convex brush planes. Displacements use the underlying brush.
     - [ ] `.mdl` — Valve StudioModel 3D model (May need disambiguation with MATLAB / Simulink simulation models on `.mdl`)
       - [ ] Model header (bone count, bodypart count, animation sequence count, texture directories)
     - [ ] `.dem` — Source Engine gameplay demo recording (May need disambiguation with USGS Digital Elevation Models on `.dem`)
@@ -1012,15 +1006,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.gen`, `.sms`, `.gg` — Mega Drive / Genesis, Master System and Game Gear headers.
     - [ ] Additional fields such as NES mirroring, SNES chipset, Game Boy licensee, GBA save-chip identification and DS ARM entry points.
 - [ ] Executables and compiled binaries
-  - [ ] `.apk` — Android application package
-    - [ ] Android manifest metadata (`AndroidManifest.xml`: package name, version, permissions, min/target SDK)
+  - [x] `.apk` — Android application package
+    - [x] Android manifest metadata (`AndroidManifest.xml`: package name, version, permissions, min/target SDK)
   - [ ] `.dex` — Android Dalvik / ART executable (header magic, checksum, string IDs, type IDs, method IDs, class definitions, and bytecode structures)
   - [ ] `.class` — Java bytecode class
   - [x] `.elf`, `.so`, versioned shared objects — ELF architecture, section names and byte strip.
   - [x] `.exe`, `.dll` — Windows PE section strip and an embedded icon when available.
   - [x] Mach-O `.dylib` — object sections and byte strip when recognized.
-  - [ ] `.jar`, `.war`, `.ear` — Java application/archive / Web Archive / Enterprise Archive
-    - [ ] JAR manifest metadata (`META-INF/MANIFEST.MF`: Main-Class, Implementation-Version, Bundle-SymbolicName)
+  - [x] `.jar`, `.war`, `.ear` — Java application/archive / Web Archive / Enterprise Archive
+    - [x] JAR manifest metadata (`META-INF/MANIFEST.MF`: Main-Class, Implementation-Version, Bundle-SymbolicName)
   - [x] `.o` — object section and byte strips
   - [ ] `.obj` — Windows/COFF object file (extension conflicts with supported Wavefront OBJ meshes)
   - [ ] Reverse engineering databases and crash dumps
@@ -1041,11 +1035,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
   - [ ] `.msi` — Windows Installer package
   - [ ] `.appx`, `.msix` — Windows App package
-  - [ ] `.crx` — Google Chrome extension
-  - [ ] `.xpi` — Mozilla Firefox extension
+  - [x] `.crx` — Chrome extension v2/v3 container, manifest fields, requested permissions, host scopes, icon and inventory
+  - [x] `.xpi` — Firefox WebExtension manifest fields, requested permissions, host scopes, icon and inventory
   - [ ] `.dmg` — Apple disk image
-  - [ ] `.iso` — ISO 9660 optical disc image
-    - [ ] Volume descriptors (volume identifier, system identifier, publisher, preparer, timestamps)
+  - [x] `.iso` — ISO 9660 optical disc image
+    - [x] Volume descriptors (volume identifier, system identifier, publisher, preparer, timestamps)
   - [ ] `.img` — raw disk image (May need disambiguation with GEM bitmap images)
   - [ ] `.chd` — Compressed Hunks of Data (MAME / RetroArch lossless compressed optical disc and hard-drive image; media type, hunk size, compression codec, SHA-1 checksum, and track metadata)
   - [ ] `.vdi` — VirtualBox disk image
@@ -1053,7 +1047,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.vbox` — VirtualBox virtual machine settings
   - [ ] `.ova`, `.ovf` — Open Virtualization Format archive and package
   - [ ] `.qcow2` — QEMU Copy-On-Write disk image v2/v3 (virtual disk size, allocated cluster count, backing file chain, cluster size, compression, encryption flag, and internal snapshot table)
-  - [ ] `.squashfs`, `.sqfs` — SquashFS compressed read-only filesystem (superblock stats, compression algorithm [zstd, xz, gzip], inode counts, and directory tree preview without full extraction)
+  - [x] `.squashfs`, `.sqfs` — SquashFS compressed read-only filesystem (superblock stats, compression algorithm [zstd, xz, gzip], inode counts, and directory tree preview without full extraction)
   - [x] `.AppImage` — type 2 Linux application bundles. 7-Zip reads the embedded SquashFS inventory, desktop metadata and available PNG icon without launching the application.
   - [ ] `.torrent` — BitTorrent metainfo file
     - [ ] Torrent metainfo dictionary (name, piece length, announce list, creation date, created by, comment)

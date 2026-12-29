@@ -58,15 +58,18 @@ install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
 
 For DjVu, XPS and dotLottie previews, install the readers you need
 (`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
-bubblewrap and system Python with Pillow. Linux packages use libarchive
-and Type 2 AppImages use 7-Zip. Offline page layout uses Chromium.
+bubblewrap and system Python with Pillow. Package inspection uses libarchive.
+Type 2 AppImages, SquashFS and ISO 9660 inventories also need 7-Zip.
+Clip Studio Paint, Sketch and IDML previews use isolated Python 3.11+
+with SQLite support. Offline page layout uses Chromium.
 
-Parquet, Arrow IPC, Feather v2 and DuckDB paging use the system Python
+Parquet, Arrow IPC, Feather v2, DuckDB, HDF, NetCDF, MATLAB, Zarr
+and GRIB readers use the system Python
 inside bubblewrap with user namespaces and `--ro-bind-fd` support. With
 `uv` installed, add the readers alongside the local Cargo build.
 
 ```sh
-uv pip install --python /usr/bin/python3 --target target/table-packages 'duckdb>=2,<3' 'pyarrow>=16' numpy
+uv pip install --python /usr/bin/python3 --target target/table-packages 'duckdb>=2,<3' 'pyarrow>=16' numpy h5py pyhdf netCDF4 scipy numcodecs eccodes 'zarr>=3,<4'
 ```
 
 For a separate installation, set `LITTLE_CLIP_TABLE_PACKAGES` to the
