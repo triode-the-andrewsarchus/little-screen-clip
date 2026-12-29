@@ -16,7 +16,30 @@ from threading import Lock, Timer
 from time import monotonic
 
 
-def model_readers(command, target, name):
+ARTWORK_READERS = {
+    'illustrator': ('pdfinfo', 'pdftocairo', 'gs'),
+    'eps': ('gs',),
+    **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('inkscape', 'rsvg-convert')),
+    **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ()),
+    'film': ('ffmpeg',),
+    **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
+}
+
+
+def isolated_readers(command, target, name):
+    # Artwork workers inherit only /usr from this sandbox. Keep executables
+    # scoped to the active sample, even inside the nested sandbox.
+    readers = ARTWORK_READERS.get(name.removeprefix('viewer-'))
+    if readers is not None:
+        command.extend(['--ro-bind', '/usr/bin/bwrap', '/bin/bwrap'])
+        for helper in ('python3', *readers):
+            location = '/usr/bin/' + helper
+            command.extend(['--ro-bind-try', location, location])
+        for helper, data in [('gs', 'ghostscript'), ('inkscape', 'inkscape')]:
+            if helper in readers:
+                location = '/usr/share/' + data
+                command.extend(['--ro-bind-try', location, location])
+        return
     if name not in {'viewer-openscad', 'viewer-ifc', 'viewer-usdz'}:
         return
     # These readers start a second, isolated conversion process. Expose only
@@ -66,7 +89,7 @@ def screen_command(target, key, path):
         folder = path if path.is_dir() else path.parent
         command.extend(['--ro-bind', folder, '/Examples'])
         command.extend(['--setenv', 'PATH', '/bin'])
-        model_readers(command, target, name)
+        isolated_readers(command, target, name)
         if name == 'viewer-video':
             worker = '/bin/clip-media-worker'
             command.extend(['--ro-bind', target / 'debug/clip-media-worker', worker,

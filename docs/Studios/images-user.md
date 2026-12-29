@@ -28,6 +28,48 @@ Open **Metadata** and find the synthetic camera name. The browser uses the photo
 
 ![Camera RAW in Files](screen:viewer-raw)
 
+## Print and technical drawings
+
+Open a drawing to zoom into its display copy and inspect the document records below. The preview uses the first PDF-compatible page of an Illustrator file, the saved image or an import of a CorelDRAW drawing, or a rendered PostScript or metafile drawing. Font substitution and unsupported effects can change the result. If a renderer is unavailable, check the record list for details.
+
+![Illustrator first page](screen:viewer-illustrator)
+
+![CorelDRAW import](screen:viewer-coreldraw)
+
+![Encapsulated PostScript bounds](screen:viewer-eps)
+
+![Enhanced Metafile records](screen:viewer-emf)
+
+![Windows Metafile records](screen:viewer-wmf)
+
+![Binary CGM picture](screen:viewer-cgm)
+
+## Saved artwork
+
+Affinity previews use the thumbnail referenced by the current save. Pixelmator packages can also include canvas and layer details. On a folder package, click the preview to inspect it or open the folder to browse its members. These readers leave the original layers untouched.
+
+![Affinity thumbnail](screen:viewer-affinity)
+
+![Pixelmator Pro records](screen:viewer-pixelmator-pro)
+
+![Pixelmator Classic preview](screen:viewer-pixelmator)
+
+## Film and animation
+
+Use the DPX records to check bit depth, timecode, transfer characteristic and film edge code. The display copy has no film grading LUT. Use the original frame for color work.
+
+![DPX test bars and film metadata](screen:viewer-film)
+
+HEIC and HEIF sequences have a playback control and frame slider. Try pausing during a seek. The strip repeats a short opening window, while the viewer can load later frames. A still cover is separate from the timed track.
+
+![HEVC image sequence](screen:viewer-heics)
+
+![Variable-rate HEIF sequence](screen:viewer-heifs)
+
+The experimental Procreate Dreams inspector looks for embedded images. A picture may be source media or an older save. This example is a synthetic container for checking a split image. Movie playback, layers and the edit timeline are unavailable.
+
+![Embedded PNG demonstration](screen:viewer-dreams)
+
 ## SVG graphics
 
 Use the zoom and size controls to check the aspect ratio. The source contains vector shapes. When exporting a raster version, choose the pixel dimensions for the intended destination. A large zoom percentage on a small sample describes the current view.

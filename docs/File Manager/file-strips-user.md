@@ -60,6 +60,19 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
 | [Layered images](strip:layers) | .psd .kra .xcf .ora | Open a saved composite to inspect the layer tree or export a raster edit. XCF uses a separate GIMP renderer. |
+| [Illustrator](strip:illustrator) | .ai | The first PDF-compatible page or a legacy PostScript preview. Select a record to inspect the saved drawing. |
+| [CorelDRAW](strip:coreldraw) | .cdr | Inspect the saved preview or a rendered import alongside document records. |
+| [Encapsulated PostScript](strip:eps) | .eps | Compare the declared bounds with the rendered artwork. |
+| [Enhanced Metafile](strip:emf) | .emf | See the drawing and inspect record types. |
+| [Windows Metafile](strip:wmf) | .wmf | Inspect a Windows drawing. A .wfm file needs a matching metafile header to take this route. |
+| [Computer Graphics Metafile](strip:cgm) | .cgm | Inspect pictures and drawing records in binary CGM files. |
+| [Affinity](strip:affinity) | .afphoto .afdesign .afpub | The current saved thumbnail and container details. A document without a thumbnail shows its records. |
+| [Pixelmator Pro and Pixlr](strip:pixelmator-pro) | .pxd | Look for a Quick Look image and layer records, or the saved Pixlr composite. Cython declarations keep their text preview. |
+| [Pixelmator Classic](strip:pixelmator) | .pxm | View the saved canvas and layer records. For a folder package, click the strip to inspect the document. |
+| [Film frames](strip:film) | .dpx | Inspect the color bars, timecode, film edge code and transfer characteristic. The display copy is 8-bit. |
+| [Procreate Dreams](strip:dreams) | .drm | Experimental. Look for verified embedded PNGs in a Valkyrie container. This synthetic example tests one image split across blocks. |
+| [HEIC sequences](strip:heics) | .heics | The strip loops the opening frames. Open the viewer to scrub the full timed track within the frame limit. |
+| [HEIF sequences](strip:heifs) | .heifs | Play at the saved frame times, including variable-rate sequences. |
 | [Clip Studio Paint](strip:illustration) | .clip | Zoom into the saved canvas preview. Select a layer to inspect its visibility and opacity. |
 | [Sketch layouts](strip:sketch) | .sketch | Choose a page or artboard and switch between the saved image and layer bounds. Select a swatch to read its color. |
 | [InDesign layouts](strip:indesign) | .idml | Choose a spread and select a text frame to read its story. Search for fonts, colors and linked artwork. The outlines show frame bounds. |

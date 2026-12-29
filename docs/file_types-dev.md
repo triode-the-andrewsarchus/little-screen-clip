@@ -87,10 +87,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Layer compositing/editing, mask pixels, and image resource blocks (slices, guides, IPTC/XMP/ICC)
     - [x] `.xcf` — native GIMP canvas rendering in a private filesystem/network namespace; shared Photos/List previews, Image Studio raster edits/export and source layer/group names, visibility, opacity, blend identifiers, masks and interactive bounds; original XCF remains unchanged
       - [ ] Native XCF/layer editing, source ICC/path metadata and external filter resources; rendering requires installed GIMP 3 with Python batch support, bubblewrap, with native child resource limits (64 MiB input, bounded canvas/layer pixels, 30-second renderer lifetime)
-    - [ ] `.ai` — Adobe Illustrator
-    - [ ] `.cdr` — CorelDRAW
-    - [ ] `.eps` — Encapsulated PostScript
-    - [ ] `.emf`, `.wmf` — Enhanced / Windows Metafile
+    - [x] `.ai` — Illustrator first PDF-compatible page or supported legacy PostScript stream. Private editing data stays opaque.
+    - [x] `.cdr` — CorelDRAW package thumbnail or isolated import, plus saved drawing records.
+    - [x] `.eps` — Encapsulated PostScript bounding box, records and isolated Ghostscript rendering.
+    - [x] `.emf`, `.wmf` — Enhanced and Windows Metafile record inspection and rendering. A matching WMF signature also identifies misnamed .wfm files without displacing scope captures.
     - [x] `.brush`, `.brushset` — Procreate brush and brush set previews
     - [x] `.abr`, `.kpp`, `.bundle`, `.sut`, `.gbr`, `.gih`, `.vbr`, `.myb`, `.mpyb`, `.afbrushes` — brush tips and approximate strokes. Browse up to 256 presets in Files and Canvas and adjust ink color and overlap. Gerber data takes precedence for identified `.gbr` artwork.
     - [x] `.clip` — Clip Studio Paint / Manga Studio illustration
@@ -103,14 +103,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `stack.xml` — canvas dimensions, layer/group tree, visibility, opacity, blend identifiers and signed layer offsets
       - [x] Embedded full-resolution `mergedimage.png` and optional `Thumbnails/thumbnail.png`
       - [ ] Rendering from individual layers without a saved composite, editable layers and OpenRaster export
-    - [ ] `.afphoto`, `.afdesign`, `.afpub` — Serif Affinity suite (Photo, Designer, Publisher)
-      - [ ] Compound document properties and embedded thumbnail preview
-    - [ ] `.pxd`, `.pxm` — Pixelmator / Pixelmator Pro document
-    - [ ] `.cgm` — Computer Graphics Metafile (ISO engineering and technical documentation)
-    - [ ] `.dpx` — Digital Picture Exchange (SMPTE VFX and film mastering)
-      - [ ] SMPTE header metadata (timecode, edgecode, film stock, colorimetric specifications)
-    - [ ] `.drm` — Procreate Dreams animation project
-    - [ ] `.heics`, `.heifs` — HEIC / HEIF image sequence
+    - [x] `.afphoto`, `.afdesign`, `.afpub` — Affinity suite. Read the current embedded thumbnail and container metadata. No native layer reconstruction.
+    - [x] `.pxd`, `.pxm` — Pixelmator Pro and Classic files and package directories, Quick Look pictures and SQLite layer records. Recognized Pixlr PXD composites also open.
+    - [x] `.cgm` — Computer Graphics Metafile. Binary encoding only, with record inspection and a rendered import.
+    - [x] `.dpx` — Digital Picture Exchange. An 8-bit display copy of the first image element, SMPTE timecode, edge code, colorimetry and film metadata when present. A signature-confirmed .dupx alias is accepted.
+    - [x] `.drm` — Procreate Dreams. Experimental Valkyrie container and bounded embedded PNG inspection only. Synthetic fixture, no timeline decoding.
+      - [ ] Native Dreams timeline, keyframes and playback
+    - [x] `.heics`, `.heifs` — HEIC and HEIF timed image tracks, selectable frames, alpha and variable presentation times. Up to 8192 frames per track and 512 MiB per input.
     - [x] `.icc`, `.icm` — ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.
     - [x] `.cube` — compare a reference chart before and after a 3D LUT with domain bounds.
     - [x] `.jfif` — JPEG File Interchange Format; photo/list previews, Image Studio editing and quality-controlled JPEG export

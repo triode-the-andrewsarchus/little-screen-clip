@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlsplit
 from markdown_it import MarkdownIt
 
 from doc_fixtures import samples, screen_inputs
-from serve_docs import Renderer
+from serve_docs import ARTWORK_READERS, Renderer
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
@@ -333,7 +333,9 @@ def build_frames(target, site, root, strips):
             wait = 350 if key.startswith(('source-', 'screen-tool-')) else 900
             if key.startswith('screen-files-'):
                 wait = 2400
-            if key.removeprefix('screen-viewer-') in {'openscad', 'ifc', 'usdz', 'usd', 'vrml', 'x3d', 'collada', 'studio-mesh', 'step'}:
+            if key.removeprefix('screen-viewer-') in {
+                    *ARTWORK_READERS,
+                    'openscad', 'ifc', 'usdz', 'usd', 'vrml', 'x3d', 'collada', 'studio-mesh', 'step'}:
                 wait = 2800
             if key in {'gaussian', 'office', 'video', 'minecraft', 'screen-viewer-office'}:
                 wait = 3800

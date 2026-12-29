@@ -75,6 +75,11 @@ Type 2 AppImages, SquashFS and ISO 9660 inventories also need 7-Zip.
 Clip Studio Paint, Sketch and IDML previews use isolated Python 3.11+
 with SQLite support. Offline page layout uses Chromium.
 
+Artwork and film previews use the same Python sandbox. Install Inkscape
+with its extensions, librsvg tools, Ghostscript and Poppler tools for drawing
+imports. Pixelmator and Pixlr use Pillow. DPX and timed HEIF previews use
+FFmpeg and ffprobe with the corresponding codecs.
+
 Parquet, Arrow IPC, Feather v2, DuckDB, HDF, NetCDF, MATLAB, Zarr
 and GRIB readers use the system Python
 inside bubblewrap with user namespaces and `--ro-bind-fd` support. With

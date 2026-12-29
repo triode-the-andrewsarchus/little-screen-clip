@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from build_docs import DOCS, INDEX, destination, screen_keys, slug, write_pages
 from doc_fixtures import samples, screen_inputs
-from serve_docs import Server, screen_command
+from serve_docs import ARTWORK_READERS, Server, screen_command
 
 
 class Page(HTMLParser):
@@ -75,6 +75,14 @@ class UserGuideTests(unittest.TestCase):
         fixtures = samples(root)
         paths = screen_inputs(root, fixtures, keys)
         self.assertEqual(set(paths), keys)
+        for name, readers in ARTWORK_READERS.items():
+            key = 'screen-viewer-' + name
+            command = screen_command(self.output, key, paths[key])
+            self.assertIn('/bin/bwrap', command)
+            self.assertIn('/usr/bin/python3', command)
+            for helper in readers:
+                self.assertIn('/usr/bin/' + helper, command)
+            self.assertEqual('/usr/bin/inkscape' in command, 'inkscape' in readers)
         self.assertFalse(self.pages['screens.html'].examples)
         self.assertIn('workbench--calculators.html#bit-math', self.pages['screens.html'].links)
         self.assertIn('#bit-math', self.pages['workbench--calculators.html'].links)
