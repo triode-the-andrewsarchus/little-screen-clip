@@ -1,10 +1,12 @@
 //! Bounded WGS84 geometry and offline map/profile preparation.
 pub mod basemap;
 mod geojson;
+mod kml;
 pub mod places;
 mod poi;
 pub mod preview;
 mod radiacode;
+mod tcx;
 pub mod trajectory;
 pub mod units;
 use chrono::{DateTime, Utc};
@@ -162,6 +164,9 @@ impl Document {
             Some("geojson") => Self::geojson(bytes),
             Some("rctrk") => Self::radiacode(bytes),
             Some("gpx") => Self::gpx(bytes),
+            Some("kml") => kml::parse(bytes),
+            Some("kmz") => kml::archive(bytes),
+            Some("tcx") => tcx::parse(bytes),
             Some("poi") => poi::parse(
                 path.file_stem()
                     .unwrap_or_default()
@@ -237,12 +242,18 @@ impl Document {
     /// # Errors
     /// Rejects invalid XML, non-GPX roots, unreadable positions and exceeded input budgets.
     pub fn gpx(bytes: &[u8]) -> Result<Self, String> {
-        let xml = gpx_xml(bytes)?;
+        let xml = map_xml(bytes)?;
         let root = xml.root_element();
         let namespace = root.tag_name().namespace();
-        let mut raw = Vec::new();
-        let mut total = 0;
-        let mut paths = 0;
+        if root.tag_name().name() != "gpx"
+            || !matches!(
+                namespace,
+                Some("http://www.topografix.com/GPX/1/1" | "http://www.topografix.com/GPX/1/0")
+            )
+        {
+            return Err("Expected a GPX 1.0 or 1.1 document with its GPX namespace".into());
+        }
+        let mut shapes = XmlFeatures::default();
         for node in root
             .children()
             .filter(|n| n.is_element() && n.tag_name().namespace() == namespace)
@@ -251,16 +262,7 @@ impl Document {
             if !matches!(kind, "wpt" | "rte" | "trk") {
                 continue;
             }
-            if raw.len() >= 4096 {
-                return Err("GPX exceeds the 4,096-feature limit".into());
-            }
-            let feature = gpx_feature(node, kind)?;
-            total += feature.paths.iter().map(Vec::len).sum::<usize>();
-            paths += feature.paths.len();
-            if total > MAX_POINTS || paths > MAX_PATHS {
-                return Err("GPX exceeds its 200,000-position or 4,096-segment limit".into());
-            }
-            raw.push(feature);
+            shapes.push(gpx_feature(node, kind)?)?;
         }
         let title = children(root, "metadata")
             .next()
@@ -281,10 +283,7 @@ impl Document {
                 "{extensions} extension containers are not interpreted."
             ));
         }
-        if total == 0 {
-            return Err("No readable GPX positions".into());
-        }
-        let mut document = prepare(title, raw, notes)?;
+        let mut document = shapes.finish(title, notes)?;
         document.capture_time = gpx_capture_time(root);
         Ok(document)
     }
@@ -297,13 +296,39 @@ fn gpx_capture_time(root: Node<'_, '_>) -> Option<DateTime<Utc>> {
         .and_then(|time| parse_instant(&time))
 }
 
-fn gpx_xml(bytes: &[u8]) -> Result<Xml<'_>, String> {
+#[derive(Default)]
+struct XmlFeatures {
+    raw: Vec<RawFeature>,
+    points: usize,
+    paths: usize,
+}
+
+impl XmlFeatures {
+    fn push(&mut self, feature: RawFeature) -> Result<(), String> {
+        self.points += feature.paths.iter().map(Vec::len).sum::<usize>();
+        self.paths += feature.paths.len();
+        if self.points > MAX_POINTS || self.paths > MAX_PATHS || self.raw.len() >= MAX_PATHS {
+            return Err("Map exceeds its 200,000-position or 4,096-shape/segment limit".into());
+        }
+        self.raw.push(feature);
+        Ok(())
+    }
+
+    fn finish(self, title: String, notes: Vec<String>) -> Result<Document, String> {
+        if self.points == 0 {
+            return Err("No readable geographic positions".into());
+        }
+        prepare(title, self.raw, notes)
+    }
+}
+
+fn map_xml(bytes: &[u8]) -> Result<Xml<'_>, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("GPX exceeds the 16 MiB opening limit".into());
+        return Err("Map exceeds the 16 MiB opening limit".into());
     }
     crate::xml_content::validate(bytes, 1_000_000, 128)?;
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let xml = Xml::parse_with_options(
+    Xml::parse_with_options(
         text,
         roxmltree::ParsingOptions {
             allow_dtd: false,
@@ -311,18 +336,7 @@ fn gpx_xml(bytes: &[u8]) -> Result<Xml<'_>, String> {
             ..Default::default()
         },
     )
-    .map_err(|e| e.to_string())?;
-    let root = xml.root_element();
-    let namespace = root.tag_name().namespace();
-    if root.tag_name().name() != "gpx"
-        || !matches!(
-            namespace,
-            Some("http://www.topografix.com/GPX/1/1" | "http://www.topografix.com/GPX/1/0")
-        )
-    {
-        return Err("Expected a GPX 1.0 or 1.1 document with its GPX namespace".into());
-    }
-    Ok(xml)
+    .map_err(|e| e.to_string())
 }
 fn gpx_feature(node: Node<'_, '_>, kind: &str) -> Result<RawFeature, String> {
     let groups = match kind {
@@ -382,32 +396,48 @@ fn positions(node: Node<'_, '_>, name: &str) -> Result<Vec<Point>, String> {
         .collect()
 }
 fn point(node: Node<'_, '_>) -> Result<Point, String> {
-    let lon = node
-        .attribute("lon")
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
-        .ok_or("Unreadable GPX longitude")?;
-    let lat = node
-        .attribute("lat")
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v))
-        .ok_or("Unreadable GPX latitude")?;
-    let elevation = match child_text(node, "ele") {
-        Some(text) => Some(
-            text.parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .ok_or("Unreadable GPX elevation")?,
-        ),
-        None => None,
-    };
+    xml_point(
+        node.attribute("lon"),
+        node.attribute("lat"),
+        child_text(node, "ele").as_deref(),
+        child_text(node, "time").unwrap_or_default(),
+    )
+}
+fn xml_point(
+    lon: Option<&str>,
+    lat: Option<&str>,
+    elevation: Option<&str>,
+    time: String,
+) -> Result<Point, String> {
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    let lon = lon
+        .and_then(number)
+        .filter(|v| (-180.0..=180.0).contains(v))
+        .ok_or("Unreadable longitude")?;
+    let lat = lat
+        .and_then(number)
+        .filter(|v| (-90.0..=90.0).contains(v))
+        .ok_or("Unreadable latitude")?;
+    let elevation = elevation
+        .map(|text| number(text).ok_or("Unreadable elevation"))
+        .transpose()?;
     Ok(Point {
         lon,
         lat,
         elevation,
-        time: child_text(node, "time").unwrap_or_default(),
+        time,
         radiation: None,
     })
+}
+fn validate_ring(points: &[Point]) -> Result<(), String> {
+    if points.len() >= 4 {
+        let first = &points[0];
+        let last = &points[points.len() - 1];
+        if first.lon == last.lon && first.lat == last.lat && first.elevation == last.elevation {
+            return Ok(());
+        }
+    }
+    Err("A polygon ring needs at least four positions and an equivalent closing position".into())
 }
 fn clip(value: &str, limit: usize) -> String {
     if value.len() > limit {

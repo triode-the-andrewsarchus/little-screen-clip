@@ -226,15 +226,7 @@ impl Reader {
             .map(|value| self.point(array(value)?))
             .collect::<Result<Vec<_>, _>>()?;
         if ring && !points.is_empty() {
-            let first = &points[0];
-            let last = points.last().unwrap();
-            if points.len() < 4
-                || first.lon != last.lon
-                || first.lat != last.lat
-                || first.elevation != last.elevation
-            {
-                return Err("A polygon ring needs at least four positions and an equivalent closing position".into());
-            }
+            super::validate_ring(&points)?;
         }
         Ok(points)
     }

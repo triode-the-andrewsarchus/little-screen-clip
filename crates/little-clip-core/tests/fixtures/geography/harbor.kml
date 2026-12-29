@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Harbor map</name>
+    <Folder>
+      <Placemark>
+        <name>Harbor park</name>
+        <description>Outer path and pond</description>
+        <Polygon>
+          <outerBoundaryIs><LinearRing><coordinates>
+            -122.350,47.620 -122.340,47.620 -122.340,47.628 -122.350,47.628 -122.350,47.620
+          </coordinates></LinearRing></outerBoundaryIs>
+          <innerBoundaryIs><LinearRing><coordinates>
+            -122.347,47.622 -122.347,47.624 -122.345,47.624 -122.345,47.622 -122.347,47.622
+          </coordinates></LinearRing></innerBoundaryIs>
+        </Polygon>
+      </Placemark>
+      <Placemark>
+        <name>Ferry landing</name>
+        <TimeStamp><when>2026-11-09T09:00:00-06:00</when></TimeStamp>
+        <MultiGeometry>
+          <Point><coordinates>-122.350,47.620,12</coordinates></Point>
+          <LineString><coordinates>-122.350,47.620,12 -122.352,47.616,4 -122.342,47.618,2</coordinates></LineString>
+        </MultiGeometry>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>

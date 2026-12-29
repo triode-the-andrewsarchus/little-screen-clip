@@ -2627,6 +2627,21 @@ internal events logged
                 "Unplaced record",
             ),
             (
+                "../little-clip-core/tests/fixtures/geography/harbor.kml",
+                super::super::DocumentPosition::GeographicFeature(1),
+                "Ferry landing",
+            ),
+            (
+                "../little-clip-core/tests/fixtures/geography/harbor.kmz",
+                super::super::DocumentPosition::GeographicFeature(0),
+                "Harbor park",
+            ),
+            (
+                "../little-clip-core/tests/fixtures/geography/harbor.tcx",
+                super::super::DocumentPosition::GeographicFeature(0),
+                "Running",
+            ),
+            (
                 "../little-clip-core/tests/fixtures/geography/survey.rctrk",
                 super::super::DocumentPosition::GeographicFeature(0),
                 "Dose rate 0.060 µSv/h",
