@@ -119,18 +119,132 @@ fn focused_svg_and_map_load_against_held_resources() {
 }
 
 #[test]
+fn geographic_imports_render_as_strips_cards_and_focused_maps() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/geography");
+    let root = Arc::new(DocumentResources::in_directory(&dir).unwrap());
+    let token = AtomicBool::new(false);
+    for name in ["harbor.kml", "harbor.kmz", "harbor.tcx"] {
+        let path = dir.join(name);
+        assert!(
+            files::geography::load(&path, &token).geography().is_some(),
+            "{name}"
+        );
+        assert!(cards::accepts(&path), "{name}");
+        let mut file = File::open(&path).unwrap();
+        assert!(
+            matches!(
+                cards::load(&mut file, name, 128, &token, None),
+                Some(cards::Output::Card(cards::Card::Map(_)))
+            ),
+            "{name}"
+        );
+        assert!(
+            matches!(
+                open(root.clone(), name, "", vec![], &token),
+                Ok(View::Map(_))
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn office_templates_render_as_strips_and_canvas_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/office");
+    let token = AtomicBool::new(false);
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+
+    let word = dir.path().join("preview.dotx");
+    std::fs::copy(fixtures.join("preview.dotx"), &word).unwrap();
+    let page = files::pdf_strip::load_page(&word, 1, 128, &token);
+    assert!(page.image.is_some(), "{}", page.text);
+    assert!(matches!(
+        cards::load(
+            &mut File::open(&word).unwrap(),
+            "preview.dotx",
+            128,
+            &token,
+            None
+        ),
+        Some(cards::Output::Pixels(_))
+    ));
+    assert!(matches!(
+        open(root.clone(), "preview.dotx", "", vec![], &token),
+        Ok(View::Paper(_))
+    ));
+
+    let sheet = dir.path().join("forecast.ots");
+    std::fs::copy(fixtures.join("forecast.ots"), &sheet).unwrap();
+    let entries = files::filesystem::read_directory(dir.path(), &token).unwrap();
+    let entry = entries
+        .entries
+        .iter()
+        .find(|entry| entry.path == sheet)
+        .unwrap();
+    let preview = files::spreadsheet_strip::load(&sheet, entry.revision, &token);
+    assert_eq!(
+        preview.spreadsheet().unwrap().cell(0, 0),
+        "Native office preview sample"
+    );
+    assert!(matches!(
+        cards::load(&mut File::open(&sheet).unwrap(), "forecast.ots", 128, &token, None),
+        Some(cards::Output::Card(cards::Card::Sheet(sheet))) if sheet.name == "Forecast"
+    ));
+    assert!(matches!(
+        open(root, "forecast.ots", "", vec![], &token),
+        Ok(View::Session(session, _)) if matches!(*session, StudioSession::Sheet(_))
+    ));
+    for name in ["preview.dotx", "forecast.ots"] {
+        assert_eq!(
+            std::fs::read(dir.path().join(name)).unwrap(),
+            std::fs::read(fixtures.join(name)).unwrap()
+        );
+    }
+}
+
+#[test]
 fn midi_attachment_opens_the_playable_score() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("note.mid"),
-        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x60\x60\x80\x3c\0\0\xff\x2f\0",
-    )
-    .unwrap();
+    let score =
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x60\x60\x80\x3c\0\0\xff\x2f\0";
+    let mut wrapper = b"RIFF".to_vec();
+    wrapper.extend((12 + score.len() as u32).to_le_bytes());
+    wrapper.extend(b"RMIDdata");
+    wrapper.extend((score.len() as u32).to_le_bytes());
+    wrapper.extend(score);
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
-    assert!(matches!(
-        open(root, "note.mid", "", vec![], &AtomicBool::new(false)),
-        Ok(View::Midi(_))
-    ));
+    let token = AtomicBool::new(false);
+    for (name, bytes) in [
+        ("note.mid", score.as_slice()),
+        ("note.KAR", score),
+        ("note.rmi", &wrapper),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(cards::accepts(&path));
+        assert_eq!(
+            files::midi_strip::load(&path, &token)
+                .unwrap()
+                .data
+                .total_notes,
+            1
+        );
+        let mut file = File::open(&path).unwrap();
+        assert!(matches!(
+            cards::load(&mut file, name, 128, &token, None),
+            Some(cards::Output::Pixels(_))
+        ));
+        assert!(matches!(
+            open(root.clone(), name, "", vec![], &token),
+            Ok(View::Midi(_))
+        ));
+    }
+    wrapper[8..12].copy_from_slice(b"WAVE");
+    std::fs::write(dir.path().join("other.rmi"), wrapper).unwrap();
+    assert!(open(root, "other.rmi", "", vec![], &token).is_err());
 }
 
 #[test]

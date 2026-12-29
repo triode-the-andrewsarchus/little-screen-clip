@@ -292,10 +292,12 @@ pub fn is_splat_file(path: &std::path::Path) -> bool {
         })
 }
 
-/// Returns whether a path has the conventional MIDI filename suffix.
+/// Recognizes Standard MIDI, karaoke MIDI and RIFF-wrapped MIDI file names.
 pub fn is_midi(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi"))
+    matches!(
+        lowercase_extension(path).as_deref(),
+        Some("mid" | "midi" | "kar" | "rmi")
+    )
 }
 
 #[cfg(test)]
