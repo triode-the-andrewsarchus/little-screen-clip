@@ -43,8 +43,10 @@ fn act(bytes: &[u8]) -> Option<Vec<Swatch>> {
     Some(
         bytes
             .get(..n.checked_mul(3)?)?
-            .chunks_exact(3)
-            .map(|c| Swatch::new([c[0], c[1], c[2]], String::new()))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| Swatch::new(*c, String::new()))
             .collect(),
     )
 }
@@ -56,7 +58,9 @@ fn riff(bytes: &[u8]) -> Option<Vec<Swatch>> {
     Some(
         bytes
             .get(24..24 + 4 * n)?
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(4096)
             .map(|c| Swatch::new([c[0], c[1], c[2]], String::new()))
             .collect(),
@@ -112,8 +116,10 @@ fn ase(bytes: &[u8]) -> Option<Vec<Swatch>> {
         let n = usize::from(u16::from_be_bytes(take(&mut data)?));
         let name = char::decode_utf16(
             data.split_off(..n * 2)?
-                .chunks_exact(2)
-                .map(|b| u16::from_be_bytes([b[0], b[1]])),
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_be_bytes(*b)),
         )
         .filter_map(Result::ok)
         .take_while(|&c| c != '\0')
