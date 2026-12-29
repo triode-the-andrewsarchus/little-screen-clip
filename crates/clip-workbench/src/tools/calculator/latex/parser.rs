@@ -1022,6 +1022,37 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if text.eq_ignore_ascii_case("ans") {
                     return Some(self.atom("ans"));
                 }
+                if !self.known_vars.contains_key(text) {
+                    let norm = super::super::units::normalize_unit_text(text);
+                    if super::super::units::lookup_unit(&norm, true).is_some() {
+                        return Some(self.atom(format!(
+                            "unit__{}",
+                            super::super::units::encode_unit_marker(&norm)
+                        )));
+                    }
+                    if (norm.contains('/') || norm.contains('*') || norm.contains('^'))
+                        && super::super::units::parse_unit_formula(&norm, &Default::default())
+                            .is_ok()
+                        && let Ok(parsed) = super::super::expression::parse(&norm)
+                    {
+                        fn tag_units(e: Expr) -> Expr {
+                            if e.1.is_empty() {
+                                if super::super::units::lookup_unit(&e.0, true).is_some() {
+                                    return Expr(
+                                        format!(
+                                            "unit__{}",
+                                            super::super::units::encode_unit_marker(&e.0)
+                                        ),
+                                        Vec::new(),
+                                    );
+                                }
+                                return e;
+                            }
+                            Expr(e.0, e.1.into_iter().map(tag_units).collect())
+                        }
+                        return Some(tag_units(parsed));
+                    }
+                }
                 if self.known_vars.contains_key(text) || is_variable(text) {
                     return self.maybe_subscripted_var(text.to_owned(), span);
                 }

@@ -993,4 +993,335 @@ mod tests {
             assert!((v - 0.5).abs() < 1e-10, "{} got {v}", engine.name());
         }
     }
+
+    #[test]
+    fn all_three_engines_pass_complex_unit_stress_suite() {
+        let scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        // 1. Scalar unit math & conversions across Mechanics, EM/RF, Thermo/Quantum/Astro,
+        //    Affine Temp, Reciprocal, Data, Typography, Area, and Unicode targets.
+        let scalar_cases: &[(&str, f64, f64, &str)] = &[
+            // (input, expected_value, relative_tol, expected_unit_substring)
+            // Mechanics & Kinematics
+            ("100 m / 9.58 s to km/h", 37.578288, 1e-5, "km/h"),
+            ("100 km/h to m/s", 27.777778, 1e-5, "m/s"),
+            ("60 mph * 2.5 h to km", 241.4016, 1e-5, "km"),
+            ("(5 + 3) km to m", 8000.0, 1e-9, "m"),
+            ("20 m / (10 m/s)", 2.0, 1e-9, "s"),
+            ("0.5 * 1500 kg * (100 km/h)^2 to MJ", 0.5787037, 1e-5, "MJ"),
+            ("1000 kg/m^3 * g_0 * 10 m to kPa", 98.0665, 1e-6, "kPa"),
+            ("100 N * 5 m / (2 s) to W", 250.0, 1e-9, "W"),
+            // EM, Circuits & RF
+            (
+                "1 / (2*pi*sqrt(10 uH * 100 nF)) to kHz",
+                159.154943,
+                1e-5,
+                "kHz",
+            ),
+            ("(12 V)^2 / (470 ohm) to mW", 306.382979, 1e-5, "mW"),
+            ("500 W / (120 V) to A", 4.166667, 1e-5, "A"),
+            ("1 / sqrt(eps0 * mu0) to m/s", 299792458.0, 1e-5, "m/s"),
+            ("30 dBm + 3 dB to W", 1.995262, 1e-5, "W"),
+            ("30 dBm - 3 dB to W", 0.501187, 1e-5, "W"),
+            ("30 dBm + 30 dBm to dBm", 33.0103, 1e-5, "dBm"),
+            ("20 dBm to mW", 100.0, 1e-6, "mW"),
+            ("0 dBV + 6 dB to V", 1.995262, 1e-5, "V"),
+            // Thermo, Quantum & Astro
+            (
+                "1 atm * 22.414 L / (1 mol * 273.15 K) to J/(mol*K)",
+                8.314474,
+                1e-5,
+                "J/(mol*K)",
+            ),
+            ("k_B * 300 K to meV", 25.852, 1e-4, "meV"),
+            ("m_e * c^2 to MeV", 0.510999, 1e-4, "MeV"),
+            ("h * c / (532 nm) to eV", 2.33053, 1e-4, "eV"),
+            ("G * M_earth / (6371 km)^2 to m/s^2", 9.8199, 5e-3, "m/s^2"),
+            (
+                "2*pi * sqrt((1 au)^3 / (G * M_sun)) to d",
+                365.256,
+                5e-3,
+                "d",
+            ),
+            (
+                "sigma_sb * (5778 K)^4 * 4*pi*(R_sun)^2 to W",
+                3.84e26,
+                2e-2,
+                "W",
+            ),
+            // Affine Temp, Reciprocal, Data, Typography, Area & Unicode
+            ("-40 degC to degF", -40.0, 1e-9, "°F"),
+            ("-273.15 degC to K", 0.0, 1e-9, "K"),
+            ("100 degC - 20 degC to K", 80.0, 1e-9, "K"),
+            ("20 degC + 10 K to degC", 30.0, 1e-9, "°C"),
+            ("30 mpg to L/100km", 7.840486, 1e-5, "L/100km"),
+            ("7.840486 L/100km to mpg", 30.0, 1e-4, "mpg"),
+            ("100 GiB / (100 Mbps) to s", 8589.934592, 1e-5, "s"),
+            ("12 pica to in", 2.0, 1e-9, "in"),
+            ("1440 twip to in", 1.0, 1e-9, "in"),
+            ("10 acre to ha", 4.046856, 1e-5, "ha"),
+            ("1000 ohm to kΩ", 1.0, 1e-9, "kΩ"),
+            ("10 W/m^2 to µW/cm^2", 1000.0, 1e-9, "µW/cm^2"),
+        ];
+
+        let mut failures = Vec::new();
+        for &(src, expected_val, rel_tol, expected_unit) in scalar_cases {
+            let inp = match scope.compile(src) {
+                Ok(inp) => inp,
+                Err(e) => {
+                    failures.push(format!("COMPILE FAIL [{src}]: {e}"));
+                    continue;
+                }
+            };
+            let mut answers = Vec::new();
+            for (engine, w) in &workers {
+                let ans = match eval_with_worker_post(
+                    w,
+                    &inp.expr,
+                    inp.unit_output.clone(),
+                    inp.post.clone(),
+                ) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        failures.push(format!("EVAL FAIL [{} | {src}]: {e}", engine.name()));
+                        continue;
+                    }
+                };
+                if !ans.plain.contains(expected_unit) {
+                    failures.push(format!(
+                        "UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
+                        engine.name(),
+                        ans.plain
+                    ));
+                }
+                match ans.value {
+                    Some(v) => {
+                        let tol = rel_tol * expected_val.abs().max(1.0);
+                        if (v - expected_val).abs() > tol {
+                            failures.push(format!(
+                                "VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
+                                engine.name(),
+                                ans.plain
+                            ));
+                        }
+                    }
+                    None => failures.push(format!(
+                        "NO VAL [{} | {src}]: plain='{}'",
+                        engine.name(),
+                        ans.plain
+                    )),
+                }
+                answers.push((*engine, ans));
+            }
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
+                        failures.push(format!(
+                            "DISAGREE [{src}]: {} ({}) vs {} ({})",
+                            answers[i].0.name(),
+                            answers[i].1.plain,
+                            answers[j].0.name(),
+                            answers[j].1.plain
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 2. Complex unit equations across all 3 engines
+        let eq_cases: &[(&str, f64, f64, &str)] = &[
+            (
+                "10*J/(196x^2) = 4*kW/s where x > 0 to us",
+                25000.0 / 7.0,
+                1e-5,
+                "us",
+            ),
+            (
+                "0.5 * 2 kg * v^2 = 50 J where v > 0",
+                50.0_f64.sqrt(),
+                1e-5,
+                "m/s",
+            ),
+            (
+                "0.5 * 2 kg * v^2 = 100 J where v > 0 to km/h",
+                36.0,
+                1e-5,
+                "km/h",
+            ),
+            ("2*x + 5 m = 15 m", 5.0, 1e-6, "m"),
+            ("x^2 + 3 m * x - 10 m^2 = 0 where x > 0", 2.0, 1e-6, "m"),
+            ("100 km/h * t - 50 km = 0", 1800.0, 1e-5, "s"),
+            ("12 V = x * 1 kohm", 12.0, 1e-5, "mA"),
+            ("10 W = (5 V)^2 / r", 2.5, 1e-5, "Ω"),
+            // Use `x` for pendulum length because uppercase `L` is liter (volume).
+            // Auto-prefix selects `mm` since 0.9936 m < 1 m.
+            ("2*pi*sqrt(x / g_0) = 2 s", 993.621386, 1e-4, "mm"),
+            (
+                "0.5 * 2 kg * v^2 + 2 kg * g_0 * 5 m = 198.0665 J where v > 0",
+                10.0,
+                1e-4,
+                "m/s",
+            ),
+        ];
+
+        for &(src, expected_val, rel_tol, expected_unit) in eq_cases {
+            let inp = match scope.compile(src) {
+                Ok(inp) => inp,
+                Err(e) => {
+                    failures.push(format!("EQ COMPILE FAIL [{src}]: {e}"));
+                    continue;
+                }
+            };
+            let mut answers = Vec::new();
+            for (engine, w) in &workers {
+                let ans = match eval_with_worker_post(
+                    w,
+                    &inp.expr,
+                    inp.unit_output.clone(),
+                    inp.post.clone(),
+                ) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        failures.push(format!("EQ EVAL FAIL [{} | {src}]: {e}", engine.name()));
+                        continue;
+                    }
+                };
+                if !ans.plain.contains(expected_unit) {
+                    failures.push(format!(
+                        "EQ UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
+                        engine.name(),
+                        ans.plain
+                    ));
+                }
+                let got_val = ans.value.or_else(|| {
+                    ans.roots
+                        .as_deref()
+                        .and_then(|rs| (rs.len() == 1).then_some(rs[0]))
+                });
+                match got_val {
+                    Some(v) => {
+                        let tol = rel_tol * expected_val.abs().max(1.0);
+                        if (v - expected_val).abs() > tol {
+                            failures.push(format!(
+                                "EQ VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
+                                engine.name(),
+                                ans.plain
+                            ));
+                        }
+                    }
+                    None => failures.push(format!(
+                        "EQ NO VAL [{} | {src}]: plain='{}', roots={:?}",
+                        engine.name(),
+                        ans.plain,
+                        ans.roots
+                    )),
+                }
+                answers.push((*engine, ans));
+            }
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
+                        failures.push(format!(
+                            "EQ DISAGREE [{src}]: {} ({}) vs {} ({})",
+                            answers[i].0.name(),
+                            answers[i].1.plain,
+                            answers[j].0.name(),
+                            answers[j].1.plain
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 3. LaTeX complex units across all 3 engines
+        let latex_cases: &[(&str, f64, f64, &str)] = &[
+            (
+                r"\frac{10\,\text{J}}{196 x^2} = \frac{4\,\text{kW}}{\text{s}}",
+                25.0 / 7.0,
+                1e-5,
+                "ms",
+            ),
+            (
+                r"\frac{100\,\text{km}}{\text{h}} \to \text{m}/\text{s}",
+                27.777778,
+                1e-5,
+                "m/s",
+            ),
+            (
+                r"\frac{1}{2\pi\sqrt{10\,\text{uH}\cdot 100\,\text{nF}}} \to \text{kHz}",
+                159.154943,
+                1e-5,
+                "kHz",
+            ),
+        ];
+
+        for &(tex, expected_val, rel_tol, expected_unit) in latex_cases {
+            let inp = match super::super::latex::compile(tex, &scope) {
+                Ok(inp) => inp,
+                Err(diags) => {
+                    failures.push(format!("LATEX COMPILE FAIL [{tex}]: {diags:?}"));
+                    continue;
+                }
+            };
+            for (engine, w) in &workers {
+                let ans = match eval_with_worker_post(
+                    w,
+                    &inp.expr,
+                    inp.unit_output.clone(),
+                    inp.post.clone(),
+                ) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        failures.push(format!("LATEX EVAL FAIL [{} | {tex}]: {e}", engine.name()));
+                        continue;
+                    }
+                };
+                if !ans.plain.contains(expected_unit) {
+                    failures.push(format!(
+                        "LATEX UNIT FAIL [{} | {tex}]: expected '{expected_unit}' in '{}'",
+                        engine.name(),
+                        ans.plain
+                    ));
+                }
+                if tex.contains('=') {
+                    let ok = ans.roots.as_deref().is_some_and(|rs| {
+                        rs.iter()
+                            .any(|&r| (r - expected_val).abs() < rel_tol * expected_val)
+                    });
+                    if !ok {
+                        failures.push(format!(
+                            "LATEX ROOT FAIL [{} | {tex}]: expected ±{expected_val}, got plain='{}' roots={:?}",
+                            engine.name(),
+                            ans.plain,
+                            ans.roots
+                        ));
+                    }
+                } else if let Some(v) = ans.value {
+                    let tol = rel_tol * expected_val.abs().max(1.0);
+                    if (v - expected_val).abs() > tol {
+                        failures.push(format!(
+                            "LATEX VAL FAIL [{} | {tex}]: expected {expected_val}, got {v} (plain='{}')",
+                            engine.name(),
+                            ans.plain
+                        ));
+                    }
+                } else {
+                    failures.push(format!(
+                        "LATEX NO VAL [{} | {tex}]: plain='{}'",
+                        engine.name(),
+                        ans.plain
+                    ));
+                }
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "Unit stress test failures ({}):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 }

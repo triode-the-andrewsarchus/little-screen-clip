@@ -641,6 +641,7 @@ pub enum UnitKind {
     Linear,
     Affine { offset_si: Scale },
     Logarithmic { ref_si: Scale, factor: i32 },
+    RelativeDb,
     Reciprocal,
 }
 
@@ -2471,6 +2472,51 @@ pub struct QuantityDim {
     pub scale: Scale,
 }
 
+/// Strip LaTeX text/font wrappers like `\text{m}` or `\mathrm{kHz}` while keeping readable
+/// Unicode unit symbols intact for display (`µW/cm^2`, `kΩ`).
+pub(super) fn strip_latex_unit_wrappers(target: &str) -> String {
+    let mut s = target.trim().to_owned();
+    for macro_name in [
+        r"\text{",
+        r"\mathrm{",
+        r"\operatorname{",
+        r"\mathsf{",
+        r"\mathbf{",
+    ] {
+        while let Some(pos) = s.find(macro_name) {
+            let body_start = pos + macro_name.len();
+            if let Some(rel_end) = s[body_start..].find('}') {
+                let body = s[body_start..body_start + rel_end].trim().to_owned();
+                s.replace_range(pos..body_start + rel_end + 1, &body);
+            } else {
+                break;
+            }
+        }
+    }
+    s.replace(r"\cdot", "*")
+        .replace(r"\times", "*")
+        .replace(r"\,", "")
+        .replace(r"\;", "")
+        .replace(r"\!", "")
+        .replace(r"\ ", " ")
+        .trim()
+        .to_owned()
+}
+
+/// Normalize Unicode/LaTeX unit text into ASCII identifier syntax accepted by `expression::parse`.
+pub(super) fn normalize_unit_text(target: &str) -> String {
+    strip_latex_unit_wrappers(target)
+        .replace(r"\mu ", "u")
+        .replace(r"\mu", "u")
+        .replace(r"\Omega ", "ohm")
+        .replace(r"\Omega", "ohm")
+        .replace(['µ', 'μ'], "u")
+        .replace('Ω', "ohm")
+        .replace('Å', "angstrom")
+        .replace(['·', '⋅'], "*")
+        .replace('°', "deg")
+}
+
 pub fn parse_unit_formula(
     target: &str,
     custom: &HashMap<String, UnitDef>,
@@ -2479,7 +2525,8 @@ pub fn parse_unit_formula(
     if trimmed.is_empty() {
         return Err("Expected a target unit expression.".into());
     }
-    let expr = super::expression::parse(trimmed)
+    let normalized = normalize_unit_text(trimmed);
+    let expr = super::expression::parse(&normalized)
         .map_err(|_| format!("Invalid target unit '{trimmed}'."))?;
     eval_pure_unit_expr(&expr, custom)
 }
@@ -2590,17 +2637,17 @@ pub fn split_trailing_unit_conversion(input: &str) -> Option<(&str, &str)> {
 }
 
 pub fn is_unit_target_expression(rhs: &str) -> bool {
-    let trimmed = rhs.trim();
+    let trimmed = strip_latex_unit_wrappers(rhs);
     if trimmed.is_empty() {
         return false;
     }
-    if parse_special_target(trimmed).is_some() {
+    if parse_special_target(&trimmed).is_some() {
         return true;
     }
     let guard = CUSTOM_UNITS.read().ok();
     let empty = HashMap::new();
     let custom = guard.as_deref().unwrap_or(&empty);
-    parse_unit_formula(trimmed, custom).is_ok()
+    parse_unit_formula(&trimmed, custom).is_ok()
 }
 
 /// Parse special compound targets like `L/100km`, `°C`, `°F`, `degC`, `degF`, `dBm`, `km/h`.
@@ -2616,8 +2663,86 @@ fn parse_special_target(trimmed: &str) -> Option<UnitDef> {
     }
 }
 
-/// Rewrite spaced number-or-paren + unit symbol (`32 mi`, `100 degC`, `(x+1) hr`, `100 m / 9.58 s`)
-/// into explicit multiplication with unambiguous unit tokens `__u_<sym>`.
+/// Consume a contiguous unit chain starting at `slice`, such as `m`, `m^2`, `km/h`, `kg*m/s^2`.
+/// Returns `(bytes_consumed, encoded_expr)` where each unit atom is tagged `unit__<encoded>`.
+fn consume_unit_chain(
+    slice: &str,
+    scope: &Scope,
+    allow_single_ctx: bool,
+) -> Option<(usize, String)> {
+    let (first_len, first_sym) = match_unit_atom_at(slice, scope)?;
+    let first_after = first_len;
+    if slice.as_bytes().get(first_after) == Some(&b'(') {
+        return None;
+    }
+    let mut encoded = format!("unit__{}", encode_unit_marker(&first_sym));
+    let mut pos = first_after;
+    let bytes = slice.as_bytes();
+    if bytes.get(pos) == Some(&b'^') {
+        let mut k = pos + 1;
+        if bytes.get(k) == Some(&b'-') {
+            k += 1;
+        }
+        let digit_start = k;
+        while k < bytes.len() && bytes[k].is_ascii_digit() {
+            k += 1;
+        }
+        if k > digit_start {
+            encoded.push_str(&slice[pos..k]);
+            pos = k;
+        }
+    }
+    let mut is_compound = false;
+    // Greedily consume attached `/{unit_atom}[^k]` and `*{unit_atom}[^k]` (no whitespace, never numbers).
+    loop {
+        let Some(&op) = bytes.get(pos) else { break };
+        if !matches!(op, b'/' | b'*') {
+            break;
+        }
+        let next_slice = &slice[pos + 1..];
+        let Some((atom_len, atom_sym)) = match_unit_atom_at(next_slice, scope) else {
+            break;
+        };
+        let atom_after = pos + 1 + atom_len;
+        if bytes.get(atom_after) == Some(&b'(') {
+            break;
+        }
+        encoded.push(op as char);
+        encoded.push_str("unit__");
+        encoded.push_str(&encode_unit_marker(&atom_sym));
+        pos = atom_after;
+        is_compound = true;
+        if bytes.get(pos) == Some(&b'^') {
+            let mut k = pos + 1;
+            if bytes.get(k) == Some(&b'-') {
+                k += 1;
+            }
+            let digit_start = k;
+            while k < bytes.len() && bytes[k].is_ascii_digit() {
+                k += 1;
+            }
+            if k > digit_start {
+                encoded.push_str(&slice[pos..k]);
+                pos = k;
+            }
+        }
+    }
+    if !allow_single_ctx
+        && !is_compound
+        && lookup_unit(&first_sym, true).is_some_and(|u| u.context_only)
+    {
+        return None;
+    }
+    let wrapped = if is_compound {
+        format!("({encoded})")
+    } else {
+        encoded
+    };
+    Some((pos, wrapped))
+}
+
+/// Rewrite spaced number-or-paren + unit chain (`32 mi`, `100 km/h`, `100 degC`, `(5 + 3) km`)
+/// into explicit multiplication with unambiguous unit tokens `unit__<sym>`.
 pub fn desugar_spaced_units(input: &str, scope: &Scope) -> String {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -2635,7 +2760,7 @@ pub fn desugar_spaced_units(input: &str, scope: &Scope) -> String {
     let mut out = String::with_capacity(preprocessed.len() + 16);
     let mut i = 0usize;
     while i < bytes.len() {
-        // Detect `<num_or_rparen> <ws>+ <unit_ident>` (not followed by `(` and not a math keyword)
+        // Detect `<number> <ws>+ <unit_chain>`
         if bytes[i].is_ascii_digit() {
             let num_start = i;
             while i < bytes.len()
@@ -2661,36 +2786,42 @@ pub fn desugar_spaced_units(input: &str, scope: &Scope) -> String {
             while i < bytes.len() && bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
-            if i > ws_start && i < bytes.len() {
-                if let Some((unit_len, sym)) = match_unit_atom_at(&preprocessed[i..], scope) {
-                    let after = i + unit_len;
-                    if preprocessed.as_bytes().get(after) != Some(&b'(') {
-                        out.push('(');
-                        out.push_str(num_str);
-                        out.push('*');
-                        out.push_str("unit__");
-                        out.push_str(&encode_unit_marker(&sym));
-                        // Handle immediate exponent `^k` on the unit (`5 m^2`) so it stays grouped inside parens!
-                        let mut k = after;
-                        if preprocessed.as_bytes().get(k) == Some(&b'^') {
-                            k += 1;
-                            if preprocessed.as_bytes().get(k) == Some(&b'-') {
-                                k += 1;
-                            }
-                            while k < bytes.len() && bytes[k].is_ascii_digit() {
-                                k += 1;
-                            }
-                            out.push_str(&preprocessed[after..k]);
-                            i = k;
-                        } else {
-                            i = after;
-                        }
-                        out.push(')');
-                        continue;
-                    }
-                }
+            if i > ws_start
+                && i < bytes.len()
+                && let Some((unit_len, encoded_chain)) =
+                    consume_unit_chain(&preprocessed[i..], scope, true)
+            {
+                out.push('(');
+                out.push_str(num_str);
+                out.push('*');
+                out.push_str(&encoded_chain);
+                out.push(')');
+                i += unit_len;
+                continue;
             }
             out.push_str(&preprocessed[num_start..i]);
+            continue;
+        }
+
+        // Detect `) <ws>+ <unit_chain>` such as `(5 + 3) km` or `(a + b) m/s`
+        if bytes[i] == b')' {
+            out.push(')');
+            i += 1;
+            let ws_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i > ws_start
+                && i < bytes.len()
+                && let Some((unit_len, encoded_chain)) =
+                    consume_unit_chain(&preprocessed[i..], scope, false)
+            {
+                out.push('*');
+                out.push_str(&encoded_chain);
+                i += unit_len;
+                continue;
+            }
+            out.push_str(&preprocessed[ws_start..i]);
             continue;
         }
 
@@ -2740,7 +2871,7 @@ fn match_unit_atom_at(slice: &str, scope: &Scope) -> Option<(usize, String)> {
     lookup_unit(token, true).map(|_| (len, token.to_owned()))
 }
 
-fn encode_unit_marker(sym: &str) -> String {
+pub(super) fn encode_unit_marker(sym: &str) -> String {
     match sym {
         "Ω" => "ohm".into(),
         "Å" => "angstrom".into(),
@@ -3087,31 +3218,33 @@ pub fn analyze_and_lower(
         return Ok(None);
     }
 
-    if let Some(target_str) = target_clause {
-        let target = parse_target_spec(target_str)?;
-        let term = lower_dim_expr(expr, scope, true)?;
-        let converted_ast = convert_si_term_to_target(term, &target)?;
-        let out = UnitOutput {
-            quantity_dim: target_dim(&target),
-            solve_var: None,
-            target,
-        };
-        return Ok(Some((converted_ast, out)));
-    }
-
-    // Check top-level equation `==` or explicit `solve(LHS == RHS, var)`.
+    // Check top-level equation `==` or explicit `solve(LHS == RHS, var)` BEFORE target handling
+    // so equations like `10*J/(196x^2) = 4*kW/s where x > 0 to us` solve and convert cleanly.
     if expr.0 == "solve" && expr.1.len() == 2 && expr.1[0].0 == "==" && expr.1[1].1.is_empty() {
         let var = &expr.1[1].0;
         let eq = &expr.1[0];
         let (lowered_eq, x_dim) =
             lower_equation_with_unknown(&eq.1[0], &eq.1[1], Some(var), scope)?;
+        let target = if let Some(target_str) = target_clause {
+            let t = parse_target_spec(target_str)?;
+            if x_dim != target_dim(&t) {
+                return Err(format!(
+                    "Cannot convert {} to {}.",
+                    x_dim.display_name(),
+                    target_dim(&t).display_name()
+                ));
+            }
+            t
+        } else {
+            TargetMode::Auto
+        };
         let solved = Expr("solve".into(), vec![lowered_eq, expr.1[1].clone()]);
         return Ok(Some((
             solved,
             UnitOutput {
                 quantity_dim: x_dim,
                 solve_var: Some(var.clone()),
-                target: TargetMode::Auto,
+                target,
             },
         )));
     }
@@ -3135,6 +3268,19 @@ pub fn analyze_and_lower(
         let (lowered_eq, x_dim) =
             lower_equation_with_unknown(&expr.1[0], &expr.1[1], solve_var.as_deref(), scope)?;
         if let Some(v) = solve_var {
+            let target = if let Some(target_str) = target_clause {
+                let t = parse_target_spec(target_str)?;
+                if x_dim != target_dim(&t) {
+                    return Err(format!(
+                        "Cannot convert {} to {}.",
+                        x_dim.display_name(),
+                        target_dim(&t).display_name()
+                    ));
+                }
+                t
+            } else {
+                TargetMode::Auto
+            };
             let solved = Expr(
                 "solve".into(),
                 vec![lowered_eq, Expr(v.clone(), Vec::new())],
@@ -3144,9 +3290,16 @@ pub fn analyze_and_lower(
                 UnitOutput {
                     quantity_dim: x_dim,
                     solve_var: Some(v),
-                    target: TargetMode::Auto,
+                    target,
                 },
             )));
+        }
+        if let Some(target_str) = target_clause {
+            let t = parse_target_spec(target_str)?;
+            return Err(format!(
+                "Cannot convert equation result to {}.",
+                target_dim(&t).display_name()
+            ));
         }
         return Ok(Some((
             lowered_eq,
@@ -3156,6 +3309,18 @@ pub fn analyze_and_lower(
                 target: TargetMode::Auto,
             },
         )));
+    }
+
+    if let Some(target_str) = target_clause {
+        let target = parse_target_spec(target_str)?;
+        let term = lower_dim_expr(expr, scope, true)?;
+        let converted_ast = convert_si_term_to_target(term, &target)?;
+        let out = UnitOutput {
+            quantity_dim: target_dim(&target),
+            solve_var: None,
+            target,
+        };
+        return Ok(Some((converted_ast, out)));
     }
 
     let term = lower_dim_expr(expr, scope, true)?;
@@ -3205,8 +3370,8 @@ fn target_dim(mode: &TargetMode) -> DimExp {
 }
 
 fn parse_target_spec(target_str: &str) -> Result<TargetMode, String> {
-    let trimmed = target_str.trim();
-    if let Some(special) = parse_special_target(trimmed) {
+    let trimmed = strip_latex_unit_wrappers(target_str);
+    if let Some(special) = parse_special_target(&trimmed) {
         let latex = format_unit_latex(&special.symbol);
         return Ok(TargetMode::Explicit {
             display: special.symbol,
@@ -3216,25 +3381,26 @@ fn parse_target_spec(target_str: &str) -> Result<TargetMode, String> {
             kind: special.kind,
         });
     }
+    let normalized = normalize_unit_text(&trimmed);
     let guard = CUSTOM_UNITS.read().ok();
     let empty = HashMap::new();
     let custom = guard.as_deref().unwrap_or(&empty);
     // If target is a single registered unit token, preserve its UnitKind too.
-    if let Some(single) = lookup_in_table(trimmed, custom, true)
-        .or_else(|| lookup_in_table(trimmed, &BUILTIN_UNITS.by_symbol, true))
+    if let Some(single) = lookup_in_table(&normalized, custom, true)
+        .or_else(|| lookup_in_table(&normalized, &BUILTIN_UNITS.by_symbol, true))
     {
         return Ok(TargetMode::Explicit {
-            latex: format_unit_latex(&single.symbol),
-            display: single.symbol,
+            latex: format_unit_latex(&trimmed),
+            display: trimmed,
             dim: single.dim,
             scale: single.scale,
             kind: single.kind,
         });
     }
-    let q = parse_unit_formula(trimmed, custom)?;
+    let q = parse_unit_formula(&trimmed, custom)?;
     Ok(TargetMode::Explicit {
-        display: trimmed.to_owned(),
-        latex: format_unit_latex(trimmed),
+        display: trimmed.clone(),
+        latex: format_unit_latex(&trimmed),
         dim: q.dim,
         scale: q.scale,
         kind: UnitKind::Linear,
@@ -3366,6 +3532,24 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
 
     match (expr.0.as_str(), expr.1.as_slice()) {
         ("neg", [a]) => {
+            // Push unary minus inside `<num> * <affine_temp|log_unit>` so `-40 degC` lowers
+            // to `(-40) + 273.15 = 233.15 K` (not `-(40 + 273.15)`) and `-3 dB` to `10^(-3/10)`.
+            if a.0 == "*"
+                && a.1.len() == 2
+                && a.1[1].1.is_empty()
+                && let Some(u) = resolve_atom_as_unit(&a.1[1].0, scope, unit_context)
+                && matches!(
+                    u.kind,
+                    UnitKind::Affine { .. } | UnitKind::Logarithmic { .. }
+                )
+                && !has_any_unit_syntax(&a.1[0], scope)
+            {
+                let rewritten = Expr(
+                    "*".into(),
+                    vec![Expr("neg".into(), vec![a.1[0].clone()]), a.1[1].clone()],
+                );
+                return lower_dim_expr(&rewritten, scope, unit_context);
+            }
             let ta = lower_dim_expr(a, scope, unit_context)?;
             Ok(DimTerm {
                 ast: Expr("neg".into(), vec![ta.ast]),
@@ -3418,10 +3602,15 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                                 Expr("*".into(), vec![ref_si.to_expr(), pow])
                             }
                         };
+                        let kind = if u.dim.is_dimensionless() && u.symbol == "dB" {
+                            UnitKind::RelativeDb
+                        } else {
+                            UnitKind::Linear
+                        };
                         return Ok(DimTerm {
                             ast: val_si,
                             dim: u.dim,
-                            kind: UnitKind::Linear,
+                            kind,
                         });
                     }
                     _ => {}
@@ -3454,6 +3643,47 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
         ("+", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            // RF decibel gain: `30 dBm + 3 dB`, `0 dBV + 6 dB`, `3 dB + 3 dB`
+            match (ta.kind, tb.kind) {
+                (UnitKind::RelativeDb, UnitKind::RelativeDb) => {
+                    return Ok(DimTerm {
+                        ast: Expr("*".into(), vec![ta.ast, tb.ast]),
+                        dim: DimExp::DIMENSIONLESS,
+                        kind: UnitKind::RelativeDb,
+                    });
+                }
+                (_, UnitKind::RelativeDb) if ta.dim == DimExp::power() => {
+                    return Ok(DimTerm {
+                        ast: Expr("*".into(), vec![ta.ast, tb.ast]),
+                        dim: ta.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                (UnitKind::RelativeDb, _) if tb.dim == DimExp::power() => {
+                    return Ok(DimTerm {
+                        ast: Expr("*".into(), vec![tb.ast, ta.ast]),
+                        dim: tb.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                (_, UnitKind::RelativeDb) if ta.dim == DimExp::voltage() => {
+                    let v_ratio = Expr("sqrt".into(), vec![tb.ast]);
+                    return Ok(DimTerm {
+                        ast: Expr("*".into(), vec![ta.ast, v_ratio]),
+                        dim: ta.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                (UnitKind::RelativeDb, _) if tb.dim == DimExp::voltage() => {
+                    let v_ratio = Expr("sqrt".into(), vec![ta.ast]);
+                    return Ok(DimTerm {
+                        ast: Expr("*".into(), vec![tb.ast, v_ratio]),
+                        dim: tb.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                _ => {}
+            }
             if ta.dim != tb.dim {
                 return Err(format!(
                     "Cannot add {} and {}.",
@@ -3477,6 +3707,32 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
         ("-", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            // RF decibel attenuation: `30 dBm - 3 dB`, `0 dBV - 6 dB`, `10 dB - 3 dB`
+            match (ta.kind, tb.kind) {
+                (UnitKind::RelativeDb, UnitKind::RelativeDb) => {
+                    return Ok(DimTerm {
+                        ast: Expr("/".into(), vec![ta.ast, tb.ast]),
+                        dim: DimExp::DIMENSIONLESS,
+                        kind: UnitKind::RelativeDb,
+                    });
+                }
+                (_, UnitKind::RelativeDb) if ta.dim == DimExp::power() => {
+                    return Ok(DimTerm {
+                        ast: Expr("/".into(), vec![ta.ast, tb.ast]),
+                        dim: ta.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                (_, UnitKind::RelativeDb) if ta.dim == DimExp::voltage() => {
+                    let v_ratio = Expr("sqrt".into(), vec![tb.ast]);
+                    return Ok(DimTerm {
+                        ast: Expr("/".into(), vec![ta.ast, v_ratio]),
+                        dim: ta.dim,
+                        kind: UnitKind::Linear,
+                    });
+                }
+                _ => {}
+            }
             if ta.dim != tb.dim {
                 return Err(format!(
                     "Cannot subtract {} and {}.",
@@ -3578,10 +3834,35 @@ fn parse_small_rat_expr(expr: &Expr) -> Option<SmallRat> {
     }
 }
 
+fn unify_x_dim(inferred: &mut Option<DimExp>, cand: DimExp) -> Result<DimExp, String> {
+    if let Some(prev) = *inferred {
+        if prev != cand {
+            return Err(format!(
+                "Conflicting dimensions for unknown: {} vs {}.",
+                prev.display_name(),
+                cand.display_name()
+            ));
+        }
+        Ok(prev)
+    } else {
+        *inferred = Some(cand);
+        Ok(cand)
+    }
+}
+
+fn is_zero_literal(expr: &Expr) -> bool {
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        ("neg", [inner]) => is_zero_literal(inner),
+        (s, []) => s.parse::<f64>().is_ok_and(|v| v == 0.0),
+        _ => false,
+    }
+}
+
 fn lower_dim_poly(
     expr: &Expr,
     solve_var: Option<&str>,
     scope: &Scope,
+    inferred_x_dim: &mut Option<DimExp>,
 ) -> Result<(Expr, DimPoly), String> {
     if expr.1.is_empty() {
         if solve_var.is_some_and(|v| expr.0 == v) {
@@ -3598,7 +3879,18 @@ fn lower_dim_poly(
     }
     match (expr.0.as_str(), expr.1.as_slice()) {
         ("neg" | "abs", [a]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope)?;
+            if expr.0 == "neg"
+                && a.0 == "*"
+                && a.1.len() == 2
+                && a.1[1].1.is_empty()
+                && resolve_atom_as_unit(&a.1[1].0, scope, true)
+                    .is_some_and(|u| !matches!(u.kind, UnitKind::Linear))
+                && !has_any_unit_syntax(&a.1[0], scope)
+            {
+                let t = lower_dim_expr(expr, scope, true)?;
+                return Ok((t.ast, DimPoly::constant(t.dim)));
+            }
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
             Ok((Expr(expr.0.clone(), vec![la]), pa))
         }
         ("*", [a, b]) => {
@@ -3609,8 +3901,8 @@ fn lower_dim_poly(
                 let t = lower_dim_expr(expr, scope, true)?;
                 return Ok((t.ast, DimPoly::constant(t.dim)));
             }
-            let (la, pa) = lower_dim_poly(a, solve_var, scope)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
             Ok((
                 Expr("*".into(), vec![la, lb]),
                 DimPoly {
@@ -3620,8 +3912,8 @@ fn lower_dim_poly(
             ))
         }
         ("/", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
             Ok((
                 Expr("/".into(), vec![la, lb]),
                 DimPoly {
@@ -3631,8 +3923,8 @@ fn lower_dim_poly(
             ))
         }
         ("+", [a, b]) | ("-", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
             if pa.var_exp == pb.var_exp {
                 if pa.known != pb.known {
                     return Err(format!(
@@ -3644,16 +3936,24 @@ fn lower_dim_poly(
                 }
                 return Ok((Expr(expr.0.clone(), vec![la, lb]), pa));
             }
-            // One side has variable `x` and the other has known dim -> only solvable if equation resolves x,
-            // otherwise require matching exponents or track as linear sum if one side is pure x^1.
-            Err(format!(
-                "Incompatible dimensions in '{}' between terms involving unknown.",
-                expr.0
+            if solve_var.is_none() {
+                return Err(format!("Incompatible dimensions in '{}'.", expr.0));
+            }
+            let diff_known = pb.known.sub(pa.known);
+            let diff_coeff = pa.var_exp.sub(pb.var_exp);
+            let cand_dim = diff_known
+                .div_rat(diff_coeff)
+                .ok_or_else(|| "Unable to infer dimension of unknown.".to_owned())?;
+            let x_dim = unify_x_dim(inferred_x_dim, cand_dim)?;
+            let common_dim = pa.known.add(x_dim.scale(pa.var_exp));
+            Ok((
+                Expr(expr.0.clone(), vec![la, lb]),
+                DimPoly::constant(common_dim),
             ))
         }
         ("^", [base, exp]) => {
-            let (lb, pb) = lower_dim_poly(base, solve_var, scope)?;
-            let (le, pe) = lower_dim_poly(exp, solve_var, scope)?;
+            let (lb, pb) = lower_dim_poly(base, solve_var, scope, inferred_x_dim)?;
+            let (le, pe) = lower_dim_poly(exp, solve_var, scope, inferred_x_dim)?;
             if !pe.is_constant() || !pe.known.is_dimensionless() {
                 return Err("Exponent must be dimensionless.".into());
             }
@@ -3672,7 +3972,7 @@ fn lower_dim_poly(
             Err("Exponent on dimensional term must be rational.".into())
         }
         ("sqrt", [a]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
             let half = SmallRat::from_frac(1, 2).unwrap();
             Ok((
                 Expr("sqrt".into(), vec![la]),
@@ -3681,6 +3981,26 @@ fn lower_dim_poly(
                     var_exp: pa.var_exp.mul(half),
                 },
             ))
+        }
+        ("nthroot", [a, n]) => {
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
+            let (le, pe) = lower_dim_poly(n, solve_var, scope, inferred_x_dim)?;
+            if !pe.is_constant() || !pe.known.is_dimensionless() {
+                return Err("Root index must be dimensionless.".into());
+            }
+            if let Some(r) = parse_small_rat_expr(&le).and_then(|r| r.recip()) {
+                return Ok((
+                    Expr("nthroot".into(), vec![la, le]),
+                    DimPoly {
+                        known: pa.known.scale(r),
+                        var_exp: pa.var_exp.mul(r),
+                    },
+                ));
+            }
+            if pa.is_constant() && pa.known.is_dimensionless() {
+                return Ok((Expr("nthroot".into(), vec![la, le]), pa));
+            }
+            Err("Physical quantity root index must be constant.".into())
         }
         _ => {
             let t = lower_dim_expr(expr, scope, true)?;
@@ -3695,14 +4015,31 @@ fn lower_equation_with_unknown(
     solve_var: Option<&str>,
     scope: &Scope,
 ) -> Result<(Expr, DimExp), String> {
-    // Support additive equations like `x + 5*m = 12*m` cleanly as well as multiplicative `10*J/(196*x^2) = 4*kW/s`.
-    if let Some(var) = solve_var
-        && let Some(eq) = try_additive_var_equation(lhs, rhs, var, scope)?
-    {
-        return Ok(eq);
+    let mut inferred_x_dim: Option<DimExp> = None;
+    let (l_ast, l_poly) = lower_dim_poly(lhs, solve_var, scope, &mut inferred_x_dim)?;
+    let (r_ast, r_poly) = lower_dim_poly(rhs, solve_var, scope, &mut inferred_x_dim)?;
+
+    let lhs_is_zero = is_zero_literal(&l_ast);
+    let rhs_is_zero = is_zero_literal(&r_ast);
+
+    if lhs_is_zero || rhs_is_zero {
+        let x_dim = inferred_x_dim.unwrap_or(DimExp::DIMENSIONLESS);
+        return Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim));
     }
-    let (l_ast, l_poly) = lower_dim_poly(lhs, solve_var, scope)?;
-    let (r_ast, r_poly) = lower_dim_poly(rhs, solve_var, scope)?;
+
+    if let Some(prev_x) = inferred_x_dim {
+        let l_eff = l_poly.known.add(prev_x.scale(l_poly.var_exp));
+        let r_eff = r_poly.known.add(prev_x.scale(r_poly.var_exp));
+        if l_eff != r_eff {
+            return Err(format!(
+                "Cannot equate {} and {}.",
+                l_eff.display_name(),
+                r_eff.display_name()
+            ));
+        }
+        return Ok((Expr("==".into(), vec![l_ast, r_ast]), prev_x));
+    }
+
     let diff_known = r_poly.known.sub(l_poly.known);
     let diff_coeff = l_poly.var_exp.sub(r_poly.var_exp);
     if diff_coeff.is_zero() {
@@ -3719,103 +4056,6 @@ fn lower_equation_with_unknown(
         .div_rat(diff_coeff)
         .ok_or_else(|| "Unable to infer dimension of unknown.".to_owned())?;
     Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim))
-}
-
-fn try_additive_var_equation(
-    lhs: &Expr,
-    rhs: &Expr,
-    var: &str,
-    scope: &Scope,
-) -> Result<Option<(Expr, DimExp)>, String> {
-    // If any side is `+`/`-` with bare `var` alongside known-dimension terms, infer dim(var) from the known terms.
-    let mut known_dims = Vec::new();
-    collect_known_additive_term_dims(lhs, var, scope, &mut known_dims)?;
-    collect_known_additive_term_dims(rhs, var, scope, &mut known_dims)?;
-    let Some(first_dim) = known_dims.first().copied() else {
-        return Ok(None);
-    };
-    for &d in &known_dims[1..] {
-        if d != first_dim {
-            return Err(format!(
-                "Cannot equate {} and {}.",
-                first_dim.display_name(),
-                d.display_name()
-            ));
-        }
-    }
-    // Re-run lowering replacing `var` temporarily with a unit of `first_dim` (`scale 1`) to validate full consistency!
-    if !lhs.contains_atom(var) && !rhs.contains_atom(var) {
-        return Ok(None);
-    }
-    // Only apply additive fallback when `+` or `-` directly contains `var`.
-    if !contains_top_additive_var(lhs, var) && !contains_top_additive_var(rhs, var) {
-        return Ok(None);
-    }
-    let la = lower_additive_with_assumed_var(lhs, var, first_dim, scope)?;
-    let ra = lower_additive_with_assumed_var(rhs, var, first_dim, scope)?;
-    Ok(Some((Expr("==".into(), vec![la.ast, ra.ast]), first_dim)))
-}
-
-fn contains_top_additive_var(expr: &Expr, var: &str) -> bool {
-    if expr.1.is_empty() {
-        return expr.0 == var;
-    }
-    if matches!(expr.0.as_str(), "+" | "-" | "neg") {
-        return expr.1.iter().any(|c| contains_top_additive_var(c, var));
-    }
-    false
-}
-
-fn collect_known_additive_term_dims(
-    expr: &Expr,
-    var: &str,
-    scope: &Scope,
-    out: &mut Vec<DimExp>,
-) -> Result<(), String> {
-    if matches!(expr.0.as_str(), "+" | "-" | "neg") {
-        for c in &expr.1 {
-            collect_known_additive_term_dims(c, var, scope, out)?;
-        }
-        return Ok(());
-    }
-    if !expr.has_free(var) {
-        let t = lower_dim_expr(expr, scope, true)?;
-        out.push(t.dim);
-    }
-    Ok(())
-}
-
-fn lower_additive_with_assumed_var(
-    expr: &Expr,
-    var: &str,
-    var_dim: DimExp,
-    scope: &Scope,
-) -> Result<DimTerm, String> {
-    if expr.1.is_empty() && expr.0 == var {
-        return Ok(DimTerm {
-            ast: expr.clone(),
-            dim: var_dim,
-            kind: UnitKind::Linear,
-        });
-    }
-    if matches!(expr.0.as_str(), "+" | "-") && expr.1.len() == 2 {
-        let a = lower_additive_with_assumed_var(&expr.1[0], var, var_dim, scope)?;
-        let b = lower_additive_with_assumed_var(&expr.1[1], var, var_dim, scope)?;
-        if a.dim != b.dim {
-            return Err(format!(
-                "Cannot {} {} and {}.",
-                if expr.0 == "+" { "add" } else { "subtract" },
-                a.dim.display_name(),
-                b.dim.display_name()
-            ));
-        }
-        return Ok(DimTerm {
-            ast: Expr(expr.0.clone(), vec![a.ast, b.ast]),
-            dim: a.dim,
-            kind: UnitKind::Linear,
-        });
-    }
-    lower_dim_expr(expr, scope, true)
 }
 
 /// Choose a readable auto-prefixed unit `(symbol, si_scale_of_unit)` for `(dim, si_magnitude)`.
@@ -4398,6 +4638,28 @@ pub fn format_unit_answer_with_modifier(
                 answer.latex = Some(format!(r"{num_s}\,\text{{{sym}}}"));
                 answer.value = Some(scaled);
                 answer.approximation = None;
+            } else if output.quantity_dim == DimExp::TIME {
+                // Disambiguate `to d` on time quantities as days (86400 s) while keeping
+                // `to d` on data sizes as decimal byte prefixes (`1024 B to d` -> `1.024 kB`).
+                if let Some(var) = &output.solve_var {
+                    format_solved_unit_answer(
+                        answer,
+                        var,
+                        "d",
+                        r"\text{d}",
+                        Scale::from_frac(86400, 1),
+                    );
+                } else if let Some(si_sec) = answer
+                    .value
+                    .or_else(|| Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64()))
+                {
+                    let days = si_sec / 86400.0;
+                    let num_s = format_clean_float(days);
+                    answer.plain = format!("{num_s} d");
+                    answer.latex = Some(format!(r"{num_s}\,\text{{d}}"));
+                    answer.value = Some(days);
+                    answer.approximation = None;
+                }
             } else {
                 format_unit_answer(answer, output);
             }
@@ -4449,9 +4711,109 @@ fn format_mixed_units(dim: DimExp, si_val: f64) -> Option<String> {
     Some(format!("{sign}{}", parts.join(" ")))
 }
 
+fn format_scaled_root_float(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-11 && v.abs() < 1e15 {
+        return format!("{}", v.round() as i64);
+    }
+    format!("{v}")
+}
+
+fn format_solved_unit_answer(
+    answer: &mut Answer,
+    var: &str,
+    unit_sym: &str,
+    unit_tex: &str,
+    unit_scale: Scale,
+) {
+    let inv_factor = unit_scale.to_f64().recip();
+
+    if let Some(si_rats) = extract_solve_rationals(&answer.plain, var)
+        && let Some(unit_rat) = unit_scale.into_exact_rat()
+    {
+        let scaled_rats: Option<Vec<Rat>> = si_rats.iter().map(|r| r.div(unit_rat)).collect();
+        if let Some(mut rats) = scaled_rats
+            && rats.iter().all(|r| r.den <= 1_000_000)
+        {
+            // Sort deterministically so Woxi/Sage/Giac agree on order!
+            rats.sort_by(|a, b| a.to_f64().total_cmp(&b.to_f64()));
+            let plain_vals: Vec<String> = rats
+                .iter()
+                .map(|r| format!("{} {unit_sym}", format_rat(*r)))
+                .collect();
+            let latex_vals: Vec<String> = rats
+                .iter()
+                .map(|r| format!(r"{}\,{unit_tex}", format_rat_latex(*r)))
+                .collect();
+            let approx_vals: Vec<String> = rats
+                .iter()
+                .map(|r| format!("{} {unit_sym}", r.to_f64()))
+                .collect();
+            answer.plain = format!("{var} = {}", plain_vals.join(", "));
+            answer.latex = Some(if rats.len() == 1 {
+                format!("{var} = {}", latex_vals[0])
+            } else {
+                format!(r"{var} \in \left\{{{}\right\}}", latex_vals.join(r",\; "))
+            });
+            answer.approximation = Some(format!("{var} ∈ {{{}}}", approx_vals.join(", ")));
+            let mut scaled_roots: Vec<f64> = rats.iter().map(|r| r.to_f64()).collect();
+            scaled_roots.sort_by(f64::total_cmp);
+            answer.value = (scaled_roots.len() == 1).then_some(scaled_roots[0]);
+            answer.roots = Some(scaled_roots);
+            return;
+        }
+    }
+
+    // Fallback for irrational or decimal roots: scale `roots`, `plain`, `latex`, `value`, `approximation`.
+    if let Some(mut roots) = answer.roots.clone()
+        && !roots.is_empty()
+    {
+        for r in &mut roots {
+            *r *= inv_factor;
+        }
+        roots.sort_by(f64::total_cmp);
+        let formatted: Vec<String> = roots.iter().map(|&r| format_scaled_root_float(r)).collect();
+        let plain_vals: Vec<String> = formatted
+            .iter()
+            .map(|s| format!("{s} {unit_sym}"))
+            .collect();
+        let latex_vals: Vec<String> = formatted
+            .iter()
+            .map(|s| format!(r"{s}\,{unit_tex}"))
+            .collect();
+        let approx_vals: Vec<String> = roots.iter().map(|r| format!("{r} {unit_sym}")).collect();
+        answer.plain = format!("{var} = {}", plain_vals.join(", "));
+        answer.latex = Some(if roots.len() == 1 {
+            format!("{var} = {}", latex_vals[0])
+        } else {
+            format!(r"{var} \in \left\{{{}\right\}}", latex_vals.join(r",\; "))
+        });
+        answer.approximation = Some(format!("{var} ∈ {{{}}}", approx_vals.join(", ")));
+        answer.value = (roots.len() == 1).then_some(roots[0]);
+        answer.roots = Some(roots);
+        return;
+    }
+
+    answer.plain = format!("{} {unit_sym}", answer.plain.trim());
+    if let Some(l) = &mut answer.latex {
+        *l = format!(r"{l}\,{unit_tex}");
+    }
+    if let Some(approx) = &mut answer.approximation {
+        *approx = format!("{approx} {unit_sym}");
+    }
+}
+
 pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {
     match &output.target {
-        TargetMode::Explicit { display, latex, .. } => {
+        TargetMode::Explicit {
+            display,
+            latex,
+            scale,
+            ..
+        } => {
+            if let Some(var) = &output.solve_var {
+                format_solved_unit_answer(answer, var, display, latex, *scale);
+                return;
+            }
             if !display.is_empty() {
                 let unit_tex = latex;
                 answer.plain = format!("{} {display}", answer.plain.trim());
@@ -4481,57 +4843,7 @@ pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {
                     .unwrap_or(1.0);
                 let (unit_sym, unit_scale) = choose_auto_unit(output.quantity_dim, rep_mag);
                 let unit_tex = format_unit_latex(&unit_sym);
-                let inv_factor = unit_scale.to_f64().recip();
-
-                if let Some(si_rats) = extract_solve_rationals(&answer.plain, var)
-                    && let Some(unit_rat) = unit_scale.into_exact_rat()
-                {
-                    let scaled_rats: Option<Vec<Rat>> =
-                        si_rats.iter().map(|r| r.div(unit_rat)).collect();
-                    if let Some(mut rats) = scaled_rats {
-                        // Sort deterministically so Woxi/Sage/Giac agree on order!
-                        rats.sort_by(|a, b| a.to_f64().total_cmp(&b.to_f64()));
-                        let plain_vals: Vec<String> = rats
-                            .iter()
-                            .map(|r| format!("{} {unit_sym}", format_rat(*r)))
-                            .collect();
-                        let latex_vals: Vec<String> = rats
-                            .iter()
-                            .map(|r| format!(r"{}\,{unit_tex}", format_rat_latex(*r)))
-                            .collect();
-                        let approx_vals: Vec<String> = rats
-                            .iter()
-                            .map(|r| format!("{} {unit_sym}", r.to_f64()))
-                            .collect();
-                        answer.plain = format!("{var} = {}", plain_vals.join(", "));
-                        answer.latex = Some(if rats.len() == 1 {
-                            format!("{var} = {}", latex_vals[0])
-                        } else {
-                            format!(r"{var} \in \left\{{{}\right\}}", latex_vals.join(r",\; "))
-                        });
-                        answer.approximation =
-                            Some(format!("{var} ∈ {{{}}}", approx_vals.join(", ")));
-                        let mut scaled_roots: Vec<f64> = rats.iter().map(|r| r.to_f64()).collect();
-                        scaled_roots.sort_by(f64::total_cmp);
-                        answer.roots = Some(scaled_roots);
-                        return;
-                    }
-                }
-
-                // Fallback for irrational or decimal roots
-                if let Some(roots) = &mut answer.roots {
-                    for r in roots.iter_mut() {
-                        *r *= inv_factor;
-                    }
-                    let approx_vals: Vec<String> =
-                        roots.iter().map(|r| format!("{r} {unit_sym}")).collect();
-                    answer.approximation = Some(format!("{var} ∈ {{{}}}", approx_vals.join(", ")));
-                }
-                if inv_factor == 1.0 {
-                    answer.plain = format!("{} {unit_sym}", answer.plain.trim());
-                } else {
-                    answer.plain = format!("{} {unit_sym}", answer.plain.trim());
-                }
+                format_solved_unit_answer(answer, var, &unit_sym, &unit_tex, unit_scale);
                 return;
             }
 
@@ -4718,5 +5030,122 @@ mod tests {
         scope.vars.insert("A".into(), "12".into());
         let shadowed = scope.compile("A * 2").unwrap();
         assert!(shadowed.unit_output.is_none());
+    }
+
+    #[test]
+    fn unit_stress_parsing_rejections_and_latex_targets() {
+        let scope = Scope::default();
+
+        // Compound spaced units and Planck constant disambiguation
+        let kmh = scope.compile("100 km/h to m/s").unwrap();
+        assert!(kmh.unit_output.is_some());
+        assert!(kmh.lowered.contains("unit__km") || !kmh.expr.source().contains('h'));
+
+        let planck = scope.compile("h * c / (532 nm) to eV").unwrap();
+        assert_eq!(
+            planck.unit_output.as_ref().unwrap().quantity_dim,
+            DimExp::energy()
+        );
+        assert!(planck.expr.source().contains("6.626"));
+
+        let paren_unit = scope.compile("(5 + 3) km to m").unwrap();
+        assert_eq!(
+            paren_unit.unit_output.as_ref().unwrap().quantity_dim,
+            DimExp::LENGTH
+        );
+
+        // Unicode and LaTeX target formulas
+        for target in [
+            "µW/cm^2",
+            "kΩ",
+            "J/(mol*K)",
+            "m/s^2",
+            r"\text{m}/\text{s}",
+            r"\text{kHz}",
+        ] {
+            assert!(
+                is_unit_target_expression(target),
+                "target '{target}' failed to parse"
+            );
+        }
+
+        // Negative affine temp lowers to (-40) + 273.15 = 233.15 K (not -(40 + 273.15))
+        let neg_c = scope.compile("-40 degC to degF").unwrap();
+        let src = neg_c.expr.source();
+        assert!(
+            src.contains("(-40)") || src.contains("neg(40)"),
+            "expected negation pushed onto -40 in {src}"
+        );
+
+        // Additive/subtractive/radical dimensional inference in equations
+        let eq_lin = scope.compile("2*x + 5 m = 15 m").unwrap();
+        assert_eq!(
+            eq_lin.unit_output.as_ref().unwrap().quantity_dim,
+            DimExp::LENGTH
+        );
+
+        let eq_quad = scope
+            .compile("x^2 + 3 m * x - 10 m^2 = 0 where x > 0")
+            .unwrap();
+        assert_eq!(
+            eq_quad.unit_output.as_ref().unwrap().quantity_dim,
+            DimExp::LENGTH
+        );
+
+        // Note: uppercase `L` is liter (volume), so use `x` for unknown pendulum length.
+        let eq_pend = scope.compile("2*pi*sqrt(x / g_0) = 2 s").unwrap();
+        assert_eq!(
+            eq_pend.unit_output.as_ref().unwrap().quantity_dim,
+            DimExp::LENGTH
+        );
+
+        let eq_target = scope
+            .compile("10*J/(196x^2) = 4*kW/s where x > 0 to us")
+            .unwrap();
+        let uo = eq_target.unit_output.unwrap();
+        assert_eq!(uo.quantity_dim, DimExp::TIME);
+        assert!(matches!(uo.target, TargetMode::Explicit { ref display, .. } if display == "us"));
+
+        // Dimensional mismatches must fail cleanly
+        for bad in [
+            "5 m + 3 s",
+            "10 J to W",
+            "100 degC + 20 degC",
+            "10 kg + 5 N",
+            "sqrt(5 m) + 2 m",
+            "sin(5 m)",
+            "2*x + 5 m = 10 s",
+            "10*J/(196x^2) = 4*kW/s to kg",
+        ] {
+            assert!(
+                scope.compile(bad).is_err(),
+                "expected dimensional error for '{bad}'"
+            );
+        }
+
+        // Irrational solve fallback must scale plain/latex/value/roots consistently (not leave unscaled SI)
+        let mut ans = Answer::default();
+        ans.plain = "list[0.005]".into();
+        ans.roots = Some(vec![0.005]);
+        let out = UnitOutput {
+            quantity_dim: DimExp::TIME,
+            solve_var: Some("x".into()),
+            target: TargetMode::Auto,
+        };
+        format_unit_answer(&mut ans, &out);
+        assert!(ans.plain.contains("5 ms"), "{}", ans.plain);
+        assert_eq!(ans.value, Some(5.0));
+
+        // Non-rational root fallback (e.g. engine returns symbolic/decimal string with roots in SI)
+        let mut irr = Answer::default();
+        irr.plain = "x == 0.007071067811865475".into();
+        irr.roots = Some(vec![0.007071067811865475]);
+        format_unit_answer(&mut irr, &out);
+        assert!(
+            irr.plain.contains("7.0710678") && irr.plain.contains("ms"),
+            "irrational fallback failed to scale plain: '{}'",
+            irr.plain
+        );
+        assert!((irr.value.unwrap() - 7.071067811865475).abs() < 1e-6);
     }
 }
