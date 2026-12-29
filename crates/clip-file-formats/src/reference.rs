@@ -82,6 +82,9 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("Document exceeds the preview limit".into());
     }
+    if ext == "mxl" {
+        return score::compressed(bytes);
+    }
     if ext == "webloc" {
         let plist = plist::Value::from_reader(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         return shortcut(

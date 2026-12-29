@@ -1,4 +1,5 @@
 //! EPUB package/spine inspection and inert reflowed chapter content.
+use crate::xml;
 use little_clip_core::zip_content::{archive, entry};
 use roxmltree::{Document as Xml, Node};
 use std::{collections::BTreeMap, sync::Arc};
@@ -80,19 +81,6 @@ fn publication_metadata(document: &Xml<'_>) -> Result<Metadata, String> {
 }
 
 pub use crate::html_preview::Block;
-fn xml(bytes: &[u8]) -> Result<Xml<'_>, String> {
-    little_clip_core::xml_content::validate(bytes, 100_000, 128)?;
-    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Xml::parse_with_options(
-        text,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: 100_000,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| format!("Invalid EPUB XML: {e}"))
-}
 fn named<'a>(node: Node<'a, 'a>, name: &'a str) -> impl Iterator<Item = Node<'a, 'a>> {
     node.descendants()
         .filter(move |n| n.is_element() && n.tag_name().name() == name)

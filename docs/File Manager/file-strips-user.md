@@ -19,7 +19,7 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | --- | --- | --- |
 | [Subtitle cues](strip:subtitles) | .srt .vtt .ass .ssa | SubRip, WebVTT and SubStation Alpha cue coverage and overlaps. Hover over a bar to read its caption. Taller bars show simultaneous captions. |
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
-| [Staff notation](strip:notation) | .musicxml .abc .ly .ily | Opening staff excerpt. Complex engraving and multiple voices may be simplified. |
+| [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Opening staff excerpt. Complex engraving and multiple voices may be simplified. |
 | [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf | Ordered track names. Open the list and select a relative local audio file to play it. |
 | [MIDI](strip:midi) | .mid .midi | Piano roll with time and pitch. Select a passage to audition it. |
 | [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
