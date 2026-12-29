@@ -4,6 +4,7 @@ Enhancements inspired by comparison against `tom-pytel/sympad` and Qalculate, ta
 
 ## Explicit Non-Goals (Out of Scope)
 
+- **RPN mode / stack calculator:** Explicitly excluded per user preference.
 - **Copy as Python / SymPy export:** Excluded intentionally because it does not match our multi-engine (`Woxi` / `Sage` / `Giac`) AST and result model.
 - **Single-script / standalone portability:** Deferred to future work.
 
@@ -67,8 +68,16 @@ Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit exp
 - [ ] Create `crates/clip-workbench/src/tools/calculator/units.rs` with:
   - 7D SI dimension exponents (`[L, M, T, I, Θ, N, J]` rational exponents to support fractional powers cleanly, e.g., `sqrt(m^2)` or solving `x^2 = s^2`).
   - Exact rational scale factors (`num/den` reduced via GCD/i128 or big rationals) so fractions like `25/7 ms` (`1/280 s`) never suffer binary floating-point rounding drift.
-  - Full SI prefix table (`q..Q`, including `u`/`µ`/`μ`, `m`, `c`, `d`, `k`, `M`, `G`, `T`, etc.).
-  - Broad unit coverage: SI base/derived (`m`, `g`/`kg`, `s`, `A`, `K`, `mol`, `cd`, `J`, `W`, `N`, `Pa`, `Hz`, `C`, `V`, `F`, `ohm`/`Ω`, `S`, `Wb`, `T`, `H`, `rad`, `sr`, `lm`, `lx`, `Bq`, `Gy`, `Sv`, `kat`), time (`min`, `hr`/`h`, `day`, `wk`, `yr`), volume/mass/pressure/energy/length/speed (`L`, `eV`, `Wh`, `kWh`, `cal`, `kcal`, `bar`, `atm`, `psi`, `torr`, `deg`/`°`, `in`, `ft`, `yd`, `mi`, `nmi`, `oz`, `lb`, `ton`, `mph`, `kph`, `rpm`), digital storage (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB`), and affine temperatures (`degC`/`°C`, `degF`/`°F`, `K`).
+  - Full SI decimal (`q..Q`, including `u`/`µ`/`μ`, `m`, `c`, `d`, `k`, `M`, `G`, `T`, etc.) and IEC binary (`Ki`, `Mi`, `Gi`, `Ti`, `Pi`, `Ei`, `Zi`, `Yi`) prefix tables.
+  - Broad Qalculate Appendix C unit catalog (~400+ units):
+    - **SI base & derived units:** `m`, `g`/`kg`, `s`, `A`, `K`, `mol`, `cd`, `J`, `W`, `N`, `Pa`, `Hz`, `C`, `V`, `F`, `ohm`/`Ω`, `S`, `Wb`, `T`, `H`, `rad`, `sr`, `lm`, `lx`, `Bq`, `Gy`, `Sv`, `kat`.
+    - **Typography units:** `pt` (PostScript point), `tex_pt`, `dd`/`didot`, `NewDidot`, `pica`/`ata_pica`, `cicero`, `twip`, `px` (96 dpi).
+    - **Nonlinear / affine & logarithmic units:** temperatures (`K`, `°C`/`degC`, `°F`/`degF`, `°R` with absolute-point vs delta-difference handling), logarithmic RF/audio ratio units (`dB`, `dBm`, `dBW`, `dBV`, `dBu`, `Np`/`neper`, `B`/`bel`), and reciprocal fuel economy (`mpg`, `L/100km`, `km/L`).
+    - **Astronomy, nautical, surveying & archaic:** `au`, `ly`, `pc` (parsec), `M_sun`, `R_sun`, `M_earth`, `nmi`, `kn`/`kt` (knot), `fathom`, `cable`, `league`, `furlong`, `chain`, `rod`, `mil`/`thou`, `Å`/`angstrom`, `barn`, `acre`, `ha`/`hectare`.
+    - **Cooking & US/Imperial capacity:** `tsp`, `tbsp`, `floz`, `cup` (US/metric), `pint`, `qt`, `gal` (US/Imperial), `bbl`, `gill`, `peck`, `bushel`.
+    - **Mass, force, pressure, energy, power & viscosity:** `t`/`tonne`, `u`/`Da`, `ct` (carat), `gr` (grain), `ozt`, `stone`, `slug`, `lbf`, `kgf`, `dyn`, `bar`, `mbar`, `atm`, `torr`, `mmHg`, `inHg`, `psi`, `ksi`, `eV`..`GeV`, `Wh`..`MWh`, `cal`/`kcal`, `BTU`, `erg`, `hp` (mech/metric), `P` (poise), `St` (stokes).
+    - **Electricity, magnetism (SI + CGS), photometry, radiation, chemistry, data & ratios/angles:** `Ah`/`mAh`, `G` (gauss), `Oe` (oersted), `Mx` (maxwell), `nit`, `fc` (footcandle), `diopter`, `Ci` (curie), `rem`, `R` (roentgen), `bit`, `B`/`byte`, `bps`, `%`, `‰`, `ppm`, `ppb`, `deg`/`°`, `arcmin`/`′`, `arcsec`/`″`, `grad`, `turn`.
+  - **Explicit symbol-collision policy** (e.g., `pt` PostScript point vs `pint`, `pc` parsec vs `pica`, `rad` radian vs absorbed-dose `rad_dose`, `G` gauss vs gravitational constant, `T` tesla vs prefix `tera-`) documented clearly and surfaced in the live expanded preview.
 - [ ] Implement compile-time dimensional inference & unit stripping/reattachment before dispatching to Woxi, Sage, and Giac:
   - Propagate `(scale_expr, DimensionVector)` bottom-up through AST nodes (`+`, `-`, `*`, `/`, `^`, `sqrt`, `nthroot`, `==`, `solve`).
   - Reject dimensionally inconsistent sums/equations (`10*m + 5*s`, `10*m = 5*s`) immediately with a descriptive dimension-mismatch message (`Cannot equate length [L] and time [T]`).
@@ -108,3 +117,28 @@ Add bounded, cross-checked ODE solving so prime-notation ODEs work naturally in 
 - [ ] Support `dsolve(y'' - 4y' - 12y = 3e^{5t})` (and optional initial conditions `y(0) = 1, y'(0) = 0`) in `sage_worker.py` (`sa.desolve`) and investigate Giac (`desolve`) / Woxi support in `crates/clip-calc-engines/src/`.
 - [ ] Add ODE residual checking in `crates/clip-workbench/src/tools/calculator/check.rs` by substituting the returned solution and its numerical/symbolic derivatives back into the ODE.
 - [ ] Add unit tests covering 1st- and 2nd-order linear ODEs with constants/forcing terms (including `dsolve(y'' - 4y' - 12y = 3*exp(5*t))` and LaTeX equivalent).
+
+---
+
+## Task 7 — Global `to` / `->` Output Modifiers & `where` / `/.` Local Substitutions & Constraints
+
+Match Qalculate's global pipeline semantics where `where` / `/.` binds local substitutions or constraints before `to` / `->` transforms the entire expression output regardless of inner parentheses.
+
+- [ ] Support the global `where` (and `/.`) operator in both plain and LaTeX modes, applied before any trailing `to` / `->`:
+  - **Local substitution without mutating `Scope.vars`:** e.g. `x^2 + y where x = 3 and y = 4` (or comma/semicolon-separated assignments).
+  - **Domain constraints on solves:** filter returned roots and hint engines for inequalities like `x^2 = 4 where x > 0` or `10*J/(196x^2) = 4*kW/s where x > 0` → `x = 25/7 ms`.
+- [ ] Support the global `to` / `->` operator across the full preceding expression (ignoring inner parentheses boundaries, e.g. `(5 ft + 2 in) to cm`):
+  - **Extended unit targets:** `to optimal`, `to base`, `to mixed` (`1.75 h to mixed` → `1 h 45 min`, `67 in to mixed` → `5 ft 7 in`), `to ?m` (auto-choose optimal SI prefix on target unit), and `to b` / `to d` (prefer binary vs decimal prefixes).
+  - **Representation / base targets:** `to frac` / `to fraction`, `to factors` (prime factorization), `to polar` / `to rect` (complex numbers), `to dms` (`° ′ ″`), and `to hex` / `to bin` / `to oct` / `to roman`.
+- [ ] Add unit tests in `expression.rs`, `latex/tests.rs`, `units.rs`, and `calculator.rs` covering `where` local scoping/root filtering and `to mixed` / `to optimal` / `to ?m` / `to factors` / `to hex` / `to dms`.
+
+---
+
+## Task 8 — Unit-Bearing Physical Constants, Percentage Arithmetic & Base Literals
+
+Integrate the workbench's existing CODATA physical constants into symbolic calculations and support everyday percentage and radix literals.
+
+- [ ] Wire core unit-bearing physical constants from `crates/clip-workbench/src/tools/science/constants.tsv` (`c_0`/`c`, `h`, `hbar`, `G`, `g_0`/`gn`, `k_B`, `N_A`, `R_gas`, `eps0`, `mu0`, `m_e`, `m_p`, `q_e`, `sigma_sb`) into the unit/dimensional solver so expressions like `m_e * c^2 to MeV` and `h * c / (532 nm) to eV` evaluate dimensionally with clear variable-vs-constant disambiguation in the live preview.
+- [ ] Support percentage arithmetic (`20%` → `0.2`, `100 + 10%` → `110`, `250 - 15%` → `212.5`) consistently in plain and LaTeX inputs, rendering the expanded interpretation in the live preview so relative additions/subtractions are transparent.
+- [ ] Support inline integer base literals (`0xFF`, `0b1010`, `0o755`) in plain arithmetic alongside `to hex` / `to bin` / `to oct`.
+- [ ] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, and mixed-base arithmetic.
