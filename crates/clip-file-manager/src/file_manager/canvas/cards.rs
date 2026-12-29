@@ -188,7 +188,7 @@ fn isolated(
     project(&path, edge, token)
 }
 
-fn copy_source(file: &mut File, path: &Path, token: &AtomicBool) -> Option<()> {
+pub(super) fn copy_source(file: &mut File, path: &Path, token: &AtomicBool) -> Option<()> {
     let source = FileSource::capture_file(file).ok()?;
     let mut copy = File::create_new(path).ok()?;
     let length = file.metadata().ok()?.len();

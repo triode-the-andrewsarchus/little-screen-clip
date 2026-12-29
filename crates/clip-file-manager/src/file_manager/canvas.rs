@@ -2,6 +2,7 @@
 mod assets;
 pub(super) use assets::playback::Playback;
 mod cards;
+mod focus;
 mod paint;
 mod web;
 use super::{
@@ -140,6 +141,8 @@ pub(super) fn show_list(
 
 pub(super) struct Viewer {
     doc: Document,
+    focus: Option<Box<focus::Interaction>>,
+    ancestors: Vec<std::path::PathBuf>,
     scene: paint::Scene,
     assets: Assets,
     pub(super) maps: super::geography::Strips,
@@ -162,8 +165,17 @@ impl Viewer {
         if cancel.load(Ordering::Relaxed) {
             return Err("Canvas opening cancelled".into());
         }
+        Ok(Self::from_document(
+            doc,
+            assets,
+            vec![source.path().to_owned()],
+        ))
+    }
+    fn from_document(doc: Document, assets: Assets, ancestors: Vec<std::path::PathBuf>) -> Self {
         let scene = paint::Scene::new(&doc, false);
-        Ok(Self {
+        Self {
+            focus: None,
+            ancestors,
             scene,
             doc,
             assets,
@@ -176,7 +188,7 @@ impl Viewer {
             inspect: true,
             query: String::new(),
             filtered: Vec::new(),
-        })
+        }
     }
     pub fn select(&mut self, index: usize) {
         if let Some(tile) = self.scene.tiles.get(index) {
@@ -191,6 +203,21 @@ impl Viewer {
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         self.assets.poll(ui.ctx(), &mut self.scene);
+        if let Some(mut focus) = self.focus.take() {
+            if !focus.show(self, ui, palette) {
+                self.focus = Some(focus)
+            } else {
+                self.web = None;
+                self.assets.tick_player(ui.ctx(), None);
+                self.playlist.stop();
+            }
+            return;
+        }
+        if self.web.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.web = None;
+        }
         let mut zoom = 1.;
         StudioShell::new("JSON Canvas", Icon::Text, palette, close)
             .with_badge(description(&self.doc) + &self.assets.status(), None)
@@ -237,6 +264,26 @@ impl Viewer {
         );
     }
 
+    fn interact(&mut self, index: usize) {
+        if let Some(name) = self.doc.nodes[index].body.resource()
+            && self.assets.allowed(name)
+        {
+            self.selected = Some(index);
+            self.web = None;
+            self.playlist.stop();
+            self.focus = Some(Box::new(focus::Interaction::new(
+                self,
+                index,
+                name.to_owned(),
+            )));
+        } else {
+            self.select(index);
+            if matches!(self.doc.nodes[index].body, Body::Link { .. }) {
+                self.inspect = true;
+            }
+        }
+    }
+
     fn navigate(
         &mut self,
         ui: &Ui,
@@ -279,7 +326,7 @@ impl Viewer {
             && response.double_clicked()
             && let Some(i) = hover
         {
-            self.select(i);
+            self.interact(i);
         }
         if hover.is_some() {
             response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -403,6 +450,9 @@ impl Viewer {
             ui.horizontal(|ui| {
                 if ui.button("All nodes").clicked() {
                     self.selected = None;
+                }
+                if self.doc.nodes[i].body.resource().is_some() && ui.button("Interact").clicked() {
+                    self.interact(i);
                 }
                 if ui.button("Center").clicked() {
                     target = Some(i);

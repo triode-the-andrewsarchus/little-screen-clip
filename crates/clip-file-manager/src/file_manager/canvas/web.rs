@@ -102,6 +102,16 @@ impl Page {
         }
         let tile = scene.tiles[self.index].rect;
         let area = Rect::from_min_max(view.point(tile.min), view.point(tile.max));
+        self.send_input(area, pointer, wheel, click, tex)
+    }
+    pub(super) fn send_input(
+        &self,
+        area: Rect,
+        pointer: Pos2,
+        wheel: f32,
+        click: bool,
+        tex: &TextureHandle,
+    ) -> bool {
         let pt = (pointer - area.min) / area.size() * tex.resolution_vec2();
         if click || wheel != 0. {
             let _ = self.input.try_send(Action {
@@ -135,6 +145,37 @@ impl Active {
         match self {
             Self::Chromium(page) => Some(page),
             _ => None,
+        }
+    }
+
+    pub(super) fn focused(&mut self, ui: &mut Ui) {
+        let rect = ui.available_rect_before_wrap();
+        if let Self::Chromium(page) = self {
+            page.poll(ui.ctx());
+            let response = ui.allocate_rect(rect, egui::Sense::click());
+            if let Some(tex) = &page.texture {
+                ui.painter_at(rect).image(
+                    tex.id(),
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    egui::Color32::WHITE,
+                );
+                if let Some((pointer, wheel)) =
+                    hover_wheel(ui.ctx(), rect, &response, Wheel::Vertical)
+                {
+                    page.send_input(rect, pointer, wheel.y, response.clicked(), tex);
+                }
+            }
+        } else {
+            self.show(
+                ui,
+                rect,
+                CanvasTransform {
+                    world: rect.center(),
+                    screen: rect.center(),
+                    scale: 1.,
+                },
+            );
         }
     }
 

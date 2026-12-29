@@ -116,6 +116,31 @@ impl Playback {
         }
         true
     }
+    pub(in crate::file_manager::canvas) fn scrub(&self, ui: &mut Ui, rect: Rect) {
+        let State::Audio(player, Some(duration)) = &self.state else {
+            return;
+        };
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("seek"),
+            egui::Sense::click_and_drag(),
+        );
+        if (response.clicked() || response.dragged())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let t = ((pointer.x - rect.left()) / rect.width()).clamp(0., 1.);
+            if let Err(err) = player.try_seek(duration.mul_f32(t)) {
+                ui.weak(err.to_string());
+            }
+        }
+        let ratio =
+            (player.get_pos().as_secs_f32() / duration.as_secs_f32().max(0.001)).clamp(0., 1.);
+        ui.painter_at(rect).vline(
+            rect.left() + rect.width() * ratio,
+            rect.y_range(),
+            egui::Stroke::new(2., ui.visuals().text_color()),
+        );
+    }
     pub fn controls(&mut self, ui: &mut Ui) {
         match &mut self.state {
             State::Opening(_) => {

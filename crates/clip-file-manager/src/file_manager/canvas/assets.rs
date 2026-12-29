@@ -414,6 +414,12 @@ impl Assets {
         if scope == CompanionScope::SourceOnly {
             return Self::default();
         }
+        let Some(root) = resources(path) else {
+            return Self::default();
+        };
+        Self::confined(Arc::new(root), doc)
+    }
+    pub(super) fn confined(root: Arc<DocumentResources>, doc: &Document) -> Self {
         let mut seen = HashSet::new();
         let mut pending = Vec::new();
         for (index, node) in doc.nodes.iter().enumerate() {
@@ -431,9 +437,6 @@ impl Assets {
         if pending.is_empty() {
             return Self::default();
         }
-        let Some(root) = resources(path) else {
-            return Self::default();
-        };
         let count = pending
             .iter()
             .filter(|r| r.kind != Kind::Note)
@@ -441,7 +444,7 @@ impl Assets {
             .max(1);
         let budget = budget::Budget::new();
         let sources = Sources {
-            root: Arc::new(root),
+            root,
             remaining: AtomicU64::new(INPUT_BYTES),
             remaining_notes: AtomicU64::new(NOTE_BYTES),
             note_images: Default::default(),
@@ -516,6 +519,12 @@ impl Assets {
         !self.pending.is_empty() || !self.active.is_empty()
     }
 
+    pub(super) fn allowed(&self, name: &str) -> bool {
+        self.sources.is_some() && Kind::of(name).is_some()
+    }
+    pub(super) fn player(&mut self) -> Option<&mut playback::Playback> {
+        self.player.as_mut()
+    }
     pub(super) fn resources(&self) -> Option<Arc<DocumentResources>> {
         Some(self.sources.as_ref()?.root.clone())
     }
