@@ -91,10 +91,9 @@ impl Format {
             "epub" | "cbz" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
-            "gpl" | "ase" | "act" | "pal" | "cube" | "aseprite" | "vcf" | "vcard" | "url"
-            | "webloc" | "m3u" | "m3u8" | "pls" | "xspf" | "html" | "htm" | "xhtml" => {
-                Some(Self::Reference)
-            }
+            "musicxml" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
+            | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
+            | "html" | "htm" | "xhtml" => Some(Self::Reference),
             "canvas" => Some(Self::JsonCanvas),
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),

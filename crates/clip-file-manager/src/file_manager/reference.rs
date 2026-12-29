@@ -99,6 +99,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
     };
     match content.as_ref() {
         Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {}
+        Content::Score(notes) => staff(ui, rect, notes, c.text_primary),
         Content::Lines(rows) => {
             for (key, value) in rows {
                 if !row(key, value) {
@@ -240,6 +241,16 @@ impl Viewer {
             Content::Link(s) => {
                 ui.hyperlink(s);
             }
+            Content::Score(notes) => {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let width = ui.available_width();
+                    for line in notes.chunks((width / 28.).floor().max(1.) as usize) {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, 136.), egui::Sense::hover());
+                        staff(ui, rect, line, ui.visuals().text_color());
+                    }
+                });
+            }
             Content::Lines(lines) => {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(tex) = &self.ready.texture {
@@ -379,5 +390,90 @@ pub(super) fn graph(
                 c.text_primary,
             );
         }
+    }
+}
+
+fn staff(
+    ui: &Ui,
+    rect: Rect,
+    notes: &[clip_file_formats::reference::score::Mark],
+    ink: egui::Color32,
+) {
+    use clip_file_formats::reference::score::Mark;
+    use egui::{Stroke, pos2, vec2};
+    if !rect.is_positive() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    let unit = (rect.height() / 10.).clamp(3., 12.);
+    let stroke = Stroke::new((unit / 8.).max(1.), ink);
+    let mid = rect.center().y;
+    for line in -2..=2 {
+        p.hline(rect.x_range(), mid + line as f32 * unit, stroke);
+    }
+    let mut x = rect.left() + 1.4 * unit;
+    for note in notes {
+        if matches!(note, Mark::Note { chord: true, .. }) {
+            x -= unit * 2.1
+        }
+        if x + unit > rect.right() {
+            break;
+        }
+        match note {
+            Mark::Bar => {
+                p.vline(x, mid - 2. * unit..=mid + 2. * unit, stroke);
+            }
+            Mark::Rest => {
+                p.text(
+                    pos2(x, mid),
+                    Align2::CENTER_CENTER,
+                    "𝄽",
+                    FontId::proportional(unit * 2.),
+                    ink,
+                );
+            }
+            &Mark::Note {
+                step, alter, denom, ..
+            } => {
+                let y = mid + (6. - step as f32) * unit * 0.5;
+                let at = pos2(x, y);
+                for line in 3..=((step - 6).abs() / 2).min(5) {
+                    p.hline(
+                        x - unit..=x + unit,
+                        mid + (y - mid).signum() * line as f32 * unit,
+                        stroke,
+                    );
+                }
+                if alter != 0 {
+                    p.text(
+                        at - vec2(unit, 0.),
+                        Align2::CENTER_CENTER,
+                        if alter > 0 { "♯" } else { "♭" },
+                        FontId::proportional(unit * 1.45),
+                        ink,
+                    );
+                }
+                let radius = vec2(0.62, 0.42) * unit;
+                p.add(if denom <= 2 {
+                    egui::Shape::ellipse_stroke(at, radius, stroke)
+                } else {
+                    egui::Shape::ellipse_filled(at, radius, ink)
+                });
+                if denom > 1 {
+                    let dir = if y > mid { 1. } else { -1. };
+                    let start = at + vec2(dir * unit * 0.55, 0.);
+                    let tip = start - vec2(0., dir * unit * 2.8);
+                    p.line_segment([start, tip], stroke);
+                    for flag in 0..denom.ilog2().saturating_sub(2).min(3) {
+                        let origin = tip + vec2(0., flag as f32 * dir * unit * 0.55);
+                        p.line_segment(
+                            [origin, origin + vec2(unit * 0.72, dir * unit * 0.7)],
+                            stroke,
+                        );
+                    }
+                }
+            }
+        }
+        x += unit * 2.1;
     }
 }

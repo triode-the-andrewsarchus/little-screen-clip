@@ -1,6 +1,7 @@
 //! Passive document previews. Parsing never follows URLs, opens playlist entries
 //! or evaluates embedded scripts. Only a user-selected local track can play.
 mod colors;
+pub mod score;
 pub mod sprite;
 use base64::{Engine, engine::general_purpose::STANDARD};
 pub use colors::Swatch;
@@ -21,6 +22,7 @@ pub enum Content {
     Link(String),
     Swatches(Vec<Swatch>),
     Chart,
+    Score(Vec<score::Mark>),
     Sprite(sprite::Animation),
     Playlist(Vec<Track>),
 }
@@ -48,6 +50,7 @@ impl Content {
                     + colors.iter().map(|v| v.name.capacity()).sum::<usize>()
             }
             Self::Chart => 0,
+            Self::Score(notes) => notes.capacity() * size_of::<score::Mark>(),
             Self::Sprite(anim) => anim.heap_bytes(),
             Self::Link(s) => s.capacity(),
             Self::Playlist(t) => {
@@ -87,6 +90,7 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
         .map_err(|_| "Expected UTF-8")?
         .trim_start_matches('\u{feff}');
     match ext.as_str() {
+        "musicxml" | "abc" | "ly" | "ily" => score::read(&ext, text),
         "vcf" | "vcard" => contact(text),
         "url" => shortcut(
             text.lines()
