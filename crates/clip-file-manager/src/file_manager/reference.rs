@@ -241,42 +241,49 @@ impl Viewer {
             Content::Link(s) => {
                 ui.hyperlink(s);
             }
-            Content::Score(notes) => {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let width = ui.available_width();
-                    for line in notes.chunks((width / 28.).floor().max(1.) as usize) {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(width, 136.), egui::Sense::hover());
-                        staff(ui, rect, line, ui.visuals().text_color());
-                    }
-                });
-            }
-            Content::Lines(lines) => {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if let Some(tex) = &self.ready.texture {
-                        ui.image(tex);
-                    }
-                    ui.set_max_width(780.);
-                    for (k, v) in lines {
-                        match k.as_str() {
-                            "#" => {
-                                ui.heading(v);
-                            }
-                            "" => {
-                                ui.label(v);
-                            }
-                            _ => {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.strong(k);
-                                    ui.label(v);
-                                });
-                            }
-                        }
-                        ui.add_space(6.);
-                    }
-                });
-            }
+            Content::Lines(_) | Content::Score(_) => reader(ui, &self.ready, content),
         }
+    }
+}
+
+pub(super) fn reader(ui: &mut Ui, ready: &Ready, content: &Content) {
+    match content {
+        Content::Score(notes) => {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let width = ui.available_width();
+                for line in notes.chunks((width / 28.).floor().max(1.) as usize) {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(width, 136.), egui::Sense::hover());
+                    staff(ui, rect, line, ui.visuals().text_color());
+                }
+            });
+        }
+        Content::Lines(lines) => {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if let Some(tex) = &ready.texture {
+                    ui.image(tex);
+                }
+                ui.set_max_width(780.);
+                for (k, v) in lines {
+                    match k.as_str() {
+                        "#" => {
+                            ui.heading(v);
+                        }
+                        "" => {
+                            ui.label(v);
+                        }
+                        _ => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(k);
+                                ui.label(v);
+                            });
+                        }
+                    }
+                    ui.add_space(6.);
+                }
+            });
+        }
+        _ => {}
     }
 }
 

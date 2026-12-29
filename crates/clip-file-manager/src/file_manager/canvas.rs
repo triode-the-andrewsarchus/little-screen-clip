@@ -485,50 +485,56 @@ impl Viewer {
                     }
                 });
         } else {
-            ui.strong("Nodes");
-            let changed = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Find a node")
-                        .desired_width(ui.available_width()),
-                )
-                .changed();
-            ui.weak("Drag to pan · Scroll to zoom · Double-click to focus");
-            if changed {
-                let query = self.query.to_lowercase();
-                self.filtered.clear();
-                if !query.is_empty() {
-                    self.filtered
-                        .extend(self.scene.tiles.iter().enumerate().filter_map(|(i, tile)| {
-                            tile.title.to_lowercase().contains(&query).then_some(i)
-                        }));
-                }
-            }
-            let rows = if self.query.is_empty() {
-                self.scene.tiles.len()
-            } else {
-                self.filtered.len()
-            };
-            let mut scroll = egui::ScrollArea::vertical().id_salt("canvas-nodes");
-            if changed {
-                scroll = scroll.vertical_scroll_offset(0.);
-            }
-            scroll.show_rows(ui, ui.spacing().interact_size.y, rows, |ui, range| {
-                for row in range {
-                    let i = self.filtered.get(row).copied().unwrap_or(row);
-                    let title = &self.scene.tiles[i].title;
-                    if ui
-                        .add(egui::Button::selectable(false, title).truncate())
-                        .clicked()
-                    {
-                        target = Some(i);
-                    }
-                }
-            });
+            target = self.node_list(ui);
         }
         if let Some(i) = target {
             self.select(i);
         }
+    }
+
+    fn node_list(&mut self, ui: &mut Ui) -> Option<usize> {
+        let mut target = None;
+        ui.strong("Nodes");
+        let changed = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Find a node")
+                    .desired_width(ui.available_width()),
+            )
+            .changed();
+        ui.weak("Drag to pan · Scroll to zoom · Double-click to focus");
+        if changed {
+            let query = self.query.to_lowercase();
+            self.filtered.clear();
+            if !query.is_empty() {
+                self.filtered
+                    .extend(self.scene.tiles.iter().enumerate().filter_map(|(i, tile)| {
+                        tile.title.to_lowercase().contains(&query).then_some(i)
+                    }));
+            }
+        }
+        let rows = if self.query.is_empty() {
+            self.scene.tiles.len()
+        } else {
+            self.filtered.len()
+        };
+        let mut scroll = egui::ScrollArea::vertical().id_salt("canvas-nodes");
+        if changed {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(ui, ui.spacing().interact_size.y, rows, |ui, range| {
+            for row in range {
+                let i = self.filtered.get(row).copied().unwrap_or(row);
+                let title = &self.scene.tiles[i].title;
+                if ui
+                    .add(egui::Button::selectable(false, title).truncate())
+                    .clicked()
+                {
+                    target = Some(i);
+                }
+            }
+        });
+        target
     }
 }
 #[cfg(test)]

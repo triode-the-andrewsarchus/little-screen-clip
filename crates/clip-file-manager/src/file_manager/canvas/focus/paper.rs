@@ -69,6 +69,7 @@ impl Paper {
         let want = (base * plane.factor.unwrap_or(1.)).clamp(512., 4096.) as u32;
         if self.requested == 0 || (self.job.is_none() && want > self.requested) {
             self.request(want.next_power_of_two());
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
         if let Some(tex) = &self.texture {
             let (clip, rect) = plane.region(ui, tex.resolution_vec2());

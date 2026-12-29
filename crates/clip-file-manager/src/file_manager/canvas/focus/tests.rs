@@ -9,6 +9,7 @@ fn note_anchors_stop_at_sibling_headings_and_keep_child_sections() {
     );
     assert!(section(note, "#^blue").unwrap().ends_with("boats "));
     assert!(section(note, "#nothing").is_none());
+    assert!(section("x^blue", "#^blue").is_none());
 }
 #[test]
 fn nested_boards_share_a_confined_root_and_stop_at_cycles() {
@@ -48,13 +49,10 @@ fn double_click_and_escape_return_to_the_unchanged_parent_camera() {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_pass(input, |ctx| {
-            ctx.root_ui(|ui| {
-                egui::CentralPanel::default()
-                    .show(ui, |ui| v.ui(ui, &mut close, &AppPalette::default()));
-            })
+        clip_ui::test_support::run_ui(&ctx, input, |ui| {
+            egui::CentralPanel::default()
+                .show(ui, |ui| v.ui(ui, &mut close, &AppPalette::default()));
         });
-        output.textures_delta.clear();
     };
     frame(vec![egui::Event::PointerMoved(pos)], &mut viewer);
     for pressed in [true, false, true, false] {

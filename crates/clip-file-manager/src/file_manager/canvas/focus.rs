@@ -208,6 +208,10 @@ impl Interaction {
         if let Some(cards::Card::Record(r)) = parent.assets.cards.get(&self.name) {
             use clip_file_formats::reference::Content;
             match r.reference() {
+                Some(content @ (Content::Score(_) | Content::Lines(_))) => {
+                    files::reference::reader(ui, &r.ready, content);
+                    return;
+                }
                 Some(Content::Playlist(t)) => {
                     parent.playlist.select(self.index);
                     parent.playlist.show(
@@ -268,24 +272,22 @@ fn open(
     token: &AtomicBool,
 ) -> Result<View, String> {
     let path = Path::new(name);
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
     let Ok(mut file) = root.open_reference(name) else {
         return Ok(View::Preview);
     };
     let source = FileSource::capture_file(&file)?;
-    let result = match ext.as_str() {
-        "canvas" => nested(&file, root, source.path(), ancestors, token)?,
-        "pdf" => View::Paper(paper::Paper::new(
+    let result = match ext.as_encoded_bytes() {
+        b"canvas" => nested(&file, root, source.path(), ancestors, token)?,
+        b"pdf" => View::Paper(paper::Paper::new(
             file.try_clone().map_err(|e| e.to_string())?,
             sub,
             token,
         )?),
-        "md" | "mdown" | "markdown" if !sub.is_empty() => fragment(&file, sub, token)?,
-        "svg" => {
+        _ if !sub.is_empty() && assets::Kind::of(name) == Some(assets::Kind::Note) => {
+            fragment(&file, sub, token)?
+        }
+        b"svg" => {
             let bytes = crate::file_source::read_file_snapshot(&held(&file), 8 << 20)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| "Unsupported SVG encoding")?;
             let svg = clip_studios::retained::prepare_preview(text)?;
@@ -382,7 +384,9 @@ fn section(text: &str, sub: &str) -> Option<String> {
         let suffix = format!("^{block}");
         let mut lines = Vec::new();
         for line in text.lines() {
-            if let Some(body) = line.trim_end().strip_suffix(&suffix) {
+            if let Some(body) = line.trim_end().strip_suffix(&suffix)
+                && (body.is_empty() || body.ends_with(char::is_whitespace))
+            {
                 lines.push(body);
                 return Some(lines.join("\n"));
             }

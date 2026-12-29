@@ -10,7 +10,7 @@ use files::{
 pub(in crate::file_manager::canvas) struct Record {
     entry: Entry,
     format: Option<Format>,
-    ready: Ready,
+    pub(in crate::file_manager::canvas) ready: Ready,
     image: Option<ColorImage>,
 }
 
