@@ -223,17 +223,20 @@ impl<'a> Browser<'a> {
             <iframe sandbox referrerpolicy="no-referrer" style="position:fixed;inset:0;border:0;width:100%;height:100%"
             srcdoc="<!doctype html><meta http-equiv='Content-Security-Policy' content=&quot;default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'&quot;>{escaped}"></iframe>"#
         );
-        let tree = self.call("Page.getFrameTree", json!({}))?;
-        let root = &tree["frameTree"]["frame"]["id"];
-        self.call(
-            "Page.setDocumentContent",
-            json!({"frameId":root,"html":html}),
-        )?;
-        Ok(())
+        // Navigation also works when script execution is disabled, unlike
+        // rewriting a live document via Page.setDocumentContent.
+        self.load_url(&format!(
+            "data:text/html;charset=utf-8;base64,{}",
+            STANDARD.encode(html)
+        ))
     }
 
     fn navigate(&mut self, url: &str, size: [u32; 2]) -> io::Result<()> {
         self.attach(size)?;
+        self.load_url(url)
+    }
+
+    fn load_url(&mut self, url: &str) -> io::Result<()> {
         let nav = self.call("Page.navigate", json!({"url":url}))?;
         if let Some(error) = nav["errorText"].as_str() {
             return Err(io::Error::other(error.to_owned()));
