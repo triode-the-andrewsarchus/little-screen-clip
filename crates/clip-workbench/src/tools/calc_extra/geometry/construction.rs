@@ -119,11 +119,11 @@ fn line_circle(a: Point, b: Point, c: Point, r: f64, i: usize) -> Option<Point> 
     let d = b - a;
     let u = d / d.norm();
     let mid = dot(c - a, u);
-    let h = r * r - cross(c - a, u).powi(2);
-    if h < -EPS {
+    let distance = cross(c - a, u).abs();
+    if distance > r + EPS {
         return None;
     }
-    let offset = h.max(0.).sqrt();
+    let offset = ((r - distance).max(0.) * (r + distance)).sqrt();
     let t = mid + if i == 0 { offset } else { -offset };
     ((-EPS..=d.norm() + EPS).contains(&t)).then_some(a + t * u)
 }
@@ -290,6 +290,12 @@ mod tests {
         assert_eq!(intersection(c, line, 0).unwrap().re, 5.);
         assert_eq!(intersection(line, c, 1).unwrap().re, -5.);
         assert!(intersection(c, item(Shape::Line, 0., 0.), 0).is_none());
+        let tiny = item(Shape::Circle, 0., 1e-6);
+        let mut above = item(Shape::Line, -1., 1.);
+        for end in &mut above.ends {
+            end.point.im = 2e-6;
+        }
+        assert!(intersection(above, tiny, 0).is_none());
         let d = item(Shape::Circle, 6., 11.);
         assert_eq!(intersection(c, d, 0), Some(Point::new(3., 4.)));
         assert_eq!(intersection(c, d, 1), Some(Point::new(3., -4.)));

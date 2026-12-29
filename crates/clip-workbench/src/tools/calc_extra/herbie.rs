@@ -64,7 +64,14 @@ fn lower(expr: &Expr, vars: &mut BTreeSet<String>) -> Result<String, String> {
         return match name {
             "pi" | "PI" => Ok("PI".into()),
             "e" | "E" => Ok("E".into()),
-            n if n.parse::<f64>().is_ok_and(f64::is_finite) => Ok(n.into()),
+            "set" | "list" => Err("Herbie requires scalar expressions.".into()),
+            n if let Ok(value) = n.parse::<f64>() => {
+                if value.is_finite() {
+                    Ok(n.into())
+                } else {
+                    Err("Use finite numeric constants.".into())
+                }
+            }
             n if n.starts_with(|c: char| c.is_ascii_lowercase())
                 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
             {
@@ -347,7 +354,17 @@ mod tests {
                 .unwrap()
                 .contains("(sqrt (+ (pow x 2) (pow y 2)))")
         );
-        for s in ["a;quit", "system(x)", "x == 1", "sqrt(x,y)", "sqrt(2)"] {
+        for s in [
+            "a;quit",
+            "system(x)",
+            "x == 1",
+            "sqrt(x,y)",
+            "sqrt(2)",
+            "x + []",
+            "set() + x",
+            "inf + x",
+            "nan * x",
+        ] {
             p.source = s.into();
             assert!(p.fpcore().is_err());
         }

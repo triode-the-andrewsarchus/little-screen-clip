@@ -49,6 +49,10 @@ fn parse(text: &str, radix: u32) -> Result<BigInt, String> {
         [b'0', b'o' | b'O', ..] => (8, &input[2..]),
         _ => (radix, input),
     };
+    // BigUint accepts a leading plus, but the sign was already consumed.
+    if number.starts_with('+') {
+        return Err("Use a single sign before the base prefix.".into());
+    }
     let value = BigUint::parse_bytes(number.as_bytes(), radix)
         .ok_or_else(|| format!("Enter digits in base {radix}."))?;
     Ok(BigInt::from_biguint(
@@ -467,6 +471,10 @@ mod tests {
     #[test]
     fn signed_bases_modular_power_and_counting() {
         assert_eq!(parse("-0xFF", 2).unwrap(), BigInt::from(-255));
+        assert_eq!(parse("+0b11_01", 10).unwrap(), BigInt::from(13));
+        for input in ["-+12", "++12", "0x+1", "+0b+1"] {
+            assert!(parse(input, 10).is_err(), "{input}");
+        }
         let r = arithmetic([3.into(), (-2).into(), 7.into()], &AtomicBool::new(false)).unwrap();
         assert_eq!(r.last().unwrap().1, "4");
         let c = combinatorics((52, 5), &AtomicBool::new(false)).unwrap();

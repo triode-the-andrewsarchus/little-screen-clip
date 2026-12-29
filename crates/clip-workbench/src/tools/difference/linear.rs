@@ -141,8 +141,9 @@ pub fn analyze(eqs: &[Equation], params: &Params, output: &str, input: &str) -> 
             .iter()
             .find(|e| e.target_var == name)
             .ok_or("Unknown signal")?;
-        let coeff = terms(&eq.rhs, params)
+        let mut coeff = terms(&eq.rhs, params)
             .ok_or("Pole analysis needs a linear time-invariant recurrence.")?;
+        coeff.retain(|_, c| *c != 0.);
         let order = coeff.keys().map(|k| k.1).max().unwrap_or(0);
         let mut a = vec![0.; order + 1];
         let mut b = a.clone();

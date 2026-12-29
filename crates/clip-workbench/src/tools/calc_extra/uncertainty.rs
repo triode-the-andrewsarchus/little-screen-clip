@@ -169,7 +169,7 @@ fn simulate(query: Query, cancel: &AtomicBool) -> Result<Distribution, String> {
     let mut rng = StdRng::seed_from_u64(query.seed);
     let mut sorted = Vec::with_capacity(SAMPLES);
     let mut program = sensitivity::Program::new(ops, &query.links)?;
-    let (mut mean, mut m2) = (0., 0.);
+    let mut peak = 0_f64;
     for i in 0..SAMPLES {
         if i % 256 == 0 && cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
@@ -177,24 +177,32 @@ fn simulate(query: Query, cancel: &AtomicBool) -> Result<Distribution, String> {
         let x = program.sample(&mut rng);
         if x.is_finite() {
             sorted.push(x);
-            let delta = x - mean;
-            mean += delta / sorted.len() as f64;
-            m2 += delta * (x - mean);
+            peak = peak.max(x.abs());
         }
     }
     if sorted.is_empty() {
         return Err("No finite samples. Check the expression’s domain.".into());
     }
+    // Scale by an exact power of two before squaring differences. Both
+    // variance and sensitivity can overflow or underflow at the original scale.
+    let scale = 2_f64.powi(peak.log2().floor().clamp(-1022., 1023.) as i32);
+    let (mut mean, mut m2) = (0., 0.);
+    for (i, &value) in sorted.iter().enumerate() {
+        let x = value / scale;
+        let delta = x - mean;
+        mean += delta / (i + 1) as f64;
+        m2 += delta * (x - mean);
+    }
     sorted.sort_unstable_by(f64::total_cmp);
-    let deviation = (m2 / sorted.len() as f64).sqrt();
+    let deviation = (m2 / sorted.len() as f64).sqrt() * scale;
     let mut result = Distribution {
         effects: if sorted.len() == SAMPLES && deviation > 0. {
-            program.effects(&query.links, &mut rng, cancel)?
+            program.effects(&query.links, &mut rng, cancel, scale)?
         } else {
             vec![]
         },
         sorted,
-        mean,
+        mean: mean * scale,
         deviation,
         bins: [0; BINS],
     };
@@ -454,6 +462,25 @@ mod tests {
         assert_eq!(expand("3~4-1~2"), "range(3,4)-range(1,2)");
         assert_eq!(expand("10 x exp(1)"), "10 * exp(1)");
         assert_eq!(expand("2x3x4"), "2*3*4");
+    }
+    #[test]
+    fn statistics_preserve_large_and_small_scales() {
+        for scale in [1e200, 1e-200] {
+            let data = simulate(
+                Query {
+                    expression: format!("(0~4 + 0~4) * {scale:e}"),
+                    radians: true,
+                    seed: 42,
+                    links: Default::default(),
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert!((data.mean / scale - 4.).abs() < 0.02);
+            assert!((data.deviation / scale - 2_f64.sqrt()).abs() < 0.02);
+            assert_eq!(data.effects.len(), 2);
+            assert!((data.effects[0].1 - 0.5).abs() < 0.03);
+        }
     }
     #[test]
     fn correlated_inputs_and_shapley_shares() {

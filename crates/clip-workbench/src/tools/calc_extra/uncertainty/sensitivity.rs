@@ -116,7 +116,7 @@ impl Program {
         }
         stack[0]
     }
-    fn paired(&mut self, rng: &mut StdRng, factor: &Factor, scores: &mut [f64]) {
+    fn paired(&mut self, rng: &mut StdRng, factor: &Factor, scores: &mut [f64], scale: f64) {
         let mut other = [0.; LIMIT];
         let mut delta = [0.; LIMIT];
         self.input.fill(0.);
@@ -126,13 +126,13 @@ impl Program {
             factor.add(&mut other, j, b);
             *d = a - b;
         }
-        let reference = self.eval();
+        let reference = self.eval() / scale;
         let n = scores.len();
         self.input.copy_from_slice(&other[..n]);
-        let mut residual = (reference - self.eval()).powi(2);
+        let mut residual = (reference - self.eval() / scale).powi(2);
         for (j, &i) in factor.order.iter().enumerate() {
             factor.add(&mut self.input, j, delta[j]);
-            let next = (reference - self.eval()).powi(2);
+            let next = (reference - self.eval() / scale).powi(2);
             scores[i] += residual - next;
             residual = next;
         }
@@ -142,6 +142,7 @@ impl Program {
         links: &Links,
         rng: &mut StdRng,
         cancel: &AtomicBool,
+        scale: f64,
     ) -> Result<Vec<(String, f64)>, String> {
         let n = self.labels.len();
         if !(2..=LIMIT).contains(&n) {
@@ -161,7 +162,7 @@ impl Program {
             }
             let factor = Factor::new(order.clone(), links)?;
             for _ in 0..384 {
-                self.paired(rng, &factor, &mut scores);
+                self.paired(rng, &factor, &mut scores, scale);
             }
         }
         if scores.iter().any(|s| !s.is_finite()) {

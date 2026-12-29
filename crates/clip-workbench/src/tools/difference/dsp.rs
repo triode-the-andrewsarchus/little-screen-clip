@@ -58,7 +58,11 @@ impl Precision {
         } else {
             clips.set(clips.get() + 1);
             if self.wrap {
-                (n + max).rem_euclid(2. * max) - max
+                // Reduce before adding the sign bit. At very large magnitudes
+                // even that bit is below the spacing of adjacent f64 values.
+                let period = 2. * max;
+                let low = if n.is_finite() { n % period } else { 0. };
+                (low + max).rem_euclid(period) - max
             } else {
                 n.clamp(-max, max - 1.)
             }
@@ -93,51 +97,49 @@ fn output(sim: &SimulationResult, name: &str) -> Result<Vec<f64>> {
 }
 impl Request {
     pub fn run(self, cancel: &AtomicBool) -> Result<Analysis> {
-        let h = self.model.clone().simulate(cancel)?;
+        let eqs = self.model.equations()?;
         let s = &self.model.0;
         let params = s.get_parameters_map();
+        let clips = Cell::new(0);
+        let quant = |v| self.precision.map_or(v, |p| p.quantize(v, &clips));
+        let mut report = Analysis {
+            clean: vec![],
+            processed: vec![],
+            clips: 0,
+            stability: linear::analyze(&eqs, &params, &self.output, &self.input),
+            lyapunov: None,
+            response: vec![],
+            harmonics: vec![],
+        };
+        // A tone replaces the input equation and starts at zero state.
+        // The waveform generator and its initial conditions can fail independently.
+        if self.sweep {
+            self.measure(&eqs, &quant, cancel, &mut report)?;
+            return Ok(report);
+        }
         let input = self
             .wav
             .as_ref()
             .map(|d| (self.input.as_str(), d.as_slice()));
         let n = self.wav.as_ref().map_or(s.sample_count, |d| d.len());
-        if n * h.eqs.len() > 4_194_304 {
+        if n * eqs.len() > 4_194_304 {
             return Err("Shorten the WAV or reduce the number of equations.".into());
         }
-        let result = match input {
-            Some(external) => Arc::new(self.simulate(&h.eqs, n, Some(external), &|x| x)?),
-            None => h.sim,
-        };
-        let clean = output(&result, &self.output)?;
-        let clips = Cell::new(0);
-        let quant = |v| self.precision.map_or(v, |p| p.quantize(v, &clips));
-        let processed = if self.precision.is_some() {
+        let result = self.simulate(&eqs, n, input, &|x| x)?;
+        report.clean = output(&result, &self.output)?;
+        report.processed = if self.precision.is_some() {
             // Keep the stimulus generator and its sample index at full precision.
-            let input = input.or_else(|| self.stimulus(&result, &h.eqs));
-            output(&self.simulate(&h.eqs, n, input, &quant)?, &self.output)?
+            let input = input.or_else(|| self.stimulus(&result, &eqs));
+            output(&self.simulate(&eqs, n, input, &quant)?, &self.output)?
         } else {
-            clean.clone()
+            report.clean.clone()
         };
-        let stability = linear::analyze(&h.eqs, &params, &self.output, &self.input);
-        let lyapunov = if input.is_none() {
-            h.eqs
+        report.clips = clips.get();
+        if input.is_none() {
+            report.lyapunov = eqs
                 .iter()
                 .find(|e| e.target_var == self.output)
-                .and_then(|e| linear::lyapunov(e, &params, &result))
-        } else {
-            None
-        };
-        let mut report = Analysis {
-            clean,
-            processed,
-            clips: clips.get(),
-            stability,
-            lyapunov,
-            response: vec![],
-            harmonics: vec![],
-        };
-        if self.sweep {
-            self.measure(&h.eqs, &quant, cancel, &mut report)?;
+                .and_then(|e| linear::lyapunov(e, &params, &result));
         }
         Ok(report)
     }
@@ -303,6 +305,23 @@ mod tests {
         }
     }
     #[test]
+    fn tone_replaces_the_waveform_generator() {
+        let mut r = request("y[n+1] = x[n+1]");
+        r.model.0.equations[0].source = "x[n+1] = 1 / n".into();
+        let cancel = AtomicBool::new(false);
+        assert!(r.clone().run(&cancel).is_err());
+        r.sweep = true;
+        let a = r.run(&cancel).unwrap();
+        assert!((a.harmonics[0] - 0.5).abs() < 1e-10);
+    }
+    #[test]
+    fn cancelled_terms_do_not_add_spurious_poles_or_zeros() {
+        let r = request("y[n+1] = x[n+1] + y[n] - y[n]");
+        let a = r.run(&AtomicBool::new(false)).unwrap();
+        let s = a.stability.unwrap();
+        assert!(s.poles.is_empty() && s.zeros.is_empty());
+    }
+    #[test]
     fn feedback_poles_and_file_drive() {
         let mut r = request("y[n+1] = 0.5 * y[n] + x[n+1] - 0.25 * x[n]");
         r.wav = Some(Arc::new(vec![0., 1., 0., 0.]));
@@ -328,6 +347,10 @@ mod tests {
         q.wrap = true;
         assert_eq!(q.quantize(1., &count), -1.);
         assert_eq!(count.get(), 2);
+        // The scaled integer can be much larger than the f64 significand.
+        for x in [2_f64.powi(55), -2_f64.powi(55), f64::MAX] {
+            assert_eq!(q.quantize(x, &count), 0.);
+        }
         let mut r = request("y[n+1] = x[n+1] + x[n+1]");
         r.precision = Some(q);
         r.wav = Some(Arc::new(vec![0., 0.75, 0.]));
