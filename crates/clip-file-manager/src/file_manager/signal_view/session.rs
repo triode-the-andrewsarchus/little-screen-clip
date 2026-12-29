@@ -9,7 +9,7 @@ use little_clip_core::{
     BackgroundJobs, JobError,
     engineering::analysis::Clock,
     file_source::{create_file_in, read_file_snapshot_with_source},
-    kernel_interface::pin_content_directory,
+    kernel_interface::{DocumentResources, pin_content_directory},
     path_address::{decode_file_name, decode_path, display_path},
 };
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,7 @@ impl Unavailable {
         original: &Path,
         may_remove: bool,
         reveal: bool,
+        on_board: bool,
     ) -> Option<SourceAction> {
         let start = ui.next_widget_position();
         ui.strong(
@@ -148,6 +149,9 @@ impl Unavailable {
                 .to_string_lossy(),
         );
         ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        if on_board {
+            return None;
+        }
         if let Some(result) = self.pending.as_ref().and_then(super::Task::poll) {
             self.pending = None;
             match result
@@ -364,6 +368,31 @@ impl SavedSource {
         }
     }
 
+    // Keep the saved filename for format selection, but resolve the recording
+    // only once under the retained board root. Decoders take their own handles.
+    fn open_on_board(
+        &self,
+        root: &DocumentResources,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Source, String> {
+        if path.components().any(|c| !matches!(c,std::path::Component::Normal(name) if !name.as_encoded_bytes().starts_with(b"."))) {
+            return Err("Only relative recordings inside this board are available".into());
+        }
+        let file = root
+            .open_reference(path.to_str().ok_or("Invalid recording name")?)
+            .map_err(|e| e.to_string())?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let alias = dir
+            .path()
+            .join(path.file_name().ok_or("Missing recording name")?);
+        std::os::unix::fs::symlink(format!("/proc/self/fd/{}", file.as_raw_fd()), &alias)
+            .map_err(|e| e.to_string())?;
+        let mut source = self.open(&alias, false, cancel)?;
+        source.path = path.to_path_buf();
+        Ok(source)
+    }
+
     fn open(&self, path: &Path, relink: bool, cancel: &AtomicBool) -> Result<Source, String> {
         let identity = FileSource::capture(path)?;
         let revision_changed = identity.revision_key() != self.revision;
@@ -539,6 +568,7 @@ struct PendingSave {
 #[derive(Default)]
 pub(super) struct Session {
     pub(super) file: Option<FileSource>,
+    pub(super) on_board: bool,
     pub(super) scroll: Scroll,
     form: Option<Destination>,
     pending: Option<PendingSave>,
@@ -635,6 +665,14 @@ impl Viewer {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
+        Self::restore(path, None, cancel)
+    }
+
+    pub(in crate::file_manager) fn restore(
+        path: &Path,
+        board: Option<(&DocumentResources, &Path)>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let (recipe, file) = Recipe::read(path)?;
         let parent = file
             .path()
@@ -645,8 +683,17 @@ impl Viewer {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Opening analysis was cancelled".into());
             }
-            let path = parent.join(decode_path(&saved.path)?);
-            let source = match saved.open(&path, false, cancel) {
+            let name = decode_path(&saved.path)?;
+            let (path, opened) = if let Some((root, folder)) = board {
+                let path = folder.join(name);
+                let opened = saved.open_on_board(root, &path, cancel);
+                (path, opened)
+            } else {
+                let path = parent.join(name);
+                let opened = saved.open(&path, false, cancel);
+                (path, opened)
+            };
+            let source = match opened {
                 Ok(source) => source,
                 Err(error) => saved.unavailable(path, error),
             };
@@ -674,6 +721,7 @@ impl Viewer {
             probe: None,
             error: None,
             session: Session {
+                on_board: board.is_some(),
                 file: Some(file),
                 scroll: Scroll {
                     offset: recipe.scroll_offset,
@@ -722,7 +770,8 @@ impl Viewer {
     }
 
     pub(in crate::file_manager) fn can_save_open_recipe(&self) -> bool {
-        self.session.file.is_some()
+        !self.session.on_board
+            && self.session.file.is_some()
             && self.session.pending.is_none()
             && self.session.form.is_none()
             && !self.derived.has_draft_edits()
@@ -749,6 +798,10 @@ impl Viewer {
     }
 
     pub(super) fn save_buttons(&mut self, ui: &mut Ui) {
+        if self.session.on_board {
+            ui.weak("Preview · changes are temporary");
+            return;
+        }
         let idle = self.session.pending.is_none();
         let unapplied = self.derived.has_draft_edits();
         let may_save = idle && self.session.form.is_none() && !unapplied;
@@ -936,6 +989,28 @@ mod tests {
              #0\n0!\n#1000\n1!\n#1250\n0!\n#2000\n1!\n#2500\n0!\n#3000\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn board_restores_only_matching_recordings_inside_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = DocumentResources::in_directory(dir.path()).unwrap();
+        let source = dir.path().join("trace.vcd");
+        let path = dir.path().join("case.clip-analysis");
+        logic_fixture(&source);
+        let cancel = AtomicBool::new(false);
+        let viewer = Viewer::load(&source, super::super::Format::LogicCapture, &cancel).unwrap();
+        Recipe::take(&viewer)
+            .write(Target::New(path.clone()))
+            .unwrap();
+        let load = || Viewer::restore(&path, Some((&root, Path::new(""))), &cancel).unwrap();
+        let board = load();
+        assert!(!board.can_save_open_recipe());
+        assert!(matches!(board.sources[0].capture, Capture::Digital(_)));
+        let mut recipe = Recipe::take(&viewer);
+        recipe.sources[0].path = display_path(&source);
+        std::fs::write(&path, serde_json::to_vec(&recipe).unwrap()).unwrap();
+        assert!(matches!(load().sources[0].capture, Capture::Unavailable(_)));
     }
 
     #[test]

@@ -519,7 +519,7 @@ impl Viewer {
         let reveal = self.reveal_source.take_if(|id| *id == source.id).is_some();
         let start = ui.next_widget_position();
         if let Capture::Unavailable(recording) = &mut source.capture {
-            let action = recording.ui(ui, &source.path, may_remove, reveal);
+            let action = recording.ui(ui, &source.path, may_remove, reveal, self.session.on_board);
             ui.separator();
             return (None, action);
         }

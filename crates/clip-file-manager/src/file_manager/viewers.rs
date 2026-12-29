@@ -1858,7 +1858,7 @@ fn render(
         ViewerSession::Database(state) => state.ui(ui, close, palette),
         ViewerSession::Calendar(state) => state.ui(ui, close, palette),
         ViewerSession::Reference(state) => state.ui(ui, close, palette),
-        ViewerSession::Canvas(state) => state.ui(ui, close, palette),
+        ViewerSession::Canvas(state) => state.ui(ui, close, palette, copies),
         ViewerSession::Base(state) => state.ui(ui, close, palette),
         ViewerSession::Cartridge(state) => state.ui(ui, close, palette),
         ViewerSession::CharacterCard(state) => {

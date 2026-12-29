@@ -18,6 +18,7 @@ enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, TempDir),
     Midi(Box<crate::midi_view::MidiViewerState>),
+    Analysis(Box<files::signal_view::Viewer>),
     Brushes(Box<files::brush_strip::Viewer>),
     Base(Box<files::bases::Viewer>),
     Eda(Box<files::eda::Viewer>, TempDir),
@@ -87,7 +88,13 @@ impl Interaction {
             }
         }
     }
-    pub(super) fn show(&mut self, parent: &mut Viewer, ui: &mut Ui, palette: &AppPalette) -> bool {
+    pub(super) fn show(
+        &mut self,
+        parent: &mut Viewer,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        copies: &mut files::preview_copy::Copies,
+    ) -> bool {
         self.poll(ui.ctx());
         parent.assets.tick_player(ui.ctx(), Some(&self.name));
         let mut back = false;
@@ -120,6 +127,7 @@ impl Interaction {
                     score.tick(ui.ctx());
                     score.render_playback(ui, palette, &mut back);
                 }
+                View::Analysis(view) => view.ui(ui, &mut back, palette, copies),
                 View::Brushes(view) => view.ui(ui, &mut back, palette),
                 View::Base(view) => view.ui(ui, &mut back, palette),
                 View::Eda(view, _dir) => view.ui(ui, &mut back, palette),
@@ -134,7 +142,7 @@ impl Interaction {
                     map.poll_background(ui.ctx());
                     map.ui(ui, &mut back, palette);
                 }
-                View::Board(child) => child.ui(ui, &mut back, palette),
+                View::Board(child) => child.ui(ui, &mut back, palette, copies),
                 View::Paper(paper) => paper.show(ui, &mut self.plane),
                 View::Vector(scene) => {
                     let (clip, rect) = self.plane.region(ui, scene.size());
@@ -314,6 +322,11 @@ fn open(
         _ if little_clip_core::audio::is_audio_path(path) => {
             View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
         }
+        b"clip-analysis" => View::Analysis(Box::new(files::signal_view::Viewer::restore(
+            &held(&file),
+            Some((&root, path.parent().unwrap_or(Path::new("")))),
+            token,
+        )?)),
         b"base" => documents::base(&file, path, &root, token)?,
         _ => studio(&mut file, path, sub, token)?,
     };

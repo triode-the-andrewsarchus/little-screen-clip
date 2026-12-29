@@ -54,8 +54,14 @@ fn double_click_and_escape_return_to_the_unchanged_parent_camera() {
             ..Default::default()
         };
         clip_ui::test_support::run_ui(&ctx, input, |ui| {
-            egui::CentralPanel::default()
-                .show(ui, |ui| v.ui(ui, &mut close, &AppPalette::default()));
+            egui::CentralPanel::default().show(ui, |ui| {
+                v.ui(
+                    ui,
+                    &mut close,
+                    &AppPalette::default(),
+                    &mut Default::default(),
+                )
+            });
         });
     };
     frame(vec![egui::Event::PointerMoved(pos)], &mut viewer);

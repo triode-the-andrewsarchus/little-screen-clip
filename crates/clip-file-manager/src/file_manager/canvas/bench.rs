@@ -59,7 +59,8 @@ impl Run {
         let mut output = self.ctx.run_pass(input, |ctx| {
             ctx.root_ui(|ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    self.viewer.ui(ui, &mut false, &self.palette);
+                    self.viewer
+                        .ui(ui, &mut false, &self.palette, &mut Default::default());
                 })
             });
         });

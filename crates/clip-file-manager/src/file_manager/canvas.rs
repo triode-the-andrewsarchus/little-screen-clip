@@ -202,10 +202,16 @@ impl Viewer {
             );
         }
     }
-    pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        close: &mut bool,
+        palette: &AppPalette,
+        copies: &mut super::preview_copy::Copies,
+    ) {
         self.assets.poll(ui.ctx(), &mut self.scene);
         if let Some(mut focus) = self.focus.take() {
-            if !focus.show(self, ui, palette) {
+            if !focus.show(self, ui, palette, copies) {
                 self.focus = Some(focus)
             } else {
                 self.web = None;
