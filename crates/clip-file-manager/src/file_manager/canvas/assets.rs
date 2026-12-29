@@ -17,6 +17,7 @@ use little_clip_core::{
 use std::{
     collections::HashSet,
     fs::File,
+    io::Seek,
     os::{
         fd::AsRawFd,
         unix::fs::{FileExt, MetadataExt},
@@ -83,6 +84,7 @@ struct Sources {
 
 enum Preview {
     Image(ColorImage, Option<FileSource>),
+    Character(ColorImage, Box<clip_file_formats::character_card::Summary>),
     Note(String),
     Animated(ColorImage, motion::Animation),
     Card(cards::Card),
@@ -155,7 +157,7 @@ impl Sources {
         }
     }
 
-    fn image(&self, file: File, cancel: &AtomicBool) -> Option<Preview> {
+    fn image(&self, mut file: File, cancel: &AtomicBool) -> Option<Preview> {
         let source = FileSource::capture_file(&file).ok()?;
         let mut head = [0; 32];
         let n = file.read_at(&mut head, 0).ok()?;
@@ -165,6 +167,16 @@ impl Sources {
             return None;
         }
         let pixels = raster(&file, &source, self.edge, cancel)?;
+        if matches!(format, Png | WebP)
+            && let Some(card) = clip_file_formats::character_card::summary(&mut file, cancel)
+        {
+            source.check_file(&file).ok()?;
+            return Some(Preview::Character(
+                color_image(pixels, self.edge)?,
+                Box::new(card),
+            ));
+        }
+        file.rewind().ok()?;
         if motion::animated(&file, format) {
             return Some(Preview::Animated(
                 color_image(pixels, self.edge)?,
@@ -409,6 +421,11 @@ impl Assets {
                     }
                     let texture = ctx.load_texture("canvas-image", image, SAMPLER);
                     self.textures.insert(request.name, texture);
+                }
+                Ok(Some(Preview::Character(image, card))) => {
+                    let texture = ctx.load_texture("canvas-character", image, SAMPLER);
+                    self.cards
+                        .insert(request.name, cards::Card::Character(card, texture));
                 }
                 Ok(Some(Preview::Animated(image, animation))) => {
                     self.motion

@@ -17,6 +17,9 @@ impl Card {
         }
         let rect = rect.shrink(3.);
         match self {
+            Self::Character(card, portrait) => {
+                files::character_card::strip(ui, rect, Some(portrait), card, c);
+            }
             Self::Sheet(sheet) => {
                 clip_studios::spreadsheet_view::paint_sheet_corner(ui, rect, sheet, palette)
             }

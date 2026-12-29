@@ -487,6 +487,29 @@ mod tests {
     }
 
     #[test]
+    fn photo_extensions_use_the_gallery_and_preserve_transparency() {
+        for ext in [
+            "psd", "kra", "xcf", "heic", "avif", "jxl", "jp2", "tiff", "exr", "nef", "svgz",
+            "blend", "ttf",
+        ] {
+            assert!(cards::accepts(Path::new(&format!("file.{ext}"))), "{ext}");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("art.tiff");
+        image::RgbaImage::from_pixel(40, 24, image::Rgba([200, 0, 0, 128]))
+            .save(&path)
+            .unwrap();
+        let mut file = std::fs::File::open(&path).unwrap();
+        let Some(cards::Output::Pixels(image)) =
+            cards::load(&mut file, "art.tiff", 20, &AtomicBool::new(false))
+        else {
+            panic!("expected TIFF")
+        };
+        assert_eq!(image.resolution(), [20, 12]);
+        assert_eq!(image[(0, 0)].to_array(), [100, 0, 0, 128]);
+    }
+
+    #[test]
     fn rich_tiles_stay_local_and_nested_boards_cannot_recurse() {
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path();

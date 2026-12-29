@@ -17,6 +17,10 @@ use std::{
 };
 
 pub(super) enum Card {
+    Character(
+        Box<clip_file_formats::character_card::Summary>,
+        TextureHandle,
+    ),
     Board(Arc<Summary>),
     Base(Arc<files::bases::Summary>),
     Sheet(Box<spreadsheet::SpreadsheetSheet>),
@@ -36,7 +40,8 @@ pub(super) fn accepts(path: &Path) -> bool {
     Format::for_path(path).is_some_and(|fmt| {
         matches!(
             fmt,
-            Format::JsonCanvas
+            Format::Font
+                | Format::JsonCanvas
                 | Format::ObsidianBase
                 | Format::Geography
                 | Format::Multisample
@@ -44,18 +49,25 @@ pub(super) fn accepts(path: &Path) -> bool {
                 | Format::Spreadsheet
                 | Format::Embroidery
         )
-    }) || file_format::is_splat_file(path)
+    }) || photo(path)
+        || file_format::is_splat_file(path)
         || model3d::is_3d_model_file(path)
         || brushes::is_brush_file(path)
         || file_format::is_midi(path)
         || little_clip_core::audio::is_audio_path(path)
         || text_format::known_text(path)
         || path.extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("pdf")
+            ext.eq_ignore_ascii_case("blend")
+                || ext.eq_ignore_ascii_case("pdf")
                 || ext.eq_ignore_ascii_case("svg")
                 || ext.eq_ignore_ascii_case("asc")
                 || ext.eq_ignore_ascii_case("raw")
         })
+}
+
+fn photo(path: &Path) -> bool {
+    little_clip_core::item::is_image_path(path)
+        || little_clip_core::raw_image::is_raw_image_path(path)
 }
 
 pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
@@ -69,6 +81,10 @@ pub(super) fn load(file: &mut File, name: &str, edge: u32, token: &AtomicBool) -
         .to_ascii_lowercase()
         .as_str()
     {
+        "blend" => pixels(
+            little_clip_core::blend_image::thumbnail(&held, token).ok()?,
+            edge,
+        )?,
         "pdf" => pixels(
             files::pdf_strip::load_page(&held, 1, edge, token).image?,
             edge,
@@ -123,6 +139,18 @@ fn isolated(file: &mut File, path: &Path, edge: u32, token: &AtomicBool) -> Opti
 }
 
 fn pixels(image: ImageThumbnail, edge: u32) -> Option<Output> {
+    // Some strip readers supply a fixed-size image. Scale premultiplied pixels
+    // directly so alpha edges stay clean and the overview stays within budget.
+    if image.width.max(image.height) > edge {
+        let rgba = image::RgbaImage::from_raw(image.width, image.height, image.premultiplied_rgba)?;
+        let scaled = image::DynamicImage::ImageRgba8(rgba)
+            .thumbnail(edge, edge)
+            .into_rgba8();
+        return Some(Output::Pixels(ColorImage::from_rgba_premultiplied(
+            [scaled.width() as usize, scaled.height() as usize],
+            &scaled,
+        )));
+    }
     super::assets::color_image(image, edge).map(Output::Pixels)
 }
 
@@ -163,6 +191,11 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
             summary.headline, summary.specs
         ))));
     }
+    if photo(path) {
+        use little_clip_core::gallery_image::{metadata, thumbnail};
+        let orientation = metadata::probe_current(path).map_or(1, |m| m.orientation);
+        return pixels(thumbnail::load(path, edge, orientation, token)?, edge);
+    }
     document(path, edge, token)
 }
 
@@ -190,6 +223,13 @@ fn midi(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 
 fn document(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     let card = match Format::for_path(path) {
+        Some(Format::Font) => {
+            let data = files::font_strip::load(path, token);
+            return pixels(
+                files::font_strip::render(data.font()?, edge, edge / 2, [165, 170, 190], token)?,
+                edge,
+            );
+        }
         Some(Format::Embroidery) => {
             let design = embroidery::Design::read(path, token).ok()?;
             return pixels(design.thumbnail([edge; 2], token).ok()?, edge);
