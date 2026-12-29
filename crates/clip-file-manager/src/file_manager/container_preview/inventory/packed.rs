@@ -45,6 +45,11 @@ fn run_reader(
     budget: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    let script = format!(
+        "{}\n{}",
+        clip_file_formats::inspection::LIBARCHIVE_READER,
+        include_str!("packed.py")
+    );
     let result = CommandRequest::new("python3")
         .clear_environment()
         .env("LC_ALL", "C.UTF-8")
@@ -52,7 +57,7 @@ fn run_reader(
             "-I",
             "-S",
             "-c",
-            include_str!("packed.py"),
+            script.as_str(),
             kind,
             selection,
             &budget.to_string(),

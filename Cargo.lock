@@ -1860,9 +1860,11 @@ dependencies = [
  "ical",
  "image 0.25.10",
  "kamadak-exif",
+ "ktx2",
  "little-clip-core",
  "lz4_flex",
  "mail-parser",
+ "moxcms 0.9.2",
  "palette",
  "percent-encoding",
  "plist",
@@ -1879,6 +1881,7 @@ dependencies = [
  "similar",
  "tar",
  "tempfile",
+ "texture2ddecoder",
  "url",
  "zip 9.8.0",
  "zstd",
@@ -13511,6 +13514,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f8daae29995a24f65619e19d8d31dea5b389f3d853d8bf297bbf607cd0014cc"
 dependencies = [
  "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "texture2ddecoder"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "427ae8ec7f2f0fdd3146b77cfa44bea880caf066f7e55398a8467afe2645c832"
+dependencies = [
+ "paste",
 ]
 
 [[package]]

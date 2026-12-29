@@ -1,3 +1,4 @@
+mod layout;
 use super::*;
 use crate::{email::Document, html_preview::Block};
 use serde::Deserialize;
@@ -48,6 +49,15 @@ pub(super) fn read(input: &[u8], ext: &str, cancel: &AtomicBool) -> Result<Repor
         "{} messages · offline text and attachment metadata",
         report.rows.len()
     );
+    if ext != "mbox" {
+        report.offline = layout::reconstruct(input);
+        report.summary = if report.offline.is_some() {
+            "Saved HTML · offline text and embedded resources"
+        } else {
+            "Offline text · no HTML layout within the preview limit"
+        }
+        .into();
+    }
     Ok(report)
 }
 

@@ -1,11 +1,19 @@
 //! Bounded, passive inspection from a single retained ordinary file. Rows carry
 //! their visual data so a selection in a strip and a reader uses the same source.
+mod bibliography;
+pub mod levels;
+mod software;
+pub mod visual;
+pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
 mod games;
+pub mod graph;
 mod models;
 mod packages;
+pub mod paging;
 mod projects;
+mod sandbox;
 mod tables;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};
@@ -25,6 +33,8 @@ pub struct Report {
     pub rows: Vec<Row>,
     pub visual: Visual,
     pub limited: bool,
+    pub offline: Option<std::sync::Arc<str>>,
+    pub navigation: Option<paging::Navigation>,
     text_bytes: usize,
     pub lane_colors: std::collections::BTreeMap<usize, [u8; 3]>,
     media: Vec<(usize, String)>,
@@ -34,6 +44,10 @@ pub struct Report {
 pub enum Visual {
     #[default]
     List,
+    Levels(Box<levels::Levels>),
+    Graph(Box<graph::Graph>),
+    Asset(Box<visual::Asset>),
+    Frames(paging::Frames),
     Timeline {
         unit: &'static str,
     },
@@ -163,6 +177,10 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::Levels(v) => v.heap_bytes(),
+            Visual::Graph(g) => g.heap_bytes(),
+            Visual::Frames(f) => f.pixels.capacity(),
+            Visual::Asset(asset) => asset.heap_bytes(),
             Visual::Table(v) => {
                 v.capacity() * size_of::<Vec<String>>()
                     + v.iter()
@@ -193,6 +211,10 @@ impl Report {
             _ => 0,
         };
         self.text_bytes
+            + self.offline.as_ref().map_or(0, |s| s.len())
+            + self.navigation.as_ref().map_or(0, |n| {
+                n.sections.iter().map(String::capacity).sum::<usize>()
+            })
             + self.media.capacity() * size_of::<(usize, String)>()
             + self
                 .media
@@ -241,21 +263,44 @@ pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspectio
 }
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    match ext {
+        "deb" | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => {
+            software::read(file, ext, cancel)
+        }
+        "wad" | "pk3" | "pk4" => levels::read(file, ext, cancel),
+        "ktx" | "ktx2" | "vtf" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
+        | "pcf.gz" | "bdf" | "pcf" | "sysx" | "wt" | "vstpreset" | "vcvs" | "vcvm" => {
+            visual::read(file, ext, cancel)
+        }
+        "djv" | "djvu" | "xps" | "oxps" | "lottie" => paging::read(file, ext, cancel),
+        _ => decode_report(file, ext, cancel),
+    }
+}
+
+fn decode_report(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let mut image = None;
     let report = match ext {
+        "xmind" | "pd" | "tscn" | "tres" | "godot" => graph::read(file, ext)?,
         "safetensors" | "gguf" | "onnx" => models::read(file, ext, cancel)?,
         "fcstd" | "mscz" => packages::read(file, ext, &mut image)?,
         "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => tables::read(file, ext, cancel)?,
         "fits" | "xisf" => astronomy::read(file, ext, &mut image, cancel)?,
         "als" | "rpp" | "dawproject" | "bwproject" => projects::read(file, ext, cancel)?,
-        "dbc" => dbc(&bytes(file, 8 << 20)?, cancel)?,
-        "pgn" | "ged" => games::read(&bytes(file, 4 << 20)?, ext, cancel)?,
-        "har" | "mht" | "mhtml" | "mbox" => {
-            correspondence::read(&bytes(file, 16 << 20)?, ext, cancel)?
-        }
-        _ => return Err("Unknown inspection format".into()),
+        _ => decode_text(file, ext, cancel)?,
     };
     Ok(Inspection { report, image })
+}
+
+fn decode_text(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
+    match ext {
+        "dbc" => dbc(&bytes(file, 8 << 20)?, cancel),
+        "pgn" | "ged" => games::read(&bytes(file, 4 << 20)?, ext, cancel),
+        "bib" | "ris" => bibliography::read(&bytes(file, 16 << 20)?, ext),
+        "har" | "mht" | "mhtml" | "mbox" => {
+            correspondence::read(&bytes(file, 16 << 20)?, ext, cancel)
+        }
+        _ => Err("Unknown inspection format".into()),
+    }
 }
 
 fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {

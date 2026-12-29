@@ -1,0 +1,123 @@
+use super::{Report, Result};
+use moxcms::{ColorProfile, ProfileText};
+
+pub struct Profile {
+    pub source: ColorDiagram,
+    pub references: [&'static ColorDiagram; 3],
+}
+
+/// ICC matrix colorants are stored relative to the profile connection space.
+/// Keep reference gamuts in that space so overlays compare like with like.
+pub struct ColorDiagram {
+    pub primaries: Option<[[f32; 2]; 3]>,
+    pub curves: [Option<[f32; 65]>; 4],
+}
+
+impl ColorDiagram {
+    fn sample(p: &ColorProfile) -> Self {
+        let triangle = [p.red_colorant, p.green_colorant, p.blue_colorant].map(|xyz| {
+            let sum = xyz.x + xyz.y + xyz.z;
+            [(xyz.x / sum) as f32, (xyz.y / sum) as f32]
+        });
+        let valid = triangle
+            .iter()
+            .flatten()
+            .all(|n| n.is_finite() && n.abs() < 4.);
+        let curves = [&p.red_trc, &p.green_trc, &p.blue_trc, &p.gray_trc].map(|curve| {
+            let evaluator = curve.as_ref()?.make_linear_evaluator().ok()?;
+            let samples: [f32; 65] =
+                std::array::from_fn(|i| evaluator.evaluate_value(i as f32 / 64.));
+            samples.iter().all(|v| v.is_finite()).then_some(samples)
+        });
+        Self {
+            primaries: valid.then_some(triangle),
+            curves,
+        }
+    }
+}
+
+fn label(t: &ProfileText) -> &str {
+    match t {
+        ProfileText::PlainString(s) => s,
+        ProfileText::Description(desc) if !desc.unicode_string.is_empty() => &desc.unicode_string,
+        ProfileText::Description(desc) => &desc.ascii_string,
+        ProfileText::Localizable(entries) => entries
+            .iter()
+            .find(|e| e.language == "en")
+            .or_else(|| entries.first())
+            .map_or("", |v| v.value.as_str()),
+    }
+}
+
+pub(super) fn read(data: &[u8], report: &mut Report) -> Result<Profile> {
+    use std::sync::LazyLock;
+    static REFS: LazyLock<[ColorDiagram; 3]> = LazyLock::new(|| {
+        [
+            ColorProfile::new_srgb(),
+            ColorProfile::new_display_p3(),
+            ColorProfile::new_adobe_rgb(),
+        ]
+        .map(|p| ColorDiagram::sample(&p))
+    });
+    let p = ColorProfile::new_from_slice(data).map_err(|e| e.to_string())?;
+    report.title = "ICC profile".into();
+    report.summary = format!(
+        "{:?} · {:?} to {:?} · {:?} intent",
+        p.profile_class, p.color_space, p.pcs, p.rendering_intent
+    );
+    for (name, text) in [
+        ("Description", &p.description),
+        ("Manufacturer", &p.device_manufacturer),
+        ("Model", &p.device_model),
+        ("Copyright", &p.copyright),
+    ] {
+        if let Some(text) = text {
+            report.row(name, label(text).trim_end_matches('\0'), "");
+        }
+    }
+    let source = ColorDiagram::sample(&p);
+    let w = p.media_white_point.unwrap_or(p.white_point);
+    report.row(
+        "White point",
+        format!("XYZ {:.4}, {:.4}, {:.4}", w.x, w.y, w.z),
+        "ICC profile connection space",
+    );
+    if let Some(triangle) = source.primaries {
+        for (name, [x, y]) in ["Red", "Green", "Blue"].into_iter().zip(triangle) {
+            report.row(
+                name,
+                format!("x {x:.4}   y {y:.4}"),
+                "Colorant chromaticity · ICC PCS",
+            );
+        }
+    }
+    for (name, curve) in ["Red", "Green", "Blue", "Gray"]
+        .into_iter()
+        .zip(source.curves.iter())
+    {
+        if let Some(curve) = curve {
+            report.row(
+                format!("{name} TRC"),
+                format!("0.50 → {:.4}", curve[32]),
+                "Linearized signal at half input",
+            );
+        }
+    }
+    Ok(Profile {
+        source,
+        references: REFS.each_ref(),
+    })
+}
+
+#[test]
+fn display_profile_preserves_distinct_primaries_and_sampled_response() {
+    let input = ColorProfile::new_display_p3().encode().unwrap();
+    let result = read(&input, &mut Report::default()).unwrap();
+    assert_ne!(
+        result.source.primaries.unwrap(),
+        result.references[0].primaries.unwrap()
+    );
+    let curve = result.source.curves[0].unwrap();
+    assert!((curve[32] - 0.214).abs() < 0.002);
+    assert!(read(&input[..90], &mut Report::default()).is_err());
+}
