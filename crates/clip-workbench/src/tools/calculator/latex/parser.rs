@@ -1025,6 +1025,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if self.known_vars.contains_key(text) || is_variable(text) {
                     return self.maybe_subscripted_var(text.to_owned(), span);
                 }
+                if super::super::units::lookup_unit(text, true).is_some() {
+                    return Some(self.atom(text));
+                }
                 self.diag(
                     DiagnosticKind::Unsupported,
                     span,
@@ -1158,6 +1161,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                     })
                 {
                     return self.parse_named_function_call(&ident, span);
+                }
+                if !self.known_vars.contains_key(&ident)
+                    && !self.known_funcs.contains_key(&ident)
+                    && super::super::units::lookup_unit(&ident, false).is_some()
+                {
+                    return Some(self.atom(ident));
                 }
                 // Multi-letter bare Latin identifier: ambiguous (e.g. xy, sinx)
                 let pair_hint = if ident.len() == 2 {

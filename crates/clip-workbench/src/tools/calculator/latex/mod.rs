@@ -242,16 +242,21 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
     }
 
     let raw_tex = unwrapped.to_owned();
-    let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
+    let (parse_tex, unit_target) = match super::units::split_trailing_unit_conversion(unwrapped) {
+        Some((lhs, rhs)) => (lhs.to_owned(), Some(rhs.to_owned())),
+        None => (raw_tex.clone(), None),
+    };
+    let ast_opt = parse_tex_fragment(&parse_tex, &scope.vars, &scope.funcs, &mut diagnostics);
     let mut compiled = if diagnostics.is_empty()
         && let Some(ast) = ast_opt
     {
         let (bind, body) = extract_binding(ast);
-        resolve_input(
+        resolve_input_with_units(
             scope,
             body,
             bind,
             PlotTarget::New,
+            unit_target.as_deref(),
             &mut diagnostics,
             raw_tex.len(),
         )
@@ -262,6 +267,7 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
     if diagnostics.is_empty()
         && let Some(ref mut input) = compiled
         && input.binding.is_none()
+        && input.unit_output.is_none()
     {
         let expr = std::mem::replace(&mut input.expr, Expr(String::new(), Vec::new()));
         match classify_top_level_equation(expr) {
@@ -580,6 +586,7 @@ fn try_parse_function_def(src: &str, scope: &Scope) -> Option<Analysis> {
                         expr: resolved,
                         binding: None,
                         func_binding: Some((name, def)),
+                        unit_output: None,
                         lowered,
                     })
                 }
@@ -679,6 +686,18 @@ fn resolve_input(
     diagnostics: &mut Vec<Diagnostic>,
     raw_len: usize,
 ) -> Option<Input> {
+    resolve_input_with_units(scope, body, binding, target, None, diagnostics, raw_len)
+}
+
+fn resolve_input_with_units(
+    scope: &Scope,
+    body: Expr,
+    mut binding: Option<String>,
+    target: PlotTarget,
+    unit_target: Option<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+    raw_len: usize,
+) -> Option<Input> {
     let resolved = if binding.is_none()
         && body.0 == "=="
         && body.1.len() == 2
@@ -692,13 +711,40 @@ fn resolve_input(
         scope.resolve(body, &mut 512, 0)
     };
     match resolved {
-        Ok(resolved) => {
-            let lowered = resolved.source();
+        Ok(mut resolved) => {
+            let mut unit_output = None;
+            let mut lowered = resolved.source();
+            match super::units::analyze_and_lower(&resolved, unit_target, scope) {
+                Ok(Some((unit_ast, out))) => {
+                    resolved = unit_ast;
+                    lowered = resolved.source();
+                    if binding.is_some() && resolved.0 == "solve" {
+                        binding = None;
+                    }
+                    unit_output = Some(out);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    let kind = if err.starts_with("Multiple unknowns") {
+                        DiagnosticKind::Ambiguous
+                    } else {
+                        DiagnosticKind::Unsupported
+                    };
+                    diagnostics.push(Diagnostic {
+                        kind,
+                        span: 0..raw_len,
+                        message: err,
+                        hint: None,
+                    });
+                    return None;
+                }
+            }
             Some(Input {
                 target,
                 expr: resolved,
                 binding,
                 func_binding: None,
+                unit_output,
                 lowered,
             })
         }

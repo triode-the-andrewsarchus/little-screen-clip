@@ -126,6 +126,7 @@ impl Engine {
 struct Job {
     expr: Expr,
     line: String,
+    unit_output: Option<super::units::UnitOutput>,
     reply: oneshot::Sender<Result<Answer>>,
 }
 pub struct Worker {
@@ -148,7 +149,7 @@ impl Worker {
             });
         Self { tx, _stop: stop }
     }
-    pub fn submit(&self, e: &Expr) -> State {
+    pub fn submit(&self, e: &Expr, unit_output: Option<super::units::UnitOutput>) -> State {
         let line = serde_json::json!({"expr":e,"points":check::points(e),"variable":e.variable()})
             .to_string()
             + "\n";
@@ -156,6 +157,7 @@ impl Worker {
         match self.tx.try_send(Job {
             line,
             reply,
+            unit_output,
             expr: e.clone(),
         }) {
             Ok(()) => State::Pending(rx),
@@ -336,6 +338,9 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
                     answer.prepare_decimal();
                     if job.expr.0=="solve" { answer.prepare_roots(job.expr.variable()); }
                     answer.check = check::test(&job.expr,answer);
+                    if let Some(unit_out) = &job.unit_output {
+                        super::units::format_unit_answer(answer, unit_out);
+                    }
                 }
                 let _ = job.reply.send(result);
             }
@@ -384,7 +389,15 @@ mod tests {
     }
 
     fn eval_with_worker(worker: &Worker, expr: &Expr) -> Result<Answer> {
-        let mut state = worker.submit(expr);
+        eval_with_worker_units(worker, expr, None)
+    }
+
+    fn eval_with_worker_units(
+        worker: &Worker,
+        expr: &Expr,
+        unit_output: Option<super::super::units::UnitOutput>,
+    ) -> Result<Answer> {
+        let mut state = worker.submit(expr, unit_output);
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         loop {
             if state.poll() {
@@ -544,6 +557,107 @@ mod tests {
             for i in 0..answers.len() {
                 for j in (i + 1)..answers.len() {
                     assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_three_engines_solve_flagship_units_and_conversions() {
+        let scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        // 1. Flagship equation: 10*J/(196x^2) = 4*kW/s -> x = ±25/7 ms
+        let flagship = scope.compile("10*J/(196x^2)=4*kW/s").unwrap();
+        let flagship_answers: Vec<(Engine, Answer)> = workers
+            .iter()
+            .map(|(engine, worker)| {
+                let ans =
+                    eval_with_worker_units(worker, &flagship.expr, flagship.unit_output.clone())
+                        .unwrap_or_else(|err| {
+                            panic!("{} failed on flagship: {err}", engine.name())
+                        });
+                assert_eq!(
+                    ans.check,
+                    check::Check::Passed,
+                    "{} root check failed on flagship: plain={}, approx={:?}",
+                    engine.name(),
+                    ans.plain,
+                    ans.approximation
+                );
+                assert!(
+                    ans.plain.contains("-25/7 ms") && ans.plain.contains("25/7 ms"),
+                    "{} expected exact '±25/7 ms', got plain='{}' approx={:?}",
+                    engine.name(),
+                    ans.plain,
+                    ans.approximation
+                );
+                (*engine, ans)
+            })
+            .collect();
+        for i in 0..flagship_answers.len() {
+            for j in (i + 1)..flagship_answers.len() {
+                assert_eq!(
+                    check::agree(&flagship_answers[i].1, &flagship_answers[j].1),
+                    Some(true),
+                    "{} disagreed with {} on flagship",
+                    flagship_answers[i].0.name(),
+                    flagship_answers[j].0.name()
+                );
+            }
+        }
+
+        // 2. Broad conversions across all 3 engines
+        for (src, expected_val, expected_unit) in [
+            ("72 pt to in", 1.0, "in"),
+            ("1 KiB to B", 1024.0, "B"),
+            ("100 degC to degF", 212.0, "°F"),
+            ("30 dBm to W", 1.0, "W"),
+            ("30 mpg to L/100km", 7.840486111, "L/100km"),
+            ("32 mi + 5 km to km", 56.499008, "km"),
+        ] {
+            let input = scope.compile(src).unwrap();
+            let answers: Vec<(Engine, Answer)> = workers
+                .iter()
+                .map(|(engine, worker)| {
+                    let ans =
+                        eval_with_worker_units(worker, &input.expr, input.unit_output.clone())
+                            .unwrap_or_else(|err| {
+                                panic!("{} failed on {src}: {err}", engine.name())
+                            });
+                    assert!(
+                        ans.plain.contains(expected_unit),
+                        "{} missing unit '{expected_unit}' on {src}: plain='{}'",
+                        engine.name(),
+                        ans.plain
+                    );
+                    let val = ans.value.unwrap_or_else(|| {
+                        panic!(
+                            "{} missing numeric value on {src}: {:?}",
+                            engine.name(),
+                            ans.plain
+                        )
+                    });
+                    assert!(
+                        (val - expected_val).abs() < 1e-5,
+                        "{} expected {expected_val}, got {val} on {src}",
+                        engine.name()
+                    );
+                    (*engine, ans)
+                })
+                .collect();
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(
+                        check::agree(&answers[i].1, &answers[j].1),
+                        Some(true),
+                        "{} ({}) disagreed with {} ({}) on {src}",
+                        answers[i].0.name(),
+                        answers[i].1.plain,
+                        answers[j].0.name(),
+                        answers[j].1.plain
+                    );
                 }
             }
         }

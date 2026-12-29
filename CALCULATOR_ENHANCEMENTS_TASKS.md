@@ -68,7 +68,7 @@ Infer `solve` automatically for equations like `3*x+2=0` or `10*J/(196x^2)=4*kW/
 
 Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit expressions and equations like `10*J/(196x^2)=4*kW/s` solve accurately across **all three engines** (Woxi, Sage, Giac) and display exact rational + prefixed outputs.
 
-- [ ] Create `crates/clip-workbench/src/tools/calculator/units.rs` with:
+- [x] Create `crates/clip-workbench/src/tools/calculator/units.rs` with:
   - 7D SI dimension exponents (`[L, M, T, I, Θ, N, J]` rational exponents to support fractional powers cleanly, e.g., `sqrt(m^2)` or solving `x^2 = s^2`).
   - Exact rational scale factors (`num/den` reduced via GCD/i128 or big rationals) so fractions like `25/7 ms` (`1/280 s`) never suffer binary floating-point rounding drift.
   - Full SI decimal (`q..Q`, including `u`/`µ`/`μ`, `m`, `c`, `d`, `k`, `M`, `G`, `T`, etc.) and IEC binary (`Ki`, `Mi`, `Gi`, `Ti`, `Pi`, `Ei`, `Zi`, `Yi`) prefix tables.
@@ -81,16 +81,16 @@ Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit exp
     - **Mass, force, pressure, energy, power & viscosity:** `t`/`tonne`, `u`/`Da`, `ct` (carat), `gr` (grain), `ozt`, `stone`, `slug`, `lbf`, `kgf`, `dyn`, `bar`, `mbar`, `atm`, `torr`, `mmHg`, `inHg`, `psi`, `ksi`, `eV`..`GeV`, `Wh`..`MWh`, `cal`/`kcal`, `BTU`, `erg`, `hp` (mech/metric), `P` (poise), `St` (stokes).
     - **Electricity, magnetism (SI + CGS), photometry, radiation, chemistry, data & ratios/angles:** `Ah`/`mAh`, `G` (gauss), `Oe` (oersted), `Mx` (maxwell), `nit`, `fc` (footcandle), `diopter`, `Ci` (curie), `rem`, `R` (roentgen), `bit`, `B`/`byte`, `bps`, `%`, `‰`, `ppm`, `ppb`, `deg`/`°`, `arcmin`/`′`, `arcsec`/`″`, `grad`, `turn`.
   - **Explicit symbol-collision policy** (e.g., `pt` PostScript point vs `pint`, `pc` parsec vs `pica`, `rad` radian vs absorbed-dose `rad_dose`, `G` gauss vs gravitational constant, `T` tesla vs prefix `tera-`) documented clearly and surfaced in the live expanded preview.
-- [ ] Implement compile-time dimensional inference & unit stripping/reattachment before dispatching to Woxi, Sage, and Giac:
+- [x] Implement compile-time dimensional inference & unit stripping/reattachment before dispatching to Woxi, Sage, and Giac:
   - Propagate `(scale_expr, DimensionVector)` bottom-up through AST nodes (`+`, `-`, `*`, `/`, `^`, `sqrt`, `nthroot`, `==`, `solve`).
   - Reject dimensionally inconsistent sums/equations (`10*m + 5*s`, `10*m = 5*s`) immediately with a descriptive dimension-mismatch message (`Cannot equate length [L] and time [T]`).
   - For equations `LHS = RHS` solved for unknown `x` (`x^n`), solve the linear exponent equation for `dim(x)` and check solvability.
   - Substitute `x -> x_val * base_unit_scale` into a purely dimensionless AST so **Woxi, Sage, and Giac all solve the equation and vote** instead of failing on unknown units.
   - Reattach `dim(x)` to every returned root/value, verify numerically via `check.rs`, and format exact fractional results with automatic readable SI prefix selection (`25/7 ms`) alongside formatted decimal approximations.
-- [ ] Support explicit unit conversions (`... to <unit>`, `... in <unit>`) using the same unified engine-independent dimensional converter (eliminating Sage-only unit failures when Woxi/Giac participate).
-- [ ] Update `crates/clip-workbench/src/tools/calculator/panel.rs` constants/units browser if needed to align unit symbols/descriptions.
-- [ ] Add persisted custom user-defined units & prefixes in config, layered strictly on top of (and never replacing) the built-in ~400+ unit catalog, with conflict warnings if a custom symbol shadows a built-in unit.
-- [ ] **Mandatory flagship acceptance test case:**
+- [x] Support explicit unit conversions (`... to <unit>`, `... in <unit>`) using the same unified engine-independent dimensional converter (eliminating Sage-only unit failures when Woxi/Giac participate).
+- [x] Update `crates/clip-workbench/src/tools/calculator/panel.rs` constants/units browser if needed to align unit symbols/descriptions.
+- [x] Add persisted custom user-defined units & prefixes in config, layered strictly on top of (and never replacing) the built-in ~400+ unit catalog, with conflict warnings if a custom symbol shadows a built-in unit.
+- [x] **Mandatory flagship acceptance test case:**
   - Input: `10*J/(196x^2)=4*kW/s`
   - Dimensional check: `[M L^2 T^-2] / dim(x)^2 = [M L^2 T^-4]` -> `dim(x) = [T]` (time)
   - Exact solution magnitude: `25/7 ms` (`x = ±25/7 ms` / `{ -25/7 ms, 25/7 ms }`, `≈ ±3.571429 ms`, verified by substitution back into `10*J/(196*x^2) == 4*kW/s`).

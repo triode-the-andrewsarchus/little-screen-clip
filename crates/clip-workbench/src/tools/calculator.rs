@@ -4,6 +4,7 @@ pub(super) mod expression;
 mod latex;
 mod panel;
 mod plot;
+pub(super) mod units;
 mod workers;
 use super::{AppPalette, Ui, hex_to_c32};
 use check::{Check, Vote};
@@ -125,7 +126,11 @@ impl Row {
             _ if self.questionable() => "Review result".into(),
             Vote::Agreed => String::new(),
             Vote::Unknown => "Compare results".into(),
-            Vote::Single if self.input.expr.0 == "__casette_convert" => String::new(),
+            Vote::Single
+                if self.input.expr.0 == "__casette_convert" || self.input.unit_output.is_some() =>
+            {
+                String::new()
+            }
             Vote::Single => "Only one result available".into(),
             Vote::Empty => "No result".into(),
         }
@@ -349,7 +354,11 @@ impl Calculator {
                     let workers = self
                         .workers
                         .get_or_insert_with(|| ENGINES.map(Worker::start));
-                    states.extend(workers.iter().map(|w| w.submit(&input.expr)));
+                    states.extend(
+                        workers
+                            .iter()
+                            .map(|w| w.submit(&input.expr, input.unit_output.clone())),
+                    );
                     None
                 }
             }
@@ -1079,11 +1088,13 @@ mod tests {
             ("diff sin(x^2) wrt x", "derivative"),
             ("integral sin(x), x=0..pi", "integrate"),
             ("det [1 2; 3 4]", "det"),
-            ("10 km to mi", "__casette_convert"),
         ] {
             let e = expr(s);
             assert_eq!(e.0, op, "{e:?}");
         }
+        let conv = Scope::default().compile("10 km to mi").unwrap();
+        assert!(conv.unit_output.is_some());
+        assert_eq!(conv.expr.0, "/");
         assert!(plot::Graph::new(&expr("plot sin(x) x=-pi..pi")).is_ok());
     }
     #[test]

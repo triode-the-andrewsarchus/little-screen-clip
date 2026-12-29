@@ -36,6 +36,7 @@ pub struct Input {
     pub expr: Expr,
     pub binding: Option<String>,
     pub func_binding: Option<(String, FunctionDef)>,
+    pub unit_output: Option<super::units::UnitOutput>,
     pub lowered: String,
 }
 
@@ -274,12 +275,6 @@ fn insert_implicit_multiplication(input: &str) -> String {
     out
 }
 
-fn prepare_plain_syntax(input: &str) -> String {
-    degrees(&insert_implicit_multiplication(
-        &rewrite_plain_inverse_trig(&normalize(input)),
-    ))
-}
-
 const GREEK_VARIABLES: &[&str] = &[
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
     "lambda", "mu", "nu", "xi", "omicron", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi",
@@ -449,23 +444,46 @@ impl Scope {
         if input.len() > 192 || input.trim().is_empty() {
             return None;
         }
-        let prepared = prepare_plain_syntax(input);
+        let normalized = degrees(&rewrite_plain_inverse_trig(&normalize(input)));
+        let (lhs_raw, unit_target) = match super::units::split_trailing_unit_conversion(&normalized)
+        {
+            Some((l, r)) => (l, Some(r.to_owned())),
+            None => (normalized.as_str(), None),
+        };
+        let desugared = super::units::desugar_spaced_units(lhs_raw, self);
+        let prepared = insert_implicit_multiplication(&desugared);
         let prepared = lower_primes(&prepared, self).ok()?;
         let expr = self.resolve(parse(&prepared).ok()?, &mut 128, 0).ok()?;
-        super::check::value(&expr, "", 0.)
+        let eval_expr = if let Some((unit_ast, _)) =
+            super::units::analyze_and_lower(&expr, unit_target.as_deref(), self).ok()?
+        {
+            unit_ast
+        } else {
+            expr
+        };
+        super::check::value(&eval_expr, "", 0.)
     }
 
     pub fn compile(&self, input: &str) -> Result<Input> {
-        let input = prepare_plain_syntax(input);
-        if input.is_empty() || input.len() > 1024 {
+        let normalized = degrees(&rewrite_plain_inverse_trig(&normalize(input)));
+        if normalized.is_empty() || normalized.len() > 1024 {
             return Err("Enter a calculation up to 1024 bytes.".into());
         }
-        if input.matches(['(', '[']).count() > 32
-            || input.matches(['+', '-', '*', '/', '^', '!']).count() > 100
+        if normalized.matches(['(', '[']).count() > 32
+            || normalized.matches(['+', '-', '*', '/', '^', '!']).count() > 100
         {
             return Err("Expression is too complex.".into());
         }
-        if let Some((name, params, rhs)) = self.split_function_definition(&input) {
+        let (lhs_raw, unit_target) = match super::units::split_trailing_unit_conversion(&normalized)
+        {
+            Some((l, r)) => (l.to_owned(), Some(r.to_owned())),
+            None => (normalized, None),
+        };
+        let input =
+            insert_implicit_multiplication(&super::units::desugar_spaced_units(&lhs_raw, self));
+        if unit_target.is_none()
+            && let Some((name, params, rhs)) = self.split_function_definition(&input)
+        {
             let lowered_rhs = lower_primes(rhs, self)?;
             let mut body_expr = self.compile_plain_expr(&lowered_rhs)?;
             let mut remaining = 512;
@@ -487,6 +505,7 @@ impl Scope {
                 expr: body_expr,
                 binding: None,
                 func_binding: Some((name, def)),
+                unit_output: None,
                 lowered,
             });
         }
@@ -505,6 +524,7 @@ impl Scope {
                 expr: Expr("plot".into(), vec![expr, bounds]),
                 binding: None,
                 func_binding: None,
+                unit_output: None,
                 lowered: input,
             });
         }
@@ -526,9 +546,12 @@ impl Scope {
             }
         };
         let (mut binding, body) = assignment(&lowered);
-        let parsed = parse(body)?;
+        let mut parsed = parse(body)?;
+        if parsed.0 == "__casette_convert" && parsed.1.len() == 1 {
+            parsed = parsed.1.remove(0);
+        }
         let mut lowered = if binding.is_none() {
-            body.to_owned()
+            parsed.source()
         } else {
             lowered
         };
@@ -553,11 +576,17 @@ impl Scope {
         } else {
             self.resolve(parsed, &mut remaining, 0)?
         };
-        // Casette can infer an electrical unit from a bound variable like A.
-        if expr.0 == "__casette_convert" && expr.1.len() == 1 && expr.1[0].constant_math() {
-            expr = expr.1.remove(0);
-        }
-        if binding.is_none() {
+        let mut unit_output = None;
+        if let Some((unit_ast, out)) =
+            super::units::analyze_and_lower(&expr, unit_target.as_deref(), self)?
+        {
+            expr = unit_ast;
+            lowered = expr.source();
+            unit_output = Some(out);
+            if binding.is_some() && expr.0 == "solve" {
+                binding = None;
+            }
+        } else if binding.is_none() {
             match classify_top_level_equation(expr) {
                 EquationDecision::Keep(e) => expr = e,
                 EquationDecision::InferredSolve { expr: solved, var } => {
@@ -578,6 +607,7 @@ impl Scope {
             expr,
             binding,
             func_binding: None,
+            unit_output,
             lowered,
         })
     }
@@ -1619,8 +1649,9 @@ fn angle_start(text: &str) -> usize {
 
 fn degrees(text: &str) -> String {
     let mut result = String::new();
-    for c in text.chars() {
-        if c == '°' {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '°' && !matches!(chars.peek(), Some('C' | 'F' | 'R')) {
             let end = result.trim_end().len();
             let start = angle_start(&result[..end]);
             if start < end {
@@ -1989,9 +2020,11 @@ fn shorthand_operators_primes_implicit_mul_and_unicode() {
     );
     assert_eq!(scope.compile("1e-3").unwrap().expr.source(), "1e-3");
     assert_eq!(scope.compile("1e-3x").unwrap().expr.source(), "(1e-3*x)");
+    let spaced_mi = scope.compile("32 mi").unwrap();
+    assert!(spaced_mi.unit_output.is_some());
     assert_eq!(
-        scope.compile("32 mi").unwrap().expr.source(),
-        "__casette_convert((32*mi))"
+        spaced_mi.unit_output.unwrap().quantity_dim,
+        super::units::DimExp::LENGTH
     );
 
     // Prime derivatives on defined functions, expressions, and ODE symbols
