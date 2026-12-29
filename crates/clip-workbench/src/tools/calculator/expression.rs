@@ -573,9 +573,18 @@ fn visit_free_variables<'a, R>(
 // separated from the opening parenthesis by whitespace.
 fn angle_start(text: &str) -> usize {
     if !text.ends_with(')') {
-        return text
-            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
-            .len();
+        let token = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_');
+        let prefix = text.trim_end_matches(token);
+        // A sign belongs to the exponent in 1e-3, but is subtraction in e-3.
+        if let Some(head) = prefix.strip_suffix(['+', '-'])
+            && head.ends_with(['e', 'E'])
+        {
+            let start = head.trim_end_matches(token).len();
+            if text[start..].parse::<f64>().is_ok() {
+                return start;
+            }
+        }
+        return prefix.len();
     }
     let mut depth = 0;
     for (i, ch) in text.char_indices().rev() {
@@ -623,6 +632,9 @@ fn degree_and_ans() {
     scope.refs.insert(1, "2+3".into());
     for (s, v) in [
         ("ans*2", 10.),
+        ("sin(3.0e+1°)", 0.5),
+        ("1E-3°", 0.001_f64.to_radians()),
+        ("e-30°", std::f64::consts::E - 30_f64.to_radians()),
         ("sin(30°)", 0.5),
         ("sin((30+15)°)", std::f64::consts::FRAC_1_SQRT_2),
     ] {

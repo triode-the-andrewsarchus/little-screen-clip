@@ -84,7 +84,7 @@ pub fn analyze(input: &str, scope: &Scope) -> Analysis {
         };
     }
 
-    let unwrapped = unwrap_delimiters(trimmed);
+    let unwrapped = split_delimiters(trimmed).0.trim();
     let mut diagnostics = Vec::new();
 
     if let Some(body) = super::plot::overlay_command(unwrapped) {
@@ -397,15 +397,15 @@ fn contains_unescaped(inner: &str, close: &str) -> bool {
     false
 }
 
-fn unwrap_delimiters(s: &str) -> &str {
+pub(super) fn split_delimiters(s: &str) -> (&str, &'static str) {
     for (open, close) in [("$$", "$$"), ("$", "$"), (r"\[", r"\]"), (r"\(", r"\)")] {
         if let Some(inner) = s.strip_prefix(open).and_then(|r| r.strip_suffix(close))
             && !contains_unescaped(inner, close)
         {
-            return inner.trim();
+            return (inner, close);
         }
     }
-    s
+    (s, "")
 }
 
 struct PlotSpec<'a> {

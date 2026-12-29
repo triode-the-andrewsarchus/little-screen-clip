@@ -84,7 +84,9 @@ impl Figure {
             add("Radius", radius);
             add("Diameter", 2. * radius);
             add("Circumference", TAU * radius);
-            add("Area", PI * radius * radius);
+            if radius > 0. {
+                add("Area", PI * radius * radius);
+            }
             return out;
         }
         let v = self.vertices();
@@ -362,7 +364,7 @@ impl Geometry {
                         card(ui, "Edit point", |ui| self.controls(ui));
                         card(ui, "Measurements", |ui| {
                             let results = self.fig.measures();
-                            if results.len() == 1 {
+                            if !results.iter().any(|(label, _)| *label == "Area") {
                                 ui.colored_label(
                                     ui.visuals().warn_fg_color,
                                     "Separate coincident points and uncross edges to measure area.",
@@ -609,6 +611,8 @@ mod tests {
         let mut f = Figure::new(Kind::Circle);
         f.set_handle(0, Point::new(-3., 4.));
         assert_eq!(f.radius(), 3.);
+        f.set_handle(1, f.handles[0]);
+        assert!(!f.measures().iter().any(|(label, _)| *label == "Area"));
         let mut regular = Figure::new(Kind::Regular);
         regular.sides = 4;
         assert!((area_center(&regular.vertices()).unwrap().0 - 18.).abs() < 1e-12);

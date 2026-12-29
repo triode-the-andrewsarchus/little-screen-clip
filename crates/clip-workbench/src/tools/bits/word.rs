@@ -178,10 +178,13 @@ impl Parser<'_> {
             return Ok(n);
         }
         if self.take("~") {
-            return Ok(Word::new(!self.expr(7, depth + 1)?, self.word.width).raw);
+            let operand = self.expr(7, depth + 1)?;
+            self.flags = None;
+            return Ok(Word::new(!operand, self.word.width).raw);
         }
         if self.take("-") {
-            return Ok(Word::new(self.expr(7, depth + 1)?.wrapping_neg(), self.word.width).raw);
+            let operand = self.expr(7, depth + 1)?;
+            return self.binary(0, "-", operand);
         }
         let end = self
             .rest
@@ -326,6 +329,13 @@ mod tests {
         for invalid in ["", "12 34 56 78 90", "GG", "1 2", "00💡"] {
             assert!(Word::parse_bytes(invalid, false).is_err());
         }
+    }
+    #[test]
+    fn flags_describe_the_outer_operation() {
+        let w = Word::new(0, 8);
+        assert_eq!(w.evaluate("~(255 + 1)").unwrap().1, None);
+        assert_eq!(w.evaluate("-(255 + 1)").unwrap().1, Some((false, false)));
+        assert_eq!(w.evaluate("-0x80").unwrap().1, Some((true, true)));
     }
     #[test]
     fn mixed_radix_and_precedence() {

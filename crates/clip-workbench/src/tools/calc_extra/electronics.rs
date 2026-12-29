@@ -75,7 +75,7 @@ fn quantity(s: &str, u: &str) -> Option<f64> {
     (value.is_finite() && (1e-18..=1e18).contains(&value)).then_some(value)
 }
 fn eia96(s: &str) -> Option<f64> {
-    if s.len() != 3 || !s.is_ascii() {
+    if s.len() != 3 || !s.as_bytes()[..2].iter().all(u8::is_ascii_digit) {
         return None;
     }
     let index = s[..2].parse::<usize>().ok()?.checked_sub(1)?;
@@ -131,21 +131,21 @@ fn decode(s: &str) -> Vec<(&'static str, String)> {
     if let Some(x) = eia96(&s.to_ascii_uppercase()) {
         results.push(("Resistor · EIA-96", unit(x, "Ω")));
     }
-    let digits = s.bytes().all(|b| b.is_ascii_digit());
+    let (body, tol) = tolerance(s);
+    let numeric = body.bytes().all(|b| b.is_ascii_digit());
+    let digits = numeric && tol.is_empty();
     if matches!(s, "0" | "00") {
         results.push(("Resistor · jumper", "0 Ω".into()));
     } else if digits && (3..=4).contains(&s.len()) {
         if let Some(x) = encoded(s, 1.) {
             results.push(("Resistor · SMD", unit(x, "Ω")));
         }
-    } else if !(s.len() >= 4 && s.ends_with(['J', 'K', 'M']))
+    } else if !(numeric && body.len() == 3 && !tol.is_empty())
         && !s.contains(['p', 'P', 'n', 'N', 'u', 'U', 'µ', 'μ'])
         && let Some(x) = quantity(s, "Ω")
     {
         results.push(("Resistor", unit(x, "Ω")));
     }
-    let (body, tol) = tolerance(s);
-    let numeric = body.bytes().all(|b| b.is_ascii_digit());
     for (label, u, base) in [("Capacitor", "F", 1e-12), ("Inductor", "H", 1e-6)] {
         let value = if numeric && body.len() == 3 {
             encoded(body, base)
@@ -335,6 +335,10 @@ mod tests {
         );
         assert_eq!(decode("104F")[0].1, "100 nF ±1%");
         assert_eq!(decode("4R7")[0].1, "4.7 Ω");
+        assert_eq!(decode("4.7M"), decode("4.7MΩ"));
+        assert_eq!(decode("4.7K"), decode("4.7k"));
+        assert_eq!(decode("1000K"), decode("1000k"));
+        assert!(eia96("+1A").is_none());
         assert_eq!(eia96("01C"), Some(10000.));
         assert_eq!(eia96("96Z"), Some(0.976));
         assert_eq!(decode("4701")[0].1, "4.7 kΩ");

@@ -215,7 +215,11 @@ impl Calculator {
         self.panel.poll_save(ctx)
     }
     pub(super) fn insert_constant(&mut self, value: String) {
-        let text = if latex::effective_is_latex(&self.prompt, self.input_mode) {
+        let mut prompt = std::mem::take(&mut self.prompt);
+        let mut at = prompt.len();
+        let text = if latex::effective_is_latex(&prompt, self.input_mode) {
+            let (_, close) = latex::split_delimiters(prompt.trim());
+            at = prompt.trim_end().len() - close.len();
             match value.as_str() {
                 "pi" => r"\pi",
                 "((1+sqrt(5))/2)" => r"\frac{1+\sqrt{5}}{2}",
@@ -224,7 +228,8 @@ impl Calculator {
         } else {
             &value
         };
-        self.fill(format!("{}{text}", self.prompt));
+        prompt.insert_str(at, text);
+        self.fill(prompt);
     }
     fn overlay(&self, input: &mut Input, target: Option<usize>) -> Result<plot::Graph> {
         let (idx, row) = if let Some(id) = target {
@@ -1144,6 +1149,17 @@ mod tests {
             assert!((calc.scope.preview(text).unwrap() - 0.5).abs() < 1e-12);
         }
         calc.input_mode = latex::InputMode::Latex;
+        for (prompt, expected) in [
+            ("$2+$", r"$2+\pi$"),
+            (" $$2+$$ ", r" $$2+\pi$$ "),
+            (r"\[2+\]", r"\[2+\pi\]"),
+            (r"\(2+\)", r"\(2+\pi\)"),
+        ] {
+            calc.prompt = prompt.into();
+            calc.insert_constant("pi".into());
+            assert_eq!(calc.prompt, expected);
+            assert!(latex::compile(&calc.prompt, &calc.scope).is_ok());
+        }
         for (constant, expected) in [
             ("pi", std::f64::consts::PI),
             ("((1+sqrt(5))/2)", 1.618033988749895),

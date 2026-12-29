@@ -34,8 +34,8 @@ impl Model {
         Self(s, family)
     }
 
-    pub fn simulate(self, cancel: &AtomicBool) -> Result<History, String> {
-        let Self(s, family) = self;
+    pub(super) fn equations(&self) -> Result<Vec<Equation>, String> {
+        let s = &self.0;
         let (eqs, errors) = s.get_parsed_equations();
         for (i, row) in s.equations.iter().enumerate() {
             if let Some(e) = errors.get(&row.id) {
@@ -51,6 +51,12 @@ impl Model {
                 eq.target_var
             ));
         }
+        Ok(eqs)
+    }
+
+    pub fn simulate(self, cancel: &AtomicBool) -> Result<History, String> {
+        let eqs = self.equations()?;
+        let Self(s, family) = self;
         let params = s.get_parameters_map();
         let sim =
             run_simulation(&eqs, &s.initial_conditions, &params, s.sample_count).map_err(|e| {
