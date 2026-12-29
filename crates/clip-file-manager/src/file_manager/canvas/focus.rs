@@ -1,5 +1,7 @@
 //! The parent board retains its camera while a single attachment owns input.
 mod documents;
+mod package;
+pub(in crate::file_manager) use package::PackageViewer;
 mod paper;
 use super::*;
 use crate::file_manager as files;

@@ -273,13 +273,40 @@ fn package_hint(names: &BTreeSet<String>) -> Option<&'static str> {
             &["content.json", "metadata.json", "manifest.json"],
         ),
         ("Comic package", &["ComicInfo.xml"]),
+        ("FreeCAD package", &["Document.xml", "GuiDocument.xml"]),
+        ("DAWproject package", &["project.xml", "metadata.xml"]),
     ];
     let mut hints = MARKERS
         .iter()
         .filter(|(_, markers)| markers.iter().all(|name| names.contains(*name)));
-    let (label, _) = hints.next()?;
+    let dynamic = [
+        (
+            names.contains("manifest.json")
+                && names.iter().any(|n| {
+                    (n.starts_with("animations/") || n.starts_with("a/")) && n.ends_with(".json")
+                }),
+            "dotLottie package",
+        ),
+        (
+            names.contains("META-INF/container.xml") && names.iter().any(|n| n.ends_with(".mscx")),
+            "MuseScore package",
+        ),
+        (
+            names.contains("content.xml")
+                && names.contains("META-INF/manifest.xml")
+                && names.contains("styles.xml")
+                && !names.contains("mimetype"),
+            "XMind package",
+        ),
+    ];
+    let mut labels = hints.by_ref().map(|m| m.0).chain(
+        dynamic
+            .into_iter()
+            .filter_map(|(yes, label)| yes.then_some(label)),
+    );
+    let label = labels.next()?;
     // Android packages commonly contain a Java manifest as well.
-    if *label == "Android package" || hints.next().is_none() {
+    if label == "Android package" || labels.next().is_none() {
         Some(label)
     } else {
         None

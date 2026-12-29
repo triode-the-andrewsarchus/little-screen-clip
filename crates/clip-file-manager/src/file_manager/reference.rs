@@ -301,7 +301,19 @@ impl Viewer {
         } else {
             None
         };
-        Ok(Self {
+        Ok(Self::from_data(data, engraving, root))
+    }
+
+    pub(in crate::file_manager) fn from_inspection(data: PreviewData) -> Self {
+        Self::from_data(data, None, None)
+    }
+
+    fn from_data(
+        data: PreviewData,
+        engraving: Option<engraving::Engraving>,
+        root: Option<Arc<DocumentResources>>,
+    ) -> Self {
+        Self {
             engraving,
             inspector: Default::default(),
             ready: Ready::new(data),
@@ -310,7 +322,7 @@ impl Viewer {
             offline: Offline::default(),
             link: Default::default(),
             sprite: Default::default(),
-        })
+        }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         StudioShell::new(&self.ready.data.detail, Icon::Text, palette, close)
