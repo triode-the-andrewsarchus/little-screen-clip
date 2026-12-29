@@ -17,7 +17,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 
 
 enum View {
     Opening(Task<Result<Box<View>, String>>),
-    Session(Box<StudioSession>, TempDir),
+    Session(Box<StudioSession>, Option<TempDir>),
     Midi(Box<crate::midi_view::MidiViewerState>),
     Score(Box<files::reference::Viewer>),
     Book(Box<files::ebook::Viewer>, TempDir),
@@ -342,7 +342,7 @@ fn open(
             token,
         )?)),
         b"base" => documents::base(&file, path, &root, token)?,
-        _ => media(&mut file, name, sub, token)?,
+        _ => media(&mut file, name, sub, token, &root)?,
     };
     source.check_file(&file)?;
     if token.load(Ordering::Relaxed) {
@@ -351,8 +351,34 @@ fn open(
     Ok(result)
 }
 
-fn media(file: &mut File, name: &str, sub: &str, token: &AtomicBool) -> Result<View, String> {
+fn media(
+    file: &mut File,
+    name: &str,
+    sub: &str,
+    token: &AtomicBool,
+    root: &DocumentResources,
+) -> Result<View, String> {
     let path = Path::new(name);
+    if Format::for_path(path) == Some(Format::Geography) {
+        let document = little_clip_core::geography::Document::from_map_source(
+            path,
+            file,
+            token,
+            |relative| root.open_reference(relative.to_str()?).ok(),
+        )?;
+        return Ok(View::Map(Box::new(
+            files::geography::Viewer::from_named_document(path, document),
+        )));
+    }
+    if little_clip_core::model3d::is_spatial(path) {
+        let model = assets::spatial_model(path, file, false, token, |name| {
+            root.open_reference(name).ok()
+        })?;
+        let mut viewer =
+            crate::model3d_view::Model3dViewerState::from_shared_model(Arc::new(model), None);
+        viewer.title = name.to_owned();
+        return Ok(View::Session(Box::new(StudioSession::Model(viewer)), None));
+    }
     if file_format::is_midi(path) {
         let score = little_clip_core::presentation::midi::MidiData::parse_file(held(file))?;
         return Ok(View::Midi(Box::new(
@@ -391,11 +417,6 @@ fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result
     let path = dir.path().join(name.file_name().ok_or("Missing filename")?);
     cards::copy_source(file, &path, token).ok_or("Document exceeds the viewer budget")?;
     let session = match format {
-        Some(Format::Geography) => {
-            return Ok(View::Map(Box::new(files::geography::Viewer::load(
-                &path, token,
-            )?)));
-        }
         Some(Format::Spreadsheet) => {
             let data = little_clip_core::spreadsheet::load_spreadsheet(&path)?;
             StudioSession::Sheet(crate::spreadsheet_view::SpreadsheetViewerState::new(
@@ -419,7 +440,7 @@ fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result
             return Ok(data.diagram_vector.map_or(View::Preview, View::Vector));
         }
     };
-    Ok(View::Session(Box::new(session), dir))
+    Ok(View::Session(Box::new(session), Some(dir)))
 }
 fn nested(
     file: &File,

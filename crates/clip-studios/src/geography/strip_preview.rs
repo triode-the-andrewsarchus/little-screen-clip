@@ -30,60 +30,74 @@ pub struct Preview {
 }
 
 pub fn load(path: &Path, token: &AtomicBool) -> Result<(String, Preview), String> {
-    let mut document = read(path, token)?;
-    let detail = if document.activity_plots.is_empty() {
-        format!(
-            "{} shapes · {} positions",
-            document.shape_count(),
-            document.points
-        )
-    } else {
-        format!(
-            "FIT · {} positions · {} plots",
-            document.points,
-            document.activity_plots.len()
-        )
-    };
-    document.features.truncate(32);
-    let mut remaining = 512;
-    for feature in &mut document.features {
-        feature.name = feature.name.chars().take(80).collect();
-        feature.properties.clear();
-        feature.paths.truncate(32);
-        for path in &mut feature.paths {
-            let step = path.len().div_ceil(remaining.max(1)).max(1);
-            *path = path
-                .iter()
-                .step_by(step)
-                .take(remaining)
-                .cloned()
-                .map(|mut sample| {
-                    sample.point.time = String::new();
-                    sample
-                })
-                .collect();
-            remaining = remaining.saturating_sub(path.len());
+    Ok(Preview::from_document(read(path, token)?))
+}
+
+impl Preview {
+    /// Builds an overview from a map already resolved against its own resource scope.
+    pub fn from_document(mut document: Document) -> (String, Self) {
+        let detail = if !document.layers.is_empty() {
+            format!(
+                "{} layers · {} features · {} positions",
+                document.layers.len(),
+                document.features.len(),
+                document.points
+            )
+        } else if document.activity_plots.is_empty() {
+            format!(
+                "{} shapes · {} positions",
+                document.shape_count(),
+                document.points
+            )
+        } else {
+            format!(
+                "FIT · {} positions · {} plots",
+                document.points,
+                document.activity_plots.len()
+            )
+        };
+        document.features.truncate(32);
+        document.layers.clear();
+        let mut remaining = 512;
+        for feature in &mut document.features {
+            feature.name = feature.name.chars().take(80).collect();
+            feature.properties.clear();
+            feature.paths.truncate(32);
+            for path in &mut feature.paths {
+                let step = path.len().div_ceil(remaining.max(1)).max(1);
+                *path = path
+                    .iter()
+                    .step_by(step)
+                    .take(remaining)
+                    .cloned()
+                    .map(|mut sample| {
+                        sample.point.time = String::new();
+                        sample
+                    })
+                    .collect();
+                remaining = remaining.saturating_sub(path.len());
+            }
+            feature.paths.retain(|path| !path.is_empty());
         }
-        feature.paths.retain(|path| !path.is_empty());
+        document.samples = document
+            .features
+            .iter()
+            .flat_map(|feature| &feature.paths)
+            .map(Vec::len)
+            .sum();
+        document.title = String::new();
+        document.notes.clear();
+        (
+            detail,
+            Preview {
+                overlay: overlay::Overlay::prepare(&document, false),
+                context: document
+                    .geographic_bounds
+                    .map(little_clip_core::geography::preview::Context::new),
+                document,
+            },
+        )
     }
-    document.samples = document
-        .features
-        .iter()
-        .flat_map(|feature| &feature.paths)
-        .map(Vec::len)
-        .sum();
-    document.title = String::new();
-    document.notes.clear();
-    Ok((
-        detail,
-        Preview {
-            overlay: overlay::Overlay::prepare(&document, false),
-            context: document
-                .geographic_bounds
-                .map(little_clip_core::geography::preview::Context::new),
-            document,
-        },
-    ))
 }
 
 fn paint_strip_map(
@@ -95,7 +109,18 @@ fn paint_strip_map(
 ) -> Option<Hit> {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, colors.recessed);
-    let context = preview.context.filter(|_| rect.is_positive())?;
+    let Some(context) = preview.context.filter(|_| rect.is_positive()) else {
+        if let Some(item) = preview.document.features.first() {
+            painter.text(
+                rect.left_center() + egui::vec2(6., 0.),
+                egui::Align2::LEFT_CENTER,
+                &item.name,
+                egui::TextStyle::Body.resolve(ui.style()),
+                colors.text_primary,
+            );
+        }
+        return None;
+    };
     let camera = context.camera([rect.width(), rect.height()]);
     maps.paint(ui, rect, camera, context.city.is_none());
     let pointer = ui

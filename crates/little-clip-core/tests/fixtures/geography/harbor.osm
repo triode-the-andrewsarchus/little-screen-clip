@@ -1,0 +1,13 @@
+<osm version="0.6">
+  <node id="1" lat="44.1" lon="-68.2"/>
+  <node id="2" lat="44.2" lon="-68.3">
+    <tag k="name" v="Overlook"/>
+    <tag k="amenity" v="bench"/>
+  </node>
+  <node id="3" lat="44.18" lon="-68.4"/>
+  <way id="4">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/>
+    <tag k="name" v="Shore Road"/>
+    <tag k="highway" v="residential"/>
+  </way>
+</osm>

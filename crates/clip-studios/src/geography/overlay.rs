@@ -52,6 +52,7 @@ struct Path {
     feature: usize,
     index: usize,
     connected: bool,
+    visible: bool,
     interpolate_time: bool,
     vertices: Vec<Vertex>,
     dose_scale: Option<DoseScale>,
@@ -74,6 +75,7 @@ impl Overlay {
                 paths.push(Path {
                     feature,
                     index,
+                    visible: true,
                     connected: path.len() > 1 && matches!(source.kind, Kind::Line | Kind::Polygon),
                     interpolate_time,
                     vertices: vertices(path, source.kind == Kind::Line, step, interpolate_time),
@@ -82,6 +84,12 @@ impl Overlay {
             }
         }
         Self(paths)
+    }
+
+    pub(super) fn show_layer(&mut self, indices: Option<&[usize]>) {
+        for path in &mut self.0 {
+            path.visible = indices.is_none_or(|v| v.binary_search(&path.feature).is_ok());
+        }
     }
 
     pub(super) fn paint_copy(
@@ -96,7 +104,7 @@ impl Overlay {
             pointer,
             best: None,
         };
-        for path in &self.0 {
+        for path in self.0.iter().filter(|p| p.visible) {
             let mut stroke = if selected == Some(path.feature) {
                 Stroke::new(3.0_f32, colors.accent)
             } else {

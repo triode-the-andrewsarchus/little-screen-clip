@@ -37,7 +37,6 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
         Some(
             Format::Spreadsheet
                 | Format::Book
-                | Format::Geography
                 | Format::VcvPatch
                 | Format::Embroidery
                 | Format::Eda

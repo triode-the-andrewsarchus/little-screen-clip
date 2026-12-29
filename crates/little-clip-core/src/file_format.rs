@@ -134,9 +134,8 @@ impl Format {
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),
             "sqlite" | "sqlite3" | "db" | "db3" => Some(Self::Database),
-            "gpx" | "geojson" | "kml" | "kmz" | "tcx" | "fit" | "rctrk" | "poi" => {
-                Some(Self::Geography)
-            }
+            "gpx" | "geojson" | "kml" | "kmz" | "tcx" | "fit" | "shp" | "shx" | "dbf" | "prj"
+            | "gpkg" | "osm" | "rctrk" | "poi" => Some(Self::Geography),
             "gcode" | "gco" => Some(Self::Toolpath),
             "wfm" => Some(Self::Oscilloscope),
             "clip-analysis" => Some(Self::AnalysisSession),

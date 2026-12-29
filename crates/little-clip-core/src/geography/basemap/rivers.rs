@@ -1,6 +1,6 @@
 //! Bounded spatial indexes for GRWL and HydroRIVERS centerlines.
 
-mod dbf;
+pub(in crate::geography) mod dbf;
 #[cfg(test)]
 mod tests;
 

@@ -132,6 +132,29 @@ enum Preview {
     Card(cards::Card),
 }
 
+// Both board tiles and focused models resolve meshes relative to the robot,
+// never the process working directory. The board also charges its byte budget.
+pub(super) fn spatial_model(
+    path: &Path,
+    file: &mut File,
+    preview: bool,
+    cancel: &AtomicBool,
+    mut open: impl FnMut(&str) -> Option<File>,
+) -> Result<little_clip_core::model3d::Model3d, String> {
+    little_clip_core::model3d::Model3d::load_spatial_input(
+        path,
+        file,
+        preview,
+        cancel,
+        |relative| {
+            let name = path.parent()?.join(relative);
+            let name = name.to_str()?;
+            Kind::of(name)?;
+            open(name)
+        },
+    )
+}
+
 impl Sources {
     fn note_image(&self, note: &Path, dir: &Path, asset: &Path) -> Result<ReadCheck, String> {
         let tail = asset.strip_prefix(dir).map_err(|e| e.to_string())?;
@@ -171,6 +194,9 @@ impl Sources {
             Kind::Video => size.min(8 * 1024 * 1024),
             // A compressed or tiny document can still retain sizeable geometry
             // or syntax runs. Bound their total count independently of input size.
+            Kind::Card if little_clip_core::model3d::is_survey(Path::new(name)) => {
+                size.clamp(512 * 1024, 32 << 20)
+            }
             Kind::Card | Kind::Folder => size.max(512 * 1024),
             Kind::Note => size.max(4096),
             Kind::Image => size,
@@ -234,17 +260,44 @@ impl Sources {
         }
     }
 
-    fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
-        if little_clip_core::model3d::materials::is_material_file(Path::new(name)) {
-            let image = cards::specimens(&mut file, Path::new(name), self.edge, cancel, |name| {
+    fn scene_tile(&self, mut file: File, path: &Path, cancel: &AtomicBool) -> Option<Preview> {
+        let image = if little_clip_core::model3d::is_spatial(path) {
+            let model = spatial_model(path, &mut file, true, cancel, |name| {
+                self.admit(name, Kind::Card)
+            })
+            .ok()?;
+            crate::file_manager::scene_strip::spatial_thumbnail(&model, self.edge, cancel).ok()?
+        } else {
+            cards::specimens(&mut file, path, self.edge, cancel, |name| {
                 Kind::of(name)?;
                 self.admit(name, Kind::Image)
-            })?;
-            return Some(Preview::Image(image, None));
+            })?
+        };
+        Some(Preview::Image(image, None))
+    }
+
+    fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
+        let path = Path::new(name);
+        if little_clip_core::model3d::is_spatial(path)
+            || little_clip_core::model3d::materials::is_material_file(path)
+        {
+            return self.scene_tile(file, path, cancel);
+        }
+        if little_clip_core::file_format::Format::for_path(Path::new(name))
+            == Some(little_clip_core::file_format::Format::Geography)
+        {
+            let doc = little_clip_core::geography::Document::from_map_source(
+                Path::new(name),
+                &mut file,
+                cancel,
+                |relative| self.admit(relative.to_str()?, Kind::Card),
+            )
+            .ok()?;
+            let (_, preview) = clip_studios::geography::Preview::from_document(doc);
+            return Some(Preview::Card(cards::Card::Map(Box::new(preview))));
         }
         // Only the matching SigMF pair may share a private working directory.
         // Both members must independently pass the board's path and byte limits.
-        let path = Path::new(name);
         let companion = if little_clip_core::engineering::iq::is_sigmf_path(path) {
             let meta = path.extension()?.eq_ignore_ascii_case("sigmf-meta");
             let other = path.with_extension(if meta { "sigmf-data" } else { "sigmf-meta" });
@@ -646,4 +699,36 @@ impl Assets {
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pinned_model_tiles_resolve_meshes_relative_to_the_robot() {
+    let folder = tempfile::tempdir().unwrap();
+    let sub = folder.path().join("parts");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("arm.urdf"),br#"<robot><link name="arm"><visual><geometry><mesh filename="part.ply"/></geometry></visual></link></robot>"#).unwrap();
+    std::fs::write(
+        sub.join("part.ply"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../little-clip-core/tests/fixtures/models/face.ply"
+        )),
+    )
+    .unwrap();
+    let sources = Arc::new(Sources {
+        root: Arc::new(DocumentResources::in_directory(folder.path()).unwrap()),
+        remaining: AtomicU64::new(INPUT_BYTES),
+        remaining_notes: AtomicU64::new(NOTE_BYTES),
+        note_images: Default::default(),
+        edge: 120,
+    });
+    let Some(Preview::Image(tile, _)) =
+        sources.load("parts/arm.urdf", Kind::Card, &AtomicBool::new(false))
+    else {
+        panic!("Missing robot tile")
+    };
+    let pixels = tile.pixels();
+    // The origin alone paints a two-pixel square. A held mesh adds edges.
+    assert!(pixels.iter().filter(|c| **c != pixels[0]).count() > 20);
 }

@@ -125,7 +125,13 @@ fn geographic_imports_render_as_strips_cards_and_focused_maps() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/geography");
     let root = Arc::new(DocumentResources::in_directory(&dir).unwrap());
     let token = AtomicBool::new(false);
-    for name in ["harbor.kml", "harbor.kmz", "harbor.tcx", "harbor.fit"] {
+    for name in [
+        "harbor.kml",
+        "harbor.kmz",
+        "harbor.tcx",
+        "harbor.fit",
+        "harbor.osm",
+    ] {
         let path = dir.join(name);
         assert!(
             files::geography::load(&path, &token).geography().is_some(),

@@ -17,6 +17,11 @@ fn assembly_avatar_mesh_cloud_and_drawing_render_across_hosts() {
         "face.ply",
         "cloud.ply",
         "path.dxf",
+        "arm.urdf",
+        "lab.sdf",
+        "walk.bvh",
+        "survey.las",
+        "survey.laz",
     ] {
         let path = folder.join(name);
         let entry = directory
