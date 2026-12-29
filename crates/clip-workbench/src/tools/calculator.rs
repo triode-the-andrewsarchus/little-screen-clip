@@ -1,4 +1,5 @@
 //! Standard calculator. The tape owns immutable input snapshots and worker replies.
+mod builtins;
 mod check;
 pub(super) mod datetime;
 pub(super) mod expression;
@@ -999,14 +1000,20 @@ impl Calculator {
                             ("det [1 2; 3 4]", "Matrix determinant"),
                             ("factor x^4 - 1", "Factor a polynomial"),
                             ("solve x^2 - 1 = 0 for x", "Find roots"),
+                            ("x^2 + y where x = 3, y = 4", "Local substitution & constraints"),
+                            ("255 to hex · 360 to factors · 1.75 h to mixed", "Global output modifiers"),
+                            ("m_e * c^2 to MeV · 100 + 10% · 0xFF & 0x0F", "CODATA constants, %, base/bitwise"),
+                            ("2027-01-01 - 2026-12-29 · 2026-12-29 + 45 days", "Offline date/time arithmetic"),
+                            ("N(pi, 50)", "Arbitrary-precision decimal"),
                         ],
                     );
                     super::view::syntax_guide(
                         &mut cols[columns - 1],
-                        "Calculus and plots",
+                        "Calculus, ODEs and plots",
                         &[
                             ("diff sin(x^2) wrt x", "Differentiate"),
                             ("integral sin(x), x=0..pi", "Integrate over an interval"),
+                            ("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0)=1, y'(0)=0)", "Solve ODE / IVP"),
                             ("plot a*sin(b*x)", "Plot with adjustable parameters"),
                             ("plot sin(x), x=0..10", "Set a domain"),
                             ("onplot cos(x)", "Add to the last plot"),
@@ -1014,6 +1021,16 @@ impl Calculator {
                         ],
                     );
                 });
+                super::view::syntax_guide(
+                    ui,
+                    "Statistics, finance and number theory",
+                    &[
+                        ("median([1,3,2]), stdev(...), corr(xs, ys), linreg(xs, ys), quantile(xs, 0.25)", "Descriptive stats & regression"),
+                        ("normpdf(x), normcdf(x), binompdf(k, n, p), binomcdf, poissonpdf, poissoncdf", "Probability distributions"),
+                        ("pmt(r, n, pv), fv, pv, nper, rate, npv(r, cfs), irr(cfs), eff, nom", "Time value of money & cash flows"),
+                        ("perm(n, k), comb(n, k), isprime(n), nextprime(n), totient(n), modpow(a, e, m), modinv(a, m)", "Combinatorics & number theory"),
+                    ],
+                );
                 super::view::syntax_guide(
                     ui,
                     "LaTeX input (auto-detected)",

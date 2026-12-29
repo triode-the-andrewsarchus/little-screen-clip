@@ -970,7 +970,8 @@ impl Scope {
         for (name, val) in local_bindings {
             expr = substitute_var_in_expr(expr, &name, &val);
         }
-        if !where_clause.is_none() {
+        expr = super::builtins::lower_builtins(expr)?;
+        if where_clause.is_some() {
             lowered = expr.source();
         }
         let mut unit_output = None;

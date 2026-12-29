@@ -478,6 +478,30 @@ def evaluate(tree, quantity=False):
     if op == "factorint" and len(children) == 1:
         n = as_exact_int(evaluate(children[0], quantity))
         return sa.factor(sa.Integer(n))
+    if op == "perm" and len(children) == 2:
+        n = as_exact_int(evaluate(children[0], quantity))
+        k = as_exact_int(evaluate(children[1], quantity))
+        if k < 0 or k > n:
+            raise ValueError("perm requires 0 <= k <= n")
+        return sa.falling_factorial(sa.Integer(n), sa.Integer(k))
+    if op == "isprime" and len(children) == 1:
+        return bool(sa.is_prime(sa.Integer(as_exact_int(evaluate(children[0], quantity)))))
+    if op == "nextprime" and len(children) == 1:
+        return sa.next_prime(sa.Integer(as_exact_int(evaluate(children[0], quantity))))
+    if op == "totient" and len(children) == 1:
+        n = as_exact_int(evaluate(children[0], quantity))
+        if n <= 0:
+            raise ValueError("totient requires n > 0")
+        return sa.euler_phi(sa.Integer(n))
+    if op == "modpow" and len(children) == 3:
+        a = as_exact_int(evaluate(children[0], quantity))
+        e = as_exact_int(evaluate(children[1], quantity))
+        m = as_exact_int(evaluate(children[2], quantity))
+        return sa.power_mod(sa.Integer(a), sa.Integer(e), sa.Integer(m))
+    if op == "modinv" and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        m = as_exact_int(evaluate(children[1], quantity))
+        return sa.inverse_mod(sa.Integer(a), sa.Integer(m))
     if op in ("N", "n") and len(children) in (1, 2):
         val = evaluate(children[0], quantity)
         if len(children) == 2:

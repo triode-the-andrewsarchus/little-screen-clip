@@ -45,6 +45,9 @@ fn function(op: &str) -> Result<&'static str> {
         "binomial" => "Binomial",
         "gcd" => "GCD",
         "lcm" => "LCM",
+        "isprime" => "PrimeQ",
+        "nextprime" => "NextPrime",
+        "totient" => "EulerPhi",
         "min" => "Min",
         "max" => "Max",
         "len" => "Length",
@@ -175,6 +178,9 @@ impl Wolfram for Expr {
             }
             ("taylor", [f, x, a, n]) => format!("Normal[Series[{f},{{{x},{a},{n}}}]]"),
             ("log", [x, base]) => format!("Log[{base},{x}]"),
+            ("perm", [n, k]) => format!("(Factorial[{n}]/Factorial[({n})-({k})])"),
+            ("modpow", [a, e, m]) => format!("PowerMod[{a},{e},{m}]"),
+            ("modinv", [a, m]) => format!("PowerMod[{a},-1,{m}]"),
             ("N" | "n", [x, _]) => {
                 let digits = eval_int_bound(&children[1])?.clamp(1, 500);
                 format!("N[{x},{digits}]")

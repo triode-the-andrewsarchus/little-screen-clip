@@ -166,10 +166,10 @@ Support offline calendar date and time arithmetic in plain text inputs with a us
 
 Expose domain functions directly inside the main calculator rather than requiring users to switch to separate tabs.
 
-- [ ] **Statistics & Distributions:** Add `median`, `mode`, `stdev` / `std`, `cov`, `corr`, `linreg`, `normpdf` / `normcdf`, `binompdf` / `binomcdf`, `poissonpdf` / `poissoncdf`, and `quantile` / `percentile` (accepting vectors/lists or variadic arguments).
-- [ ] **Finance / Economics:** Add `pmt`, `fv`, `pv`, `nper`, `rate`, `npv`, `irr`, and compound-interest / effective-rate helpers cleanly on the AST and workers.
-- [ ] **Number Theory & Combinatorics:** Add `perm` (`nPr`), `comb` (`nCr`), `isprime`, `nextprime`, `primefactors` / `factorint`, `totient` (`phi`), `modpow`, and `modinv` with cross-engine voting and `check.rs` verification where applicable.
-- [ ] Update the calculator Syntax guide (`calculator.rs`) and add unit tests covering each function group across edge cases (empty lists, negative rates, non-prime/coprime inputs).
+- [x] **Statistics & Distributions:** Add `median`, `mode`, `stdev` / `std`, `cov`, `corr`, `linreg`, `normpdf` / `normcdf`, `binompdf` / `binomcdf`, `poissonpdf` / `poissoncdf`, and `quantile` / `percentile` (accepting vectors/lists or variadic arguments).
+- [x] **Finance / Economics:** Add `pmt`, `fv`, `pv`, `nper`, `rate`, `npv`, `irr`, and compound-interest / effective-rate helpers cleanly on the AST and workers.
+- [x] **Number Theory & Combinatorics:** Add `perm` (`nPr`), `comb` (`nCr`), `isprime`, `nextprime`, `primefactors` / `factorint`, `totient` (`phi`), `modpow`, and `modinv` with cross-engine voting and `check.rs` verification where applicable.
+- [x] Update the calculator Syntax guide (`calculator.rs`) and add unit tests covering each function group across edge cases (empty lists, negative rates, non-prime/coprime inputs).
 
 ---
 

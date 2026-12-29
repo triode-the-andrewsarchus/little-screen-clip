@@ -20,7 +20,7 @@ fn variable(s: &str) -> bool {
     clip_calc_engines::is_variable(s)
 }
 fn operation(op: &str) -> Result<&str> {
-    const ALLOWED: &str = "sin cos tan asin acos atan sinh cosh tanh log exp sqrt abs floor ceil round sign factorial binomial gcd lcm min max mean variance factor simplify expand solve integrate sum product det transpose inverse eigenvalues rref rank trace erf gamma limit bitand bitor bitxor";
+    const ALLOWED: &str = "sin cos tan asin acos atan sinh cosh tanh log exp sqrt abs floor ceil round sign factorial binomial gcd lcm min max mean variance factor simplify expand solve integrate sum product det transpose inverse eigenvalues rref rank trace erf gamma limit bitand bitor bitxor perm isprime nextprime";
     Ok(match op {
         "nthroot" => "surd",
         "ln" => "log",
@@ -29,6 +29,8 @@ fn operation(op: &str) -> Result<&str> {
         "integral" => "integrate",
         "simplify_full" => "simplify",
         "factorint" => "ifactor",
+        "totient" => "euler",
+        "modpow" => "powmod",
         "n" | "N" => "evalf",
         "arcsin" => "asin",
         "arccos" => "acos",
@@ -256,6 +258,7 @@ fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<Stri
         ("tensor_product", _) => fold_left("kron", args)?,
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
         ("bitnot", [x]) => format!("(-({x})-1)"),
+        ("modinv", [a, m]) => format!("powmod({a},-1,{m})"),
         ("subst", [f, x, v]) if children[1].1.is_empty() => {
             if !variable(&children[1].0) {
                 return Err("Expected a symbolic variable".into());

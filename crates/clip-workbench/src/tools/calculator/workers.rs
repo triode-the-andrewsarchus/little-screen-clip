@@ -933,4 +933,64 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_three_engines_evaluate_number_theory_and_distributions() {
+        let scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        for (src, expected_sub) in [
+            ("perm(5, 3)", "60"),
+            ("comb(5, 2)", "10"),
+            ("isprime(97)", "rue"),
+            ("nextprime(97)", "101"),
+            ("totient(36)", "12"),
+            ("phi(36)", "12"),
+            ("modpow(2, 10, 1000)", "24"),
+            ("modinv(3, 11)", "4"),
+            ("primefactors(360)", "2^3 * 3^2 * 5"),
+        ] {
+            let inp = scope.compile(src).unwrap();
+            let mut answers = Vec::new();
+            for (engine, w) in &workers {
+                let ans = eval_with_worker(w, &inp.expr)
+                    .unwrap_or_else(|e| panic!("{} failed on {src}: {e}", engine.name()));
+                assert!(
+                    ans.plain.contains(expected_sub),
+                    "{} expected '{expected_sub}' in '{}' for '{src}'",
+                    engine.name(),
+                    ans.plain
+                );
+                answers.push((*engine, ans));
+            }
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    assert_eq!(
+                        check::agree(&answers[i].1, &answers[j].1),
+                        Some(true),
+                        "{} ({}) disagreed with {} ({}) on {src}",
+                        answers[i].0.name(),
+                        answers[i].1.plain,
+                        answers[j].0.name(),
+                        answers[j].1.plain
+                    );
+                }
+            }
+        }
+
+        // Closed-form distribution evaluated across all 3 engines
+        let ncdf = scope.compile("normcdf(0)").unwrap().expr;
+        for (engine, w) in &workers {
+            let ans = eval_with_worker(w, &ncdf).unwrap();
+            let v = ans.value.unwrap_or_else(|| {
+                panic!(
+                    "{} missing value for normcdf(0): {}",
+                    engine.name(),
+                    ans.plain
+                )
+            });
+            assert!((v - 0.5).abs() < 1e-10, "{} got {v}", engine.name());
+        }
+    }
 }
