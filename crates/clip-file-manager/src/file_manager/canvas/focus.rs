@@ -10,6 +10,7 @@ use little_clip_core::{
     file_source::FileSource,
     jobs::task::Task,
 };
+pub(in crate::file_manager) use paper::Paper;
 use std::{fs::File, os::fd::AsRawFd, path::PathBuf, sync::LazyLock, time::Duration};
 use tempfile::TempDir;
 static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 5));
@@ -18,6 +19,7 @@ enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, TempDir),
     Midi(Box<crate::midi_view::MidiViewerState>),
+    Score(Box<files::reference::Viewer>),
     Analysis(Box<files::signal_view::Viewer>),
     Brushes(Box<files::brush_strip::Viewer>),
     Base(Box<files::bases::Viewer>),
@@ -127,6 +129,7 @@ impl Interaction {
                     score.tick(ui.ctx());
                     score.render_playback(ui, palette, &mut back);
                 }
+                View::Score(view) => view.ui(ui, &mut back, palette),
                 View::Analysis(view) => view.ui(ui, &mut back, palette, copies),
                 View::Brushes(view) => view.ui(ui, &mut back, palette),
                 View::Base(view) => view.ui(ui, &mut back, palette),

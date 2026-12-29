@@ -35,7 +35,8 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
     matches!(
         format,
         Some(Format::VcvPatch | Format::Embroidery | Format::Eda)
-    ) || brushes::is_brush_file(path)
+    ) || files::reference::is_score(path)
+        || brushes::is_brush_file(path)
         || document::is_office_document(path)
         || notebook::is_candidate_path(path)
         || path
@@ -65,6 +66,9 @@ pub(super) fn open_named(
         ))),
         Some(Format::VcvPatch) => Ok(View::Rack(Box::new(
             files::vcv_strip::Viewer::load(path, token)?.without_panel_actions(),
+        ))),
+        _ if files::reference::is_score(path) => Ok(View::Score(Box::new(
+            files::reference::Viewer::load(path, token, CompanionScope::SourceOnly)?,
         ))),
         _ if brushes::is_brush_file(path) => Ok(View::Brushes(Box::new(
             files::brush_strip::Viewer::load(path, token)?,

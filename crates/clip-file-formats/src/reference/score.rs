@@ -136,6 +136,14 @@ fn lily(text: &str) -> Vec<Mark> {
 }
 
 pub(super) fn compressed(bytes: &[u8]) -> Result<Preview, String> {
+    read(
+        "musicxml",
+        std::str::from_utf8(&unpack(bytes)?).map_err(|e| e.to_string())?,
+    )
+}
+
+/// Resolve the declared score with the same entry limits as the passive reader.
+pub fn unpack(bytes: &[u8]) -> Result<Vec<u8>, String> {
     use little_clip_core::zip_content::{archive, entry};
     let mut zip = archive(bytes)?;
     let manifest = entry(&mut zip, "META-INF/container.xml", 64 * 1024)?;
@@ -145,11 +153,7 @@ pub(super) fn compressed(bytes: &[u8]) -> Result<Preview, String> {
         .find(|n| n.has_tag_name("rootfile"))
         .and_then(|n| n.attribute("full-path"))
         .ok_or("Missing score in MusicXML archive")?;
-    let data = entry(&mut zip, name, 4 * 1024 * 1024)?;
-    read(
-        "musicxml",
-        std::str::from_utf8(&data).map_err(|e| e.to_string())?,
-    )
+    entry(&mut zip, name, 4 * 1024 * 1024)
 }
 
 fn xml(text: &str) -> Result<Vec<Mark>, String> {

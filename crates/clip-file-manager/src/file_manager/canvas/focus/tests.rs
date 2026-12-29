@@ -139,6 +139,8 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false));
     let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    put("score.ly", br#"{ c'4 r2. }"#);
+    assert!(matches!(load("score.ly").unwrap(), View::Score(_)));
     put(
         "work.base",
         b"views:\n  - type: table\n    name: Reading\n    order: [file.name, author]\n",

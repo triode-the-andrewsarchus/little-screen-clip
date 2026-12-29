@@ -3,6 +3,7 @@ mod assets;
 pub(super) use assets::playback::Playback;
 mod cards;
 mod focus;
+pub(super) use focus::Paper;
 mod paint;
 mod web;
 use super::{

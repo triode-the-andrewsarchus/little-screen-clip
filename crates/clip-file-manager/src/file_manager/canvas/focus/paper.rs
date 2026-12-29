@@ -1,13 +1,13 @@
 use super::*;
 use little_clip_core::ImageThumbnail;
 
-pub(super) struct Paper {
+pub(in crate::file_manager) struct Paper {
     file: Arc<File>,
     // Notebook readers select their decoder by suffix. Keep the isolated,
     // named source alive for page changes and high-resolution redraws.
     notebook: Option<Arc<TempDir>>,
     source: FileSource,
-    count: usize,
+    pub(in crate::file_manager) count: usize,
     page: usize,
     texture: Option<TextureHandle>,
     job: Option<Task<Option<ImageThumbnail>>>,

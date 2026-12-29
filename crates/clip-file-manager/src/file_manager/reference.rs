@@ -1,5 +1,6 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
+mod engraving;
 use super::{
     canvas::{Offline, Playback},
     media::{PreviewData, PreviewPayload},
@@ -8,6 +9,7 @@ use super::{
 use crate::{icons::Icon, shell::StudioShell, ui_appearance::WorkbenchColors};
 use clip_file_formats::reference::{self, Content, Track};
 use egui::{Align2, FontId, Rect, Ui};
+pub(super) use engraving::supported as is_score;
 use little_clip_core::{
     eda::CompanionScope, kernel_interface::DocumentResources, palette::AppPalette,
 };
@@ -36,7 +38,11 @@ fn sprite(bytes: Vec<u8>, token: &AtomicBool) -> Result<reference::Preview, Stri
     }
     reference::sprite::decode(&output.stdout).ok_or_else(|| "Invalid sprite preview".into())
 }
-fn read(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
+fn read(
+    path: &Path,
+    token: &AtomicBool,
+    focused: bool,
+) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
     let (bytes, source) =
         little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
             .map_err(|e| e.to_string())?;
@@ -44,8 +50,20 @@ fn read(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
         e.eq_ignore_ascii_case("aseprite")
             || e.eq_ignore_ascii_case("ase") && !bytes.starts_with(b"ASEF")
     });
+    let mut engraving = None;
     let doc = if sprite_file {
         sprite(bytes, token)?
+    } else if focused && is_score(path) && bytes.len() <= 4 << 20 {
+        let preview = reference::parse(path, &bytes).unwrap_or_else(|error| reference::Preview {
+            title: "Score".to_owned(),
+            content: Content::Lines(vec![(
+                "".to_owned(),
+                format!("Excerpt unavailable · {error}"),
+            )]),
+            image: None,
+        });
+        engraving = Some(engraving::Engraving::new(path, bytes));
+        preview
     } else {
         reference::parse(path, &bytes)?
     };
@@ -56,10 +74,12 @@ fn read(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
     let mut data = PreviewData::new(String::new(), doc.title, Icon::Text);
     data.payload = PreviewPayload::Reference(Arc::new(doc.content));
     data.image = doc.image;
-    Ok(data)
+    Ok((data, engraving))
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
-    read(path, token).unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
+    read(path, token, false)
+        .map(|(data, _)| data)
+        .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
 }
 pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {
     let Some(content) = ready.data.reference() else {
@@ -200,10 +220,11 @@ pub(super) struct Viewer {
     offline: Offline,
     link: super::canvas::Shortcut,
     sprite: AnimationControls,
+    engraving: Option<engraving::Engraving>,
 }
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
-        let data = read(path, token)?;
+        let (data, engraving) = read(path, token, true)?;
         let root = if matches!(scope, CompanionScope::Local)
             && matches!(
                 data.reference().map(AsRef::as_ref),
@@ -216,6 +237,7 @@ impl Viewer {
             None
         };
         Ok(Self {
+            engraving,
             ready: Ready::new(data),
             root,
             player: Player::default(),
@@ -227,6 +249,9 @@ impl Viewer {
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         StudioShell::new(&self.ready.data.detail, Icon::Text, palette, close)
             .render_header(ui, |_| {});
+        if self.engraving.as_mut().is_some_and(|score| score.show(ui)) {
+            return;
+        }
         if let Some(image) = self.ready.data.image.take() {
             self.ready.texture = Some(upload_texture(
                 ui.ctx(),
