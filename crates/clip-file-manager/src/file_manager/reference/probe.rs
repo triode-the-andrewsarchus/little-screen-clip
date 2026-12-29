@@ -9,7 +9,7 @@ use std::{
 pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
     matches!(
         little_clip_core::file_format::lowercase_extension(path).as_deref(),
-        Some("json" | "xml" | "mat" | "nc")
+        Some("json" | "xml" | "mat" | "nc" | "pxd" | "dupx" | "wfm")
     )
 }
 
@@ -25,7 +25,7 @@ pub(in crate::file_manager) fn recognize(
     let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
     let count = match ext.as_ref() {
         "json" | "xml" if len <= 8 << 20 => len,
-        "mat" | "nc" => len.min(128),
+        "mat" | "nc" | "pxd" | "dupx" | "wfm" => len.min(128),
         _ => return None,
     };
     let mut bytes = vec![0; count];
@@ -51,7 +51,7 @@ fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
         }
         "json" if clip_file_formats::inspection::blocks::detect_json(bytes) => Some("blocks"),
         "xml" if clip_file_formats::inspection::blocks::detect_xml(bytes) => Some("blocks"),
-        _ => None,
+        _ => little_clip_core::file_format::artwork_signature(ext, bytes),
     }
 }
 

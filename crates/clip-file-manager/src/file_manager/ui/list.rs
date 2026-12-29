@@ -172,7 +172,7 @@ impl<'a> ListPreviews<'a> {
                 position,
                 Some(
                     super::super::DocumentPosition::MinecraftMap
-                        | super::super::DocumentPosition::ZarrDataset
+                        | super::super::DocumentPosition::DocumentPackage
                 )
             ) {
                 actions.selection = Some((entry.path.clone(), false, false));
@@ -276,14 +276,14 @@ impl<'a> ListPreviews<'a> {
         palette: &AppPalette,
         response: &mut egui::Response,
     ) -> (Option<super::super::DocumentPosition>, bool) {
-        if entry.is_zarr_directory() {
+        if entry.is_document_package() {
             self.paths.insert(entry.path.clone());
             let ready = self.files.listing(entry);
             let body = super::information_strip(
                 ui,
                 rect,
                 entry,
-                ready.map_or("Zarr", |r| &r.data.detail),
+                ready.map_or("Document package", |r| &r.data.detail),
                 Some(self.columns),
                 colors,
             );
@@ -292,13 +292,13 @@ impl<'a> ListPreviews<'a> {
                 let open = ui
                     .interact(
                         body,
-                        ui.scope_id().with(("zarr", &entry.path)),
+                        ui.scope_id().with(("document-package", &entry.path)),
                         egui::Sense::click(),
                     )
-                    .on_hover_text("Open Zarr dataset")
+                    .on_hover_text("Open document preview")
                     .clicked();
                 return (
-                    open.then_some(super::super::DocumentPosition::ZarrDataset),
+                    open.then_some(super::super::DocumentPosition::DocumentPackage),
                     false,
                 );
             }

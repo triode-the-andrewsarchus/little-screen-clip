@@ -148,6 +148,9 @@ impl Record {
     }
 
     pub(super) fn paint(&self, parent: &mut Ui, rect: Rect, colors: WorkbenchColors) {
+        if files::reference::canvas_image(parent, rect, &self.ready) {
+            return;
+        }
         if rect.width() < 105. || rect.height() < 48. {
             parent.painter_at(rect).text(
                 rect.min,

@@ -69,7 +69,7 @@ impl Entry {
     }
 
     pub fn document_format(&self) -> Option<file_format::Format> {
-        if self.is_zarr_directory() {
+        if self.is_document_package() {
             return Some(file_format::Format::Reference);
         }
         self.regular_file
@@ -106,14 +106,11 @@ impl Entry {
     pub fn is_eda(&self) -> bool {
         self.document_format() == Some(file_format::Format::Eda)
     }
-    pub fn is_zarr_directory(&self) -> bool {
+    pub fn is_document_package(&self) -> bool {
         self.directory
             && self.system.is_none()
             && !self.symlink
-            && self
-                .path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("zarr"))
+            && !file_format::package_markers(&self.path).is_empty()
     }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()

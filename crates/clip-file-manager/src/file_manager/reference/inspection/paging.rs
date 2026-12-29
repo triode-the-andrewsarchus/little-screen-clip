@@ -170,7 +170,7 @@ impl Reader {
     fn frames(&mut self, ui: &mut Ui, f: &Frames) -> Option<usize> {
         let frame = if f.fps > 0. {
             self.transport
-                .show_buffered(ui, f.total, f.fps, self.task.is_some())
+                .show_timed(ui, f.total, f.fps, self.task.is_some(), &f.timestamps)
         } else {
             0
         };
@@ -211,7 +211,21 @@ pub(super) fn strip(ui: &Ui, rect: Rect, frames: &Frames) {
         return;
     }
     let t = ui.input(|i| i.time);
-    let idx = ((t * frames.fps as f64) as usize) % frames.count;
+    let (idx, delay) = if let Some(pts) = frames
+        .timestamps
+        .get(frames.first..=frames.first + frames.count)
+    {
+        let now = pts[0] + t.rem_euclid(pts[frames.count] - pts[0]);
+        let index = pts[..frames.count]
+            .partition_point(|&s| s <= now)
+            .saturating_sub(1);
+        (index, (pts[index + 1] - now).clamp(1. / 30., 1.) as f32)
+    } else {
+        (
+            ((t * frames.fps as f64) as usize) % frames.count,
+            1. / frames.fps.clamp(1., 30.),
+        )
+    };
     // The frame cache drops textures once the row scrolls out of view.
     let slot = ui.memory_mut(|m| {
         m.caches
@@ -227,19 +241,9 @@ pub(super) fn strip(ui: &Ui, rect: Rect, frames: &Frames) {
         ui.ctx()
             .load_texture("animation", image, egui::TextureOptions::LINEAR)
     });
-    let size = tex.resolution_vec2();
-    let dst = Rect::from_center_size(
-        rect.center(),
-        size * (rect.width() / size.x).min(rect.height() / size.y),
-    );
-    ui.painter_at(rect).image(
-        tex.id(),
-        dst,
-        Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-        Color32::WHITE,
-    );
+    paint_picture(ui, rect, tex);
     ui.ctx()
-        .request_repaint_after(Duration::from_secs_f32(1. / frames.fps.clamp(1., 30.)));
+        .request_repaint_after(Duration::from_secs_f32(delay));
 }
 fn page_controls(ui: &mut Ui, nav: &Navigation, at: &mut Location, last: usize) {
     if ui

@@ -252,15 +252,10 @@ impl Sources {
             Some(file) => (file, name),
             None => {
                 let directory = self.root.directory_reference(name).ok()?;
-                if Path::new(name)
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("zarr"))
-                {
-                    for marker in crate::file_manager::reference::ZARR_MARKERS {
-                        let marker = format!("{name}/{marker}");
-                        if let Some(file) = self.admit(&marker, Kind::Card) {
-                            return self.card(file, &marker, cancel);
-                        }
+                for marker in little_clip_core::file_format::package_markers(Path::new(name)) {
+                    let marker = format!("{name}/{marker}");
+                    if let Some(file) = self.admit(&marker, Kind::Card) {
+                        return self.card(file, &marker, cancel);
                     }
                 }
                 let marker = format!("{name}/level.dat");
@@ -865,5 +860,46 @@ fn zarr_directory_strip_and_canvas_resolve_the_same_marker_and_chunk() {
             arrays.first.as_ref().unwrap().values,
             [Some(4.), Some(3.), Some(2.), Some(1.)]
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires bubblewrap and Python with Pillow"]
+fn pixelmator_packages_share_the_preview_across_files_and_canvas() {
+    use crate::file_manager::reference;
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    use little_clip_core::eda::CompanionScope;
+    let tmp = tempfile::tempdir().unwrap();
+    let token = AtomicBool::new(false);
+    let sources = example_sources(tmp.path());
+    for ext in ["pxm", "pxd"] {
+        let name = format!("harbor.{ext}");
+        let folder = tmp.path().join(&name);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures")
+            .join(&name);
+        zip::ZipArchive::new(File::open(sample).unwrap())
+            .unwrap()
+            .extract(&folder)
+            .unwrap();
+        let strip = reference::load(&folder, &token);
+        let marker = reference::package_metadata(&folder).unwrap();
+        reference::Viewer::load(&marker, &token, CompanionScope::Local).unwrap();
+        let Some(Preview::Card(cards::Card::Record(card))) =
+            sources.load(&name, Kind::Card, &token)
+        else {
+            panic!("Missing package on Canvas: {name}");
+        };
+        for data in [strip.reference().map(AsRef::as_ref), card.reference()] {
+            let Some(Content::Inspection(report)) = data else {
+                panic!("Missing artwork in {name}")
+            };
+            let Visual::Artwork(art) = &report.visual else {
+                panic!("Missing artwork for {name}")
+            };
+            assert!(!art.previews.is_empty());
+            assert_eq!(report.summary, "520 × 320 px · 4 layers");
+        }
     }
 }

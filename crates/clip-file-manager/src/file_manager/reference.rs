@@ -2,16 +2,15 @@
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
 pub(super) mod probe;
-pub(super) const ZARR_MARKERS: [&str; 3] = ["zarr.json", ".zarray", ".zgroup"];
-pub(super) fn zarr_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
+pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
     let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
-    for name in ZARR_MARKERS {
+    for &name in little_clip_core::file_format::package_markers(dir) {
         if let Ok(file) = root.open_reference(name) {
             let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
             return Ok(source.path().to_owned());
         }
     }
-    Err("Missing Zarr metadata".into())
+    Err("Missing document package metadata".into())
 }
 
 pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<PreviewData, String>> {
@@ -28,7 +27,7 @@ pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<Previ
 }
 
 mod inspection;
-pub(super) use inspection::Inspector;
+pub(super) use inspection::{Inspector, canvas_image};
 
 pub(super) fn inspect(
     file: &mut std::fs::File,
@@ -94,15 +93,22 @@ fn read_inspection(
     let mut file =
         little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
-    let companions = if (matches!(ext, "vmt" | "zarr-directory")
-        && !matches!(focus, Some(CompanionScope::SourceOnly)))
+    let companions = if (matches!(
+        ext,
+        "vmt" | "zarr-directory" | "pxd-directory" | "pxm-directory"
+    ) && !matches!(focus, Some(CompanionScope::SourceOnly)))
         || matches!(focus, Some(CompanionScope::Local))
             && matches!(
                 ext,
                 "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
             ) {
-        path.parent()
-            .and_then(|p| DocumentResources::in_directory(p).ok())
+        let parent = path.parent();
+        let dir = if ext == "pxm-directory" {
+            parent.and_then(Path::parent)
+        } else {
+            parent
+        };
+        dir.and_then(|p| DocumentResources::in_directory(p).ok())
     } else {
         None
     };
@@ -156,12 +162,9 @@ fn read(
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     let marker;
-    let path = if path
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("zarr"))
-        && path.is_dir()
+    let path = if !little_clip_core::file_format::package_markers(path).is_empty() && path.is_dir()
     {
-        match zarr_metadata(path) {
+        match package_metadata(path) {
             Ok(file) => {
                 marker = file;
                 &marker

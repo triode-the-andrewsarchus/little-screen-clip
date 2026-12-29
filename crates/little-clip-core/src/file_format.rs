@@ -82,12 +82,56 @@ pub enum Format {
     IqCapture,
     Eda,
 }
+/// Markers are relative to the package root, never absolute desktop paths.
+pub fn package_markers(path: &Path) -> &'static [&'static str] {
+    match lowercase_extension(path).as_deref() {
+        Some("zarr") => &["zarr.json", ".zarray", ".zgroup"],
+        Some("pxd") => &["metadata.info"],
+        Some("pxm") => &["document/info"],
+        _ => &[],
+    }
+}
+
+/// A worker can identify these artwork names without overriding a Cython
+/// declaration, an oscilloscope trace or an unrelated project file.
+pub fn artwork_signature(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+    match ext {
+        "wfm"
+            if bytes.starts_with(b"\xd7\xcd\xc6\x9a")
+                || matches!(bytes.get(..6), Some([1 | 2, 0, 9, 0, 0, 1 | 3])) =>
+        {
+            Some("wmf")
+        }
+        "dupx" if matches!(bytes.get(..4), Some(b"SDPX" | b"XPDS")) => Some("dpx"),
+        "pxd"
+            if bytes.starts_with(b"PK\x03\x04")
+                || matches!(bytes.get(..2), Some([0x78, 0x01 | 0x5e | 0x9c | 0xda])) =>
+        {
+            Some("pxd")
+        }
+        _ => None,
+    }
+}
+
 /// Formats whose readers can inspect one already-open file, including large
 /// weights and packages that should not be copied to a Canvas workspace.
 pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
     if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
         if matches!(name, "zarr.json" | ".zarray" | ".zgroup") {
             return Some(Cow::Borrowed("zarr-directory"));
+        }
+        let parent = path.parent();
+        if name == "metadata.info"
+            && parent.is_some_and(|p| package_markers(p).contains(&"metadata.info"))
+        {
+            return Some(Cow::Borrowed("pxd-directory"));
+        }
+        if path.ends_with("document/info")
+            && parent
+                .and_then(Path::parent)
+                .is_some_and(|p| package_markers(p).contains(&"document/info"))
+        {
+            return Some(Cow::Borrowed("pxm-directory"));
         }
         for ext in ["pkg.tar.zst", "pkg.tar.xz", "psf.gz", "psfu.gz", "pcf.gz"] {
             if name
@@ -174,6 +218,20 @@ fn is_inspection(ext: &str) -> bool {
             | "sqfs"
             | "clip"
             | "sketch"
+            | "ai"
+            | "cdr"
+            | "eps"
+            | "emf"
+            | "wmf"
+            | "cgm"
+            | "afphoto"
+            | "afdesign"
+            | "afpub"
+            | "pxm"
+            | "dpx"
+            | "drm"
+            | "heics"
+            | "heifs"
             | "idml"
             | "vmf"
             | "vpk"
@@ -318,6 +376,7 @@ pub fn recognize_engineering(path: &Path, cancel: &AtomicBool) -> Option<Format>
 }
 
 enum EngineeringProbe {
+    Artwork,
     Csv,
     Binary,
     Touchstone,
@@ -336,6 +395,7 @@ impl EngineeringProbe {
         use crate::engineering::{packets, tags};
 
         Some(match lowercase_extension(path)?.as_ref() {
+            "wfm" | "pxd" | "dupx" => Self::Artwork,
             "csv" => Self::Csv,
             "bin" => Self::Binary,
             "ts" => Self::Touchstone,
@@ -360,6 +420,7 @@ impl EngineeringProbe {
         match self {
             Self::Csv | Self::Binary => scope::HEADER_BYTES,
             Self::Touchstone | Self::NetworkCapture => 64 * 1024,
+            Self::Artwork => 8,
             Self::DsView => 4,
             Self::FlipperRadio => pulses::HEADER_BYTES,
             Self::Icom | Self::Can => can::HEADER_BYTES,
@@ -377,6 +438,9 @@ impl EngineeringProbe {
         let tag_format =
             |format| tags::recognizes_with_length(bytes, path, length).then_some(format);
         match self {
+            Self::Artwork => {
+                artwork_signature(&lowercase_extension(path)?, bytes).map(|_| Format::Reference)
+            }
             Self::Csv => radio::is_chirp_csv(bytes)
                 .then_some(Format::RadioProgramming)
                 .or_else(scope_format),
@@ -434,6 +498,35 @@ pub fn is_midi(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn art_suffix_collisions_need_positive_evidence() {
+        assert_eq!(artwork_signature("pxd", b"cdef int i"), None);
+        assert_eq!(artwork_signature("pxd", b"PK\x03\x04"), Some("pxd"));
+        assert_eq!(artwork_signature("wfm", b":WFM#003"), None);
+        assert_eq!(artwork_signature("wfm", b"\xd7\xcd\xc6\x9a"), Some("wmf"));
+        assert_eq!(artwork_signature("dupx", b"XPDS"), Some("dpx"));
+        assert_eq!(artwork_signature("dupx", b"<?xml"), None);
+        for ext in [
+            "ai", "eps", "cdr", "emf", "wmf", "cgm", "afdesign", "afphoto", "afpub", "pxm", "dpx",
+            "drm", "heics", "heifs",
+        ] {
+            assert_eq!(
+                Format::for_path(Path::new(&format!("harbor.{ext}"))),
+                Some(Format::Reference)
+            );
+        }
+        for (marker, ext) in [
+            ("a.PXD/metadata.info", "pxd-directory"),
+            ("b.pxm/document/info", "pxm-directory"),
+        ] {
+            assert_eq!(
+                inspection_extension(Path::new(marker)).as_deref(),
+                Some(ext)
+            );
+        }
+        assert_eq!(inspection_extension(Path::new("a.txt/metadata.info")), None);
+    }
+
     #[test]
     fn snort_capture_names_require_a_valid_packet_header() {
         let directory = tempfile::tempdir().unwrap();

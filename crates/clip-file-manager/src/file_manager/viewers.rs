@@ -326,8 +326,8 @@ impl Viewers {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
-                    let marker = matches!(position, Some(super::DocumentPosition::ZarrDataset))
-                        .then(|| super::reference::zarr_metadata(source))
+                    let marker = matches!(position, Some(super::DocumentPosition::DocumentPackage))
+                        .then(|| super::reference::package_metadata(source))
                         .transpose()?;
                     load_file_session(
                         marker.as_deref().unwrap_or(source),

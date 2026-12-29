@@ -130,10 +130,19 @@ fn resource_folder(
     path: &Path,
     ext: &str,
 ) -> Option<DocumentResources> {
-    if !matches!(ext, "vmt" | "zarr-directory") {
+    if !matches!(
+        ext,
+        "vmt" | "zarr-directory" | "pxd-directory" | "pxm-directory"
+    ) {
         return None;
     }
-    let parent = path.parent()?.to_str()?;
+    let parent = path.parent()?;
+    let parent = if ext == "pxm-directory" {
+        parent.parent()?
+    } else {
+        parent
+    }
+    .to_str()?;
     root?
         .directory_reference(if parent.is_empty() { "." } else { parent })
         .ok()

@@ -33,6 +33,27 @@ impl Transport {
             self.frame = next % frames;
         }
     }
+    fn advance_timed(&mut self, stamps: &[f64], dt: f64) {
+        let count = stamps.len() - 1;
+        self.frame = self.frame.min(count - 1);
+        if !self.playing || dt <= 0. {
+            return;
+        }
+        let length = stamps[count] - stamps[0];
+        let elapsed = stamps[self.frame] - stamps[0] + self.remainder + dt * f64::from(self.speed);
+        if !self.looping && elapsed >= length {
+            self.frame = count - 1;
+            self.playing = false;
+            self.remainder = 0.;
+            return;
+        }
+        let time = stamps[0] + elapsed.rem_euclid(length);
+        self.frame = stamps[..count]
+            .partition_point(|&t| t <= time)
+            .saturating_sub(1);
+        self.remainder = time - stamps[self.frame];
+    }
+
     /// Draw the controls and return the selected zero-based frame.
     pub fn show(&mut self, ui: &mut egui::Ui, frames: usize, fps: f32) -> usize {
         self.show_buffered(ui, frames, fps, false)
@@ -46,6 +67,19 @@ impl Transport {
         fps: f32,
         buffering: bool,
     ) -> usize {
+        self.show_timed(ui, frames, fps, buffering, &[])
+    }
+
+    /// Pass a validated table of presentation times in seconds, including the final end.
+    /// A constant-rate source can omit the table.
+    pub fn show_timed(
+        &mut self,
+        ui: &mut egui::Ui,
+        frames: usize,
+        fps: f32,
+        buffering: bool,
+        timestamps: &[f64],
+    ) -> usize {
         if frames < 2 {
             self.frame = 0;
             self.playing = false;
@@ -53,7 +87,13 @@ impl Transport {
         }
         let fps = fps.clamp(0.01, 1000.);
         let dt = ui.input(|i| i.stable_dt.min(0.25));
-        self.advance(frames, if buffering { 0. } else { f64::from(dt * fps) });
+        let dt = if buffering { 0. } else { dt };
+        let timed = timestamps.len() == frames + 1 && timestamps[frames] > timestamps[0];
+        if timed {
+            self.advance_timed(timestamps, f64::from(dt));
+        } else {
+            self.advance(frames, f64::from(dt * fps));
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(if self.playing { "Pause" } else { "Play" })
@@ -62,6 +102,7 @@ impl Transport {
                 self.playing = !self.playing;
                 if self.playing && self.frame == frames - 1 {
                     self.frame = 0;
+                    self.remainder = 0.;
                 }
             }
             if ui
@@ -75,7 +116,11 @@ impl Transport {
                 "{} / {}   {:.2} s",
                 self.frame + 1,
                 frames,
-                self.frame as f32 / fps
+                if timed {
+                    timestamps[self.frame] - timestamps[0]
+                } else {
+                    self.frame as f64 / f64::from(fps)
+                }
             ));
             ui.checkbox(&mut self.looping, "Loop");
             ui.add(
@@ -86,9 +131,14 @@ impl Transport {
             );
         });
         if self.playing && !buffering {
+            let delay = if timed {
+                (timestamps[self.frame + 1] - timestamps[self.frame] - self.remainder) as f32
+            } else {
+                1. / fps
+            };
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f32(
-                    (1. / (fps * self.speed)).clamp(0.008, 0.1),
+                    (delay / self.speed).clamp(0.008, 0.1),
                 ));
         }
         self.frame
@@ -98,6 +148,26 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variable_frame_times_survive_buffering_wrap_and_stop() {
+        let times = [0., 0.125, 0.625, 0.75];
+        let mut t = Transport {
+            playing: true,
+            ..Default::default()
+        };
+        t.advance_timed(&times, 0.25);
+        assert_eq!(t.frame, 1);
+        t.advance_timed(&times, 0.);
+        t.advance_timed(&times, 0.375);
+        assert_eq!(t.frame, 2);
+        t.advance_timed(&times, 0.125);
+        assert_eq!(t.frame, 0);
+        t.looping = false;
+        t.advance_timed(&times, 1.);
+        assert!(!t.playing);
+        assert_eq!(t.frame, 2);
+    }
+
     #[test]
     fn buffering_preserves_play_intent_without_advancing() {
         let mut transport = Transport {

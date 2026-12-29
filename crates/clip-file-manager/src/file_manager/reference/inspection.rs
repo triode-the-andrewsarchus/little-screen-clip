@@ -475,6 +475,31 @@ fn with_summary(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) -> Rect {
     art
 }
 
+// Artwork fills its node even at overview zoom. The focused viewer retains
+// the source records and navigation, which a narrow card would clip.
+pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) -> bool {
+    let Some(super::Content::Inspection(report)) = ready.data.reference().map(AsRef::as_ref) else {
+        return false;
+    };
+    match (&report.visual, &ready.texture) {
+        (Visual::Artwork(_), Some(texture)) => paint_picture(ui, rect, texture),
+        (Visual::Frames(frames), _) if frames.fps > 0. => paging::strip(ui, rect, frames),
+        _ => return false,
+    }
+    true
+}
+
+fn paint_picture(ui: &Ui, rect: Rect, tex: &egui::TextureHandle) {
+    let size = tex.resolution_vec2();
+    let fitted = size * (rect.size() / size).min_elem();
+    ui.painter_at(rect).image(
+        tex.id(),
+        Rect::from_center_size(rect.center(), fitted),
+        Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+}
+
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
     if !rect.is_positive() {
         return;

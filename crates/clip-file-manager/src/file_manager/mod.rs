@@ -162,7 +162,7 @@ pub(super) enum DocumentPosition {
     DatabaseTable(usize),
     GeographicFeature(usize),
     MinecraftMap,
-    ZarrDataset,
+    DocumentPackage,
     ToolpathLine(usize),
     SampleRegion(usize, usize),
     SubtitleCue(usize),
@@ -1103,7 +1103,7 @@ impl FileManager {
                 source == &path
                     && matches!(
                         position,
-                        DocumentPosition::MinecraftMap | DocumentPosition::ZarrDataset
+                        DocumentPosition::MinecraftMap | DocumentPosition::DocumentPackage
                     )
             })
         {
