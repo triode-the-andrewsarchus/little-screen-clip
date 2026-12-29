@@ -1080,35 +1080,36 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Byte-class distribution visualizations (ASCII/printable, zero/null, whitespace, high-entropy/compressed/encrypted, control bytes)
     - [ ] Byte entropy maps and sliding-window entropy profiles
     - [ ] Additional BLAKE3 and MD5 identifiers
-- [ ] System packages, disk images, and virtualization
+- [x] System packages, disk images, and virtualization
+  - [x] Shared strips, Files viewers, Canvas previews and decoded comparisons. Size treemaps count listed files once. Zoomable maps distinguish physical image sections, guest allocation and readable MBR/GPT partitions. Uninspected ranges stay unknown. No mounting, execution, external media access or tracker requests.
   - [x] `.deb` — Debian 2.0 packages, control metadata, dependencies, file tree, folder totals and embedded PNG icons. Linux package previews read about 10,000 entries through isolated libarchive and never run installation scripts.
     - [x] Debian control metadata (Package, Version, Architecture, Maintainer, Depends, Description)
   - [x] `.rpm` — RPM headers, required package names and a CPIO payload tree. Signatures are not verified.
     - [x] RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor)
   - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
   - [x] `.msi` — Windows Installer product metadata and declared directory, component and file tables. No installation, action execution or transform evaluation.
-  - [ ] `.appx`, `.msix` — Windows App package
+  - [x] `.appx`, `.msix` — Windows application identity, icon, publisher, version, architecture, target devices, dependencies, capabilities and file inventory. Signature presence is unverified. Browse supported members in Archive contents.
   - [x] `.crx` — Chrome extension v2/v3 container, manifest fields, requested permissions, host scopes, icon and inventory
   - [x] `.xpi` — Firefox WebExtension manifest fields, requested permissions, host scopes, icon and inventory
   - [x] `.dmg` — UDIF trailer, partition layout and supported single-volume inventories without mounting.
   - [x] `.iso` — ISO 9660 optical disc image
     - [x] Volume descriptors (volume identifier, system identifier, publisher, preparer, timestamps)
-  - [x] Identified `.img` — MBR, GPT and filesystem signatures, supported volume inventories via sandboxed 7-Zip. XFS and exFAT show geometry. Multiple volumes retain their partition map.
-  - [ ] `.chd` — Compressed Hunks of Data (MAME / RetroArch lossless compressed optical disc and hard-drive image; media type, hunk size, compression codec, SHA-1 checksum, and track metadata)
-  - [ ] `.vdi` — VirtualBox disk image
-  - [ ] `.vmdk` — VMware virtual disk image
-  - [ ] `.vbox` — VirtualBox virtual machine settings
-  - [ ] `.ova`, `.ovf` — Open Virtualization Format archive and package
-  - [ ] `.qcow2` — QEMU Copy-On-Write disk image v2/v3 (virtual disk size, allocated cluster count, backing file chain, cluster size, compression, encryption flag, and internal snapshot table)
+  - [x] Identified `.img` — MBR, GPT and filesystem signatures, supported volume inventories via sandboxed 7-Zip. Standalone FAT12/16/32 images show bounded cluster allocation. XFS and exFAT show geometry. Multiple volumes retain their partition map.
+  - [x] `.chd` — CHD v3–5 media, hunk geometry, compression, declared SHA-1 digests, disk geometry and track metadata. Optical maps use recorded frame counts. Uncompressed v5 disks show mapped hunks. Other layouts show stored sections. No hunk decompression or checksum verification.
+  - [x] `.vdi` — VirtualBox 1.1 dynamic, fixed and differencing disk geometry, identifiers and block allocation.
+  - [x] `.vmdk` — VMware sparse and legacy COWD allocation, compression and descriptor extents. External extents and parent hints remain references.
+  - [x] `.vbox` — VirtualBox machine, CPU, memory, enabled adapters, storage controllers and attachments. Saved snapshots stay separate from current hardware.
+  - [x] `.ova`, `.ovf` — Virtual systems and collections, hardware and network diagrams, deployment options, disk references and bounded TAR package inventory. Seek past disk contents.
+  - [x] `.qcow2` — QEMU v2/v3 guest capacity, cluster geometry, allocated guest cluster count, active allocation, extended L2 subclusters, compression, encryption, immediate backing reference and internal snapshot table. No traversal of external backing chains or snapshot data.
   - [x] `.squashfs`, `.sqfs` — SquashFS compressed read-only filesystem (superblock stats, compression algorithm [zstd, xz, gzip], inode counts, and directory tree preview without full extraction)
   - [x] `.AppImage` — type 2 Linux application bundles. 7-Zip reads the embedded SquashFS inventory, desktop metadata and available PNG icon without launching the application.
-  - [ ] `.torrent` — BitTorrent metainfo file
-    - [ ] Torrent metainfo dictionary (name, piece length, announce list, creation date, created by, comment)
+  - [x] `.torrent` — Offline BitTorrent v1, v2 and hybrid inventories. File sizes, piece ranges and alignment padding are kept separate.
+    - [x] Name, piece length and count, tracker origins, creation time, creator and comment. Omit tracker credentials, paths and queries.
 - [ ] Archives
   - [x] `.7z`, `.rar` — inventories, member previews and bounded private browsing snapshots through Python 3 and libarchive.
     - [ ] Encrypted or linked members.
   - [x] `.bz2`, `.gz`, `.xz`, `.zst` — standalone compressed-stream previews.
-  - [ ] `.cab` — Windows Cabinet archive
+  - [x] `.cab` — Windows Cabinet folder compression, file inventory and supported member previews via isolated libarchive. Split sets show header metadata only.
   - [x] `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tzst` — TAR member inventories and previews.
   - [x] `.zip` — archive members and previews
     - [ ] Central directory file comments and archive comment metadata

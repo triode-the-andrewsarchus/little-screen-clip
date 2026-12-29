@@ -1596,9 +1596,7 @@ fn load_scoped(
         Kind::Document(Format::Calendar) => {
             super::calendar::Viewer::load(path, cancelled).map(Loaded::Calendar)
         }
-        Kind::Document(Format::Reference) => super::reference::Viewer::load(path, cancelled, scope)
-            .map(Box::new)
-            .map(Loaded::Reference),
+        Kind::Document(Format::Reference) => load_reference(path, scope, cancelled),
         Kind::Document(Format::JsonCanvas) => super::canvas::Viewer::load(path, cancelled, scope)
             .map(Box::new)
             .map(Loaded::Canvas),
@@ -1660,6 +1658,25 @@ fn load_scoped(
         Kind::Pdf | Kind::Scene | Kind::Model => FileSource::capture(path).map(|_| Loaded::Path),
     }
 }
+fn load_reference(
+    path: &Path,
+    scope: little_clip_core::eda::CompanionScope,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Loaded, String> {
+    // Windows packages open on their manifest or inventory. The archive reader
+    // adds a member browser when the source fits its stricter browsing limits.
+    if matches!(
+        little_clip_core::file_format::inspection_extension(path).as_deref(),
+        Some("cab" | "appx" | "msix")
+    ) && let Ok(viewer) = super::container_preview::archive::Viewer::load(path, cancelled)
+    {
+        return Ok(Loaded::Archive(Box::new(viewer)));
+    }
+    super::reference::Viewer::load(path, cancelled, scope)
+        .map(Box::new)
+        .map(Loaded::Reference)
+}
+
 fn load_video(path: &Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<Loaded, String> {
     video::prepare(path).map(Loaded::Video).or_else(|error| {
         // 5.7K and 8K camera tracks can exceed the playback pixel budget.

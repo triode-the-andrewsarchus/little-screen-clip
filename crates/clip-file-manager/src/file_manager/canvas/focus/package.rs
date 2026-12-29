@@ -1,4 +1,4 @@
-//! A ZIP remains browsable even if the matching reader rejects its payload.
+//! An archive remains browsable even if the matching reader rejects its payload.
 use super::*;
 use little_clip_core::{file_source::open_regular_file, zip_content};
 
@@ -107,6 +107,9 @@ fn extension(label: &str, file: &File) -> Option<&'static str> {
     Some(match label {
         "Java archive" => "jar",
         "Android package" => "apk",
+        "Windows Cabinet" => "cab",
+        "AppX application" => "appx",
+        "MSIX application" => "msix",
         "Sketch package" => "sketch",
         "InDesign package" => "idml",
         "EPUB package" => "epub",

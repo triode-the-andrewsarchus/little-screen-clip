@@ -1,14 +1,15 @@
 //! Inspect package and disk inventories without mounting images or invoking
 //! installers, scripts, binaries from packages or commands in desktop entries.
-use super::{ImageThumbnail, Inspection, Report, graph, sandbox};
+use super::{ImageThumbnail, Inspection, Report, sandbox};
 use little_clip_core::file_inventory::format_size;
 use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
 
-/// Shared with Files' read-only RAR and 7-Zip stream worker.
+/// Shared with Files' read-only RAR, Cabinet and 7-Zip stream worker.
 pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
 
 #[derive(serde::Deserialize)]
 struct Package {
+    ranges: Vec<(u64, u64, usize, String)>,
     fields: Vec<(String, String)>,
     files: Vec<(String, String, u64)>,
     limited: bool,
@@ -16,8 +17,9 @@ struct Package {
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let script = format!(
-        "{LIBARCHIVE_READER}\n{}\n{}\n{}",
+        "{LIBARCHIVE_READER}\n{}\n{}\n{}\n{}",
         include_str!("applications.py"),
+        include_str!("windows.py"),
         include_str!("disk.py"),
         include_str!("software.py")
     );
@@ -66,6 +68,9 @@ impl Package {
             "rpm" => "RPM package",
             "appimage" => "AppImage",
             "msi" => "Windows Installer",
+            "msix" => "MSIX application",
+            "appx" => "AppX application",
+            "cab" => "Windows Cabinet",
             "dmg" => "Apple disk image",
             "img" => "Raw disk image",
             _ => "Arch Linux package",
@@ -90,39 +95,55 @@ impl Package {
                 break;
             }
         }
-        storage_summary(&mut report, &self.files);
-        let mut count = 0;
-        let mut total = 0_u64;
-        let first = report.rows.len();
-        for (path, kind, size) in self.files {
-            let value = if kind == "Directory" {
-                format!("{} · contents", format_size(size))
-            } else {
-                count += 1;
-                total = total
-                    .checked_add(size)
-                    .ok_or("Package inventory size overflow")?;
-                format_size(size)
-            };
-            if !report.row(path, value, format!("{kind} · {size} bytes")) {
-                break;
+        if !self.ranges.is_empty() {
+            report.map_size(packed, "bytes");
+            for (start, end, row, kind) in self.ranges {
+                report.map_range(start, end, row, &kind);
             }
         }
-        report.summary = if disk && count == 0 {
-            format!("{} on disk · image metadata", format_size(packed))
-        } else {
-            format!(
-                "{} on disk · {count} file{} · {} listed",
-                format_size(packed),
-                if count == 1 { "" } else { "s" },
-                format_size(total)
-            )
-        };
-        if first < report.rows.len() {
-            graph::file_tree(&mut report, first);
-        }
-        Ok(report)
+        inventory(report, self.files, packed, disk)
     }
+}
+
+fn inventory(
+    mut report: Report,
+    files: Vec<(String, String, u64)>,
+    packed: u64,
+    disk: bool,
+) -> Result<Report, String> {
+    storage_summary(&mut report, &files);
+    let mut sizes = Vec::new();
+    let mut count = 0;
+    let mut total = 0_u64;
+    let first = report.rows.len();
+    for (path, kind, size) in files {
+        let value = if kind == "Directory" {
+            format!("{} · contents", format_size(size))
+        } else {
+            count += 1;
+            total = total
+                .checked_add(size)
+                .ok_or("Package inventory size overflow")?;
+            format_size(size)
+        };
+        if !report.row(path, value, format!("{kind} · {size} bytes")) {
+            break;
+        }
+        sizes.push(if kind == "Directory" { 0 } else { size });
+    }
+    report.summary = if count == 0 {
+        let kind = if disk { "image" } else { "package" };
+        format!("{} on disk · {kind} metadata only", format_size(packed))
+    } else {
+        format!(
+            "{} on disk · {count} file{} · {} listed",
+            format_size(packed),
+            if count == 1 { "" } else { "s" },
+            format_size(total)
+        )
+    };
+    report.inventory(first, &sizes);
+    Ok(report)
 }
 
 fn storage_summary(report: &mut Report, files: &[(String, String, u64)]) {
@@ -217,6 +238,20 @@ mod tests {
             assert!(report.title.contains("ATLAS"));
             assert!(report.rows.iter().any(|r| r.name == expected));
             assert!(report.rows.iter().any(|r| r.name == "TIDES.CSV"));
+            assert!(!report.storage.tree.is_empty());
+            let layout = report.storage.map.unwrap();
+            assert_eq!(layout.size, bytes.len() as u64);
+            assert!(!layout.ranges.is_empty());
+            if expected == "Filesystem" {
+                let used = layout.ranges.iter().find(|r| r.kind == "In use").unwrap();
+                assert_eq!((used.start, used.end), (2048, 3584));
+            }
+            assert!(
+                layout
+                    .ranges
+                    .iter()
+                    .all(|r| r.end <= layout.size && r.row < report.rows.len())
+            );
             assert!(!report.limited);
         }
         let xml = dmg.len() - 512 + 216;
@@ -292,3 +327,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod windows_tests;

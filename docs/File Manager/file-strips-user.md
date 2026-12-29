@@ -284,6 +284,8 @@ Folder and archive strips show items inside a container. Binary strips show posi
 - **Binary thumbnail** An executable can supply its own icon. Otherwise the square shows a pattern made from the file’s SHA-256 hash. Hover over either to read the full fingerprint.
 - **Byte values** Read from the start of the file on the left to the end on the right. Darker marks mean lower byte values and brighter marks mean higher ones. Dense regions show averages. The example repeats the values 0 through 255.
 - **Offsets and sections** Hover over the byte strip to find a position. The prefix `0x` means the byte offset is in hexadecimal. Colored spans identify named sections when Files recognizes the file structure.
+- **Sizes** Compare the listed, unpacked sizes of files and directories by area. Open a folder in the treemap to see its contents. The file tree also includes empty files.
+- **Disk layout** Follow byte offsets from left to right. Colored regions describe the image structure or guest mappings. A mapped sector can still be free inside the guest filesystem.
 - **Linux system entries** The eye icon marks a row you can inspect in desktop Files. The summary describes the device or kernel object. In the synthetic null device example, **1:3** is the major and minor device number, followed by what happens on reads and writes.
 
 | Format | File names | Preview |
@@ -295,10 +297,21 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [Chrome extensions](strip:chrome-extension) | .crx | Check requested permissions and host access before browsing the included files. |
 | [Firefox extensions](strip:firefox-extension) | .xpi | Review the WebExtension manifest and browse files without installing the extension. |
 | [Windows Installer](strip:installer) | .msi | Check the product, version, publisher and declared file destinations without installing anything. |
+| [AppX applications](strip:appx) | .appx | Check package identity, publisher, capabilities and dependencies. |
+| [MSIX applications](strip:msix) | .msix | Inspect the package manifest, declared device support and the sizes of bundled files. |
+| [Windows cabinets](strip:cab) | .cab | Check the compression method and file inventory. Open the archive to preview supported members of a standalone cabinet. |
 | [Apple disk images](strip:apple-disk) | .dmg | Read the UDIF layout and available volume contents without mounting. |
 | [Disk images](strip:disk-image) | .img | Recognized partition maps and volumes. Select a directory to see listed sizes. |
 | [ISO 9660 images](strip:iso) | .iso | Read volume details and compare directory sizes without mounting the disc. |
 | [SquashFS images](strip:squashfs) | .squashfs .sqfs | Check the compression method, inode count and block size, then browse the directory tree. |
+| [VirtualBox disks](strip:vdi) | .vdi | Compare guest capacity with mapped blocks. A partition band appears when the guest header is readable. |
+| [VMware disks](strip:vmdk) | .vmdk | Inspect sparse grains or descriptor extents. Separate disk files stay closed. |
+| [QEMU disks](strip:qcow2) | .qcow2 | Compare mapped and backed ranges. Check for saved snapshots and backing references. |
+| [VirtualBox machines](strip:vbox) | .vbox | Follow connections from the machine to controllers, storage and network adapters. |
+| [Virtual appliance descriptors](strip:ovf) | .ovf | Check the systems and their declared hardware, disks and networks. |
+| [Virtual appliance archives](strip:ova) | .ova | Inspect the enclosed descriptor and archive inventory without extracting disks. |
+| [CHD media](strip:chd) | .chd | Inspect stored hunk geometry and compression. Optical tracks show relative lengths in frames. |
+| [BitTorrent metainfo](strip:torrent) | .torrent | See the file order and piece boundaries. No trackers or peers are contacted. |
 | [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. Recognized ZIP documents can switch between their reader and **Archive contents**. |
 | [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
 | [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |

@@ -1,5 +1,5 @@
 """Read package metadata and bytes on stdout. The host prepends libarchive.py,
-applications.py and disk.py.
+applications.py, windows.py and disk.py.
 No executable is invoked from the package and no archive path is written.
 """
 
@@ -13,6 +13,7 @@ class Inventory:
     def __init__(self, ext):
         self.ext = ext
         self.fields = []
+        self.ranges = []
         self.files = {}
         self.remaining = 1 << 20
         self.limited = False
@@ -28,6 +29,12 @@ class Inventory:
             self.limited = True
         if len(self.fields) < 384:
             self.fields.append((key[:64], value[:2048]))
+
+    def region(self, label, offset, length, value=None):
+        index = len(self.fields)
+        self.field(label, value or f"{length} bytes at {offset}")
+        if len(self.fields) > index and length > 0:
+            self.ranges.append((offset, offset + length, index, label))
 
     def add(self, path, kind, size):
         parts = [s for s in path.split("/") if s and s != "."]
@@ -66,7 +73,7 @@ class Inventory:
 
     def inspect(self, path, kind, size, payload):
         name = self.add(path, kind, size)
-        if not name or kind != "File" or not 0 < size <= 2 << 20:
+        if self.ext == "cab" or not name or kind != "File" or not 0 < size <= 2 << 20:
             return
         if self.ext.startswith("pkg.") and name in (".PKGINFO", ".BUILDINFO", ".INSTALL"):
             arch_fields(self, name, payload())
@@ -83,7 +90,7 @@ class Inventory:
 
     def emit(self):
         files = [(k, *v) for k, v in sorted(self.files.items())]
-        package = dict(fields=self.fields, files=files, limited=self.limited)
+        package = dict(fields=self.fields, files=files, limited=self.limited, ranges=self.ranges)
         data = json.dumps(package, ensure_ascii=False).encode()
         if len(data) + len(self.icon) >= (5 << 20):
             self.icon = b""
@@ -337,6 +344,10 @@ def iso(inv, f):
                 inv.field(key, value)
             inv.field("Logical blocks", str(int.from_bytes(b[80:84],"little")))
             inv.field("Block bytes", str(int.from_bytes(b[128:130],"little")))
+            size = os.fstat(f.fileno()).st_size
+            inv.region("System area", 0, 32768)
+            inv.region("Primary descriptor", f.tell() - 2048, 2048)
+            inv.region("Volume remainder", f.tell(), size - f.tell())
             filesystem(inv, "Iso")
             return
     raise ValueError("No ISO 9660 primary volume")
@@ -351,6 +362,17 @@ def squash(inv,f):
                        ("Block bytes",block),("Inodes",inodes),("Fragments",fragments),
                        ("Filesystem bytes",size),("Created (Unix)",timestamp)):
         inv.field(key,str(value))
+    tables = struct.unpack("<6Q", f.read(48))
+    sections = sorted((pos, key) for pos, key in zip(tables, (
+        "ID table", "Extended attributes", "Inodes", "Directories", "Fragments", "Export table"
+    )) if 96 <= pos < size)
+    start = 96
+    inv.region("Superblock", 0, start)
+    label = "Data blocks"
+    for end, next_label in sections + [(size, "")]:
+        if end > start:
+            inv.region(label, start, end - start)
+        start, label = end, next_label
     filesystem(inv, "SquashFS")
 
 
@@ -403,8 +425,10 @@ def filesystem(inv, fmt):
 def main(ext):
     inv = Inventory(ext)
     with open("/input", "rb", buffering=0) as f:
-        if ext in ("jar", "war", "ear", "crx", "xpi", "apk"):
+        if ext in ("jar", "war", "ear", "crx", "xpi", "apk", "appx", "msix"):
             application(inv, f)
+        elif ext == "cab":
+            cabinet(inv, f)
         elif ext == "msi":
             installer(inv, f)
         elif ext in ("dmg", "img"):

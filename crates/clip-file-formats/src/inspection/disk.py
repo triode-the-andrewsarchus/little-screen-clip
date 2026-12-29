@@ -1,5 +1,6 @@
 """Windows Installer databases and disk images in the isolated inventory worker."""
 import codecs
+from itertools import groupby
 
 
 def installer_strings(pool, data):
@@ -129,7 +130,8 @@ def dmg_trailer(inv, f):
         if length:
             if start + length > size - 512:
                 raise ValueError("UDIF section outside image")
-            inv.field(label, f"{length} bytes at {start}")
+            inv.region(label, start, length)
+    inv.region("UDIF trailer", size - 512, 512)
     sectors, = struct.unpack_from(">Q", trailer, 492)
     inv.field("Virtual size", f"{sectors * 512} bytes")
 
@@ -174,7 +176,10 @@ def disk_partitions(inv, f, fmt):
         if not item.get("Path"):
             continue
         kind, value = partition_info(f, fmt, item)
-        inv.field("Section" if fmt == "Dmg" else "Partition", value)
+        if fmt == "Dmg":
+            inv.field("Section", value)
+        else:
+            inv.region("Partition", int(item["Offset"]), int(item.get("Size") or 0), value)
         if kind:
             volumes.append(kind)
         if len(inv.fields) == 384:
@@ -199,6 +204,10 @@ def disk_image(inv, f):
         return
     header = f.read(32774)
     fmt = volume_format(header)
+    if fmt and fmt not in ("Iso", "SquashFS"):
+        length = os.fstat(f.fileno()).st_size
+        if fmt != "FAT" or not fat_layout(inv, f, header, length):
+            inv.region(fmt + " volume", 0, length)
     if fmt == "Iso":
         iso(inv, f)
     elif fmt == "SquashFS":
@@ -238,3 +247,70 @@ def volume_geometry(inv, header, fmt, size):
         inv.field("Volume sectors", str(sectors))
         inv.field("Sector Size", str(1 << header[108]))
         inv.field("Clusters", str(struct.unpack_from("<I", header, 92)[0]))
+
+
+def fat_entry_kind(table, cluster, bits):
+    pos = (cluster * bits) // 8
+    if bits == 12:
+        value = (int.from_bytes(table[pos:pos + 2], "little") >> (4 * (cluster % 2))) & 4095
+    else:
+        value = int.from_bytes(table[pos:pos + bits // 8], "little") & 0x0fffffff
+    if value == 0:
+        return "Free"
+    if value == (1 << min(bits, 28)) - 9:
+        return "Bad cluster"
+    return "In use"
+
+
+def fat_runs(inv, table, start, stride, bits, count):
+    # Inspect an independent bounded prefix of a single FAT. A damaged chain
+    # cannot make us follow a cluster outside the image or loop.
+    kinds = (fat_entry_kind(table, i + 2, bits) for i in range(min(count, 262144)))
+    first = 0
+    for kind, run in groupby(kinds):
+        if len(inv.fields) >= 320:
+            break
+        length = sum(1 for _ in run)
+        inv.region(kind, start + first * stride, length * stride)
+        first += length
+    if first < count:
+        inv.limited = True
+        inv.region("Uninspected", start + first * stride, (count - first) * stride)
+
+
+def fat_table(f, count, sector, reserved, copies, per_copy, flags):
+    bits = (12 if count < 4085 else 16) if flags is None else 32
+    active = flags & 15 if bits == 32 and flags & 128 else 0
+    if active >= copies or (count + 2) * bits > per_copy * sector * 8:
+        return None
+    f.seek((reserved + active * per_copy) * sector)
+    size = ((min(count, 262144) + 2) * bits + 7) // 8
+    table = f.read(size)
+    if len(table) != size:
+        return None
+    return bits, table
+
+
+def fat_layout(inv, f, boot, length):
+    if len(boot) < 512:
+        return False
+    sector, unit, reserved, copies, root, small, _, short = struct.unpack_from("<HBHBHHBH", boot, 11)
+    if sector not in (512, 1024, 2048, 4096) or unit not in (1, 2, 4, 8, 16, 32, 64, 128):
+        return False
+    large, long_size, flags = struct.unpack_from("<IIH", boot, 32)
+    sectors, per_copy = small or large, short or long_size
+    root_size = (root * 32 + sector - 1) // sector
+    data = reserved + per_copy * copies + root_size
+    count = (sectors - data) // unit
+    if not reserved or not copies or count <= 0 or sectors * sector > length:
+        return False
+    found = fat_table(f, count, sector, reserved, copies, per_copy, flags if not short else None)
+    if not found:
+        return False
+    bits, table = found
+    inv.region("Reserved", 0, reserved * sector)
+    inv.region(f"FAT{bits} tables", reserved * sector, copies * per_copy * sector)
+    if root_size:
+        inv.region("Root directory", (data - root_size) * sector, root_size * sector)
+    fat_runs(inv, table, data * sector, unit * sector, bits, count)
+    return True

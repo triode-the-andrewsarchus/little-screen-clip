@@ -1,4 +1,4 @@
-"""Read a pinned RAR or 7-Zip stream. Only emit metadata and requested bytes.
+"""Read a pinned RAR, Cabinet or 7-Zip stream. Only emit metadata and requested bytes.
 
 No member name is ever used to open a path. The parent sets resource limits,
 validates names and sizes again and handles any private snapshot output.
@@ -29,7 +29,8 @@ def member_type(entry):
 
 
 def scan(archive, kind, request, budget, path):
-    for name in (("7zip",) if kind == "7z" else ("rar", "rar5")):
+    formats = {"7z": ("7zip",), "rar": ("rar", "rar5"), "cab": ("cab",)}
+    for name in formats[kind]:
         enable = bind("read_support_format_" + name, c.c_int, ptr)
         check(archive, enable(archive))
     check(archive, open_file(archive, path.encode(), 64 * 1024))

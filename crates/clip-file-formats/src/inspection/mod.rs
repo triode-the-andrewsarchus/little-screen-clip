@@ -1,14 +1,19 @@
 //! Bounded, passive inspection from a single retained ordinary file. Rows carry
 //! their visual data so a selection in a strip and a reader uses the same source.
+mod appliance;
 pub mod arrays;
 pub mod artwork;
 mod bibliography;
 pub mod blocks;
+mod chd;
 #[cfg(test)]
 mod collections_tests;
 pub mod levels;
 mod software;
+pub mod storage;
 pub(crate) mod streaming;
+mod torrent;
+mod virtual_disk;
 pub mod visual;
 pub mod voxel;
 pub use software::LIBARCHIVE_READER;
@@ -54,6 +59,7 @@ pub struct Report {
     /// Indices of paragraphs or slides in reading order, excluding metadata.
     pub reading_order: Vec<usize>,
     pub visual: Visual,
+    pub storage: storage::Storage,
     pub limited: bool,
     pub offline: Option<std::sync::Arc<str>>,
     pub navigation: Option<paging::Navigation>,
@@ -258,6 +264,7 @@ impl Report {
                 .map(|(_, name)| name.capacity())
                 .sum::<usize>()
             + self.lane_colors.len() * 32
+            + self.storage.heap_bytes()
             + self.summary.capacity()
             + self.title.capacity()
             + self.rows.capacity() * size_of::<Row>()
@@ -334,7 +341,11 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
     match ext {
         "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
         "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
-        "msi" | "dmg" | "img" => software::read(file, ext, cancel),
+        "msi" | "dmg" | "img" | "msix" | "appx" | "cab" => software::read(file, ext, cancel),
+        "ova" | "ovf" | "vbox" => appliance::read(file, ext, cancel),
+        "vdi" | "vmdk" | "qcow2" => virtual_disk::read(file, ext, cancel),
+        "chd" => chd::read(file, cancel),
+        "torrent" => torrent::read(file, cancel),
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
         "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
         | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"

@@ -2,13 +2,46 @@
 use super::{AtomicBool, Facts, File, Path, ReadCheck};
 use crate::file_manager::reference::probe;
 use clip_file_formats::inspection;
-use little_clip_core::file_format::lowercase_extension;
+use little_clip_core::file_format::{inspection_extension, lowercase_extension};
 use std::{collections::BTreeMap, os::unix::fs::FileExt};
 
 fn matches_source(path: &Path, ext: &str, token: &AtomicBool, held: Option<&File>) -> bool {
     let playlist = matches!(ext, "m3u" | "m3u8");
     if !playlist && !matches!(ext, "key" | "mpd" | "img") {
-        return matches!(ext, "msi" | "wpd" | "pages" | "dmg" | "m4s" | "insv");
+        return matches!(
+            ext,
+            "deb"
+                | "rpm"
+                | "pkg.tar.zst"
+                | "pkg.tar.xz"
+                | "jar"
+                | "ear"
+                | "war"
+                | "apk"
+                | "appimage"
+                | "iso"
+                | "sqfs"
+                | "squashfs"
+                | "crx"
+                | "xpi"
+                | "msi"
+                | "wpd"
+                | "pages"
+                | "dmg"
+                | "m4s"
+                | "insv"
+                | "appx"
+                | "msix"
+                | "cab"
+                | "ova"
+                | "ovf"
+                | "vbox"
+                | "vdi"
+                | "vmdk"
+                | "qcow2"
+                | "chd"
+                | "torrent"
+        );
     }
     let opened;
     let file = if let Some(f) = held {
@@ -28,12 +61,16 @@ fn matches_source(path: &Path, ext: &str, token: &AtomicBool, held: Option<&File
     head[..n].windows(8).any(|s| s == b"\n#EXT-X-")
 }
 
+fn comparison_extension(path: &Path) -> Option<std::borrow::Cow<'_, str>> {
+    inspection_extension(path).or_else(|| lowercase_extension(path))
+}
+
 pub(super) fn candidate(path: &Path, token: &AtomicBool) -> bool {
-    lowercase_extension(path).is_some_and(|ext| matches_source(path, &ext, token, None))
+    comparison_extension(path).is_some_and(|ext| matches_source(path, &ext, token, None))
 }
 
 pub(super) fn load(path: &Path, file: &mut File, token: &AtomicBool, facts: &mut Facts) -> bool {
-    let Some(ext) = lowercase_extension(path) else {
+    let Some(ext) = comparison_extension(path) else {
         return false;
     };
     if !matches_source(path, &ext, token, Some(file)) {
@@ -84,6 +121,42 @@ fn add(facts: &mut Facts, report: inspection::Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_candidates_use_the_same_torrent_records_as_the_viewer() {
+        let cancel = AtomicBool::new(false);
+        for ext in [
+            "ova",
+            "ovf",
+            "vbox",
+            "vdi",
+            "vmdk",
+            "qcow2",
+            "chd",
+            "appx",
+            "msix",
+            "cab",
+            "pkg.tar.zst",
+        ] {
+            let name = format!("Survey.{ext}");
+            assert!(candidate(Path::new(&name), &cancel), "{ext}");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Survey.TORRENT");
+        std::fs::write(
+            &path,
+            b"d4:infod6:lengthi4e4:name4:data12:piece lengthi4e6:pieces20:01234567890123456789ee",
+        )
+        .unwrap();
+        let mut facts = Facts::default();
+        assert!(load(
+            &path,
+            &mut File::open(&path).unwrap(),
+            &cancel,
+            &mut facts
+        ));
+        assert!(facts.0["data · 0001"].contains("pieces 0–0"));
+    }
+
     #[test]
     fn long_record_names_and_multibyte_paragraphs_retain_their_endings() {
         let mut report = inspection::Report::default();

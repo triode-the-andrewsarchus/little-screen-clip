@@ -12,6 +12,10 @@ from zipfile import ZipFile
 import zlib
 
 from doc_disk_samples import disk_examples
+from doc_storage_samples import storage_examples
+from doc_appliance_samples import appliance_examples
+from doc_virtual_disks import virtual_disk_examples
+from doc_windows_packages import windows_examples
 from doc_dwf_sample import dwf_example
 from doc_office_samples import office_examples
 from doc_pads_sample import pads_example
@@ -525,6 +529,10 @@ def samples(root):
     model_examples(paths, sample)
     asset_examples(sample)
     disk_examples(sample)
+    storage_examples(sample)
+    appliance_examples(sample)
+    virtual_disk_examples(sample)
+    windows_examples(sample)
     dwf_example(sample)
     pads_example(sample)
     office_examples(sample)

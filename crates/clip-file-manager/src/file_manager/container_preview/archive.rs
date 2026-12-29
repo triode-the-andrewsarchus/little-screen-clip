@@ -501,6 +501,44 @@ mod tests {
             check: ReadCheck::default(),
         }
     }
+
+    #[test]
+    #[ignore = "requires bubblewrap and libarchive"]
+    fn windows_packages_open_native_first_and_browse_bounded_member_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = AtomicBool::new(false);
+        let script = concat!(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scripts/doc_windows_packages.py"
+            )),
+            "\nimport sys\next = sys.argv[1]\n",
+            "sys.stdout.buffer.write(cabinet_sample() if ext == 'cab' else windows_package(ext, b''))",
+        );
+        for (ext, ordinal, expected) in [
+            ("cab", 1, "Height in metres"),
+            ("appx", 2, "Atlas Pocket Guide"),
+            ("msix", 2, "Atlas Tide Log"),
+        ] {
+            let output = little_clip_core::CommandRequest::new("python3")
+                .args(["-I", "-B", "-c", script, ext])
+                .timeout(Duration::from_secs(5))
+                .max_output_bytes(32 * 1024)
+                .run()
+                .unwrap();
+            assert!(output.status.success(), "{}", output.stderr_lossy());
+            let path = dir.path().join(format!("sample.{ext}"));
+            std::fs::write(&path, output.stdout).unwrap();
+            let mut viewer = Viewer::load(&path, &token).unwrap();
+            assert!(viewer.native.is_some() && !viewer.contents, "{ext}");
+            viewer.select(ordinal);
+            assert!(viewer.contents && viewer.selected == Some(ordinal));
+            let data = preview(&request(viewer.file_source(), ordinal), &token);
+            assert!(data.text.contains(expected), "{ext}: {}", data.detail);
+            assert!(!dir.path().join("Guide").exists());
+        }
+    }
+
     #[test]
     fn archive_member_ordinals_survive_sorting_and_full_inventory_exceeds_inline_cards() {
         let root = tempfile::tempdir().unwrap();

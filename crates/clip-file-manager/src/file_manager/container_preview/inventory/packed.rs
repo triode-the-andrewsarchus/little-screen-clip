@@ -1,4 +1,4 @@
-//! Read-only RAR and 7-Zip access with the system libarchive in a disposable
+//! Read-only RAR, Cabinet and 7-Zip access with the system libarchive in a disposable
 //! process. The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};

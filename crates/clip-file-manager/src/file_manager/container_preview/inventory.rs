@@ -212,12 +212,19 @@ fn scan(
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    match extension.as_str() {
-        "zip" => zip(file, cancel, members),
-        "7z" | "rar" => packed::load(file, &extension, cancel, members),
+    let mut listing = match extension.as_str() {
+        "zip" | "appx" | "msix" => zip(file, cancel, members),
+        "7z" | "rar" | "cab" => packed::load(file, &extension, cancel, members),
         "tar" => tar(file, cancel, members),
         _ => compressed::load_path(file, path, cancel, members),
-    }
+    }?;
+    listing.package = match extension.as_str() {
+        "cab" => Some("Windows Cabinet"),
+        "appx" => Some("AppX application"),
+        "msix" => Some("MSIX application"),
+        _ => listing.package,
+    };
+    Ok(listing)
 }
 
 fn zip(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<Inventory, String> {

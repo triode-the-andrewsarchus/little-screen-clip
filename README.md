@@ -95,7 +95,7 @@ requires Cargo, and the Python readers need system pip and compatible wheels.
 
 For DjVu, XPS and dotLottie previews, install the readers you need
 (`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
-bubblewrap and system Python with Pillow. Package inspection uses libarchive.
+bubblewrap and system Python with Pillow. Package and standalone Cabinet inventories use libarchive.
 Type 2 AppImages, MSI packages, DMG and raw disk images, SquashFS and
 ISO 9660 inventories also need 7-Zip. For WordPerfect, Pages and Keynote
 install the libwpd and libetonyek tools (`wpd2raw`, `pages2raw` and `key2raw`).

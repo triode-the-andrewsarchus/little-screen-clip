@@ -19,6 +19,8 @@ from time import monotonic
 ARTWORK_READERS = {
     'illustrator': ('pdfinfo', 'pdftocairo', 'gs'),
     'eps': ('gs',),
+    **dict.fromkeys(('appx', 'msix', 'cab'), ()),
+    **dict.fromkeys(('installer', 'disk-image', 'apple-disk'), ('7zz',)),
     **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('inkscape', 'rsvg-convert')),
     **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ()),
     'film': ('ffmpeg',),
@@ -27,7 +29,7 @@ ARTWORK_READERS = {
 
 
 def isolated_readers(command, target, name):
-    # Artwork workers inherit only /usr from this sandbox. Keep executables
+    # Isolated package and artwork workers inherit only /usr from this sandbox. Keep executables
     # scoped to the active sample, even inside the nested sandbox.
     readers = ARTWORK_READERS.get(name.removeprefix('viewer-'))
     if readers is not None:

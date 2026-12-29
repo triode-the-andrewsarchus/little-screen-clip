@@ -36,14 +36,14 @@ impl Graph {
             + self.sheets.iter().map(String::capacity).sum::<usize>()
     }
 }
-struct Diagram {
+pub(super) struct Diagram {
     report: Report,
     graph: Graph,
     sheet: usize,
     ids: HashMap<String, usize>,
 }
 impl Diagram {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         Self {
             report: Report::new(name),
             graph: Graph::default(),
@@ -51,7 +51,7 @@ impl Diagram {
             ids: HashMap::new(),
         }
     }
-    fn sheet(&mut self, title: &str) -> Result<usize, String> {
+    pub(super) fn sheet(&mut self, title: &str) -> Result<usize, String> {
         let i = self.graph.sheets.len();
         if i >= 256 {
             return Err("Sheet limit reached".into());
@@ -60,7 +60,7 @@ impl Diagram {
         self.graph.sheets.push(title.chars().take(128).collect());
         Ok(i)
     }
-    fn node(
+    pub(super) fn node(
         &mut self,
         label: &str,
         kind: &str,
@@ -91,7 +91,7 @@ impl Diagram {
         }
         Ok(i)
     }
-    fn edge(&mut self, a: usize, b: usize) -> Result<(), String> {
+    pub(super) fn edge(&mut self, a: usize, b: usize) -> Result<(), String> {
         if self.graph.edges.len() >= 50000 {
             return Err("Too many connections".into());
         }
@@ -132,7 +132,7 @@ impl Diagram {
         }
         Ok(())
     }
-    fn finish(mut self) -> Result<Report, String> {
+    pub(super) fn finish(mut self) -> Result<Report, String> {
         if self.graph.nodes.is_empty() {
             return Err("No viewable nodes".into());
         }

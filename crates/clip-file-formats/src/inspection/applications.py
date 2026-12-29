@@ -147,16 +147,35 @@ def check_crx(f):
         raise ValueError("Missing CRX payload")
 
 
+def application_icon(inv, read, names, candidates):
+    # Optional artwork can be damaged independently of the package manifest.
+    for candidate in candidates[:12]:
+        path = candidate.lstrip("/")
+        if path not in names or not path.lower().endswith((".png", ".webp")):
+            continue
+        try:
+            data = read(path)
+        except (ValueError, RuntimeError, OSError, zipfile.BadZipFile):
+            inv.limited = True
+            continue
+        if data.startswith((b"\x89PNG\r\n\x1a\n", b"RIFF")):
+            inv.icon = data
+            inv.field("Icon candidate", path)
+            return
+
+
 def application(inv, f):
     if inv.ext == "crx":
         check_crx(f)
+    windows = inv.ext in ("appx", "msix")
     with zipfile.ZipFile(f) as archive:
         names = {}
         for info in archive.infolist():
             if inv.remaining < 0 or len(inv.files) > 10000:
                 inv.limited = True
                 break
-            key = inv.add(info.filename, "Directory" if info.is_dir() else "File", info.file_size)
+            path = info.filename.replace("\\", "/") if windows else info.filename
+            key = inv.add(path, "Directory" if info.is_dir() else "File", info.file_size)
             if key:
                 names[key] = info
 
@@ -165,6 +184,8 @@ def application(inv, f):
         for path in ("META-INF/MANIFEST.MF", "AndroidManifest.xml", "manifest.json"):
             if path in archive.NameToInfo:
                 names[path] = archive.getinfo(path)
+        if windows:
+            windows_metadata(archive, names)
 
         def read(name):
             info = names.get(name)
@@ -173,10 +194,6 @@ def application(inv, f):
             with archive.open(info) as stream:
                 return stream.read((2 << 20) + 1)
 
-        parser = {"apk": apk, "xpi": extension, "crx": extension}.get(inv.ext, java)
-        for path in parser(inv, read, names)[:12]:
-            path = path.lstrip("/")
-            if path in names and path.lower().endswith((".png", ".webp")) and names[path].file_size <= 2 << 20:
-                inv.icon = read(path)
-                inv.field("Icon candidate", path)
-                break
+        parser = {"apk": apk, "xpi": extension, "crx": extension,
+                  "appx": windows_app, "msix": windows_app}.get(inv.ext, java)
+        application_icon(inv, read, names, parser(inv, read, names))

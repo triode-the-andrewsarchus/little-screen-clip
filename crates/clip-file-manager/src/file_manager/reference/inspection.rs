@@ -4,6 +4,7 @@ mod blocks;
 mod graph;
 mod levels;
 mod paging;
+mod storage;
 mod visual;
 mod voxel;
 use super::{AppPalette, Ready, WorkbenchColors};
@@ -14,6 +15,7 @@ use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
 pub(in crate::file_manager) struct Inspector {
     offline: super::Offline,
     graph: graph::View,
+    storage: storage::State,
     pager: paging::Reader,
     artwork: artwork::State,
     arrays: arrays::State,
@@ -90,7 +92,24 @@ impl Inspector {
             });
         }
         let height = (ui.available_height() * 0.43).max(30.);
-        let selected = match &doc.visual {
+        if let Some(index) = self.visualization(ui, ready, doc, c, height) {
+            self.select(index);
+        }
+        self.records(ui, doc);
+    }
+
+    fn visualization(
+        &mut self,
+        ui: &mut Ui,
+        ready: &Ready,
+        doc: &Report,
+        c: WorkbenchColors,
+        height: f32,
+    ) -> Option<usize> {
+        if let Some(selection) = self.storage.show(ui, doc, c, height, self.selected) {
+            return selection;
+        }
+        match &doc.visual {
             Visual::Artwork(data) => self.artwork.show(ui, doc, data, height, c, self.selected),
             Visual::Arrays(data) => self.arrays.show(ui, doc, data, height, c, self.selected),
             Visual::Blocks(data) => self.blocks.show(ui, doc, data, height, c, self.selected),
@@ -109,11 +128,7 @@ impl Inspector {
                 self.show_record(ui, ready, doc, height, c);
                 None
             }
-        };
-        if let Some(index) = selected {
-            self.select(index);
         }
-        self.records(ui, doc);
     }
 
     fn document_text(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) -> bool {
@@ -589,6 +604,12 @@ fn paint_picture(ui: &Ui, rect: Rect, tex: &egui::TextureHandle) {
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
     if !rect.is_positive() {
         return;
+    }
+    if doc.storage.map.is_some()
+        || (!doc.storage.tree.is_empty()
+            && matches!(&doc.visual, Visual::Graph(g) if g.inventory_start.is_some()))
+    {
+        return storage::strip(ui, with_summary(ui, rect, doc, c), doc, c);
     }
     if matches!(doc.visual, Visual::List) && !doc.reading_order.is_empty() {
         return facts(
