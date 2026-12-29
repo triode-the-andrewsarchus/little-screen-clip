@@ -519,7 +519,48 @@ pub(super) fn lower_builtins(expr: Expr) -> Result<Expr> {
         }
 
         // ---- Statistics ----
+        "avg" => {
+            let empty_scope = super::expression::Scope::default();
+            if args
+                .iter()
+                .any(|a| super::units::has_any_unit_syntax(a, &empty_scope))
+            {
+                return Ok(Expr(op, args));
+            }
+            let items: &[Expr] = if args.len() == 1 && args[0].0 == "list" {
+                &args[0].1
+            } else if args.len() == 1
+                && args[0].0 == "vector"
+                && args[0].1.len() == 1
+                && args[0].1[0].0 == "list"
+            {
+                &args[0].1[0].1
+            } else {
+                &args
+            };
+            if items.is_empty() {
+                return Err("avg requires at least one value.".into());
+            }
+            let n = items.len();
+            let sum = items
+                .iter()
+                .cloned()
+                .reduce(|acc, e| Expr("+".into(), vec![acc, e]))
+                .unwrap();
+            if n == 1 {
+                Ok(sum)
+            } else {
+                Ok(Expr("/".into(), vec![sum, Expr(n.to_string(), vec![])]))
+            }
+        }
         "median" => {
+            let empty_scope = super::expression::Scope::default();
+            if args
+                .iter()
+                .any(|a| super::units::has_any_unit_syntax(a, &empty_scope))
+            {
+                return Ok(Expr(op, args));
+            }
             let mut xs = eval_const_list(&args, "median")?;
             xs.sort_by(f64::total_cmp);
             let n = xs.len();

@@ -288,6 +288,16 @@ impl Row {
         } else if !self.pending() {
             ui.weak("Select this row for details.");
         }
+        if let Some(warn) = self
+            .input
+            .unit_output
+            .as_ref()
+            .and_then(|u| u.warning.as_deref())
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, warn);
+            });
+        }
         clicked
     }
 }
@@ -684,6 +694,12 @@ impl Calculator {
                         let diags = cached.analysis.diagnostics.clone();
                         let compiled_source =
                             cached.analysis.compiled.as_ref().map(|c| c.lowered.clone());
+                        let unit_warning = cached
+                            .analysis
+                            .compiled
+                            .as_ref()
+                            .and_then(|c| c.unit_output.as_ref())
+                            .and_then(|u| u.warning.clone());
                         let numeric_val = cached.numeric_val;
                         let first_kind = diags.first().map(|d| d.kind);
 
@@ -735,6 +751,13 @@ impl Calculator {
                         {
                             ui.weak("Incomplete LaTeX…");
                         }
+                        if diags.is_empty()
+                            && let Some(warn) = &unit_warning
+                        {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(ui.visuals().warn_fg_color, warn);
+                            });
+                        }
                         for diag in diags.iter().take(2) {
                             let color = match diag.kind {
                                 latex::DiagnosticKind::Incomplete => ui.visuals().warn_fg_color,
@@ -770,16 +793,12 @@ impl Calculator {
                     Ok(ev) => expression::PlainInterpretation {
                         expanded: Some(format!("{} → {}", ev.expanded, ev.result)),
                         notes: ev.notes,
-                        approx: None,
-                        error: None,
-                        incomplete: false,
+                        ..Default::default()
                     },
                     Err(e) => expression::PlainInterpretation {
-                        expanded: None,
                         notes: vec![format!("Date ({})", df.label())],
-                        approx: None,
                         error: Some(e),
-                        incomplete: false,
+                        ..Default::default()
                     },
                 }
             } else if let Some(body) = plot::overlay_command(&self.prompt) {
@@ -822,6 +841,8 @@ impl Calculator {
         }
         let border = if interp.error.is_some() && !interp.incomplete {
             ui.visuals().error_fg_color
+        } else if interp.warning.is_some() {
+            ui.visuals().warn_fg_color
         } else {
             hex_to_c32(&palette.chrome_border)
         };
@@ -854,6 +875,11 @@ impl Calculator {
                 if !interp.notes.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         ui.weak(interp.notes.join(" · "));
+                    });
+                }
+                if let Some(warn) = &interp.warning {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().warn_fg_color, warn);
                     });
                 }
                 if let Some(err) = &interp.error {

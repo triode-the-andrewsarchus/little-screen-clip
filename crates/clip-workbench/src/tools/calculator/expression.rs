@@ -30,6 +30,7 @@ pub struct PlainInterpretation {
     pub expanded: Option<String>,
     pub notes: Vec<String>,
     pub approx: Option<f64>,
+    pub warning: Option<String>,
     pub error: Option<String>,
     pub incomplete: bool,
 }
@@ -360,6 +361,7 @@ pub(crate) fn is_reserved_function_name(name: &str) -> bool {
             | "min"
             | "max"
             | "mean"
+            | "avg"
             | "variance"
             | "len"
             | "factor"
@@ -520,17 +522,15 @@ impl Scope {
                 Ok(compiled) => PlainInterpretation {
                     expanded: Some(compiled.lowered),
                     notes: vec![format!("Plot ({})", compiled.expr.0)],
-                    approx: None,
-                    error: None,
-                    incomplete: false,
+                    ..Default::default()
                 },
                 Err(e) => PlainInterpretation {
                     expanded: Some(input),
                     notes: vec!["Plot".into()],
-                    approx: None,
                     incomplete: is_incomplete_syntax_error(&e)
                         || has_unbalanced_delimiters(&normalized),
                     error: Some(e),
+                    ..Default::default()
                 },
             };
         }
@@ -549,17 +549,15 @@ impl Scope {
                 Ok(compiled) => PlainInterpretation {
                     expanded: Some(compiled.lowered),
                     notes: vec!["ODE solve".into()],
-                    approx: None,
-                    error: None,
-                    incomplete: false,
+                    ..Default::default()
                 },
                 Err(e) => PlainInterpretation {
                     expanded: Some(format!("dsolve({dsolve_args_raw})")),
                     notes: vec!["ODE solve".into()],
-                    approx: None,
                     incomplete: is_incomplete_syntax_error(&e)
                         || has_unbalanced_delimiters(&normalized),
                     error: Some(e),
+                    ..Default::default()
                 },
             };
         }
@@ -627,9 +625,8 @@ impl Scope {
             return PlainInterpretation {
                 expanded: Some(format!("{name}({}) = {rhs_expanded}", params.join(", "))),
                 notes,
-                approx: None,
                 error,
-                incomplete: false,
+                ..Default::default()
             };
         }
 
@@ -663,9 +660,8 @@ impl Scope {
                         return PlainInterpretation {
                             expanded: Some(format!("plot {exp}")),
                             notes,
-                            approx: None,
                             error: err,
-                            incomplete: false,
+                            ..Default::default()
                         };
                     }
                     _ => {}
@@ -748,14 +744,14 @@ impl Scope {
                 return PlainInterpretation {
                     expanded: Some(expanded),
                     notes,
-                    approx: None,
                     error: Some(e),
-                    incomplete: false,
+                    ..Default::default()
                 };
             }
         };
 
         let mut unit_ctx = false;
+        let mut semantic_warning: Option<String> = None;
         let mut semantic_error: Option<String> = None;
         let mut inferred_solve_var: Option<String> = None;
         let mut eval_expr = expr.clone();
@@ -776,8 +772,9 @@ impl Scope {
         }
         if semantic_error.is_none() {
             match super::units::analyze_and_lower(&eval_expr, unit_target.as_deref(), self) {
-                Ok(Some((unit_ast, _))) => {
+                Ok(Some((unit_ast, out))) => {
                     unit_ctx = true;
+                    semantic_warning = out.warning;
                     if unit_ast.0 == "solve" {
                         if binding.is_some() {
                             binding = None;
@@ -838,6 +835,7 @@ impl Scope {
             expanded: Some(expanded),
             notes,
             approx,
+            warning: semantic_warning,
             error: semantic_error,
             incomplete: false,
         }

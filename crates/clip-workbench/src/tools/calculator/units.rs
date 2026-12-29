@@ -2909,11 +2909,48 @@ pub enum TargetMode {
     },
 }
 
+/// Warning shown when an affine temperature (`°C`/`degC`, `°F`/`degF`) participates in an
+/// operation (such as scaling or division) that has no affine meaning and requires converting
+/// through Kelvin.
+pub const AFFINE_TEMP_KELVIN_WARNING: &str = "This probably doesn't mean what you think it means: Converted to K to make this possible, but this entire calculation may be nonsense";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AffineScale {
+    Celsius,
+    Fahrenheit,
+}
+
+impl AffineScale {
+    fn to_target_mode(self) -> TargetMode {
+        let sym = match self {
+            Self::Celsius => "°C",
+            Self::Fahrenheit => "°F",
+        };
+        let u = lookup_unit(sym, true).expect("built-in affine temperature unit must exist");
+        TargetMode::Explicit {
+            latex: format_unit_latex(&u.symbol),
+            display: u.symbol,
+            dim: u.dim,
+            scale: u.scale,
+            kind: u.kind,
+        }
+    }
+}
+
+fn affine_scale_of(u: &UnitDef) -> Option<AffineScale> {
+    match u.symbol.as_str() {
+        "°C" | "degC" | "celsius" | "C_temp" => Some(AffineScale::Celsius),
+        "°F" | "degF" | "fahrenheit" | "F_temp" => Some(AffineScale::Fahrenheit),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct UnitOutput {
     pub quantity_dim: DimExp,
     pub solve_var: Option<String>,
     pub target: TargetMode,
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2921,6 +2958,29 @@ struct DimTerm {
     ast: Expr,
     dim: DimExp,
     kind: UnitKind,
+    /// Multiplicity of absolute affine temperature readings (`0` = linear/interval/Kelvin,
+    /// `1` = valid absolute reading or affine average, other = intermediate or scaled reading).
+    affine_weight: SmallRat,
+    /// True when produced by directly adding two affine temperatures without yet dividing by the count.
+    affine_direct_sum: bool,
+    /// Source affine scale (`°C` / `°F`) for auto-converting back when no explicit target is given.
+    affine_scale: Option<AffineScale>,
+    /// True when a questionable affine operation forced conversion through Kelvin.
+    affine_warned: bool,
+}
+
+impl DimTerm {
+    fn linear(ast: Expr, dim: DimExp, kind: UnitKind) -> Self {
+        Self {
+            ast,
+            dim,
+            kind,
+            affine_weight: SmallRat::ZERO,
+            affine_direct_sum: false,
+            affine_scale: None,
+            affine_warned: false,
+        }
+    }
 }
 
 /// Linear dimensional constraint `known + var_exp * dim(solve_var)` for equation solving.
@@ -2928,13 +2988,15 @@ struct DimTerm {
 struct DimPoly {
     known: DimExp,
     var_exp: SmallRat,
+    is_affine: bool,
 }
 
 impl DimPoly {
-    fn constant(dim: DimExp) -> Self {
+    fn constant(dim: DimExp, is_affine: bool) -> Self {
         Self {
             known: dim,
             var_exp: SmallRat::ZERO,
+            is_affine,
         }
     }
     fn is_constant(&self) -> bool {
@@ -3223,7 +3285,7 @@ pub fn analyze_and_lower(
     if expr.0 == "solve" && expr.1.len() == 2 && expr.1[0].0 == "==" && expr.1[1].1.is_empty() {
         let var = &expr.1[1].0;
         let eq = &expr.1[0];
-        let (lowered_eq, x_dim) =
+        let (lowered_eq, x_dim, eq_warned) =
             lower_equation_with_unknown(&eq.1[0], &eq.1[1], Some(var), scope)?;
         let target = if let Some(target_str) = target_clause {
             let t = parse_target_spec(target_str)?;
@@ -3245,6 +3307,7 @@ pub fn analyze_and_lower(
                 quantity_dim: x_dim,
                 solve_var: Some(var.clone()),
                 target,
+                warning: eq_warned.then(|| AFFINE_TEMP_KELVIN_WARNING.to_owned()),
             },
         )));
     }
@@ -3265,8 +3328,9 @@ pub fn analyze_and_lower(
         } else {
             None
         };
-        let (lowered_eq, x_dim) =
+        let (lowered_eq, x_dim, eq_warned) =
             lower_equation_with_unknown(&expr.1[0], &expr.1[1], solve_var.as_deref(), scope)?;
+        let warning = eq_warned.then(|| AFFINE_TEMP_KELVIN_WARNING.to_owned());
         if let Some(v) = solve_var {
             let target = if let Some(target_str) = target_clause {
                 let t = parse_target_spec(target_str)?;
@@ -3291,6 +3355,7 @@ pub fn analyze_and_lower(
                     quantity_dim: x_dim,
                     solve_var: Some(v),
                     target,
+                    warning,
                 },
             )));
         }
@@ -3307,29 +3372,53 @@ pub fn analyze_and_lower(
                 quantity_dim: DimExp::DIMENSIONLESS,
                 solve_var: None,
                 target: TargetMode::Auto,
+                warning,
             },
         )));
     }
 
     if let Some(target_str) = target_clause {
         let target = parse_target_spec(target_str)?;
-        let term = lower_dim_expr(expr, scope, true)?;
+        let term = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
+        let warning = term
+            .affine_warned
+            .then(|| AFFINE_TEMP_KELVIN_WARNING.to_owned());
         let converted_ast = convert_si_term_to_target(term, &target)?;
         let out = UnitOutput {
             quantity_dim: target_dim(&target),
             solve_var: None,
             target,
+            warning,
         };
         return Ok(Some((converted_ast, out)));
     }
 
-    let term = lower_dim_expr(expr, scope, true)?;
+    let term = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
+    let warning = term
+        .affine_warned
+        .then(|| AFFINE_TEMP_KELVIN_WARNING.to_owned());
+    if term.dim == DimExp::TEMP
+        && let Some(affine_scale) = term.affine_scale
+    {
+        let target = affine_scale.to_target_mode();
+        let converted_ast = convert_si_term_to_target(term, &target)?;
+        return Ok(Some((
+            converted_ast,
+            UnitOutput {
+                quantity_dim: DimExp::TEMP,
+                solve_var: None,
+                target,
+                warning,
+            },
+        )));
+    }
     Ok(Some((
         term.ast,
         UnitOutput {
             quantity_dim: term.dim,
             solve_var: None,
             target: TargetMode::Auto,
+            warning,
         },
     )))
 }
@@ -3493,16 +3582,44 @@ fn convert_si_term_to_target(term: DimTerm, target: &TargetMode) -> Result<Expr,
     }
 }
 
+fn finalize_affine_term(mut term: DimTerm) -> Result<DimTerm, String> {
+    if term.affine_direct_sum
+        && term.affine_weight != SmallRat::ONE
+        && !term.affine_weight.is_zero()
+    {
+        return Err("Cannot add two absolute temperatures.".into());
+    }
+    if !term.affine_weight.is_zero() && term.affine_weight != SmallRat::ONE {
+        term.affine_warned = true;
+        term.affine_weight = SmallRat::ZERO;
+    }
+    Ok(term)
+}
+
+fn unwrap_list_arg_exprs(args: &[Expr]) -> &[Expr] {
+    if args.len() == 1 && args[0].0 == "list" {
+        &args[0].1
+    } else if args.len() == 1
+        && args[0].0 == "vector"
+        && args[0].1.len() == 1
+        && args[0].1[0].0 == "list"
+    {
+        &args[0].1[0].1
+    } else {
+        args
+    }
+}
+
 fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimTerm, String> {
     if expr.1.is_empty() {
         if decode_unit_marker(&expr.0).is_none()
             && let Some(pc) = lookup_phys_const(&expr.0, scope, unit_context)
         {
-            return Ok(DimTerm {
-                ast: Expr(pc.value_str.clone(), vec![]),
-                dim: pc.dim,
-                kind: UnitKind::Linear,
-            });
+            return Ok(DimTerm::linear(
+                Expr(pc.value_str.clone(), vec![]),
+                pc.dim,
+                UnitKind::Linear,
+            ));
         }
         if let Some(u) = resolve_atom_as_unit(&expr.0, scope, unit_context) {
             return Ok(match u.kind {
@@ -3510,24 +3627,24 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                     ast: offset_si.to_expr(),
                     dim: u.dim,
                     kind: UnitKind::Affine { offset_si },
+                    affine_weight: SmallRat::ONE,
+                    affine_direct_sum: false,
+                    affine_scale: affine_scale_of(&u),
+                    affine_warned: false,
                 },
-                UnitKind::Logarithmic { ref_si, factor } => DimTerm {
-                    ast: ref_si.to_expr(),
-                    dim: u.dim,
-                    kind: UnitKind::Logarithmic { ref_si, factor },
-                },
-                _ => DimTerm {
-                    ast: u.scale.to_expr(),
-                    dim: u.dim,
-                    kind: u.kind,
-                },
+                UnitKind::Logarithmic { ref_si, factor } => DimTerm::linear(
+                    ref_si.to_expr(),
+                    u.dim,
+                    UnitKind::Logarithmic { ref_si, factor },
+                ),
+                _ => DimTerm::linear(u.scale.to_expr(), u.dim, u.kind),
             });
         }
-        return Ok(DimTerm {
-            ast: expr.clone(),
-            dim: DimExp::DIMENSIONLESS,
-            kind: UnitKind::Linear,
-        });
+        return Ok(DimTerm::linear(
+            expr.clone(),
+            DimExp::DIMENSIONLESS,
+            UnitKind::Linear,
+        ));
     }
 
     match (expr.0.as_str(), expr.1.as_slice()) {
@@ -3553,11 +3670,19 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             let ta = lower_dim_expr(a, scope, unit_context)?;
             Ok(DimTerm {
                 ast: Expr("neg".into(), vec![ta.ast]),
+                affine_weight: SmallRat {
+                    num: -ta.affine_weight.num,
+                    den: ta.affine_weight.den,
+                },
                 ..ta
             })
         }
         ("abs", [a]) => {
-            let ta = lower_dim_expr(a, scope, unit_context)?;
+            let mut ta = finalize_affine_term(lower_dim_expr(a, scope, unit_context)?)?;
+            if !ta.affine_weight.is_zero() {
+                ta.affine_warned = true;
+                ta.affine_weight = SmallRat::ZERO;
+            }
             Ok(DimTerm {
                 ast: Expr("abs".into(), vec![ta.ast]),
                 ..ta
@@ -3580,6 +3705,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                             ast: Expr("+".into(), vec![scaled, offset_si.to_expr()]),
                             dim: u.dim,
                             kind: UnitKind::Affine { offset_si },
+                            affine_weight: SmallRat::ONE,
+                            affine_direct_sum: false,
+                            affine_scale: affine_scale_of(&u),
+                            affine_warned: ta.affine_warned,
                         });
                     }
                     UnitKind::Logarithmic { ref_si, factor } if !has_any_unit_syntax(a, scope) => {
@@ -3611,6 +3740,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                             ast: val_si,
                             dim: u.dim,
                             kind,
+                            affine_weight: SmallRat::ZERO,
+                            affine_direct_sum: false,
+                            affine_scale: None,
+                            affine_warned: ta.affine_warned,
                         });
                     }
                     _ => {}
@@ -3618,6 +3751,63 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             }
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            let combined_warned = ta.affine_warned || tb.affine_warned;
+            // Rational dimensionless scaling of an affine temperature preserves weight so weighted
+            // averages like `0.5 * (20 degC) + 0.5 * (30 degC)` stay clean, while standalone
+            // `20 degC * 2` warns at finalization.
+            if (!ta.affine_weight.is_zero() && tb.dim.is_dimensionless())
+                || (!tb.affine_weight.is_zero() && ta.dim.is_dimensionless())
+            {
+                let (aff, scalar, ast) = if !ta.affine_weight.is_zero() {
+                    let ast = Expr("*".into(), vec![ta.ast.clone(), tb.ast.clone()]);
+                    (ta, tb, ast)
+                } else {
+                    let ast = Expr("*".into(), vec![ta.ast.clone(), tb.ast.clone()]);
+                    (tb, ta, ast)
+                };
+                if let Some(r) = parse_small_rat_expr(&scalar.ast)
+                    && !r.is_zero()
+                {
+                    let new_w = aff.affine_weight.mul(r);
+                    let direct_sum = if new_w == SmallRat::ONE {
+                        false
+                    } else {
+                        aff.affine_direct_sum
+                    };
+                    return Ok(DimTerm {
+                        ast,
+                        dim: aff.dim,
+                        kind: aff.kind,
+                        affine_weight: new_w,
+                        affine_direct_sum: direct_sum,
+                        affine_scale: aff.affine_scale,
+                        affine_warned: combined_warned,
+                    });
+                }
+                let aff = finalize_affine_term(aff)?;
+                return Ok(DimTerm {
+                    ast,
+                    dim: aff.dim,
+                    kind: aff.kind,
+                    affine_weight: SmallRat::ZERO,
+                    affine_direct_sum: false,
+                    affine_scale: aff.affine_scale,
+                    affine_warned: true,
+                });
+            }
+            if !ta.affine_weight.is_zero() || !tb.affine_weight.is_zero() {
+                let ta = finalize_affine_term(ta)?;
+                let tb = finalize_affine_term(tb)?;
+                return Ok(DimTerm {
+                    ast: Expr("*".into(), vec![ta.ast, tb.ast]),
+                    dim: ta.dim.add(tb.dim),
+                    kind: UnitKind::Linear,
+                    affine_weight: SmallRat::ZERO,
+                    affine_direct_sum: false,
+                    affine_scale: None,
+                    affine_warned: true,
+                });
+            }
             let kind = if tb.kind == UnitKind::Reciprocal && ta.dim.is_dimensionless() {
                 UnitKind::Reciprocal
             } else if ta.kind == UnitKind::Reciprocal && tb.dim.is_dimensionless() {
@@ -3629,20 +3819,80 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                 ast: Expr("*".into(), vec![ta.ast, tb.ast]),
                 dim: ta.dim.add(tb.dim),
                 kind,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned: combined_warned,
             })
         }
         ("/", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            let combined_warned = ta.affine_warned || tb.affine_warned;
+            let tb = if tb.affine_direct_sum {
+                finalize_affine_term(tb)?
+            } else {
+                tb
+            };
+            if !ta.affine_weight.is_zero() && tb.dim.is_dimensionless() {
+                let ast = Expr("/".into(), vec![ta.ast.clone(), tb.ast.clone()]);
+                if let Some(r) = parse_small_rat_expr(&tb.ast)
+                    && let Some(inv_r) = r.recip()
+                {
+                    let new_w = ta.affine_weight.mul(inv_r);
+                    let direct_sum = if new_w == SmallRat::ONE || new_w.is_zero() {
+                        false
+                    } else {
+                        ta.affine_direct_sum
+                    };
+                    return Ok(DimTerm {
+                        ast,
+                        dim: ta.dim,
+                        kind: ta.kind,
+                        affine_weight: new_w,
+                        affine_direct_sum: direct_sum,
+                        affine_scale: ta.affine_scale,
+                        affine_warned: combined_warned,
+                    });
+                }
+                let ta = finalize_affine_term(ta)?;
+                return Ok(DimTerm {
+                    ast,
+                    dim: ta.dim,
+                    kind: ta.kind,
+                    affine_weight: SmallRat::ZERO,
+                    affine_direct_sum: false,
+                    affine_scale: ta.affine_scale,
+                    affine_warned: true,
+                });
+            }
+            if !ta.affine_weight.is_zero() || !tb.affine_weight.is_zero() {
+                let ta = finalize_affine_term(ta)?;
+                let tb = finalize_affine_term(tb)?;
+                return Ok(DimTerm {
+                    ast: Expr("/".into(), vec![ta.ast, tb.ast]),
+                    dim: ta.dim.sub(tb.dim),
+                    kind: UnitKind::Linear,
+                    affine_weight: SmallRat::ZERO,
+                    affine_direct_sum: false,
+                    affine_scale: None,
+                    affine_warned: true,
+                });
+            }
             Ok(DimTerm {
                 ast: Expr("/".into(), vec![ta.ast, tb.ast]),
                 dim: ta.dim.sub(tb.dim),
                 kind: UnitKind::Linear,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned: combined_warned,
             })
         }
         ("+", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            let combined_warned = ta.affine_warned || tb.affine_warned;
             // RF decibel gain: `30 dBm + 3 dB`, `0 dBV + 6 dB`, `3 dB + 3 dB`
             match (ta.kind, tb.kind) {
                 (UnitKind::RelativeDb, UnitKind::RelativeDb) => {
@@ -3650,6 +3900,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("*".into(), vec![ta.ast, tb.ast]),
                         dim: DimExp::DIMENSIONLESS,
                         kind: UnitKind::RelativeDb,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (_, UnitKind::RelativeDb) if ta.dim == DimExp::power() => {
@@ -3657,6 +3911,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("*".into(), vec![ta.ast, tb.ast]),
                         dim: ta.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (UnitKind::RelativeDb, _) if tb.dim == DimExp::power() => {
@@ -3664,6 +3922,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("*".into(), vec![tb.ast, ta.ast]),
                         dim: tb.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (_, UnitKind::RelativeDb) if ta.dim == DimExp::voltage() => {
@@ -3672,6 +3934,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("*".into(), vec![ta.ast, v_ratio]),
                         dim: ta.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (UnitKind::RelativeDb, _) if tb.dim == DimExp::voltage() => {
@@ -3680,6 +3946,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("*".into(), vec![tb.ast, v_ratio]),
                         dim: tb.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 _ => {}
@@ -3691,22 +3961,41 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                     tb.dim.display_name()
                 ));
             }
-            let kind = match (ta.kind, tb.kind) {
-                (UnitKind::Affine { .. }, UnitKind::Affine { .. }) => {
-                    return Err("Cannot add two absolute temperatures.".into());
-                }
-                (k @ UnitKind::Affine { .. }, _) | (_, k @ UnitKind::Affine { .. }) => k,
-                _ => UnitKind::Linear,
+            let w = ta.affine_weight.add(tb.affine_weight);
+            let both_affine = !ta.affine_weight.is_zero() && !tb.affine_weight.is_zero();
+            let direct_sum = if w == SmallRat::ONE || w.is_zero() {
+                false
+            } else {
+                both_affine || ta.affine_direct_sum || tb.affine_direct_sum
+            };
+            let scale = if w.is_zero() {
+                None
+            } else {
+                ta.affine_scale.or(tb.affine_scale)
+            };
+            let kind = if w.is_zero() {
+                UnitKind::Linear
+            } else if matches!(ta.kind, UnitKind::Affine { .. }) {
+                ta.kind
+            } else if matches!(tb.kind, UnitKind::Affine { .. }) {
+                tb.kind
+            } else {
+                UnitKind::Linear
             };
             Ok(DimTerm {
                 ast: Expr("+".into(), vec![ta.ast, tb.ast]),
                 dim: ta.dim,
                 kind,
+                affine_weight: w,
+                affine_direct_sum: direct_sum,
+                affine_scale: scale,
+                affine_warned: combined_warned,
             })
         }
         ("-", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
+            let combined_warned = ta.affine_warned || tb.affine_warned;
             // RF decibel attenuation: `30 dBm - 3 dB`, `0 dBV - 6 dB`, `10 dB - 3 dB`
             match (ta.kind, tb.kind) {
                 (UnitKind::RelativeDb, UnitKind::RelativeDb) => {
@@ -3714,6 +4003,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("/".into(), vec![ta.ast, tb.ast]),
                         dim: DimExp::DIMENSIONLESS,
                         kind: UnitKind::RelativeDb,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (_, UnitKind::RelativeDb) if ta.dim == DimExp::power() => {
@@ -3721,6 +4014,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("/".into(), vec![ta.ast, tb.ast]),
                         dim: ta.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 (_, UnitKind::RelativeDb) if ta.dim == DimExp::voltage() => {
@@ -3729,6 +4026,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                         ast: Expr("/".into(), vec![ta.ast, v_ratio]),
                         dim: ta.dim,
                         kind: UnitKind::Linear,
+                        affine_weight: SmallRat::ZERO,
+                        affine_direct_sum: false,
+                        affine_scale: None,
+                        affine_warned: combined_warned,
                     });
                 }
                 _ => {}
@@ -3740,48 +4041,88 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                     tb.dim.display_name()
                 ));
             }
-            let kind = match (ta.kind, tb.kind) {
-                // Subtracting two absolute temperatures yields a linear temperature delta.
-                (UnitKind::Affine { .. }, UnitKind::Affine { .. }) => UnitKind::Linear,
-                (k @ UnitKind::Affine { .. }, _) => k,
-                _ => UnitKind::Linear,
+            let w = ta.affine_weight.sub(tb.affine_weight);
+            let direct_sum = if w == SmallRat::ONE || w.is_zero() {
+                false
+            } else {
+                ta.affine_direct_sum || tb.affine_direct_sum
+            };
+            let scale = if w.is_zero() {
+                None
+            } else {
+                ta.affine_scale.or(tb.affine_scale)
+            };
+            let kind = if w.is_zero() {
+                UnitKind::Linear
+            } else if matches!(ta.kind, UnitKind::Affine { .. }) {
+                ta.kind
+            } else if matches!(tb.kind, UnitKind::Affine { .. }) {
+                tb.kind
+            } else {
+                UnitKind::Linear
             };
             Ok(DimTerm {
                 ast: Expr("-".into(), vec![ta.ast, tb.ast]),
                 dim: ta.dim,
                 kind,
+                affine_weight: w,
+                affine_direct_sum: direct_sum,
+                affine_scale: scale,
+                affine_warned: combined_warned,
             })
         }
         ("^", [base, exp]) => {
-            let tb = lower_dim_expr(base, scope, unit_context)?;
-            let te = lower_dim_expr(exp, scope, unit_context)?;
+            let tb = finalize_affine_term(lower_dim_expr(base, scope, unit_context)?)?;
+            let te = finalize_affine_term(lower_dim_expr(exp, scope, unit_context)?)?;
             if !te.dim.is_dimensionless() {
                 return Err("Exponent must be dimensionless.".into());
             }
+            let exp_rat = parse_small_rat_expr(&te.ast);
             let dim = if tb.dim.is_dimensionless() {
                 DimExp::DIMENSIONLESS
-            } else if let Some(r) = parse_small_rat_expr(&te.ast) {
+            } else if let Some(r) = exp_rat {
                 tb.dim.scale(r)
             } else {
                 return Err("Physical quantity exponent must be a rational constant.".into());
             };
+            let is_identity = exp_rat == Some(SmallRat::ONE);
+            let affine_warned = tb.affine_warned
+                || te.affine_warned
+                || (!tb.affine_weight.is_zero() && !is_identity);
             Ok(DimTerm {
                 ast: Expr("^".into(), vec![tb.ast, te.ast]),
                 dim,
-                kind: UnitKind::Linear,
+                kind: if is_identity {
+                    tb.kind
+                } else {
+                    UnitKind::Linear
+                },
+                affine_weight: if is_identity {
+                    tb.affine_weight
+                } else {
+                    SmallRat::ZERO
+                },
+                affine_direct_sum: false,
+                affine_scale: if is_identity { tb.affine_scale } else { None },
+                affine_warned,
             })
         }
         ("sqrt", [a]) => {
-            let ta = lower_dim_expr(a, scope, unit_context)?;
+            let ta = finalize_affine_term(lower_dim_expr(a, scope, unit_context)?)?;
+            let affine_warned = ta.affine_warned || !ta.affine_weight.is_zero();
             Ok(DimTerm {
                 ast: Expr("sqrt".into(), vec![ta.ast]),
                 dim: ta.dim.scale(SmallRat::from_frac(1, 2).unwrap()),
                 kind: UnitKind::Linear,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned,
             })
         }
         ("nthroot", [a, n]) => {
-            let ta = lower_dim_expr(a, scope, unit_context)?;
-            let tn = lower_dim_expr(n, scope, unit_context)?;
+            let ta = finalize_affine_term(lower_dim_expr(a, scope, unit_context)?)?;
+            let tn = finalize_affine_term(lower_dim_expr(n, scope, unit_context)?)?;
             if !tn.dim.is_dimensionless() {
                 return Err("Root index must be dimensionless.".into());
             }
@@ -3792,18 +4133,193 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             } else {
                 return Err("Physical quantity root index must be constant.".into());
             };
+            let affine_warned = ta.affine_warned || tn.affine_warned || !ta.affine_weight.is_zero();
             Ok(DimTerm {
                 ast: Expr("nthroot".into(), vec![ta.ast, tn.ast]),
                 dim,
                 kind: UnitKind::Linear,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned,
+            })
+        }
+        ("<" | "<=" | ">" | ">=" | "!=", [a, b]) => {
+            let ta = finalize_affine_term(lower_dim_expr(a, scope, unit_context)?)?;
+            let tb = finalize_affine_term(lower_dim_expr(b, scope, unit_context)?)?;
+            if ta.dim != tb.dim {
+                return Err(format!(
+                    "Cannot compare {} and {}.",
+                    ta.dim.display_name(),
+                    tb.dim.display_name()
+                ));
+            }
+            Ok(DimTerm {
+                ast: Expr(expr.0.clone(), vec![ta.ast, tb.ast]),
+                dim: DimExp::DIMENSIONLESS,
+                kind: UnitKind::Linear,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned: ta.affine_warned || tb.affine_warned,
+            })
+        }
+        ("mean" | "avg", args) => {
+            let items = unwrap_list_arg_exprs(args);
+            if items.is_empty() {
+                return Err(format!("{} requires at least one value.", expr.0));
+            }
+            let mut terms = Vec::with_capacity(items.len());
+            for item in items {
+                terms.push(finalize_affine_term(lower_dim_expr(
+                    item,
+                    scope,
+                    unit_context,
+                )?)?);
+            }
+            let first = &terms[0];
+            for t in &terms[1..] {
+                if t.dim != first.dim {
+                    return Err(format!(
+                        "Cannot average {} and {}.",
+                        first.dim.display_name(),
+                        t.dim.display_name()
+                    ));
+                }
+            }
+            let all_affine = terms.iter().all(|t| !t.affine_weight.is_zero());
+            let any_warned = terms.iter().any(|t| t.affine_warned);
+            let affine_scale = terms.iter().find_map(|t| t.affine_scale);
+            let dim = first.dim;
+            let kind = first.kind;
+            let n = terms.len() as i128;
+            let sum_ast = terms
+                .into_iter()
+                .map(|t| t.ast)
+                .reduce(|acc, e| Expr("+".into(), vec![acc, e]))
+                .unwrap();
+            let ast = if n == 1 {
+                sum_ast
+            } else {
+                Expr("/".into(), vec![sum_ast, int_expr(n)])
+            };
+            Ok(DimTerm {
+                ast,
+                dim,
+                kind,
+                affine_weight: if all_affine {
+                    SmallRat::ONE
+                } else {
+                    SmallRat::ZERO
+                },
+                affine_direct_sum: false,
+                affine_scale,
+                affine_warned: any_warned,
+            })
+        }
+        ("min" | "max", args) => {
+            let items = unwrap_list_arg_exprs(args);
+            if items.is_empty() {
+                return Err(format!("{} requires at least one value.", expr.0));
+            }
+            let mut terms = Vec::with_capacity(items.len());
+            for item in items {
+                terms.push(finalize_affine_term(lower_dim_expr(
+                    item,
+                    scope,
+                    unit_context,
+                )?)?);
+            }
+            let first = &terms[0];
+            for t in &terms[1..] {
+                if t.dim != first.dim {
+                    return Err(format!(
+                        "Cannot compare {} and {}.",
+                        first.dim.display_name(),
+                        t.dim.display_name()
+                    ));
+                }
+            }
+            let any_warned = terms.iter().any(|t| t.affine_warned);
+            let affine_scale = terms.iter().find_map(|t| t.affine_scale);
+            let dim = first.dim;
+            let kind = first.kind;
+            let affine_weight = first.affine_weight;
+            let lowered_args = terms.into_iter().map(|t| t.ast).collect();
+            Ok(DimTerm {
+                ast: Expr(expr.0.clone(), lowered_args),
+                dim,
+                kind,
+                affine_weight,
+                affine_direct_sum: false,
+                affine_scale,
+                affine_warned: any_warned,
+            })
+        }
+        ("median", args) => {
+            let items = unwrap_list_arg_exprs(args);
+            if items.is_empty() {
+                return Err("median requires at least one value.".into());
+            }
+            let mut terms = Vec::with_capacity(items.len());
+            for item in items {
+                terms.push(finalize_affine_term(lower_dim_expr(
+                    item,
+                    scope,
+                    unit_context,
+                )?)?);
+            }
+            let first = &terms[0];
+            for t in &terms[1..] {
+                if t.dim != first.dim {
+                    return Err(format!(
+                        "Cannot compute median of {} and {}.",
+                        first.dim.display_name(),
+                        t.dim.display_name()
+                    ));
+                }
+            }
+            let any_warned = terms.iter().any(|t| t.affine_warned);
+            let affine_scale = terms.iter().find_map(|t| t.affine_scale);
+            let dim = first.dim;
+            let kind = first.kind;
+            let affine_weight = first.affine_weight;
+            let mut valued: Vec<(f64, Expr)> = Vec::with_capacity(terms.len());
+            for t in terms {
+                let v = super::check::value(&t.ast, "", 0.0)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| "median requires finite numeric arguments.".to_owned())?;
+                valued.push((v, t.ast));
+            }
+            valued.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let n = valued.len();
+            let ast = if n % 2 == 1 {
+                valued.swap_remove(n / 2).1
+            } else {
+                let hi = valued.swap_remove(n / 2).1;
+                let lo = valued.swap_remove(n / 2 - 1).1;
+                Expr(
+                    "/".into(),
+                    vec![Expr("+".into(), vec![lo, hi]), int_expr(2)],
+                )
+            };
+            Ok(DimTerm {
+                ast,
+                dim,
+                kind,
+                affine_weight,
+                affine_direct_sum: false,
+                affine_scale,
+                affine_warned: any_warned,
             })
         }
         (fn_name, args) => {
             let mut lowered_args = Vec::with_capacity(args.len());
+            let mut any_warned = false;
             for arg in args {
-                let ta = lower_dim_expr(arg, scope, unit_context)?;
-                if !ta.dim.is_dimensionless() && !matches!(fn_name, "list" | "set" | "min" | "max")
-                {
+                let ta = finalize_affine_term(lower_dim_expr(arg, scope, unit_context)?)?;
+                any_warned |= ta.affine_warned;
+                if !ta.dim.is_dimensionless() && !matches!(fn_name, "list" | "set") {
                     return Err(format!(
                         "Function '{fn_name}' requires dimensionless argument, got {}.",
                         ta.dim.display_name()
@@ -3815,6 +4331,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                 ast: Expr(fn_name.to_owned(), lowered_args),
                 dim: DimExp::DIMENSIONLESS,
                 kind: UnitKind::Linear,
+                affine_weight: SmallRat::ZERO,
+                affine_direct_sum: false,
+                affine_scale: None,
+                affine_warned: any_warned,
             })
         }
     }
@@ -3829,7 +4349,12 @@ fn parse_small_rat_expr(expr: &Expr) -> Option<SmallRat> {
         ("/", [a, b]) if a.1.is_empty() && b.1.is_empty() => {
             SmallRat::from_frac(a.0.parse().ok()?, b.0.parse().ok()?)
         }
-        (s, []) => SmallRat::from_frac(s.parse().ok()?, 1),
+        (s, []) => {
+            let r = Rat::parse_decimal_or_frac(s)?;
+            let num = i32::try_from(r.num).ok()?;
+            let den = i32::try_from(r.den).ok()?;
+            SmallRat::from_frac(num, den)
+        }
         _ => None,
     }
 }
@@ -3863,68 +4388,80 @@ fn lower_dim_poly(
     solve_var: Option<&str>,
     scope: &Scope,
     inferred_x_dim: &mut Option<DimExp>,
+    affine_warned: &mut bool,
 ) -> Result<(Expr, DimPoly), String> {
+    // Subexpressions without the unknown variable delegate directly to `lower_dim_expr` +
+    // `finalize_affine_term`, closing the equation loophole for affine temperature rules.
+    if solve_var.is_none_or(|v| !expr.has_free(v)) {
+        let t = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
+        *affine_warned |= t.affine_warned;
+        return Ok((t.ast, DimPoly::constant(t.dim, !t.affine_weight.is_zero())));
+    }
     if expr.1.is_empty() {
-        if solve_var.is_some_and(|v| expr.0 == v) {
-            return Ok((
-                expr.clone(),
-                DimPoly {
-                    known: DimExp::DIMENSIONLESS,
-                    var_exp: SmallRat::ONE,
-                },
-            ));
-        }
-        let t = lower_dim_expr(expr, scope, true)?;
-        return Ok((t.ast, DimPoly::constant(t.dim)));
+        return Ok((
+            expr.clone(),
+            DimPoly {
+                known: DimExp::DIMENSIONLESS,
+                var_exp: SmallRat::ONE,
+                is_affine: false,
+            },
+        ));
     }
     match (expr.0.as_str(), expr.1.as_slice()) {
         ("neg" | "abs", [a]) => {
-            if expr.0 == "neg"
-                && a.0 == "*"
-                && a.1.len() == 2
-                && a.1[1].1.is_empty()
-                && resolve_atom_as_unit(&a.1[1].0, scope, true)
-                    .is_some_and(|u| !matches!(u.kind, UnitKind::Linear))
-                && !has_any_unit_syntax(&a.1[0], scope)
-            {
-                let t = lower_dim_expr(expr, scope, true)?;
-                return Ok((t.ast, DimPoly::constant(t.dim)));
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            if expr.0 == "abs" && pa.is_affine {
+                *affine_warned = true;
             }
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
-            Ok((Expr(expr.0.clone(), vec![la]), pa))
+            Ok((
+                Expr(expr.0.clone(), vec![la]),
+                DimPoly {
+                    is_affine: expr.0 != "abs" && pa.is_affine,
+                    ..pa
+                },
+            ))
         }
         ("*", [a, b]) => {
-            if b.1.is_empty()
-                && resolve_atom_as_unit(&b.0, scope, true)
-                    .is_some_and(|u| !matches!(u.kind, UnitKind::Linear))
-            {
-                let t = lower_dim_expr(expr, scope, true)?;
-                return Ok((t.ast, DimPoly::constant(t.dim)));
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
+            if pa.is_affine || pb.is_affine {
+                *affine_warned = true;
             }
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
             Ok((
                 Expr("*".into(), vec![la, lb]),
                 DimPoly {
                     known: pa.known.add(pb.known),
                     var_exp: pa.var_exp.add(pb.var_exp),
+                    is_affine: false,
                 },
             ))
         }
         ("/", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
+            if pa.is_affine || pb.is_affine {
+                *affine_warned = true;
+            }
             Ok((
                 Expr("/".into(), vec![la, lb]),
                 DimPoly {
                     known: pa.known.sub(pb.known),
                     var_exp: pa.var_exp.sub(pb.var_exp),
+                    is_affine: false,
                 },
             ))
         }
         ("+", [a, b]) | ("-", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
+            if expr.0 == "+" && pa.is_affine && pb.is_affine {
+                return Err("Cannot add two absolute temperatures.".into());
+            }
+            let out_affine = if expr.0 == "-" {
+                pa.is_affine && !pb.is_affine
+            } else {
+                pa.is_affine || pb.is_affine
+            };
             if pa.var_exp == pb.var_exp {
                 if pa.known != pb.known {
                     return Err(format!(
@@ -3934,7 +4471,13 @@ fn lower_dim_poly(
                         pb.known.display_name()
                     ));
                 }
-                return Ok((Expr(expr.0.clone(), vec![la, lb]), pa));
+                return Ok((
+                    Expr(expr.0.clone(), vec![la, lb]),
+                    DimPoly {
+                        is_affine: out_affine,
+                        ..pa
+                    },
+                ));
             }
             if solve_var.is_none() {
                 return Err(format!("Incompatible dimensions in '{}'.", expr.0));
@@ -3948,21 +4491,26 @@ fn lower_dim_poly(
             let common_dim = pa.known.add(x_dim.scale(pa.var_exp));
             Ok((
                 Expr(expr.0.clone(), vec![la, lb]),
-                DimPoly::constant(common_dim),
+                DimPoly::constant(common_dim, out_affine),
             ))
         }
         ("^", [base, exp]) => {
-            let (lb, pb) = lower_dim_poly(base, solve_var, scope, inferred_x_dim)?;
-            let (le, pe) = lower_dim_poly(exp, solve_var, scope, inferred_x_dim)?;
+            let (lb, pb) = lower_dim_poly(base, solve_var, scope, inferred_x_dim, affine_warned)?;
+            let (le, pe) = lower_dim_poly(exp, solve_var, scope, inferred_x_dim, affine_warned)?;
             if !pe.is_constant() || !pe.known.is_dimensionless() {
                 return Err("Exponent must be dimensionless.".into());
             }
-            if let Some(r) = parse_small_rat_expr(&le) {
+            let exp_rat = parse_small_rat_expr(&le);
+            if pb.is_affine && exp_rat != Some(SmallRat::ONE) {
+                *affine_warned = true;
+            }
+            if let Some(r) = exp_rat {
                 return Ok((
                     Expr("^".into(), vec![lb, le]),
                     DimPoly {
                         known: pb.known.scale(r),
                         var_exp: pb.var_exp.mul(r),
+                        is_affine: pb.is_affine && r == SmallRat::ONE,
                     },
                 ));
             }
@@ -3972,21 +4520,28 @@ fn lower_dim_poly(
             Err("Exponent on dimensional term must be rational.".into())
         }
         ("sqrt", [a]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            if pa.is_affine {
+                *affine_warned = true;
+            }
             let half = SmallRat::from_frac(1, 2).unwrap();
             Ok((
                 Expr("sqrt".into(), vec![la]),
                 DimPoly {
                     known: pa.known.scale(half),
                     var_exp: pa.var_exp.mul(half),
+                    is_affine: false,
                 },
             ))
         }
         ("nthroot", [a, n]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim)?;
-            let (le, pe) = lower_dim_poly(n, solve_var, scope, inferred_x_dim)?;
+            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
+            let (le, pe) = lower_dim_poly(n, solve_var, scope, inferred_x_dim, affine_warned)?;
             if !pe.is_constant() || !pe.known.is_dimensionless() {
                 return Err("Root index must be dimensionless.".into());
+            }
+            if pa.is_affine {
+                *affine_warned = true;
             }
             if let Some(r) = parse_small_rat_expr(&le).and_then(|r| r.recip()) {
                 return Ok((
@@ -3994,6 +4549,7 @@ fn lower_dim_poly(
                     DimPoly {
                         known: pa.known.scale(r),
                         var_exp: pa.var_exp.mul(r),
+                        is_affine: false,
                     },
                 ));
             }
@@ -4003,8 +4559,9 @@ fn lower_dim_poly(
             Err("Physical quantity root index must be constant.".into())
         }
         _ => {
-            let t = lower_dim_expr(expr, scope, true)?;
-            Ok((t.ast, DimPoly::constant(t.dim)))
+            let t = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
+            *affine_warned |= t.affine_warned;
+            Ok((t.ast, DimPoly::constant(t.dim, !t.affine_weight.is_zero())))
         }
     }
 }
@@ -4014,17 +4571,30 @@ fn lower_equation_with_unknown(
     rhs: &Expr,
     solve_var: Option<&str>,
     scope: &Scope,
-) -> Result<(Expr, DimExp), String> {
+) -> Result<(Expr, DimExp, bool), String> {
     let mut inferred_x_dim: Option<DimExp> = None;
-    let (l_ast, l_poly) = lower_dim_poly(lhs, solve_var, scope, &mut inferred_x_dim)?;
-    let (r_ast, r_poly) = lower_dim_poly(rhs, solve_var, scope, &mut inferred_x_dim)?;
+    let mut affine_warned = false;
+    let (l_ast, l_poly) = lower_dim_poly(
+        lhs,
+        solve_var,
+        scope,
+        &mut inferred_x_dim,
+        &mut affine_warned,
+    )?;
+    let (r_ast, r_poly) = lower_dim_poly(
+        rhs,
+        solve_var,
+        scope,
+        &mut inferred_x_dim,
+        &mut affine_warned,
+    )?;
 
     let lhs_is_zero = is_zero_literal(&l_ast);
     let rhs_is_zero = is_zero_literal(&r_ast);
 
     if lhs_is_zero || rhs_is_zero {
         let x_dim = inferred_x_dim.unwrap_or(DimExp::DIMENSIONLESS);
-        return Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim));
+        return Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim, affine_warned));
     }
 
     if let Some(prev_x) = inferred_x_dim {
@@ -4037,7 +4607,7 @@ fn lower_equation_with_unknown(
                 r_eff.display_name()
             ));
         }
-        return Ok((Expr("==".into(), vec![l_ast, r_ast]), prev_x));
+        return Ok((Expr("==".into(), vec![l_ast, r_ast]), prev_x, affine_warned));
     }
 
     let diff_known = r_poly.known.sub(l_poly.known);
@@ -4050,12 +4620,16 @@ fn lower_equation_with_unknown(
                 r_poly.known.display_name()
             ));
         }
-        return Ok((Expr("==".into(), vec![l_ast, r_ast]), DimExp::DIMENSIONLESS));
+        return Ok((
+            Expr("==".into(), vec![l_ast, r_ast]),
+            DimExp::DIMENSIONLESS,
+            affine_warned,
+        ));
     }
     let x_dim = diff_known
         .div_rat(diff_coeff)
         .ok_or_else(|| "Unable to infer dimension of unknown.".to_owned())?;
-    Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim))
+    Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim, affine_warned))
 }
 
 /// Choose a readable auto-prefixed unit `(symbol, si_scale_of_unit)` for `(dim, si_magnitude)`.
@@ -5131,6 +5705,7 @@ mod tests {
             quantity_dim: DimExp::TIME,
             solve_var: Some("x".into()),
             target: TargetMode::Auto,
+            warning: None,
         };
         format_unit_answer(&mut ans, &out);
         assert!(ans.plain.contains("5 ms"), "{}", ans.plain);
@@ -5147,5 +5722,95 @@ mod tests {
             irr.plain
         );
         assert!((irr.value.unwrap() - 7.071067811865475).abs() < 1e-6);
+    }
+
+    #[test]
+    fn affine_temperature_rules_enforce_add_reject_valid_ops_and_warn_on_kelvin_roundtrip() {
+        let scope = Scope::default();
+
+        // Direct addition of absolute affine temperatures must fail (including in equations / bad averages)
+        for bad in [
+            "20 degC + 30 degC",
+            "20 degC + 30 degF",
+            "20 degC + 30 degC = x",
+            "(20 degC + 30 degC) / 3",
+            "20 degC + 30 degC + 10 K",
+        ] {
+            let err = scope
+                .compile(bad)
+                .err()
+                .unwrap_or_else(|| panic!("expected error for '{bad}'"));
+            assert!(
+                err.contains("Cannot add two absolute temperatures"),
+                "unexpected error for '{bad}': {err}"
+            );
+        }
+
+        // Comparison dimension mismatch must fail cleanly
+        let cmp_err = scope.compile("20 degC < 5 m").err().unwrap();
+        assert!(
+            cmp_err.contains("temperature") && cmp_err.contains("length"),
+            "{cmp_err}"
+        );
+
+        // Intervals, T + ΔT, averaging, extrema, and comparisons succeed with NO warning
+        for ok in [
+            "100 degC - 20 degC",
+            "(100 degC - 20 degC) * 2",
+            "(100 degC - 20 degC) / 10 s",
+            "20 degC + 10 K",
+            "20 degC - 10 K",
+            "(20 degC + 30 degC) / 2",
+            "(20 degC + 30 degC + 40 degC) / 3",
+            "0.5 * (20 degC) + 0.5 * (30 degC)",
+            "mean(20 degC, 30 degC)",
+            "avg(32 degF, 212 degF)",
+            "median(10 degC, 30 degC, 20 degC)",
+            "min(20 degC, 80 degF)",
+            "max(20 degC, 80 degF)",
+            "20 degC < 80 degF",
+            "20 degC == 68 degF",
+        ] {
+            let inp = scope
+                .compile(ok)
+                .unwrap_or_else(|e| panic!("failed to compile '{ok}': {e}"));
+            let warn = inp.unit_output.as_ref().and_then(|u| u.warning.as_deref());
+            assert!(warn.is_none(), "unexpected warning for '{ok}': {warn:?}");
+        }
+
+        // Interval subtraction stays in linear Kelvin (NOT auto-converted back to °C)
+        let diff = scope.compile("100 degC - 20 degC").unwrap();
+        assert!(matches!(
+            diff.unit_output.as_ref().unwrap().target,
+            TargetMode::Auto
+        ));
+
+        // Questionable operations auto-convert through Kelvin and attach the exact warning
+        for warned in [
+            "20 degC * 2",
+            "68 degF * 2",
+            "20 degC / 2",
+            "20 degC * 2 to K",
+            "100 degC / 20 degC",
+            "(20 degC)^2",
+            "k_B * 20 degC",
+            "10 K - 20 degC",
+            "20 degC * x = 586.3 K",
+        ] {
+            let inp = scope
+                .compile(warned)
+                .unwrap_or_else(|e| panic!("failed to compile '{warned}': {e}"));
+            let warn = inp.unit_output.as_ref().and_then(|u| u.warning.as_deref());
+            assert_eq!(
+                warn,
+                Some(AFFINE_TEMP_KELVIN_WARNING),
+                "expected Kelvin roundtrip warning for '{warned}'"
+            );
+        }
+
+        // Live plain preview propagates the warning without treating it as an error
+        let preview = scope.interpret_plain("20 degC * 2");
+        assert!(preview.error.is_none(), "{:?}", preview.error);
+        assert_eq!(preview.warning.as_deref(), Some(AFFINE_TEMP_KELVIN_WARNING));
     }
 }

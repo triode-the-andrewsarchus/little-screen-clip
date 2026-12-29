@@ -1324,4 +1324,129 @@ mod tests {
             failures.join("\n")
         );
     }
+
+    #[test]
+    fn all_three_engines_handle_affine_temperature_semantics() {
+        let scope = super::super::expression::Scope::default();
+        let workers: Vec<(Engine, Worker)> =
+            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+
+        // (input, expected_value, expected_unit, expect_warning)
+        let numeric_cases: &[(&str, f64, &str, bool)] = &[
+            ("20 degC * 2", 313.15, "°C", true),
+            ("68 degF * 2", 595.67, "°F", true),
+            ("20 degC / 2", -126.575, "°C", true),
+            ("20 degC * 2 to K", 586.3, "K", true),
+            ("(20 degC + 30 degC) / 2", 25.0, "°C", false),
+            ("mean(20 degC, 30 degC)", 25.0, "°C", false),
+            ("avg(32 degF, 212 degF)", 122.0, "°F", false),
+            ("median(10 degC, 30 degC, 20 degC)", 20.0, "°C", false),
+            ("0.5 * (20 degC) + 0.5 * (30 degC)", 25.0, "°C", false),
+            ("(100 degC - 20 degC) * 2", 160.0, "K", false),
+            ("20 degC + 10 K", 30.0, "°C", false),
+            ("min(20 degC, 80 degF)", 20.0, "°C", false),
+        ];
+
+        let mut failures = Vec::new();
+        for &(src, expected_val, expected_unit, expect_warn) in numeric_cases {
+            let inp = match scope.compile(src) {
+                Ok(inp) => inp,
+                Err(e) => {
+                    failures.push(format!("COMPILE FAIL [{src}]: {e}"));
+                    continue;
+                }
+            };
+            let got_warn = inp.unit_output.as_ref().and_then(|u| u.warning.as_deref());
+            let want_warn = expect_warn.then_some(super::super::units::AFFINE_TEMP_KELVIN_WARNING);
+            if got_warn != want_warn {
+                failures.push(format!(
+                    "WARN FAIL [{src}]: expected {want_warn:?}, got {got_warn:?}"
+                ));
+            }
+            let mut answers = Vec::new();
+            for (engine, w) in &workers {
+                let ans = match eval_with_worker_post(
+                    w,
+                    &inp.expr,
+                    inp.unit_output.clone(),
+                    inp.post.clone(),
+                ) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        failures.push(format!("EVAL FAIL [{} | {src}]: {e}", engine.name()));
+                        continue;
+                    }
+                };
+                if !ans.warning.is_empty() {
+                    failures.push(format!(
+                        "ANSWER WARN SET [{} | {src}]: '{}'",
+                        engine.name(),
+                        ans.warning
+                    ));
+                }
+                if !ans.plain.contains(expected_unit) {
+                    failures.push(format!(
+                        "UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
+                        engine.name(),
+                        ans.plain
+                    ));
+                }
+                match ans.value {
+                    Some(v) => {
+                        if (v - expected_val).abs() > 1e-4 {
+                            failures.push(format!(
+                                "VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
+                                engine.name(),
+                                ans.plain
+                            ));
+                        }
+                    }
+                    None => failures.push(format!(
+                        "NO VAL [{} | {src}]: plain='{}'",
+                        engine.name(),
+                        ans.plain
+                    )),
+                }
+                answers.push((*engine, ans));
+            }
+            for i in 0..answers.len() {
+                for j in (i + 1)..answers.len() {
+                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
+                        failures.push(format!(
+                            "DISAGREE [{src}]: {} ({}) vs {} ({})",
+                            answers[i].0.name(),
+                            answers[i].1.plain,
+                            answers[j].0.name(),
+                            answers[j].1.plain
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Boolean comparison across different affine scales
+        let cmp = scope.compile("20 degC < 80 degF").unwrap();
+        assert!(cmp.unit_output.as_ref().unwrap().warning.is_none());
+        for (engine, w) in &workers {
+            let ans =
+                eval_with_worker_post(w, &cmp.expr, cmp.unit_output.clone(), cmp.post.clone())
+                    .unwrap_or_else(|e| {
+                        panic!("{} failed on '20 degC < 80 degF': {e}", engine.name())
+                    });
+            if !ans.plain.eq_ignore_ascii_case("true") {
+                failures.push(format!(
+                    "CMP FAIL [{} | 20 degC < 80 degF]: got '{}'",
+                    engine.name(),
+                    ans.plain
+                ));
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "Affine temperature stress test failures ({}):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 }
