@@ -1,6 +1,32 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
+pub(super) mod probe;
+pub(super) const ZARR_MARKERS: [&str; 3] = ["zarr.json", ".zarray", ".zgroup"];
+pub(super) fn zarr_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
+    let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
+    for name in ZARR_MARKERS {
+        if let Ok(file) = root.open_reference(name) {
+            let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
+            return Ok(source.path().to_owned());
+        }
+    }
+    Err("Missing Zarr metadata".into())
+}
+
+pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<PreviewData, String>> {
+    if !probe::candidate(path) {
+        return None;
+    }
+    let mut file = little_clip_core::file_source::open_regular_file(path, true).ok()?;
+    let source = little_clip_core::file_source::FileSource::capture_file(&file).ok()?;
+    let ext = probe::recognize(&file, path, token)?;
+    Some(inspect(&mut file, ext, token, None).and_then(|data| {
+        source.check()?;
+        Ok(data)
+    }))
+}
+
 mod inspection;
 pub(super) use inspection::Inspector;
 
@@ -10,7 +36,7 @@ pub(super) fn inspect(
     token: &AtomicBool,
     companions: Option<&DocumentResources>,
 ) -> Result<PreviewData, String> {
-    let mut doc = clip_file_formats::inspection::read(file, ext, token)?;
+    let mut doc = clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?;
     if let Some(root) = companions {
         doc.report.check_media(root, token);
     }
@@ -68,11 +94,13 @@ fn read_inspection(
     let mut file =
         little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
-    let companions = if matches!(focus, Some(CompanionScope::Local))
-        && matches!(
-            ext,
-            "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject"
-        ) {
+    let companions = if (matches!(ext, "vmt" | "zarr-directory")
+        && !matches!(focus, Some(CompanionScope::SourceOnly)))
+        || matches!(focus, Some(CompanionScope::Local))
+            && matches!(
+                ext,
+                "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
+            ) {
         path.parent()
             .and_then(|p| DocumentResources::in_directory(p).ok())
     } else {
@@ -89,6 +117,9 @@ fn read(
 ) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
     if let Some(ext) = little_clip_core::file_format::inspection_extension(path) {
         return read_inspection(path, &ext, token, focus).map(|data| (data, None));
+    }
+    if let Some(result) = identified(path, token) {
+        return result.map(|d| (d, None));
     }
     let (bytes, source) =
         little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
@@ -124,6 +155,22 @@ fn read(
     Ok((data, engraving))
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
+    let marker;
+    let path = if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("zarr"))
+        && path.is_dir()
+    {
+        match zarr_metadata(path) {
+            Ok(file) => {
+                marker = file;
+                &marker
+            }
+            Err(e) => return PreviewData::new(String::new(), e, Icon::Text),
+        }
+    } else {
+        path
+    };
     read(path, token, None)
         .map(|(data, _)| data)
         .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))

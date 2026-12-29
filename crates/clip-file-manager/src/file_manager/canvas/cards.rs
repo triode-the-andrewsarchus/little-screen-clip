@@ -71,7 +71,8 @@ pub(super) fn accepts(path: &Path) -> bool {
         little_clip_core::notebook::is_candidate_path,
         text_format::known_text,
     ];
-    Format::for_path(path).is_some()
+    files::reference::probe::candidate(path)
+        || Format::for_path(path).is_some()
         || files::optical_view::media(path).is_some()
         || little_clip_core::diagram::Format::from_path(path).is_some()
         || path
@@ -85,6 +86,7 @@ fn photo(path: &Path) -> bool {
         || little_clip_core::raw_image::is_raw_image_path(path)
 }
 
+#[cfg(test)]
 pub(super) fn load(
     file: &mut File,
     name: &str,
@@ -92,19 +94,27 @@ pub(super) fn load(
     token: &AtomicBool,
     companion: Option<(std::path::PathBuf, File)>,
 ) -> Option<Output> {
+    load_scoped(file, name, edge, token, companion, None)
+}
+
+pub(super) fn load_scoped(
+    file: &mut File,
+    name: &str,
+    edge: u32,
+    token: &AtomicBool,
+    companion: Option<(std::path::PathBuf, File)>,
+    root: Option<&DocumentResources>,
+) -> Option<Output> {
     let source = FileSource::capture_file(file).ok()?;
     let path = Path::new(name);
     let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let result = if let Some(ext) = file_format::inspection_extension(path) {
-        records::inspect(file, &ext, edge, token)?
+    let result = if let Some(ext) = file_format::inspection_extension(path)
+        .or_else(|| files::reference::probe::recognize(file, path, token).map(Into::into))
+    {
+        let dir = resource_folder(root, path, &ext);
+        records::inspect(file, &ext, edge, token, dir.as_ref())?
     } else if little_clip_core::minecraft::is_map_file(path) {
-        let world = little_clip_core::minecraft::World::open_pinned(
-            source.path(),
-            file.try_clone().ok()?,
-            token,
-        )
-        .ok()?;
-        pixels(world.thumbnail(token).ok()?, edge)?
+        terrain(file, path, &source, edge, token)?
     } else if let Some(kind) = files::optical_view::media(path) {
         let viewer = files::optical_view::Viewer::load(&held, kind, token).ok()?;
         optical(viewer, edge)?
@@ -113,6 +123,42 @@ pub(super) fn load(
     };
     source.check_file(file).ok()?;
     Some(result)
+}
+
+fn resource_folder(
+    root: Option<&DocumentResources>,
+    path: &Path,
+    ext: &str,
+) -> Option<DocumentResources> {
+    if !matches!(ext, "vmt" | "zarr-directory") {
+        return None;
+    }
+    let parent = path.parent()?.to_str()?;
+    root?
+        .directory_reference(if parent.is_empty() { "." } else { parent })
+        .ok()
+        .map(DocumentResources::from)
+}
+fn terrain(
+    file: &mut File,
+    path: &Path,
+    source: &FileSource,
+    edge: u32,
+    token: &AtomicBool,
+) -> Option<Output> {
+    let terrain = little_clip_core::minecraft::World::open_pinned(
+        source.path(),
+        file.try_clone().ok()?,
+        token,
+    )
+    .and_then(|world| world.thumbnail(token));
+    match terrain {
+        Ok(image) => pixels(image, edge),
+        Err(_) if matches!(path.file_name()?.to_str()?, "level.dat" | "level.dat_old") => {
+            records::inspect(file, "nbt", edge, token, None)
+        }
+        Err(_) => None,
+    }
 }
 
 fn optical(viewer: files::optical_view::Viewer, edge: u32) -> Option<Output> {

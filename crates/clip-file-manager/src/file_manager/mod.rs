@@ -162,6 +162,7 @@ pub(super) enum DocumentPosition {
     DatabaseTable(usize),
     GeographicFeature(usize),
     MinecraftMap,
+    ZarrDataset,
     ToolpathLine(usize),
     SampleRegion(usize, usize),
     SubtitleCue(usize),
@@ -1099,7 +1100,11 @@ impl FileManager {
             .document_start
             .as_ref()
             .is_some_and(|(source, position)| {
-                source == &path && *position == DocumentPosition::MinecraftMap
+                source == &path
+                    && matches!(
+                        position,
+                        DocumentPosition::MinecraftMap | DocumentPosition::ZarrDataset
+                    )
             })
         {
             self.archives.cancel();

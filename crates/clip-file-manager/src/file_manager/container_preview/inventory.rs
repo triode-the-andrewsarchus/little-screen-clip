@@ -267,6 +267,11 @@ fn package_hint(names: &BTreeSet<String>) -> Option<&'static str> {
             &["mimetype", "content.xml", "META-INF/manifest.xml"],
         ),
         ("Android package", &["AndroidManifest.xml", "classes.dex"]),
+        (
+            "Sketch package",
+            &["meta.json", "document.json", "user.json"],
+        ),
+        ("InDesign package", &["designmap.xml", "mimetype"]),
         ("Java archive", &["META-INF/MANIFEST.MF"]),
         (
             "XMind package",

@@ -8,8 +8,7 @@ pub(super) struct View {
     scene: bool,
     sheet: usize,
     folded: HashSet<usize>,
-    zoom: f32,
-    pan: Vec2,
+    camera: Camera,
     last: Option<usize>,
 }
 impl View {
@@ -25,9 +24,9 @@ impl View {
         if selected >= g.nodes.len() {
             return None;
         }
-        if self.last != Some(selected) {
+        if self.last != Some(selected) || self.sheet >= g.sheets.len() {
             if self.sheet != g.nodes[selected].sheet {
-                self.reset();
+                self.camera = Camera::default();
             }
             self.last = Some(selected);
             self.sheet = g.nodes[selected].sheet;
@@ -37,26 +36,19 @@ impl View {
                 parent = g.nodes[p].parent;
             }
         }
-        let go = self.toolbar(ui, g, selected);
+        let go = self.toolbar(ui, doc, g, selected);
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
             egui::Sense::click_and_drag(),
         );
-        self.pan += response.drag_delta();
-        if response.hovered() {
-            let z = self.zoom.max(1.);
-            self.zoom =
-                (z * (0.003 * ui.input(|i| i.smooth_scroll_delta.y)).exp()).clamp(1., 32768.);
-            let anchor = response.hover_pos().unwrap_or(rect.center()) - rect.center();
-            self.pan = anchor - (anchor - self.pan) * (self.zoom / z);
-        }
+        self.camera.navigate(ui, rect, &response);
         let clicked = response
             .clicked()
             .then(|| response.interact_pointer_pos())
             .flatten();
         self.draw(ui, rect, doc, g, c, clicked).or(go)
     }
-    fn toolbar(&mut self, ui: &mut Ui, g: &Graph, selected: usize) -> Option<usize> {
+    fn toolbar(&mut self, ui: &mut Ui, doc: &Report, g: &Graph, selected: usize) -> Option<usize> {
         let mut go = None;
         let mut sheet = self.sheet;
         ui.horizontal_wrapped(|ui| {
@@ -66,7 +58,7 @@ impl View {
                     .on_hover_text("Node origins in 2D, using saved translations")
                     .changed()
             {
-                self.reset();
+                self.camera = Camera::default();
             }
             if g.sheets.len() > 1 {
                 egui::ComboBox::from_id_salt("sheet")
@@ -78,7 +70,13 @@ impl View {
                     });
             }
             if let Some(target) = g.nodes[selected].target
-                && ui.button("Open subpatch").clicked()
+                && ui
+                    .button(if doc.title == "Node-RED" {
+                        "Open subflow"
+                    } else {
+                        "Open subpatch"
+                    })
+                    .clicked()
             {
                 sheet = target;
             }
@@ -96,24 +94,14 @@ impl View {
                     self.folded.insert(selected);
                 }
             }
-            if ui.button("Fit").clicked() {
-                self.reset();
-            }
-            if ui.button("Locate").clicked() {
-                self.zoom = 0.;
-            }
-            ui.weak("Drag to pan · scroll to zoom");
+            self.camera.tools(ui);
         });
         if self.sheet != sheet {
             self.sheet = sheet;
-            self.reset();
+            self.camera = Camera::default();
             go = g.nodes.iter().position(|n| n.sheet == sheet);
         }
         go
-    }
-    fn reset(&mut self) {
-        self.zoom = 1.;
-        self.pan = Vec2::ZERO;
     }
     fn layout(&self, g: &Graph) -> Vec<Option<Vec2>> {
         let mut coords = Vec::with_capacity(g.nodes.len());
@@ -138,6 +126,38 @@ impl View {
         }
         coords
     }
+    fn boxes(
+        &mut self,
+        g: &Graph,
+        rect: Rect,
+        vertical: bool,
+        selected: usize,
+    ) -> Option<Vec<Option<Rect>>> {
+        let default_size = if vertical {
+            vec2(86., 18.)
+        } else {
+            vec2(164., 30.)
+        };
+        let mut bounds = Rect::NOTHING;
+        let mut boxes: Vec<_> = self
+            .layout(g)
+            .into_iter()
+            .zip(&g.nodes)
+            .map(|(point, node)| {
+                let size = node.size.map(Vec2::from).unwrap_or(default_size);
+                let r = Rect::from_center_size(point?.to_pos2(), size);
+                bounds = bounds.union(r);
+                Some(r)
+            })
+            .collect();
+        let ts = self
+            .camera
+            .transform(rect, bounds, boxes.get(selected)?.map(|r| r.center()))?;
+        for r in boxes.iter_mut().flatten() {
+            *r = ts.mul_rect(*r);
+        }
+        Some(boxes)
+    }
     fn draw(
         &mut self,
         ui: &Ui,
@@ -150,42 +170,14 @@ impl View {
         let selected = self.last.unwrap_or(0);
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 3., c.recessed);
-        let mut coords = self.layout(g);
-        let mut bounds = Rect::NOTHING;
-        for v in coords.iter().flatten() {
-            bounds.extend_with(v.to_pos2());
-        }
-        if !bounds.is_finite() {
-            return None;
-        }
-        let patch = doc.title == "Pure Data";
-        let size = if patch {
-            vec2(86., 18.)
-        } else {
-            vec2(164., 30.)
-        };
-        let fit = (rect.size() / (bounds.size() + size + vec2(12., 12.)))
-            .min_elem()
-            .min(1.6);
-        if self.zoom == 0. {
-            self.zoom = 1. / fit;
-            self.pan = bounds.center().to_vec2() - coords[selected].unwrap_or_default();
-        }
-        let scale = fit * self.zoom;
-        for v in coords.iter_mut().flatten() {
-            *v = rect.center().to_vec2() + self.pan + (*v - bounds.center().to_vec2()) * scale;
-        }
-        let boxsize = size * scale;
-        let delta = if patch {
-            vec2(0., boxsize.y / 2.)
-        } else {
-            vec2(boxsize.x / 2., 0.)
-        };
-        draw_edges(g, &coords, &p, selected, delta, c);
+        let vertical = matches!(doc.title.as_str(), "Pure Data" | "Max/MSP");
+        let boxes = self.boxes(g, rect, vertical, selected)?;
+        draw_edges(g, &boxes, &p, selected, vertical, c);
         let mut hit = None;
-        for (i, point) in coords.into_iter().enumerate() {
-            let Some(point) = point else { continue };
-            let r = Rect::from_center_size(point.to_pos2(), boxsize.max(Vec2::splat(1.)));
+        for (i, position) in boxes.into_iter().enumerate() {
+            let Some(r) = position else {
+                continue;
+            };
             if !rect.intersects(r) {
                 continue;
             }
@@ -193,13 +185,14 @@ impl View {
             let bg = if active { c.accent } else { c.panel };
             p.rect_filled(r, 2., bg);
             p.rect_stroke(r, 2., (1., c.link), egui::StrokeKind::Inside);
+            draw_ports(&p, r, g.nodes[i].ports, vertical, c);
             if click.is_some_and(|pt| r.contains(pt)) {
                 hit = Some(i);
             }
             if r.height() >= 8. {
                 let label = &doc.rows[i].name;
                 let prefix = if self.folded.contains(&i) { "▸ " } else { "" };
-                let label = if g.sheets[self.sheet] == "Contents" {
+                let label = if g.inventory_start.is_some() {
                     label
                         .trim_end_matches('/')
                         .rsplit('/')
@@ -221,29 +214,121 @@ impl View {
     }
 }
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, g: &Graph, c: WorkbenchColors) {
-    View {
-        zoom: 1.,
-        ..Default::default()
+    if let Some(first) = g.inventory_start {
+        let (metadata, listing) = rect.split_left_right_at_fraction(0.55);
+        super::facts(ui, metadata, &doc.summary, doc.rows.iter().take(first), c);
+        if listing.width() > 110. {
+            super::facts(ui, listing, "Contents", doc.rows.iter().skip(first), c);
+        }
+    } else {
+        let area = super::with_summary(ui, rect, doc, c);
+        View::default().draw(ui, area, doc, g, c, None);
     }
-    .draw(ui, rect, doc, g, c, None);
 }
+fn port(r: Rect, vertical: bool, output: bool, index: u16, count: u16) -> egui::Pos2 {
+    let t = (f32::from(index) + 0.5) / f32::from(count.max(1));
+    if vertical {
+        pos2(
+            r.left() + t * r.width(),
+            if output { r.bottom() } else { r.top() },
+        )
+    } else {
+        pos2(
+            if output { r.right() } else { r.left() },
+            r.top() + t * r.height(),
+        )
+    }
+}
+
+fn draw_ports(p: &egui::Painter, r: Rect, ports: [u16; 2], vertical: bool, c: WorkbenchColors) {
+    if r.height() < 10. {
+        return;
+    }
+    for (side, count) in ports.into_iter().enumerate() {
+        for n in 0..count.min(32) {
+            let at = port(r, vertical, side == 1, n, count);
+            p.circle(at, 2.4, c.recessed, (1., c.link));
+        }
+    }
+}
+
 fn draw_edges(
     g: &Graph,
-    coords: &[Option<Vec2>],
+    boxes: &[Option<Rect>],
     p: &egui::Painter,
     selected: usize,
-    delta: Vec2,
+    vertical: bool,
     c: WorkbenchColors,
 ) {
-    for &(a, b) in &g.edges {
-        if let (Some(from), Some(to)) = (coords[a], coords[b]) {
-            let line = [(from + delta).to_pos2(), (to - delta).to_pos2()];
-            let color = if a == selected || b == selected {
-                c.accent
-            } else {
-                c.text_secondary
-            };
-            p.line_segment(line, (1., color));
+    for (i, &(a, b)) in g.edges.iter().enumerate() {
+        let (Some(from), Some(to)) = (boxes[a], boxes[b]) else {
+            continue;
+        };
+        let [out, input] = g.jacks.get(i).copied().unwrap_or_default();
+        let start = port(from, vertical, true, out, g.nodes[a].ports[1]);
+        let end = port(to, vertical, false, input, g.nodes[b].ports[0]);
+        let color = if a == selected || b == selected {
+            c.accent
+        } else {
+            c.text_secondary
+        };
+        p.line_segment([start, end], (1., color));
+        if !g.jacks.is_empty() && start.distance(end) > 24. {
+            let step = (end - start).normalized() * 13.;
+            p.arrow(end - step * 1.4, step, (1.25, color));
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Camera {
+    zoom: f32,
+    pan: Vec2,
+    locate: bool,
+}
+
+impl Camera {
+    pub(super) fn tools(&mut self, ui: &mut Ui) {
+        if ui.button("Fit").clicked() {
+            *self = Self::default();
+        }
+        if ui.button("Locate").clicked() {
+            self.locate = true;
+        }
+        ui.weak("Drag to pan · scroll to zoom");
+    }
+    pub(super) fn navigate(&mut self, ui: &Ui, rect: Rect, response: &egui::Response) {
+        self.pan += response.drag_delta();
+        if response.hovered() {
+            let z = self.zoom.max(1.);
+            self.zoom =
+                (z * (0.003 * ui.input(|i| i.smooth_scroll_delta.y)).exp()).clamp(1., 32768.);
+            let anchor = response.hover_pos().unwrap_or(rect.center()) - rect.center();
+            self.pan = anchor - (anchor - self.pan) * (self.zoom / z);
+        }
+    }
+    pub(super) fn transform(
+        &mut self,
+        rect: Rect,
+        bounds: Rect,
+        target: Option<egui::Pos2>,
+    ) -> Option<egui::emath::TSTransform> {
+        if !bounds.is_finite() || !rect.is_positive() {
+            return None;
+        }
+        let fit = (rect.size() / (bounds.size() + vec2(12., 12.)))
+            .min_elem()
+            .min(1.6);
+        if std::mem::take(&mut self.locate)
+            && let Some(point) = target
+        {
+            self.zoom = (1. / fit).max(1.);
+            self.pan = (bounds.center() - point) * self.zoom * fit;
+        }
+        let scale = fit * self.zoom.max(1.);
+        Some(egui::emath::TSTransform::new(
+            rect.center().to_vec2() + self.pan - bounds.center().to_vec2() * scale,
+            scale,
+        ))
     }
 }

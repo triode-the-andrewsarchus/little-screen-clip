@@ -326,7 +326,16 @@ impl Viewers {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
-                    load_file_session(source, &config, position, scope, cancel)
+                    let marker = matches!(position, Some(super::DocumentPosition::ZarrDataset))
+                        .then(|| super::reference::zarr_metadata(source))
+                        .transpose()?;
+                    load_file_session(
+                        marker.as_deref().unwrap_or(source),
+                        &config,
+                        position,
+                        scope,
+                        cancel,
+                    )
                 }
             })
         });
@@ -1359,11 +1368,8 @@ fn load_pinned_map(
 
     if file.metadata().map_err(|error| error.to_string())?.is_dir() || minecraft::is_map_file(name)
     {
-        let world = minecraft::World::open_pinned(name, file, cancelled)?;
-        return Ok((
-            Loaded::Minecraft(Box::new(super::minecraft::Viewer::from_world(world))),
-            None,
-        ));
+        let viewer = super::minecraft::Viewer::load_pinned(name, file, cancelled)?;
+        return Ok((Loaded::Minecraft(Box::new(viewer)), None));
     }
     let identity = FileSource::capture_file(&file)?;
     let viewer = if Format::for_path(name) == Some(Format::Geography) {
@@ -1645,6 +1651,11 @@ fn identify_special_file(
     scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
+    if let Some(result) = super::reference::identified(path, cancelled) {
+        return Ok(Some(Loaded::Reference(Box::new(
+            super::reference::Viewer::from_inspection(result?),
+        ))));
+    }
     if let Some(document) = super::multisample::read_if_identified(path, cancelled) {
         return Ok(Some(Loaded::Multisample(Box::new(
             super::multisample::Viewer::from_identified(path, document),

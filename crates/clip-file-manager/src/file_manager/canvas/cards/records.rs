@@ -59,8 +59,14 @@ fn snapshot(path: &Path) -> Option<Entry> {
     Some(files::filesystem::read_entry(child, false))
 }
 
-pub(super) fn inspect(file: &mut File, ext: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
-    let data = files::reference::inspect(file, ext, token, None).ok()?;
+pub(super) fn inspect(
+    file: &mut File,
+    ext: &str,
+    edge: u32,
+    token: &AtomicBool,
+    root: Option<&DocumentResources>,
+) -> Option<Output> {
+    let data = files::reference::inspect(file, ext, token, root).ok()?;
     record(None, Some(Format::Reference), data, edge)
 }
 

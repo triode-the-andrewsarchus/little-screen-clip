@@ -39,6 +39,10 @@ impl<'a> ListPreviews<'a> {
         if entry.system.is_some()
             || entry.has_content_strip()
             || (rect.height() > ROW_HEIGHT && self.files.license(entry).is_some())
+            || self
+                .files
+                .cached(entry)
+                .is_some_and(|ready| ready.data.reference().is_some())
             || self.files.is_binary(entry)
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()
@@ -154,7 +158,13 @@ impl<'a> ListPreviews<'a> {
             let (position, active) =
                 self.passive_row(ui, rect, entry, colors, palette, &mut response);
             engaged = active;
-            if position == Some(super::super::DocumentPosition::MinecraftMap) {
+            if matches!(
+                position,
+                Some(
+                    super::super::DocumentPosition::MinecraftMap
+                        | super::super::DocumentPosition::ZarrDataset
+                )
+            ) {
                 actions.selection = Some((entry.path.clone(), false, false));
                 actions.open = Some(entry.path.clone());
                 actions.open_position = position;
@@ -256,6 +266,34 @@ impl<'a> ListPreviews<'a> {
         palette: &AppPalette,
         response: &mut egui::Response,
     ) -> (Option<super::super::DocumentPosition>, bool) {
+        if entry.is_zarr_directory() {
+            self.paths.insert(entry.path.clone());
+            let ready = self.files.listing(entry);
+            let body = super::information_strip(
+                ui,
+                rect,
+                entry,
+                ready.map_or("Zarr", |r| &r.data.detail),
+                Some(self.columns),
+                colors,
+            );
+            if let Some(ready) = ready {
+                super::super::reference::paint(ui, body, ready, colors);
+                let open = ui
+                    .interact(
+                        body,
+                        ui.scope_id().with(("zarr", &entry.path)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text("Open Zarr dataset")
+                    .clicked();
+                return (
+                    open.then_some(super::super::DocumentPosition::ZarrDataset),
+                    false,
+                );
+            }
+            return (None, false);
+        }
         if entry.is_minecraft() {
             self.paths.insert(entry.path.clone());
             let ready = self.files.listing(entry);

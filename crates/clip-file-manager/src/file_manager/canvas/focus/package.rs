@@ -105,6 +105,10 @@ impl PackageViewer {
 
 fn extension(label: &str, file: &File) -> Option<&'static str> {
     Some(match label {
+        "Java archive" => "jar",
+        "Android package" => "apk",
+        "Sketch package" => "sketch",
+        "InDesign package" => "idml",
         "EPUB package" => "epub",
         "Comic package" => "cbz",
         "Word package" => "docx",

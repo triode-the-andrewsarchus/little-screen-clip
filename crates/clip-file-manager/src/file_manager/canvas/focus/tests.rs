@@ -384,7 +384,30 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
 
 #[test]
 fn visual_records_reach_the_file_and_canvas_readers() {
-    check_fixtures(&["survey.ktx", "harbor.wad", "tide.wt"]);
+    check_fixtures(&[
+        "survey.ktx",
+        "harbor.wad",
+        "tide.wt",
+        "harbor.maxpat",
+        "harbor.blocks",
+        "harbor.sb3",
+        "harbor-n8n.json",
+        "harbor-node-red.json",
+        "voxel/arch.schem",
+        "voxel/arch.schematic",
+        "voxel/arch.litematic",
+        "voxel/arch.nbt",
+        "voxel/r.0.0.mcr",
+        "voxel/arch.mcpack",
+        "voxel/arch.mcworld",
+        "voxel/arch.mctemplate",
+        "voxel/arch.mcaddon",
+        "valve/atrium.bsp",
+        "valve/courtyard.bsp",
+        "valve/atrium.vmf",
+        "harbor.vmt",
+        "harbor_dir.vpk",
+    ]);
 }
 #[test]
 #[ignore = "requires bubblewrap and optional page, package, animation and table readers"]
@@ -395,6 +418,26 @@ fn isolated_formats_reach_the_file_and_canvas_readers() {
         "shore.djvu",
         "harbor.xps",
         "wide.parquet",
+        "harbor.apk",
+        "harbor.jar",
+        "harbor.war",
+        "harbor.ear",
+        "harbor.crx",
+        "harbor.xpi",
+        "harbor.iso",
+        "harbor.squashfs",
+        "harbor.clip",
+        "harbor.sketch",
+        "harbor.idml",
+        "tide.hdf",
+        "tide.h5",
+        "tide.nc",
+        "tide.nc4",
+        "tide.mat",
+        "tide73.mat",
+        "tide.zarr",
+        "breeze.grib",
+        "breeze.grib2",
     ]);
 }
 fn check_fixtures(names: &[&str]) {
@@ -416,7 +459,12 @@ fn check_inspection_route(
     token: &AtomicBool,
 ) {
     use clip_file_formats::reference::Content;
-    let data = files::reference::load(path, token);
+    let data = if files::reference::probe::candidate(path) {
+        files::shelf::preview::Source::Text(path.to_owned())
+            .load_scoped(CompanionScope::Local, token)
+    } else {
+        files::reference::load(path, token)
+    };
     let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
         panic!("Missing {name} strip: {}", data.detail);
     };

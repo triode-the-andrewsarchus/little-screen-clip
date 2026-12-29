@@ -194,6 +194,32 @@ impl Sources {
             Kind::Video => size.min(8 * 1024 * 1024),
             // A compressed or tiny document can still retain sizeable geometry
             // or syntax runs. Bound their total count independently of input size.
+            // These inventories use bounded random-access readers on the held
+            // file. A volume or dataset may be much larger than its preview.
+            Kind::Card
+                if matches!(
+                    little_clip_core::file_format::lowercase_extension(Path::new(name)).as_deref(),
+                    Some(
+                        "iso"
+                            | "squashfs"
+                            | "sqfs"
+                            | "vpk"
+                            | "hdf"
+                            | "h5"
+                            | "hdf5"
+                            | "nc"
+                            | "nc4"
+                            | "mat"
+                            | "zarr"
+                            | "grib"
+                            | "grb"
+                            | "grib2"
+                            | "grb2"
+                    )
+                ) =>
+            {
+                size.clamp(512 * 1024, 32 << 20)
+            }
             Kind::Card if little_clip_core::model3d::is_survey(Path::new(name)) => {
                 size.clamp(512 * 1024, 32 << 20)
             }
@@ -226,6 +252,17 @@ impl Sources {
             Some(file) => (file, name),
             None => {
                 let directory = self.root.directory_reference(name).ok()?;
+                if Path::new(name)
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("zarr"))
+                {
+                    for marker in crate::file_manager::reference::ZARR_MARKERS {
+                        let marker = format!("{name}/{marker}");
+                        if let Some(file) = self.admit(&marker, Kind::Card) {
+                            return self.card(file, &marker, cancel);
+                        }
+                    }
+                }
                 let marker = format!("{name}/level.dat");
                 if let Some(file) = self.admit(&marker, Kind::Card) {
                     return self.card(file, &marker, cancel);
@@ -306,7 +343,14 @@ impl Sources {
         } else {
             None
         };
-        match cards::load(&mut file, name, self.edge, cancel, companion)? {
+        match cards::load_scoped(
+            &mut file,
+            name,
+            self.edge,
+            cancel,
+            companion,
+            Some(&self.root),
+        )? {
             cards::Output::Card(card) => Some(Preview::Card(card)),
             cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
         }
@@ -716,13 +760,7 @@ fn pinned_model_tiles_resolve_meshes_relative_to_the_robot() {
         )),
     )
     .unwrap();
-    let sources = Arc::new(Sources {
-        root: Arc::new(DocumentResources::in_directory(folder.path()).unwrap()),
-        remaining: AtomicU64::new(INPUT_BYTES),
-        remaining_notes: AtomicU64::new(NOTE_BYTES),
-        note_images: Default::default(),
-        edge: 120,
-    });
+    let sources = example_sources(folder.path());
     let Some(Preview::Image(tile, _)) =
         sources.load("parts/arm.urdf", Kind::Card, &AtomicBool::new(false))
     else {
@@ -731,4 +769,77 @@ fn pinned_model_tiles_resolve_meshes_relative_to_the_robot() {
     let pixels = tile.pixels();
     // The origin alone paints a two-pixel square. A held mesh adds edges.
     assert!(pixels.iter().filter(|c| **c != pixels[0]).count() > 20);
+}
+
+#[cfg(test)]
+fn example_sources(dir: &Path) -> Arc<Sources> {
+    Arc::new(Sources {
+        root: Arc::new(DocumentResources::in_directory(dir).unwrap()),
+        remaining: AtomicU64::new(INPUT_BYTES),
+        remaining_notes: AtomicU64::new(NOTE_BYTES),
+        note_images: Default::default(),
+        edge: 120,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn materials_load_only_the_companion_inside_their_own_folder() {
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    let folder = tempfile::tempdir().unwrap();
+    let sub = folder.path().join("materials");
+    std::fs::create_dir(&sub).unwrap();
+    let texture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../clip-file-formats/tests/fixtures/harbor.vtf");
+    std::fs::copy(&texture, sub.join("local.vtf")).unwrap();
+    std::fs::copy(texture, folder.path().join("outside.vtf")).unwrap();
+    let sources = example_sources(folder.path());
+    for (name, permitted) in [("local", true), ("../outside", false)] {
+        std::fs::write(
+            sub.join("paint.vmt"),
+            format!(r#"LightmappedGeneric {{ "$basetexture" "{name}" }}"#),
+        )
+        .unwrap();
+        let Some(Preview::Card(cards::Card::Record(card))) =
+            sources.load("materials/paint.vmt", Kind::Card, &AtomicBool::new(false))
+        else {
+            panic!("Missing material")
+        };
+        let Some(Content::Inspection(report)) = card.reference() else {
+            panic!()
+        };
+        assert_eq!(matches!(report.visual, Visual::Asset(_)), permitted);
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires bubblewrap and Zarr"]
+fn zarr_directory_strip_and_canvas_resolve_the_same_marker_and_chunk() {
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("dataset.zarr");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join(".zarray"),r#"{"zarr_format":2,"filters":null,"compressor":null,"order":"C","dtype":"|u1","shape":[2,2],"chunks":[2,2],"fill_value":0}"#).unwrap();
+    std::fs::write(folder.join("0.0"), [4, 3, 2, 1]).unwrap();
+    let token = AtomicBool::new(false);
+    let strip = crate::file_manager::reference::load(&folder, &token);
+    let sources = example_sources(tmp.path());
+    let Some(Preview::Card(cards::Card::Record(card))) =
+        sources.load("dataset.zarr", Kind::Card, &token)
+    else {
+        panic!("Missing Zarr card")
+    };
+    for data in [strip.reference().map(AsRef::as_ref), card.reference()] {
+        let Some(Content::Inspection(report)) = data else {
+            panic!("Missing Zarr data")
+        };
+        let Visual::Arrays(arrays) = &report.visual else {
+            panic!()
+        };
+        assert_eq!(
+            arrays.first.as_ref().unwrap().values,
+            [Some(4.), Some(3.), Some(2.), Some(1.)]
+        );
+    }
 }

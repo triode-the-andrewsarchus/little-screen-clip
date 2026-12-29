@@ -229,22 +229,26 @@ impl EntryPreviews {
             });
         }
         if changed {
-            for (path, (revision, id)) in &self.identities {
-                if let Some(ready) = self.cache.get(*id) {
-                    self.text_status.insert(
-                        path.clone(),
-                        (
-                            revision.0,
-                            ready.data.document.is_some()
-                                || ready.data.binary().is_some()
-                                || ready.data.multisample().is_some()
-                                || ready.data.solar_trajectory,
-                        ),
-                    );
-                }
-            }
+            self.refresh_text_status();
         }
         changed
+    }
+    fn refresh_text_status(&mut self) {
+        for (path, (revision, id)) in &self.identities {
+            if let Some(ready) = self.cache.get(*id) {
+                self.text_status.insert(
+                    path.clone(),
+                    (
+                        revision.0,
+                        ready.data.reference().is_some()
+                            || ready.data.document.is_some()
+                            || ready.data.binary().is_some()
+                            || ready.data.multisample().is_some()
+                            || ready.data.solar_trajectory,
+                    ),
+                );
+            }
+        }
     }
     fn refresh_systems(
         &mut self,
@@ -351,7 +355,8 @@ impl EntryPreviews {
             .filter(|(revision, _)| *revision == entry.revision);
         known.map_or_else(
             || {
-                super::text_strip::known_text(&entry.path)
+                super::reference::probe::candidate(&entry.path)
+                    || super::text_strip::known_text(&entry.path)
                     || super::binary_strip::known(&entry.path)
             },
             |(_, text)| *text,
@@ -910,6 +915,12 @@ impl EntryPreviews {
                 egui::Rect::from_min_size(row.min + egui::vec2(6.0, 4.0), egui::vec2(20.0, 20.0)),
                 entry,
             );
+            return (None, false);
+        }
+        if let Some(ready) = self.listing(entry).filter(|r| r.data.reference().is_some()) {
+            let rect =
+                super::ui::information_strip(ui, row, entry, &ready.data.detail, columns, colors);
+            super::reference::paint(ui, rect, ready, colors);
             return (None, false);
         }
         if let Some(graph) = self

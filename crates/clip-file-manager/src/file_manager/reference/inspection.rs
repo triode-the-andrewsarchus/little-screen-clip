@@ -1,7 +1,11 @@
+mod arrays;
+mod artwork;
+mod blocks;
 mod graph;
 mod levels;
 mod paging;
 mod visual;
+mod voxel;
 use super::{AppPalette, Ready, WorkbenchColors};
 use clip_file_formats::inspection::{Report, Visual};
 use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
@@ -11,6 +15,10 @@ pub(in crate::file_manager) struct Inspector {
     offline: super::Offline,
     graph: graph::View,
     pager: paging::Reader,
+    artwork: artwork::State,
+    arrays: arrays::State,
+    voxel: voxel::State,
+    blocks: blocks::State,
     levels: levels::State,
     asset: visual::State,
     query: String,
@@ -60,29 +68,41 @@ impl Inspector {
             });
         }
         let height = (ui.available_height() * 0.43).max(30.);
+        let selected = match &doc.visual {
+            Visual::Artwork(data) => self.artwork.show(ui, doc, data, height, c, self.selected),
+            Visual::Arrays(data) => self.arrays.show(ui, doc, data, height, c, self.selected),
+            Visual::Blocks(data) => self.blocks.show(ui, doc, data, height, c, self.selected),
+            Visual::Voxel(data) => self.voxel.show(ui, doc, data, height, c, self.selected),
+            Visual::Levels(levels) => self.levels.show(
+                ui,
+                doc,
+                levels,
+                (height * 1.25).min(ui.available_height()),
+                c,
+                self.selected,
+            ),
+            Visual::Graph(g) => self.graph.show(ui, doc, g, height, c, self.selected),
+            Visual::Asset(asset) => self.asset.show(ui, self.selected, asset, height, c),
+            _ => {
+                self.show_record(ui, ready, doc, height, c);
+                None
+            }
+        };
+        if let Some(index) = selected {
+            self.select(index);
+        }
+        self.records(ui, doc);
+    }
+
+    fn show_record(
+        &mut self,
+        ui: &mut Ui,
+        ready: &Ready,
+        doc: &Report,
+        height: f32,
+        c: WorkbenchColors,
+    ) {
         match &doc.visual {
-            Visual::Levels(levels) => {
-                if let Some(i) = self.levels.show(
-                    ui,
-                    doc,
-                    levels,
-                    (height * 1.25).min(ui.available_height()),
-                    c,
-                    self.selected,
-                ) {
-                    self.select(i);
-                }
-            }
-            Visual::Graph(g) => {
-                if let Some(i) = self.graph.show(ui, doc, g, height, c, self.selected) {
-                    self.select(i);
-                }
-            }
-            Visual::Asset(asset) => {
-                if let Some(index) = self.asset.show(ui, self.selected, asset, height, c) {
-                    self.select(index);
-                }
-            }
             Visual::Table(rows) => self.table(ui, doc, rows, height),
             Visual::Sky {
                 width,
@@ -115,7 +135,6 @@ impl Inspector {
                 }
             }
         }
-        self.records(ui, doc);
     }
 
     fn controls(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) {
@@ -323,11 +342,66 @@ impl Inspector {
     }
 }
 
+fn facts<'a>(
+    ui: &Ui,
+    rect: Rect,
+    title: &str,
+    rows: impl Iterator<Item = &'a clip_file_formats::inspection::Row>,
+    c: WorkbenchColors,
+) {
+    let p = ui.painter_at(rect);
+    let mut y = rect.top() + 2.;
+    let x = rect.left() + 8.;
+    if !title.is_empty() {
+        p.text(
+            pos2(x, y),
+            Align2::LEFT_TOP,
+            title,
+            FontId::proportional(13.),
+            c.link,
+        );
+        y += 18.;
+    }
+    for row in rows.take(8) {
+        if y + 13. > rect.bottom() {
+            break;
+        }
+        let name = p.text(
+            pos2(x, y),
+            Align2::LEFT_TOP,
+            &row.name,
+            FontId::proportional(12.),
+            c.text_primary,
+        );
+        p.text(
+            pos2(name.right() + 10., y),
+            Align2::LEFT_TOP,
+            &row.value,
+            FontId::proportional(12.),
+            c.text_secondary,
+        );
+        y += 16.;
+    }
+}
+
+fn with_summary(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) -> Rect {
+    if rect.width() < 480. || rect.width() < rect.height() * 3. {
+        return rect;
+    }
+    let (art, info) = rect.split_left_right_at_fraction(0.48);
+    facts(ui, info, &doc.summary, doc.rows.iter(), c);
+    art
+}
+
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
     if !rect.is_positive() {
         return;
     }
     let n = match &doc.visual {
+        Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
+        Visual::Arrays(data) => return arrays::strip(ui, rect, data, c),
+        Visual::Voxel(data) => return voxel::strip(ui, rect, data, c),
+        Visual::Blocks(data) => return blocks::strip(ui, with_summary(ui, rect, doc, c), data, c),
         Visual::Levels(levels) => return levels::strip(ui, rect, levels, c),
         Visual::Graph(g) => return graph::strip(ui, rect, doc, g, c),
         Visual::Frames(frames) => {
@@ -349,24 +423,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Asset(asset) => return visual::strip(ui, rect, asset, c),
         Visual::Board(_) => doc.rows.len().saturating_sub(1),
         Visual::Score(_) | Visual::Family(_) | Visual::Bits(_) | Visual::Timeline { .. } => 0,
-        _ => {
-            let p = ui.painter_at(rect);
-            let mut y = rect.min.y;
-            for r in doc.rows.iter().take(8) {
-                p.text(
-                    pos2(rect.min.x, y),
-                    Align2::LEFT_TOP,
-                    format!("{}   {}", r.name, r.value),
-                    FontId::proportional(12.),
-                    c.text_primary,
-                );
-                y += 16.;
-                if y >= rect.max.y {
-                    break;
-                }
-            }
-            return;
-        }
+        _ => return facts(ui, rect, "", doc.rows.iter(), c),
     };
     draw(ui, rect, doc, c, n, 1., None);
 }
@@ -646,4 +703,16 @@ fn timeline(
         }
     }
     hit
+}
+
+#[cfg(test)]
+fn fixture(name: &str) -> Report {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../clip-file-formats/tests/fixtures")
+        .join(name);
+    let ext = path.extension().unwrap().to_str().unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    clip_file_formats::inspection::read(&mut file, ext, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .report
 }

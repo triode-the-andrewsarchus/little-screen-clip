@@ -1751,6 +1751,9 @@ fn trajectory_preview(path: &Path, token: &AtomicBool) -> Option<Data> {
 }
 
 fn document_preview(path: &Path, token: &AtomicBool) -> Data {
+    if let Some(result) = super::super::reference::identified(path, token) {
+        return result.unwrap_or_else(|e| Data::new(display_path(path), e, Icon::Alert));
+    }
     if let Some(document) = super::super::multisample::read_if_identified(path, token) {
         return super::super::multisample::preview(document);
     }
